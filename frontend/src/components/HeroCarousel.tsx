@@ -24,6 +24,7 @@ export default function HeroCarousel({ slides, streams, demo }: { slides: HeroGa
   const [holding, setHolding] = useState(false);   // mouse ou teclado nos botoes: o destino do clique nao muda
   const [still, setStill] = useState(true);        // movimento reduzido ou aba escondida
   const [seen, setSeen] = useState<string[]>([]);  // banners ja pedidos
+  const [broken, setBroken] = useState<string[]>([]);  // banners que falharam ao carregar
   const [prices, setPrices] = useState<Record<string, Package[]>>({});
   const touch = useRef<number | null>(null);
 
@@ -89,11 +90,22 @@ export default function HeroCarousel({ slides, streams, demo }: { slides: HeroGa
         if (many && Math.abs(moved) > SWIPE_PX) go(moved < 0 ? 1 : -1);
       }}>
       {slides.length === 0 && <div className="hero-art" aria-hidden="true" />}
-      {slides.map((s, i) => (
-        <div key={s.slug} className={`hero-art hero-slide${i === index ? ' on' : ''}`} aria-hidden="true"
-          style={s.banner_url && (i === index || seen.includes(s.slug))
-            ? { backgroundImage: `url(${JSON.stringify(s.banner_url)})` } : undefined} />
-      ))}
+      {slides.map((s, i) => {
+        const showCustom = Boolean(s.banner_url && !broken.includes(s.slug) && (i === index || seen.includes(s.slug)));
+        return (
+          <div key={s.slug} className={`hero-art hero-slide${i === index ? ' on' : ''}${showCustom ? ' hero-art--custom' : ''}`} aria-hidden="true">
+            {showCustom && s.banner_url && (
+              <img
+                className="hero-art-img"
+                src={s.banner_url}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setBroken((old) => (old.includes(s.slug) ? old : [...old, s.slug]))}
+              />
+            )}
+          </div>
+        );
+      })}
       <div className="hero-copy">
         <h1 id="hero-title">timede<span className="hero-title-accent">fora</span></h1>
         <p className="hero-lead">Sua locadora de games na nuvem.</p>

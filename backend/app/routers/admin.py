@@ -350,15 +350,15 @@ def title_catalog_status(p: Principal = Depends(OPERATOR)):
             'complete': not last['error'] if last else None}
 
 
-@router.get('/games/title-metadata')
-def title_metadata(
-    title: str | None = Query(None, max_length=200),
-    name: str | None = Query(None, max_length=200),
-    external_id: str | None = Query(None, max_length=200),
-    code: str | None = Query(None, max_length=20),
-    source: str | None = Query(None, max_length=20),
-    platform: str | None = Query(None, max_length=20),
-    p: Principal = Depends(ADMIN),
+def resolve_title_metadata(
+    *,
+    user_id,
+    title: str | None = None,
+    name: str | None = None,
+    external_id: str | None = None,
+    code: str | None = None,
+    source: str | None = None,
+    platform: str | None = None,
 ):
     clean_source = (source or 'igdb').strip().lower()
     if clean_source != 'igdb':
@@ -380,7 +380,7 @@ def title_metadata(
     if clean_ext and not re.fullmatch(r'\d{1,20}', clean_ext):
         raise unprocessable('invalid_external_id', 'Identificador externo inválido para o IGDB.')
 
-    security.rate_limit(f'title_metadata:{p.user_id}', limit=30, window_seconds=60)
+    security.rate_limit(f'title_metadata:{user_id}', limit=30, window_seconds=60)
 
     if clean_code:
         detected_name = None
@@ -451,6 +451,27 @@ def title_metadata(
             fallback=f"jogo-{meta['external_id']}",
         )
     return meta
+
+
+@router.get('/games/title-metadata')
+def title_metadata(
+    title: str | None = Query(None, max_length=200),
+    name: str | None = Query(None, max_length=200),
+    external_id: str | None = Query(None, max_length=200),
+    code: str | None = Query(None, max_length=20),
+    source: str | None = Query(None, max_length=20),
+    platform: str | None = Query(None, max_length=20),
+    p: Principal = Depends(ADMIN),
+):
+    return resolve_title_metadata(
+        user_id=p.user_id,
+        title=title,
+        name=name,
+        external_id=external_id,
+        code=code,
+        source=source,
+        platform=platform,
+    )
 
 
 @router.get('/games')

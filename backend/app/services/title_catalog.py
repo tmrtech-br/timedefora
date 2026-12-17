@@ -39,6 +39,24 @@ CODE_NEGATIVE_TTL = 1800.0
 CODE_CACHE_MAX = 512
 CODE_BACKGROUND_WORKERS = 2
 CODE_BACKGROUND_MAX = 16
+TRANSLATE_TIMEOUT = 3.0
+DESCRIPTION_FALLBACK_NOTICE = (
+    'Não foi possível traduzir a descrição automaticamente. '
+    'O texto original em inglês foi mantido e pode ser editado abaixo.'
+)
+_PT_DIACRITIC_RE = re.compile(r'[ãõçáéíóúâêôà]', re.IGNORECASE)
+_PT_WORD_RE = re.compile(
+    r'\b(em|um|uma|para|com|dos|das|pelos|pelas|entre|sobre|atrav[eé]s|mundo|jogo|'
+    r'hist[oó]ria|aventura|a[cç][aã]o|voc[eê]|seu|sua|seus|suas|enfrentam|criado|'
+    r'antes|depois|quando|onde|como|dos|das|nos|nas|pelo|pela)\b',
+    re.IGNORECASE,
+)
+_EN_WORD_RE = re.compile(
+    r'\b(the|and|with|from|into|that|this|your|you|will|an|of|in|to|is|are|for|'
+    r'on|as|by|at|who|which|where|their|has|have|was|were|be|can|all|new|world|'
+    r'game|story|play|players)\b',
+    re.IGNORECASE,
+)
 # A mesma integração Sony já utilizada; prioridade ao português do Brasil.
 SONY_STORE_LOCALES = (('BR', 'pt'), ('US', 'en'), ('GB', 'en'), ('JP', 'ja'),
                       ('PT', 'pt'), ('ES', 'es'), ('DE', 'de'), ('HK', 'en'))
@@ -680,11 +698,13 @@ def _extract_platforms(raw: dict) -> list[str]:
     return ordered
 
 
-def _pick_description(raw: dict) -> tuple[str, str]:
+def _pick_description(raw: dict) -> tuple[str, str, bool]:
     pt_summary = ' '.join(str(raw.get('summary_pt_br') or '').split())
     pt_desc = ' '.join(str(raw.get('description_pt_br') or '').split())
+    pt_storyline = ' '.join(str(raw.get('storyline_pt_br') or '').split())
     summary = pt_summary or ' '.join(str(raw.get('summary') or '').split())
-    storyline = ' '.join(str(raw.get('storyline_pt_br') or raw.get('storyline') or '').split())
+    storyline = pt_storyline or ' '.join(str(raw.get('storyline') or '').split())
+    from_pt_field = bool(pt_summary or pt_desc or (pt_storyline and not raw.get('summary')))
     short_description = _truncate_text(summary or pt_desc or storyline, 140)
     if pt_desc:
         full = pt_desc
@@ -694,7 +714,114 @@ def _pick_description(raw: dict) -> tuple[str, str]:
         full = summary or storyline
     if len(full) > 5000:
         full = _truncate_text(full, 5000)
-    return short_description, full
+    return short_description, full, from_pt_field
+
+
+def _looks_like_portuguese(text: str) -> bool:
+    clean = ' '.join((text or '').split())
+    if not clean:
+        return False
+    pt_diacritics = len(_PT_DIACRITIC_RE.findall(clean))
+    pt_words = len(_PT_WORD_RE.findall(clean))
+    en_words = len(_EN_WORD_RE.findall(clean))
+    pt_hits = pt_diacritics + pt_words
+    if pt_diacritics > 0 and pt_hits >= 2 and en_words <= pt_hits:
+        return True
+    return pt_words >= 2 and pt_hits > en_words
+
+
+def description_translation_enabled() -> bool:
+    """Tradução automática externa EN->PT-BR para descrições (desligada por padrão)."""
+    raw = os.getenv('TITLE_DESCRIPTION_TRANSLATION_ENABLED')
+    if raw is None:
+        return False
+    return raw.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _translate_text_pt_br(text: str, *, request=None, timeout: float = TRANSLATE_TIMEOUT) -> str | None:
+    if not description_translation_enabled():
+        return None
+    clean = (text or '').strip()
+    if not clean:
+        return ''
+    url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=pt&dt=t'
+    headers = {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'Accept': 'application/json'}
+    payload = urlencode({'q': clean}).encode('utf-8')
+    try:
+        if request is not None:
+            status, body, _ = request('POST', url, headers, payload)
+        elif _request is not _DEFAULT_REQUEST:
+            status, body, _ = _request('POST', url, headers, payload)
+        else:
+            status, body, _ = _http_call('POST', url, headers, payload, timeout=timeout)
+    except Exception as exc:
+        log.warning('description_translate_failed motivo=%s', type(exc).__name__)
+        return None
+    if not 200 <= status < 300 or not isinstance(body, list) or not body or not isinstance(body[0], list):
+        log.warning('description_translate_failed motivo=http_%d', status)
+        return None
+    parts = [seg[0] for seg in body[0] if isinstance(seg, list) and seg and isinstance(seg[0], str)]
+    joined = ''.join(parts).strip()
+    if not joined:
+        return None
+    paragraphs = [' '.join(line.split()) for line in joined.splitlines() if line.strip()]
+    return '\n\n'.join(paragraphs) if paragraphs else None
+
+
+def _ensure_pt_br_descriptions(
+    meta: dict,
+    *,
+    source_lang: str | None = None,
+    request=None,
+) -> dict:
+    short_desc = str(meta.get('short_description') or '').strip()
+    desc = str(meta.get('description') or '').strip()
+    if not short_desc and not desc:
+        meta['description_language'] = 'pt-BR'
+        meta['description_translated'] = False
+        meta['description_translation_failed'] = False
+        meta['description_notice'] = None
+        return meta
+
+    sample = desc or short_desc
+    if source_lang == 'pt' or _looks_like_portuguese(sample):
+        meta['description_language'] = 'pt-BR'
+        meta['description_translated'] = False
+        meta['description_translation_failed'] = False
+        meta['description_notice'] = None
+        return meta
+
+    if desc:
+        translated_desc = _translate_text_pt_br(desc, request=request)
+        if translated_desc:
+            meta['description'] = _truncate_text(translated_desc, 5000)
+            if short_desc:
+                prefix = short_desc.rstrip('.… ').lower()[:40]
+                if prefix and desc.lower().startswith(prefix):
+                    meta['short_description'] = _truncate_text(translated_desc, 140)
+                else:
+                    translated_short = _translate_text_pt_br(short_desc, request=request)
+                    meta['short_description'] = _truncate_text(translated_short or translated_desc, 140)
+            meta['description_language'] = 'pt-BR'
+            meta['description_translated'] = True
+            meta['description_translation_failed'] = False
+            meta['description_notice'] = None
+            return meta
+    elif short_desc:
+        translated_short = _translate_text_pt_br(short_desc, request=request)
+        if translated_short:
+            meta['short_description'] = _truncate_text(translated_short, 140)
+            meta['description_language'] = 'pt-BR'
+            meta['description_translated'] = True
+            meta['description_translation_failed'] = False
+            meta['description_notice'] = None
+            return meta
+
+    meta['description_language'] = 'en'
+    meta['description_translated'] = False
+    meta['description_translation_failed'] = True
+    meta['description_notice'] = DESCRIPTION_FALLBACK_NOTICE
+    return meta
 
 
 def normalize_igdb_metadata(raw: dict, *, selected_title: str | None = None) -> dict:
@@ -705,7 +832,7 @@ def normalize_igdb_metadata(raw: dict, *, selected_title: str | None = None) -> 
         raise CatalogError('external_invalid_response')
     igdb_name = ' '.join(str(raw.get('name') or '').split())[:120]
     title = ' '.join(str(selected_title or igdb_name).split())[:100]
-    short_description, description = _pick_description(raw)
+    short_description, description, from_pt_field = _pick_description(raw)
     slug = raw.get('slug')
     source_url = f'https://www.igdb.com/games/{slug}' if isinstance(slug, str) and _IGDB_SLUG_RE.fullmatch(slug) else None
     return {
@@ -717,6 +844,10 @@ def normalize_igdb_metadata(raw: dict, *, selected_title: str | None = None) -> 
         'slug': slugify_title(title or igdb_name, fallback=f'jogo-{external_id}'),
         'short_description': short_description,
         'description': description,
+        'description_language': 'pt-BR' if from_pt_field else 'en',
+        'description_translated': False,
+        'description_translation_failed': False,
+        'description_notice': None,
         'cover_url': _build_igdb_image_url(raw.get('cover'), 't_cover_big'),
         'banner_url': _pick_banner_url(raw),
         'trailer_url': _pick_trailer_url(raw),
@@ -970,6 +1101,12 @@ def fetch_igdb_metadata(
             chosen = _pick_search_candidate(body, clean_title, clean_plat)
 
         normalized = normalize_igdb_metadata(chosen, selected_title=None) if chosen else None
+        if normalized is not None:
+            _ensure_pt_br_descriptions(
+                normalized,
+                source_lang='pt' if normalized.get('description_language') == 'pt-BR' else None,
+                request=request,
+            )
         if use_cache:
             with _metadata_lock:
                 if len(_metadata_cache) >= METADATA_CACHE_MAX:
@@ -1073,7 +1210,7 @@ def _parse_store_release_date(raw: object) -> str | None:
     return None
 
 
-def _parse_sony_store_container(body: object, code: str) -> dict | None:
+def _parse_sony_store_container(body: object, code: str, *, lang: str = 'pt') -> dict | None:
     """Interpreta resposta da API 'chihiro' da Sony PlayStation Store (não oficial / não documentada).
 
     Qualquer mudança de formato ou estrutura inesperada retorna None de forma segura (fallback).
@@ -1119,6 +1256,7 @@ def _parse_sony_store_container(body: object, code: str) -> dict | None:
         'banner_url': banner_url,
         'short_description': short_description,
         'description': description,
+        'description_lang': lang,
         'release_date': release_date,
         'genres': genres,
         'platform_codes': [_platform_for_code(code)],
@@ -1163,7 +1301,7 @@ def _lookup_sony_store_code(code: str, *, request=None, timeout: float = CODE_LO
             continue
         if 200 <= status < 300:
             try:
-                parsed = _parse_sony_store_container(body, code)
+                parsed = _parse_sony_store_container(body, code, lang=lang)
             except Exception:
                 log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=formato_inesperado', region)
                 continue
@@ -1464,6 +1602,17 @@ def fetch_metadata_by_code(
     if igdb_meta:
         merged = dict(igdb_meta)
         merged['code'] = norm
+        if (
+            code_info
+            and code_info.get('description_lang') == 'pt'
+            and (code_info.get('description') or code_info.get('short_description'))
+        ):
+            merged['short_description'] = code_info.get('short_description') or merged.get('short_description') or ''
+            merged['description'] = code_info.get('description') or merged.get('description') or ''
+            merged['description_language'] = 'pt-BR'
+            merged['description_translated'] = False
+            merged['description_translation_failed'] = False
+            merged['description_notice'] = None
         if not merged.get('cover_url') and code_info and code_info.get('cover_url'):
             merged['cover_url'] = code_info['cover_url']
             merged['source'] = 'mixed'
@@ -1481,7 +1630,7 @@ def fetch_metadata_by_code(
         plats = list(code_info.get('platform_codes') or [clean_plat])
         if clean_plat in ('PS4', 'PS5') and clean_plat not in plats:
             plats.insert(0, clean_plat)
-        return {
+        result = {
             'found': True,
             'code': norm,
             'source': code_info.get('source') or 'sony_store',
@@ -1501,6 +1650,11 @@ def fetch_metadata_by_code(
             'source_url': None,
             'rights_notice': 'Dados obtidos da PlayStation Store pelo código do jogo. Complete e confira todos os campos antes de salvar.',
         }
+        return _ensure_pt_br_descriptions(
+            result,
+            source_lang=code_info.get('description_lang'),
+            request=request,
+        )
 
     if local_detected:
         title_value = local_detected[:100]

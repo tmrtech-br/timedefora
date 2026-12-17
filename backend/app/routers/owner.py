@@ -9,7 +9,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from dataclasses import replace
 
-from fastapi import APIRouter, Depends, Request, Header
+from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import ConfigDict, BaseModel, Field, StrictBool, ValidationError
 
 from ..services import connection_config, owner_terms
@@ -487,6 +487,27 @@ def edit_owner_game(console_id: UUID, game_id: UUID, body: GameDraftIn, p: Princ
         audit_event(conn, 'owner.game_edited', 'games', game_id,
                     details={'before': before, 'after': after, **result})
         return result
+
+
+@router.get('/games/title-metadata')
+def owner_title_metadata(
+    title: str | None = Query(None, max_length=200),
+    name: str | None = Query(None, max_length=200),
+    external_id: str | None = Query(None, max_length=200),
+    code: str | None = Query(None, max_length=20),
+    source: str | None = Query(None, max_length=20),
+    platform: str | None = Query(None, max_length=20),
+    p: Principal = Depends(enrolled_owner),
+):
+    return admin.resolve_title_metadata(
+        user_id=p.user_id,
+        title=title,
+        name=name,
+        external_id=external_id,
+        code=code,
+        source=source,
+        platform=platform,
+    )
 
 
 @router.post('/consoles/{console_id}/game-drafts', status_code=201)
