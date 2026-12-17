@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, Clock3, Cloud, Copy, ExternalLink, Gamepad2, KeyRound, Laptop, Loader2, Lock, ShieldCheck, Smartphone } from 'lucide-react';
 import { GamepadArt } from '@/components/DeviceArt';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
+import { toast } from '@/components/Toaster';
 import { api, ApiError, post } from '@/lib/api';
 import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import styles from './PsAppLinkWizard.module.css';
@@ -14,6 +15,7 @@ export type AppLinkState = 'incomplete' | 'active' | 'revoked';
 export const APP_LINK_LABEL: Record<string, string> = { incomplete: 'Falta vincular', active: 'Vinculado', revoked: 'Desvinculado' };
 export const APP_LINK_VERSION = 'ps-app-link-security-v1';
 const SONY_SITE_URL = 'https://www.playstation.com/pt-br/';
+const GENERIC_ERROR = 'Não foi possível concluir agora. Tente novamente.';
 const SONY_CODE_URL = 'https://ca.account.sony.com/api/v1/ssocookie';
 
 type Notice = { version: string; text: string; hash: string };
@@ -46,7 +48,7 @@ function SonyLink({ url, label }: { url: string; label: string }) {
 
 /** Mensagens do vínculo selecionadas por código de erro da API. */
 export function friendlyError(error: unknown): string {
-  if (!(error instanceof ApiError)) return 'Não foi possível concluir agora. Tente novamente.';
+  if (!(error instanceof ApiError)) return GENERIC_ERROR;
   const map: Record<string, string> = {
     owner_terms_outdated: 'Aceite a versão vigente dos termos do proprietário para continuar',
     mfa_setup_required: 'Ative o autenticador TOTP da sua conta Time de Fora antes de vincular. Não é o código da Sony.',
@@ -64,8 +66,17 @@ export function friendlyError(error: unknown): string {
     app_link_busy: 'O console está em preparo ou em uso. Tente de novo quando terminar.',
     app_link_invalid: 'O tempo para concluir acabou (são 2 minutos depois da senha). Refaça a partir do código de acesso.',
     not_found: 'O vínculo do PlayStation App ainda não está liberado para uso.',
+    psn_operation_pending: 'Há outra operação em andamento nesta conta PSN. Aguarde terminar e tente novamente.',
+    account_disabled: 'A conta PSN está desativada. Ative a conta antes de vincular o PlayStation App.',
+    app_link_version: 'A autorização foi atualizada. Feche e abra o passo a passo de novo.',
+    auth_required: 'Sua sessão expirou. Entre novamente para continuar.',
+    forbidden: 'Você não tem permissão para vincular esta conta.',
+    network: 'Sem conexão com o servidor. Verifique sua internet e tente novamente.',
   };
-  return Object.hasOwn(map, error.code) ? map[error.code] : 'Não foi possível concluir agora. Tente novamente.';
+  if (Object.hasOwn(map, error.code)) return map[error.code];
+  // Erro de validação/regra (4xx) já vem do servidor em português e sem dados sensíveis.
+  const detail = typeof error.data?.detail === 'string' ? error.data.detail.trim() : '';
+  return error.status >= 400 && error.status < 500 && detail ? detail : GENERIC_ERROR;
 }
 
 function Art({ kind }: { kind: 'link' | 'aviso' | 'codigo' | 'senha' | 'nome' | 'pronto' }) {
@@ -115,11 +126,12 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState('');
   const [error, setError] = useState('');
+  const [errorId, setErrorId] = useState(0);   // reabre o aviso quando a mesma mensagem se repete
   const [left, setLeft] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const carried = useRef('');   // erro que acompanha a volta a um passo anterior
 
-  useEffect(() => { heading.current?.focus(); setError(carried.current); carried.current = ''; }, [step]);
+  useEffect(() => { heading.current?.focus(); setError(carried.current); if (carried.current) setErrorId((n) => n + 1); carried.current = ''; }, [step]);
   useEffect(() => {
     if (step !== 'nome' || !auth) return;
     const tick = () => setLeft(Math.max(0, Math.round((auth.expires - Date.now()) / 1000)));
@@ -130,7 +142,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
 
   async function guarded(task: () => Promise<void>) {
     setBusy(true); setError(''); setMfaRequired(false); setRecoveryCode('');
-    try { await task(); } catch (e) { setError(friendlyError(e)); setRecoveryCode(e instanceof ApiError ? e.code : ''); setMfaRequired(e instanceof ApiError && ['mfa_setup_required', 'mfa_required'].includes(e.code)); } finally { setBusy(false); }
+    try { await task(); } catch (e) { setError(friendlyError(e)); setErrorId((n) => n + 1); setRecoveryCode(e instanceof ApiError ? e.code : ''); setMfaRequired(e instanceof ApiError && ['mfa_setup_required', 'mfa_required'].includes(e.code)); } finally { setBusy(false); }
   }
   const loadNotice = () => guarded(async () => {
     setNotice(await api<Notice>(`${base}/app-link/notice`));
@@ -162,13 +174,13 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
     await post(`${base}/app-link/confirm`, { authorization: auth.token, revision: identity.revision, account_id: identity.account_id,
       online_id: identity.online_id, identity_confirmed: true, identity_proof: identity.identity_proof,
       notice_version: identity.notice.version, notice_hash: identity.notice.hash, accepted: true });
-    setAuth(undefined); onChanged(); setStep('pronto');
+    setAuth(undefined); onChanged(); setStep('pronto'); toast('ok', 'PlayStation App vinculado.');
   });
   const wrongAccount = () => { setIdentity(undefined); setAuth(undefined); setNpsso(''); setStep('codigo'); };
   const revoke = () => guarded(async () => {
     const { token, revision } = await authorize('revoke');
     await post(`${base}/app-link/revoke`, { authorization: token, revision });
-    setAuth(undefined); onChanged(); setStep('revogado');
+    setAuth(undefined); onChanged(); setStep('revogado'); toast('ok', 'Vínculo do PlayStation App removido.');
   });
 
   const title = step === 'revogar' ? 'Desvincular o PlayStation App' : step === 'revogado' ? 'Vínculo removido' : TITLES[step];
@@ -186,9 +198,10 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
     <div className={styles.wiz} aria-busy={busy}>
       <Dots step={step} />
       <h3 ref={heading} tabIndex={-1} className={styles.h}>{title}</h3>
-      {error && <Alert inline kind="error" dismissible={false}><div className="stack"><span>{error}</span>{base.startsWith('/owner/')
+      {error && <Alert key={errorId} kind="error"><div className="stack"><span>{error}</span>{base.startsWith('/owner/')
         ? <OwnerActionRecovery code={recoveryCode} />
-        : mfaRequired && <> <Link href={`/mfa?proximo=${encodeURIComponent(pathname)}`}>Configurar ou confirmar MFA e voltar ao vínculo</Link>. Ao voltar, abra o vínculo novamente; senha e código PlayStation não serão guardados.</>}</div></Alert>}
+        : mfaRequired && <><Link className="btn primary sm" href={`/mfa?proximo=${encodeURIComponent(pathname)}`}>{recoveryCode === 'mfa_setup_required' ? 'Ativar MFA' : 'Confirmar MFA'}</Link>
+          <span className="small">Ao voltar, abra o vínculo novamente; senha e código PlayStation não serão guardados.</span></>}</div></Alert>}
 
       {step === 'intro' && <>
         <p>Vamos guiar você, passo a passo, para conectar o PlayStation 5 à timedefora de forma simples e segura.</p>

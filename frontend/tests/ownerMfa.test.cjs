@@ -84,7 +84,7 @@ test('vínculo identifica o TOTP local e oferece retorno sem guardar credenciais
   const wizard = load('components/PsAppLinkWizard.tsx', {
     'next/link': {}, 'next/navigation': {}, 'lucide-react': {},
     '@/components/DeviceArt': {}, '@/components/ui': {},
-    '@/lib/api': { ApiError }, './PsAppLinkWizard.module.css': {},
+    '@/lib/api': { ApiError }, '@/components/Toaster': { toast() {} }, './PsAppLinkWizard.module.css': {},
     '@/components/owner/OwnerActionRecovery': {},
   });
   for (const code of ['mfa_setup_required', 'mfa_required']) {
@@ -94,4 +94,23 @@ test('vínculo identifica o TOTP local e oferece retorno sem guardar credenciais
   assert.match(source, /\/mfa\?proximo=\$\{encodeURIComponent\(pathname\)\}/);
   assert.match(source, /Ao voltar, abra o vínculo novamente/);
   assert.doesNotMatch(source, /(?:localStorage|sessionStorage)\.setItem/);
+});
+
+test('card 395: vínculo usa toast, leva ao /mfa e explica erros conhecidos', () => {
+  class ApiError extends Error { constructor(code, status = 409, data = {}) { super(code); this.code = code; this.status = status; this.data = data; } }
+  const wizard = load('components/PsAppLinkWizard.tsx', {
+    'next/link': {}, 'next/navigation': {}, 'lucide-react': {},
+    '@/components/DeviceArt': {}, '@/components/ui': {},
+    '@/lib/api': { ApiError }, '@/components/Toaster': { toast() {} }, './PsAppLinkWizard.module.css': {},
+    '@/components/owner/OwnerActionRecovery': {},
+  });
+  for (const code of ['psn_operation_pending', 'account_disabled', 'app_link_version', 'auth_required', 'forbidden']) {
+    assert.notEqual(wizard.friendlyError(new ApiError(code)), 'Não foi possível concluir agora. Tente novamente.');
+  }
+  assert.equal(wizard.friendlyError(new ApiError('outro', 409, { detail: 'Mensagem do servidor.' })), 'Mensagem do servidor.');
+  assert.equal(wizard.friendlyError(new ApiError('outro', 500, { detail: 'x' })), 'Não foi possível concluir agora. Tente novamente.');
+  const source = fs.readFileSync(path.join(__dirname, '../src/components/PsAppLinkWizard.tsx'), 'utf8');
+  assert.doesNotMatch(source, /<Alert inline/);
+  assert.match(source, /toast\('ok'/);
+  assert.doesNotMatch(source, /configuracoes/);
 });
