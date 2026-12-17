@@ -47,6 +47,8 @@ def start(p, account_id, body, *, owner_scope=False):
     with tx(p.user_id) as conn:
         require_enabled(conn)
         _scope_consoles(conn, p, account_id, owner_scope)
+        if owner_scope and getattr(body, 'action', 'link') == 'link':
+            require_sony_tested(conn, account_id)
     return authorization.start(p, account_id, body, owner_scope=owner_scope)
 
 
@@ -78,8 +80,16 @@ def _limit(p, account_id):
         security.rate_limit('psapp-flow:' + dimension + ':' + security.hmac_hex(str(value)), limit, 300)
 
 
+def require_sony_tested(conn, account_id):
+    """Card 387: o PlayStation App só é vinculado depois do teste bem-sucedido do login Sony (imposto aqui, não na tela)."""
+    if not one(conn, "select 1 from psn_accounts where id=%s and status='linked' and sony_tested_at is not null", (account_id,)):
+        raise conflict('sony_not_tested', 'Teste o login Sony da conta antes de vincular o PlayStation App.')
+
+
 def _grant(conn, p, account_id, token, action, owner_scope):
     require_enabled(conn)
+    if owner_scope and action == 'link':
+        require_sony_tested(conn, account_id)
     _, binding = authorization._context(conn, p, account_id, owner_scope, action, authorization.VERSION)
     grant = one(conn, '''select id from ps_app_link_authorizations where token_hash=%s
         and actor_user_id=%s and auth_session_id=%s and psn_account_id=%s and action=%s

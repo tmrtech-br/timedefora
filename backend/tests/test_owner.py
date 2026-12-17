@@ -149,6 +149,9 @@ def test_fluxo_de_validacao_do_console_do_proprietario(world, freeze, monkeypatc
     assert api.get(f'/owner/consoles/{cid}/review').json()['missing'] == ['Conclua o login Sony em Contas PSN.']
     with tx() as conn:
         conn.execute("update psn_accounts set status='linked', credentials_enc=%s where id=%s", (security.encrypt('{}'), acc['id']))
+    assert api.get(f'/owner/consoles/{cid}/review').json()['missing'] == ['Teste o login Sony em Contas PSN antes de enviar.']
+    with tx() as conn:
+        conn.execute('update psn_accounts set sony_tested_at=now() where id=%s', (acc['id'],))
     assert api.get(f'/owner/consoles/{cid}/review').json()['missing'] == [], api.get(f'/owner/consoles/{cid}/review').json()['missing']
     # sem aprovação não publica
     assert api.post(f'/owner/consoles/{cid}/publish').status_code == 409

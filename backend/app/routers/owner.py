@@ -138,7 +138,7 @@ def enrolled_owner(request: Request, p: Principal = Depends(invited_owner)) -> P
 def accounts(p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
         return jsonable(all_(conn, '''
-            select a.id, a.label, a.online_id, a.status, a.last_check_at, a.agent_id,
+            select a.id, a.label, a.online_id, a.status, a.last_check_at, a.agent_id, (a.sony_tested_at is not null) sony_tested,
                    coalesce(l.state,'incomplete') app_link_status,
                    coalesce(l.cleanup_pending,false) app_link_cleanup_pending from psn_accounts a
             left join psapp_links l on l.psn_account_id=a.id
@@ -856,6 +856,8 @@ def _setup_issues(conn, console_id, *, require_psn_login: bool = True) -> dict[s
             missing['psn'] = 'Cadastre a conta PSN e associe ao console.'
         elif require_psn_login and not one(conn, "select 1 from psn_accounts where id=%s and status='linked'", (psn_id,)):
             missing['psn'] = 'Conclua o login Sony em Contas PSN.'
+        elif require_psn_login and not one(conn, 'select 1 from psn_accounts where id=%s and sony_tested_at is not null', (psn_id,)):
+            missing['psn'] = 'Teste o login Sony em Contas PSN antes de enviar.'
         elif require_psn_login:
             gates = step2_state(conn, console_id)
             if not gates['psapp_linked']:
@@ -885,12 +887,14 @@ def step2_state(conn, console_id) -> dict:
     acc_id = c['owner_requested_psn_account_id'] or c['psn_account_id']
     account = one(conn, 'select status from psn_accounts where id=%s', (acc_id,)) if acc_id else None
     sony = bool(account and account['status'] == 'linked')
+    tested = bool(sony and one(conn, 'select 1 from psn_accounts where id=%s and sony_tested_at is not null', (acc_id,)))
     if psapp_inventory.get_settings(conn).get('psapp_link_enabled') is True and c['platform_code'] == 'PS5':
         app = bool(acc_id and _psapp_active(conn, acc_id))
         queried = bool(c['ps5_selection_id'] or c['owner_ps5_selection_id'] or ((c['owner_pending'] or {}).get('connection') or {}).get('ps5_selection_id'))
     else:
         app, queried = True, True      # recurso desligado / PS4: não aplicável
-    state = {'account_selected': bool(acc_id), 'sony_linked': sony, 'psapp_linked': app and sony, 'ps5_queried': queried and app and sony}
+    state = {'account_selected': bool(acc_id), 'sony_linked': sony, 'sony_tested': tested,
+             'psapp_linked': app and tested, 'ps5_queried': queried and app and tested}
     return {**state, 'can_continue': all(state.values())}
 
 
