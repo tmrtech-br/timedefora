@@ -13,8 +13,8 @@ export function ownerReturnPath(path?: string | null): string {
 export function OwnerActionRecovery({ code }: { code: string }) {
   if (code === 'owner_terms_outdated') return <Link className="btn primary sm" href="/proprietario/termos">Ler e aceitar termos</Link>;
   if (code === 'mfa_setup_required' || code === 'mfa_required') return <>
-    <Link className="btn primary sm" href={`/configuracoes?proximo=${encodeURIComponent(ownerReturnPath())}#mfa`}>
-      {code === 'mfa_setup_required' ? 'Ativar MFA nas Configurações' : 'Confirmar MFA nas Configurações'}
+    <Link className="btn primary sm" href={`/mfa?proximo=${encodeURIComponent(ownerReturnPath())}`}>
+      {code === 'mfa_setup_required' ? 'Ativar MFA' : 'Confirmar MFA'}
     </Link>
     <span className="small">Ao voltar, abra o vínculo novamente; senha e código PlayStation não serão guardados.</span>
   </>;

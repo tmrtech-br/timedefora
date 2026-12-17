@@ -1,5 +1,6 @@
 """MEL-0074 P3: orquestração privada; NPSSO nunca é persistido."""
 import hmac
+import logging
 from datetime import timedelta
 from psycopg.errors import DeadlockDetected, SerializationFailure
 from uuid import UUID
@@ -13,6 +14,8 @@ from ..core.errors import AppError, conflict, not_found
 from . import ps_app_link as authorization, psapp_link as data
 from .profile_policy import normalize_account
 from .settings_store import get_settings
+
+log = logging.getLogger(__name__)
 
 
 class ProofIn(BaseModel):
@@ -225,6 +228,8 @@ def confirm(p, account_id, body, *, owner_scope=False):
             schedule_refresh(conn, account_id)
             return row
     except Exception as error:
+        # Causa real só no log do servidor (sem dados da requisição); o cliente recebe código genérico.
+        log.warning('psapp_confirm_falhou tipo=%s codigo=%s', type(error).__name__, getattr(error, 'code', None))
         _cleanup(p, account_id, target, ref)
         with tx(p.user_id) as conn:
             audit_event(conn, 'psn.app_link.incomplete', 'psn_accounts', account_id)

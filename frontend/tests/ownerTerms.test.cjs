@@ -23,7 +23,7 @@ test('erro de termos do vínculo explica a recuperação', () => {
     'next/link': {}, 'next/navigation': {}, 'lucide-react': {},
     '@/components/DeviceArt': {}, '@/components/ui': {},
     '@/components/owner/OwnerActionRecovery': {},
-    '@/lib/api': { ApiError }, './PsAppLinkWizard.module.css': {},
+    '@/lib/api': { ApiError }, '@/components/Toaster': { toast() {} }, './PsAppLinkWizard.module.css': {},
   });
   assert.equal(wizard.friendlyError(new ApiError('owner_terms_outdated')),
     'Aceite a versão vigente dos termos do proprietário para continuar');
@@ -39,7 +39,7 @@ test('botões de recuperação levam a termos e Configurações com retorno inte
   }
   for (const code of ['owner_terms_outdated', 'mfa_setup_required', 'mfa_required']) {
     const html = renderToStaticMarkup(React.createElement(OwnerActionRecovery, { code }));
-    assert.match(html, code === 'owner_terms_outdated' ? /href="\/proprietario\/termos/ : /href="\/configuracoes\?proximo=%2Fproprietario#mfa"/);
+    assert.match(html, code === 'owner_terms_outdated' ? /href="\/proprietario\/termos/ : /href="\/mfa\?proximo=%2Fproprietario"/);
     assert.match(html, /class="btn/);
   }
   assert.equal(renderToStaticMarkup(React.createElement(OwnerActionRecovery, { code: 'forbidden' })), '');
