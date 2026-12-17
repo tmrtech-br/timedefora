@@ -1036,10 +1036,10 @@ export default function Consoles({ registration = false }: { registration?: bool
         ['Conta PSN', (r) => {
           const cb = r.cloud_binding as CloudBindingSummary | undefined;
           const psnLabel = (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo';
-          if (r.platform_code !== 'PS5' || !cb || cb.status === 'unsupported') return psnLabel;
-          return <div className="stack console-psn-cell" style={{ gap: 4 }}>
+          const showCloud = r.platform_code === 'PS5' && !!cb && cb.status !== 'unsupported';
+          return <div className="console-psn-cell">
             <span>{psnLabel}</span>
-            <StatusPill status={cb.status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[cb.status]} />
+            {showCloud && <StatusPill status={cb.status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[cb.status]} />}
           </div>;
         }], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos agora', (r) => currentGames(r as unknown as { current_assignments?: { title: string }[]; current_assignment?: { title: string } | null })],
         ['Ações', (r) => <div className="console-actions">
