@@ -1702,6 +1702,7 @@ class ConsoleRuntime:
                 last_frame = [None]
                 previous_menu = None
                 menu_attempts = 0
+                next_menu_attempt = 0.0
 
                 def authorized():
                     with self._lock:
@@ -1727,7 +1728,9 @@ class ConsoleRuntime:
                         previous_menu = None
 
                 def recover_game_menu(menu, circle_back):
-                    nonlocal previous_menu, menu_attempts
+                    nonlocal previous_menu, menu_attempts, next_menu_attempt
+                    if launcher.clock() < next_menu_attempt:
+                        return
                     if previous_menu != (menu, circle_back):
                         previous_menu = (menu, circle_back)
                         return
@@ -1741,6 +1744,8 @@ class ConsoleRuntime:
                             raise CloudLaunchError('game_menu_stuck', sent=True)
                         self.ensure_pad().press('circle')
                         menu_attempts += 1
+                        previous_menu = None
+                        next_menu_attempt = launcher.clock() + 6.0
                     log.info('ps5_cloud_menu acao=voltar tentativa=%d', menu_attempts)
 
                 def observe(game_menu=None):
