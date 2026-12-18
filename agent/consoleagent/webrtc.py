@@ -564,13 +564,16 @@ def connection_ice_servers(offer: dict, fallback: list) -> list:
 async def n12_admission(offer, link, config):
     """Reserva antes de trocar o peer, conservando-o em caso de recusa."""
     import psutil
-    from .n12_policy import initial_admission, source_compatible
+    from .n12_policy import initial_admission, source_compatible, source_profile_name
     from .n12_slots import NVENC_SLOTS
     from .video_quality import sample_gpu
     receiver = getattr(link, 'receiver', None)
     buffer = getattr(receiver, 'encoded', None)
     source_codec = getattr(getattr(receiver, '_session', None), 'codec', None)
     compatible = source_compatible(offer.get('sdp'), buffer) if source_codec == 'h264' else None
+    profile = source_profile_name(buffer) if compatible is True else None
+    if compatible is True and profile is None:
+        compatible = False
     fps = 60 if getattr(link, 'video_fps', 30) == 60 else 30
     def sustained_cpu():
         try:
@@ -587,7 +590,7 @@ async def n12_admission(offer, link, config):
         raise N12HostCapacity('Capacidade do host indisponível para iniciar vídeo.')
     from collections import Counter
     return {'mode': state.mode, 'reason': reason, 'slot': slot, 'config': config,
-            'fps': fps, 'metrics': Counter({reason: 1})}
+            'fps': fps, 'profile': profile or 'main', 'metrics': Counter({reason: 1})}
 
 
 async def n12_control(track, sender, context):
@@ -809,7 +812,7 @@ class WebRtcHub:
             quality = QualityExperiment()
         if n12_context is not None:
             from dataclasses import replace
-            quality = replace(quality, enabled=True, profile='main', source_resolution='inherit',
+            quality = replace(quality, enabled=True, profile=n12_context['profile'], source_resolution='inherit',
                               mode='passthrough' if n12_context['mode'] == 'passthrough' else 'encode',
                               mobile_capacity_fallback=True, max_kbps=max(10000, quality.max_kbps))
         quality_on = quality.enabled
@@ -1114,7 +1117,7 @@ class WebRtcHub:
                      self.max_kbps, ceiling_width, ceiling_fps)
             if quality.fast_start:
                 floor.bitrate = max_kbps * 1000   # #363: rota direta saudavel parte do teto efetivo (painel x experimento)
-        if ps5_h264 and not quality_on:
+        if (ps5_h264 or n12_context is not None) and not quality_on:
             try:
                 max_kbps = min(int(max_kbps), self.max_kbps)
             except (ValueError, TypeError, OverflowError):
@@ -1132,7 +1135,7 @@ class WebRtcHub:
             raise WebRtcUnavailable('Observador necessário para aplicar orçamento de vídeo.')
         if encoded is not None:
             if observed:
-                if quality_on:
+                if quality_on or n12_context is not None:
                     # Repasse não consegue reduzir a taxa da origem. Não começar
                     # enviando 10/15 Mbps por cima de um teto explícito de 6/8.
                     # Conservador até haver amostra real; REMB depois também é
@@ -1149,7 +1152,7 @@ class WebRtcHub:
                         grace_seconds=self.n8_remb_grace_seconds,
                         growth_seconds=self.n8_remb_growth_seconds, ceiling_bps=max_kbps * 1000)
                 connect_passthrough_feedback(video_sender, encoded,
-                    max_bitrate=max_kbps * 1000 if quality_on else None)
+                    max_bitrate=max_kbps * 1000 if (quality_on or n12_context is not None) else None)
                 if n12_context is not None:
                     entry['n12_task'] = asyncio.create_task(n12_control(encoded, video_sender, n12_context))
             else:

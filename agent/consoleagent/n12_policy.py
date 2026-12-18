@@ -150,3 +150,24 @@ def initial_admission(*, compatible, fps, cpu_percent, nvenc_percent, slots, con
             state, reason = decide(State(), Sample(now, compatible, fps, capacity,
                                                    cpu_percent, None, nvenc_percent), limits)
     return state, reason, reservation
+
+
+def source_profile_name(encoded_buffer):
+    """Perfil suportado pelo caminho de qualidade, derivado do SPS observado."""
+    from aiortc.sdp import H264Profile, parse_h264_profile_level_id
+    from remoteplay.media.encoded_h264 import START_CODE
+    if encoded_buffer is None:
+        return None
+    with encoded_buffer._lock:
+        sps = encoded_buffer._parameters.get(7)
+    if not sps:
+        return None
+    prefix = START_CODE.match(sps)
+    if prefix is None:
+        return None
+    try:
+        profile, _ = parse_h264_profile_level_id(sps[prefix.end()+1:prefix.end()+4].hex())
+    except (TypeError, ValueError):
+        return None
+    return {H264Profile.PROFILE_MAIN: 'main', H264Profile.PROFILE_HIGH: 'high',
+            H264Profile.PROFILE_CONSTRAINED_BASELINE: 'baseline'}.get(profile)

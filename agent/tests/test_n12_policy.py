@@ -316,3 +316,63 @@ async def test_passthrough_recovery_releases_nvenc_context():
     connect_passthrough_feedback(sender, track)
     await sender._next_encoded_frame(None, track)
     assert resets == [True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('sps,profile', [(b'\x4d\x40\x1f', '4d4028'), (b'\x64\x00\x1f', '640028')])
+async def test_webrtc_n12_starts_passthrough_for_compatible_sps(monkeypatch, sps, profile):
+    import av
+    import psutil
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from aiortc.sdp import SessionDescription
+    from types import SimpleNamespace
+    from consoleagent.config import N12Config
+    from consoleagent.webrtc import WebRtcHub
+    from consoleagent import perf_diagnostics, video_quality
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    from test_h264_main import main_codec
+    async def noop(*args):
+        pass
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
+    monkeypatch.setattr(perf_diagnostics, 'start_performance', lambda *a, **kw: None)
+    monkeypatch.setattr(psutil, 'cpu_percent', lambda interval: 90)
+    monkeypatch.setattr(video_quality, 'sample_gpu', lambda: {'nvenc_pct': 90})
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    hub = WebRtcHub(audio=False)
+    buffer = EncodedH264Buffer()
+    buffer._parameters[7] = b'\x00\x00\x00\x01\x67' + sps
+    receiver = SimpleNamespace(encoded=buffer, _session=SimpleNamespace(codec='h264'))
+    frame = av.VideoFrame(1280, 720, 'yuv420p')
+    link = SimpleNamespace(running=True, video_fps=30, video_max_width=1280,
+                           video_frame=lambda: frame, receiver=receiver,
+                           n12_auto_video=N12Config(enabled=True))
+    link.encoded_video_track = lambda fallback: buffer.make_track(lambda: None, fallback)
+    try:
+        peer.addTransceiver('video', direction='recvonly')
+        offer = SessionDescription.parse((await peer.createOffer()).sdp)
+        codec = main_codec()
+        codec.parameters['profile-level-id'] = profile
+        offer.media[0].rtp.codecs = [codec]
+        offer.media[0].fmt = [110]
+        await hub.answer('c1', 's1', {'type': 'offer', 'sdp': str(offer), 'max_kbps': 10000}, link)
+        entry = hub.peers['c1']
+        assert entry['video'].fallback is False
+        assert entry['n12_slot'] is None
+        assert entry['n12_metrics']['rede_desconhecida'] == 1
+    finally:
+        await hub.close('c1')
+        for entry in hub._closing.get('c1', ()):
+            await entry['closing_task']
+        await peer.close()
+
+
+def test_source_profile_is_derived_from_sps():
+    from consoleagent.n12_policy import source_profile_name
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    buffer = EncodedH264Buffer()
+    assert source_profile_name(buffer) is None
+    buffer._parameters[7] = b'\x00\x00\x00\x01\x67\x4d\x40\x1f'
+    assert source_profile_name(buffer) == 'main'
+    buffer._parameters[7] = b'\x00\x00\x00\x01\x67\x64\x00\x1f'
+    assert source_profile_name(buffer) == 'high'
