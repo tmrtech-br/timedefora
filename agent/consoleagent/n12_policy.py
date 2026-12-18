@@ -16,6 +16,7 @@ class Sample:
     nvenc_sessions: Optional[int]
     cpu_percent: Optional[float]
     network_bad: Optional[bool]
+    nvenc_percent: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class Limits:
     cooldown_seconds: float = 60.0
     max_sample_gap: float = 2.0
     cpu_percent: float = 70.0
+    nvenc_percent: float = 60.0
     nvenc_30_sessions: int = 4
     nvenc_60_sessions: int = 2
 
@@ -49,7 +51,9 @@ def decide(state: State, sample: Sample, limits: Limits = Limits()):
     state = replace(state, last_sample=sample.now)
     capacity = limits.nvenc_60_sessions if sample.fps == 60 else limits.nvenc_30_sessions
     nvenc_available = (type(sample.nvenc_sessions) is int
-                       and 0 <= sample.nvenc_sessions < capacity)
+                       and 0 <= sample.nvenc_sessions < capacity
+                       and sample.nvenc_percent is not None
+                       and 0 <= sample.nvenc_percent < limits.nvenc_percent)
     if sample.compatible is not True:
         cause = 'sps_indisponivel' if sample.compatible is None else 'perfil_incompativel'
         if nvenc_available:

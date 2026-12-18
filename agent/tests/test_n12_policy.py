@@ -4,7 +4,7 @@ from consoleagent.n12_policy import Sample, State, decide
 
 
 def sample(now, **kwargs):
-    base = Sample(now, True, 30, 0, 20, False)
+    base = Sample(now, True, 30, 0, 20, False, 10)
     return replace(base, **kwargs)
 
 
@@ -76,3 +76,9 @@ def test_n12_console_config_is_off_by_default_and_validated():
     for raw in ({'enabled': 1}, {'bad_seconds': 9}, {'cooldown_seconds': 1}, {'cpu_limit': float('nan')}, {'other': 1}):
         with pytest.raises(ConfigError):
             N12Config.from_local(raw)
+
+
+def test_unknown_or_saturated_nvenc_is_not_selected():
+    for load in (None, 60, 100):
+        state, reason = decide(State(), sample(0, compatible=False, nvenc_percent=load, cpu_percent=20))
+        assert (state.mode, reason) == ('software', 'perfil_incompativel_cpu')
