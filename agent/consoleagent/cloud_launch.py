@@ -208,7 +208,8 @@ class CloudLauncher:
         result = query_inventory(self.client, self.duid)
         return set(result['codes']) if result['result'] == 'success' and result['codes'] else None
 
-    def open(self, title_id, *, reservation_id, authorized, observe, progress=lambda message: None):
+    def open(self, title_id, *, reservation_id, authorized, observe, observe_completed=None,
+             progress=lambda message: None):
         """None autoriza fallback SOMENTE sem POST. Demais falhas nunca navegam."""
         if not authorized():
             raise CloudLaunchError('unauthorized')
@@ -229,9 +230,12 @@ class CloudLauncher:
                          and previous['title_id'] == expected and previous['state'] in {'confirmed', 'failed'})
             if duplicate:
                 if previous['state'] == 'failed':
-                    raise CloudLaunchError('command_failed', sent=True)
+                    reason = ('game_menu_stuck' if previous.get('failure_reason') == 'game_menu_stuck'
+                              else 'command_failed')
+                    raise CloudLaunchError(reason, sent=True)
                 return self._observe(previous, expected, authorized, observe, progress,
-                                     completed=True, quarantine_on_failure=False)
+                                     completed=True, quarantine_on_failure=False,
+                                     observe_completed=observe_completed)
             try:
                 inventory = self._inventory()
             except Exception:
@@ -279,7 +283,8 @@ class CloudLauncher:
                 raise CloudLaunchError('submission_unknown', sent=True, blocked_until=row['blocked_until'])
             row['command_id'] = body['commandId']
             self.journal.save(row)
-            return self._observe(row, expected, authorized, observe, progress, timing=timing)
+            return self._observe(row, expected, authorized, observe, progress,
+                                 timing=timing, observe_completed=observe_completed)
 
     def _inconclusive(self, row, timing=None, *, reason='unconfirmed', result='inconclusivo'):
         row.update(state='inconclusive', blocked_until=self.wall_clock() + self.inconclusive_seconds)
@@ -288,7 +293,7 @@ class CloudLauncher:
         self._tempo(row, timing, 'fim', result=result, reason=reason)
 
     def _observe(self, row, expected, authorized, observe, progress, completed=False,
-                 quarantine_on_failure=True, timing=None):
+                 quarantine_on_failure=True, timing=None, observe_completed=None):
         deadline = self.clock() + self.observation_seconds
         consecutive = 0
         wrong_title_seen = False
@@ -323,7 +328,7 @@ class CloudLauncher:
                         raise CloudLaunchError('command_failed', sent=True)
                     if state == 'completed':
                         completed, poll_status = True, False
-                p = observe()
+                p = observe_completed() if completed and observe_completed is not None else observe()
                 valid = (isinstance(p, Presence) and p.online is True and p.title_id == expected)
                 if valid and timing is not None and not timing['presence_seen']:
                     timing['presence_seen'] = True
@@ -347,10 +352,14 @@ class CloudLauncher:
                 reason, result = 'cancelled', 'cancelado'
             elif isinstance(error, CloudLaunchError) and error.reason in (
                     'unauthorized', 'status_unavailable', 'command_failed', 'wrong_title',
-                    'unconfirmed', 'journal_unavailable'):
+                    'unconfirmed', 'journal_unavailable', 'game_menu_stuck'):
                 reason = error.reason
                 if reason == 'unauthorized':
                     result = 'cancelado'
+            if completed and reason == 'game_menu_stuck':
+                # O comando terminou e a observação confirmou o título no menu.
+                row.update(state='failed', blocked_until=0, failure_reason=reason)
+                self.journal.save(row)
             if row['state'] == 'failed':
                 result = 'falhou'
                 self._tempo(row, timing, 'fim', result=result, reason=reason)
