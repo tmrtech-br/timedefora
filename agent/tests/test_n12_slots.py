@@ -1,0 +1,60 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+from consoleagent.n12_slots import NvencSlots
+
+
+def test_mixed_fps_and_idempotent_release():
+    slots = NvencSlots()
+    fast = slots.try_acquire(60)
+    first = slots.try_acquire(30)
+    second = slots.try_acquire(30)
+    assert fast and first and second and slots.used() == 4
+    assert slots.try_acquire(30) is None
+    fast.release()
+    fast.release()
+    assert slots.used() == 2
+    assert slots.try_acquire(60)
+
+
+def test_competing_reservations_do_not_exceed_capacity():
+    slots = NvencSlots()
+    barrier = Barrier(20)
+
+    def reserve(_):
+        barrier.wait()
+        return slots.try_acquire(30)
+
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        reservations = list(pool.map(reserve, range(20)))
+    assert sum(item is not None for item in reservations) == 4
+    assert slots.used() == 4
+
+
+def test_encoder_lifecycle_tracks_open_and_release(monkeypatch):
+    from consoleagent import video_encoder
+    slots = NvencSlots()
+    monkeypatch.setattr('consoleagent.n12_slots.NVENC_SLOTS', slots)
+    encoder = video_encoder.HardwareH264(6000, None, 'nvenc')
+    context = object()
+    monkeypatch.setattr(encoder, '_open_hardware', lambda frame, bitrate: context)
+    encoder.codec = encoder._open(None, 1000000)
+    assert slots.used() == 1
+    encoder.reset()
+    assert slots.used() == 0
+    encoder.reset()
+    assert slots.used() == 0
+
+
+def test_encoder_open_failure_does_not_leak_slot(monkeypatch):
+    import pytest
+    from consoleagent import video_encoder
+    slots = NvencSlots()
+    monkeypatch.setattr('consoleagent.n12_slots.NVENC_SLOTS', slots)
+    encoder = video_encoder.HardwareH264(6000, None, 'nvenc')
+    def fail(frame, bitrate):
+        raise ValueError('falha')
+    monkeypatch.setattr(encoder, '_open_hardware', fail)
+    with pytest.raises(ValueError):
+        encoder._open(None, 1000000)
+    assert slots.used() == 0

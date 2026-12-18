@@ -177,6 +177,7 @@ class HardwareH264(PresetH264):
         super().__init__(max_kbps, preset or 'veryfast', limit_bitrate)
         self.hardware = hardware
         self._opened_at = 0.0
+        self._nvenc_slot = None
         # Experimental, process opt-in; unset restores the existing p4 baseline.
         self.nvenc_preset = os.environ.get('CONSOLEAGENT_NVENC_PRESET', 'p4')
         if self.nvenc_preset not in {f'p{i}' for i in range(1, 8)}:
@@ -192,9 +193,22 @@ class HardwareH264(PresetH264):
     def _open(self, frame, bitrate):
         if self.hardware:
             context = self._open_hardware(frame, bitrate)
+            if self.hardware == 'nvenc':
+                from .n12_slots import NVENC_SLOTS
+                self._nvenc_slot = NVENC_SLOTS.track_open(self._frame_rate())
             self._opened_at = time.monotonic()
             return context
         return super()._open(frame, bitrate)
+
+    def reset(self):
+        super().reset()  # O contexto deve ser descartado antes de liberar o slot.
+        slot, self._nvenc_slot = getattr(self, '_nvenc_slot', None), None
+        if slot is not None:
+            slot.release()
+
+    def __del__(self):
+        # O aiortc descarta o encoder ao encerrar o sender, sem chamar reset.
+        self.reset()
 
     def _open_hardware(self, frame, bitrate):
         level = None
