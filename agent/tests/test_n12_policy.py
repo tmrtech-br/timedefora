@@ -111,3 +111,24 @@ async def test_no_h264_rejects_only_new_connection_when_enabled(monkeypatch):
     link.n12_auto_video = N12Config()
     assert await hub.answer('c1', 'new', offer, link) == ({}, 'ok')
     assert called
+
+
+def test_initial_admission_reserves_atomically_or_uses_software():
+    from consoleagent.config import N12Config
+    from consoleagent.n12_policy import initial_admission
+    from consoleagent.n12_slots import NvencSlots
+    slots = NvencSlots()
+    kwargs = dict(compatible=None, fps=30, cpu_percent=20, nvenc_percent=10,
+                  slots=slots, config=N12Config(enabled=True), now=1)
+    reservations = []
+    for _ in range(4):
+        state, _, slot = initial_admission(**kwargs)
+        assert state.mode == 'nvenc' and slot is not None
+        reservations.append(slot)
+    state, reason, slot = initial_admission(**kwargs)
+    assert (state.mode, reason, slot) == ('software', 'sps_indisponivel_cpu', None)
+    kwargs['cpu_percent'] = 70
+    state, reason, slot = initial_admission(**kwargs)
+    assert (state.mode, reason, slot) == ('reject', 'capacidade_host', None)
+    for slot in reservations:
+        slot.release()

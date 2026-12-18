@@ -129,3 +129,24 @@ def offer_has_h264(offer_sdp):
                    for media in offer.media)
     except (TypeError, ValueError, AttributeError, IndexError):
         return False
+
+
+def initial_admission(*, compatible, fps, cpu_percent, nvenc_percent, slots, config, now):
+    """Decide e reserva capacidade local antes de admitir uma conexão nova."""
+    limits = Limits(cpu_percent=config.cpu_limit, nvenc_percent=config.nvenc_limit,
+                    bad_seconds=config.bad_seconds, good_seconds=config.good_seconds,
+                    cooldown_seconds=config.cooldown_seconds, max_sample_gap=config.max_sample_gap)
+    # O contador usa unidades de 720p30; uma sessão 60 consome duas.
+    usage = slots.used()
+    sessions = usage if fps == 30 else (usage + 1) // 2
+    state, reason = decide(State(), Sample(now, compatible, fps, sessions,
+                                           cpu_percent, None, nvenc_percent), limits)
+    reservation = None
+    if state.mode == 'nvenc':
+        reservation = slots.try_acquire(fps)
+        if reservation is None:
+            # Outra conexão reservou após a amostra; refazer sob capacidade cheia.
+            capacity = limits.nvenc_30_sessions if fps == 30 else limits.nvenc_60_sessions
+            state, reason = decide(State(), Sample(now, compatible, fps, capacity,
+                                                   cpu_percent, None, nvenc_percent), limits)
+    return state, reason, reservation
