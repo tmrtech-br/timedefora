@@ -17,6 +17,8 @@ import OwnerPsn from './OwnerPsn';
 import OwnerConsoleProfile from './OwnerConsoleProfile';
 import OwnerGames, { OwnerPrice, type GameWindow } from './OwnerGames';
 import OwnerHours from './OwnerHours';
+import AgentNotice from './AgentNotice';
+import { canAdvanceStep2, step2Items, type AgentState, type Step2 } from './step2';
 import { DraftFieldsContext, useDraftValue, type RegistrationDraft } from './registrationDraft';
 import { OWNER_RENTAL_ONLY_NOTICE, type OwnerConsole, type PsnAccount } from './shared';
 import { CLOUD_STATUS_LABEL } from '@/lib/ps5Cloud';
@@ -39,7 +41,7 @@ const PLATFORM_LABELS: Record<string, string> = {
   PS5: 'PlayStation 5 (PS5)',
 };
 type ConsoleFields = typeof EMPTY_CONSOLE;
-type Review = { status: string; missing: string[]; tests_validated?: boolean;
+type Review = { status: string; missing: string[]; tests_validated?: boolean; agent_state?: AgentState; step2?: Step2;
   publication_games?: { detection?: { total_count: number; recognized_count: number } };
   setup: { connection: boolean; psn: boolean; games: boolean; price: boolean; availability: boolean } };
 
@@ -235,9 +237,9 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
     setAdvancing(true);
     try {
       const state = await get<Review>(`${path}/review`);
-      const ready = index === USE ? state.setup?.psn : index === GAMES ? state.setup?.games : state.setup?.price;
+      const ready = index === USE ? state.setup?.psn && canAdvanceStep2(state.step2, state.agent_state) : index === GAMES ? state.setup?.games : state.setup?.price;
       if (ready) advance();
-      else toast('error', index === USE ? 'Vincule a conta PSN e conclua o login Sony para continuar.'
+      else toast('error', index === USE ? 'Escolha a conta PSN do console e conclua o login Sony e o teste (e o PlayStation App, quando o agente estiver liberado) para continuar.'
         : index === GAMES ? 'Vincule pelo menos um jogo a um período para continuar.' : 'Salve o preço antes de continuar.');
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Não foi possível conferir a etapa.');
@@ -261,7 +263,9 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   }
   const picker = { consoles: current ? [current] : [], selected: id ?? '', setSelected: () => {} };
   // Botão principal de cada etapa: dentro do cartão, à esquerda, como em "Dados do console".
-  const validateButton = <button type="button" className="btn primary" disabled={advancing} onClick={() => void validateAndAdvance()}>
+  const useBlocked = index === USE && !!review.data && !(review.data.setup?.psn && canAdvanceStep2(review.data.step2, review.data.agent_state));
+  const validateButton = <button type="button" className="btn primary" disabled={advancing || useBlocked}
+    title={useBlocked ? 'Conclua os itens pendentes da lista acima para continuar.' : undefined} onClick={() => void validateAndAdvance()}>
     Salvar e continuar <ArrowRight size={16} aria-hidden /></button>;
   const nextButton = <button type="button" className="btn primary" onClick={() => move(index + 1)}>Avançar <ArrowRight size={16} aria-hidden /></button>;
   if (featureState.loading) return <Loading />;
@@ -288,7 +292,11 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
             {index === DATA && <ConsoleForm console={current} onSave={saveConsole} />}
             {current && index === CONNECTION && <OwnerConnection console={current} wizard onSaved={advance} onGoToTest={canTest ? () => move(TEST) : undefined} />}
             {current && index === USE && (['PS4', 'PS5'].includes(current.platform_code)
-              ? <><OwnerPsn {...picker} wizard accounts={accounts} reloadAccounts={refresh} reloadConsoles={refresh} onSaveDraft={saveDraft} actions={validateButton} />
+              ? <><OwnerPsn {...picker} wizard accounts={accounts} reloadAccounts={refresh} reloadConsoles={refresh} onSaveDraft={saveDraft} actions={<>
+                {review.data?.step2 && <ul className="stack small" style={{ gap: 4, margin: 0, padding: 0, listStyle: 'none' }} aria-label="Pendências da etapa">
+                  {step2Items(review.data.step2, current.platform_code === 'PS5').map((item) => <li key={item.key}>
+                    <span aria-hidden>{item.done ? '✓' : '○'}</span> {item.label}</li>)}</ul>}
+                {validateButton}</>} />
                 <OwnerConsoleProfile key={current.id} console={current} accounts={accounts} /></>
               : <div className="card stack"><p className="small muted" style={{ margin: 0 }}>Esta plataforma não usa conta PSN.</p>
                 <div className="owner-step-actions">{validateButton}</div></div>)}

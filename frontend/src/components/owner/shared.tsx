@@ -1,9 +1,10 @@
 'use client';
 import { Field } from '@/components/ui';
 import type { CloudBindingSummary } from '@/lib/ps5Cloud';
+import type { AgentState } from './step2';
 
 export type OwnerConsole = {
-  id: string; code: string; name: string; platform_code: string; agent_id: string | null; is_published: boolean; status: string;
+  id: string; code: string; name: string; platform_code: string; agent_id: string | null; agent_state?: AgentState; is_published: boolean; status: string;
   owner_requested_psn_account_id?: string | null; psn_account_id?: string | null; review_status?: string; review_notes?: string;
   approved_at?: string | null; model?: string; location?: string; description?: string; serial_number?: string | null;
   pending?: {
@@ -12,7 +13,7 @@ export type OwnerConsole = {
   };
   cloud_binding?: CloudBindingSummary;
 };
-export type PsnAccount = { id: string; label: string; online_id: string | null; status: string; agent_id: string | null; app_link_status?: string; app_link_cleanup_pending?: boolean };
+export type PsnAccount = { id: string; label: string; online_id: string | null; status: string; agent_id: string | null; sony_tested?: boolean; app_link_status?: string; app_link_cleanup_pending?: boolean };
 
 export const REVIEW_LABEL: Record<string, string> = {
   draft: 'Rascunho', submitted: 'Em análise', approved: 'Aprovado', changes_pending: 'Alterações não enviadas', rejected: 'Reprovado',
