@@ -109,16 +109,12 @@ def _owner(username='dono_valida'):
 
 
 def _staff_apply_connection(admin, cid, payload):
-    """Cenário de teste: aplica a conexão como a equipe fazia antes do card 396 (hoje a rota admin recusa console de proprietário;
-    o aplicar do proprietário exige o agente real). Solta o dono só durante a chamada."""
-    with tx() as conn:
-        owner = conn.execute('select owner_user_id o from consoles where id=%s', (cid,)).fetchone()['o']
-        conn.execute('update consoles set owner_user_id=null where id=%s', (cid,))
-    try:
+    """Cenário de teste: aplica a conexão como a equipe fazia antes do card 396 (hoje a rota admin recusa console de proprietário).
+    Desliga só o guard durante a chamada para exercitar o serviço de conexão; o guard tem testes próprios."""
+    from app.routers import admin as admin_routes
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(admin_routes, '_deny_owner_console', lambda *a, **k: None)
         return admin.put(f'/admin/consoles/{cid}/connection', json=payload)
-    finally:
-        with tx() as conn:
-            conn.execute('update consoles set owner_user_id=%s where id=%s', (owner, cid))
 
 
 def _create_existing_ps4_console(user_id, code, name):

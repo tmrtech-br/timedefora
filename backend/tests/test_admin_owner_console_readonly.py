@@ -92,6 +92,8 @@ def test_alerta_so_para_admin_e_inclui_console_publicado_sem_agente(world):
     owner_api, user = _owner('dono_alerta_pub')
     cid = str(_create_existing_ps4_console(user['id'], 'AL-02', 'PS4 publicado')['id'])
     with tx() as conn:
+        conn.execute('''update console_connection_configs set video_validated_at=now(), audio_validated_at=now(), control_validated_at=now(),
+                        heartbeat_validated_at=now(), validated_at=now() where console_id=%s''', (cid,))
         conn.execute('update consoles set is_published=true where id=%s', (cid,))
     assert owner_api.get('/admin/owner-reviews/agent-pending').status_code == 403
     client = login(make_user('cliente_alerta', roles=('client',)))
