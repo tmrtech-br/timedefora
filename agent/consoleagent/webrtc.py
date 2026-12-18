@@ -956,7 +956,8 @@ class WebRtcHub:
                                   frame_rate_source=(lambda: decoded.frame_rate) if source_60 else None,
                                   quality_experiment=quality, floor_source=floor_source, congestion_source=congestion_source)
             try:
-                encoder = encoder_for(codec, max_kbps, **options, mobile_capacity=mobile_capacity)
+                encoder = encoder_for(codec, max_kbps, **options, mobile_capacity=mobile_capacity,
+                    mobile_nvenc=n12_context is not None and n12_context['mode'] == 'nvenc')
             except ValueError as error:
                 if mobile_capacity is None:
                     raise

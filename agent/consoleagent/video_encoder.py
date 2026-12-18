@@ -241,7 +241,7 @@ class HardwareH264(PresetH264):
         context.max_b_frames = 0
         rb = str(bitrate)
         if self.hardware == 'nvenc':
-            context.options = {'profile': 'baseline', 'level': level, 'preset': self.nvenc_preset, 'tune': 'ull',
+            context.options = {'profile': getattr(self, 'profile', 'Baseline').lower(), 'level': level, 'preset': self.nvenc_preset, 'tune': 'ull',
                                'rc': 'cbr', 'forced-idr': '1', 'zerolatency': '1',
                                'rc-lookahead': '0', 'delay': '0', 'maxrate': rb, 'bufsize': rb}
         else:
@@ -285,6 +285,21 @@ class HardwareH264(PresetH264):
             self._pending_recreation_reason = 'hardware_fallback'
             self.reset()
             yield from super()._encode_frame(frame, True)
+
+
+class CapacityNVENC(HardwareH264):
+    """Encoder NVENC limitado à capacidade H.264 negociada pelo navegador."""
+    def __init__(self, max_kbps, preset, capacity):
+        super().__init__(min(max_kbps, capacity.max_kbps), preset, 'nvenc', True)
+        self.capacity = capacity
+        self.profile = capacity.profile
+        self.level = str(capacity.level)
+        self.max_bitrate = max(1, min(int(max_kbps), capacity.max_kbps)) * 1000
+        self.min_bitrate = 1
+        self.target_bitrate = 2_500_000
+
+    def _frame_rate(self):
+        return min(super()._frame_rate(), self.capacity.fps)
 
 
 class MainH264(PresetH264):
@@ -508,13 +523,13 @@ class QualityNVENC(HardwareH264):
 
 def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False,
                 ps5_h264=False, frame_rate_source=None, quality_experiment=None, floor_source=None,
-                congestion_source=None, mobile_capacity=None):
+                congestion_source=None, mobile_capacity=None, mobile_nvenc=False):
     if mobile_capacity is not None:
         if (aiortc.__version__ != '1.17.0' or codec.mimeType.lower() != 'video/h264'
                 or {k: str(v) for k, v in codec.parameters.items()}
                 != {k: str(v) for k, v in mobile_capacity.codec.parameters.items()}):
             raise ValueError('Codec diferente da capacidade H.264 negociada.')
-        encoder = CapacityH264(max_kbps, preset, mobile_capacity)
+        encoder = (CapacityNVENC if mobile_nvenc else CapacityH264)(max_kbps, preset, mobile_capacity)
     elif quality_experiment is not None and quality_experiment.enabled:
         if aiortc.__version__ != '1.17.0' or codec.mimeType.lower() != 'video/h264':
             raise ValueError('Experimento requer H.264 e aiortc 1.17.0.')

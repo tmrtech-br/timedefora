@@ -176,3 +176,13 @@ async def test_capacity_refusal_preserves_existing_peer_even_for_same_session(mo
     with pytest.raises(webrtc.N12HostCapacity):
         await hub.answer('c1', 'same', offer, SimpleNamespace(n12_auto_video=N12Config(enabled=True)))
     assert hub.peers['c1'] is previous
+
+
+def test_mobile_nvenc_follows_negotiated_profile():
+    from types import SimpleNamespace
+    from consoleagent.video_encoder import encoder_for, CapacityNVENC
+    codec = SimpleNamespace(mimeType='video/H264', parameters={'profile-level-id': '42e01f', 'packetization-mode': '1'})
+    capacity = SimpleNamespace(codec=codec, max_kbps=4000, fps=30, profile='Baseline', level=31)
+    encoder = encoder_for(codec, 6000, mobile_capacity=capacity, mobile_nvenc=True)
+    assert isinstance(encoder, CapacityNVENC)
+    assert encoder.profile == 'Baseline' and encoder.max_bitrate == 4000000
