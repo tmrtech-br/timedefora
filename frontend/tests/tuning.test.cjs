@@ -201,3 +201,24 @@ test('MEL-0132: eixorapido desligado por padrão, ?eixorapido=1 liga e ?eixorapi
   assert.equal(readTuning('', s).fastAxes, false);
   assert.equal(readTuning('?eixorapido=invalido', s).fastAxes, false);
 });
+
+test('experimento Android: somente vídeo com flag explícita recebe dicas de baixa latência', () => {
+  const android = 'Mozilla/5.0 (Linux; Android 14) Chrome/120';
+  for (const [ua, query, kind, expected] of [
+    [android, '?androidplayout=1', 'video', true], [android, '', 'video', false],
+    [android, '?androidplayout=1', 'audio', false],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari/605', '?androidplayout=1', 'video', false],
+    ['Mozilla/5.0 (Windows NT 10.0) Chrome/120', '?androidplayout=1', 'video', false],
+  ]) {
+    const receiver = { jitterBufferTarget: 80, playoutDelayHint: 0.2 };
+    applyJitterTarget(receiver, null, { userAgent: ua, search: query, kind });
+    assert.equal(receiver.jitterBufferTarget, expected ? 0 : 80);
+    assert.equal(receiver.playoutDelayHint, expected ? 0 : 0.2);
+  }
+  const unsupported = {};
+  applyJitterTarget(unsupported, null, { userAgent: android, search: '?androidplayout=1', kind: 'video' });
+  assert.deepEqual(unsupported, {});
+  const rejected = { set jitterBufferTarget(_) { throw Error(); }, playoutDelayHint: 1 };
+  assert.doesNotThrow(() => applyJitterTarget(rejected, null, { userAgent: android, search: '?androidplayout=1', kind: 'video' }));
+  assert.equal(rejected.playoutDelayHint, 0);
+});

@@ -98,9 +98,17 @@ export function separateAudioMsid(sdp: string, enabled: boolean): string {
 }
 
 /** Alvo menor para a fila de vídeo/áudio do navegador; sem suporte, não faz nada. */
-export function applyJitterTarget(receiver: unknown, ms: number | null): void {
-  if (ms === null || !receiver || typeof receiver !== 'object' || !('jitterBufferTarget' in receiver)) return;
-  try { (receiver as { jitterBufferTarget: number }).jitterBufferTarget = ms; } catch { /* valor recusado */ }
+export function applyJitterTarget(receiver: unknown, ms: number | null, experiment?: { userAgent: string; search: string; kind: string }): void {
+  if (!receiver || typeof receiver !== 'object') return;
+  const androidVideo = experiment?.kind === 'video' && /Android/i.test(experiment.userAgent)
+    && new URLSearchParams(experiment.search).get('androidplayout') === '1';
+  const target = androidVideo ? 0 : ms;
+  if (target !== null && 'jitterBufferTarget' in receiver) {
+    try { (receiver as { jitterBufferTarget: number }).jitterBufferTarget = target; } catch { /* valor recusado */ }
+  }
+  if (androidVideo && 'playoutDelayHint' in receiver) {
+    try { (receiver as { playoutDelayHint: number }).playoutDelayHint = 0; } catch { /* valor recusado */ }
+  }
 }
 
 /** Prende o ponteiro; com `raw`, sem a aceleração do sistema, voltando ao modo comum se não houver suporte. */

@@ -279,7 +279,8 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         const { jitterMs, separateAudio } = currentTuning();
         conn.ontrack = (e) => {
           if (closed || attemptFailed) return;
-          applyJitterTarget(e.receiver, jitterMs);
+          applyJitterTarget(e.receiver, jitterMs, { userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
+            search: window.location?.search ?? '', kind: e.track.kind });
           tracks.push(e.track);
           // iPhone/iPad (Safari e Chrome do iOS usam WebKit): acrescentar a trilha de vídeo a um MediaStream que já está
           // no <video> (ex.: o áudio chegou primeiro) NÃO atualiza a imagem — fica tela preta com som. Religa sempre
