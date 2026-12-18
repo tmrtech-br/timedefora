@@ -108,6 +108,19 @@ def _owner(username='dono_valida'):
     return api, user
 
 
+def _staff_apply_connection(admin, cid, payload):
+    """Cenário de teste: aplica a conexão como a equipe fazia antes do card 396 (hoje a rota admin recusa console de proprietário;
+    o aplicar do proprietário exige o agente real). Solta o dono só durante a chamada."""
+    with tx() as conn:
+        owner = conn.execute('select owner_user_id o from consoles where id=%s', (cid,)).fetchone()['o']
+        conn.execute('update consoles set owner_user_id=null where id=%s', (cid,))
+    try:
+        return admin.put(f'/admin/consoles/{cid}/connection', json=payload)
+    finally:
+        with tx() as conn:
+            conn.execute('update consoles set owner_user_id=%s where id=%s', (owner, cid))
+
+
 def _create_existing_ps4_console(user_id, code, name):
     from app.routers import admin
 
@@ -411,7 +424,7 @@ def test_com_teste_aprovado_segue_e_alterar_conexao_invalida(world, freeze, monk
     api, admin, user, cid, agent, acc1 = _approved_owner_console(world, freeze, 'com_teste')
     gid = str(world['game']['id'])
     now = timeutil.now()
-    configured = admin.put(f'/admin/consoles/{cid}/connection', json={
+    configured = _staff_apply_connection(admin, cid, {
         'method': 'remote_play_native', 'network_route': 'internet_psn',
         'agent_id': agent, 'psn_account_id': acc1, 'console_identifier': 'PS4-TESTE',
         'resolution': '720p', 'fps': 30,
@@ -471,7 +484,7 @@ def test_proposta_em_console_nunca_aprovado_invalida_apenas_quando_muda(world):
         acc1 = insert(conn, 'psn_accounts', {'agent_id': agent['id'], 'label': 'psn-1', 'status': 'linked', 'sony_tested_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc), 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
         acc2 = insert(conn, 'psn_accounts', {'agent_id': agent['id'], 'label': 'psn-2', 'status': 'linked', 'sony_tested_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc), 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
     assert api.put(f'/owner/consoles/{cid}/connection', json={'psn_account_id': str(acc1['id'])}).status_code == 200
-    configured = admin.put(f'/admin/consoles/{cid}/connection', json={
+    configured = _staff_apply_connection(admin, cid, {
         'method': 'remote_play_native', 'network_route': 'internet_psn',
         'agent_id': str(agent['id']), 'psn_account_id': str(acc1['id']),
         'console_identifier': 'PS4-1', 'resolution': '720p', 'fps': 30,
@@ -511,7 +524,7 @@ def test_diagnostics_preserva_configuracao_ao_aplicar_conta_psn(world, freeze, m
         'internal_host': '192.0.2.1' if proposal in ('psn_only', 'host_change') else None,
         'low_latency': False, 'audio_enabled': False, 'video_encoder': 'software',
     }
-    configured = admin.put(f'/admin/consoles/{cid}/connection', json=settings)
+    configured = _staff_apply_connection(admin, cid, settings)
     assert configured.status_code == 200, configured.text
     with tx() as conn:
         conn.execute("update consoles set owner_pending=owner_pending - 'connection' where id=%s", (cid,))
@@ -568,7 +581,7 @@ def test_lista_reconhecimentos_pendentes_para_aprovacao(world, freeze):
     api, admin, _, cid, agent, acc1 = _approved_owner_console(world, freeze, 'lista_det')
     gid = str(world['game']['id'])
     now = timeutil.now()
-    assert admin.put(f'/admin/consoles/{cid}/connection', json={
+    assert _staff_apply_connection(admin, cid, {
         'method': 'remote_play_native', 'network_route': 'internet_psn',
         'agent_id': agent, 'psn_account_id': acc1, 'console_identifier': 'PS4-TESTE',
         'resolution': '720p', 'fps': 30,
@@ -637,10 +650,7 @@ def test_diagnostico_recusa_com_sessao_ativa_e_aceita_sem_sessao(world, freeze):
         sess = conn.execute('select id, status from game_sessions where reservation_id=%s', (rid,)).fetchone()
         assert sess and sess['status'] in ('ready', 'active')
 
-    r_admin = admin.post(f'/admin/consoles/{cid}/diagnostic-runs')
-    assert r_admin.status_code == 409, r_admin.text
-    assert r_admin.json()['code'] == 'active_session'
-    assert r_admin.json()['detail'] == 'Há uma sessão em andamento neste console.'
+    assert admin.post(f'/admin/consoles/{cid}/diagnostic-runs').status_code == 403   # card 396: equipe não roda diagnóstico em console de proprietário
 
     r_owner = owner_api.post(f'/owner/consoles/{cid}/diagnostics')
     assert r_owner.status_code == 409, r_owner.text
@@ -652,10 +662,6 @@ def test_diagnostico_recusa_com_sessao_ativa_e_aceita_sem_sessao(world, freeze):
         assert sess_after['status'] == sess['status']
         assert conn.execute('select count(*) n from console_diagnostic_runs where console_id=%s', (cid,)).fetchone()['n'] == 0
         conn.execute("update game_sessions set status='ended', ended_at=%s where id=%s", (at(2, 8, 30), sess['id']))
-
-    ok_admin = admin.post(f'/admin/consoles/{cid}/diagnostic-runs')
-    assert ok_admin.status_code == 202, ok_admin.text
-    assert admin.post(f"/admin/consoles/{cid}/diagnostic-runs/{ok_admin.json()['id']}/cancel").status_code == 200
 
     ok_owner = owner_api.post(f'/owner/consoles/{cid}/diagnostics')
     assert ok_owner.status_code == 202, ok_owner.text

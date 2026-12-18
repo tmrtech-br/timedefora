@@ -1040,6 +1040,24 @@ def discover_console_lan(cid: uuid.UUID, body: ConsoleDiscoveryIn, p: Principal 
     return list(devices.values())
 
 
+OWNER_CONSOLE_MESSAGE = 'O cadastro deste console é do proprietário. A equipe só pode escolher o agente e colocar em manutenção.'
+
+
+def _deny_owner_console(cid, conn=None) -> None:
+    """Card 396: a equipe não altera console de proprietário por API (somente agente e manutenção).
+
+    Imposto no backend em todas as rotas administrativas que mudam cadastro, conexão, horário ou testes; o proprietário
+    usa as rotas /owner e o console da plataforma (sem dono) segue editável."""
+    def check(db):
+        row = one(db, 'select owner_user_id from consoles where id=%s and deleted_at is null', (cid,))
+        if row and row['owner_user_id'] is not None:
+            raise forbidden(OWNER_CONSOLE_MESSAGE)
+    if conn is not None:
+        return check(conn)
+    with tx() as db:
+        check(db)
+
+
 @router.patch('/consoles/{cid}')
 def patch_console(cid: uuid.UUID, body: dict, p: Principal = Depends(ADMIN)):
     if 'name' in body:
@@ -1054,7 +1072,7 @@ def patch_console(cid: uuid.UUID, body: dict, p: Principal = Depends(ADMIN)):
         if c['owner_user_id'] is not None:
             # Card 396: o cadastro de console de proprietário é dele; a equipe só escolhe o agente
             # (/console-onboardings/{cid}/owner-agent) e coloca em manutenção (/consoles/{cid}/status).
-            raise forbidden('O cadastro deste console é do proprietário. A equipe só pode escolher o agente e colocar em manutenção.')
+            raise forbidden(OWNER_CONSOLE_MESSAGE)
         from ..services.psapp_flow import guard_console_change
         guard_console_change(conn, cid)
         fields = CONSOLE_FIELDS
@@ -1107,6 +1125,12 @@ def set_console_status(cid: uuid.UUID, body: StatusIn, p: Principal = Depends(OP
         c = one(conn, 'select * from consoles where id=%s for update', (cid,))
         if not c:
             raise not_found()
+        if c['owner_user_id'] is not None:
+            # Card 396: console de proprietário só entra e sai de manutenção; nunca desativar nem "religar" por recálculo.
+            if body.status == 'disabled':
+                raise forbidden(OWNER_CONSOLE_MESSAGE)
+            if body.status == 'online' and c['status'] != 'maintenance':
+                raise conflict('not_in_maintenance', 'Só é possível encerrar a manutenção de um console que está em manutenção.')
         if body.status in ('maintenance', 'disabled'):
             _resolve_affected(conn, _future_paid(conn, console_id=cid), body.resolution, body.reason, p.user_id)
             conn.execute('update consoles set status=%s, is_published=false where id=%s', (body.status, cid))
@@ -1219,6 +1243,7 @@ class Ps5DiscoveryIn(BaseModel):
 
 @router.post('/consoles/{cid}/ps5-options')
 def discover_ps5_options(cid: uuid.UUID, body: Ps5DiscoveryIn, p: Principal = Depends(ADMIN)):
+    _deny_owner_console(cid)
     from ..core.deps import authorize_staff
     from ..services.ps5_discovery import discover
     # Preservar também a permissão de escrita já usada pelo cadastro.
@@ -1236,6 +1261,7 @@ class Ps5CloudBindingIn(BaseModel):
 
 @router.post('/consoles/{cid}/ps5-cloud-options')
 def discover_ps5_cloud_options(cid: uuid.UUID, body: Ps5DiscoveryIn, p: Principal = Depends(ADMIN)):
+    _deny_owner_console(cid)
     from ..core.deps import authorize_staff
     from ..services.ps5_cloud_discovery import discover_cloud_options
     authorize_staff(p, 'admin', 'PUT', '/admin/consoles/{cid}/connection')
@@ -1244,6 +1270,7 @@ def discover_ps5_cloud_options(cid: uuid.UUID, body: Ps5DiscoveryIn, p: Principa
 
 @router.put('/consoles/{cid}/ps5-cloud-binding')
 def set_ps5_cloud_binding(cid: uuid.UUID, body: Ps5CloudBindingIn, p: Principal = Depends(ADMIN)):
+    _deny_owner_console(cid)
     from ..core.deps import authorize_staff
     authorize_staff(p, 'admin', 'PUT', '/admin/consoles/{cid}/connection')
     return jsonable(ps5_cloud.save_cloud_binding(
@@ -1253,6 +1280,7 @@ def set_ps5_cloud_binding(cid: uuid.UUID, body: Ps5CloudBindingIn, p: Principal 
 
 @router.delete('/consoles/{cid}/ps5-cloud-binding')
 def delete_ps5_cloud_binding(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
+    _deny_owner_console(cid)
     from ..core.deps import authorize_staff
     authorize_staff(p, 'admin', 'PUT', '/admin/consoles/{cid}/connection')
     return jsonable(ps5_cloud.remove_cloud_binding(cid, body.reason, p))
@@ -1260,6 +1288,7 @@ def delete_ps5_cloud_binding(cid: uuid.UUID, body: DeleteIn, p: Principal = Depe
 
 @router.put('/consoles/{cid}/connection')
 def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(ADMIN)):
+    _deny_owner_console(cid)
     connection_config.apply_connection(cid, body, p)
     with tx() as conn:
         return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
@@ -1267,6 +1296,7 @@ def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(AD
 
 @router.post('/consoles/{cid}/connection/rollback/{change_id}')
 def rollback_connection(cid: uuid.UUID, change_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    _deny_owner_console(cid)
     with tx() as conn:
         ch = one(conn, 'select * from console_method_changes where id=%s and console_id=%s', (change_id, cid))
         if not ch:
@@ -1324,6 +1354,7 @@ def _manual_diagnostic(cid, principal, execute):
 
 @router.post('/consoles/{cid}/diagnostics/run-all')
 def run_all_tests(cid: uuid.UUID, body: PairIn | None = None, p: Principal = Depends(ADMIN)):
+    _deny_owner_console(cid)
     return {'results': run_diagnostic_batch(cid, body, p)}
 
 
@@ -1388,6 +1419,7 @@ def require_no_active_session(conn, cid: uuid.UUID, message: str = 'Há uma sess
 
 @router.post('/consoles/{cid}/diagnostic-runs', status_code=202)
 def enqueue_diagnostic_run(cid: uuid.UUID, body: DiagnosticIn | None = None, p: Principal = Depends(ADMIN)):
+    _deny_owner_console(cid)
     if not is_allowed(p.permissions, action_key('POST', '/admin/consoles/{cid}/tests/{test_type}')):
         raise forbidden()
     if body and body.test_type and body.test_type not in TEST_TYPES:
@@ -1456,6 +1488,7 @@ def cancel_console_diagnostic(conn, cid, run_id):
 def clear_tests(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
     """Limpa o HISTÓRICO de testes exibido no painel. As validações (vídeo/áudio/controle/heartbeat) não mudam.
     Cada linha apagada fica registrada na auditoria (trigger), além do evento abaixo."""
+    _deny_owner_console(cid)
     with tx() as conn:
         if not one(conn, 'select 1 from consoles where id=%s and deleted_at is null for update', (cid,)):
             raise not_found()
@@ -1469,6 +1502,7 @@ def clear_tests(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
 
 @router.post('/consoles/{cid}/tests/{test_type}')
 def run_test(cid: uuid.UUID, test_type: str, body: PairIn | None = None, p: Principal = Depends(ADMIN)):
+    _deny_owner_console(cid)
     return _run_test(cid, test_type, body, p)
 
 
@@ -1733,6 +1767,7 @@ class HoursIn(BaseModel):
 
 @router.put('/consoles/{cid}/hours')
 def set_hours(cid: uuid.UUID, body: HoursIn, p: Principal = Depends(ADMIN)):
+    _deny_owner_console(cid)
     a, b = body.starts_at, body.ends_at
     update_bounds = bool({'starts_at', 'ends_at'} & body.model_fields_set)
     if (a is None) != (b is None) or (a is not None and (not a.tzinfo or not b.tzinfo or a >= b)):
