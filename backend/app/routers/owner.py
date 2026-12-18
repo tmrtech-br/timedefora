@@ -154,6 +154,7 @@ def app_link_notice(account_id: UUID, p: Principal = Depends(enrolled_owner)):
 @router.post('/psn-accounts/{account_id}/app-link/start')
 def start_app_link(account_id: UUID, body: ps_app_link.StartIn,
                    p: Principal = Depends(enrolled_owner)):
+    prepare_owner_agent(None, p.user_id, account_id=account_id)
     return psapp_flow.start(p, account_id, body, owner_scope=True)
 
 
@@ -164,21 +165,25 @@ def account_games(account_id: UUID, console_id: UUID, p: Principal = Depends(enr
 
 @router.post('/psn-accounts/{account_id}/games/refresh')
 def refresh_account_games(account_id: UUID, console_id: UUID, p: Principal = Depends(enrolled_owner)):
+    prepare_owner_agent(None, p.user_id, account_id=account_id)
     return jsonable(psapp_inventory.games(p, account_id, console_id, refresh=True, owner_scope=True))
 
 
 @router.post('/psn-accounts/{account_id}/app-link/identify')
 def identify_app_link(account_id: UUID, body: psapp_flow.IdentifyIn, p: Principal = Depends(enrolled_owner)):
+    prepare_owner_agent(None, p.user_id, account_id=account_id)
     return jsonable(psapp_flow.identify(p, account_id, body, owner_scope=True))
 
 
 @router.post('/psn-accounts/{account_id}/app-link/confirm')
 def confirm_app_link(account_id: UUID, body: psapp_flow.ConfirmIn, p: Principal = Depends(enrolled_owner)):
+    prepare_owner_agent(None, p.user_id, account_id=account_id)
     return jsonable(psapp_flow.confirm(p, account_id, body, owner_scope=True))
 
 
 @router.post('/psn-accounts/{account_id}/app-link/revoke')
 def revoke_app_link(account_id: UUID, body: psapp_flow.ProofIn, p: Principal = Depends(enrolled_owner)):
+    prepare_owner_agent(None, p.user_id, account_id=account_id)
     return jsonable(psapp_flow.revoke(p, account_id, body, owner_scope=True))
 
 
@@ -204,6 +209,7 @@ def consoles(p: Principal = Depends(enrolled_owner)):
         ''', (p.user_id,))
         for r in rows:
             r['cloud_binding'] = ps5_cloud.cloud_binding_summary(conn, r['id'])
+            r.update(agent_state(conn, r['agent_id'], locked=_agent_locked(r['approved_at'], r['review_status'])))
         return jsonable(rows)
 
 
@@ -229,6 +235,8 @@ def create_console(body: ConsoleIn, p: Principal = Depends(enrolled_owner)):
     if body.agent_id:
         with tx(p.user_id) as conn:
             conn.execute('update consoles set owner_onboarding_agent_id=%s where id=%s', (body.agent_id, row['id']))
+    else:   # 1 agente liberado: associa; nenhum: avisa a equipe. Nunca barra o cadastro.
+        prepare_owner_agent(row['id'], p.user_id, required=False)
     return {key: row[key] for key in ('id', 'code', 'name', 'status', 'is_published', 'platform_code')}
 
 
@@ -266,6 +274,8 @@ def create_account(body: OwnerAccountIn, p: Principal = Depends(enrolled_owner))
     label = body.label.strip()
     if len(label) < 2:
         raise unprocessable('invalid_label', 'Informe um rótulo com pelo menos dois caracteres.')
+    if body.console_id:
+        prepare_owner_agent(body.console_id, p.user_id, required=False)
     try:
         with tx(p.user_id) as conn:
             console = owned_console(conn, body.console_id, p.user_id) if body.console_id else None
@@ -292,6 +302,7 @@ class AccountConsoleIn(BaseModel):
 
 @router.put('/psn-accounts/{account_id}/agent')
 def assign_psn_agent(account_id: UUID, body: AccountConsoleIn, p: Principal = Depends(enrolled_owner)):
+    prepare_owner_agent(body.console_id, p.user_id, account_id=account_id, required=True)
     try:
         with tx(p.user_id) as conn:
             console = owned_console(conn, body.console_id, p.user_id)
@@ -299,6 +310,8 @@ def assign_psn_agent(account_id: UUID, body: AccountConsoleIn, p: Principal = De
                 raise unprocessable('invalid_platform', 'Selecione um console PlayStation.')
             account = psn_accounts._account(conn, account_id, lock=True, owner_user_id=p.user_id)
             if account['agent_id'] is not None:
+                if console['agent_id'] and str(account['agent_id']) == str(console['agent_id']):
+                    return {'ok': True}      # já herdou o agente do console
                 raise conflict('agent_already_set', 'Esta conta PSN já tem um agente definido.')
             if not console['agent_id']:
                 raise conflict('agent_required', 'A equipe precisa autorizar o agente deste console.')
@@ -332,6 +345,7 @@ class ConnectionRequestIn(BaseModel):
 
 @router.put('/consoles/{console_id}/connection')
 def request_connection(console_id: UUID, body: ConnectionRequestIn, p: Principal = Depends(enrolled_owner)):
+    prepare_owner_agent(console_id, p.user_id, account_id=body.psn_account_id, required=False)
     with tx(p.user_id) as conn:
         console = owned_console(conn, console_id, p.user_id, edit=True)
         account = psn_accounts._account(conn, body.psn_account_id, lock=True, owner_user_id=p.user_id)
@@ -842,6 +856,12 @@ def _setup_issues(conn, console_id, *, require_psn_login: bool = True) -> dict[s
             missing['psn'] = 'Cadastre a conta PSN e associe ao console.'
         elif require_psn_login and not one(conn, "select 1 from psn_accounts where id=%s and status='linked'", (psn_id,)):
             missing['psn'] = 'Conclua o login Sony em Contas PSN.'
+        elif require_psn_login:
+            gates = step2_state(conn, console_id)
+            if not gates['psapp_linked']:
+                missing['psapp'] = 'Vincule o PlayStation App à conta PSN.'
+            elif not gates['ps5_queried']:
+                missing['ps5'] = 'Consulte o PS5 e escolha o console.'
     if not one(conn, 'select 1 from owner_console_rates where console_id=%s', (console_id,)) and not (c['owner_pending'] or {}).get('rate'):
         missing['rate'] = 'Defina a tarifa e a duração das sessões.'
     if not one(conn, """select 1 from console_game_assignments a join games g on g.id=a.game_id
@@ -849,6 +869,29 @@ def _setup_issues(conn, console_id, *, require_psn_login: bool = True) -> dict[s
                         and a.ends_at > %s and g.deleted_at is null""", (console_id, timeutil.now())):
         missing['games'] = 'Cadastre pelo menos um jogo com período de disponibilidade.'
     return missing
+
+
+def _psapp_active(conn, account_id) -> bool:
+    return bool(one(conn, "select 1 from psapp_links where psn_account_id=%s and state='active' and not cleanup_pending", (account_id,)))
+
+
+def step2_state(conn, console_id) -> dict:
+    """Bloqueios da etapa 2 calculados no servidor (fonte única da tela e do envio). Só controlam avanço/envio:
+    nunca impedem salvar rascunho. 'Testar' e 'perfil' dependem de dados novos (fases 1B/2) e não entram aqui."""
+    c = one(conn, '''select c.owner_requested_psn_account_id, c.owner_pending, p.code platform_code, cfg.psn_account_id,
+                     cfg.ps5_selection_id, c.owner_ps5_selection_id
+                     from consoles c join platforms p on p.id=c.platform_id
+                     left join console_connection_configs cfg on cfg.console_id=c.id where c.id=%s''', (console_id,))
+    acc_id = c['owner_requested_psn_account_id'] or c['psn_account_id']
+    account = one(conn, 'select status from psn_accounts where id=%s', (acc_id,)) if acc_id else None
+    sony = bool(account and account['status'] == 'linked')
+    if psapp_inventory.get_settings(conn).get('psapp_link_enabled') is True and c['platform_code'] == 'PS5':
+        app = bool(acc_id and _psapp_active(conn, acc_id))
+        queried = bool(c['ps5_selection_id'] or c['owner_ps5_selection_id'] or ((c['owner_pending'] or {}).get('connection') or {}).get('ps5_selection_id'))
+    else:
+        app, queried = True, True      # recurso desligado / PS4: não aplicável
+    state = {'account_selected': bool(acc_id), 'sony_linked': sony, 'psapp_linked': app and sony, 'ps5_queried': queried and app and sony}
+    return {**state, 'can_continue': all(state.values())}
 
 
 def _is_connection_validated(conn, console_id) -> bool:
@@ -907,7 +950,8 @@ def review_state(console_id: UUID, p: Principal = Depends(enrolled_owner)):
                          'tests_validated': tests_validated,
                          'setup': {'connection': 'connection' not in issues, 'psn': 'psn' not in issues,
                                    'games': 'games' not in issues, 'price': 'rate' not in issues, 'availability': hours_saved},
-                         'agent_linked': bool(row['agent_id'])})
+                         'agent_linked': bool(row['agent_id']), **agent_state(conn, row['agent_id'], locked=_agent_locked(row['owner_approved_at'], row['owner_review_status'])),
+                         'step2': step2_state(conn, console_id)})
 
 
 @router.post('/consoles/{console_id}/submit')
@@ -1046,6 +1090,92 @@ def _owner_agent(conn, agent_id) -> None:
     a = one(conn, 'select available_to_owners, is_simulated from console_agents where id=%s', (agent_id,))
     if not a or not a['available_to_owners'] or a['is_simulated']:
         raise unprocessable('invalid_agent', 'Escolha um dos agentes disponíveis para proprietários.')
+
+
+def _released_agents(conn) -> list:
+    return all_(conn, '''select id from console_agents where available_to_owners and not is_simulated order by name''')
+
+
+def agent_state(conn, agent_id, *, locked: bool = False) -> dict:
+    """Estado do agente para a tela (somente leitura): assigned | auto_available | choice_required | pending_team.
+
+    `locked` = console aprovado/em análise: a associação automática não acontece, só a equipe atribui."""
+    if agent_id:
+        return {'agent_state': 'assigned', 'available_agents': None}
+    n = len(_released_agents(conn))
+    if locked:
+        return {'agent_state': 'pending_team', 'available_agents': n}
+    return {'agent_state': 'pending_team' if n == 0 else 'auto_available' if n == 1 else 'choice_required',
+            'available_agents': n}
+
+
+def _agent_locked(approved_at, review_status) -> bool:
+    return approved_at is not None or review_status == 'submitted'
+
+
+def _alert_no_agent(console_id, name: str) -> None:
+    """Avisa a equipe (transação própria: precisa sobreviver ao 409 devolvido ao proprietário)."""
+    from ..services.preparation import notify_staff
+    with tx() as conn:
+        notify_staff(conn, 'staff_incident', {'incidente': 'Proprietário aguardando liberação de agente',
+                                              'detalhe': f'Console {name}: libere um agente em Agentes (disponível para proprietários) ou atribua em Aprovações'},
+                     dedupe=f'owner_no_agent:{console_id}:{timeutil.now().date().isoformat()}', link='/admin/aprovacoes')
+
+
+def prepare_owner_agent(console_id, owner_id, *, account_id=None, required: bool = True):
+    """Rascunho nunca fica preso por falta de agente.
+
+    Console do proprietário, ainda não aprovado, sem agente: com exatamente 1 agente liberado ele é associado
+    automaticamente; a conta PSN do proprietário (sem agente) herda o agente do console. Com 0 ou 2+ liberados
+    nada é decidido aqui: `required` devolve 409 (pendente da equipe / escolha explícita) e a equipe é alertada.
+    Console aprovado e agente já definido nunca são alterados.
+    """
+    name = state = None
+    agent = None
+    with tx(owner_id) as conn:
+        if console_id is None and account_id is not None:
+            link = one(conn, '''select c.id from consoles c join psn_accounts a on a.id=%s and a.owner_user_id=c.owner_user_id
+                                left join console_connection_configs cfg on cfg.console_id=c.id
+                                where c.owner_user_id=%s and c.deleted_at is null
+                                  and (c.owner_requested_psn_account_id=a.id or cfg.psn_account_id=a.id)
+                                order by c.created_at limit 1''', (account_id, owner_id))
+            console_id = link['id'] if link else None
+        if console_id is None:
+            return None
+        row = one(conn, '''select c.id, c.name, c.owner_approved_at, c.owner_review_status, coalesce(c.owner_onboarding_agent_id, cfg.agent_id) agent_id
+                           from consoles c left join console_connection_configs cfg on cfg.console_id=c.id
+                           where c.id=%s and c.owner_user_id=%s and c.deleted_at is null for update of c''', (console_id, owner_id))
+        if not row:
+            raise not_found()
+        agent, name = row['agent_id'], row['name']
+        account_agent = None
+        if account_id is not None:
+            own = one(conn, 'select agent_id from psn_accounts where id=%s and owner_user_id=%s', (account_id, owner_id))
+            account_agent = own['agent_id'] if own else None
+        # Conta que já tem agente (ex.: atribuído pela equipe) nunca é contrariada: o console não recebe outro agente.
+        if not agent and not account_agent and row['owner_approved_at'] is None and row['owner_review_status'] != 'submitted':
+            released = _released_agents(conn)
+            if len(released) == 1:
+                agent = released[0]['id']
+                conn.execute('update consoles set owner_onboarding_agent_id=%s where id=%s', (agent, console_id))
+                audit_event(conn, 'owner.agent_auto_assigned', 'consoles', console_id, details={'agent_id': str(agent)})
+            else:
+                state = 'agent_pending_team' if not released else 'agent_choice_required'
+        if agent and account_id is not None:
+            try:
+                with conn.transaction():
+                    changed = conn.execute('''update psn_accounts set agent_id=%s where id=%s and owner_user_id=%s
+                                              and agent_id is null returning id''', (agent, account_id, owner_id)).fetchone()
+                if changed:
+                    audit_event(conn, 'psn.owner_agent_inherited', 'psn_accounts', account_id, details={'agent_id': str(agent)})
+            except psycopg.errors.UniqueViolation:
+                raise conflict('label_taken', 'Já existe uma conta PSN com esse rótulo neste agente.') from None
+    if state == 'agent_pending_team':
+        _alert_no_agent(console_id, name)
+    if state and required:
+        raise conflict(state, 'A equipe precisa liberar o agente. O cadastro continua salvo e retoma quando ele estiver disponível.'
+                       if state == 'agent_pending_team' else 'Escolha o agente deste console.')
+    return agent
 
 
 class ConsoleEditIn(BaseModel):
