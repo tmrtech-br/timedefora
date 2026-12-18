@@ -577,7 +577,7 @@ async def n12_host_sample():
 
 async def n12_admission(offer, link, config, *, host_sample=None):
     """Reserva antes de trocar o peer, conservando-o em caso de recusa."""
-    from .n12_policy import initial_admission, source_compatible, source_profile_name
+    from .n12_policy import h264_decision_details, initial_admission, source_compatible, source_profile_name
     from .n12_slots import NVENC_SLOTS
     receiver = getattr(link, 'receiver', None)
     buffer = getattr(receiver, 'encoded', None)
@@ -594,7 +594,9 @@ async def n12_admission(offer, link, config, *, host_sample=None):
     gpu_pct = gpu.get('nvenc_pct') if isinstance(gpu, dict) else None
     state, reason, slot = initial_admission(compatible=compatible, fps=fps, cpu_percent=cpu,
         nvenc_percent=gpu_pct, slots=NVENC_SLOTS, config=config, now=time.monotonic())
-    log.info('event=n12.decisao modo=%s motivo=%s', state.mode, reason)
+    source_id, source_level, offered = h264_decision_details(offer.get('sdp'), buffer)
+    log.info('event=n12.decisao modo=%s motivo=%s perfil_fonte=%s nivel_fonte=%s perfis_oferta=%s',
+             state.mode, reason, source_id, source_level, offered)
     if state.mode == 'reject':
         raise N12HostCapacity('Capacidade do host indisponível para iniciar vídeo.')
     from collections import Counter

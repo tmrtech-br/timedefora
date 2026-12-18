@@ -83,7 +83,8 @@ def decide(state: State, sample: Sample, limits: Limits = Limits()):
 
 def source_compatible(offer_sdp, encoded_buffer):
     """Compara SPS observado com H.264 ofertado; None indica SPS ausente."""
-    from aiortc.sdp import SessionDescription, parse_h264_profile_level_id
+    from aiortc.sdp import H264Profile, SessionDescription, parse_h264_profile_level_id
+    from .h264_negotiation import level_compatible
     if encoded_buffer is None:
         return None
     with encoded_buffer._lock:
@@ -97,6 +98,10 @@ def source_compatible(offer_sdp, encoded_buffer):
     profile = sps[prefix.end() + 1:prefix.end() + 4].hex()
     try:
         source_profile, source_level = parse_h264_profile_level_id(profile)
+        if (source_profile not in (H264Profile.PROFILE_MAIN, H264Profile.PROFILE_HIGH,
+                                   H264Profile.PROFILE_CONSTRAINED_BASELINE)
+                or source_level.value > 42):
+            return False
         description = SessionDescription.parse(offer_sdp)
         for media in description.media:
             if media.kind != 'video' or media.port == 0:
@@ -112,11 +117,43 @@ def source_compatible(offer_sdp, encoded_buffer):
                         params.get('profile-level-id', '42e01f'))
                 except (TypeError, ValueError):
                     continue
-                if source_profile == target_profile and source_level.value <= target_level.value:
+                if source_profile == target_profile and level_compatible(target_level, params, source_level.value):
                     return True
     except (TypeError, ValueError, AttributeError, IndexError):
         return False
     return False
+
+
+def h264_decision_details(offer_sdp, encoded_buffer):
+    """Retorna somente parâmetros H.264, sem endereços ou credenciais do SDP."""
+    from aiortc.sdp import SessionDescription, parse_h264_profile_level_id
+    from remoteplay.media.encoded_h264 import START_CODE
+    source_id, source_level, offered = None, None, []
+    if encoded_buffer is not None:
+        with encoded_buffer._lock:
+            sps = encoded_buffer._parameters.get(7)
+        if sps:
+            prefix = START_CODE.match(sps)
+            if prefix:
+                source_id = sps[prefix.end() + 1:prefix.end() + 4].hex()
+                try:
+                    _, level = parse_h264_profile_level_id(source_id)
+                    source_level = level.value
+                except (ValueError, TypeError):
+                    pass
+    try:
+        description = SessionDescription.parse(offer_sdp)
+        for media in description.media:
+            if media.kind == 'video' and media.port != 0:
+                for codec in media.rtp.codecs:
+                    if codec.mimeType.lower() == 'video/h264':
+                        params = codec.parameters
+                        offered.append({'profile-level-id': str(params.get('profile-level-id', '42e01f'))[:6],
+                                        'packetization-mode': str(params.get('packetization-mode', '0'))[:1],
+                                        'level-asymmetry-allowed': str(params.get('level-asymmetry-allowed', '0'))[:1]})
+    except (TypeError, ValueError, AttributeError, IndexError):
+        pass
+    return source_id, source_level, offered
 
 
 def offer_has_h264(offer_sdp):
