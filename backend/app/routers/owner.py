@@ -1126,6 +1126,13 @@ def _alert_no_agent(console_id, name: str) -> None:
                      dedupe=f'owner_no_agent:{console_id}:{timeutil.now().date().isoformat()}', link='/admin/aprovacoes')
 
 
+def _owner_psn_agent_ready(conn, agent_id) -> bool:
+    # Mesmo critério do transporte PSN; bloqueia remoção/alteração enquanto herda.
+    agent = one(conn, '''select endpoint_url, outbound_token_enc, is_simulated from console_agents
+                         where id=%s for share''', (agent_id,))
+    return bool(agent and not agent['is_simulated'] and agent['endpoint_url'] and agent['outbound_token_enc'])
+
+
 def prepare_owner_agent(console_id, owner_id, *, account_id=None, required: bool = True):
     """Rascunho nunca fica preso por falta de agente.
 
@@ -1138,20 +1145,43 @@ def prepare_owner_agent(console_id, owner_id, *, account_id=None, required: bool
     agent = None
     with tx(owner_id) as conn:
         if console_id is None and account_id is not None:
+            own = one(conn, 'select agent_id from psn_accounts where id=%s and owner_user_id=%s', (account_id, owner_id))
+            if not own:
+                raise not_found()
+            if own['agent_id']:
+                return own['agent_id']
             link = one(conn, '''select c.id from consoles c join psn_accounts a on a.id=%s and a.owner_user_id=c.owner_user_id
                                 left join console_connection_configs cfg on cfg.console_id=c.id
                                 where c.owner_user_id=%s and c.deleted_at is null
                                   and (c.owner_requested_psn_account_id=a.id or cfg.psn_account_id=a.id)
                                 order by c.created_at limit 1''', (account_id, owner_id))
             console_id = link['id'] if link else None
+            if console_id is None:
+                # Só é seguro inferir o console quando há um único candidato aprovado,
+                # sem outra conta PSN associada. Nunca escolha entre dois consoles.
+                candidates = all_(conn, '''select c.id from consoles c
+                    left join console_connection_configs cfg on cfg.console_id=c.id
+                    where c.owner_user_id=%s and c.deleted_at is null and c.status<>'disabled' and c.owner_approved_at is not null
+                      and coalesce(c.owner_onboarding_agent_id, cfg.agent_id, c.agent_id) is not null
+                      and (c.owner_requested_psn_account_id is null or c.owner_requested_psn_account_id=%s)
+                      and (cfg.psn_account_id is null or cfg.psn_account_id=%s)
+                    order by c.created_at, c.id limit 2''', (owner_id, account_id, account_id))
+                if len(candidates) == 1:
+                    console_id = candidates[0]['id']
         if console_id is None:
+            if account_id is not None and required:
+                raise conflict('owner_agent_required', 'No Portal do proprietário, em Cadastro, associe esta conta PSN ao seu console e peça à equipe para autorizar o agente em Administração > Aprovação de consoles.')
             return None
-        row = one(conn, '''select c.id, c.name, c.owner_approved_at, c.owner_review_status, coalesce(c.owner_onboarding_agent_id, cfg.agent_id) agent_id
+        row = one(conn, '''select c.id, c.name, c.status, c.owner_approved_at, c.owner_review_status, coalesce(c.owner_onboarding_agent_id, cfg.agent_id, c.agent_id) agent_id
                            from consoles c left join console_connection_configs cfg on cfg.console_id=c.id
                            where c.id=%s and c.owner_user_id=%s and c.deleted_at is null for update of c''', (console_id, owner_id))
         if not row:
             raise not_found()
         agent, name = row['agent_id'], row['name']
+        if account_id is not None and row['status'] == 'disabled':
+            if required:
+                raise conflict('owner_agent_required', 'No Portal do proprietário, em Cadastro, associe esta conta PSN a um console habilitado e peça à equipe para autorizar o agente em Administração > Aprovação de consoles.')
+            return None
         account_agent = None
         if account_id is not None:
             own = one(conn, 'select agent_id from psn_accounts where id=%s and owner_user_id=%s', (account_id, owner_id))
@@ -1161,11 +1191,21 @@ def prepare_owner_agent(console_id, owner_id, *, account_id=None, required: bool
             released = _released_agents(conn)
             if len(released) == 1:
                 agent = released[0]['id']
+                if account_id is not None and not _owner_psn_agent_ready(conn, agent):
+                    if required:
+                        raise conflict('owner_agent_required', 'Peça à equipe para autorizar e configurar o agente em Administração > Aprovação de consoles.')
+                    return None
                 conn.execute('update consoles set owner_onboarding_agent_id=%s where id=%s', (agent, console_id))
                 audit_event(conn, 'owner.agent_auto_assigned', 'consoles', console_id, details={'agent_id': str(agent)})
             else:
                 state = 'agent_pending_team' if not released else 'agent_choice_required'
-        if agent and account_id is not None:
+        if not agent and not account_agent and not state and account_id is not None:
+            state = 'owner_agent_required'
+        if agent and account_id is not None and not account_agent:
+            if not _owner_psn_agent_ready(conn, agent):
+                if required:
+                    raise conflict('owner_agent_required', 'Peça à equipe para autorizar e configurar o agente em Administração > Aprovação de consoles.')
+                return None
             try:
                 with conn.transaction():
                     changed = conn.execute('''update psn_accounts set agent_id=%s where id=%s and owner_user_id=%s
@@ -1177,8 +1217,12 @@ def prepare_owner_agent(console_id, owner_id, *, account_id=None, required: bool
     if state == 'agent_pending_team':
         _alert_no_agent(console_id, name)
     if state and required:
-        raise conflict(state, 'A equipe precisa liberar o agente. O cadastro continua salvo e retoma quando ele estiver disponível.'
-                       if state == 'agent_pending_team' else 'Escolha o agente deste console.')
+        messages = {
+            'agent_pending_team': 'A equipe precisa liberar o agente. O cadastro continua salvo e retoma quando ele estiver disponível.',
+            'agent_choice_required': 'Escolha o agente deste console.',
+            'owner_agent_required': 'No Portal do proprietário, em Cadastro, associe esta conta PSN ao seu console e peça à equipe para autorizar o agente em Administração > Aprovação de consoles.',
+        }
+        raise conflict(state, messages[state])
     return agent
 
 

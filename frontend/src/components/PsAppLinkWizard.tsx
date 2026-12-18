@@ -50,6 +50,7 @@ function SonyLink({ url, label }: { url: string; label: string }) {
 export function friendlyError(error: unknown): string {
   if (!(error instanceof ApiError)) return GENERIC_ERROR;
   const map: Record<string, string> = {
+    owner_agent_required: 'No Portal do proprietário, em Cadastro, associe esta conta PSN ao seu console. Peça à equipe para autorizar o agente em Administração > Aprovação de consoles e tente novamente.',
     owner_terms_outdated: 'Aceite a versão vigente dos termos do proprietário para continuar',
     mfa_setup_required: 'Ative o autenticador TOTP da sua conta Time de Fora antes de vincular. Não é o código da Sony.',
     mfa_required: 'Confirme o autenticador da sua conta Time de Fora nesta sessão e retome o vínculo.',
