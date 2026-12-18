@@ -8,6 +8,8 @@ import { ConsolePicker, type OwnerConsole, type PsnAccount } from './shared';
 import { useDraftValue } from './registrationDraft';
 import PsAppLinkWizard, { APP_LINK_LABEL } from '@/components/PsAppLinkWizard';
 import { useFeatures } from '@/lib/features';
+import AgentNotice from './AgentNotice';
+import { appLinkBlockReason } from './step2';
 
 const PSN_STATUS: Record<string, string> = { pending: 'Login pendente', linked: 'Conectada', expired: 'Expirada', error: 'Com erro', disabled: 'Desativada' };
 
@@ -66,12 +68,14 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
             tone={a.app_link_status === 'active' ? 'green' : 'amber'} />
             {a.app_link_cleanup_pending && <div className="small muted">Limpeza no agente pendente</div>}</>] as [string, (a: PsnAccount) => React.ReactNode]] : []),
           ['', (a) => <div className="row" style={{ gap: 6 }}>
-            {appLinkOn && (a.app_link_status === 'active' || a.app_link_cleanup_pending
-              ? <button className="btn sm" disabled={busy} onClick={() => setAppLink({ account: a, mode: 'revoke' })}>{a.app_link_status === 'active' ? 'Desvincular App' : 'Concluir limpeza'}</button>
-              : <button className="btn sm primary" disabled={busy || a.status === 'disabled'} onClick={() => setAppLink({ account: a, mode: 'link' })}>Vincular PlayStation App</button>)}
             <button className={`btn sm${a.status === 'linked' ? '' : ' primary'}`} disabled={busy || a.status === 'disabled'} onClick={() => startLogin(a)}>
               {a.status === 'linked' ? 'Refazer login Sony' : 'Fazer login Sony'}</button>
-            <button className="btn sm" disabled={busy || a.status !== 'linked'} onClick={() => testLogin(a)}>Testar</button>
+            <button className={`btn sm${a.status === 'linked' && !a.sony_tested ? ' primary' : ''}`} disabled={busy || a.status !== 'linked'} onClick={() => testLogin(a)}
+              title={a.status === 'linked' ? undefined : 'Faça o login Sony primeiro.'}>Testar</button>
+            {appLinkOn && (a.app_link_status === 'active' || a.app_link_cleanup_pending
+              ? <button className="btn sm" disabled={busy} onClick={() => setAppLink({ account: a, mode: 'revoke' })}>{a.app_link_status === 'active' ? 'Desvincular App' : 'Concluir limpeza'}</button>
+              : <button className="btn sm primary" disabled={busy || !!appLinkBlockReason(a)} title={appLinkBlockReason(a) || undefined}
+                onClick={() => setAppLink({ account: a, mode: 'link' })}>Vincular PlayStation App</button>)}
             <button className="btn sm danger" disabled={busy} onClick={() => deletion.remove(`/owner/psn-accounts/${a.id}`, `Excluir a conta ${a.label}?`,
               (request) => run(async () => { await request(); reloadAccounts(); reloadConsoles(); }, 'Conta PSN excluída.'),
               'O login Sony guardado no agente também é apagado. Não é possível excluir uma conta em uso por um console aprovado.')}>Excluir</button>
@@ -91,6 +95,8 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
             <option value="">Selecione</option>
             {accounts?.filter((a) => !a.agent_id || !current.agent_id || a.agent_id === current.agent_id).map((a) => <option key={a.id} value={a.id}>{a.label}{a.status === 'linked' ? '' : ' (login pendente)'}</option>)}
           </select></Field>)}
+      {wizard && current && <AgentNotice consoleId={current.id} state={current.agent_state} locked={current.review_status === 'submitted'}
+        onChanged={() => { reloadConsoles(); reloadAccounts(); }} />}
       {consoleAccount && <div className="stack" style={{ gap: 8 }}>
         <div className="row" style={{ gap: 8, alignItems: 'center' }}>
           <span>Login Sony:</span><StatusPill status={consoleAccount.status} map={PSN_STATUS} />
@@ -98,7 +104,9 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
         </div>
         {consoleAccount.status !== 'linked'
           ? <p className="small muted" style={{ margin: 0 }}>Entre na conta Sony usada neste console para liberar a conexão.</p>
-          : <p className="small muted" style={{ margin: 0 }}>Conta conectada. A equipe confere o vínculo na aprovação.</p>}
+          : !consoleAccount.sony_tested
+            ? <p className="small muted" style={{ margin: 0 }}>Clique em “Testar” na lista de contas para confirmar o login Sony.</p>
+            : <p className="small muted" style={{ margin: 0 }}>Conta conectada e testada. A equipe confere o vínculo na aprovação.</p>}
         {consoleAccount.status !== 'linked' && <p className="small muted" style={{ margin: 0 }}>Use o botão “Fazer login Sony” na lista de contas acima.</p>}
       </div>}
       {current && ['PS4', 'PS5'].includes(current.platform_code) && !consoleAccount && (accounts?.length ?? 0) === 0 &&
