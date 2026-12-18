@@ -24,7 +24,8 @@ def outdated(world):
             'title': old['title'], 'body': old['body'], 'is_current': True,
             'published_at': timeutil.now(), 'requires_legal_review': False})
         account = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'label': 'Terms test',
-            'status': 'linked', 'account_id': '12345', 'online_id': 'Player_1', 'owner_user_id': user['id']})
+            'status': 'linked', 'account_id': '12345', 'online_id': 'Player_1', 'owner_user_id': user['id'],
+            'sony_tested_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc)})
         conn.execute("insert into global_settings(key,value) values ('psapp_link_enabled','true') on conflict(key) do update set value='true'")
         conn.execute('update consoles set owner_user_id=%s where id=%s', (user['id'], world['console']['id']))
         conn.execute('update console_connection_configs set psn_account_id=%s where console_id=%s', (account['id'], world['console']['id']))
@@ -113,7 +114,8 @@ def test_logical_rollout_keeps_reads_and_requires_new_acceptance_for_link(world,
     assert api.post('/me/mfa/confirm', json={'code': pyotp.TOTP(setup['secret']).at(timeutil.now())}).status_code == 200
     with tx() as conn:
         account = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'label': 'Rollout test',
-            'status': 'linked', 'account_id': '12345', 'online_id': 'Player_1', 'owner_user_id': user['id']})
+            'status': 'linked', 'account_id': '12345', 'online_id': 'Player_1', 'owner_user_id': user['id'],
+            'sony_tested_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc)})
         conn.execute('update consoles set owner_user_id=%s where id=%s', (user['id'], world['console']['id']))
         conn.execute('update console_connection_configs set psn_account_id=%s where console_id=%s', (account['id'], world['console']['id']))
         conn.execute("insert into global_settings(key,value) values ('psapp_link_enabled','true') on conflict(key) do update set value='true'")

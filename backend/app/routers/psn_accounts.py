@@ -423,11 +423,13 @@ def _server_login_account(account_id, owner_user_id, disabled_message):
         return row
 
 
-def _store_server_credentials(conn, account_id, credentials: dict, profile: dict):
+def _store_server_credentials(conn, account_id, credentials: dict, profile: dict, *, tested: bool = False):
+    """tested=True só no teste do login Sony bem-sucedido; um novo login zera o aceite até novo teste."""
     return update(conn, 'psn_accounts', account_id, {
         'credentials_enc': security.encrypt(json.dumps({**credentials, **profile})),
         'online_id': profile.get('online_id'), 'account_id': profile.get('account_id'), 'status': 'linked',
-        'last_error': '', 'last_check_at': datetime.now(timezone.utc), 'login_started_at': None})
+        'last_error': '', 'last_check_at': datetime.now(timezone.utc), 'login_started_at': None,
+        'sony_tested_at': datetime.now(timezone.utc) if tested else None})
 
 
 def push_server_credentials(account_id) -> bool:
@@ -473,7 +475,7 @@ def finish_account_login(account_id: uuid.UUID, body: FinishLogin, owner_user_id
         profile = response['account']
         updated = update(conn, 'psn_accounts', account_id, {'online_id': profile.get('online_id'),
                          'account_id': profile.get('account_id'), 'status': 'linked', 'credentials_enc': None,
-                         'last_error': '', 'last_check_at': datetime.now(timezone.utc)})
+                         'last_error': '', 'last_check_at': datetime.now(timezone.utc), 'sony_tested_at': None})
         audit_event(conn, 'psn.login_linked', 'psn_accounts', account_id)
         return jsonable(updated)
 
@@ -496,11 +498,11 @@ def test_account_login(account_id: uuid.UUID, owner_user_id: str | None = None):
                 raise
             with tx() as conn:
                 _locked_account(conn, account_id, owner_user_id, message)
-                update(conn, 'psn_accounts', account_id, {'status': 'expired', 'credentials_enc': None, 'last_error': e.message})
+                update(conn, 'psn_accounts', account_id, {'status': 'expired', 'credentials_enc': None, 'last_error': e.message, 'sony_tested_at': None})
             return {'ok': False, 'message': e.message}
         with tx() as conn:
             _locked_account(conn, account_id, owner_user_id, message)
-            _store_server_credentials(conn, account_id, credentials, profile)
+            _store_server_credentials(conn, account_id, credentials, profile, tested=True)
             audit_event(conn, 'psn.token_validated', 'psn_accounts', account_id, details={'via': 'server'})
         return {'ok': True, 'message': 'Conta verificada na Sony.'}
     with tx() as conn:   # conta já no agente com acesso pendente de repasse
@@ -515,7 +517,7 @@ def test_account_login(account_id: uuid.UUID, owner_user_id: str | None = None):
             raise
         with tx() as conn:
             _locked_account(conn, account_id, owner_user_id, message)
-            update(conn, 'psn_accounts', account_id, {'status': 'expired', 'last_error': e.message})
+            update(conn, 'psn_accounts', account_id, {'status': 'expired', 'last_error': e.message, 'sony_tested_at': None})
             audit_event(conn, 'psn.token_expired', 'psn_accounts', account_id)
         return {'ok': False, 'message': e.message}
     with tx() as conn:
@@ -523,7 +525,7 @@ def test_account_login(account_id: uuid.UUID, owner_user_id: str | None = None):
         profile = response['account']
         update(conn, 'psn_accounts', account_id, {'online_id': profile.get('online_id'),
                'account_id': profile.get('account_id'), 'status': 'linked', 'last_error': '',
-               'last_check_at': datetime.now(timezone.utc)})
+               'last_check_at': datetime.now(timezone.utc), 'sony_tested_at': datetime.now(timezone.utc)})
         audit_event(conn, 'psn.token_validated', 'psn_accounts', account_id)
         return {'ok': True, 'message': response.get('message', 'Conta verificada na Sony.')}
 

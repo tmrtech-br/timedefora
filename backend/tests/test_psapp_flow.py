@@ -217,7 +217,8 @@ def test_owner_routes_scope_mfa_csrf_and_disabled_flag(world, monkeypatch):
     with tx() as conn:
         enabled(conn)
         account = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'label': 'Synthetic owner',
-            'status': 'linked', 'account_id': '12345', 'online_id': 'Player_1', 'owner_user_id': user['id']})
+            'status': 'linked', 'account_id': '12345', 'online_id': 'Player_1', 'owner_user_id': user['id'],
+            'sony_tested_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc)})
         other = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'label': 'Other account',
             'status': 'linked', 'account_id': '999', 'online_id': 'Other_1'})
     prefix = '/owner/psn-accounts/'
@@ -420,7 +421,8 @@ def test_mel333_proprietario_repete_limpeza_so_da_propria_conta(world, monkeypat
     with tx() as conn:
         enabled(conn)
         account = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'label': 'Synthetic owner',
-            'status': 'linked', 'account_id': '12345', 'online_id': 'Player_1', 'owner_user_id': user['id']})
+            'status': 'linked', 'account_id': '12345', 'online_id': 'Player_1', 'owner_user_id': user['id'],
+            'sony_tested_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc)})
         other = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'label': 'Other account',
             'status': 'linked', 'account_id': '999', 'online_id': 'Other_1'})
         conn.execute('update console_connection_configs set psn_account_id=%s where console_id=%s',

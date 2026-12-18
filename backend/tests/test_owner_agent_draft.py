@@ -176,7 +176,7 @@ def _gate_console(api, user, platform, code):
         cid = str(_create_existing_ps4_console(user['id'], code, 'PS4 gate')['id'])
     acc = api.post('/owner/psn-accounts', json={'console_id': cid, 'label': f'conta-{code.lower()}'}).json()
     with tx() as conn:
-        conn.execute("update psn_accounts set status='linked', credentials_enc=%s where id=%s", (security.encrypt('{}'), acc['id']))
+        conn.execute("update psn_accounts set status='linked', sony_tested_at=now(), credentials_enc=%s where id=%s", (security.encrypt('{}'), acc['id']))
     return cid, acc['id']
 
 
