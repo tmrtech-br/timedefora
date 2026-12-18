@@ -338,6 +338,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             else:
                 link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
             link.video_quality_experiment = quality
+            link.n12_auto_video = resolve_console_flag(cfg, console_id, body, 'n12_auto_video')
             link.n8_passthrough_lab_enabled = n8_lab
             link.controls_robust_enabled = resolve_console_flag(cfg, console_id, body, 'controls_robust_enabled')
             link.sender_perf_counter_enabled = resolve_console_flag(cfg, console_id, body, 'sender_perf_counter_enabled')

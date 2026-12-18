@@ -63,3 +63,16 @@ def test_sps_unavailable_and_profile_negotiation():
     assert source_compatible(offer, buf) is True
     buf._parameters[7] = b'\x00\x00\x00\x01\x67\x64\x00\x1f'
     assert source_compatible(offer, buf) is False
+
+
+def test_n12_console_config_is_off_by_default_and_validated():
+    import pytest
+    from consoleagent.config import AgentConfig, ConfigError, N12Config
+    from consoleagent.video_quality import resolve_console_flag
+    cfg = AgentConfig(api_url='https://example.com', agent_token='x', api_to_agent_token='y')
+    assert not resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video').enabled
+    cfg.consoles['c1'] = {'n12_auto_video': {'enabled': True, 'cpu_limit': 65}}
+    assert resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video') == N12Config(enabled=True, cpu_limit=65)
+    for raw in ({'enabled': 1}, {'bad_seconds': 9}, {'cooldown_seconds': 1}, {'cpu_limit': float('nan')}, {'other': 1}):
+        with pytest.raises(ConfigError):
+            N12Config.from_local(raw)
