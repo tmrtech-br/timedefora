@@ -375,6 +375,8 @@ class EncodedH264Buffer:
 
             @_state_locked
             def _check_bandwidth(self, now, *, confirm=False):
+                if getattr(self, 'n12_policy_enabled', False):
+                    return
                 if self.readyState != 'live' or self.fallback:
                     return
                 if self.tolerant_enabled:
@@ -470,6 +472,8 @@ class EncodedH264Buffer:
 
             @_state_locked
             def _recovery_packet(self, now):
+                if (getattr(self, 'n12_policy_enabled', False) and not getattr(self, 'n12_recovery_ready', False)):
+                    return None
                 if not self.tolerant_enabled or not self.recoverable or self.readyState != 'live':
                     return None
                 fresh = self.bandwidth_samples and now - self.bandwidth_samples[-1][0] <= FEEDBACK_MAX_AGE

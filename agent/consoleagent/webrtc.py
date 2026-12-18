@@ -466,7 +466,11 @@ def connect_passthrough_feedback(sender, track, *, max_bitrate=None):
         send_keyframe()
 
     async def feedback(packet):
-        if getattr(track, 'tolerant_enabled', False):
+        if getattr(track, 'n12_policy_enabled', False) and isinstance(packet, (RtcpRrPacket, RtcpSrPacket)):
+            for report in packet.reports:
+                if report.ssrc == sender._ssrc:
+                    track.n12_loss = (time.monotonic(), report.fraction_lost * 100 / 256)
+        if getattr(track, 'tolerant_enabled', False) and not getattr(track, 'n12_policy_enabled', False):
             if isinstance(packet, (RtcpRrPacket, RtcpSrPacket)):
                 if any(r.ssrc == sender._ssrc and r.fraction_lost > 0 for r in packet.reports):
                     track.report_damage('perda')
@@ -495,10 +499,19 @@ def connect_passthrough_feedback(sender, track, *, max_bitrate=None):
         next_frame = weak_callback(next_frame)
         installed = False
         last_timestamp = -1
+        previous_fallback = bool(track.fallback)
 
         async def observed_frame(codec, source_track):
-            nonlocal installed, last_timestamp
+            nonlocal installed, last_timestamp, previous_fallback
             result = await next_frame(codec, source_track)
+            if (getattr(track, 'n12_policy_enabled', False) and previous_fallback
+                    and not track.fallback and result and result.payloads):
+                wrapper = getattr(sender, '_RTCRtpSender__encoder', None)
+                encoder = getattr(wrapper, 'encoder', wrapper)
+                reset = getattr(encoder, 'reset', None)
+                if callable(reset):
+                    reset()  # O encode anterior terminou antes da liberação do contexto.
+            previous_fallback = bool(track.fallback)
             if getattr(track, 'tolerant_enabled', False) and result and result.payloads:
                 # libx264 rounds input PTS to its frame clock; Packet uses 90 kHz.
                 # Keep that rounding from moving RTP backwards at a mode change.
@@ -556,9 +569,15 @@ async def n12_admission(offer, link, config):
     from .video_quality import sample_gpu
     receiver = getattr(link, 'receiver', None)
     buffer = getattr(receiver, 'encoded', None)
-    compatible = source_compatible(offer.get('sdp'), buffer)
+    source_codec = getattr(getattr(receiver, '_session', None), 'codec', None)
+    compatible = source_compatible(offer.get('sdp'), buffer) if source_codec == 'h264' else None
     fps = 60 if getattr(link, 'video_fps', 30) == 60 else 30
-    cpu, gpu = await asyncio.gather(asyncio.to_thread(psutil.cpu_percent, 1.0),
+    def sustained_cpu():
+        try:
+            return max(psutil.cpu_percent(interval=1.0) for _ in range(3))
+        except Exception:
+            return None
+    cpu, gpu = await asyncio.gather(asyncio.to_thread(sustained_cpu),
                                     asyncio.to_thread(sample_gpu))
     gpu_pct = gpu.get('nvenc_pct') if isinstance(gpu, dict) else None
     state, reason, slot = initial_admission(compatible=compatible, fps=fps, cpu_percent=cpu,
@@ -566,7 +585,75 @@ async def n12_admission(offer, link, config):
     log.info('event=n12.decisao modo=%s motivo=%s', state.mode, reason)
     if state.mode == 'reject':
         raise N12HostCapacity('Capacidade do host indisponível para iniciar vídeo.')
-    return {'mode': state.mode, 'reason': reason, 'slot': slot, 'config': config}
+    from collections import Counter
+    return {'mode': state.mode, 'reason': reason, 'slot': slot, 'config': config,
+            'fps': fps, 'metrics': Counter({reason: 1})}
+
+
+async def n12_control(track, sender, context):
+    """Aplica a política somente com feedback e telemetria recentes."""
+    from dataclasses import replace
+    from .n12_policy import Limits, Sample, State, decide
+    from .n12_slots import NVENC_SLOTS
+    from .video_quality import sample_gpu
+    config = context['config']
+    limits = Limits(cpu_percent=config.cpu_limit, nvenc_percent=config.nvenc_limit,
+                    bad_seconds=config.bad_seconds, good_seconds=config.good_seconds,
+                    cooldown_seconds=config.cooldown_seconds, max_sample_gap=config.max_sample_gap)
+    state = State(mode='nvenc' if track.fallback else 'passthrough',
+                  last_change=time.monotonic() if track.fallback else None)
+    gpu, gpu_at = None, 0.0
+    while track.readyState == 'live':
+        now = time.monotonic()
+        try:
+            if now - gpu_at >= 5:
+                gpu = await asyncio.to_thread(sample_gpu)
+                gpu_at = time.monotonic()
+                now = gpu_at
+            with track._state_lock:
+                feedback = track.bandwidth_samples[-1] if track.bandwidth_samples else None
+                loss = getattr(track, 'n12_loss', None)
+                rtt = getattr(sender, '_RTCRtpSender__rtt', None)
+                fresh = (feedback is not None and now - feedback[0] <= config.max_sample_gap
+                         and loss is not None and now - loss[0] <= config.max_sample_gap
+                         and type(rtt) in (int, float) and math.isfinite(rtt) and rtt >= 0)
+                bad = None if not fresh else (feedback[1] > feedback[2] * 1.15
+                      or loss[1] >= config.loss_percent or rtt * 1000 >= config.rtt_ms)
+                if (bad and getattr(track, 'n8_remb_enabled', False)
+                        and track.ramp_since is not None and track.remb_growth_at is not None
+                        and now - track.ramp_since < track.ramp_grace_seconds
+                        and now - track.remb_growth_at <= track.ramp_growth_seconds):
+                    bad = None
+                actual_mode = 'nvenc' if track.fallback else 'passthrough'
+                if state.mode != actual_mode:
+                    state = replace(state, mode=actual_mode, bad_since=None, good_since=None,
+                                    last_change=track.last_change or now)
+                    reason = 'rede_recuperada' if actual_mode == 'passthrough' else 'fallback_trilha'
+                    context['metrics'][reason] += 1
+                    log.info('event=n12.decisao modo=%s motivo=%s', actual_mode, reason)
+                fps = context['fps']
+                used = NVENC_SLOTS.used()
+                sessions = used if fps == 30 else (used + 1) // 2
+                sample = Sample(now, True, fps, sessions, None, bad,
+                                gpu.get('nvenc_pct') if isinstance(gpu, dict) else None)
+                proposed, reason = decide(state, sample, limits)
+                if state.mode == 'passthrough' and proposed.mode == 'nvenc':
+                    track.n12_recovery_ready = False
+                    track.use_fallback('n12_rede')
+                    state = proposed
+                    context['metrics'][reason] += 1
+                    log.info('event=n12.decisao modo=nvenc motivo=%s', reason)
+                elif state.mode == 'nvenc' and proposed.mode == 'passthrough':
+                    track.n12_recovery_ready = bool(track.recoverable)
+                else:
+                    state = proposed
+                    if bad is not False:
+                        track.n12_recovery_ready = False
+        except Exception:
+            log.warning('event=n12.decisao motivo=telemetria_indisponivel', exc_info=True)
+            track.n12_recovery_ready = False
+            state = replace(state, bad_since=None, good_since=None)
+        await asyncio.sleep(1)
 
 
 class WebRtcHub:
@@ -627,67 +714,76 @@ class WebRtcHub:
                 if not offer_has_h264(offer.get('sdp')):
                     log.warning('event=n12.decisao modo=recusado motivo=codec_incompativel')
                     raise N12CodecUnavailable('A oferta não contém H.264 compatível com a conexão.')
-            lease = None
-            if self.resource_budget is not None:
-                from .resource_budget import ResourceDenied
-                try:
-                    # Só o caminho H.264 de hardware conhecido dispensa reserva
-                    # software inicial; ofertas incertas usam custo conservador.
-                    hardware_path = (self.prefer_h264 and self.video_h264_hardware in ('nvenc', 'qsv')
-                                     and not self.experimental_h264_passthrough
-                                     and getattr(link, 'video_max_width', 0) != 1920)
-                    previous = self.peers.get(console_id)
-                    old_lease = previous.get('resource_lease') if previous else None
-                    if old_lease is not None:
-                        old_lease.hold_replacement()
-                        try:
-                            await self.confirm_closed(console_id)
-                            # Transportes fechados não bastam: aguardar encoder/peer.
-                            await asyncio.wait_for(asyncio.shield(previous['peer_close_task']), 20)
-                            old_lease.release()
-                            async def idle():
-                                while not old_lease.replacement_ready():
-                                    await asyncio.sleep(.01)
-                            await asyncio.wait_for(idle(), 5)
-                            lease = old_lease.replace()
-                        finally:
-                            old_lease.cancel_replacement()
-                        if not hardware_path:
-                            try:
-                                lease.software()
-                            except BaseException:
-                                lease.release()
-                                raise
-                    else:
-                        lease = self.resource_budget.admit(software=not hardware_path)
-                except ResourceDenied as error:
-                    # Fora do cleanup: recusa nunca fecha o peer anterior.
-                    raise WebRtcUnavailable(f'Orçamento de vídeo indisponível: {error}.') from None
+            n12_context = None
             n12_slot = None
-            answer_started = False
+            if getattr(n12, 'enabled', False) is True:
+                n12_context = await n12_admission(offer, link, n12)
+                n12_slot = n12_context['slot']
             try:
-                extra = {'console_name': console_name} if console_name else {}
-                if getattr(n12, 'enabled', False) is True:
-                    context = await n12_admission(offer, link, n12)
-                    n12_slot = context['slot']
-                    extra['n12_context'] = context
-                if lease is not None:
-                    extra['resource_lease'] = lease
-                answer_started = True
-                if media_allowed is None:
-                    return await self._answer(console_id, session_id, offer, link, on_input, **extra)
-                return await self._answer(console_id, session_id, offer, link, on_input, media_allowed, **extra)
-            except (Exception, asyncio.CancelledError):
-                entry = self.peers.get(console_id)
-                if n12_slot is not None and (entry is None or entry.get('n12_slot') is not n12_slot):
-                    n12_slot.release()
-                if answer_started and (lease is None or (entry and entry.get('resource_lease') is lease)):
-                    await self.close(console_id, session_id)
-                if lease is not None and not any(
-                        e.get('resource_lease') is lease for e in
+                lease = None
+                if self.resource_budget is not None:
+                    from .resource_budget import ResourceDenied
+                    try:
+                        # Só o caminho H.264 de hardware conhecido dispensa reserva
+                        # software inicial; ofertas incertas usam custo conservador.
+                        hardware_path = (self.prefer_h264 and self.video_h264_hardware in ('nvenc', 'qsv')
+                                         and not self.experimental_h264_passthrough
+                                         and getattr(link, 'video_max_width', 0) != 1920)
+                        previous = self.peers.get(console_id)
+                        old_lease = previous.get('resource_lease') if previous else None
+                        if old_lease is not None:
+                            old_lease.hold_replacement()
+                            try:
+                                await self.confirm_closed(console_id)
+                                # Transportes fechados não bastam: aguardar encoder/peer.
+                                await asyncio.wait_for(asyncio.shield(previous['peer_close_task']), 20)
+                                old_lease.release()
+                                async def idle():
+                                    while not old_lease.replacement_ready():
+                                        await asyncio.sleep(.01)
+                                await asyncio.wait_for(idle(), 5)
+                                lease = old_lease.replace()
+                            finally:
+                                old_lease.cancel_replacement()
+                            if not hardware_path:
+                                try:
+                                    lease.software()
+                                except BaseException:
+                                    lease.release()
+                                    raise
+                        else:
+                            lease = self.resource_budget.admit(software=not hardware_path)
+                    except ResourceDenied as error:
+                        # Fora do cleanup: recusa nunca fecha o peer anterior.
+                        raise WebRtcUnavailable(f'Orçamento de vídeo indisponível: {error}.') from None
+                answer_started = False
+                try:
+                    extra = {'console_name': console_name} if console_name else {}
+                    if n12_context is not None:
+                        extra['n12_context'] = n12_context
+                    if lease is not None:
+                        extra['resource_lease'] = lease
+                    answer_started = True
+                    if media_allowed is None:
+                        return await self._answer(console_id, session_id, offer, link, on_input, **extra)
+                    return await self._answer(console_id, session_id, offer, link, on_input, media_allowed, **extra)
+                except (Exception, asyncio.CancelledError):
+                    entry = self.peers.get(console_id)
+                    if n12_slot is not None and (entry is None or entry.get('n12_slot') is not n12_slot):
+                        n12_slot.release()
+                    if answer_started and (lease is None or (entry and entry.get('resource_lease') is lease)):
+                        await self.close(console_id, session_id)
+                    if lease is not None and not any(
+                            e.get('resource_lease') is lease for e in
+                            [*self.peers.values(), *(e for rows in self._closing.values() for e in rows)]):
+                        lease.release()  # Falha antes de criar/anexar o peer.
+                    raise
+
+            finally:
+                if n12_slot is not None and not any(
+                        entry.get('n12_slot') is n12_slot for entry in
                         [*self.peers.values(), *(e for rows in self._closing.values() for e in rows)]):
-                    lease.release()  # Falha antes de criar/anexar o peer.
-                raise
+                    n12_slot.release()
 
     @_private_turn_transport
     async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None,
@@ -705,6 +801,7 @@ class WebRtcHub:
             entry['resource_lease'] = resource_lease
         if n12_context is not None:
             entry['n12_slot'] = n12_context['slot']
+            entry['n12_metrics'] = n12_context['metrics']
         self.peers[console_id] = entry
         from .video_quality import QualityExperiment
         quality = getattr(link, 'video_quality_experiment', None)
@@ -714,10 +811,10 @@ class WebRtcHub:
             from dataclasses import replace
             quality = replace(quality, enabled=True, profile='main', source_resolution='inherit',
                               mode='passthrough' if n12_context['mode'] == 'passthrough' else 'encode',
-                              mobile_capacity_fallback=True)
+                              mobile_capacity_fallback=True, max_kbps=max(10000, quality.max_kbps))
         quality_on = quality.enabled
-        n8_lab = (quality_on and quality.profile == 'main'
-                  and getattr(link, 'n8_passthrough_lab_enabled', False) is True)
+        n8_lab = (n12_context is not None or (quality_on and quality.profile == 'main'
+                  and getattr(link, 'n8_passthrough_lab_enabled', False) is True))
         quality_fallback = False
         mobile_capacity = None
         mobile_negotiation = None
@@ -904,7 +1001,7 @@ class WebRtcHub:
             decoded.max_width = mobile_capacity.width
             decoded.frame_rate = min(getattr(link, 'video_fps', 30), mobile_capacity.fps)
         encoded = None
-        passthrough = not quality_fallback and ((quality.mode == 'passthrough') if quality_on else (self.experimental_h264_passthrough and not ps5_h264))
+        passthrough = (n12_context is not None or (not quality_fallback and ((quality.mode == 'passthrough') if quality_on else (self.experimental_h264_passthrough and not ps5_h264))))
         if passthrough and hasattr(link, 'encoded_video_track'):
             encoded = link.encoded_video_track(decoded)
         elif passthrough:
@@ -913,7 +1010,13 @@ class WebRtcHub:
         guard_track(decoded, media_allowed)
         if encoded is not None:
             encoded.n8_lab_logging = n8_lab
-            if self.video_h264_passthrough_tolerant_enabled:
+            if n12_context is not None:
+                encoded.configure_tolerance(True, n12_context['config'].bad_seconds)
+                encoded.n12_policy_enabled = True
+                encoded.n12_recovery_ready = False
+                if n12_context['mode'] != 'passthrough':
+                    encoded.use_fallback('n12_inicial')
+            elif self.video_h264_passthrough_tolerant_enabled:
                 encoded.configure_tolerance(True, self.video_h264_passthrough_low_seconds)
             encoded.video_diagnostics = diagnostics
             guard_track(encoded, media_allowed)
@@ -970,6 +1073,7 @@ class WebRtcHub:
             if n12_context is not None:
                 encoder.n12_enabled = True
                 encoder.n12_cpu_limit = n12_context['config'].cpu_limit
+                encoder.n12_fallback_metric = lambda reason: n12_context['metrics'].update([reason])
                 encoder.n12_preallocated_slot = n12_context['slot']
                 if n12_context['mode'] == 'software' and getattr(encoder, 'hardware', None):
                     encoder.hardware = None
@@ -1040,12 +1144,14 @@ class WebRtcHub:
                             log_repasse(encoded, 'teto_inferior_fonte', 'pedido_kbps=%s teto_kbps=%s acao=recodificar',
                                         requested_source_kbps, max_kbps)
                         encoded.use_fallback()
-                if n8_lab and self.n8_remb_ramp_enabled and self.video_h264_passthrough_tolerant_enabled:
+                if n8_lab and self.n8_remb_ramp_enabled and (self.video_h264_passthrough_tolerant_enabled or n12_context is not None):
                     encoded.configure_n8_remb(True,
                         grace_seconds=self.n8_remb_grace_seconds,
                         growth_seconds=self.n8_remb_growth_seconds, ceiling_bps=max_kbps * 1000)
                 connect_passthrough_feedback(video_sender, encoded,
                     max_bitrate=max_kbps * 1000 if quality_on else None)
+                if n12_context is not None:
+                    entry['n12_task'] = asyncio.create_task(n12_control(encoded, video_sender, n12_context))
             else:
                 from remoteplay.media.encoded_h264 import log_repasse
                 log_repasse(encoded, 'observador_indisponivel', 'acao=recodificar')
@@ -1180,6 +1286,8 @@ class WebRtcHub:
             e['quality_host_task'].cancel()
         if e.get('telemetry') is not None:
             e['telemetry'].cancel()
+        if e.get('n12_task') is not None:
+            e['n12_task'].cancel()
         if e.get('control') is not None:
             if e.get('control_stop_terminal'):
                 raise RuntimeError('Fechamento do controle em estado terminal; recursos preservados.')

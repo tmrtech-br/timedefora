@@ -186,3 +186,133 @@ def test_mobile_nvenc_follows_negotiated_profile():
     encoder = encoder_for(codec, 6000, mobile_capacity=capacity, mobile_nvenc=True)
     assert isinstance(encoder, CapacityNVENC)
     assert encoder.profile == 'Baseline' and encoder.max_bitrate == 4000000
+
+
+@pytest.mark.asyncio
+async def test_control_requires_sustained_loss_and_cooldown(monkeypatch):
+    import asyncio
+    import threading
+    from collections import Counter, deque
+    from types import SimpleNamespace
+    from consoleagent.config import N12Config
+    import consoleagent.webrtc as webrtc
+    import consoleagent.n12_slots as registry
+    clock = [0.0]
+    changes = []
+    class Track:
+        readyState = 'live'
+        fallback = False
+        recoverable = True
+        n12_recovery_ready = False
+        last_change = None
+        n8_remb_enabled = False
+        _state_lock = threading.RLock()
+        bandwidth_samples = deque()
+        def use_fallback(self, reason):
+            self.fallback = True
+            self.last_change = clock[0]
+            changes.append(('nvenc', clock[0]))
+    track = Track()
+    sender = SimpleNamespace(_RTCRtpSender__rtt=0.05)
+    context = {'mode': 'passthrough', 'config': N12Config(enabled=True), 'fps': 30, 'metrics': Counter()}
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
+    async def fake_thread(fn, *args):
+        return {'nvenc_pct': 10}
+    async def fake_sleep(seconds):
+        clock[0] += seconds
+        track.bandwidth_samples.clear()
+        track.bandwidth_samples.append((clock[0], 1000, 1000))
+        track.n12_loss = (clock[0], 20 if clock[0] <= 11 else 0)
+        if track.n12_recovery_ready and track.fallback:
+            track.fallback = False
+            track.last_change = clock[0]
+            changes.append(('passthrough', clock[0]))
+        if clock[0] > 72:
+            track.readyState = 'ended'
+    monkeypatch.setattr(webrtc.asyncio, 'to_thread', fake_thread)
+    monkeypatch.setattr(webrtc.asyncio, 'sleep', fake_sleep)
+    track.bandwidth_samples.append((0.0, 1000, 1000))
+    track.n12_loss = (0.0, 20)
+    await webrtc.n12_control(track, sender, context)
+    assert changes[0] == ('nvenc', 10)
+    assert changes[1][0] == 'passthrough' and changes[1][1] >= 70
+    assert context['metrics']['rede_ruim'] == 1
+
+
+@pytest.mark.asyncio
+async def test_webrtc_n12_admission_uses_software_with_no_sps_and_busy_nvenc(monkeypatch):
+    import av
+    import psutil
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from aiortc.sdp import SessionDescription
+    from types import SimpleNamespace
+    from consoleagent.config import N12Config
+    from consoleagent.webrtc import WebRtcHub
+    from consoleagent import perf_diagnostics, video_quality, video_encoder
+    from consoleagent.n12_slots import NvencSlots
+    import consoleagent.n12_slots as registry
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    from test_h264_main import main_codec
+    async def noop(*args):
+        pass
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
+    monkeypatch.setattr(perf_diagnostics, 'start_performance', lambda *a, **kw: None)
+    monkeypatch.setattr(video_encoder.QualityNVENC, '_encode_frame', lambda *a: iter([b'\x65\x88']))
+    monkeypatch.setattr(psutil, 'cpu_percent', lambda interval: 20)
+    monkeypatch.setattr(video_quality, 'sample_gpu', lambda: {'nvenc_pct': 70})
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', NvencSlots())
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    hub = WebRtcHub(audio=False)
+    buffer = EncodedH264Buffer()
+    frame = av.VideoFrame(1280, 720, 'yuv420p')
+    link = SimpleNamespace(running=True, video_fps=30, video_max_width=1280,
+                           video_frame=lambda: frame, receiver=SimpleNamespace(encoded=buffer),
+                           n12_auto_video=N12Config(enabled=True))
+    link.encoded_video_track = lambda fallback: buffer.make_track(lambda: None, fallback)
+    try:
+        peer.addTransceiver('video', direction='recvonly')
+        offer = SessionDescription.parse((await peer.createOffer()).sdp)
+        offer.media[0].rtp.codecs = [main_codec()]
+        offer.media[0].fmt = [110]
+        answer, _ = await hub.answer('c1', 's1', {'type': 'offer', 'sdp': str(offer), 'max_kbps': 10000}, link)
+        entry = hub.peers['c1']
+        assert entry['video'].fallback is True
+        assert entry['n12_metrics']['sps_indisponivel_cpu'] == 1
+        assert entry['n12_slot'] is None
+        codec = SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0]
+        sender = next(t.sender for t in entry['pc'].getTransceivers() if t.kind == 'video')
+        result = await sender._next_encoded_frame(codec, entry['video'])
+        assert result.payloads
+        encoder = sender._RTCRtpSender__encoder.encoder
+        assert encoder.hardware is None
+    finally:
+        await hub.close('c1')
+        for entry in hub._closing.get('c1', ()):
+            await entry['closing_task']
+        await peer.close()
+
+
+@pytest.mark.asyncio
+async def test_passthrough_recovery_releases_nvenc_context():
+    from types import SimpleNamespace
+    from consoleagent.webrtc import connect_passthrough_feedback
+    resets = []
+    class Sender:
+        _ssrc = 1
+        _RTCRtpSender__encoder = SimpleNamespace(encoder=SimpleNamespace(reset=lambda: resets.append(True)))
+        transport = SimpleNamespace(_send_rtp=lambda data: None)
+        def _send_keyframe(self):
+            pass
+        async def _handle_rtcp_packet(self, packet):
+            pass
+        async def _next_encoded_frame(self, codec, source):
+            source.fallback = False
+            return SimpleNamespace(payloads=[b'x'], timestamp=1)
+    track = SimpleNamespace(fallback=True, n12_policy_enabled=True, tolerant_enabled=True,
+                            request_keyframe=lambda: None)
+    sender = Sender()
+    connect_passthrough_feedback(sender, track)
+    await sender._next_encoded_frame(None, track)
+    assert resets == [True]
