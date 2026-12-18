@@ -1,4 +1,6 @@
 'use client';
+
+import { observeMobileFullscreen } from '@/lib/mobileFullscreen';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -186,6 +188,10 @@ function Player() {
   useEffect(() => {
     try { const coarse = window.matchMedia('(pointer: coarse)').matches; setTouchMode(coarse); setIsMobile(coarse); } catch { /* sem matchMedia */ }
   }, []);
+  useEffect(() => {
+    if (!isMobile) return;
+    return observeMobileFullscreen(document, window.visualViewport, setMobileFull);
+  }, [isMobile]);
   const fullScreen = useCallback(() => {
     resetWebRtcControls(sessionId);
     window.dispatchEvent(new Event('locaplay-input-reset'));
