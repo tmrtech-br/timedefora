@@ -74,3 +74,23 @@ def test_active_fallback_reports_high_cpu_only_with_flag(monkeypatch, caplog):
     encoder._n12_log_cpu_fallback()
     assert metrics == ['cpu_acima_limite']
     assert 'cpu_acima_limite' in caplog.text
+
+
+def test_n12_reserves_before_hardware_open_and_releases_on_error(monkeypatch):
+    import pytest
+    from consoleagent.video_encoder import HardwareH264
+    slots = NvencSlots(capacity=1)
+    monkeypatch.setattr('consoleagent.n12_slots.NVENC_SLOTS', slots)
+    encoder = HardwareH264(6000, None, 'nvenc')
+    encoder.n12_enabled = True
+    def fail(frame, bitrate):
+        assert slots.used() == 1
+        raise ValueError('falha')
+    monkeypatch.setattr(encoder, '_open_hardware', fail)
+    with pytest.raises(ValueError, match='falha'):
+        encoder._open(None, 1000000)
+    assert slots.used() == 0
+    first = slots.try_acquire(30)
+    with pytest.raises(ValueError, match='esgotada'):
+        encoder._open(None, 1000000)
+    first.release()

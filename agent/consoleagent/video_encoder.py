@@ -192,10 +192,21 @@ class HardwareH264(PresetH264):
 
     def _open(self, frame, bitrate):
         if self.hardware:
-            context = self._open_hardware(frame, bitrate)
+            slot = None
             if self.hardware == 'nvenc':
                 from .n12_slots import NVENC_SLOTS
-                self._nvenc_slot = NVENC_SLOTS.track_open(self._frame_rate())
+                if getattr(self, 'n12_enabled', False):
+                    slot = NVENC_SLOTS.try_acquire(self._frame_rate())
+                    if slot is None:
+                        raise ValueError('Capacidade NVENC local esgotada.')
+            try:
+                context = self._open_hardware(frame, bitrate)
+            except BaseException:
+                if slot is not None:
+                    slot.release()
+                raise
+            if self.hardware == 'nvenc':
+                self._nvenc_slot = slot or NVENC_SLOTS.track_open(self._frame_rate())
             self._opened_at = time.monotonic()
             return context
         return super()._open(frame, bitrate)
