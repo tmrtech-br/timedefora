@@ -16,6 +16,13 @@ from conftest import admin_api, enrollment_payload, login, make_user
 from test_psapp_link_data import activate, link_world
 
 
+@pytest.fixture(autouse=True)
+def _guard_de_console_de_proprietario_fora_do_escopo(monkeypatch):
+    """Estes testes exercitam serviços/rotas de conexão em consoles com dono; o guard do card 396 tem testes próprios."""
+    from app.routers import admin as admin_routes
+    monkeypatch.setattr(admin_routes, '_deny_owner_console', lambda *a, **k: None)
+
+
 def _mock_agent_cloud(monkeypatch, agent_id, clients_by_account):
     with tx() as conn:
         conn.execute(

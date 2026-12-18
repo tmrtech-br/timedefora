@@ -15,6 +15,13 @@ AGENT = UUID('11111111-1111-4111-8111-111111111111')
 ACCOUNT = UUID('22222222-2222-4222-8222-222222222222')
 
 
+@pytest.fixture(autouse=True)
+def _guard_de_console_de_proprietario_fora_do_escopo(monkeypatch):
+    """Estes testes exercitam serviços/rotas de conexão em consoles com dono; o guard do card 396 tem testes próprios."""
+    from app.routers import admin as admin_routes
+    monkeypatch.setattr(admin_routes, '_deny_owner_console', lambda *a, **k: None)
+
+
 @pytest.mark.parametrize('platform', ['PS4', 'PS5'])
 @pytest.mark.parametrize('case', ['valid', 'none', 'other_agent', 'other_owner', 'unlinked', 'missing'])
 def test_lan_account_save_and_scope(monkeypatch, platform, case):

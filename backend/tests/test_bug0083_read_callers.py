@@ -11,6 +11,13 @@ from conftest import admin_api
 from test_ps5_selection import selected_world
 
 
+@pytest.fixture(autouse=True)
+def _guard_de_console_de_proprietario_fora_do_escopo(monkeypatch):
+    """Estes testes exercitam serviços/rotas de conexão em consoles com dono; o guard do card 396 tem testes próprios."""
+    from app.routers import admin as admin_routes
+    monkeypatch.setattr(admin_routes, '_deny_owner_console', lambda *a, **k: None)
+
+
 @pytest.fixture
 def ps5_transport(selected_world, monkeypatch):
     w = selected_world

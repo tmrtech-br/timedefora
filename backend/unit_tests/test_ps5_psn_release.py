@@ -9,6 +9,13 @@ from app.core.errors import AppError
 from app.services import settings_store
 
 
+@pytest.fixture(autouse=True)
+def _guard_de_console_de_proprietario_fora_do_escopo(monkeypatch):
+    """Estes testes exercitam serviços/rotas de conexão em consoles com dono; o guard do card 396 tem testes próprios."""
+    from app.routers import admin as admin_routes
+    monkeypatch.setattr(admin_routes, '_deny_owner_console', lambda *a, **k: None)
+
+
 def connection(rows):
     return SimpleNamespace(execute=lambda sql: SimpleNamespace(fetchall=lambda: rows))
 

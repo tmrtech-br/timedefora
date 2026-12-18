@@ -11,6 +11,13 @@ from app.core.errors import AppError
 from app.services import ps5_discovery as service
 
 
+@pytest.fixture(autouse=True)
+def _guard_de_console_de_proprietario_fora_do_escopo(monkeypatch):
+    """Estes testes exercitam serviços/rotas de conexão em consoles com dono; o guard do card 396 tem testes próprios."""
+    from app.routers import admin as admin_routes
+    monkeypatch.setattr(admin_routes, '_deny_owner_console', lambda *a, **k: None)
+
+
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.setattr(security.settings, 'secret_key', 'synthetic-discovery-key')

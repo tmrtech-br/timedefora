@@ -453,3 +453,6 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
   .table-wrap.scrollable-grid .table tbody td .btn.btn-wrap { min-height: 40px; padding-block: 8px; }
   .incident-actions > .btn.btn-wrap { flex: 1 1 7.25rem; }
 }
+
+.owner-readonly-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: contents; }
+.owner-readonly-fieldset:disabled { opacity: .85; }
