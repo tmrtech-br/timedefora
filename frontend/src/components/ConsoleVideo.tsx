@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { csrfToken } from '@/lib/api';
-import { collectIceDiagnostic, collectTurnUsage } from '@/lib/ice-diagnostics';
+import { collectIceDiagnostic, collectTurnUsage, summarizeBrowserIce } from '@/lib/ice-diagnostics';
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
 import { applyJitterTarget, currentTuning, nativeVideoSize, separateAudioMsid } from '@/lib/tuning';
 import { videoOverlayText } from '@/lib/consoleConnectionText';
@@ -149,6 +149,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     let attemptFailed = false;
     let hasFrame = false;
     let usageTimer: ReturnType<typeof setInterval> | null = null;
+    let iceDiagTimer: ReturnType<typeof setInterval> | null = null;
     let usageBytes = 0, directBytes = 0, lastUsageBytes = 0, selectedRelay = false;
     let lastUsageReport = Date.now(), sampling = false, sending = false, finalUsageRequested = false;
     let pendingUsage: { id: string; bytes: number; via_relay: boolean } | null = null;
@@ -206,6 +207,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           ? '; via relay' : ''));
         if (conn && usageTimer) void sampleUsage(conn, true);
         if (usageTimer) clearInterval(usageTimer);
+        if (iceDiagTimer) clearInterval(iceDiagTimer);
         abort.abort();
         conn?.close();
         if (terminal) { setPhase('failed'); setError(reason); }
@@ -257,6 +259,21 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         if (cfg.turn_ticket && typeof conn.getStats === 'function') usageTimer = setInterval(() => { void sampleUsage(conn); }, 2000);
         const control = conn.createDataChannel('locaplay-controls', { ordered: false, maxRetransmits: 0 });
         controlRef.current = control;
+        if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').get('diag') === '1') {
+          let collecting = false;
+          const sampleIce = async () => {
+            if (collecting || closed || control.readyState !== 'open' || control.bufferedAmount >= 1024) return;
+            collecting = true;
+            try {
+              const report = await conn.getStats();
+              if (!closed && control.readyState === 'open' && control.bufferedAmount < 1024)
+                control.send('ice-diag:' + JSON.stringify(summarizeBrowserIce(report)));
+            } catch { /* diagnóstico não interfere na sessão */ }
+            finally { collecting = false; }
+          };
+          control.addEventListener('open', () => { void sampleIce(); });
+          iceDiagTimer = setInterval(() => { void sampleIce(); }, 10000);
+        }
         const controlLost = () => {
           if (!closed && conn === pcRef.current) failAttempt('A conexão dos controles caiu.');
         };
@@ -338,6 +355,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     return () => {
       closed = true;
       if (usageTimer) clearInterval(usageTimer);
+      if (iceDiagTimer) clearInterval(iceDiagTimer);
       if (pc.current && usageTimer) void sampleUsage(pc.current, true);
       abort.abort();
       if (firstFrameTimer) clearTimeout(firstFrameTimer);

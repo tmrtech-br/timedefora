@@ -392,3 +392,18 @@ test('primeiro quadro antes de a resposta ser aplicada não deixa timer pendente
   assert.equal(m.pendingTimers(20000), 0);
   assert.equal(m.pendingTimers(35000), 0);
 });
+
+test('métricas ICE do navegador são uma lista permitida sem endereço ou credencial', () => {
+  const { summarizeBrowserIce } = load('lib/ice-diagnostics.ts');
+  const r = report();
+  r.get('pair').currentRoundTripTime = 0.03;
+  r.get('pair').availableIncomingBitrate = 1234567;
+  r.get('rtp').jitterBufferDelay = 2;
+  const result = summarizeBrowserIce(r);
+  assert.equal(result.local, 'srflx');
+  assert.equal(result.remote, 'host');
+  assert.equal(result.currentRoundTripTime, 0.03);
+  assert.equal(result.availableIncomingBitrate, 1234567);
+  assert.equal(result.jitterBufferDelay, 2);
+  assert.equal(JSON.stringify(result).includes(sensitive), false);
+});
