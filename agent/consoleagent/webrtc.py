@@ -605,10 +605,29 @@ async def n12_admission(offer, link, config, *, host_sample=None):
             'metrics': Counter({reason: 1})}
 
 
+def n12_relay_ceiling(encoder, cap_kbps):
+    """Ajusta o teto de sessão existente; não recria nem abre encoder."""
+    if cap_kbps is not None:
+        if not hasattr(encoder, '_n12_relay_original_max'):
+            encoder._n12_relay_original_max = encoder.max_bitrate
+            encoder._n12_relay_original_session = getattr(encoder, 'session_ceiling', None)
+        encoder.max_bitrate = min(encoder._n12_relay_original_max, cap_kbps * 1000)
+        if encoder._n12_relay_original_session is not None:
+            encoder.session_ceiling = min(encoder._n12_relay_original_session, cap_kbps * 1000)
+        encoder.target_bitrate = min(encoder.target_bitrate, encoder.max_bitrate)
+    elif hasattr(encoder, '_n12_relay_original_max'):
+        encoder.max_bitrate = encoder._n12_relay_original_max
+        if encoder._n12_relay_original_session is not None:
+            encoder.session_ceiling = encoder._n12_relay_original_session
+        del encoder._n12_relay_original_max
+        del encoder._n12_relay_original_session
+
+
 async def n12_control(track, sender, context):
     """Aplica a política somente com feedback e telemetria recentes."""
     from dataclasses import replace
-    from .n12_policy import Limits, Sample, State, decide
+    from .n12_policy import Limits, Sample, State, decide, relay_decision
+    from .media_telemetry import ice_route
     from .n12_slots import NVENC_SLOTS
     from .video_quality import sample_gpu
     config = context['config']
@@ -618,6 +637,8 @@ async def n12_control(track, sender, context):
     state = State(mode='nvenc' if track.fallback else 'passthrough',
                   last_change=time.monotonic() if track.fallback else None)
     gpu, gpu_at = None, 0.0
+    relay_since = None
+    relay_last_sample = None
     while track.readyState == 'live':
         now = time.monotonic()
         try:
@@ -652,6 +673,32 @@ async def n12_control(track, sender, context):
                 sample = Sample(now, True, fps, sessions, None, bad,
                                 gpu.get('nvenc_pct') if isinstance(gpu, dict) else None)
                 proposed, reason = decide(state, sample, limits)
+                if config.n12_relay_cap:
+                    try:
+                        route = ice_route(sender.transport.transport)
+                    except (AttributeError, TypeError):
+                        route = None
+                    cap = relay_decision(route, config)
+                    if cap is None or (relay_last_sample is not None and now - relay_last_sample > limits.max_sample_gap):
+                        relay_since = None
+                    if cap is not None and relay_since is None:
+                        relay_since = now
+                    relay_last_sample = now
+                    context['relay_cap_kbps'] = cap
+                    for encoder in context.get('encoders', ()):
+                        n12_relay_ceiling(encoder, cap)
+                    if cap is not None:
+                        track.n12_recovery_ready = False
+                        available = (sessions < (limits.nvenc_30_sessions if fps == 30 else limits.nvenc_60_sessions) and isinstance(gpu, dict)
+                                     and type(gpu.get('nvenc_pct')) in (int, float)
+                                     and 0 <= gpu['nvenc_pct'] < limits.nvenc_percent)
+                        sustained = relay_since is not None and now - relay_since >= limits.bad_seconds
+                        cooled = state.last_change is None or now - state.last_change >= limits.cooldown_seconds
+                        if state.mode == 'passthrough' and available and sustained and cooled:
+                            proposed, reason = replace(state, mode='nvenc', last_change=now,
+                                                       bad_since=None, good_since=None), 'relay_teto'
+                        elif state.mode == 'nvenc':
+                            proposed = replace(state, bad_since=None, good_since=None)
                 if state.mode == 'passthrough' and proposed.mode == 'nvenc':
                     track.n12_recovery_ready = False
                     track.use_fallback('n12_rede')
@@ -667,6 +714,7 @@ async def n12_control(track, sender, context):
         except Exception:
             log.warning('event=n12.decisao motivo=telemetria_indisponivel', exc_info=True)
             track.n12_recovery_ready = False
+            relay_since = relay_last_sample = None
             state = replace(state, bad_since=None, good_since=None)
         await asyncio.sleep(1)
 
@@ -831,6 +879,7 @@ class WebRtcHub:
             entry['n12_slot'] = n12_context['slot']
             entry['n12_metrics'] = n12_context['metrics']
             entry['n12_encoders'] = []
+            n12_context['encoders'] = entry['n12_encoders']
         self.peers[console_id] = entry
         from .video_quality import QualityExperiment
         quality = getattr(link, 'video_quality_experiment', None)
@@ -1104,6 +1153,8 @@ class WebRtcHub:
                 encoder = encoder_for(codec, max_kbps, **options)
             if n12_context is not None:
                 entry['n12_encoders'].append(encoder)
+                if n12_context.get('relay_cap_kbps') is not None:
+                    n12_relay_ceiling(encoder, n12_context['relay_cap_kbps'])
                 encoder.n12_enabled = True
                 encoder.n12_cpu_limit = n12_context['config'].cpu_limit
                 encoder.n12_fallback_metric = lambda reason: n12_context['metrics'].update([reason])
