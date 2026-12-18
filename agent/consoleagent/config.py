@@ -27,6 +27,8 @@ class N12Config:
     good_seconds: float = 30.0
     cooldown_seconds: float = 60.0
     max_sample_gap: float = 2.0
+    n12_relay_cap: bool = False
+    relay_cap_kbps: int = 4500
 
     @classmethod
     def from_local(cls, raw):
@@ -37,6 +39,10 @@ class N12Config:
         value = cls(**raw)
         if type(value.enabled) is not bool:
             raise ConfigError('n12_auto_video.enabled deve ser booleano.')
+        if type(value.n12_relay_cap) is not bool:
+            raise ConfigError('n12_auto_video.n12_relay_cap deve ser booleano.')
+        if type(value.relay_cap_kbps) is not int or not 1000 <= value.relay_cap_kbps <= 10000:
+            raise ConfigError('n12_auto_video.relay_cap_kbps fora do intervalo permitido.')
         ranges = {'cpu_limit': (1, 100), 'nvenc_limit': (1, 100),
                   'loss_percent': (0, 100), 'rtt_ms': (1, 60000),
                   'bad_seconds': (10, 3600), 'good_seconds': (30, 3600),

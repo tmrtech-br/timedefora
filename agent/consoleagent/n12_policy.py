@@ -8,6 +8,11 @@ from dataclasses import dataclass, replace
 from typing import Optional
 
 
+def relay_decision(route, config):
+    """Só um par efetivamente selecionado como relay habilita o teto."""
+    return config.relay_cap_kbps if config.n12_relay_cap and route == 'turn' else None
+
+
 @dataclass(frozen=True)
 class Sample:
     now: float

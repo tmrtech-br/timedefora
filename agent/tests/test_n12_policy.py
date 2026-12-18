@@ -562,3 +562,118 @@ async def test_stale_host_sample_does_not_admit_unknown_sps(monkeypatch):
     with pytest.raises(webrtc.N12HostCapacity):
         await webrtc.n12_admission({'sdp': ''}, SimpleNamespace(receiver=None), N12Config(enabled=True),
                                    host_sample=(10, {'nvenc_pct': 10}, 4))
+
+def test_relay_cap_policy_is_opt_in_and_never_overrides_direct_clients():
+    from dataclasses import replace
+    from consoleagent.config import N12Config
+    from consoleagent.n12_policy import relay_decision
+    config = N12Config.from_local({'enabled': True, 'n12_relay_cap': True})
+    assert config.relay_cap_kbps == 4500
+    assert not N12Config().n12_relay_cap
+    assert relay_decision('turn', config) == 4500
+    for route in ('direto', None):
+        assert relay_decision(route, config) is None
+    assert relay_decision('turn', replace(config, n12_relay_cap=False)) is None
+
+
+def test_relay_cap_config_validation():
+    import pytest
+    from consoleagent.config import N12Config, ConfigError
+    for raw in ({'n12_relay_cap': 1}, {'relay_cap_kbps': 0}, {'relay_cap_kbps': 50000}):
+        with pytest.raises(ConfigError):
+            N12Config.from_local(raw)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('relay,enabled,expected', [(True, True, True), (False, True, False), (True, False, False)])
+async def test_n12_selected_relay_transitions_without_affecting_direct(monkeypatch, relay, enabled, expected):
+    import threading
+    from collections import Counter, deque
+    from types import SimpleNamespace
+    import consoleagent.webrtc as webrtc
+    import consoleagent.n12_slots as registry
+    from consoleagent.config import N12Config
+    clock = [10.0]
+    class Track:
+        readyState = 'live'
+        fallback = False
+        recoverable = True
+        n12_recovery_ready = False
+        last_change = None
+        n8_remb_enabled = False
+        _state_lock = threading.RLock()
+        bandwidth_samples = deque()
+        def use_fallback(self, reason):
+            self.fallback = True
+            self.last_change = clock[0]
+            self.cause = reason
+    track = Track()
+    pair = SimpleNamespace(local_candidate=SimpleNamespace(type='host'), remote_candidate=SimpleNamespace(type='relay' if relay else 'host'))
+    ice = SimpleNamespace(_connection=SimpleNamespace(_nominated={1: pair}))
+    sender = SimpleNamespace(transport=SimpleNamespace(transport=ice), _RTCRtpSender__rtt=0.05)
+    encoder = SimpleNamespace(max_bitrate=8_000_000, session_ceiling=8_000_000, target_bitrate=6_000_000)
+    context = {'config': N12Config(enabled=True, n12_relay_cap=enabled), 'fps': 30, 'compatible': True,
+               'metrics': Counter(), 'encoders': [encoder]}
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
+    async def fake_thread(fn, *args): return {'nvenc_pct': 10}
+    async def fake_sleep(seconds): track.readyState = 'ended'
+    monkeypatch.setattr(webrtc.asyncio, 'to_thread', fake_thread)
+    monkeypatch.setattr(webrtc.asyncio, 'sleep', fake_sleep)
+    await webrtc.n12_control(track, sender, context)
+    assert track.fallback is expected
+    assert encoder.max_bitrate == (4_500_000 if expected else 8_000_000)
+    assert encoder.session_ceiling == (4_500_000 if expected else 8_000_000)
+    assert context['metrics']['relay_teto'] == int(expected)
+
+
+def test_relay_ceiling_restores_direct_session_limit():
+    from types import SimpleNamespace
+    from consoleagent.webrtc import n12_relay_ceiling
+    encoder = SimpleNamespace(max_bitrate=6_000_000, session_ceiling=8_000_000, target_bitrate=5_000_000)
+    n12_relay_ceiling(encoder, 4500)
+    assert (encoder.max_bitrate, encoder.session_ceiling, encoder.target_bitrate) == (4_500_000, 4_500_000, 4_500_000)
+    n12_relay_ceiling(encoder, None)
+    assert (encoder.max_bitrate, encoder.session_ceiling) == (6_000_000, 8_000_000)
+
+@pytest.mark.asyncio
+async def test_n12_direct_to_relay_switch_keeps_track_alive(monkeypatch):
+    import threading
+    from collections import Counter, deque
+    from types import SimpleNamespace
+    import consoleagent.webrtc as webrtc
+    import consoleagent.n12_slots as registry
+    from consoleagent.config import N12Config
+    clock = [10.0]
+    class Track:
+        readyState = 'live'
+        fallback = False
+        recoverable = True
+        n12_recovery_ready = False
+        last_change = None
+        n8_remb_enabled = False
+        _state_lock = threading.RLock()
+        bandwidth_samples = deque()
+        def use_fallback(self, reason):
+            self.fallback, self.last_change = True, clock[0]
+    track = Track()
+    candidate = SimpleNamespace(type='host')
+    pair = SimpleNamespace(local_candidate=SimpleNamespace(type='host'), remote_candidate=candidate)
+    ice = SimpleNamespace(_connection=SimpleNamespace(_nominated={1: pair}))
+    sender = SimpleNamespace(transport=SimpleNamespace(transport=ice), _RTCRtpSender__rtt=0.05)
+    context = {'config': N12Config(enabled=True, n12_relay_cap=True), 'fps': 30,
+               'compatible': True, 'metrics': Counter(), 'encoders': []}
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
+    async def fake_thread(fn, *args): return {'nvenc_pct': 10}
+    async def fake_sleep(seconds):
+        clock[0] += seconds
+        if clock[0] == 11:
+            assert not track.fallback and track.readyState == 'live'
+            candidate.type = 'relay'
+        else:
+            assert track.fallback and track.readyState == 'live'
+            track.readyState = 'ended'
+    monkeypatch.setattr(webrtc.asyncio, 'to_thread', fake_thread)
+    monkeypatch.setattr(webrtc.asyncio, 'sleep', fake_sleep)
+    await webrtc.n12_control(track, sender, context)
+    assert context['metrics']['relay_teto'] == 1
