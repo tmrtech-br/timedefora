@@ -5,7 +5,7 @@ const overlap = (a: { x: number; y: number; width: number; height: number }, b: 
   Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 1;
 
 test.use({ ...devices['Pixel 7'] });
-test('card 397: controles cabem no player em retrato sem tela cheia', async ({ page }) => {
+test('card 397: controles cabem ao passar de retrato para tela cheia e paisagem', async ({ page }) => {
       await page.addInitScript(() => {
         sessionStorage.setItem('lp_input_layout', 'fake');
         Object.defineProperty(HTMLHtmlElement.prototype, 'requestFullscreen', { value: undefined, configurable: true });
@@ -65,5 +65,40 @@ test('card 397: controles cabem no player em retrato sem tela cheia', async ({ p
           expect(box!.y + box!.height).toBeLessThanOrEqual(gamepad.y + gamepad.height + 1);
           for (const other of boxes.slice(i + 1)) expect(overlap(box!, other!)).toBe(false);
         }
+      }
+      await page.setViewportSize({ width: 412, height: 915 });
+      await page.evaluate(() => {
+        Object.defineProperty(window.visualViewport!, 'height', { configurable: true, value: 700 });
+      });
+      await page.getByRole('button', { name: 'Tela cheia', exact: true }).first().click();
+      await expect(page.locator('.play-area.mobile-full')).toBeVisible();
+      await expect.poll(async () => (await page.locator('.play-area.mobile-full').boundingBox())!.height).toBeCloseTo(700, 0);
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event('orientationchange'));
+        Object.defineProperty(window.visualViewport!, 'height', { configurable: true, value: 680 });
+      });
+      await expect.poll(async () => (await page.locator('.play-area.mobile-full').boundingBox())!.height).toBeCloseTo(680, 0);
+      const portrait = (await page.locator('.play-area.mobile-full .player').boundingBox())!;
+      const portraitControls = await page.locator('.touch-gamepad button:visible, .touch-gamepad .tg-stick:visible').all();
+      expect(portraitControls.length).toBeGreaterThan(0);
+      for (const control of portraitControls) {
+        const box = (await control.boundingBox())!;
+        expect(box.y).toBeGreaterThanOrEqual(portrait.y - 1);
+        expect(box.y + box.height).toBeLessThanOrEqual(portrait.y + portrait.height + 1);
+      }
+      await page.setViewportSize({ width: 915, height: 412 });
+      await page.evaluate(() => {
+        Object.defineProperty(window.visualViewport!, 'height', { configurable: true, value: 412 });
+        window.dispatchEvent(new Event('orientationchange'));
+        window.visualViewport!.dispatchEvent(new Event('resize'));
+      });
+      await expect.poll(async () => (await page.locator('.play-area.mobile-full').boundingBox())!.height).toBeCloseTo(412, 0);
+      const player = (await page.locator('.play-area.mobile-full .player').boundingBox())!;
+      const controls = await page.locator('.touch-gamepad button:visible, .touch-gamepad .tg-stick:visible').all();
+      expect(controls.length).toBeGreaterThan(0);
+      for (const control of controls) {
+        const box = (await control.boundingBox())!;
+        expect(box.y).toBeGreaterThanOrEqual(player.y - 1);
+        expect(box.y + box.height).toBeLessThanOrEqual(player.y + player.height + 1);
       }
 });

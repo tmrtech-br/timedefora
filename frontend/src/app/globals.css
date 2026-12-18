@@ -1036,8 +1036,13 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   border: 1px solid rgba(255, 255, 255, .5); background: rgba(0, 0, 0, .5); color: #fff; }
 /* Tela cheia no celular: o jogo ocupa a tela inteira (inclusive no iPhone, que não deixa um <div> entrar em tela cheia). */
 .play-area.touch-device .player { touch-action: none; overscroll-behavior: none; }
-.play-area.mobile-full { position: fixed; inset: 0; z-index: 1000; background: #000; padding: 0; gap: 0; grid-template-columns: 1fr !important; }
-.play-area.mobile-full .player { aspect-ratio: auto; height: 100dvh; width: 100%; border: 0; border-radius: 0; }
+.play-area.mobile-full { position: fixed; inset: 0; height: var(--play-viewport-height, 100dvh); z-index: 1000; background: #000; padding: 0; gap: 0; grid-template-columns: 1fr !important; }
+.play-area.mobile-full .player { aspect-ratio: auto; height: 100%; min-height: 0; width: 100%; border: 0; border-radius: 0; container-type: size; }
+.play-area.mobile-full .tg-trigger { height: clamp(28px, 8cqh, 38px); }
+.play-area.mobile-full .tg-dpad { width: clamp(84px, 27cqh, 138px); }
+.play-area.mobile-full .tg-face { width: clamp(88px, 29cqh, 144px); }
+.play-area.mobile-full .tg-face .tg-btn { font-size: clamp(14px, 4.5cqh, 22px); }
+.play-area.mobile-full .tg-stick { width: clamp(64px, 21cqh, 108px); }
 .play-area.mobile-full .support-panel { display: none; }
 .play-mobile-guide { flex-wrap: wrap; align-items: center; }
 .play-mobile-guide p { flex: 1 1 180px; margin: 0; }
@@ -1057,6 +1062,9 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   .play-area.mobile-full { grid-template-rows: auto minmax(0, 1fr); }
   .play-area.mobile-full .player { height: 100%; }
   .play-rotate-guide { display: block; margin: 0; padding: 10px; color: #fff; text-align: center; }
+  .play-area.mobile-full .tg-dpad { width: min(clamp(84px, 24vw, 120px), 27cqh); }
+  .play-area.mobile-full .tg-face { width: min(clamp(88px, 25vw, 124px), 29cqh); }
+  .play-area.mobile-full .tg-stick { width: min(clamp(66px, 19vw, 96px), 21cqh); }
   .tg-dpad { bottom: 36%; width: clamp(84px, 24vw, 120px); }
   .tg-face { bottom: 36%; width: clamp(88px, 25vw, 124px); }
   .tg-stick-unit { bottom: 58px; }
