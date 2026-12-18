@@ -1456,10 +1456,12 @@ class ConsoleRuntime:
 
     def _cloud_failure(self, j, error, cloud_rule=None):
         j.data['cloud_launch'] = error.reason
+        if cloud_rule is not None:
+            j.data['cloud_rule'] = cloud_rule
+        if error.reason == 'game_menu_stuck':
+            raise Fail('O PS5 abriu o jogo, mas não foi possível voltar do menu. Tente preparar o console novamente.') from None
         if error.blocked_until is not None:
             j.data['cloud_blocked_until'] = error.blocked_until
-            if cloud_rule is not None:
-                j.data['cloud_rule'] = cloud_rule
             from datetime import datetime, timezone
             until = datetime.fromtimestamp(error.blocked_until, timezone.utc).astimezone()
             raise Fail(
@@ -1698,6 +1700,8 @@ class ConsoleRuntime:
                 identity = self._connection_identity(t)
                 cloud_duid = t.ps5_cloud_duid
                 last_frame = [None]
+                previous_menu = None
+                menu_attempts = 0
 
                 def authorized():
                     with self._lock:
@@ -1717,16 +1721,45 @@ class ConsoleRuntime:
                     return fresh and authorized()
 
                 def diagnostic(reason, image, rule=None):
+                    nonlocal previous_menu
                     last_rejection[:] = [reason, image, rule]
+                    if reason != 'menu_de_jogo':
+                        previous_menu = None
+
+                def recover_game_menu(menu, circle_back):
+                    nonlocal previous_menu, menu_attempts
+                    if previous_menu != (menu, circle_back):
+                        previous_menu = (menu, circle_back)
+                        return
+                    with self._lock:
+                        self._check_cancelled()
+                        if not authorized():
+                            raise CloudLaunchError('unauthorized', sent=True)
+                        if not self._fresh_screen():
+                            return
+                        if not circle_back or menu_attempts >= 2:
+                            raise CloudLaunchError('game_menu_stuck', sent=True)
+                        self.ensure_pad().press('circle')
+                        menu_attempts += 1
+                    log.info('ps5_cloud_menu acao=voltar tentativa=%d', menu_attempts)
+
+                def observe(game_menu=None):
+                    nonlocal previous_menu
+                    presence = ps5_cloud_observation(
+                        app, normalize_title(game.get('title_id') or ''), title, screen, frame_ok,
+                        safe_screen=self.cfg.screen_guard_enabled, verify_profile=lambda: self._verify_menu_profile(t),
+                        require_name=game.get('detect') is True, diagnostic=diagnostic, game_menu=game_menu)
+                    if presence is not None:
+                        previous_menu = None
+                    return presence
 
                 try:
                     p = launcher.open(str(game.get('title_id') or ''),
                         reservation_id=j.reservation_id or f'recognize-{j.started}',
                         authorized=authorized,
-                        observe=lambda: ps5_cloud_observation(app, normalize_title(game.get('title_id') or ''), title,
-                            screen, frame_ok, safe_screen=self.cfg.screen_guard_enabled,
-                            verify_profile=lambda: self._verify_menu_profile(t),
-                            require_name=game.get('detect') is True, diagnostic=diagnostic), progress=progress)
+                        observe=observe, observe_completed=lambda: observe(
+                            recover_game_menu if j.kind == 'prepare' and not game.get('detect') else None),
+                        progress=progress)
                 except CloudLaunchError as error:
                     reason, image, rule = last_rejection
                     if error.sent and error.reason != 'pending':

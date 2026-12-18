@@ -774,9 +774,37 @@ def _app_read(app):
     return None
 
 
+_PS5_GAME_MENUS = (
+    ('mapa', {'legenda', 'marcador', 'viagem rapida', 'zoom', 'remover destino'}),
+    ('pausa', {'continuar', 'retomar', 'reiniciar checkpoint'}),
+    ('loja', {'comprar', 'vender', 'equipamentos', 'itens'}),
+    ('map', {'legend', 'marker', 'fast travel', 'zoom'}),
+    ('paused', {'resume', 'continue', 'restart checkpoint'}),
+    ('shop', {'buy', 'sell', 'equipment', 'items'}),
+)
+
+
+def _ps5_map_circle_exit(image, labels):
+    """Reconhece a legenda específica da captura do mapa, sem presumir que @ é círculo."""
+    if not {'mapa', 'registro', 'progresso', 'remover destino'} <= labels:
+        return False
+    if 'sair' not in labels:
+        return False
+    from pathlib import Path
+    import numpy as np
+    from PIL import Image
+    reference = np.asarray(Image.open(Path(__file__).with_name('card364_circle.png')).convert('L'), dtype='float32')
+    frame = image.convert('L').resize((1280, 720))
+    actual = np.asarray(frame.crop((1232, 680, 1258, 705)), dtype='float32')
+    reference -= reference.mean()
+    actual -= actual.mean()
+    denom = float(np.linalg.norm(reference) * np.linalg.norm(actual))
+    return denom > 0 and float((reference * actual).sum() / denom) >= 0.94
+
+
 def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_screen=False,
-                          verify_profile=None, require_name=False, diagnostic=None):
-    """Um check passivo de presença + tela; nunca envia X/PS nem cai em confirmação só visual."""
+                          verify_profile=None, require_name=False, diagnostic=None, game_menu=None):
+    """Confirma presença e tela ou reporta um menu de jogo para recuperação."""
     from .vision import (focused_name, read_text, ps5_screen, normalize,
                          PS5_HOME_BLOCKED, ps5_cloud_without_connection_notice, ps5_mask_narrative_words)
     from .screen_guard import SYSTEM_PHRASES, classify_screen
@@ -818,10 +846,20 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
         observation_lines = ps5_cloud_without_connection_notice(lines)
         has_notice = observation_lines != lines
         unmasked_text = normalize(' '.join(observation_lines))
+        labels = {normalize(line) for line in observation_lines}
+        menu = next((header for header, markers in _PS5_GAME_MENUS
+                     if header in labels and markers & labels), None)
+        circle_back = any(re.fullmatch(r'\s*(?:[○◯⭕]|círculo|circle)\s*[:–-]?\s*(?:voltar|back)\s*',
+                                      line, re.IGNORECASE) for line in observation_lines)
+        if menu == 'mapa' and not circle_back:
+            circle_back = _ps5_map_circle_exit(image, labels)
         observation_lines = ps5_mask_narrative_words(observation_lines)
         text = normalize(' '.join(observation_lines))
         if (ps5_screen(image, focus, lines) != 'other'
-                or (has_notice and ps5_screen(image, focus, observation_lines) != 'other')):
+                or (has_notice and ps5_screen(image, focus, observation_lines) != 'other')
+                or (menu and labels & {'sair', 'exit'} and ps5_screen(
+                    image, focus, [line for line in observation_lines
+                                   if normalize(line) not in {'sair', 'exit'}]) != 'other')):
             return reject('tela_home', image)
         explicit_blocks = (
             'licenca', 'licencas', 'license', 'licenses',
@@ -875,7 +913,7 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
                 'excluindo', 'deleting', 'data deleted', 'application closed', 'aplicativo foi fechado',
                 'sair da party', 'sair do grupo', 'leave party',
                 'nao e possivel usar o conteudo', 'logout', 'fazer logout',
-                'trocar de usuario', 'adicionar usuario', 'add user',
+                'trocar de usuario', 'adicionar usuario', 'add user', 'sair da conta', 'sign out',
                 'confirmar compra', 'confirm purchase', 'finalizar compra', 'saldo da carteira',
                 'wallet balance', 'adicionar fundos', 'add funds',
                 'software do sistema', 'system software', 'data e hora', 'date and time',
@@ -914,8 +952,13 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
 
             dialog_verbs = ('fechar', 'close', 'excluir', 'delete', 'sair', 'exit', 'quit')
             dialog_buttons = ('ok', 'cancelar', 'cancel', 'confirmar', 'confirm', 'sim', 'yes', 'nao', 'no')
-            has_dialog = any(has_phrase(v) for v in dialog_verbs) and (
-                discounted_title or any(has_phrase(b) for b in dialog_buttons))
+            has_verbs = any(has_phrase(v) for v in dialog_verbs)
+            non_label_text = normalize(' '.join(
+                line for line in observation_lines if normalize(line) not in {'sair', 'exit'}))
+            other_verb = any(re.search(r'(?<!\w)' + re.escape(v) + r'(?!\w)', non_label_text)
+                             for v in dialog_verbs)
+            title_dialog = discounted_title and (not menu or other_verb)
+            has_dialog = has_verbs and (title_dialog or any(has_phrase(b) for b in dialog_buttons))
 
             # Aplicativo ou lista do console junto de verbo de saída/exclusão.
             has_system_list = any(has_phrase(v) for v in dialog_verbs) and any(
@@ -937,6 +980,11 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
     except Exception:
         # Falha de OCR/frame não é prova de jogo e não sai como diagnóstico bruto.
         return reject(stage, image)
+    if menu:
+        reject('menu_de_jogo', image, menu)
+        if game_menu is not None and not has_notice:
+            game_menu(menu, circle_back)
+        return None
     return p
 
 
