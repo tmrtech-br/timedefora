@@ -238,7 +238,11 @@ def test_flag_is_local_per_console_and_validated_on_load(tmp_path):
 def test_hub_1080p_uses_local_nvenc_experiment_and_negotiated_main(monkeypatch,mode,limited_first,lab,ramp):
     from consoleagent.webrtc import WebRtcHub
     from remoteplay.media.encoded_h264 import EncodedH264Buffer
-    from consoleagent import perf_diagnostics
+    from consoleagent import perf_diagnostics, h264_negotiation
+    quality_patch = Mock(wraps=h264_negotiation.enable_quality_for_connection)
+    legacy_patch = Mock(wraps=h264_negotiation.enable_main_for_connection)
+    monkeypatch.setattr(h264_negotiation, 'enable_quality_for_connection', quality_patch)
+    monkeypatch.setattr(h264_negotiation, 'enable_main_for_connection', legacy_patch)
     async def noop(*args):
         pass
     monkeypatch.setattr(RTCPeerConnection,'_RTCPeerConnection__gather',noop)
@@ -270,8 +274,14 @@ def test_hub_1080p_uses_local_nvenc_experiment_and_negotiated_main(monkeypatch,m
                 offer.media[0].fmt.insert(0,109)
             answer,_=await hub.answer('offline','offline',dict(type='offer',sdp=str(offer),max_kbps=6000),link)
             codec=SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0]
+            assert codec.mimeType.lower() == 'video/h264'
             assert codec.parameters['profile-level-id']=='4d4028'
+            # quality_on installs the per-peer SDP patch once, without the legacy wrapper.
+            quality_patch.assert_called_once()
+            legacy_patch.assert_not_called()
             entry=hub.peers['offline']
+            assert quality_patch.call_args.args[0] is entry['pc']
+            assert entry['pc'].setRemoteDescription.__func__ is not RTCPeerConnection.setRemoteDescription
             if mode=='encode':
                 track=entry['video']
                 assert (await track.recv()).width==1920

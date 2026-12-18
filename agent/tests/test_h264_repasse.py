@@ -970,3 +970,49 @@ def test_n8_track_rejects_invalid_grace_or_growth(h264_clock, kwargs):
     _, t, _ = tolerant_track(h264_clock)
     with pytest.raises(ValueError):
         t.configure_n8_remb(True, ceiling_bps=10_000_000, **kwargs)
+
+
+
+def test_n8_remb_flaps_do_not_renew_low_episode_grace(h264_clock):
+    _, t, clock = tolerant_track(h264_clock)
+    t.configure_n8_remb(True, grace_seconds=60, ceiling_bps=10_000_000)
+    start = clock[0]
+    # The bound is per insufficient-bandwidth episode; growth/decline while low cannot renew it.
+    for i in range(253):
+        bandwidth(t, clock, start + i * .25,
+                  remb=1_000_000 if i % 2 == 0 else 2_000_000, source=8_500_000)
+        assert t.ramp_since == start
+        if i < 252:
+            assert not t.fallback
+    assert t.fallback
+    assert clock[0] - t.ramp_since == 63
+
+
+def test_n8_ceiling_below_source_recovers_at_most_twice(h264_clock):
+    buffer, t, clock = tolerant_track(h264_clock)
+    t.configure_n8_remb(True, ceiling_bps=6_000_000)
+    for number in range(1, 4):
+        t.use_fallback('dano')
+        assert t.fallback_count == number
+        start = clock[0]
+        for dt in range(31):
+            # min(8.5 Mbps * 1.3, 6 Mbps) admits recovery despite REMB below source.
+            bandwidth(t, clock, start + dt, remb=6_000_000, source=8_500_000)
+            if dt < 30 or number == 3:
+                assert t._recovery_packet(clock[0]) is None
+                assert t.fallback
+        if number < 3:
+            asyncio.run(t.recv())  # Arm recovery; require a new IDR.
+            assert t.fallback
+            assert buffer.push(SPS + PPS + IDR, arrival=clock[0])
+            assert isinstance(asyncio.run(t.recv()), av.Packet)
+            assert not t.fallback
+            assert t.recovery_count == number
+            buffer._source_bytes.clear()
+        else:
+            assert not t.recoverable
+            assert t.recovery_since is None
+            assert t.recovery_count == 2
+            assert buffer.push(SPS + PPS + IDR, arrival=clock[0])
+            assert isinstance(asyncio.run(t.recv()), av.VideoFrame)
+            assert t.fallback
