@@ -1,25 +1,14 @@
-# N10: sondagem parcial de codificação
+# N10: sondagem parcial de codificação e decodificação
 
-Sondagem de 10 segundos por degrau, com processos independentes PyAV/NVENC,
-ruído sintético e alvo de 8 Mbps. Não mede o agente, WebRTC, navegador,
-rede, passthrough ou sessões de PS5; não permite definir capacidade de produto.
+Medição isolada em GTX 1650: processos PyAV com H.264 NVENC a 8 Mbps, decodificação H.264 por CPU, ruído sintético quase estático e alvo de dez segundos por degrau. Os limites abaixo são apenas desta sondagem; não são limites de sessões de produto nem demonstram estabilidade prolongada.
 
-| Perfil | Processos | Resultado | FPS mínimo | p95 máximo de encode |
-|---|---:|---|---:|---:|
-| 720p30 | 1 | concluído | 30,1 | 1,47 ms |
-| 720p30 | 2 | concluído | 30,1 | 1,54 ms |
-| 720p30 | 3 | concluído | 30,1 | 2,18 ms |
-| 720p30 | 4 | concluído | 30,1 | 1,62 ms |
-| 720p30 | 5 | guard interrompeu | não avaliável | não avaliável |
+| Perfil NVENC | Maior número que completou 10 s | Primeiro degrau interrompido | Sinal registrado |
+|---|---:|---:|---|
+| 720p30 | 4 | 5 | NVENC 61%, limite de pressão 60% |
+| 720p60 | 2 | 3 | FPS médio NVENC 20, limite mínimo da telemetria 28 |
+| 1080p30 | 2 | 3 | NVENC 66%, limite de pressão 60% |
+| 1080p60 | 1 | 2 | NVENC 67%, limite de pressão 60% |
 
-No quinto degrau, o guard interrompeu; a causa específica não foi registrada.
-Houve uma amostra de CPU total de 80,1% no início, insuficiente para provar
-qual condição causou a parada. As demais combinações não foram executadas.
-Não há base para recomendar limite para N11 ou a seleção N12. Os arquivos
-CSV/JSON locais estão em `E:/LocadoraOnline/bancada/n10-escala/sondagem-v3/`.
+Os dois primeiros sinais foram registrados como abortos pelo instrumento anterior; seus valores são reproduzidos sem reclassificar retroativamente os arquivos. Os dois últimos foram registrados como saturação. Uma amostra instantânea de FPS médio NVENC pode refletir inicialização; não prova saturação sustentada. Os CSV/JSON locais estão em `E:/LocadoraOnline/bancada/n10-escala/sondagem-v4/`, `sondagem-v5/` e `sondagem-v6/`. A sondagem não mede perda, jitter, freezes, WebRTC, navegador, rede, passthrough ou o caminho de vídeo do agente.
 
-A sondagem não é o harness WebRTC solicitado: falta coletar métricas do agente
-e navegador, testar passthrough, executar as demais combinações e validar com
-PS5 real sob autorização apropriada. A fonte de ruído também não é uma cena
-representativa de jogo. Até completar essas etapas, não interpretar os quatro
-processos concluídos como quatro sessões de produto.
+Para N11, manter 1080p60 condicionado a medições completas de sessões reais: um processo sintético completou dez segundos, evidência insuficiente para definir capacidade. Para N12, não selecionar automaticamente um modo com base nesta sondagem; comparar NVENC e passthrough no caminho completo antes de definir limites. A validação de PS5 real depende de execução pelo owner ou coordenador autorizado, com o roteiro completo ainda pendente.

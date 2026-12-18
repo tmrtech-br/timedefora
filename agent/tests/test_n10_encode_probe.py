@@ -13,9 +13,9 @@ def test_percentile_nearest_rank_and_empty():
 
 
 def test_saturation_limits_and_missing_capacity():
-    assert not n10.saturated(79, 84, 100)
-    assert n10.saturated(80, 0, 100)
-    assert n10.saturated(40, 85, 100)
+    assert not n10.saturated(82, 89, 100)
+    assert n10.saturated(83, 0, 100)
+    assert n10.saturated(40, 90, 100)
     assert n10.saturated(40, 0, 0)
 
 
@@ -34,3 +34,11 @@ def test_open_agent_session_blocks():
 def test_stage_findings_detects_low_fps_and_encode_over_budget():
     result = {'fps': 60, 'workers': [{'frames': 40, 'elapsed_s': 1, 'encode_ms_p95': 20}]}
     assert len(n10.stage_findings(result)) == 2
+
+
+def test_pressure_classification_does_not_hide_other_reasons():
+    base = {'pressure_level': 'high', 'allow_heavy_ops': False}
+    assert n10.classify_verdict({**base, 'reasons': ['NVENC alto: 61.0%']})['class'] == 'saturacao'
+    assert n10.classify_verdict({**base, 'reasons': ['NVENC alto: 61.0%']})['value']['detalhes'][0]['limite'] == 60.0
+    assert n10.classify_verdict({**base, 'reasons': ['FPS NVENC degradado em sessao ativa: 20.0 fps']})['class'] == 'saturacao'
+    assert n10.classify_verdict({**base, 'reasons': ['NVENC alto: 61.0%', 'RAM alta']})['class'] == 'seguranca'
