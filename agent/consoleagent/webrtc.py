@@ -547,6 +547,8 @@ class WebRtcHub:
                  max_kbps: int = 6000, *, experimental_h264_passthrough: bool = False,
                  video_h264_passthrough_tolerant_enabled: bool = False,
                  video_h264_passthrough_low_seconds: float = 3.0,
+                 n8_remb_ramp_enabled: bool = False, n8_remb_grace_seconds: float = 25.0,
+                 n8_remb_growth_seconds: float = 2.0,
                  video_h264_preset: str | None = None, prefer_h264: bool = False,
                  video_h264_hardware: str | None = None, video_h264_limit_bitrate: bool = False,
                  video_diagnostics_enabled: bool = False, video_frame_driven_enabled: bool = False,
@@ -568,6 +570,9 @@ class WebRtcHub:
         self.experimental_h264_passthrough = experimental_h264_passthrough
         self.video_h264_passthrough_tolerant_enabled = video_h264_passthrough_tolerant_enabled
         self.video_h264_passthrough_low_seconds = video_h264_passthrough_low_seconds
+        self.n8_remb_ramp_enabled = n8_remb_ramp_enabled
+        self.n8_remb_grace_seconds = n8_remb_grace_seconds
+        self.n8_remb_growth_seconds = n8_remb_growth_seconds
         self.video_h264_preset = video_h264_preset
         self.video_h264_hardware = video_h264_hardware
         self.video_h264_limit_bitrate = video_h264_limit_bitrate
@@ -975,6 +980,10 @@ class WebRtcHub:
                             log_repasse(encoded, 'teto_inferior_fonte', 'pedido_kbps=%s teto_kbps=%s acao=recodificar',
                                         requested_source_kbps, max_kbps)
                         encoded.use_fallback()
+                if n8_lab and self.n8_remb_ramp_enabled and self.video_h264_passthrough_tolerant_enabled:
+                    encoded.configure_n8_remb(True,
+                        grace_seconds=self.n8_remb_grace_seconds,
+                        growth_seconds=self.n8_remb_growth_seconds, ceiling_bps=max_kbps * 1000)
                 connect_passthrough_feedback(video_sender, encoded,
                     max_bitrate=max_kbps * 1000 if quality_on else None)
             else:
@@ -1008,7 +1017,7 @@ class WebRtcHub:
                 decoded.max_width = min(decoded.max_width, 1280)
                 if encoded is not None:
                     encoded.use_fallback()
-        elif encoded is not None and observed:
+        elif encoded is not None and observed and not quality_on:
             from .h264_negotiation import enable_main_for_connection
             from remoteplay.media.encoded_h264 import log_repasse
             cause = enable_main_for_connection(pc, offer['sdp'])
