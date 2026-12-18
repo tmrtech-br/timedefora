@@ -15,6 +15,39 @@ class ConfigError(Exception):
     pass
 
 
+@dataclass(frozen=True)
+class N12Config:
+    """Opções locais por console; ausência mantém o fluxo legado."""
+    enabled: bool = False
+    cpu_limit: float = 70.0
+    nvenc_limit: float = 60.0
+    loss_percent: float = 10.0
+    rtt_ms: float = 500.0
+    bad_seconds: float = 10.0
+    good_seconds: float = 30.0
+    cooldown_seconds: float = 60.0
+    max_sample_gap: float = 2.0
+
+    @classmethod
+    def from_local(cls, raw):
+        if raw is None:
+            return cls()
+        if not isinstance(raw, dict) or set(raw) - set(cls.__dataclass_fields__):
+            raise ConfigError('n12_auto_video deve conter apenas opções conhecidas.')
+        value = cls(**raw)
+        if type(value.enabled) is not bool:
+            raise ConfigError('n12_auto_video.enabled deve ser booleano.')
+        ranges = {'cpu_limit': (1, 100), 'nvenc_limit': (1, 100),
+                  'loss_percent': (0, 100), 'rtt_ms': (1, 60000),
+                  'bad_seconds': (10, 3600), 'good_seconds': (30, 3600),
+                  'cooldown_seconds': (60, 3600), 'max_sample_gap': (0.1, 30)}
+        for name, (low, high) in ranges.items():
+            number = getattr(value, name)
+            if type(number) not in (int, float) or not math.isfinite(number) or not low <= number <= high:
+                raise ConfigError(f'n12_auto_video.{name} fora do intervalo permitido.')
+        return value
+
+
 @dataclass
 class AgentConfig:
     api_url: str                         # URL da API LocaPlay (ex.: http://127.0.0.1:8000)

@@ -177,6 +177,7 @@ class HardwareH264(PresetH264):
         super().__init__(max_kbps, preset or 'veryfast', limit_bitrate)
         self.hardware = hardware
         self._opened_at = 0.0
+        self._nvenc_slot = None
         # Experimental, process opt-in; unset restores the existing p4 baseline.
         self.nvenc_preset = os.environ.get('CONSOLEAGENT_NVENC_PRESET', 'p4')
         if self.nvenc_preset not in {f'p{i}' for i in range(1, 8)}:
@@ -191,10 +192,37 @@ class HardwareH264(PresetH264):
 
     def _open(self, frame, bitrate):
         if self.hardware:
-            context = self._open_hardware(frame, bitrate)
+            slot = None
+            if self.hardware == 'nvenc':
+                from .n12_slots import NVENC_SLOTS
+                if getattr(self, 'n12_enabled', False):
+                    slot = getattr(self, 'n12_preallocated_slot', None)
+                    self.n12_preallocated_slot = None
+                    if slot is None or slot._released:
+                        slot = NVENC_SLOTS.try_acquire(self._frame_rate())
+                    if slot is None:
+                        raise ValueError('Capacidade NVENC local esgotada.')
+            try:
+                context = self._open_hardware(frame, bitrate)
+            except BaseException:
+                if slot is not None:
+                    slot.release()
+                raise
+            if self.hardware == 'nvenc':
+                self._nvenc_slot = slot or NVENC_SLOTS.track_open(self._frame_rate())
             self._opened_at = time.monotonic()
             return context
         return super()._open(frame, bitrate)
+
+    def reset(self):
+        super().reset()  # O contexto deve ser descartado antes de liberar o slot.
+        slot, self._nvenc_slot = getattr(self, '_nvenc_slot', None), None
+        if slot is not None:
+            slot.release()
+
+    def __del__(self):
+        # O aiortc descarta o encoder ao encerrar o sender, sem chamar reset.
+        self.reset()
 
     def _open_hardware(self, frame, bitrate):
         level = None
@@ -213,7 +241,7 @@ class HardwareH264(PresetH264):
         context.max_b_frames = 0
         rb = str(bitrate)
         if self.hardware == 'nvenc':
-            context.options = {'profile': 'baseline', 'level': level, 'preset': self.nvenc_preset, 'tune': 'ull',
+            context.options = {'profile': getattr(self, 'profile', 'Baseline').lower(), 'level': level, 'preset': self.nvenc_preset, 'tune': 'ull',
                                'rc': 'cbr', 'forced-idr': '1', 'zerolatency': '1',
                                'rc-lookahead': '0', 'delay': '0', 'maxrate': rb, 'bufsize': rb}
         else:
@@ -224,6 +252,22 @@ class HardwareH264(PresetH264):
             context.options = {**context.options, 'maxrate': str(bitrate), 'bufsize': str(bitrate // 2)}
         context.open()
         return context
+
+    def _n12_log_cpu_fallback(self):
+        if not getattr(self, 'n12_enabled', False):
+            return
+        try:
+            import psutil
+            cpu = psutil.cpu_percent(interval=None)
+            threshold = self.n12_cpu_limit
+            if cpu >= threshold:
+                log.warning('event=n12.fallback motivo=cpu_acima_limite cpu_pct=%.1f limite_pct=%.1f',
+                            cpu, threshold)
+                counter = getattr(self, 'n12_fallback_metric', None)
+                if counter is not None:
+                    counter('cpu_acima_limite')
+        except Exception:
+            log.warning('event=n12.fallback motivo=cpu_indisponivel')
 
     def _encode_frame(self, frame, force_keyframe):
         try:
@@ -236,10 +280,26 @@ class HardwareH264(PresetH264):
                 lease.software()  # #268: reservar antes de abrir fallback; falha afeta só este sender.
             log.warning('Encoder %s falhou (%s, %sx%s %sfps). Ativando fallback libx264 nesta sessão.',
                         self.hardware, type(error).__name__, frame.width, frame.height, self._frame_rate())
+            self._n12_log_cpu_fallback()
             self.hardware = None
             self._pending_recreation_reason = 'hardware_fallback'
             self.reset()
             yield from super()._encode_frame(frame, True)
+
+
+class CapacityNVENC(HardwareH264):
+    """Encoder NVENC limitado à capacidade H.264 negociada pelo navegador."""
+    def __init__(self, max_kbps, preset, capacity):
+        super().__init__(min(max_kbps, capacity.max_kbps), preset, 'nvenc', True)
+        self.capacity = capacity
+        self.profile = capacity.profile
+        self.level = str(capacity.level)
+        self.max_bitrate = max(1, min(int(max_kbps), capacity.max_kbps)) * 1000
+        self.min_bitrate = 1
+        self.target_bitrate = 2_500_000
+
+    def _frame_rate(self):
+        return min(super()._frame_rate(), self.capacity.fps)
 
 
 class MainH264(PresetH264):
@@ -452,6 +512,7 @@ class QualityNVENC(HardwareH264):
                 lease.software()  # Reserva antes de abrir fallback, como HardwareH264.
             log.warning('quality_experiment_nvenc_failed sessao_opaca=%s motivo=%s acao=fallback_libx264',
                         self.rate_session,type(error).__name__)
+            self._n12_log_cpu_fallback()
             self.hardware = None
             self.profile = {'main':'Main','high':'High','baseline':'Baseline'}[self.experiment.profile]
             self.level, self.preset, self.limit_bitrate = '40', self.software_preset, True
@@ -462,13 +523,13 @@ class QualityNVENC(HardwareH264):
 
 def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False,
                 ps5_h264=False, frame_rate_source=None, quality_experiment=None, floor_source=None,
-                congestion_source=None, mobile_capacity=None):
+                congestion_source=None, mobile_capacity=None, mobile_nvenc=False):
     if mobile_capacity is not None:
         if (aiortc.__version__ != '1.17.0' or codec.mimeType.lower() != 'video/h264'
                 or {k: str(v) for k, v in codec.parameters.items()}
                 != {k: str(v) for k, v in mobile_capacity.codec.parameters.items()}):
             raise ValueError('Codec diferente da capacidade H.264 negociada.')
-        encoder = CapacityH264(max_kbps, preset, mobile_capacity)
+        encoder = (CapacityNVENC if mobile_nvenc else CapacityH264)(max_kbps, preset, mobile_capacity)
     elif quality_experiment is not None and quality_experiment.enabled:
         if aiortc.__version__ != '1.17.0' or codec.mimeType.lower() != 'video/h264':
             raise ValueError('Experimento requer H.264 e aiortc 1.17.0.')

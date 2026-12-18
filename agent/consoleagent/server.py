@@ -314,19 +314,21 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 cfg, console_id, body, 'video_quality_experiment', with_source=True)
             target = body.get('target')
             target = target if isinstance(target, dict) else {}
+            n12 = resolve_console_flag(cfg, console_id, body, 'n12_auto_video')
+            n12_active = n12.enabled and kind == 'psn' and target.get('platform_code') == 'PS5'
             n8_lab = (kind == 'psn' and target.get('platform_code') == 'PS5'
                       and quality.enabled and quality.profile == 'main'
                       and resolve_console_flag(cfg, console_id, body, 'n8_passthrough_lab_enabled'))
             if kind == 'psn':
                 link = PsnLink(experimental_h264_passthrough=(cfg.experimental_h264_passthrough
-                               or quality.enabled and quality.mode == 'passthrough'),
+                               or quality.enabled and quality.mode == 'passthrough' or n12_active),
                                fec_enabled=cfg.remoteplay_fec_enabled,
                                idr_on_loss_enabled=cfg.remoteplay_idr_on_loss_enabled,
                                video_diagnostics_enabled=cfg.video_diagnostics_enabled,
                                native_ctr=cfg.remoteplay_native_ctr, ps5_psn_native_enabled=cfg.ps5_psn_native_enabled,
-                               ps5_psn_1080p_enabled=(quality.source_resolution == '1080p' if n8_lab else
-                                   (cfg.ps5_psn_1080p_enabled or quality.enabled and quality.source_resolution == '1080p')),
-                               ps5_psn_720p_high_enabled=n8_lab or cfg.ps5_psn_720p_high_enabled,
+                               ps5_psn_1080p_enabled=(False if n12_active else (quality.source_resolution == '1080p' if n8_lab else
+                                   (cfg.ps5_psn_1080p_enabled or quality.enabled and quality.source_resolution == '1080p'))),
+                               ps5_psn_720p_high_enabled=n8_lab or n12_active or cfg.ps5_psn_720p_high_enabled,
                                ps5_psn_fps60_enabled=False if n8_lab else cfg.ps5_psn_fps60_enabled)
             elif kind == 'direct':
                 link = DirectLink(experimental_h264_passthrough=(cfg.experimental_h264_passthrough
@@ -338,6 +340,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             else:
                 link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
             link.video_quality_experiment = quality
+            link.n12_auto_video = n12 if n12_active else None
             link.n8_passthrough_lab_enabled = n8_lab
             link.controls_robust_enabled = resolve_console_flag(cfg, console_id, body, 'controls_robust_enabled')
             link.sender_perf_counter_enabled = resolve_console_flag(cfg, console_id, body, 'sender_perf_counter_enabled')
@@ -579,7 +582,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                                            on_input=on_input, **options)
         except WebRtcUnavailable as e:
             log.warning('Falha ao negociar WebRTC: %s', e)
-            return _result(False, str(e), 'degraded')
+            return _result(False, str(e), 'degraded', {'code': e.code} if getattr(e, 'code', None) else None)
         except Exception as e:  # nunca derrubar o agente por falha de negociação
             log.warning('Falha ao negociar WebRTC (%s).', type(e).__name__, exc_info=True)
             return _result(False, 'Falha ao iniciar o vídeo. Tente novamente.', 'error')

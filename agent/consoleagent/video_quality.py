@@ -83,7 +83,7 @@ def console_config_candidates(console_id, body):
 CONSOLE_FLAGS = (
     'video_quality_experiment', 'controls_robust_enabled',
     'sender_perf_counter_enabled', 'ps5_congestion_feedback',
-    'socket_rcvbuf_bytes', 'peer_queue_size', 'n8_passthrough_lab_enabled',
+    'socket_rcvbuf_bytes', 'peer_queue_size', 'n8_passthrough_lab_enabled', 'n12_auto_video',
 )
 
 
@@ -118,6 +118,9 @@ def resolve_console_flag(cfg, console_id, body, option, *, with_source=False):
     integer_ranges = {'socket_rcvbuf_bytes': (262144, 8388608), 'peer_queue_size': (128, 8192)}
     if option == 'video_quality_experiment':
         result = QualityExperiment.from_local(raw)
+    elif option == 'n12_auto_video':
+        from .config import N12Config
+        result = N12Config.from_local(raw)
     elif option in integer_ranges:
         result = 0
         if source not in ('nome_ambiguo', 'unicidade_nao_confirmada') and key is not None and option in cfg.consoles[key]:
