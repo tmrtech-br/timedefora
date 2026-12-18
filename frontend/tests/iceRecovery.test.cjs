@@ -436,3 +436,18 @@ test('diagnóstico ICE com diag=1 envia resumo sanitizado ao abrir e periodicame
   assert.equal(m.peers[0].sent.length, 2);
   assert.ok(m.peers[0].sent.every(payload => payload.startsWith('ice-diag:') && !payload.includes(sensitive)));
 });
+
+test('diagnóstico inclui pares e contagem mDNS sem endereços nem credenciais', () => {
+  const { summarizeBrowserIce } = load('lib/ice-diagnostics.ts');
+  const r = report();
+  r.set('mdns', { type: 'local-candidate', candidateType: 'host', address: 'secret.local', port: 12345 });
+  r.set('pair2', { type: 'candidate-pair', localCandidateId: 'mdns', remoteCandidateId: 'remote', state: 'failed',
+    nominated: false, requestsSent: 4, responsesReceived: 0, bytesSent: 20, bytesReceived: 0, secret: sensitive });
+  const result = summarizeBrowserIce(r);
+  assert.equal(result.candidateCounts.mdns, 1);
+  assert.equal(result.pairs.length, 2);
+  assert.equal(result.pairs[1].state, 'failed');
+  assert.equal(result.pairs[1].requestsSent, 4);
+  const serialized = JSON.stringify(result);
+  for (const secret of ['secret.local', '12345', sensitive]) assert.equal(serialized.includes(secret), false);
+});

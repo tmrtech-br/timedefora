@@ -11,17 +11,38 @@ function count(value: unknown): number | null {
 export type TurnUsage = { via_relay: boolean; bytes: number };
 
 /** Monta somente campos numéricos e tipos públicos; nunca encaminha o relatório bruto. */
-export function summarizeBrowserIce(report: RTCStatsReport): Record<string, number | string> {
+export function summarizeBrowserIce(report: RTCStatsReport): Record<string, unknown> {
   let selected: string | undefined, fallback: RTCStats | undefined, video: RTCStats | undefined;
+  const candidateCounts: Record<string, number> = {};
+  const pairs: Record<string, unknown>[] = [];
   report.forEach(item => {
     if (item.type === 'transport' && typeof item.selectedCandidatePairId === 'string') selected = item.selectedCandidatePairId;
     if (item.type === 'candidate-pair' && item.state === 'succeeded' && item.nominated) fallback = item;
     if (item.type === 'inbound-rtp' && (item.kind === 'video' || item.mediaType === 'video')) video = item;
+    if (item.type === 'local-candidate') {
+      const type = item.candidateType === 'host' && typeof item.address === 'string' && item.address.toLowerCase().endsWith('.local')
+        ? 'mdns' : allowed(item.candidateType, candidateTypes);
+      candidateCounts[type] = (candidateCounts[type] ?? 0) + 1;
+    }
+    if (item.type === 'candidate-pair') {
+      const summary: Record<string, unknown> = {
+        local: allowed(report.get(item.localCandidateId)?.candidateType, candidateTypes),
+        remote: allowed(report.get(item.remoteCandidateId)?.candidateType, candidateTypes),
+        state: allowed(item.state, ['frozen', 'waiting', 'in-progress', 'succeeded', 'failed']),
+        nominated: item.nominated === true,
+      };
+      for (const key of ['requestsSent', 'responsesReceived', 'bytesSent', 'bytesReceived', 'currentRoundTripTime']) {
+        const value: unknown = item[key];
+        if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1e15) summary[key] = value;
+      }
+      pairs.push(summary);
+    }
   });
   const pair = selected ? report.get(selected) : fallback;
-  const result: Record<string, number | string> = {
+  const result: Record<string, unknown> = {
     local: allowed(pair && report.get(pair.localCandidateId)?.candidateType, candidateTypes),
     remote: allowed(pair && report.get(pair.remoteCandidateId)?.candidateType, candidateTypes),
+    candidateCounts, pairs: pairs.slice(0, 256), pairs_truncated: pairs.length > 256,
   };
   for (const [item, keys] of [[pair, ['currentRoundTripTime', 'availableIncomingBitrate']],
     [video, ['jitterBufferDelay', 'jitterBufferEmittedCount', 'framesDecoded', 'framesDropped', 'totalDecodeTime', 'freezeCount']]] as const) {
