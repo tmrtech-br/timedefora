@@ -48,7 +48,7 @@ test('coleta trata ausência de getStats e exceção síncrona sem expor erro', 
   assert.equal(timers.size, 0);
 });
 
-async function mount({ legacy = false, statsReject = false, stats, status = 200, holdAnswer = false, turn = false, usageFailures = 0 } = {}) {
+async function mount({ legacy = false, statsReject = false, stats, status = 200, holdAnswer = false, turn = false, usageFailures = 0, search, userAgent = '' } = {}) {
   let releaseAnswer; const answerGate = new Promise(resolve => { releaseAnswer = resolve; });
   const hooks = [], peers = [], timers = new Map(), logs = [], frames = new Map();
   const events = new Map();
@@ -75,7 +75,9 @@ async function mount({ legacy = false, statsReject = false, stats, status = 200,
   };
   class Peer {
     constructor() { peers.push(this); this.iceGatheringState = 'complete'; this.iceConnectionState = 'checking'; }
-    createDataChannel() { return { addEventListener() {} }; }
+    createDataChannel() { const listeners = {}; this.sent = []; this.channel = { readyState: 'open', bufferedAmount: 0,
+      addEventListener(name, fn) { listeners[name] = fn; }, send: payload => this.sent.push(payload),
+      open() { listeners.open?.(); } }; return this.channel; }
     addTransceiver() {}
     async createOffer() { return {}; }
     async setLocalDescription() {}
@@ -97,6 +99,7 @@ async function mount({ legacy = false, statsReject = false, stats, status = 200,
   const diagnostic = load('lib/ice-diagnostics.ts', clock);
   const Component = load('components/ConsoleVideo.tsx', {
     AbortController, RTCPeerConnection: Peer, MediaStream: class {},
+    URLSearchParams, ...(search === undefined ? {} : { window: { location: { search } }, navigator: { userAgent } }),
     ...clock, console: { debug: (...args) => logs.push(args) },
     Date: { now: () => time }, crypto: require('node:crypto').webcrypto,
     fetch: async (url, init) => {
@@ -109,6 +112,7 @@ async function mount({ legacy = false, statsReject = false, stats, status = 200,
     },
     require: name => ({ react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
       '@/lib/ice-diagnostics': diagnostic, '@/lib/api': { csrfToken: () => '' },
+      '@/lib/consoleConnectionText': load('lib/consoleConnectionText.ts'),
       '@/lib/webrtc-controls': { registerWebRtcControls: () => () => {} },
       '@/lib/tuning': { currentTuning: () => ({}), applyJitterTarget() {} },
     }[name] || {}),
@@ -380,7 +384,7 @@ test('resposta que nunca chega falha em 35 s de sinalização e conta como tenta
   await m.tick(35000);
   assert.equal(m.peers[0].closed, true);
   assert.match(m.text(), /Reconectando ao console/);
-  assert.ok(m.text().includes('tentativa ",1," de "'), 'conta como a tentativa 1');
+  assert.match(m.text(), /tentativa 1 de 8/, 'conta como a tentativa 1');
   await m.tick(6000);
   assert.equal(m.peers.length, 2);
 });
@@ -406,4 +410,29 @@ test('métricas ICE do navegador são uma lista permitida sem endereço ou crede
   assert.equal(result.availableIncomingBitrate, 1234567);
   assert.equal(result.jitterBufferDelay, 2);
   assert.equal(JSON.stringify(result).includes(sensitive), false);
+});
+
+test('diagnóstico ICE sem diag=1 não coleta nem envia em Android, iPhone e desktop', async t => {
+  for (const userAgent of ['Android Chrome', 'iPhone Safari', 'Windows Chrome']) {
+    let collections = 0;
+    const m = await mount({ search: '', userAgent, stats() { collections++; return report(); } });
+    t.after(m.cleanup);
+    m.peers[0].channel.open();
+    await m.sample(10000);
+    assert.equal(collections, 0);
+    assert.deepEqual(m.peers[0].sent, []);
+  }
+});
+
+test('diagnóstico ICE com diag=1 envia resumo sanitizado ao abrir e periodicamente', async t => {
+  let collections = 0;
+  const m = await mount({ search: '?diag=1', userAgent: 'Android Chrome', stats() { collections++; return report(); } });
+  t.after(m.cleanup);
+  m.peers[0].channel.open();
+  await m.flush();
+  assert.equal(collections, 1);
+  await m.sample(10000);
+  assert.equal(collections, 2);
+  assert.equal(m.peers[0].sent.length, 2);
+  assert.ok(m.peers[0].sent.every(payload => payload.startsWith('ice-diag:') && !payload.includes(sensitive)));
 });

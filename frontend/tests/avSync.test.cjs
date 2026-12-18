@@ -9,6 +9,7 @@ function load(file, imports = {}, globals = {}) {
   const context = { exports: {}, URLSearchParams, require: name => {
     if (name === '@/lib/ice-diagnostics') return load('lib/ice-diagnostics.ts');
     if (name === '@/lib/video-diagnostics') return load('lib/video-diagnostics.ts');
+    if (name === '@/lib/consoleConnectionText') return load('lib/consoleConnectionText.ts');
     if (name in imports) return imports[name];
     throw Error(`Import inesperado: ${name}`);
   }, ...globals };
