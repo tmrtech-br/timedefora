@@ -1,4 +1,5 @@
 from dataclasses import replace
+import pytest
 
 from consoleagent.n12_policy import Sample, State, decide
 
@@ -63,6 +64,24 @@ def test_sps_unavailable_and_profile_negotiation():
     assert source_compatible(offer, buf) is True
     buf._parameters[7] = b'\x00\x00\x00\x01\x67\x64\x00\x1f'
     assert source_compatible(offer, buf) is False
+
+
+@pytest.mark.parametrize('source,asymmetry,expected', [
+    ('4d0028', '1', True),
+    ('4d0028', '0', False),
+    ('4d0032', '1', False),
+    ('640028', '1', False),
+])
+def test_source_level_asymmetry_and_profile(source, asymmetry, expected):
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    from consoleagent.n12_policy import source_compatible
+    offer = ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
+             'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'
+             'a=fmtp:96 packetization-mode=1;profile-level-id=4d001f;'
+             f'level-asymmetry-allowed={asymmetry}\r\n')
+    buf = EncodedH264Buffer()
+    buf._parameters[7] = b'\x00\x00\x00\x01\x67' + bytes.fromhex(source)
+    assert source_compatible(offer, buf) is expected
 
 
 def test_n12_console_config_is_off_by_default_and_validated():
@@ -322,8 +341,9 @@ async def test_passthrough_recovery_releases_nvenc_context():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('sps,profile', [(b'\x4d\x40\x1f', '4d4028'), (b'\x64\x00\x1f', '640028')])
-async def test_webrtc_n12_starts_passthrough_for_compatible_sps(monkeypatch, sps, profile):
+@pytest.mark.parametrize('sps,profile,asymmetry', [(b'\x4d\x40\x1f', '4d4028', '0'),
+    (b'\x64\x00\x1f', '640028', '0'), (b'\x4d\x00\x28', '4d001f', '1')])
+async def test_webrtc_n12_starts_passthrough_for_compatible_sps(monkeypatch, caplog, sps, profile, asymmetry):
     import av
     import psutil
     from aiortc import RTCConfiguration, RTCPeerConnection
@@ -356,9 +376,16 @@ async def test_webrtc_n12_starts_passthrough_for_compatible_sps(monkeypatch, sps
         offer = SessionDescription.parse((await peer.createOffer()).sdp)
         codec = main_codec()
         codec.parameters['profile-level-id'] = profile
+        codec.parameters['level-asymmetry-allowed'] = asymmetry
         offer.media[0].rtp.codecs = [codec]
         offer.media[0].fmt = [110]
-        await hub.answer('c1', 's1', {'type': 'offer', 'sdp': str(offer), 'max_kbps': 10000}, link)
+        with caplog.at_level('INFO', logger='consoleagent.webrtc'):
+            answer, _ = await hub.answer('c1', 's1', {'type': 'offer', 'sdp': str(offer), 'max_kbps': 10000}, link)
+        if asymmetry == '1':
+            result_codec = SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0]
+            assert result_codec.parameters['profile-level-id'] == '4d0028'
+            assert 'perfil_fonte=4d0028 nivel_fonte=40' in caplog.text
+            assert "'profile-level-id': '4d001f'" in caplog.text
         entry = hub.peers['c1']
         assert entry['video'].fallback is False
         assert entry['n12_slot'] is None

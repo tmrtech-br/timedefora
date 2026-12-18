@@ -14,6 +14,11 @@ from aiortc.rtcrtpparameters import RTCRtpCodecCapability
 from aiortc.sdp import H264Profile, SessionDescription, parse_h264_profile_level_id
 
 
+def level_compatible(level, params, required_level):
+    """Critério N8 de nível ofertado ou assimetria explicitamente permitida."""
+    return level.value >= required_level or str(params.get('level-asymmetry-allowed', '0')) == '1'
+
+
 @dataclass(frozen=True)
 class MobileCapability:
     codec: object
@@ -157,7 +162,7 @@ def enable_quality_for_connection(pc, offer_sdp, *, profile='main', width=1920, 
             continue
         if (actual != expected or str(params.get('packetization-mode','0')) != '1'
                 or not _allows_size(params,mbs,fps)
-                or (level.value < 40 and str(params.get('level-asymmetry-allowed','0')) != '1')):
+                or not level_compatible(level, params, 40)):
             continue
         codec = copy.deepcopy(offered)
         codec.parameters = {'profile-level-id': params['profile-level-id'][:4]+'28',
@@ -222,7 +227,7 @@ def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False, max_level
         if (max_level >= 40 and (profile == H264Profile.PROFILE_MAIN or (allow_baseline and profile in (H264Profile.PROFILE_BASELINE, H264Profile.PROFILE_CONSTRAINED_BASELINE)))
                 and str(params.get('packetization-mode', '0')) == '1'
                 and (not allow_baseline or _allows_size(params, 8160, 30))
-                and (level.value >= 40 or str(params.get('level-asymmetry-allowed', '0')) == '1')):
+                and level_compatible(level, params, 40)):
             selected = codec
             break
     selected_level = 40
