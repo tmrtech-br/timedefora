@@ -813,6 +813,17 @@ class WebRtcHub:
         servers = [RTCIceServer(urls=s.get('urls'), username=s.get('username'), credential=s.get('credential'))
                    for s in connection_ice_servers(offer, self.ice)]
         pc = RTCPeerConnection(RTCConfiguration(iceServers=servers))
+        import uuid
+        from .ice_diagnostics import IceDiagnostic
+        ice_diag = IceDiagnostic(log, pc, offer, uuid.uuid4().hex[:12])
+
+        @pc.on('icegatheringstatechange')
+        def _ice_gathering_diagnostic():
+            ice_diag.state(pc.iceGatheringState)
+
+        @pc.on('iceconnectionstatechange')
+        def _ice_connection_diagnostic():
+            ice_diag.state(pc.iceConnectionState)
         entry = {'session_id': session_id, 'pc': pc, 'video': None, 'audio': None, 'control': None}
         if resource_lease is not None:
             entry['resource_lease'] = resource_lease
@@ -953,6 +964,9 @@ class WebRtcHub:
                 def _message(payload):
                     nonlocal last_probe
                     if self.peers.get(console_id) is not entry:
+                        return
+                    if isinstance(payload, str) and payload.startswith('ice-diag:'):
+                        ice_diag.browser(payload)
                         return
                     if isinstance(payload, str) and payload.startswith('ping:'):
                         stamp = payload[5:]
