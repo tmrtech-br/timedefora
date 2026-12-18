@@ -239,6 +239,22 @@ class HardwareH264(PresetH264):
         context.open()
         return context
 
+    def _n12_log_cpu_fallback(self):
+        if not getattr(self, 'n12_enabled', False):
+            return
+        try:
+            import psutil
+            cpu = psutil.cpu_percent(interval=None)
+            threshold = self.n12_cpu_limit
+            if cpu >= threshold:
+                log.warning('event=n12.fallback motivo=cpu_acima_limite cpu_pct=%.1f limite_pct=%.1f',
+                            cpu, threshold)
+                counter = getattr(self, 'n12_fallback_metric', None)
+                if counter is not None:
+                    counter('cpu_acima_limite')
+        except Exception:
+            log.warning('event=n12.fallback motivo=cpu_indisponivel')
+
     def _encode_frame(self, frame, force_keyframe):
         try:
             yield from super()._encode_frame(frame, force_keyframe)
@@ -250,6 +266,7 @@ class HardwareH264(PresetH264):
                 lease.software()  # #268: reservar antes de abrir fallback; falha afeta só este sender.
             log.warning('Encoder %s falhou (%s, %sx%s %sfps). Ativando fallback libx264 nesta sessão.',
                         self.hardware, type(error).__name__, frame.width, frame.height, self._frame_rate())
+            self._n12_log_cpu_fallback()
             self.hardware = None
             self._pending_recreation_reason = 'hardware_fallback'
             self.reset()
@@ -466,6 +483,7 @@ class QualityNVENC(HardwareH264):
                 lease.software()  # Reserva antes de abrir fallback, como HardwareH264.
             log.warning('quality_experiment_nvenc_failed sessao_opaca=%s motivo=%s acao=fallback_libx264',
                         self.rate_session,type(error).__name__)
+            self._n12_log_cpu_fallback()
             self.hardware = None
             self.profile = {'main':'Main','high':'High','baseline':'Baseline'}[self.experiment.profile]
             self.level, self.preset, self.limit_bitrate = '40', self.software_preset, True

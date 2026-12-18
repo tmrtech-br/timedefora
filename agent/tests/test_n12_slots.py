@@ -58,3 +58,19 @@ def test_encoder_open_failure_does_not_leak_slot(monkeypatch):
     with pytest.raises(ValueError):
         encoder._open(None, 1000000)
     assert slots.used() == 0
+
+
+def test_active_fallback_reports_high_cpu_only_with_flag(monkeypatch, caplog):
+    from consoleagent.video_encoder import HardwareH264
+    import psutil
+    monkeypatch.setattr(psutil, 'cpu_percent', lambda interval: 90)
+    encoder = HardwareH264(6000, None, 'nvenc')
+    metrics = []
+    encoder.n12_cpu_limit = 70
+    encoder.n12_fallback_metric = metrics.append
+    encoder._n12_log_cpu_fallback()
+    assert not metrics
+    encoder.n12_enabled = True
+    encoder._n12_log_cpu_fallback()
+    assert metrics == ['cpu_acima_limite']
+    assert 'cpu_acima_limite' in caplog.text
