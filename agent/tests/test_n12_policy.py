@@ -168,9 +168,12 @@ async def test_capacity_refusal_preserves_existing_peer_even_for_same_session(mo
     hub = webrtc.WebRtcHub()
     previous = {'session_id': 'same'}
     hub.peers['c1'] = previous
-    async def refuse(*args):
+    async def refuse(*args, **kwargs):
         raise webrtc.N12HostCapacity('sem capacidade')
     monkeypatch.setattr(webrtc, 'n12_admission', refuse)
+    async def sample():
+        return 10, {'nvenc_pct': 10}, 0
+    monkeypatch.setattr(webrtc, 'n12_host_sample', sample)
     offer = {'sdp': ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
                      'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'), 'type': 'offer'}
     with pytest.raises(webrtc.N12HostCapacity):
@@ -214,7 +217,7 @@ async def test_control_requires_sustained_loss_and_cooldown(monkeypatch):
             changes.append(('nvenc', clock[0]))
     track = Track()
     sender = SimpleNamespace(_RTCRtpSender__rtt=0.05)
-    context = {'mode': 'passthrough', 'config': N12Config(enabled=True), 'fps': 30, 'metrics': Counter()}
+    context = {'mode': 'passthrough', 'config': N12Config(enabled=True), 'fps': 30, 'compatible': True, 'metrics': Counter()}
     monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
     async def fake_thread(fn, *args):
@@ -376,3 +379,159 @@ def test_source_profile_is_derived_from_sps():
     assert source_profile_name(buffer) == 'main'
     buffer._parameters[7] = b'\x00\x00\x00\x01\x67\x64\x00\x1f'
     assert source_profile_name(buffer) == 'high'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('compatible', [False, None])
+async def test_initial_fallback_never_recovers_without_compatible_sps(monkeypatch, compatible):
+    import threading
+    from collections import Counter, deque
+    from types import SimpleNamespace
+    from consoleagent.config import N12Config
+    import consoleagent.webrtc as webrtc
+    import consoleagent.n12_slots as registry
+    clock = [0.0]
+    class Track:
+        readyState = 'live'
+        fallback = True
+        recoverable = True
+        n12_recovery_ready = False
+        last_change = 0.0
+        n8_remb_enabled = False
+        _state_lock = threading.RLock()
+        bandwidth_samples = deque([(0.0, 1000, 2000)])
+        n12_loss = (0.0, 0)
+    track = Track()
+    sender = SimpleNamespace(_RTCRtpSender__rtt=.05)
+    context = {'mode': 'software', 'config': N12Config(enabled=True), 'fps': 30,
+               'compatible': compatible, 'metrics': Counter()}
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
+    async def gpu(fn, *args):
+        return {'nvenc_pct': 10}
+    async def tick(seconds):
+        clock[0] += seconds
+        track.bandwidth_samples.clear()
+        track.bandwidth_samples.append((clock[0], 1000, 2000))
+        track.n12_loss = (clock[0], 0)
+        assert not track.n12_recovery_ready
+        if clock[0] > 90:
+            track.readyState = 'ended'
+    monkeypatch.setattr(webrtc.asyncio, 'to_thread', gpu)
+    monkeypatch.setattr(webrtc.asyncio, 'sleep', tick)
+    await webrtc.n12_control(track, sender, context)
+    assert track.fallback is True
+
+
+@pytest.mark.asyncio
+async def test_close_releases_recycled_encoder_slot(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from consoleagent.webrtc import WebRtcHub
+    from consoleagent.n12_slots import NvencSlots
+    from consoleagent.video_encoder import HardwareH264
+    import consoleagent.n12_slots as registry
+    slots = NvencSlots()
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', slots)
+    initial = slots.try_acquire(30)
+    encoder = HardwareH264(6000, None, 'nvenc')
+    encoder.n12_enabled = True
+    encoder.n12_preallocated_slot = initial
+    monkeypatch.setattr(encoder, '_open_hardware', lambda frame, bitrate: object())
+    encoder.codec = encoder._open(None, 1000000)
+    assert slots.used() == 1
+    encoder.reset()  # NVENC -> passthrough.
+    assert slots.used() == 0
+    encoder.codec = encoder._open(None, 1000000)  # passthrough -> NVENC.
+    assert slots.used() == 1
+    async def close():
+        pass
+    hub = WebRtcHub()
+    entry = {'session_id': 's1', 'pc': SimpleNamespace(close=close),
+             'video': None, 'audio': None, 'n12_slot': initial, 'n12_encoders': [encoder]}
+    hub.peers['c1'] = entry
+    await hub.close('c1')
+    await entry['closing_task']
+    await asyncio.sleep(0)
+    assert slots.used() == 0
+    assert encoder._nvenc_slot is None
+
+
+@pytest.mark.asyncio
+async def test_answer_failure_releases_preallocated_slot(monkeypatch):
+    from collections import Counter
+    from types import SimpleNamespace
+    import consoleagent.webrtc as webrtc
+    from consoleagent.config import N12Config
+    from consoleagent.n12_slots import NvencSlots
+    slots = NvencSlots()
+    slot = slots.try_acquire(30)
+    async def sample():
+        return 10, {'nvenc_pct': 10}, 0
+    async def admission(*args, **kwargs):
+        return {'slot': slot, 'metrics': Counter()}
+    async def failure(*args, **kwargs):
+        raise RuntimeError('falha sintética')
+    monkeypatch.setattr(webrtc, 'n12_host_sample', sample)
+    monkeypatch.setattr(webrtc, 'n12_admission', admission)
+    hub = webrtc.WebRtcHub()
+    monkeypatch.setattr(hub, '_answer', failure)
+    offer = {'sdp': ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
+                     'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'), 'type': 'offer'}
+    with pytest.raises(RuntimeError, match='falha sintética'):
+        await hub.answer('c1', 's1', offer, SimpleNamespace(n12_auto_video=N12Config(enabled=True)))
+    assert slots.used() == 0
+
+
+@pytest.mark.asyncio
+async def test_host_sampling_occurs_before_negotiation_lock(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from consoleagent.config import N12Config
+    import consoleagent.webrtc as webrtc
+    hub = webrtc.WebRtcHub()
+    lock = asyncio.Lock()
+    await lock.acquire()
+    hub._negotiating['c1'] = lock
+    sampled = asyncio.Event()
+    async def sample():
+        sampled.set()
+        return 10, {'nvenc_pct': 10}, 0
+    monkeypatch.setattr(webrtc, 'n12_host_sample', sample)
+    offer = {'sdp': ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
+                     'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'), 'type': 'offer'}
+    task = asyncio.create_task(hub.answer('c1', 's1', offer, SimpleNamespace(n12_auto_video=N12Config(enabled=True))))
+    try:
+        await asyncio.wait_for(sampled.wait(), 1)
+        assert not task.done()
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        lock.release()
+
+
+def test_legacy_quality_is_unchanged_with_n12_flag_off(monkeypatch):
+    from consoleagent.config import AgentConfig
+    from consoleagent.video_quality import resolve_console_flag, QualityExperiment
+    cfg = AgentConfig(api_url='https://example.com', agent_token='x', api_to_agent_token='y')
+    cfg.consoles['c1'] = {'n12_auto_video': {'enabled': False},
+                          'video_quality_experiment': {'enabled': True, 'mode': 'encode'}}
+    n12 = resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video')
+    legacy = resolve_console_flag(cfg, 'c1', {}, 'video_quality_experiment')
+    assert not n12.enabled
+    assert legacy == QualityExperiment(enabled=True, mode='encode')
+
+
+@pytest.mark.asyncio
+async def test_stale_host_sample_does_not_admit_unknown_sps(monkeypatch):
+    from types import SimpleNamespace
+    from consoleagent.config import N12Config
+    import consoleagent.webrtc as webrtc
+    import consoleagent.n12_slots as registry
+    from consoleagent.n12_slots import NvencSlots
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', NvencSlots())
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: 10))
+    with pytest.raises(webrtc.N12HostCapacity):
+        await webrtc.n12_admission({'sdp': ''}, SimpleNamespace(receiver=None), N12Config(enabled=True),
+                                   host_sample=(10, {'nvenc_pct': 10}, 4))

@@ -561,12 +561,24 @@ def connection_ice_servers(offer: dict, fallback: list) -> list:
     return servers
 
 
-async def n12_admission(offer, link, config):
-    """Reserva antes de trocar o peer, conservando-o em caso de recusa."""
+async def n12_host_sample():
+    """Amostra o host fora da serialização por console."""
     import psutil
+    from .video_quality import sample_gpu
+    def sustained_cpu():
+        try:
+            return max(psutil.cpu_percent(interval=1.0) for _ in range(3))
+        except Exception:
+            return None
+    cpu, gpu = await asyncio.gather(asyncio.to_thread(sustained_cpu),
+                                    asyncio.to_thread(sample_gpu))
+    return cpu, gpu, time.monotonic()
+
+
+async def n12_admission(offer, link, config, *, host_sample=None):
+    """Reserva antes de trocar o peer, conservando-o em caso de recusa."""
     from .n12_policy import initial_admission, source_compatible, source_profile_name
     from .n12_slots import NVENC_SLOTS
-    from .video_quality import sample_gpu
     receiver = getattr(link, 'receiver', None)
     buffer = getattr(receiver, 'encoded', None)
     source_codec = getattr(getattr(receiver, '_session', None), 'codec', None)
@@ -575,13 +587,10 @@ async def n12_admission(offer, link, config):
     if compatible is True and profile is None:
         compatible = False
     fps = 60 if getattr(link, 'video_fps', 30) == 60 else 30
-    def sustained_cpu():
-        try:
-            return max(psutil.cpu_percent(interval=1.0) for _ in range(3))
-        except Exception:
-            return None
-    cpu, gpu = await asyncio.gather(asyncio.to_thread(sustained_cpu),
-                                    asyncio.to_thread(sample_gpu))
+    cpu, gpu, sampled_at = host_sample if host_sample is not None else await n12_host_sample()
+    age = time.monotonic() - sampled_at
+    if age < 0 or age > 5:
+        cpu, gpu = None, None  # Espera longa não transforma telemetria antiga em capacidade.
     gpu_pct = gpu.get('nvenc_pct') if isinstance(gpu, dict) else None
     state, reason, slot = initial_admission(compatible=compatible, fps=fps, cpu_percent=cpu,
         nvenc_percent=gpu_pct, slots=NVENC_SLOTS, config=config, now=time.monotonic())
@@ -590,7 +599,8 @@ async def n12_admission(offer, link, config):
         raise N12HostCapacity('Capacidade do host indisponível para iniciar vídeo.')
     from collections import Counter
     return {'mode': state.mode, 'reason': reason, 'slot': slot, 'config': config,
-            'fps': fps, 'profile': profile or 'main', 'metrics': Counter({reason: 1})}
+            'fps': fps, 'profile': profile or 'main', 'compatible': compatible,
+            'metrics': Counter({reason: 1})}
 
 
 async def n12_control(track, sender, context):
@@ -647,7 +657,7 @@ async def n12_control(track, sender, context):
                     context['metrics'][reason] += 1
                     log.info('event=n12.decisao modo=nvenc motivo=%s', reason)
                 elif state.mode == 'nvenc' and proposed.mode == 'passthrough':
-                    track.n12_recovery_ready = bool(track.recoverable)
+                    track.n12_recovery_ready = (context.get('compatible') is True and bool(track.recoverable))
                 else:
                     state = proposed
                     if bad is not False:
@@ -709,18 +719,20 @@ class WebRtcHub:
         navegador), o navegador reenviava, e se negociar levasse mais que o intervalo de reenvio nenhuma terminava.
         Agora a nova espera a anterior concluir (cada passo tem limite) e só então a substitui.
         """
+        n12 = getattr(link, 'n12_auto_video', None)
+        host_sample = None
+        if getattr(n12, 'enabled', False) is True:
+            from .n12_policy import offer_has_h264
+            if not offer_has_h264(offer.get('sdp')):
+                log.warning('event=n12.decisao modo=recusado motivo=codec_incompativel')
+                raise N12CodecUnavailable('A oferta não contém H.264 compatível com a conexão.')
+            host_sample = await n12_host_sample()
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())
         async with lock:
-            n12 = getattr(link, 'n12_auto_video', None)
-            if getattr(n12, 'enabled', False) is True:
-                from .n12_policy import offer_has_h264
-                if not offer_has_h264(offer.get('sdp')):
-                    log.warning('event=n12.decisao modo=recusado motivo=codec_incompativel')
-                    raise N12CodecUnavailable('A oferta não contém H.264 compatível com a conexão.')
             n12_context = None
             n12_slot = None
             if getattr(n12, 'enabled', False) is True:
-                n12_context = await n12_admission(offer, link, n12)
+                n12_context = await n12_admission(offer, link, n12, host_sample=host_sample)
                 n12_slot = n12_context['slot']
             try:
                 lease = None
@@ -805,6 +817,7 @@ class WebRtcHub:
         if n12_context is not None:
             entry['n12_slot'] = n12_context['slot']
             entry['n12_metrics'] = n12_context['metrics']
+            entry['n12_encoders'] = []
         self.peers[console_id] = entry
         from .video_quality import QualityExperiment
         quality = getattr(link, 'video_quality_experiment', None)
@@ -1074,6 +1087,7 @@ class WebRtcHub:
                             type(error).__name__)
                 encoder = encoder_for(codec, max_kbps, **options)
             if n12_context is not None:
+                entry['n12_encoders'].append(encoder)
                 encoder.n12_enabled = True
                 encoder.n12_cpu_limit = n12_context['config'].cpu_limit
                 encoder.n12_fallback_metric = lambda reason: n12_context['metrics'].update([reason])
@@ -1419,6 +1433,14 @@ class WebRtcHub:
                 if not entry.get('peer_close_failure_logged'):
                     log.warning('WebRTC console %s: fechamento pendente.', console_id[:8])
             else:
+                try:
+                    for encoder in entry.get('n12_encoders', ()):
+                        reset = getattr(encoder, 'reset', None)
+                        if callable(reset):
+                            reset()  # Peer e tarefas de encode já foram encerrados.
+                except Exception:
+                    log.exception('event=n12.cleanup motivo=encoder_nao_encerrado recursos_preservados=true')
+                    return
                 n12_slot = entry.get('n12_slot')
                 if n12_slot is not None:
                     n12_slot.release()

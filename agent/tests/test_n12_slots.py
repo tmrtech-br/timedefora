@@ -94,3 +94,37 @@ def test_n12_reserves_before_hardware_open_and_releases_on_error(monkeypatch):
     with pytest.raises(ValueError, match='esgotada'):
         encoder._open(None, 1000000)
     first.release()
+
+
+def test_legacy_encoder_ignores_n12_capacity_when_flag_off(monkeypatch):
+    from consoleagent.video_encoder import HardwareH264
+    slots = NvencSlots(capacity=1)
+    monkeypatch.setattr('consoleagent.n12_slots.NVENC_SLOTS', slots)
+    occupied = slots.try_acquire(30)
+    encoder = HardwareH264(6000, None, 'nvenc')
+    sentinel = object()
+    monkeypatch.setattr(encoder, '_open_hardware', lambda frame, bitrate: sentinel)
+    encoder.codec = encoder._open(None, 1000000)
+    assert encoder.codec is sentinel and encoder.hardware == 'nvenc'
+    assert slots.used() == 2
+    encoder.reset()
+    assert encoder.codec is None and slots.used() == 1
+    occupied.release()
+
+
+def test_legacy_encoder_destruction_releases_codec_and_tracking(monkeypatch):
+    import gc
+    import weakref
+    from consoleagent.video_encoder import HardwareH264
+    class Codec:
+        pass
+    slots = NvencSlots()
+    monkeypatch.setattr('consoleagent.n12_slots.NVENC_SLOTS', slots)
+    encoder = HardwareH264(6000, None, 'nvenc')
+    monkeypatch.setattr(HardwareH264, '_open_hardware', lambda self, frame, bitrate: Codec())
+    encoder.codec = encoder._open(None, 1000000)
+    reference = weakref.ref(encoder.codec)
+    assert slots.used() == 1
+    del encoder
+    gc.collect()
+    assert reference() is None and slots.used() == 0
