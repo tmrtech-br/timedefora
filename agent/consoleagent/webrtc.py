@@ -637,6 +637,8 @@ async def n12_control(track, sender, context):
     state = State(mode='nvenc' if track.fallback else 'passthrough',
                   last_change=time.monotonic() if track.fallback else None)
     gpu, gpu_at = None, 0.0
+    relay_since = None
+    relay_last_sample = None
     while track.readyState == 'live':
         now = time.monotonic()
         try:
@@ -677,15 +679,22 @@ async def n12_control(track, sender, context):
                     except (AttributeError, TypeError):
                         route = None
                     cap = relay_decision(route, config)
+                    if cap is None or (relay_last_sample is not None and now - relay_last_sample > limits.max_sample_gap):
+                        relay_since = None
+                    if cap is not None and relay_since is None:
+                        relay_since = now
+                    relay_last_sample = now
                     context['relay_cap_kbps'] = cap
                     for encoder in context.get('encoders', ()):
                         n12_relay_ceiling(encoder, cap)
                     if cap is not None:
                         track.n12_recovery_ready = False
-                        available = (sessions < (4 if fps == 30 else 2) and isinstance(gpu, dict)
+                        available = (sessions < (limits.nvenc_30_sessions if fps == 30 else limits.nvenc_60_sessions) and isinstance(gpu, dict)
                                      and type(gpu.get('nvenc_pct')) in (int, float)
                                      and 0 <= gpu['nvenc_pct'] < limits.nvenc_percent)
-                        if state.mode == 'passthrough' and available:
+                        sustained = relay_since is not None and now - relay_since >= limits.bad_seconds
+                        cooled = state.last_change is None or now - state.last_change >= limits.cooldown_seconds
+                        if state.mode == 'passthrough' and available and sustained and cooled:
                             proposed, reason = replace(state, mode='nvenc', last_change=now,
                                                        bad_since=None, good_since=None), 'relay_teto'
                         elif state.mode == 'nvenc':
@@ -705,6 +714,7 @@ async def n12_control(track, sender, context):
         except Exception:
             log.warning('event=n12.decisao motivo=telemetria_indisponivel', exc_info=True)
             track.n12_recovery_ready = False
+            relay_since = relay_last_sample = None
             state = replace(state, bad_since=None, good_since=None)
         await asyncio.sleep(1)
 

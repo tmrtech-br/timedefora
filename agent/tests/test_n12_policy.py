@@ -584,8 +584,8 @@ def test_relay_cap_config_validation():
             N12Config.from_local(raw)
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('relay,enabled,expected', [(True, True, True), (False, True, False), (True, False, False)])
-async def test_n12_selected_relay_transitions_without_affecting_direct(monkeypatch, relay, enabled, expected):
+@pytest.mark.parametrize('relay,enabled,expected,gpu_pct,used', [(True, True, True, 10, 0), (False, True, False, 10, 0), (True, False, False, 10, 0), (True, True, False, 90, 0), (True, True, False, 10, 4)])
+async def test_n12_selected_relay_transitions_without_affecting_direct(monkeypatch, relay, enabled, expected, gpu_pct, used):
     import threading
     from collections import Counter, deque
     from types import SimpleNamespace
@@ -614,15 +614,19 @@ async def test_n12_selected_relay_transitions_without_affecting_direct(monkeypat
     context = {'config': N12Config(enabled=True, n12_relay_cap=enabled), 'fps': 30, 'compatible': True,
                'metrics': Counter(), 'encoders': [encoder]}
     monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
-    async def fake_thread(fn, *args): return {'nvenc_pct': 10}
-    async def fake_sleep(seconds): track.readyState = 'ended'
+    slots = registry.NvencSlots()
+    held = [slots.try_acquire(30) for _ in range(used)]
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', slots)
+    async def fake_thread(fn, *args): return {'nvenc_pct': gpu_pct}
+    async def fake_sleep(seconds):
+        clock[0] += seconds
+        if clock[0] >= 21: track.readyState = 'ended'
     monkeypatch.setattr(webrtc.asyncio, 'to_thread', fake_thread)
     monkeypatch.setattr(webrtc.asyncio, 'sleep', fake_sleep)
     await webrtc.n12_control(track, sender, context)
     assert track.fallback is expected
-    assert encoder.max_bitrate == (4_500_000 if expected else 8_000_000)
-    assert encoder.session_ceiling == (4_500_000 if expected else 8_000_000)
+    assert encoder.max_bitrate == (4_500_000 if relay and enabled else 8_000_000)
+    assert encoder.session_ceiling == (4_500_000 if relay and enabled else 8_000_000)
     assert context['metrics']['relay_teto'] == int(expected)
 
 
@@ -660,8 +664,9 @@ async def test_n12_direct_to_relay_switch_keeps_track_alive(monkeypatch):
     pair = SimpleNamespace(local_candidate=SimpleNamespace(type='host'), remote_candidate=candidate)
     ice = SimpleNamespace(_connection=SimpleNamespace(_nominated={1: pair}))
     sender = SimpleNamespace(transport=SimpleNamespace(transport=ice), _RTCRtpSender__rtt=0.05)
+    encoder = SimpleNamespace(max_bitrate=8_000_000, session_ceiling=8_000_000, target_bitrate=6_000_000)
     context = {'config': N12Config(enabled=True, n12_relay_cap=True), 'fps': 30,
-               'compatible': True, 'metrics': Counter(), 'encoders': []}
+               'compatible': True, 'metrics': Counter(), 'encoders': [encoder]}
     monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
     async def fake_thread(fn, *args): return {'nvenc_pct': 10}
@@ -670,10 +675,100 @@ async def test_n12_direct_to_relay_switch_keeps_track_alive(monkeypatch):
         if clock[0] == 11:
             assert not track.fallback and track.readyState == 'live'
             candidate.type = 'relay'
-        else:
+        elif clock[0] < 22:
+            assert not track.fallback and track.readyState == 'live'
+        elif clock[0] == 22:
             assert track.fallback and track.readyState == 'live'
+            assert encoder.max_bitrate == 4_500_000
+            candidate.type = 'host'
+        else:
+            assert encoder.max_bitrate == 8_000_000
+            assert encoder.session_ceiling == 8_000_000
             track.readyState = 'ended'
     monkeypatch.setattr(webrtc.asyncio, 'to_thread', fake_thread)
     monkeypatch.setattr(webrtc.asyncio, 'sleep', fake_sleep)
     await webrtc.n12_control(track, sender, context)
     assert context['metrics']['relay_teto'] == 1
+
+@pytest.mark.asyncio
+async def test_relay_observes_sustained_period_and_cooldown(monkeypatch):
+    import threading
+    from collections import Counter, deque
+    from types import SimpleNamespace
+    import consoleagent.webrtc as webrtc
+    import consoleagent.n12_slots as registry
+    from consoleagent.config import N12Config
+    clock = [100.0]
+    class Track:
+        readyState = 'live'; fallback = True; recoverable = True; n12_recovery_ready = False
+        last_change = 100.0; n8_remb_enabled = False
+        _state_lock = threading.RLock(); bandwidth_samples = deque()
+        def use_fallback(self, reason): self.fallback = True; self.last_change = clock[0]
+    track = Track()
+    candidate = SimpleNamespace(type='host')
+    pair = SimpleNamespace(local_candidate=SimpleNamespace(type='host'), remote_candidate=candidate)
+    sender = SimpleNamespace(transport=SimpleNamespace(transport=SimpleNamespace(_connection=SimpleNamespace(_nominated={1: pair}))), _RTCRtpSender__rtt=0.05)
+    context = {'config': N12Config(enabled=True, n12_relay_cap=True), 'fps': 30, 'compatible': True, 'metrics': Counter(), 'encoders': []}
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
+    async def fake_thread(fn, *args): return {'nvenc_pct': 10}
+    async def fake_sleep(seconds):
+        clock[0] += seconds
+        if clock[0] == 101:
+            track.fallback = False; track.last_change = 101.0; candidate.type = 'relay'
+        if clock[0] < 161:
+            assert not track.fallback or clock[0] == 100
+        if clock[0] == 162:
+            assert track.fallback
+            track.readyState = 'ended'
+    monkeypatch.setattr(webrtc.asyncio, 'to_thread', fake_thread)
+    monkeypatch.setattr(webrtc.asyncio, 'sleep', fake_sleep)
+    await webrtc.n12_control(track, sender, context)
+    assert context['metrics']['relay_teto'] == 1
+
+@pytest.mark.asyncio
+async def test_late_encoder_factory_receives_selected_relay_ceiling(monkeypatch):
+    import av
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from aiortc.sdp import SessionDescription
+    from types import SimpleNamespace
+    import consoleagent.webrtc as webrtc
+    from consoleagent.config import N12Config
+    from consoleagent import perf_diagnostics
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    from test_h264_main import main_codec
+    captured = {}
+    original_admission, original_observe = webrtc.n12_admission, webrtc.observe_sender
+    async def admission(*args, **kwargs):
+        context = await original_admission(*args, **kwargs)
+        context['relay_cap_kbps'] = 4500
+        return context
+    def observe(sender, metrics, factory):
+        captured['factory'] = factory
+        return original_observe(sender, metrics, factory)
+    async def noop(*args): pass
+    monkeypatch.setattr(webrtc, 'n12_admission', admission)
+    monkeypatch.setattr(webrtc, 'observe_sender', observe)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
+    monkeypatch.setattr(perf_diagnostics, 'start_performance', lambda *a, **kw: None)
+    peer, hub = RTCPeerConnection(RTCConfiguration(iceServers=[])), webrtc.WebRtcHub(audio=False)
+    buffer = EncodedH264Buffer()
+    buffer._parameters[7] = b'\x00\x00\x00\x01\x67\x4d\x40\x1f'
+    frame = av.VideoFrame(1280, 720, 'yuv420p')
+    link = SimpleNamespace(running=True, video_fps=30, video_max_width=1280, video_frame=lambda: frame,
+        receiver=SimpleNamespace(encoded=buffer, _session=SimpleNamespace(codec='h264')),
+        n12_auto_video=N12Config(enabled=True, n12_relay_cap=True))
+    link.encoded_video_track = lambda fallback: buffer.make_track(lambda: None, fallback)
+    try:
+        peer.addTransceiver('video', direction='recvonly')
+        offer = SessionDescription.parse((await peer.createOffer()).sdp)
+        codec = main_codec(); offer.media[0].rtp.codecs = [codec]; offer.media[0].fmt = [110]
+        await hub.answer('c1', 's1', {'type': 'offer', 'sdp': str(offer), 'max_kbps': 10000}, link)
+        encoder = captured['factory'](codec)
+        assert encoder.max_bitrate <= 4_500_000
+        assert encoder.target_bitrate <= 4_500_000
+    finally:
+        await hub.close('c1')
+        for entry in hub._closing.get('c1', ()): await entry['closing_task']
+        await peer.close()
