@@ -371,6 +371,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
   const pinLocked = needsPin && paired && !rePair;
   const pinRequired = needsPin && (!paired || rePair);
   const testsDisabled = busy || Boolean(runId) || savedMethod === 'unconfigured' || (pinRequired && pairCode.length !== 8);
+  const ownerReadOnly = Boolean(c.owner_user_id);   // card 396: cadastro do proprietário só leitura (a equipe: agente e manutenção)
   const canSetOwnerAgent = Boolean(c.owner_user_id && !c.is_published && me?.roles.includes('superadmin'));
   const info = methods?.find((x) => x.method === m);
   const set = (k: string, v: unknown) => setCfg({ ...cfg, [k]: v });
@@ -440,23 +441,21 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         </Alert>
       )}
       <ConsoleSection group={group} title="Dados do console" summary="">
+        <fieldset disabled={ownerReadOnly} className="owner-readonly-fieldset">
         <ConsoleDataFields value={basic} onChange={setBasic} platforms={PLATFORMS} />
-        <ConsoleFormFooter dirty={basicDirty} busy={busy} canSave={basic.name.trim().length >= 2} onCancel={() => setBasic(savedBasic)}
+        {!ownerReadOnly && <ConsoleFormFooter dirty={basicDirty} busy={busy} canSave={basic.name.trim().length >= 2} onCancel={() => setBasic(savedBasic)}
           onSave={() => void run(async () => {
             await patch(`/admin/consoles/${c.id}`, { ...basic, name: basic.name.trim(), serial_number: basic.serial_number || null });
             setSavedBasic({ ...basic, name: basic.name.trim() });
             setBasic({ ...basic, name: basic.name.trim() });
             onChange();
-          }, 'Dados salvos.')} />
+          }, 'Dados salvos.')} />}
+        </fieldset>
       </ConsoleSection>
 
       <ConsoleSection group={group} title="Método de conexão e transmissão" summary={savedMethod === 'unconfigured' ? 'Não configurado' : 'Configurado'}>
-        
-        <Field label="Método (obrigatório)" help="Define a integração usada para transmitir vídeo e enviar comandos ao console."><select value={m} onChange={(e) => set('method', e.target.value)}>
-          {methods?.filter((x) => x.method === savedMethod || !['simulated', 'native_remote_play'].includes(x.method)).map((x) => <option key={x.method} value={x.method} disabled={!x.applicable}>{x.label}{!x.applicable ? ' — não aplicável a esta plataforma' : ''}</option>)}</select></Field>
-        {m === 'remote_play_chiaki' && cfg.network_route !== 'lan' && <Alert inline kind="warn"><span><b>Console em outra rede (pela internet):</b> mais atraso e menos estabilidade que na rede local;
-          ligar o console do modo de repouso pode não funcionar; o PS4 deve ficar em modo de repouso com "Permanecer conectado à Internet" ativo. Indicado para testes — para clientes, prefira um agente na mesma rede do console.</span></Alert>}
-        {info && <Alert inline key={m} kind={info.status === 'simulated' ? 'warn' : 'info'}><span><b>{info.label}</b> · {info.operational ? 'operacional' : 'NÃO validado com hardware'}<br />{info.guide}</span></Alert>}
+        {ownerReadOnly && <Alert inline kind="info"><span>Console de proprietário: a conexão e a transmissão são configuradas por ele. A equipe só escolhe o agente
+          {c.owner_onboarding_agent_id ? '' : ' (este console ainda não tem agente)'} e pode colocar o console em manutenção.</span></Alert>}
         {canSetOwnerAgent && <Field label="Agente autorizado para o proprietário" help="Agente que o proprietário pode selecionar durante o cadastro.">
           <select disabled={busy} value={c.owner_onboarding_agent_id ?? ''} onChange={(e) => {
             const agent_id = e.target.value;
@@ -467,6 +466,13 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
             <option value="">Selecione</option>{agents?.filter((agent) => !agent.is_simulated).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </Field>}
+        <fieldset disabled={ownerReadOnly} className="owner-readonly-fieldset">
+        
+        <Field label="Método (obrigatório)" help="Define a integração usada para transmitir vídeo e enviar comandos ao console."><select value={m} onChange={(e) => set('method', e.target.value)}>
+          {methods?.filter((x) => x.method === savedMethod || !['simulated', 'native_remote_play'].includes(x.method)).map((x) => <option key={x.method} value={x.method} disabled={!x.applicable}>{x.label}{!x.applicable ? ' — não aplicável a esta plataforma' : ''}</option>)}</select></Field>
+        {m === 'remote_play_chiaki' && cfg.network_route !== 'lan' && <Alert inline kind="warn"><span><b>Console em outra rede (pela internet):</b> mais atraso e menos estabilidade que na rede local;
+          ligar o console do modo de repouso pode não funcionar; o PS4 deve ficar em modo de repouso com "Permanecer conectado à Internet" ativo. Indicado para testes — para clientes, prefira um agente na mesma rede do console.</span></Alert>}
+        {info && <Alert inline key={m} kind={info.status === 'simulated' ? 'warn' : 'info'}><span><b>{info.label}</b> · {info.operational ? 'operacional' : 'NÃO validado com hardware'}<br />{info.guide}</span></Alert>}
         {m !== 'unconfigured' && <div className="grid3">
           <Field label="Agente local / PC host" help="PC que executa o agente e se conecta ao console."><select value={String(cfg.agent_id)} onChange={(e) => set('agent_id', e.target.value)}><option value="">Selecione</option>
             {agents?.filter((a) => (m === 'simulated') === a.is_simulated).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
@@ -574,10 +580,11 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
             onChanged={onChange}
           />
         )}
+        </fieldset>
       </ConsoleSection>
 
       <ConsoleWindows c={c} group={group} onChange={onChange} />
-      <ConsoleSection group={group} title="Horário de funcionamento" summary={hours.length || openingStart ? 'Configurado' : 'Sem restrição'}>
+      <ConsoleSection group={group} title="Horário de funcionamento" summary={hours.length || openingStart ? 'Configurado' : 'Sem restrição'}><fieldset disabled={ownerReadOnly} className="owner-readonly-fieldset">
         <div className="grid2">
           <DateFilter label="Data inicial" max={opening.endDate} value={opening.startDate} onChange={(startDate) => setOpening({ ...opening, startDate })} />
           <Field label="Hora inicial"><input type="time" value={opening.startTime} onChange={(e) => setOpening({ ...opening, startTime: e.target.value })} /></Field>
@@ -590,8 +597,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         <ConsoleHours hours={hours} onChange={setHours} />
         <div><button className="btn primary" disabled={busy || !openingValid || hours.some((h) => h.opens_at.slice(0, 5) >= h.closes_at.slice(0, 5))} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/hours`, { hours, starts_at: fromLocalInput(openingStart), ends_at: fromLocalInput(openingEnd) }); onChange(); }, 'Horários salvos.')}>Salvar horários</button></div>
           <p className="small dim">As faixas semanais e o período informado limitam a disponibilidade dos vínculos.</p>
-        </ConsoleSection>
-      <ConsoleSection group={group} title="Testes e diagnóstico" summary={c.connection.validated_at ? 'Validado' : 'Pendente'}>
+        </fieldset></ConsoleSection>
+      <ConsoleSection group={group} title="Testes e diagnóstico" summary={c.connection.validated_at ? 'Validado' : 'Pendente'}><fieldset disabled={ownerReadOnly} className="owner-readonly-fieldset">
         
         <div className="row">Vídeo {flag(c.connection.video_validated_at)} Áudio {flag(c.connection.audio_validated_at)} Controle {flag(c.connection.control_validated_at)} Heartbeat {flag(c.connection.heartbeat_validated_at)}
           Conexão <StatusPill status={c.connection.connection_status} /></div>
@@ -707,7 +714,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
           ['Simulado', (r) => (r.simulated ? 'sim' : 'não')], ['Mensagem', (r) => String(r.message)], ['Quando', (r) => dateTime(String(r.run_at))]]} />
         <p className="small muted">Telemetria: {c.last_health ? `${c.last_health.status} · FPS ${c.last_health.fps ?? 'não disponível'} · RTT ${c.last_health.rtt_ms ?? 'não disponível'} · bitrate ${c.last_health.bitrate_kbps ?? 'não disponível'} · ${dateTime(String(c.last_health.checked_at))}${c.last_health.simulated ? ' (simulado)' : ''}` : 'sem amostras'}</p>
         <p className="small muted">Jogos vinculados agora: {currentGames(c)} · Sessão ativa: {c.active_session ? 'sim' : 'não'} · Pareamento: {c.pairing?.status || '—'}</p>
-      </ConsoleSection>
+      </fieldset></ConsoleSection>
 
       <ConsoleSection group={group} title="Detectar jogo no console" summary="Código do jogo e print do reconhecimento">
         <p className="small muted launch-intro">
@@ -734,9 +741,9 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
             <button className="btn" disabled={busy || statusReason.length < 3} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/status`, { status: 'online', reason: statusReason }); onChange(); }, 'Retornou à operação.')}>Retornar à operação</button>
           </div>
         </ConsoleSection>}
-      {!onboarding && <ConsoleSection group={group} title="Histórico de métodos (rollback)" summary={`${c.method_history?.length ?? 0} alterações`}>
+      {!onboarding && <ConsoleSection group={group} title="Histórico de métodos (rollback)" summary={`${c.method_history?.length ?? 0} alterações`}><fieldset disabled={ownerReadOnly} className="owner-readonly-fieldset">
         <DataTable rows={c.method_history ?? []} cols={[['De', (r) => methods?.find((m) => m.method === r.from_method)?.label ?? 'Método anterior'], ['Para', (r) => methods?.find((m) => m.method === r.to_method)?.label ?? 'Método novo'], ['Motivo', (r) => String(r.reason)],
-          ['Quando', (r) => dateTime(String(r.created_at))], ['', (r) => <button className="btn sm" onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/connection/rollback/${r.id}`); onChange(); }, 'Configuração anterior restaurada (requer nova validação).')}>Restaurar</button>]]} /></ConsoleSection>}
+          ['Quando', (r) => dateTime(String(r.created_at))], ['', (r) => <button className="btn sm" onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/connection/rollback/${r.id}`); onChange(); }, 'Configuração anterior restaurada (requer nova validação).')}>Restaurar</button>]]} /></fieldset></ConsoleSection>}
       {!onboarding && onDelete && <ConsoleSection group={group} title="Excluir console" summary={c.active_session ? 'Sessão ativa' : 'Exige confirmação'}>
         
         <p className="small muted" style={{ margin: 0 }}>Remove o console da operação: despublica, arquiva os vínculos futuros e libera capturadora/controle. O histórico (reservas, sessões, auditoria) é mantido.

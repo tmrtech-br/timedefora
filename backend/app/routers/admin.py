@@ -1051,6 +1051,10 @@ def patch_console(cid: uuid.UUID, body: dict, p: Principal = Depends(ADMIN)):
         c = one(conn, 'select * from consoles where id=%s and deleted_at is null for update', (cid,))
         if not c:
             raise not_found()
+        if c['owner_user_id'] is not None:
+            # Card 396: o cadastro de console de proprietário é dele; a equipe só escolhe o agente
+            # (/console-onboardings/{cid}/owner-agent) e coloca em manutenção (/consoles/{cid}/status).
+            raise forbidden('O cadastro deste console é do proprietário. A equipe só pode escolher o agente e colocar em manutenção.')
         from ..services.psapp_flow import guard_console_change
         guard_console_change(conn, cid)
         fields = CONSOLE_FIELDS
@@ -3393,6 +3397,21 @@ def owner_reviews(p: Principal = Depends(ADMIN)):
                                          order by a.starts_at''', (c['id'], timeutil.now()))
             c['cloud_binding'] = ps5_cloud.cloud_binding_summary(conn, c['id'])
         return jsonable(rows)
+
+
+@router.get('/owner-reviews/agent-pending')
+def owner_consoles_without_agent(p: Principal = Depends(ADMIN)):
+    """Alerta da equipe: consoles de proprietários sem agente e quantos agentes estão liberados a proprietários."""
+    with tx() as conn:
+        rows = all_(conn, '''
+            select c.id, c.code, c.name, u.full_name owner_name, u.username owner_username, c.owner_review_status status
+            from consoles c join users u on u.id=c.owner_user_id
+            left join console_connection_configs cfg on cfg.console_id=c.id
+            where c.owner_user_id is not null and c.deleted_at is null
+              and coalesce(c.owner_onboarding_agent_id, cfg.agent_id) is null
+            order by c.created_at''')
+        released = one(conn, 'select count(*) n from console_agents where available_to_owners and not is_simulated')['n']
+        return jsonable({'consoles': rows, 'released_agents': released})
 
 
 @router.get('/owner-reviews/detections')

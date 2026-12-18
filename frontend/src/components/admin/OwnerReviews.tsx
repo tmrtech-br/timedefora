@@ -402,6 +402,21 @@ function GameChanges() {
   </section>;
 }
 
+type NoAgent = { consoles: { id: string; code: string; name: string; owner_name: string | null; owner_username: string; status: string }[]; released_agents: number };
+
+/** Alerta da equipe (card 396): consoles de proprietários esperando agente. Sem agente liberado, o cadastro deles segue em rascunho. */
+function NoAgentAlert() {
+  const data = useApi<NoAgent>('/admin/owner-reviews/agent-pending', 30000).data;
+  if (!data?.consoles.length) return null;
+  return <Alert inline kind="warn"><span role="status">
+    <b>{data.consoles.length} console(s) de proprietários sem agente:</b>{' '}
+    {data.consoles.slice(0, 6).map((c) => `${c.name} (${c.owner_name ?? c.owner_username})`).join(', ')}{data.consoles.length > 6 ? '…' : ''}.{' '}
+    {data.released_agents === 0
+      ? 'Nenhum agente está liberado para proprietários: libere um em Agentes (“disponível para proprietários”) ou atribua o agente em Consoles.'
+      : 'Há agente liberado: o proprietário o recebe sozinho quando houver apenas um; com vários, ele escolhe ou a equipe atribui em Consoles.'}
+  </span></Alert>;
+}
+
 export default function OwnerReviews() {
   const list = useApi<Review[]>('/admin/owner-reviews', 20000);
   const detections = useApi<DetectionReview[]>('/admin/owner-reviews/detections', 20000);
@@ -425,6 +440,7 @@ export default function OwnerReviews() {
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title="Aprovação de consoles" subtitle="O proprietário configura tudo. Aqui a equipe apenas confere, vincula o agente e aprova a conta PSN — ou recusa explicando o motivo." />
+      <NoAgentAlert />
       <section className="card review-filters" style={{ minWidth: 0 }}>
         <Field label="Buscar cadastro"><input style={{ width: '100%', minWidth: 0 }} type="search" placeholder="Console, código ou proprietário" value={query} onChange={(e) => setQuery(e.target.value)} /></Field>
         <Field label="Situação"><select style={{ width: '100%', minWidth: 0 }} value={status} onChange={(e) => setStatus(e.target.value)}>
