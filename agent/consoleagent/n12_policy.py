@@ -117,3 +117,15 @@ def source_compatible(offer_sdp, encoded_buffer):
     except (TypeError, ValueError, AttributeError, IndexError):
         return False
     return False
+
+
+def offer_has_h264(offer_sdp):
+    """Aceita somente mídia de vídeo ativa com H.264 na oferta."""
+    from aiortc.sdp import SessionDescription
+    try:
+        offer = SessionDescription.parse(offer_sdp)
+        return any(media.kind == 'video' and media.port != 0
+                   and any(codec.mimeType.lower() == 'video/h264' for codec in media.rtp.codecs)
+                   for media in offer.media)
+    except (TypeError, ValueError, AttributeError, IndexError):
+        return False

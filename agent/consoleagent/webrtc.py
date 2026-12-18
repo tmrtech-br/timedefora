@@ -59,6 +59,10 @@ class WebRtcUnavailable(Exception):
     pass
 
 
+class N12CodecUnavailable(WebRtcUnavailable):
+    code = 'n12_codec_incompativel'
+
+
 def _require():
     try:
         import aiortc  # noqa: F401
@@ -592,6 +596,12 @@ class WebRtcHub:
         """
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())
         async with lock:
+            n12 = getattr(link, 'n12_auto_video', None)
+            if getattr(n12, 'enabled', False) is True:
+                from .n12_policy import offer_has_h264
+                if not offer_has_h264(offer.get('sdp')):
+                    log.warning('event=n12.decisao modo=recusado motivo=codec_incompativel')
+                    raise N12CodecUnavailable('A oferta não contém H.264 compatível com a conexão.')
             lease = None
             if self.resource_budget is not None:
                 from .resource_budget import ResourceDenied

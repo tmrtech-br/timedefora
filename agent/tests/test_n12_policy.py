@@ -82,3 +82,32 @@ def test_unknown_or_saturated_nvenc_is_not_selected():
     for load in (None, 60, 100):
         state, reason = decide(State(), sample(0, compatible=False, nvenc_percent=load, cpu_percent=20))
         assert (state.mode, reason) == ('software', 'perfil_incompativel_cpu')
+
+
+import pytest
+
+
+@pytest.mark.asyncio
+async def test_no_h264_rejects_only_new_connection_when_enabled(monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    from consoleagent.config import N12Config
+    from consoleagent.webrtc import WebRtcHub, N12CodecUnavailable
+    hub = WebRtcHub()
+    previous = {'session_id': 'old'}
+    hub.peers['c1'] = previous
+    called = []
+    async def answer(*args, **kwargs):
+        called.append(True)
+        return {}, 'ok'
+    monkeypatch.setattr(hub, '_answer', answer)
+    offer = {'sdp': ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
+                     'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n'), 'type': 'offer'}
+    link = SimpleNamespace(n12_auto_video=N12Config(enabled=True))
+    with pytest.raises(N12CodecUnavailable) as error:
+        await hub.answer('c1', 'new', offer, link)
+    assert error.value.code == 'n12_codec_incompativel'
+    assert hub.peers['c1'] is previous and not called
+    link.n12_auto_video = N12Config()
+    assert await hub.answer('c1', 'new', offer, link) == ({}, 'ok')
+    assert called

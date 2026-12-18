@@ -580,7 +580,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                                            on_input=on_input, **options)
         except WebRtcUnavailable as e:
             log.warning('Falha ao negociar WebRTC: %s', e)
-            return _result(False, str(e), 'degraded')
+            return _result(False, str(e), 'degraded', {'code': e.code} if getattr(e, 'code', None) else None)
         except Exception as e:  # nunca derrubar o agente por falha de negociação
             log.warning('Falha ao negociar WebRTC (%s).', type(e).__name__, exc_info=True)
             return _result(False, 'Falha ao iniciar o vídeo. Tente novamente.', 'error')
