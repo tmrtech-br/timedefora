@@ -69,3 +69,35 @@ def test_browser_checklist_accepts_only_allowlisted_fields(caplog):
     assert 'requestsSent' in caplog.text and 'failed' in caplog.text
     for value in secret.split():
         assert value not in caplog.text
+
+def test_ice_events_survive_diagnostic_exceptions(monkeypatch):
+    import pytest
+    diagnostic = IceDiagnostic(logging.getLogger('fault'), SimpleNamespace(), {}, 'opaque')
+    for error in (RuntimeError('private'), KeyError('private')):
+        def fail(_state, error=error):
+            raise error
+        monkeypatch.setattr(diagnostic, 'emit', fail)
+        diagnostic.state('connected')
+    assert 'connected' in diagnostic.times
+
+
+def test_browser_diagnostic_limits_size_and_pairs():
+    import json
+    payload = 'ice-diag:' + json.dumps({'pairs': [{'local': 'host'} for _ in range(70)]})
+    parsed = safe_browser(payload)
+    assert len(parsed['pairs']) == 64
+    assert parsed['pairs_truncated'] is True
+    assert safe_browser('ice-diag:' + 'x' * 8192) is None
+
+def test_diagnostic_failure_does_not_interrupt_ice_event(monkeypatch):
+    from pyee import EventEmitter
+    diagnostic = IceDiagnostic(logging.getLogger('fault'), SimpleNamespace(), {}, 'opaque')
+    emitter = EventEmitter()
+    for error in (RuntimeError('private'), KeyError('private')):
+        observed = []
+        monkeypatch.setattr(diagnostic, 'emit', lambda state, error=error: (_ for _ in ()).throw(error))
+        emitter.remove_all_listeners('iceconnectionstatechange')
+        emitter.on('iceconnectionstatechange', lambda: diagnostic.state('connected'))
+        emitter.on('iceconnectionstatechange', lambda: observed.append('connected'))
+        emitter.emit('iceconnectionstatechange')
+        assert observed == ['connected']

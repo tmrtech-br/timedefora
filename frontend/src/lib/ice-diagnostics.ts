@@ -42,7 +42,7 @@ export function summarizeBrowserIce(report: RTCStatsReport): Record<string, unkn
   const result: Record<string, unknown> = {
     local: allowed(pair && report.get(pair.localCandidateId)?.candidateType, candidateTypes),
     remote: allowed(pair && report.get(pair.remoteCandidateId)?.candidateType, candidateTypes),
-    candidateCounts, pairs: pairs.slice(0, 256), pairs_truncated: pairs.length > 256,
+    candidateCounts, pairs: pairs.slice(0, 64), pairs_truncated: pairs.length > 64,
   };
   for (const [item, keys] of [[pair, ['currentRoundTripTime', 'availableIncomingBitrate']],
     [video, ['jitterBufferDelay', 'jitterBufferEmittedCount', 'framesDecoded', 'framesDropped', 'totalDecodeTime', 'freezeCount']]] as const) {
@@ -52,6 +52,20 @@ export function summarizeBrowserIce(report: RTCStatsReport): Record<string, unkn
     }
   }
   return result;
+}
+
+/** Limita bytes no canal de controle, inclusive o prefixo e texto UTF-8. */
+export function serializeBrowserIce(report: RTCStatsReport): string | null {
+  const summary = summarizeBrowserIce(report);
+  const pairs = summary.pairs as Record<string, unknown>[];
+  const encoder = new TextEncoder();
+  let payload = 'ice-diag:' + JSON.stringify(summary);
+  while (encoder.encode(payload).byteLength > 4096 && pairs.length) {
+    pairs.pop();
+    summary.pairs_truncated = true;
+    payload = 'ice-diag:' + JSON.stringify(summary);
+  }
+  return encoder.encode(payload).byteLength <= 4096 ? payload : null;
 }
 
 export function summarizeTurnUsage(report: RTCStatsReport | null): TurnUsage | null {

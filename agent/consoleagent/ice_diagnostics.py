@@ -9,6 +9,8 @@ STATES = {'new', 'gathering', 'complete', 'checking', 'connected', 'completed', 
 METRICS = {'currentRoundTripTime', 'availableIncomingBitrate', 'jitterBufferDelay', 'jitterBufferEmittedCount', 'framesDecoded', 'framesDropped', 'totalDecodeTime', 'freezeCount'}
 PAIR_STATES = {'frozen', 'waiting', 'in-progress', 'succeeded', 'failed'}
 PAIR_NUMBERS = {'requestsSent', 'responsesReceived', 'bytesSent', 'bytesReceived', 'currentRoundTripTime'}
+MAX_PAIRS = 64
+MAX_PAYLOAD_BYTES = 4096
 
 def candidates(sdp):
     result = Counter()
@@ -25,11 +27,13 @@ def candidates(sdp):
     return dict(sorted(result.items()))
 
 def safe_browser(payload):
-    if not isinstance(payload, str) or len(payload) > 60000 or not payload.startswith('ice-diag:'):
+    if not isinstance(payload, str) or len(payload) > MAX_PAYLOAD_BYTES or not payload.startswith('ice-diag:'):
         return None
     try:
+        if len(payload.encode('utf-8')) > MAX_PAYLOAD_BYTES:
+            return None
         data = json.loads(payload[9:])
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, UnicodeError):
         return None
     if not isinstance(data, dict):
         return None
@@ -47,7 +51,7 @@ def safe_browser(payload):
     raw_pairs = data.get('pairs')
     if isinstance(raw_pairs, list):
         pairs = []
-        for raw in raw_pairs[:256]:
+        for raw in raw_pairs[:MAX_PAIRS]:
             if not isinstance(raw, dict):
                 continue
             pair = {key: raw.get(key) if isinstance(raw.get(key), str) and raw.get(key) in TYPES else 'unknown' for key in ('local', 'remote')}
@@ -60,7 +64,7 @@ def safe_browser(payload):
                     pair[key] = value
             pairs.append(pair)
         out['pairs'] = pairs
-        out['pairs_truncated'] = len(raw_pairs) > 256 or data.get('pairs_truncated') is True
+        out['pairs_truncated'] = len(raw_pairs) > MAX_PAIRS or data.get('pairs_truncated') is True
     return out
 
 class IceDiagnostic:
@@ -71,9 +75,12 @@ class IceDiagnostic:
         self.last_browser = 0.0
 
     def state(self, state):
-        if state in STATES and state not in self.times:
-            self.times[state] = round((time.monotonic() - self.started) * 1000)
-        self.emit(state)
+        try:
+            if state in STATES and state not in self.times:
+                self.times[state] = round((time.monotonic() - self.started) * 1000)
+            self.emit(state)
+        except Exception:
+            pass  # Diagnóstico nunca interfere no estado ICE nem registra exceções privadas.
 
     def emit(self, state):
         local_sdp = getattr(getattr(self.peer, 'localDescription', None), 'sdp', '')
@@ -104,7 +111,7 @@ class IceDiagnostic:
             conn = self.peer.sctp.transport.transport._connection
             items = []
             checklist = list(getattr(conn, '_check_list', ()))
-            for pair in checklist[:256]:
+            for pair in checklist[:MAX_PAIRS]:
                 def kind(candidate):
                     value = getattr(candidate, 'type', None)
                     return value if isinstance(value, str) and value in TYPES else 'unknown'
@@ -130,10 +137,10 @@ class IceDiagnostic:
             resolved = len(names & accepted)
             pending = getattr(conn, '_remote_candidates_resolving', None)
             pending = pending if type(pending) is int and pending >= 0 else None
-            self.log.info('event=ice.checklist sessao=%s estado=%s pares=%s truncado=%s mdns=%s', self.session, state, items, len(checklist) > 256,
+            self.log.info('event=ice.checklist sessao=%s estado=%s pares=%s truncado=%s mdns=%s', self.session, state, items, len(checklist) > MAX_PAIRS,
                           {'anunciados': len(names), 'resolvidos': resolved, 'nao_admitidos': len(names) - resolved,
                            'pendentes': pending, 'motivo_nao_admitido': 'indisponivel'})
-        except (AttributeError, TypeError, ValueError):
+        except Exception:
             self.log.info('event=ice.checklist sessao=%s estado=%s disponivel=false', self.session, state)
 
     def browser(self, payload):
