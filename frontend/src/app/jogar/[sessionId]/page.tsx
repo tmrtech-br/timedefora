@@ -1,4 +1,6 @@
 'use client';
+
+import { observeMobileFullscreen, observeMobileViewport } from '@/lib/mobileFullscreen';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -186,6 +188,14 @@ function Player() {
   useEffect(() => {
     try { const coarse = window.matchMedia('(pointer: coarse)').matches; setTouchMode(coarse); setIsMobile(coarse); } catch { /* sem matchMedia */ }
   }, []);
+  useEffect(() => {
+    if (!isMobile) return;
+    return observeMobileFullscreen(document, window.visualViewport, setMobileFull);
+  }, [isMobile]);
+  useEffect(() => {
+    if (!isMobile || !mobileFull || !area.current) return;
+    return observeMobileViewport(area.current, window);
+  }, [isMobile, mobileFull]);
   const fullScreen = useCallback(() => {
     resetWebRtcControls(sessionId);
     window.dispatchEvent(new Event('locaplay-input-reset'));
@@ -193,8 +203,10 @@ function Player() {
       const next = !mobileFull;
       setMobileFull(next);
       if (next) {
-        document.documentElement.requestFullscreen?.().catch(() => {});
-        (window.screen as unknown as { orientation?: { lock?: (o: string) => Promise<void> } }).orientation?.lock?.('landscape').catch(() => {});
+        const request = document.documentElement.requestFullscreen?.();
+        if (request) void request.then(() =>
+          (window.screen as unknown as { orientation?: { lock?: (o: string) => Promise<void> } }).orientation?.lock?.('landscape')
+        ).catch(() => {});
       } else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       return;
     }

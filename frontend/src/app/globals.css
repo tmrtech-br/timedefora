@@ -1005,19 +1005,19 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .tg-btn:active, .tg-btn.tg-active { background: rgba(177, 60, 255, .48); border-color: #fff; box-shadow: 0 0 10px rgba(177, 60, 255, .45); }
 .tg-shoulders { position: absolute; top: max(8px, 3%); display: flex; flex-direction: column; gap: 6px; }
 .tg-shoulders.tg-left { left: max(8px, 2.5%); } .tg-shoulders.tg-right { right: max(8px, 2.5%); }
-.tg-trigger { width: clamp(48px, 13vw, 68px); height: clamp(28px, 8vh, 38px); border-radius: 12px; font-size: 12px; letter-spacing: .4px; }
-.tg-dpad { position: absolute; left: max(10px, 2.5%); bottom: 32%; width: clamp(84px, 27vh, 138px); aspect-ratio: 1; display: grid;
+.tg-trigger { width: clamp(48px, 13vw, 68px); height: clamp(28px, 8dvh, 38px); border-radius: 12px; font-size: 12px; letter-spacing: .4px; }
+.tg-dpad { position: absolute; left: max(10px, 2.5%); bottom: 32%; width: clamp(84px, 27dvh, 138px); aspect-ratio: 1; display: grid;
   grid-template: 1fr 1fr 1fr / 1fr 1fr 1fr; gap: 3px; }
 .tg-dpad .tg-btn { border-radius: 9px; font-size: 14px; }
 .tg-up { grid-area: 1 / 2; } .tg-left-btn { grid-area: 2 / 1; } .tg-right-btn { grid-area: 2 / 3; } .tg-down { grid-area: 3 / 2; }
-.tg-face { position: absolute; right: max(10px, 2.5%); bottom: 32%; width: clamp(88px, 29vh, 144px); aspect-ratio: 1; display: grid;
+.tg-face { position: absolute; right: max(10px, 2.5%); bottom: 32%; width: clamp(88px, 29dvh, 144px); aspect-ratio: 1; display: grid;
   grid-template: 1fr 1fr 1fr / 1fr 1fr 1fr; gap: 2px; }
-.tg-face .tg-btn { border-radius: 50%; font-size: clamp(14px, 4.5vh, 22px); }
+.tg-face .tg-btn { border-radius: 50%; font-size: clamp(14px, 4.5dvh, 22px); }
 .tg-triangle { grid-area: 1 / 2; color: #6ee7c8; } .tg-square { grid-area: 2 / 1; color: #f0a6e8; }
 .tg-circle { grid-area: 2 / 3; color: #ff8a8a; } .tg-cross { grid-area: 3 / 2; color: #8fb4ff; }
 .tg-stick-unit { position: absolute; bottom: max(46px, 12%); display: flex; align-items: center; gap: 6px; touch-action: none; }
 .tg-stick-unit-left { left: 19%; } .tg-stick-unit-right { right: 19%; }
-.tg-stick { position: relative; width: clamp(64px, 21vh, 108px); aspect-ratio: 1; border-radius: 50%;
+.tg-stick { position: relative; width: clamp(64px, 21dvh, 108px); aspect-ratio: 1; border-radius: 50%;
   border: 1.5px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .08); display: grid; place-items: center; touch-action: none; flex-shrink: 0; }
 .tg-knob { width: 46%; aspect-ratio: 1; border-radius: 50%; background: rgba(255, 255, 255, .32); border: 1.5px solid rgba(255, 255, 255, .85); pointer-events: none; }
 .tg-l3r3-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; touch-action: none; }
@@ -1035,8 +1035,14 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .tg-exit { position: absolute; bottom: max(8px, 2.5%); left: 50%; transform: translateX(-50%); z-index: 6; width: 34px; height: 34px; border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, .5); background: rgba(0, 0, 0, .5); color: #fff; }
 /* Tela cheia no celular: o jogo ocupa a tela inteira (inclusive no iPhone, que não deixa um <div> entrar em tela cheia). */
-.play-area.mobile-full { position: fixed; inset: 0; z-index: 1000; background: #000; padding: 0; gap: 0; grid-template-columns: 1fr !important; }
-.play-area.mobile-full .player { aspect-ratio: auto; height: 100dvh; width: 100vw; border: 0; border-radius: 0; }
+.play-area.touch-device .player { touch-action: none; overscroll-behavior: none; }
+.play-area.mobile-full { position: fixed; inset: 0; height: var(--play-viewport-height, 100dvh); z-index: 1000; background: #000; padding: 0; gap: 0; grid-template-columns: 1fr !important; }
+.play-area.mobile-full .player { aspect-ratio: auto; height: 100%; min-height: 0; width: 100%; border: 0; border-radius: 0; container-type: size; }
+.play-area.mobile-full .tg-trigger { height: clamp(28px, 8cqh, 38px); }
+.play-area.mobile-full .tg-dpad { width: clamp(84px, 27cqh, 138px); }
+.play-area.mobile-full .tg-face { width: clamp(88px, 29cqh, 144px); }
+.play-area.mobile-full .tg-face .tg-btn { font-size: clamp(14px, 4.5cqh, 22px); }
+.play-area.mobile-full .tg-stick { width: clamp(64px, 21cqh, 108px); }
 .play-area.mobile-full .support-panel { display: none; }
 .play-mobile-guide { flex-wrap: wrap; align-items: center; }
 .play-mobile-guide p { flex: 1 1 180px; margin: 0; }
@@ -1044,6 +1050,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 @media (any-hover: none) and (any-pointer: coarse) {
   .player .mouse-hint { display: none; }
 }
+
 @media (orientation: landscape) and (max-height: 500px) {
   .play-area.touch-device:not(.mobile-full) .touch-gamepad { display: none; }
 }
@@ -1055,6 +1062,9 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   .play-area.mobile-full { grid-template-rows: auto minmax(0, 1fr); }
   .play-area.mobile-full .player { height: 100%; }
   .play-rotate-guide { display: block; margin: 0; padding: 10px; color: #fff; text-align: center; }
+  .play-area.mobile-full .tg-dpad { width: min(clamp(84px, 24vw, 120px), 27cqh); }
+  .play-area.mobile-full .tg-face { width: min(clamp(88px, 25vw, 124px), 29cqh); }
+  .play-area.mobile-full .tg-stick { width: min(clamp(66px, 19vw, 96px), 21cqh); }
   .tg-dpad { bottom: 36%; width: clamp(84px, 24vw, 120px); }
   .tg-face { bottom: 36%; width: clamp(88px, 25vw, 124px); }
   .tg-stick-unit { bottom: 58px; }
