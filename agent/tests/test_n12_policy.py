@@ -1,0 +1,65 @@
+from dataclasses import replace
+
+from consoleagent.n12_policy import Sample, State, decide
+
+
+def sample(now, **kwargs):
+    base = Sample(now, True, 30, 0, 20, False)
+    return replace(base, **kwargs)
+
+
+def test_incompatible_at_capacity_uses_software_only_with_cpu_headroom():
+    state, reason = decide(State(), sample(0, compatible=False, nvenc_sessions=4, cpu_percent=69))
+    assert (state.mode, reason) == ('software', 'perfil_incompativel_cpu')
+    state, reason = decide(State(), sample(0, compatible=False, nvenc_sessions=4, cpu_percent=70))
+    assert (state.mode, reason) == ('reject', 'capacidade_host')
+    state, reason = decide(State(), sample(0, compatible=False, nvenc_sessions=None, cpu_percent=None))
+    assert (state.mode, reason) == ('reject', 'capacidade_host')
+
+
+def test_bad_network_requires_sustained_signal_and_nvenc_capacity():
+    state, _ = decide(State(), sample(0, network_bad=True))
+    for now in range(1, 10):
+        state, _ = decide(state, sample(now, network_bad=True))
+    assert state.mode == 'passthrough'
+    state, _ = decide(state, sample(10, network_bad=True, nvenc_sessions=4))
+    assert state.mode == 'passthrough'
+    state, reason = decide(state, sample(11, network_bad=True, nvenc_sessions=3))
+    assert (state.mode, reason) == ('nvenc', 'rede_ruim')
+
+
+def test_flapping_and_missing_samples_reset_windows_and_respect_cooldown():
+    state, _ = decide(State(), sample(0, network_bad=True))
+    state, _ = decide(state, sample(9, network_bad=None))
+    state, _ = decide(state, sample(10, network_bad=True))
+    for now in range(11, 21):
+        state, _ = decide(state, sample(now, network_bad=True))
+    assert state.mode == 'nvenc'
+    state, _ = decide(state, sample(21))
+    for now in range(22, 53):
+        state, _ = decide(state, sample(now))
+    assert state.mode == 'nvenc'
+    for now in range(53, 81):
+        state, _ = decide(state, sample(now))
+    assert state.mode == 'passthrough'
+
+
+def test_unknown_sps_at_capacity_selects_software_or_rejects():
+    state, reason = decide(State(), sample(0, compatible=None, nvenc_sessions=4, cpu_percent=69))
+    assert (state.mode, reason) == ('software', 'sps_indisponivel_cpu')
+    state, reason = decide(State(), sample(0, compatible=None, nvenc_sessions=4, cpu_percent=70))
+    assert (state.mode, reason) == ('reject', 'capacidade_host')
+
+
+def test_sps_unavailable_and_profile_negotiation():
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    from consoleagent.n12_policy import source_compatible
+    offer = ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
+             'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'
+             'a=fmtp:96 packetization-mode=1;profile-level-id=4d401f\r\n')
+    buf = EncodedH264Buffer()
+    assert source_compatible(offer, buf) is None
+    buf._parameters[7] = b'\x00\x00\x00\x01\x67\x4d\x40\x1f'
+    assert source_compatible(offer, buf) is True
+    buf._parameters[7] = b'\x00\x00\x00\x01\x67\x64\x00\x1f'
+    assert source_compatible(offer, buf) is False
