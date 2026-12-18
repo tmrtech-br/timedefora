@@ -28,6 +28,9 @@ test('Salvar e continuar: tudo validado libera; agente ainda pendente libera o q
   assert.equal(canAdvanceStep2({ ...base, psapp_linked: true, ps5_queried: true, can_continue: true }, 'assigned'), true);
   assert.equal(canAdvanceStep2({ ...base }, 'pending_team'), true);                     // aguardando a equipe: cadastro segue
   assert.equal(canAdvanceStep2({ ...base }, 'choice_required'), true);
+  assert.equal(canAdvanceStep2({ ...base }, 'auto_available'), true);                   // auto-associação falhou (agente offline): não fica preso
+  assert.equal(canAdvanceStep2({ ...base, sony_tested: false }, 'auto_available'), false);
+  assert.equal(canAdvanceStep2({ ...base }, undefined), false);
   assert.equal(canAdvanceStep2({ ...base, sony_tested: false }, 'pending_team'), false); // Sony sem teste bloqueia sempre
   assert.equal(canAdvanceStep2({ ...base, account_selected: false }, 'pending_team'), false);
   assert.equal(canAdvanceStep2({ ...base, sony_linked: false, sony_tested: false }, 'pending_team'), false);
@@ -46,4 +49,10 @@ test('telas ligam as regras: aviso de agente nas abas 2 e 3, botão do App usa o
   assert.match(read('OwnerPsn.tsx'), /appLinkBlockReason\(a\)/);
   assert.match(read('OwnerConnection.tsx'), /<AgentNotice/);
   assert.match(read('OwnerRegistration.tsx'), /canAdvanceStep2\(state\.step2, state\.agent_state\)/);
+});
+
+test('console aprovado sem agente: seletor de agente travado nas abas 2 e 3', () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '../src/components/owner', f), 'utf8');
+  assert.match(read('OwnerPsn.tsx'), /locked=\{current\.review_status === 'submitted' \|\| !!current\.approved_at\}/);
+  assert.match(read('OwnerConnection.tsx'), /locked=\{locked \|\| !!c\.approved_at\}/);
 });
