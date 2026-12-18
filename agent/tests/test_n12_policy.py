@@ -132,3 +132,47 @@ def test_initial_admission_reserves_atomically_or_uses_software():
     assert (state.mode, reason, slot) == ('reject', 'capacidade_host', None)
     for slot in reservations:
         slot.release()
+
+
+@pytest.mark.asyncio
+async def test_admission_rejects_high_cpu_when_nvenc_busy(monkeypatch):
+    from types import SimpleNamespace
+    import psutil
+    from consoleagent.config import N12Config
+    from consoleagent.webrtc import n12_admission, N12HostCapacity
+    from consoleagent.n12_slots import NvencSlots
+    import consoleagent.n12_slots as registry
+    import consoleagent.video_quality as quality
+    slots = NvencSlots()
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', slots)
+    reservations = [slots.try_acquire(30) for _ in range(4)]
+    monkeypatch.setattr(psutil, 'cpu_percent', lambda interval: 80)
+    monkeypatch.setattr(quality, 'sample_gpu', lambda: {'nvenc_pct': 60})
+    config = N12Config(enabled=True)
+    with pytest.raises(N12HostCapacity) as error:
+        await n12_admission({'sdp': ''}, SimpleNamespace(receiver=None), config)
+    assert error.value.code == 'n12_capacidade_host'
+    monkeypatch.setattr(psutil, 'cpu_percent', lambda interval: 40)
+    context = await n12_admission({'sdp': ''}, SimpleNamespace(receiver=None), config)
+    assert context['mode'] == 'software'
+    assert context['reason'] == 'sps_indisponivel_cpu'
+    for item in reservations:
+        item.release()
+
+
+@pytest.mark.asyncio
+async def test_capacity_refusal_preserves_existing_peer_even_for_same_session(monkeypatch):
+    from types import SimpleNamespace
+    from consoleagent.config import N12Config
+    import consoleagent.webrtc as webrtc
+    hub = webrtc.WebRtcHub()
+    previous = {'session_id': 'same'}
+    hub.peers['c1'] = previous
+    async def refuse(*args):
+        raise webrtc.N12HostCapacity('sem capacidade')
+    monkeypatch.setattr(webrtc, 'n12_admission', refuse)
+    offer = {'sdp': ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
+                     'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'), 'type': 'offer'}
+    with pytest.raises(webrtc.N12HostCapacity):
+        await hub.answer('c1', 'same', offer, SimpleNamespace(n12_auto_video=N12Config(enabled=True)))
+    assert hub.peers['c1'] is previous

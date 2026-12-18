@@ -63,6 +63,10 @@ class N12CodecUnavailable(WebRtcUnavailable):
     code = 'n12_codec_incompativel'
 
 
+class N12HostCapacity(WebRtcUnavailable):
+    code = 'n12_capacidade_host'
+
+
 def _require():
     try:
         import aiortc  # noqa: F401
@@ -544,6 +548,27 @@ def connection_ice_servers(offer: dict, fallback: list) -> list:
     return servers
 
 
+async def n12_admission(offer, link, config):
+    """Reserva antes de trocar o peer, conservando-o em caso de recusa."""
+    import psutil
+    from .n12_policy import initial_admission, source_compatible
+    from .n12_slots import NVENC_SLOTS
+    from .video_quality import sample_gpu
+    receiver = getattr(link, 'receiver', None)
+    buffer = getattr(receiver, 'encoded', None)
+    compatible = source_compatible(offer.get('sdp'), buffer)
+    fps = 60 if getattr(link, 'video_fps', 30) == 60 else 30
+    cpu, gpu = await asyncio.gather(asyncio.to_thread(psutil.cpu_percent, 1.0),
+                                    asyncio.to_thread(sample_gpu))
+    gpu_pct = gpu.get('nvenc_pct') if isinstance(gpu, dict) else None
+    state, reason, slot = initial_admission(compatible=compatible, fps=fps, cpu_percent=cpu,
+        nvenc_percent=gpu_pct, slots=NVENC_SLOTS, config=config, now=time.monotonic())
+    log.info('event=n12.decisao modo=%s motivo=%s', state.mode, reason)
+    if state.mode == 'reject':
+        raise N12HostCapacity('Capacidade do host indisponível para iniciar vídeo.')
+    return {'mode': state.mode, 'reason': reason, 'slot': slot, 'config': config}
+
+
 class WebRtcHub:
     """Conexões WebRTC ativas: console_id → (session_id, conexão, faixas)."""
 
@@ -638,16 +663,25 @@ class WebRtcHub:
                 except ResourceDenied as error:
                     # Fora do cleanup: recusa nunca fecha o peer anterior.
                     raise WebRtcUnavailable(f'Orçamento de vídeo indisponível: {error}.') from None
+            n12_slot = None
+            answer_started = False
             try:
                 extra = {'console_name': console_name} if console_name else {}
+                if getattr(n12, 'enabled', False) is True:
+                    context = await n12_admission(offer, link, n12)
+                    n12_slot = context['slot']
+                    extra['n12_context'] = context
                 if lease is not None:
                     extra['resource_lease'] = lease
+                answer_started = True
                 if media_allowed is None:
                     return await self._answer(console_id, session_id, offer, link, on_input, **extra)
                 return await self._answer(console_id, session_id, offer, link, on_input, media_allowed, **extra)
             except (Exception, asyncio.CancelledError):
                 entry = self.peers.get(console_id)
-                if lease is None or (entry and entry.get('resource_lease') is lease):
+                if n12_slot is not None and (entry is None or entry.get('n12_slot') is not n12_slot):
+                    n12_slot.release()
+                if answer_started and (lease is None or (entry and entry.get('resource_lease') is lease)):
                     await self.close(console_id, session_id)
                 if lease is not None and not any(
                         e.get('resource_lease') is lease for e in
@@ -657,7 +691,7 @@ class WebRtcHub:
 
     @_private_turn_transport
     async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None,
-                      resource_lease=None) -> tuple[dict, str]:
+                      resource_lease=None, n12_context=None) -> tuple[dict, str]:
         """link: video_frame() para a imagem e audio_track() do próprio console ou None (sem áudio)."""
         _require()
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
@@ -669,11 +703,18 @@ class WebRtcHub:
         entry = {'session_id': session_id, 'pc': pc, 'video': None, 'audio': None, 'control': None}
         if resource_lease is not None:
             entry['resource_lease'] = resource_lease
+        if n12_context is not None:
+            entry['n12_slot'] = n12_context['slot']
         self.peers[console_id] = entry
         from .video_quality import QualityExperiment
         quality = getattr(link, 'video_quality_experiment', None)
         if not isinstance(quality, QualityExperiment):
             quality = QualityExperiment()
+        if n12_context is not None:
+            from dataclasses import replace
+            quality = replace(quality, enabled=True, profile='main', source_resolution='inherit',
+                              mode='passthrough' if n12_context['mode'] == 'passthrough' else 'encode',
+                              mobile_capacity_fallback=True)
         quality_on = quality.enabled
         n8_lab = (quality_on and quality.profile == 'main'
                   and getattr(link, 'n8_passthrough_lab_enabled', False) is True)
@@ -925,6 +966,14 @@ class WebRtcHub:
                 log.warning('event=h264.mobile_capacity motivo=encoder_incompativel tipo=%s acao=padrao_720p30',
                             type(error).__name__)
                 encoder = encoder_for(codec, max_kbps, **options)
+            if n12_context is not None:
+                encoder.n12_enabled = True
+                encoder.n12_cpu_limit = n12_context['config'].cpu_limit
+                encoder.n12_preallocated_slot = n12_context['slot']
+                if n12_context['mode'] == 'software' and getattr(encoder, 'hardware', None):
+                    encoder.hardware = None
+                    encoder.profile = {'main': 'Main', 'high': 'High', 'baseline': 'Baseline'}[quality.profile]
+                    encoder.level, encoder.preset, encoder.limit_bitrate = '40', 'medium', True
             if quality_on:
                 encoder.rate_session = getattr(performance, 'session', None)
                 encoder.ceiling_origin = ceiling_origin
@@ -1258,6 +1307,9 @@ class WebRtcHub:
                 if not entry.get('peer_close_failure_logged'):
                     log.warning('WebRTC console %s: fechamento pendente.', console_id[:8])
             else:
+                n12_slot = entry.get('n12_slot')
+                if n12_slot is not None:
+                    n12_slot.release()
                 lease = entry.get('resource_lease')
                 if lease is not None:
                     def release_budget(peer_task):
