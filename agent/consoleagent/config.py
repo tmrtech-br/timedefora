@@ -58,6 +58,9 @@ class AgentConfig:
     experimental_h264_passthrough: bool = False
     video_h264_passthrough_tolerant_enabled: bool = False
     video_h264_passthrough_low_seconds: float = 3.0
+    n8_remb_ramp_enabled: bool = False
+    n8_remb_grace_seconds: float = 25.0
+    n8_remb_growth_seconds: float = 2.0
     remoteplay_idr_on_loss_enabled: bool = True  # IDR apos perda confirmada de video
     remoteplay_fec_enabled: bool = True      # recuperacao FEC de video; false desliga
     remoteplay_native_ctr: bool = False      # descriptografia Takion de recepção
@@ -148,6 +151,12 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     value = cfg.video_h264_passthrough_low_seconds
     if type(value) not in (int, float) or not math.isfinite(value) or value < 3:
         raise ConfigError('video_h264_passthrough_low_seconds deve ser finito e >= 3.')
+    if type(cfg.n8_remb_ramp_enabled) is not bool:
+        raise ConfigError('n8_remb_ramp_enabled deve ser booleano.')
+    for name in ('n8_remb_grace_seconds', 'n8_remb_growth_seconds'):
+        value = getattr(cfg, name)
+        if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 30:
+            raise ConfigError(f'{name} deve ser finito e estar em (0, 30].')
     if type(cfg.ps5_psn_native_enabled) is not bool:
         raise ConfigError('ps5_psn_native_enabled deve ser booleano.')
     if type(cfg.ps5_psn_720p_high_enabled) is not bool:

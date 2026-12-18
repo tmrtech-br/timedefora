@@ -173,6 +173,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         experimental_h264_passthrough=cfg.experimental_h264_passthrough,
         video_h264_passthrough_tolerant_enabled=cfg.video_h264_passthrough_tolerant_enabled,
         video_h264_passthrough_low_seconds=cfg.video_h264_passthrough_low_seconds,
+        n8_remb_ramp_enabled=cfg.n8_remb_ramp_enabled,
+        n8_remb_grace_seconds=cfg.n8_remb_grace_seconds,
+        n8_remb_growth_seconds=cfg.n8_remb_growth_seconds,
         video_h264_preset=cfg.video_h264_preset, prefer_h264=cfg.prefer_h264,
         video_h264_hardware=cfg.video_h264_hardware,
         video_h264_limit_bitrate=cfg.video_h264_limit_bitrate,
@@ -578,7 +581,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             log.warning('Falha ao negociar WebRTC: %s', e)
             return _result(False, str(e), 'degraded')
         except Exception as e:  # nunca derrubar o agente por falha de negociação
-            log.warning('Falha ao negociar WebRTC (%s).', type(e).__name__)
+            log.warning('Falha ao negociar WebRTC (%s).', type(e).__name__, exc_info=True)
             return _result(False, 'Falha ao iniciar o vídeo. Tente novamente.', 'error')
         return _result(True, msg, 'streaming', {'answer': answer})
 

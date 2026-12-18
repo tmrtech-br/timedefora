@@ -178,6 +178,12 @@ class EncodedH264Buffer:
                 self._state_lock = threading.RLock()
                 self.tolerant_enabled = False
                 self.low_seconds = LOW_BANDWIDTH_SECONDS
+                self.n8_remb_enabled = False
+                self.ramp_since = self.remb_growth_at = self.previous_remb = None
+                self.ramp_persistent_since = None
+                self.ramp_grace_seconds = 25.0
+                self.ramp_growth_seconds = 2.0
+                self.session_ceiling_bps = None
                 self.fallback_count = self.recovery_count = 0
                 self.mode_since = self.start
                 self.last_change = None
@@ -272,6 +278,25 @@ class EncodedH264Buffer:
                 self.tolerant_enabled, self.low_seconds = enabled, low_seconds
 
             @_state_locked
+            def configure_n8_remb(self, enabled, *, grace_seconds=25.0,
+                                  growth_seconds=2.0, ceiling_bps=None):
+                if type(enabled) is not bool:
+                    raise ValueError('enabled deve ser booleano')
+                for value in (grace_seconds, growth_seconds):
+                    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0 or value > 30:
+                        raise ValueError('janela REMB deve ser finita e estar em (0, 30]')
+                if ceiling_bps is not None and (type(ceiling_bps) not in (int, float)
+                        or not math.isfinite(ceiling_bps) or ceiling_bps <= 0):
+                    raise ValueError('teto REMB deve ser positivo e finito')
+                if enabled and ceiling_bps is None:
+                    raise ValueError('teto da sessao obrigatorio')
+                self.n8_remb_enabled = enabled
+                self.ramp_grace_seconds, self.ramp_growth_seconds = grace_seconds, growth_seconds
+                self.session_ceiling_bps = ceiling_bps
+                self.ramp_since = self.remb_growth_at = self.previous_remb = None
+                self.ramp_persistent_since = None
+
+            @_state_locked
             def report_damage(self, cause):
                 if not self.tolerant_enabled or self.readyState != 'live':
                     return
@@ -307,6 +332,18 @@ class EncodedH264Buffer:
                         self.bandwidth_low_since = None
                         self.bandwidth_low_count = 0
                         self._reset_recovery()
+                    if self.n8_remb_enabled:
+                        if self.bandwidth_samples and now - self.bandwidth_samples[-1][0] > 1:
+                            self.ramp_since = self.remb_growth_at = self.previous_remb = None
+                            self.ramp_persistent_since = None
+                        if self.previous_remb is not None and bitrate > self.previous_remb:
+                            self.remb_growth_at = now
+                        self.previous_remb = bitrate
+                        if low:
+                            if self.ramp_since is None:
+                                self.ramp_since = now
+                        else:
+                            self.ramp_since = self.ramp_persistent_since = None
                     self.bandwidth_samples.append((now, actual, bitrate))
                     while self.bandwidth_samples and now - self.bandwidth_samples[0][0] > 1:
                         self.bandwidth_samples.popleft()
@@ -321,7 +358,10 @@ class EncodedH264Buffer:
                         self.bandwidth_low_since = None
                         self.bandwidth_low_count = 0
                     if self.tolerant_enabled and self.fallback:
-                        stable = (self.recoverable and bitrate >= actual * RECOVERY_MARGIN
+                        threshold = actual * RECOVERY_MARGIN
+                        if self.n8_remb_enabled:
+                            threshold = min(threshold, self.session_ceiling_bps)
+                        stable = (self.recoverable and bitrate >= threshold
                                   and now - recent[-1][0] <= FEEDBACK_MAX_AGE)
                         if stable:
                             if self.recovery_since is None:
@@ -343,7 +383,20 @@ class EncodedH264Buffer:
                         self.bandwidth_low_count = 0
                         return
                     damaged = self._has_damage(now)
-                    persistent = now - self.bandwidth_low_since >= self.low_seconds
+                    low_since = self.bandwidth_low_since
+                    if (self.n8_remb_enabled and self.ramp_since is not None
+                            and self.remb_growth_at is not None):
+                        grace_end = self.ramp_since + self.ramp_grace_seconds
+                        if (now < grace_end and now - self.remb_growth_at <= self.ramp_growth_seconds
+                                and self.bandwidth_samples[-1][2] < self.bandwidth_samples[-1][1]):
+                            # Keep low_since for immediate damage, delay only persistence.
+                            self.ramp_persistent_since = now
+                            low_since = now
+                        elif now >= grace_end:
+                            low_since = max(low_since, grace_end)
+                    if self.n8_remb_enabled and self.ramp_persistent_since is not None:
+                        low_since = max(low_since, self.ramp_persistent_since)
+                    persistent = now - low_since >= self.low_seconds
                     cooled = self.last_change is None or now - self.last_change >= MODE_COOLDOWN_SECONDS
                     if damaged or (cooled and persistent):
                         self.use_fallback('dano' if damaged else 'banda_persistente')
@@ -432,6 +485,8 @@ class EncodedH264Buffer:
                     return None
                 self.fallback = False
                 self.recovery_count += 1
+                self.ramp_since = self.remb_growth_at = self.previous_remb = None
+                self.ramp_persistent_since = None
                 self.last_change = now
                 self.bandwidth_low_since = None
                 self.bandwidth_low_count = 0

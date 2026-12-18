@@ -233,7 +233,9 @@ def test_flag_is_local_per_console_and_validated_on_load(tmp_path):
 
 
 @pytest.mark.parametrize('mode', ['encode','passthrough'])
-def test_hub_1080p_uses_local_nvenc_experiment_and_negotiated_main(monkeypatch,mode):
+@pytest.mark.parametrize('limited_first', [False, True])
+@pytest.mark.parametrize('lab,ramp', [(False, False), (False, True), (True, False), (True, True)])
+def test_hub_1080p_uses_local_nvenc_experiment_and_negotiated_main(monkeypatch,mode,limited_first,lab,ramp):
     from consoleagent.webrtc import WebRtcHub
     from remoteplay.media.encoded_h264 import EncodedH264Buffer
     from consoleagent import perf_diagnostics
@@ -247,18 +249,25 @@ def test_hub_1080p_uses_local_nvenc_experiment_and_negotiated_main(monkeypatch,m
     monkeypatch.setattr(ve.QualityNVENC,'_encode_frame',lambda *a:iter([b'\x65\x88']))
     async def run():
         peer=RTCPeerConnection(RTCConfiguration(iceServers=[]))
-        hub=WebRtcHub(audio=False)
+        hub=WebRtcHub(audio=False, video_h264_passthrough_tolerant_enabled=True,
+                      n8_remb_ramp_enabled=ramp)
         q=QualityExperiment(enabled=True,source_resolution='1080p',mode=mode)
         frame=av.VideoFrame(1920,1080,'yuv420p')
         buffer=EncodedH264Buffer()
         link=NS(running=True,video_fps=30,video_max_width=1920,video_frame=lambda:frame,
-                video_quality_experiment=q)
+                video_quality_experiment=q, n8_passthrough_lab_enabled=lab)
         link.encoded_video_track=lambda fallback:buffer.make_track(lambda:None,fallback)
         try:
             peer.addTransceiver('video',direction='recvonly')
             offer=SessionDescription.parse((await peer.createOffer()).sdp)
             offer.media[0].rtp.codecs=[main_codec()]
             offer.media[0].fmt=[110]
+            if limited_first:
+                limited=main_codec()
+                limited.payloadType=109
+                limited.parameters['max-fs']=1200
+                offer.media[0].rtp.codecs.insert(0,limited)
+                offer.media[0].fmt.insert(0,109)
             answer,_=await hub.answer('offline','offline',dict(type='offer',sdp=str(offer),max_kbps=6000),link)
             codec=SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0]
             assert codec.parameters['profile-level-id']=='4d4028'
@@ -273,6 +282,9 @@ def test_hub_1080p_uses_local_nvenc_experiment_and_negotiated_main(monkeypatch,m
                 assert isinstance(encoder,ve.QualityNVENC) and encoder.hardware=='nvenc'
                 assert encoder.max_bitrate==6000000
             else:
+                assert entry['video'].n8_remb_enabled is (lab and ramp)
+                if lab and ramp:
+                    assert entry['video'].session_ceiling_bps == 6_000_000
                 assert hasattr(entry['video'],'configure_codec')
                 assert entry['video'].fallback  # teto 6 Mbps não comporta origem 1080p/15 Mbps.
         finally:

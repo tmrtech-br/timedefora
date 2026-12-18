@@ -567,8 +567,10 @@ def test_recovery_idr_attempt_budget_requires_new_stable_window(h264_clock):
     assert len(requests) == 4
 
 
-def test_tolerance_cooldown_and_third_fallback_permanent(h264_clock):
+@pytest.mark.parametrize('n8', [False, True])
+def test_tolerance_cooldown_and_third_fallback_permanent(h264_clock, n8):
     buffer, t, clock = tolerant_track(h264_clock)
+    t.configure_n8_remb(n8, ceiling_bps=10_000_000)
     last_pts = -1
     for number in range(1, 4):
         start = clock[0]
@@ -828,3 +830,71 @@ def test_sender_timestamp_rounding_guard_only_when_tolerant(monkeypatch, enabled
     async def run():
         return [(await sender._next_encoded_frame(None, t)).timestamp for _ in range(3)]
     assert asyncio.run(run()) == ([3000, 3001, 6000] if enabled else [3000, 2999, 6000])
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_n8_slow_remb_ramp_is_bounded(h264_clock, enabled):
+    _, t, clock = tolerant_track(h264_clock)
+    t.configure_n8_remb(enabled, grace_seconds=25, growth_seconds=2, ceiling_bps=10_000_000)
+    start = clock[0]
+    for i in range(113):
+        bandwidth(t, clock, start + i * .25, remb=1_000_000 + i * 15_000, source=8_500_000)
+        if i == 12:
+            assert t.fallback is (not enabled)
+        if enabled and i < 112:
+            assert not t.fallback
+    assert t.fallback  # 25 s grace + original 3 s persistence; growth cannot renew grace.
+
+
+@pytest.mark.parametrize('cause,count', [('perda', 1), ('fila', 1), ('pli', 3), ('nack', 3)])
+def test_n8_ramp_damage_is_immediate(h264_clock, cause, count):
+    _, t, clock = tolerant_track(h264_clock)
+    t.configure_n8_remb(True, ceiling_bps=10_000_000)
+    bandwidth(t, clock, clock[0], source=8_500_000)
+    bandwidth(t, clock, clock[0] + .25, remb=1_015_000, source=8_500_000)
+    for _ in range(count):
+        t.report_damage(cause)
+    assert t.fallback
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_n8_capped_remb_recovers_with_fresh_idr(h264_clock, enabled):
+    buffer, t, clock = tolerant_track(h264_clock)
+    t.configure_n8_remb(enabled, ceiling_bps=10_000_000)
+    start = clock[0]
+    t.use_fallback('dano')
+    for dt in range(31):
+        bandwidth(t, clock, start + dt, remb=10_000_000, source=8_500_000)
+    if not enabled:
+        assert t.recovery_since is None
+        return
+    assert t.recovery_since == start
+    asyncio.run(t.recv())
+    buffer.push(SPS + PPS + IDR, arrival=clock[0])
+    assert isinstance(asyncio.run(t.recv()), av.Packet)
+    assert not t.fallback
+
+
+@pytest.mark.parametrize('growing_until', [0, 2])
+def test_n8_constant_or_stalled_remb_falls_back(h264_clock, growing_until):
+    _, t, clock = tolerant_track(h264_clock)
+    t.configure_n8_remb(True, ceiling_bps=10_000_000)
+    start = clock[0]
+    for i in range(33):
+        bandwidth(t, clock, start + i * .25,
+                  remb=1_000_000 + min(i * .25, growing_until) * 60_000, source=8_500_000)
+    assert t.fallback
+
+
+@pytest.mark.parametrize('field,value', [
+    ('n8_remb_ramp_enabled', 'true'), ('n8_remb_ramp_enabled', 1),
+    ('n8_remb_grace_seconds', 0), ('n8_remb_grace_seconds', 31),
+    ('n8_remb_growth_seconds', True), ('n8_remb_growth_seconds', float('nan'))])
+def test_n8_config_rejects_invalid_values(tmp_path, field, value):
+    import json
+    from consoleagent.config import load, ConfigError
+    path = tmp_path / 'config.json'
+    path.write_text(json.dumps(dict(api_url='offline', agent_token='synthetic',
+                                   api_to_agent_token='synthetic', **{field: value})))
+    with pytest.raises(ConfigError, match=field):
+        load(path)
