@@ -30,7 +30,7 @@ def load_prepare(row, account_agent=None, linked=True, candidates=()):
             return {'agent_id': account_agent}
         raise AssertionError(sql)
     ns = {'tx': tx, 'one': one, 'conflict': conflict, 'not_found': not_found,
-          'audit_event': Mock(), 'all_': lambda *args: list(candidates), '_released_agents': lambda conn: [],
+          '_owner_psn_agent_ready': lambda *args: True, 'audit_event': Mock(), 'all_': lambda *args: list(candidates), '_released_agents': lambda conn: [],
           'psycopg': SimpleNamespace(errors=SimpleNamespace(UniqueViolation=type('UniqueViolation', (Exception,), {})))}
     exec(compile(tree, 'owner.py', 'exec'), ns)
     return ns['prepare_owner_agent'], conn
@@ -38,7 +38,7 @@ def load_prepare(row, account_agent=None, linked=True, candidates=()):
 
 def test_agente_do_console_aprovado_e_herdado():
     # O banco avalia COALESCE; verifique que a consulta inclui a coluna legada.
-    row = {'id': 'console', 'name': 'Console', 'owner_approved_at': 'approved', 'owner_review_status': 'approved', 'agent_id': 'agent'}
+    row = {'id': 'console', 'name': 'Console', 'status': 'online', 'owner_approved_at': 'approved', 'owner_review_status': 'approved', 'agent_id': 'agent'}
     prepare, conn = load_prepare(row)
     prepare(None, 'owner', account_id='account')
     source = (Path(__file__).resolve().parents[1] / 'app/routers/owner.py').read_text(encoding='utf-8')
@@ -57,7 +57,7 @@ def test_conta_sem_console_vinculado_informa_proximo_passo():
 
 def test_console_aprovado_sem_agente_informa_proximo_passo():
     from app.core.errors import AppError
-    row = {'id': 'console', 'name': 'Console', 'owner_approved_at': 'approved', 'owner_review_status': 'approved', 'agent_id': None}
+    row = {'id': 'console', 'name': 'Console', 'status': 'online', 'owner_approved_at': 'approved', 'owner_review_status': 'approved', 'agent_id': None}
     prepare, _ = load_prepare(row)
     with pytest.raises(AppError) as error:
         prepare(None, 'owner', account_id='account')
@@ -90,7 +90,7 @@ def test_mfa_seguido_de_nova_tentativa_preserva_autorizacao(monkeypatch):
         if 'select c.id from consoles' in sql:
             return {'id': 'console'}
         if 'select c.id, c.name' in sql:
-            return {'id': 'console', 'name': 'Console', 'owner_approved_at': 'approved', 'owner_review_status': 'approved', 'agent_id': 'agent'}
+            return {'id': 'console', 'name': 'Console', 'status': 'online', 'owner_approved_at': 'approved', 'owner_review_status': 'approved', 'agent_id': 'agent'}
         raise AssertionError(sql)
     def start(_p, _account, _body, **_kwargs):
         if not state['verified']:
@@ -102,6 +102,7 @@ def test_mfa_seguido_de_nova_tentativa_preserva_autorizacao(monkeypatch):
     monkeypatch.setattr(owner, 'tx', tx)
     monkeypatch.setattr(owner, 'one', one)
     monkeypatch.setattr(owner, 'audit_event', Mock())
+    monkeypatch.setattr(owner, '_owner_psn_agent_ready', lambda *args: True)
     monkeypatch.setattr(owner.psapp_flow, 'start', start)
     monkeypatch.setattr(owner.psapp_flow, 'identify', identify)
     principal = SimpleNamespace(user_id='owner')
@@ -115,7 +116,7 @@ def test_mfa_seguido_de_nova_tentativa_preserva_autorizacao(monkeypatch):
 
 
 def test_console_aprovado_unico_do_mesmo_dono_sem_vinculo_herda_agente():
-    row = {'id': 'console', 'name': 'Console', 'owner_approved_at': 'approved', 'owner_review_status': 'approved', 'agent_id': 'agent'}
+    row = {'id': 'console', 'name': 'Console', 'status': 'online', 'owner_approved_at': 'approved', 'owner_review_status': 'approved', 'agent_id': 'agent'}
     prepare, conn = load_prepare(row, linked=False, candidates=[{'id': 'console'}])
     assert prepare(None, 'owner', account_id='account') == 'agent'
     assert conn.execute.call_count == 1
