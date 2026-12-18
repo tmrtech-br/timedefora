@@ -1,4 +1,6 @@
 """Card 387/396 fase 1B: vínculo Sony só vale após teste bem-sucedido; rascunho segue salvando."""
+from pathlib import Path
+
 import pytest
 
 from app.core import security
@@ -21,10 +23,13 @@ def test_migracao_coluna_nullable_e_contas_linked_existentes_preservadas(world):
         assert col == {'is_nullable': 'YES', 'data_type': 'timestamp with time zone'}
         acc = insert(conn, 'psn_accounts', {'label': 'legada', 'status': 'linked', 'agent_id': world['agent']['id']})
         assert conn.execute('select sony_tested_at from psn_accounts where id=%s', (acc['id'],)).fetchone()['sony_tested_at'] is None
-        # mesmo trecho de backfill da migração 108: conta linked ganha o aceite, sem invalidar nada
-        conn.execute("""update public.psn_accounts set sony_tested_at = coalesce(last_check_at, updated_at, created_at)
-                        where status = 'linked' and sony_tested_at is null""")
+        # executa o arquivo REAL da migração 108 (idempotente): conta linked legada ganha o aceite, sem invalidar nada
+        sql = (Path(__file__).resolve().parents[1] / 'migrations' / '108_psn_sony_tested_at.sql').read_text(encoding='utf-8')
+        conn.execute(sql)
         assert conn.execute('select sony_tested_at from psn_accounts where id=%s', (acc['id'],)).fetchone()['sony_tested_at'] is not None
+        pending = insert(conn, 'psn_accounts', {'label': 'pendente', 'status': 'pending', 'agent_id': world['agent']['id']})
+        conn.execute(sql)
+        assert conn.execute('select sony_tested_at from psn_accounts where id=%s', (pending['id'],)).fetchone()['sony_tested_at'] is None
 
 
 def test_teste_do_login_preenche_e_novo_login_zera(world, monkeypatch):
@@ -75,3 +80,39 @@ def test_playstation_app_exige_teste_no_backend(world):
             psapp_flow.require_sony_tested(conn, untested['id'])
         assert e.value.code == 'sony_not_tested'
         psapp_flow.require_sony_tested(conn, tested['id'])
+
+
+def _agent_account(user, world):
+    with tx() as conn:
+        agent = insert(conn, 'console_agents', {'name': 'agente-teste-sony', 'host_name': 'pc', 'is_simulated': False, 'status': 'online',
+                                                'endpoint_url': 'https://agente.exemplo', 'outbound_token_enc': security.encrypt('tok')})
+        return insert(conn, 'psn_accounts', {'label': 'conta-agente', 'status': 'pending', 'agent_id': agent['id'], 'owner_user_id': user['id']})
+
+
+def test_teste_pelo_caminho_do_agente_preenche_e_expiracao_zera(world, monkeypatch):
+    api, user = _owner('dono_agente_teste')
+    acc = _agent_account(user, world)
+    monkeypatch.setattr(psn_accounts, '_send_agent', lambda *a, **k: {'account': {'account_id': 'QUJD', 'online_id': 'dono_psn'}})
+    assert api.post(f"/owner/psn-accounts/{acc['id']}/test").json()['ok'] is True
+    st = _tested(acc['id'])
+    assert st['s'] == 'linked' and st['t'] is not None
+    def expired(*a, **k):
+        raise AppError(401, 'psn_token_expired', 'Login Sony expirado.')
+    monkeypatch.setattr(psn_accounts, '_send_agent', expired)
+    assert api.post(f"/owner/psn-accounts/{acc['id']}/test").json()['ok'] is False
+    st = _tested(acc['id'])
+    assert st['s'] == 'expired' and st['t'] is None
+
+
+def test_app_link_start_http_exige_teste_e_nao_vaza_conta_de_outro_dono(world):
+    api, user = _owner('dono_applink')
+    other_api, other = _owner('dono_applink_outro')
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('psapp_link_enabled','true') on conflict(key) do update set value='true'")
+    mine = _agent_account(user, world)
+    with tx() as conn:
+        conn.execute("update psn_accounts set status='linked' where id=%s", (mine['id'],))
+    body = {'password': 'x', 'action': 'link', 'version': 'v'}
+    r = api.post(f"/owner/psn-accounts/{mine['id']}/app-link/start", json=body)
+    assert r.status_code == 409 and r.json()['code'] == 'sony_not_tested'
+    assert other_api.post(f"/owner/psn-accounts/{mine['id']}/app-link/start", json=body).status_code == 404

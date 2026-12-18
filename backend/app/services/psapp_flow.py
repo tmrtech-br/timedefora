@@ -47,7 +47,7 @@ def start(p, account_id, body, *, owner_scope=False):
     with tx(p.user_id) as conn:
         require_enabled(conn)
         _scope_consoles(conn, p, account_id, owner_scope)
-        if owner_scope and getattr(body, 'action', 'link') == 'link':
+        if owner_scope and body.action == 'link':
             require_sony_tested(conn, account_id, p.user_id)
     return authorization.start(p, account_id, body, owner_scope=owner_scope)
 
