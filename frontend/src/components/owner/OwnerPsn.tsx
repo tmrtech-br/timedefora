@@ -95,7 +95,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
             <option value="">Selecione</option>
             {accounts?.filter((a) => !a.agent_id || !current.agent_id || a.agent_id === current.agent_id).map((a) => <option key={a.id} value={a.id}>{a.label}{a.status === 'linked' ? '' : ' (login pendente)'}</option>)}
           </select></Field>)}
-      {wizard && current && <AgentNotice consoleId={current.id} state={current.agent_state} locked={current.review_status === 'submitted'}
+      {wizard && current && <AgentNotice consoleId={current.id} state={current.agent_state} locked={current.review_status === 'submitted' || !!current.approved_at}
         onChanged={() => { reloadConsoles(); reloadAccounts(); }} />}
       {consoleAccount && <div className="stack" style={{ gap: 8 }}>
         <div className="row" style={{ gap: 8, alignItems: 'center' }}>

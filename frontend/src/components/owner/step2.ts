@@ -18,11 +18,13 @@ export function step2Items(s?: Step2 | null, needsPsApp = true): { key: string; 
   return items;
 }
 
-/** "Salvar e continuar": tudo validado, ou — sem agente liberado — o que não depende do agente (conta escolhida e login Sony testado). */
+/** "Salvar e continuar": tudo validado, ou — sem agente atribuído — o que não depende do agente (conta escolhida e login Sony testado). */
 export function canAdvanceStep2(s: Step2 | null | undefined, agentState?: AgentState | null): boolean {
   if (!s) return false;
   if (s.can_continue) return true;
-  const waitingAgent = agentState === 'pending_team' || agentState === 'choice_required';
+  // Qualquer estado sem agente atribuído (inclusive auto_available, se a associação automática falhar, p.ex. agente fora do ar):
+  // o que não depende do agente nunca fica preso.
+  const waitingAgent = !!agentState && agentState !== 'assigned';
   return waitingAgent && s.account_selected && s.sony_linked && !!s.sony_tested;
 }
 

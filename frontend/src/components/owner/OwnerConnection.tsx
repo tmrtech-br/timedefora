@@ -128,7 +128,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
     {!wizard && <h2 style={{ margin: 0 }}>Conexão e transmissão</h2>}
     <p className="small muted" style={{ margin: 0 }}>Defina como o agente se conecta ao console e a qualidade da imagem enviada ao jogador.</p>
     {msg}
-    {wizard && <AgentNotice consoleId={c.id} state={c.agent_state} locked={locked} onChanged={() => { void data.reload(); }} />}
+    {wizard && <AgentNotice consoleId={c.id} state={c.agent_state} locked={locked || !!c.approved_at} onChanged={() => { void data.reload(); }} />}
     <ConnectionPendingNotice pending={data.data?.pending} current={data.data?.current} reviewStatus={c.review_status} onGoToTest={onGoToTest} />
     {enabled ? <NativeConnection platform={c.platform_code} consoleId={c.id} scope="owner" value={{ ...s, agent_id: c.agent_id, ps5_selection_id: savedSelection, ps5_display_name: saved.name }} set={set}
       accountId={accountId} optionId={optionId} onSelect={selectOption}
