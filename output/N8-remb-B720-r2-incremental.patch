@@ -1,0 +1,53 @@
+diff --git a/agent/consoleagent/config.py b/agent/consoleagent/config.py
+index f77e3cf7..a9908534 100644
+--- a/agent/consoleagent/config.py
++++ b/agent/consoleagent/config.py
+@@ -153,10 +153,10 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
+         raise ConfigError('video_h264_passthrough_low_seconds deve ser finito e >= 3.')
+     if type(cfg.n8_remb_ramp_enabled) is not bool:
+         raise ConfigError('n8_remb_ramp_enabled deve ser booleano.')
+-    for name in ('n8_remb_grace_seconds', 'n8_remb_growth_seconds'):
++    for name, maximum in (('n8_remb_grace_seconds', 60), ('n8_remb_growth_seconds', 30)):
+         value = getattr(cfg, name)
+-        if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 30:
+-            raise ConfigError(f'{name} deve ser finito e estar em (0, 30].')
++        if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= maximum:
++            raise ConfigError(f'{name} deve ser finito e estar em (0, {maximum}].')
+     if type(cfg.ps5_psn_native_enabled) is not bool:
+         raise ConfigError('ps5_psn_native_enabled deve ser booleano.')
+     if type(cfg.ps5_psn_720p_high_enabled) is not bool:
+diff --git a/agent/remoteplay/media/encoded_h264.py b/agent/remoteplay/media/encoded_h264.py
+index 2d502004..7771d1d5 100644
+--- a/agent/remoteplay/media/encoded_h264.py
++++ b/agent/remoteplay/media/encoded_h264.py
+@@ -282,9 +282,11 @@ class EncodedH264Buffer:
+                                   growth_seconds=2.0, ceiling_bps=None):
+                 if type(enabled) is not bool:
+                     raise ValueError('enabled deve ser booleano')
+-                for value in (grace_seconds, growth_seconds):
+-                    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0 or value > 30:
+-                        raise ValueError('janela REMB deve ser finita e estar em (0, 30]')
++                for name, value, maximum in (('grace_seconds', grace_seconds, 60),
++                                             ('growth_seconds', growth_seconds, 30)):
++                    if (type(value) not in (int, float) or not math.isfinite(value)
++                            or not 0 < value <= maximum):
++                        raise ValueError(f'{name} deve ser finito e estar em (0, {maximum}]')
+                 if ceiling_bps is not None and (type(ceiling_bps) not in (int, float)
+                         or not math.isfinite(ceiling_bps) or ceiling_bps <= 0):
+                     raise ValueError('teto REMB deve ser positivo e finito')
+@@ -399,6 +401,15 @@ class EncodedH264Buffer:
+                     persistent = now - low_since >= self.low_seconds
+                     cooled = self.last_change is None or now - self.last_change >= MODE_COOLDOWN_SECONDS
+                     if damaged or (cooled and persistent):
++                        if self.n8_remb_enabled:
++                            log.info('h264_repasse causa=remb_carencia '
++                                     'desde_inicio_ms=%.1f episodio_ms=%s crescimento_ms=%s '
++                                     'persistencia_ms=%.1f carencia_s=%s dano=%s',
++                                     (now - self.start) * 1000,
++                                     self._elapsed(self.ramp_since, now),
++                                     self._elapsed(self.remb_growth_at, now),
++                                     (now - low_since) * 1000, self.ramp_grace_seconds,
++                                     str(damaged).lower())
+                         self.use_fallback('dano' if damaged else 'banda_persistente')
+                     return
+                 if self.bandwidth_low_since is None or self.bandwidth_low_count < 2:

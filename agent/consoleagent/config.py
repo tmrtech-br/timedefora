@@ -153,10 +153,10 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
         raise ConfigError('video_h264_passthrough_low_seconds deve ser finito e >= 3.')
     if type(cfg.n8_remb_ramp_enabled) is not bool:
         raise ConfigError('n8_remb_ramp_enabled deve ser booleano.')
-    for name in ('n8_remb_grace_seconds', 'n8_remb_growth_seconds'):
+    for name, maximum in (('n8_remb_grace_seconds', 60), ('n8_remb_growth_seconds', 30)):
         value = getattr(cfg, name)
-        if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 30:
-            raise ConfigError(f'{name} deve ser finito e estar em (0, 30].')
+        if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= maximum:
+            raise ConfigError(f'{name} deve ser finito e estar em (0, {maximum}].')
     if type(cfg.ps5_psn_native_enabled) is not bool:
         raise ConfigError('ps5_psn_native_enabled deve ser booleano.')
     if type(cfg.ps5_psn_720p_high_enabled) is not bool:

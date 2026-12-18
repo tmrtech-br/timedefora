@@ -1,5 +1,5 @@
 diff --git a/agent/consoleagent/config.py b/agent/consoleagent/config.py
-index 41023792..f77e3cf7 100644
+index 41023792..a9908534 100644
 --- a/agent/consoleagent/config.py
 +++ b/agent/consoleagent/config.py
 @@ -58,6 +58,9 @@ class AgentConfig:
@@ -18,10 +18,10 @@ index 41023792..f77e3cf7 100644
          raise ConfigError('video_h264_passthrough_low_seconds deve ser finito e >= 3.')
 +    if type(cfg.n8_remb_ramp_enabled) is not bool:
 +        raise ConfigError('n8_remb_ramp_enabled deve ser booleano.')
-+    for name in ('n8_remb_grace_seconds', 'n8_remb_growth_seconds'):
++    for name, maximum in (('n8_remb_grace_seconds', 60), ('n8_remb_growth_seconds', 30)):
 +        value = getattr(cfg, name)
-+        if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 30:
-+            raise ConfigError(f'{name} deve ser finito e estar em (0, 30].')
++        if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= maximum:
++            raise ConfigError(f'{name} deve ser finito e estar em (0, {maximum}].')
      if type(cfg.ps5_psn_native_enabled) is not bool:
          raise ConfigError('ps5_psn_native_enabled deve ser booleano.')
      if type(cfg.ps5_psn_720p_high_enabled) is not bool:
@@ -74,7 +74,7 @@ index 09c453bb..25133347 100644
                      max_bitrate=max_kbps * 1000 if quality_on else None)
              else:
 diff --git a/agent/remoteplay/media/encoded_h264.py b/agent/remoteplay/media/encoded_h264.py
-index 724a5fa4..2d502004 100644
+index 724a5fa4..7771d1d5 100644
 --- a/agent/remoteplay/media/encoded_h264.py
 +++ b/agent/remoteplay/media/encoded_h264.py
 @@ -178,6 +178,12 @@ class EncodedH264Buffer:
@@ -90,7 +90,7 @@ index 724a5fa4..2d502004 100644
                  self.fallback_count = self.recovery_count = 0
                  self.mode_since = self.start
                  self.last_change = None
-@@ -271,6 +277,25 @@ class EncodedH264Buffer:
+@@ -271,6 +277,27 @@ class EncodedH264Buffer:
                      raise ValueError('low_seconds deve ser finito e >= 3')
                  self.tolerant_enabled, self.low_seconds = enabled, low_seconds
  
@@ -99,9 +99,11 @@ index 724a5fa4..2d502004 100644
 +                                  growth_seconds=2.0, ceiling_bps=None):
 +                if type(enabled) is not bool:
 +                    raise ValueError('enabled deve ser booleano')
-+                for value in (grace_seconds, growth_seconds):
-+                    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0 or value > 30:
-+                        raise ValueError('janela REMB deve ser finita e estar em (0, 30]')
++                for name, value, maximum in (('grace_seconds', grace_seconds, 60),
++                                             ('growth_seconds', growth_seconds, 30)):
++                    if (type(value) not in (int, float) or not math.isfinite(value)
++                            or not 0 < value <= maximum):
++                        raise ValueError(f'{name} deve ser finito e estar em (0, {maximum}]')
 +                if ceiling_bps is not None and (type(ceiling_bps) not in (int, float)
 +                        or not math.isfinite(ceiling_bps) or ceiling_bps <= 0):
 +                    raise ValueError('teto REMB deve ser positivo e finito')
@@ -116,7 +118,7 @@ index 724a5fa4..2d502004 100644
              @_state_locked
              def report_damage(self, cause):
                  if not self.tolerant_enabled or self.readyState != 'live':
-@@ -307,6 +332,18 @@ class EncodedH264Buffer:
+@@ -307,6 +334,18 @@ class EncodedH264Buffer:
                          self.bandwidth_low_since = None
                          self.bandwidth_low_count = 0
                          self._reset_recovery()
@@ -135,7 +137,7 @@ index 724a5fa4..2d502004 100644
                      self.bandwidth_samples.append((now, actual, bitrate))
                      while self.bandwidth_samples and now - self.bandwidth_samples[0][0] > 1:
                          self.bandwidth_samples.popleft()
-@@ -321,7 +358,10 @@ class EncodedH264Buffer:
+@@ -321,7 +360,10 @@ class EncodedH264Buffer:
                          self.bandwidth_low_since = None
                          self.bandwidth_low_count = 0
                      if self.tolerant_enabled and self.fallback:
@@ -147,7 +149,7 @@ index 724a5fa4..2d502004 100644
                                    and now - recent[-1][0] <= FEEDBACK_MAX_AGE)
                          if stable:
                              if self.recovery_since is None:
-@@ -343,7 +383,20 @@ class EncodedH264Buffer:
+@@ -343,9 +385,31 @@ class EncodedH264Buffer:
                          self.bandwidth_low_count = 0
                          return
                      damaged = self._has_damage(now)
@@ -168,8 +170,19 @@ index 724a5fa4..2d502004 100644
 +                    persistent = now - low_since >= self.low_seconds
                      cooled = self.last_change is None or now - self.last_change >= MODE_COOLDOWN_SECONDS
                      if damaged or (cooled and persistent):
++                        if self.n8_remb_enabled:
++                            log.info('h264_repasse causa=remb_carencia '
++                                     'desde_inicio_ms=%.1f episodio_ms=%s crescimento_ms=%s '
++                                     'persistencia_ms=%.1f carencia_s=%s dano=%s',
++                                     (now - self.start) * 1000,
++                                     self._elapsed(self.ramp_since, now),
++                                     self._elapsed(self.remb_growth_at, now),
++                                     (now - low_since) * 1000, self.ramp_grace_seconds,
++                                     str(damaged).lower())
                          self.use_fallback('dano' if damaged else 'banda_persistente')
-@@ -432,6 +485,8 @@ class EncodedH264Buffer:
+                     return
+                 if self.bandwidth_low_since is None or self.bandwidth_low_count < 2:
+@@ -432,6 +496,8 @@ class EncodedH264Buffer:
                      return None
                  self.fallback = False
                  self.recovery_count += 1

@@ -282,9 +282,11 @@ class EncodedH264Buffer:
                                   growth_seconds=2.0, ceiling_bps=None):
                 if type(enabled) is not bool:
                     raise ValueError('enabled deve ser booleano')
-                for value in (grace_seconds, growth_seconds):
-                    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0 or value > 30:
-                        raise ValueError('janela REMB deve ser finita e estar em (0, 30]')
+                for name, value, maximum in (('grace_seconds', grace_seconds, 60),
+                                             ('growth_seconds', growth_seconds, 30)):
+                    if (type(value) not in (int, float) or not math.isfinite(value)
+                            or not 0 < value <= maximum):
+                        raise ValueError(f'{name} deve ser finito e estar em (0, {maximum}]')
                 if ceiling_bps is not None and (type(ceiling_bps) not in (int, float)
                         or not math.isfinite(ceiling_bps) or ceiling_bps <= 0):
                     raise ValueError('teto REMB deve ser positivo e finito')
@@ -399,6 +401,15 @@ class EncodedH264Buffer:
                     persistent = now - low_since >= self.low_seconds
                     cooled = self.last_change is None or now - self.last_change >= MODE_COOLDOWN_SECONDS
                     if damaged or (cooled and persistent):
+                        if self.n8_remb_enabled:
+                            log.info('h264_repasse causa=remb_carencia '
+                                     'desde_inicio_ms=%.1f episodio_ms=%s crescimento_ms=%s '
+                                     'persistencia_ms=%.1f carencia_s=%s dano=%s',
+                                     (now - self.start) * 1000,
+                                     self._elapsed(self.ramp_since, now),
+                                     self._elapsed(self.remb_growth_at, now),
+                                     (now - low_since) * 1000, self.ramp_grace_seconds,
+                                     str(damaged).lower())
                         self.use_fallback('dano' if damaged else 'banda_persistente')
                     return
                 if self.bandwidth_low_since is None or self.bandwidth_low_count < 2:
