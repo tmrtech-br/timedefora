@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { csrfToken } from '@/lib/api';
-import { collectIceDiagnostic, collectTurnUsage, summarizeBrowserIce } from '@/lib/ice-diagnostics';
+import { collectIceDiagnostic, collectTurnUsage, serializeBrowserIce } from '@/lib/ice-diagnostics';
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
 import { applyJitterTarget, currentTuning, nativeVideoSize, separateAudioMsid } from '@/lib/tuning';
 import { videoOverlayText } from '@/lib/consoleConnectionText';
@@ -266,8 +266,9 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
             collecting = true;
             try {
               const report = await conn.getStats();
-              if (!closed && control.readyState === 'open' && control.bufferedAmount < 1024)
-                control.send('ice-diag:' + JSON.stringify(summarizeBrowserIce(report)));
+              const payload = serializeBrowserIce(report);
+              if (payload && !closed && control.readyState === 'open' && control.bufferedAmount < 1024)
+                control.send(payload);
             } catch { /* diagnóstico não interfere na sessão */ }
             finally { collecting = false; }
           };

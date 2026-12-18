@@ -32,7 +32,72 @@ def test_all_new_log_lines_reject_secrets_and_untrusted_fields(caplog):
             diagnostic.state(state)
         diagnostic.browser('ice-diag:' + __import__('json').dumps({'local': secret, 'remote': secret,
                            'currentRoundTripTime': secret, 'extra': secret}))
-    assert len(caplog.records) == 8
+    assert sum('event=ice.diagnostico' in record.getMessage() for record in caplog.records) == 8
     for record in caplog.records:
         for item in secret.split():
             assert item not in record.getMessage()
+
+def test_snapshot_checklist_and_mdns_do_not_disclose_addresses(caplog):
+    from enum import Enum
+    class State(Enum): SUCCEEDED = 3
+    secret = '198.51.100.77'
+    local = SimpleNamespace(type='host', host=secret, port=8877)
+    remote = SimpleNamespace(type='host', host='private.local', _network_host=secret, port=8877)
+    pair = SimpleNamespace(local_candidate=local, remote_candidate=remote, state=State.SUCCEEDED,
+                           nominated=True, stats=SimpleNamespace(requests_sent=4, responses_received=3))
+    conn = SimpleNamespace(_nominated={1: pair}, _check_list=[pair], _remote_candidates=[remote], _remote_candidates_resolving=0)
+    peer = SimpleNamespace(sctp=SimpleNamespace(transport=SimpleNamespace(transport=SimpleNamespace(_connection=conn))),
+        localDescription=SimpleNamespace(sdp=''))
+    sdp = 'a=candidate:1 1 udp 1 private.local 8877 typ host\r\na=candidate:2 1 udp 1 missing.local 8877 typ host'
+    diagnostic = IceDiagnostic(logging.getLogger('ice-extra'), peer, {'sdp': sdp}, 'opaque')
+    with caplog.at_level(logging.INFO, logger='ice-extra'):
+        diagnostic.state('connected')
+    assert 'succeeded' in caplog.text and 'requests_sent' in caplog.text and 'resolvidos' in caplog.text
+    for value in (secret, 'private.local', 'missing.local', '8877'):
+        assert value not in caplog.text
+
+def test_browser_checklist_accepts_only_allowlisted_fields(caplog):
+    import json
+    secret = '198.51.100.77 8877 fake-user fake-password private.local'
+    raw = {'local': 'host', 'remote': 'relay', 'candidateCounts': {'host': 2, 'mdns': 1, secret: 9},
+           'pairs': [{'local': 'host', 'remote': 'relay', 'state': 'failed', 'nominated': False,
+                      'requestsSent': 4, 'responsesReceived': 0, 'address': secret},
+                     {'local': secret, 'remote': secret, 'state': secret, 'requestsSent': secret}]}
+    diagnostic = IceDiagnostic(logging.getLogger('browser-extra'), SimpleNamespace(), {}, 'opaque')
+    with caplog.at_level(logging.INFO, logger='browser-extra'):
+        diagnostic.browser('ice-diag:' + json.dumps(raw))
+    assert 'requestsSent' in caplog.text and 'failed' in caplog.text
+    for value in secret.split():
+        assert value not in caplog.text
+
+def test_ice_events_survive_diagnostic_exceptions(monkeypatch):
+    import pytest
+    diagnostic = IceDiagnostic(logging.getLogger('fault'), SimpleNamespace(), {}, 'opaque')
+    for error in (RuntimeError('private'), KeyError('private')):
+        def fail(_state, error=error):
+            raise error
+        monkeypatch.setattr(diagnostic, 'emit', fail)
+        diagnostic.state('connected')
+    assert 'connected' in diagnostic.times
+
+
+def test_browser_diagnostic_limits_size_and_pairs():
+    import json
+    payload = 'ice-diag:' + json.dumps({'pairs': [{'local': 'host'} for _ in range(70)]})
+    parsed = safe_browser(payload)
+    assert len(parsed['pairs']) == 64
+    assert parsed['pairs_truncated'] is True
+    assert safe_browser('ice-diag:' + 'x' * 8192) is None
+
+def test_diagnostic_failure_does_not_interrupt_ice_event(monkeypatch):
+    from pyee import EventEmitter
+    diagnostic = IceDiagnostic(logging.getLogger('fault'), SimpleNamespace(), {}, 'opaque')
+    emitter = EventEmitter()
+    for error in (RuntimeError('private'), KeyError('private')):
+        observed = []
+        monkeypatch.setattr(diagnostic, 'emit', lambda state, error=error: (_ for _ in ()).throw(error))
+        emitter.remove_all_listeners('iceconnectionstatechange')
+        emitter.on('iceconnectionstatechange', lambda: diagnostic.state('connected'))
+        emitter.on('iceconnectionstatechange', lambda: observed.append('connected'))
+        emitter.emit('iceconnectionstatechange')
+        assert observed == ['connected']

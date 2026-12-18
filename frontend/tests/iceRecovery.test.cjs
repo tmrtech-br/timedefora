@@ -9,7 +9,7 @@ function load(file, globals = {}) {
   const exports = {};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
-  }).outputText, { exports, ...globals });
+  }).outputText, { exports, TextEncoder, ...globals });
   return exports;
 }
 const sensitive = '192.0.2.5 2001:db8::1 candidate:1 ufrag secret Bearer token v=0\r\na=ice-pwd:secret';
@@ -435,4 +435,36 @@ test('diagnóstico ICE com diag=1 envia resumo sanitizado ao abrir e periodicame
   assert.equal(collections, 2);
   assert.equal(m.peers[0].sent.length, 2);
   assert.ok(m.peers[0].sent.every(payload => payload.startsWith('ice-diag:') && !payload.includes(sensitive)));
+});
+
+test('diagnóstico inclui pares e contagem mDNS sem endereços nem credenciais', () => {
+  const { summarizeBrowserIce } = load('lib/ice-diagnostics.ts');
+  const r = report();
+  r.set('mdns', { type: 'local-candidate', candidateType: 'host', address: 'secret.local', port: 12345 });
+  r.set('pair2', { type: 'candidate-pair', localCandidateId: 'mdns', remoteCandidateId: 'remote', state: 'failed',
+    nominated: false, requestsSent: 4, responsesReceived: 0, bytesSent: 20, bytesReceived: 0, secret: sensitive });
+  const result = summarizeBrowserIce(r);
+  assert.equal(result.candidateCounts.mdns, 1);
+  assert.equal(result.pairs.length, 2);
+  assert.equal(result.pairs[1].state, 'failed');
+  assert.equal(result.pairs[1].requestsSent, 4);
+  const serialized = JSON.stringify(result);
+  for (const secret of ['secret.local', '12345', sensitive]) assert.equal(serialized.includes(secret), false);
+});
+
+test('payload ICE limita pares e bytes com truncamento explícito', () => {
+  const { summarizeBrowserIce, serializeBrowserIce } = load('lib/ice-diagnostics.ts');
+  const r = report();
+  for (let i = 0; i < 100; i++) r.set(`pair-${i}`, { type: 'candidate-pair', localCandidateId: 'local',
+    remoteCandidateId: 'remote', state: 'succeeded', nominated: true, requestsSent: 999999999999999,
+    responsesReceived: 999999999999999, bytesSent: 999999999999999, bytesReceived: 999999999999999,
+    currentRoundTripTime: 999999999999999 });
+  const summary = summarizeBrowserIce(r);
+  assert.equal(summary.pairs.length, 64);
+  assert.equal(summary.pairs_truncated, true);
+  const payload = serializeBrowserIce(r);
+  assert.ok(Buffer.byteLength(payload, 'utf8') <= 4096);
+  const parsed = JSON.parse(payload.slice('ice-diag:'.length));
+  assert.ok(parsed.pairs.length < 64);
+  assert.equal(parsed.pairs_truncated, true);
 });
