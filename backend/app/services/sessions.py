@@ -481,11 +481,19 @@ def _cleanup_agent(session_id):
     if ref.method != 'unconfigured':
         try:
             adapter = get_adapter(ref.method)
-            adapter.revoke_input(ref, str(session_id))
+            # Card 419: com a concessão vencida o agente só aceita limpeza, e a revogação é recusada. Ela não
+            # pode impedir o stop_stream (que também revoga o controle e é o único que devolve o recibo).
+            revoke_error = None
+            try:
+                adapter.revoke_input(ref, str(session_id))
+            except AdapterError as error:
+                revoke_error = error
             if not sibling_busy and not continued:
                 result = adapter.stop_stream(ref, str(session_id), standby=standby, keep_connected=keep_connected)
                 if not result.ok:
                     raise AdapterError('agent_stop_failed', 'O agente não confirmou o encerramento da conexão.')
+            elif revoke_error:
+                raise revoke_error  # conexão em uso: sem stop, só a revogação confirma esta sessão
         except AdapterError as error:
             with tx() as conn:
                 agent_audit.record(conn, 'agent.stop.failed', 'game_sessions', session_id,
