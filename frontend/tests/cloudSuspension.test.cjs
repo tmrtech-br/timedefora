@@ -175,3 +175,14 @@ test('CloudSuspension não polui a tela com falhas transitórias do polling e ma
     assert.equal(text.trim(), 'Suspensão cloud: Agente indisponível');
   }
 });
+
+
+test('CloudSuspension combina a liberação apenas quando ativa com as ações da linha', () => {
+  let offered;
+  const renderChild = (action) => { offered = action; return null; };
+  const { mod } = loadConsolesModule({ useApiImpl: () => ({ data: { active: true, blocked_until: '2100-01-01T15:00:00Z' }, error: null, loading: false, reload: async () => {}, setData: () => {} }) });
+  collectText(mod.CloudSuspension({ console: { id: 'c1', name: 'PS5', configured: true }, onChange: () => {}, children: renderChild }));
+  assert.equal(offered.label, 'Liberar suspensão');
+  collectText(mod.CloudSuspension({ console: { id: 'c1', name: 'PS5', configured: false }, onChange: () => {}, children: renderChild }));
+  assert.equal(offered, null);
+});

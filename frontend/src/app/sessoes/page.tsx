@@ -6,7 +6,6 @@ import table from '@/components/ResponsiveTable.module.css';
 import detailsStyles from './sessoes.module.css';
 import StatusPanel from '@/components/StatusPanel';
 import { DropdownActions, useConfirm } from '@/components/admin/common';
-import { useRouter } from 'next/navigation';
 import ReservationDetails from '@/components/ReservationDetails';
 import RecoveryPanel from '@/components/RecoveryPanel';
 import Link from 'next/link';
@@ -61,7 +60,6 @@ function DetailsModal({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 function Sessoes() {
-  const router = useRouter();
   const res = useApi<Reservation[]>('/me/reservations', 10000);
   const [draft, setDraft] = useState(initialFilters);
   const [filters, setFilters] = useState(initialFilters);
@@ -132,10 +130,10 @@ function Sessoes() {
               <td role="cell" data-label="Período">{dateTime(r.starts_at)} – {time(r.ends_at)}<div className="small dim">{r.mode === 'queue' ? 'início estimado' : 'horário fixo'}</div></td>
               <td role="cell" data-label="Valor">{moneyWithCents(r.total_cents)}</td><td role="cell" data-label="Status"><StatusPill status={r.status} map={RESERVATION_STATUS} /></td>
               <td role="cell" className={table.actions}><DropdownActions label={`Ações da reserva ${r.code}`} actions={r.status === 'pending_payment' ? [
-                { id: 'pay', label: 'Pagar', execute: () => router.push(`/checkout/${r.id}`) },
+                { id: 'pay', label: 'Pagar', href: `/checkout/${r.id}` },
                 { id: 'cancel', label: 'Desistir', execute: () => giveUp(r) },
               ] : ['confirmed', 'active'].includes(r.status) ? [
-                { id: 'waiting', label: 'Sala de espera', execute: () => router.push(`/sessoes/${r.id}`) },
+                { id: 'waiting', label: 'Sala de espera', href: `/sessoes/${r.id}` },
               ] : [{ id: 'details', label: 'Detalhes', execute: () => setDetails(r.id) }]} /></td></tr>
 
           ))}</tbody></table></div>

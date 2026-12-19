@@ -12,3 +12,13 @@ Os comandos abaixo foram executados no worktree, com respostas de API simuladas 
 - A repetição de selo e revisão de aprovações apresentou três falhas ligadas ao selo ou à navegação, e uma falha de texto esperado em `owner-validation`. A execução também encontrou três falhas intermitentes de Escape nos menus; elas foram corrigidas e os 12 cenários móveis repetidos passaram.
 
 As falhas não foram desativadas nem tiveram suas verificações removidas. As quatro falhas de `mel0050` encontram campos de console de proprietário em modo somente leitura, regra presente em `Consoles.tsx` antes destas alterações; as demais divergências precisam de investigação própria.
+
+## Correções após revisão independente
+
+- A `main` foi incorporada preservando o modal de detalhes da reserva; as opções de pagamento e sala continuam sendo links.
+- O teste da grade inclui e-mail longo dentro de `<small>`: três cenários passaram em Chromium e três em WebKit, com 1400, 390 e 360 px.
+- `npm test`: 397 passaram. `npm run lint`: passou.
+- Com `API_URL=http://127.0.0.1:1` no servidor local, passaram 39 cenários direcionados de menus, agentes, detalhes e recuperação, grade, análise de incidentes e suspensão cloud. Outra bateria teve 13 aprovações em foco, Tab, posicionamento, rolagem, moderação, preços, suspensão e cenários simulados de sessões e repasses; a navegação pelo link da sala passou separadamente.
+- `e2e/jornada.spec.ts` foi atualizado e listado com `npx playwright test e2e/jornada.spec.ts --list`; sua execução integral não foi feita por exigir backend descartável.
+- A tentativa de iniciar o build de produção local com `API_URL=http://127.0.0.1:1; npm run start -- --hostname 127.0.0.1 --port 31991` foi rejeitada pela revisão automática com `blocked by policy`. O coordenador dispensou a repetição local do CT-03 nesse modo; o CT-03 passou no servidor de desenvolvimento isolado e o CI do PR deverá validar o restante.
+- O build final com `API_URL=http://127.0.0.1:1; npm run build` passou. Os testes anteriores com falhas, descritos acima, não foram desativados.

@@ -30,7 +30,7 @@ import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
 import InstalledGames, { linkState, type Inventory, type PendingInstalledGame } from '@/components/owner/InstalledGames';
 import InstalledGameRegisterModal from './InstalledGameRegisterModal';
-import { DataTable, DropdownActions, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';
+import { DataTable, DropdownActions, type DropdownActionItem, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
 function currentGames(c: { current_assignments?: { title: string }[]; current_assignment?: { title?: string } | null }) {
@@ -938,8 +938,8 @@ function isTransientCloudPollError(error: unknown, hasLoadedData: boolean): bool
   return false;
 }
 
-export function CloudSuspension({ console: c, onChange }: {
-  console: { id: string; name: string; configured?: boolean }; onChange: () => void;
+export function CloudSuspension({ console: c, onChange, children }: {
+  console: { id: string; name: string; configured?: boolean }; onChange: () => void; children?: (action: DropdownActionItem | null) => React.ReactNode;
 }) {
   const configured = c.configured !== false;
   const path = configured ? `/admin/consoles/${c.id}/cloud-suspension` : null;
@@ -972,12 +972,14 @@ export function CloudSuspension({ console: c, onChange }: {
     void suspension.reload();
   }
   const localUntil = until ? new Date(until).toLocaleString('pt-BR') : '';
-  if (!configured || (!showError && !active && !open && !msg)) return null;
+  const cloudAction: DropdownActionItem | null = active ? { id: 'cloud-release', label: 'Liberar suspensão', execute: () => { setReason(''); setOpen(true); } } : null;
+  if (!configured || (!showError && !active && !open && !msg)) return children ? <>{children(null)}</> : null;
   return <div className="console-cloud-suspension">
+    {children?.(cloudAction)}
     {showError && <span className="small muted console-cloud-msg" role="status">Suspensão cloud: {safeErrorMessage(suspension.error)}</span>}
     {active && <>
       <span className="small console-cloud-msg">Abertura pela nuvem suspensa até {localUntil} (horário local).</span>
-      <DropdownActions label={`Ações da suspensão de ${c.name}`} actions={[{ id: 'release', label: 'Liberar suspensão', execute: () => { setReason(''); setOpen(true); } }]} />
+      {!children && cloudAction && <DropdownActions label={`Ações da suspensão de ${c.name}`} actions={[cloudAction]} />}
     </>}
     {!open && msg}
     {open && <Modal title={`Liberar suspensão de ${c.name}`} onClose={() => { if (!busy) setOpen(false); }}>
@@ -1063,17 +1065,19 @@ export default function Consoles({ registration = false }: { registration?: bool
             {showCloud && <StatusPill status={cb.status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[cb.status]} />}
           </div>;
         }], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos agora', (r) => currentGames(r as unknown as { current_assignments?: { title: string }[]; current_assignment?: { title: string } | null })],
-        ['Ações', (r) => <div className="console-actions">
-          <DropdownActions label={`Ações de ${String(r.name)}`} disabled={busy} actions={[
+        ['Ações', (r) => {
+          const actions: DropdownActionItem[] = [
             { id: 'view', label: 'Ver', execute: () => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`))) },
             { id: 'edit', label: 'Editar', execute: () => openEdit(String(r.id)) },
             ...(isSuperadmin ? [{ id: 'release', label: 'Liberar console', execute: () => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) }) }] : []),
             { id: 'delete', label: 'Excluir', execute: () => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) }) },
-          ]} />
-          {isSuperadmin && canHaveCloudSuspension(r as { platform_code?: unknown; connection?: Partial<Conn> | null }) && (
-            <CloudSuspension console={{ id: String(r.id), name: String(r.name), configured: true }} onChange={() => { void list.reload(); }} />
-          )}
-        </div>]]} /></section>
+          ];
+          const menu = (cloudAction: DropdownActionItem | null) => <DropdownActions label={`Ações de ${String(r.name)}`} disabled={busy} actions={cloudAction ? [...actions, cloudAction] : actions} />;
+          const eligible = isSuperadmin && canHaveCloudSuspension(r as { platform_code?: unknown; connection?: Partial<Conn> | null });
+          return <div className="console-actions">{eligible
+            ? <CloudSuspension console={{ id: String(r.id), name: String(r.name), configured: true }} onChange={() => { void list.reload(); }}>{menu}</CloudSuspension>
+            : menu(null)}</div>;
+        }]]} /></section>
       {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)} allowEscape>
         <ConsoleSummary console={viewing} />
       </Modal>}

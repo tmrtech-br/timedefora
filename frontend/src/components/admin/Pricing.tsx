@@ -47,8 +47,9 @@ export default function Pricing() {
           valid_until: fromLocalInput(p.valid_until) }); pk.reload(); close(); }, 'Pacote criado.')}>Criar</button></>}</NewRecord>
         <DataTable limit={5} rows={pk.data} error={pk.error?.message} cols={[['Nome', (r) => String(r.name)], ['Minutos', (r) => String(r.minutes)], ['Preço', (r) => money(Number(r.price_cents))],
           ['Escopo', (r) => [r.game_title, r.console_name, r.platform_code].filter(Boolean).join(' · ') || 'geral'], ['Faixa', (r) => (r.local_start_time ? `${r.local_start_time}–${r.local_end_time}` : '—')],
-          ['Ativo', (r) => <button className="btn sm" onClick={() => run(async () => { await patch(`/admin/packages/${r.id}`, { active: !r.active }); pk.reload(); })}>{r.active ? 'ativo (desativar)' : 'inativo (ativar)'}</button>],
+          ['Ativo', (r) => r.active ? 'ativo' : 'inativo'],
           ['', (r) => <DropdownActions label={`Ações do pacote ${String(r.name)}`} actions={[
+            { id: 'toggle', label: r.active ? 'Desativar' : 'Ativar', execute: () => run(async () => { await patch(`/admin/packages/${r.id}`, { active: !r.active }); pk.reload(); }) },
             { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/packages/${r.id}`, `Excluir o pacote ${r.name}?`, (request) => run(async () => { await request(); pk.reload(); }, 'Pacote excluído.')) },
           ]} />]]} />
       </section>

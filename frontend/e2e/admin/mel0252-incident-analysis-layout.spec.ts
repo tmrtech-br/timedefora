@@ -41,7 +41,7 @@ type Opts = { aiOn?: boolean; saved?: boolean; failPost?: boolean; failInitialGe
 
 async function setup(page: Page, { aiOn = true, saved = true, failPost = false, failInitialGetOnce = false, delayGetMs = 0, delayPostMs = 0 }: Opts = {}) {
   assertNotProduction('mel0252-layout-analise-ia');
-  let failedLoads = 0;
+  let failLoads = failInitialGetOnce;
   await installMockApi(page, makeUserSession(['admin', 'superadmin']), async ({ route, path, method, url }) => {
     if (path === '/api/admin/sessions') { route.fulfill({ json: [ACTIVE_SESSION] }); return true; }
     if (path === '/api/admin/incidents/ai-status') { route.fulfill({ json: { enabled: aiOn } }); return true; }
@@ -57,8 +57,7 @@ async function setup(page: Page, { aiOn = true, saved = true, failPost = false, 
         else route.fulfill({ json: { content: FRESH, created_at: '2026-12-12T15:30:00Z' } });
       } else {
         if (delayGetMs > 0) await new Promise((resolve) => setTimeout(resolve, delayGetMs));
-        if (failInitialGetOnce && failedLoads < 2) {
-          failedLoads += 1;
+        if (failLoads) {
           route.fulfill({ status: 502, json: { code: 'upstream_error', message: 'Falha ao carregar análise salva.' } });
           return true;
         }
@@ -69,6 +68,7 @@ async function setup(page: Page, { aiOn = true, saved = true, failPost = false, 
     }
     return false;
   });
+  return { allowLoad: () => { failLoads = false; } };
 }
 
 async function openSessions(page: Page) {
@@ -201,13 +201,14 @@ test.describe('[MEL-0252] Analisar com IA: botão e layout da análise @admin @r
 
   test('[MEL-0252][CT-03] Erro inicial permite tentar novamente e erro da IA mantém a análise salva e o botão ativo', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await setup(page, { failInitialGetOnce: true, failPost: true });
+    const mock = await setup(page, { failInitialGetOnce: true, failPost: true });
     await openSessions(page);
 
     await page.getByRole('button', { name: /^Ações do incidente / }).first().click();
     await page.getByRole('menuitem', { name: 'Analisar com a IA' }).click();
     const dialog = page.getByRole('dialog');
     await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible();
+    mock.allowLoad();
     await page.getByRole('button', { name: 'Tentar novamente' }).click();
     await expect(dialog.getByRole('heading', { level: 3 }).first()).toHaveText('LINHA DO TEMPO');
 

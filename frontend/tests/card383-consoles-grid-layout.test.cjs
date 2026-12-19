@@ -23,7 +23,8 @@ test('Card 383: coluna Conta PSN alinha à esquerda indicador Cloud vinculado co
   assert.match(adminCss, /\.console-psn-cell\s+\.pill\s*\{[^}]*width:\s*fit-content;[^}]*max-width:\s*100%;[^}]*padding:\s*3px 10px;/);
 
   // Coluna Ações mantém DropdownActions dentro de .console-actions com rótulo acessível
-  assert.match(consolesSrc, /className="console-actions"[\s\S]*?<DropdownActions label=\{`Ações de \$\{String\(r\.name\)\}`\}/);
+  assert.match(consolesSrc, /className="console-actions"/);
+  assert.match(consolesSrc, /const menu = \(cloudAction: DropdownActionItem \| null\) => <DropdownActions label=\{`Ações de \$\{String\(r\.name\)\}`\}/);
   assert.match(commonSrc, /aria-haspopup="menu"/);
   assert.match(commonSrc, /aria-label=\{label\}/);
 

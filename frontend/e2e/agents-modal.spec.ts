@@ -26,7 +26,8 @@ async function open(page: Page, empty = false, reportError = false) {
     await route.fulfill({ json });
   });
   await page.goto('/admin/agentes');
-  await page.getByRole('button', { name: 'Ações', exact: true }).click();
+  await page.getByRole('button', { name: 'Ações de Agente de teste' }).click();
+  await page.getByRole('menuitem', { name: 'Gerenciar agente' }).click();
   const dialog = page.getByRole('dialog', { name: 'Ações do agente' });
   await dialog.locator('summary').filter({ hasText: 'Pico de uso:' }).click();
   return { dialog, requests: () => requests };

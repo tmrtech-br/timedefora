@@ -125,6 +125,16 @@ test('CT01/CT03: botão acessível abre menu sem executar ação', () => {
   assert.equal(calls, 0);
 });
 
+test('ações de navegação preservam link e abertura em nova aba', () => {
+  const { render } = createRenderer();
+  const props = { actions: [{ id: 'receipt', label: 'Comprovante', href: 'https://example.test/receipt', target: '_blank', rel: 'noopener noreferrer' }] };
+  const link = items(open(render, props))[0];
+  assert.equal(link.type, 'a');
+  assert.equal(link.props.href, 'https://example.test/receipt');
+  assert.equal(link.props.target, '_blank');
+  assert.equal(link.props.rel, 'noopener noreferrer');
+});
+
 test('CT02/CT08: ação síncrona executa e pode ser escolhida novamente', () => {
   const { render } = createRenderer();
   const executed = [];

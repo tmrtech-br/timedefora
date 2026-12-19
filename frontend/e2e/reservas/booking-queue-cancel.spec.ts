@@ -71,6 +71,7 @@ test.describe('[RESERVAS] Minhas sessões, filas, controles e sala de espera @re
     const menu = page.getByRole('button', { name: 'Ações da reserva RES-QA1' });
     await menu.click();
     await expect(page.getByRole('menuitem', { name: 'Sala de espera' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Sala de espera' })).toHaveAttribute('href', '/sessoes/res-1');
     await page.keyboard.press('Escape');
     await expect(menu).toBeFocused();
 
