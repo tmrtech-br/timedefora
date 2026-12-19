@@ -12,6 +12,8 @@ function render(game) {
     react: { useState: (v) => [v, () => {}], useRef: (v) => ({ current: v }), useEffect() {} },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/components/admin/common': { useAction: () => ({ busy: false, run() {} }) },
+    '@/lib/auth': { useAuth: () => ({ me: null }) },
+    '@/lib/consoleMethods': { canPublishDetectedGame: () => false, canStaffPublishGames: () => false },
   };
   const context = { exports: {}, require: (name) => imports[name] ?? fallback };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/components/LaunchScripts.tsx'), 'utf8'), {

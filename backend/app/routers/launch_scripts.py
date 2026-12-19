@@ -76,7 +76,7 @@ def _list(console_id: UUID, owner_id: str | None):
     with tx() as conn:
         console = _console(conn, console_id, owner_id)
         rows = all_(conn, '''
-            select g.id game_id, g.title, g.slug, s.steps, s.images, s.updated_at, s.title_id, s.title_name, s.settle_seconds,
+            select g.id game_id, g.title, g.slug, g.status game_status, s.steps, s.images, s.updated_at, s.title_id, s.title_name, s.settle_seconds,
                    s.evidence_png, s.detected_at, s.detection_submitted_at, s.detection_approved_at, s.detection_notes
             from games g left join game_launch_scripts s on s.game_id=g.id and s.console_id=%s
             where g.deleted_at is null and exists (

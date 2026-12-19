@@ -63,6 +63,7 @@ const { consoleTabs, ConsoleWindows } = load('components/admin/Consoles.tsx', {
   './AdminHeader': { default: () => null },
   '@/lib/api': { del: async () => {}, get: async () => ({}), patch: async () => {}, post: async () => {}, put: async () => {} },
   '@/lib/auth': { useAuth: () => ({ me: null }) },
+  '@/lib/consoleMethods': { visibleConnectionMethods: (m) => m || [], canPublishDetectedGame: () => false, canStaffPublishGames: () => false },
   '@/lib/hooks': { useApi: (url) => ({ data: null,
     error: url?.includes('/games?console_id=') ? inventoryError : null,
     loading: false, reload: async () => {} }) },

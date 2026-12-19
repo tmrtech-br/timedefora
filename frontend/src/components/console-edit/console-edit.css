@@ -31,7 +31,7 @@
 /* Menu em grupos */
 .ce-menu-rail { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-right: 1px solid var(--line2); align-self: stretch; background: rgba(8, 5, 20, .35); }
 .ce-menu-rail button.ce-item { flex: none; max-height: none; min-height: 0; }
-.ce-menu-group { margin: 14px 8px 6px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #b98cf7; }
+.ce-menu-group { margin: 12px 8px 4px; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #b98cf7; }
 .ce-menu-group:first-child { margin-top: 4px; }
 .ce-menu-rail .ce-menu-group:not(:first-child) { padding-top: 12px; border-top: 1px solid var(--line2); }
 .ce-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; text-align: left; font: inherit; font-size: 14.5px; font-weight: 500;
@@ -133,3 +133,15 @@
 }
 @media (max-width: 400px) { .ce-step-heading > span { display: none; } .ce-art { width: 72px; height: 62px; } }
 @media (max-width: 900px) { .ce-content .owner-wizard-footer { position: static; } .ce-content .owner-wizard-footer .btn { flex: 1 1 auto; } }
+
+/* Histórico de testes: detalhes expandidos (card 385) — rótulo e valor alinhados, com separadores */
+.test-detail { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 12px; background: rgba(8, 5, 20, .35); min-width: 0; }
+.test-detail-title { margin: 0 0 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line2); font-size: 13px; font-weight: 700; color: #cbb8ee; }
+.test-detail-list { margin: 0; display: grid; }
+.test-detail-list > div { display: grid; grid-template-columns: minmax(120px, 170px) minmax(0, 1fr); gap: 4px 16px; padding: 8px 0; border-bottom: 1px solid var(--line2); }
+.test-detail-list > div:last-child { border-bottom: 0; padding-bottom: 2px; }
+.test-detail-list dt { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--muted, #a99bc7); }
+.test-detail-list dd { margin: 0; font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 600px) {
+  .test-detail-list > div { grid-template-columns: minmax(0, 1fr); }
+}
