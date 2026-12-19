@@ -141,7 +141,7 @@ class PerformanceDiagnostics(VideoDiagnostics):
 
     def __init__(self, directory, plataforma, *, flags=None, queue_size=8,
                  max_files=12, max_bytes=8 * 1024 * 1024,
-                 summary_enabled=True, summary_interval_s=10.0):
+                 summary_enabled=False, summary_interval_s=10.0):
         if plataforma not in ('ps4', 'ps5'):
             raise ValueError('plataforma deve ser ps4 ou ps5')
         if type(summary_enabled) is not bool or type(summary_interval_s) not in (int, float) or not math.isfinite(summary_interval_s) or not 1 <= summary_interval_s <= 3600:

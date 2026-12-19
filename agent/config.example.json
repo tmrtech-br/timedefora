@@ -15,7 +15,7 @@
   "ice_servers": [{ "urls": "stun:stun.l.google.com:19302" }],
   "video_max_width": 1280,
   "video_max_kbps": 6000,
-  "perf_summary_enabled": true,
+  "perf_summary_enabled": false,
   "perf_summary_interval_s": 10,
   "video_h264_preset": null,
   "video_h264_hardware": null,

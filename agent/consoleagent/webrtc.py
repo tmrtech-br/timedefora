@@ -768,7 +768,7 @@ class WebRtcHub:
                  video_diagnostics_enabled: bool = False, video_frame_driven_enabled: bool = False,
                  video_fps_adaptive_enabled: bool = False,
                  performance_diagnostics_enabled: bool = False, performance_diagnostics_dir=None,
-                 perf_summary_enabled: bool = True, perf_summary_interval_s: float = 10.0,
+                 perf_summary_enabled: bool = False, perf_summary_interval_s: float = 10.0,
                  resource_budget=None, resource_cleanup_timeout=30.0):
         if (type(resource_cleanup_timeout) not in (int, float)
                 or not math.isfinite(resource_cleanup_timeout) or resource_cleanup_timeout <= 0):
