@@ -28,7 +28,13 @@ Por isso a API reserva **6 GB/h** (`TURN_RESERVE_GB_PER_HOUR`) desde a emissão 
 separado por mês UTC, mesmo se o navegador não reportar ou disser que usa STUN.
 Renovações cobrem apenas tempo adicional. O total efetivo é a soma das **reservas**.
 Os bytes reportados pelo navegador são guardados só para consulta e **nunca** aumentam
-o total (card 422: um único relatório esgotava o mês), nem liberam reserva.
+o total (card 422: um único relatório esgotava o mês), nem liberam reserva. O
+acumulado informado de cada sessão também não passa da reserva dela.
+
+**Mudança sem chave da Cloudflare:** antes valia o maior entre informado e reservado;
+agora vale só o reservado. Se o uso real de uma sessão passar da reserva
+(`TURN_RESERVE_GB_PER_HOUR`), o teto não enxerga o excedente: conferir o painel da
+Cloudflare ou configurar a chave de leitura.
 Locks mensais serializam reservas e relatórios entre workers. Reservas permanecem
 no mês mesmo após encerramento; o mês seguinte começa com seu próprio contador.
 Emissões que ultrapassariam o teto caem para STUN; atingir o teto também impede
@@ -83,7 +89,7 @@ Brasília do último dia).
    ```
 
 Nunca enviar a chave por chat, e-mail ou commit. Antes de reiniciar a API com a chave,
-aplicar a **migration 110** (autorização do owner); reiniciar só sem sessões ativas.
+aplicar a **migration 111** (autorização do owner); reiniciar só sem sessões ativas.
 Para desligar, apagar os dois arquivos e reiniciar.
 
 ## Espectador — card #360
