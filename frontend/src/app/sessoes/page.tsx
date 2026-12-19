@@ -4,7 +4,8 @@ import DateFilter from '@/components/DateFilter';
 import styles from '../pagamentos/payments.module.css';
 import table from '@/components/ResponsiveTable.module.css';
 import StatusPanel from '@/components/StatusPanel';
-import { useConfirm } from '@/components/admin/common';
+import { DropdownActions, useConfirm } from '@/components/admin/common';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import RequireAuth from '@/components/RequireAuth';
 import { Empty, ErrorBox, PageHeader, Skeleton, StatusPill } from '@/components/ui';
@@ -31,6 +32,7 @@ function endedReason(r: Reservation): string {
 }
 
 function Sessoes() {
+  const router = useRouter();
   const res = useApi<Reservation[]>('/me/reservations', 10000);
   const [draft, setDraft] = useState(initialFilters);
   const [filters, setFilters] = useState(initialFilters);
@@ -99,11 +101,12 @@ function Sessoes() {
             <tr key={r.id} role="row"><td role="cell" data-label="Reserva">{r.code}</td><td role="cell" data-label="Jogo">{r.game.title}<div className="small dim">{r.console_name}</div></td>
               <td role="cell" data-label="Período">{dateTime(r.starts_at)} – {time(r.ends_at)}<div className="small dim">{r.mode === 'queue' ? 'início estimado' : 'horário fixo'}</div></td>
               <td role="cell" data-label="Valor">{moneyWithCents(r.total_cents)}</td><td role="cell" data-label="Status"><StatusPill status={r.status} map={RESERVATION_STATUS} /></td>
-              <td role="cell" className={table.actions}>{r.status === 'pending_payment' ? <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-                  <Link className="btn sm primary" href={`/checkout/${r.id}`}>Pagar</Link>
-                  <button type="button" className="btn sm" title="Libera o horário para outros jogadores" onClick={() => void giveUp(r)}>Desistir</button></div>
-                : ['confirmed', 'active'].includes(r.status) ? <Link className="btn sm primary" href={`/sessoes/${r.id}`}>Sala de espera</Link>
-                : <Link className="btn sm" href={`/sessoes/${r.id}`}>Detalhes</Link>}</td></tr>
+              <td role="cell" className={table.actions}><DropdownActions label={`Ações da reserva ${r.code}`} actions={r.status === 'pending_payment' ? [
+                { id: 'pay', label: 'Pagar', execute: () => router.push(`/checkout/${r.id}`) },
+                { id: 'cancel', label: 'Desistir', execute: () => giveUp(r) },
+              ] : ['confirmed', 'active'].includes(r.status) ? [
+                { id: 'waiting', label: 'Sala de espera', execute: () => router.push(`/sessoes/${r.id}`) },
+              ] : [{ id: 'details', label: 'Detalhes', execute: () => router.push(`/sessoes/${r.id}`) }]} /></td></tr>
           ))}</tbody></table></div>
       )}
       {confirmation}

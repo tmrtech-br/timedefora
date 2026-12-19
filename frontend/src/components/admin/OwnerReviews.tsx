@@ -12,7 +12,7 @@ import { useAuth } from '@/lib/auth';
 import { DataTable, DropdownActions, useAction } from './common';
 import { GameSummary, type Game } from './Games';
 import LaunchScripts from '@/components/LaunchScripts';
-import { CalendarClock, Check, CircleDashed, Eye, Gamepad2, Gavel, LayoutGrid, Network, Radio, UserRound } from 'lucide-react';
+import { CalendarClock, Check, CircleDashed, Gamepad2, Gavel, LayoutGrid, Network, Radio, UserRound } from 'lucide-react';
 
 type Window = { id: string; game_id: string; status: string; starts_at: string; ends_at: string; title: string; game_status: string; slug: string;
   cover_url: string | null; banner_url: string | null; short_description: string; age_rating: string | null; min_minutes: number; max_minutes: number };
