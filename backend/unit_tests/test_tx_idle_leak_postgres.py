@@ -143,7 +143,8 @@ def test_stalled_transaction_is_terminated_and_pool_recovers(pool, monitor, monk
     finally:
         release.set()
         worker.join(10)
-    assert isinstance(outcome.get('error'), psycopg.OperationalError)
+    # A classe base varia entre versões do psycopg; o erro específico é o do timeout de ociosidade.
+    assert isinstance(outcome.get('error'), (psycopg.errors.IdleInTransactionSessionTimeout, psycopg.OperationalError))
     # A conexão morta é descartada e o pool segue servindo requisições.
     with db.tx() as conn:
         assert conn.execute('select 1 ok').fetchone()['ok'] == 1
