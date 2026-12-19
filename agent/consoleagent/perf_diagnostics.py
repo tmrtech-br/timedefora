@@ -140,10 +140,15 @@ class PerformanceDiagnostics(VideoDiagnostics):
     _active_paths = set()
 
     def __init__(self, directory, plataforma, *, flags=None, queue_size=8,
-                 max_files=12, max_bytes=8 * 1024 * 1024):
+                 max_files=12, max_bytes=8 * 1024 * 1024,
+                 summary_enabled=True, summary_interval_s=10.0):
         if plataforma not in ('ps4', 'ps5'):
             raise ValueError('plataforma deve ser ps4 ou ps5')
+        if type(summary_enabled) is not bool or type(summary_interval_s) not in (int, float) or not math.isfinite(summary_interval_s) or not 1 <= summary_interval_s <= 3600:
+            raise ValueError('Configuração de perf_summary inválida.')
         super().__init__(udp_host=(flags or {}).get('video_diagnostics') is True)
+        self.summary_enabled, self.summary_interval_s = summary_enabled, summary_interval_s
+        self._previous_collection = None
         self.directory = Path(directory)
         self.plataforma = plataforma
         self.session = uuid.uuid4().hex
@@ -311,8 +316,9 @@ class PerformanceDiagnostics(VideoDiagnostics):
 
     def start(self, loop, receiver=None, sender=None):
         self._receiver, self._sender = receiver, sender
-        self._thread = threading.Thread(target=self._writer, name='perf-writer', daemon=True)
-        self._thread.start()
+        if self.summary_enabled:
+            self._thread = threading.Thread(target=self._writer, name='perf-writer', daemon=True)
+            self._thread.start()
         self._loop = loop
         self._window_at = loop.time()
         self._probe_at = 0
@@ -346,7 +352,7 @@ class PerformanceDiagnostics(VideoDiagnostics):
             q = getattr(handler, '_queue', None)
             if isinstance(q, TimedQueue):
                 self.receiver_queue(len(q), q.age())
-            if now - self._window_at >= 10:
+            if self.summary_enabled and now - self._window_at >= self.summary_interval_s:
                 self.enqueue()
                 self._window_at = now
         except Exception:
@@ -426,6 +432,8 @@ class PerformanceDiagnostics(VideoDiagnostics):
                 self._replace(stream, '_fec_decode', self._timed('fec', stream._fec_decode))
 
     def enqueue(self):
+        if not self.summary_enabled:
+            return
         try:
             self.pending.put_nowait(time.monotonic())
         except queue.Full:
@@ -459,11 +467,12 @@ class PerformanceDiagnostics(VideoDiagnostics):
             self._hist = {stage: Histogram() for stage in STAGES}
             target, count = math.ceil(sum(self._depths) * .95), 0
             row['receiver_queue_p95_n'] = None
-            for depth, n in enumerate(self._depths):
-                count += n
-                if target and count >= target:
-                    row['receiver_queue_p95_n'] = depth
-                    break
+            if target:
+                for depth, n in enumerate(self._depths):
+                    count += n
+                    if count >= target:
+                        row['receiver_queue_p95_n'] = depth
+                        break
             self._depths = [0] * 5001
         return row
 
@@ -620,22 +629,29 @@ class PerformanceDiagnostics(VideoDiagnostics):
                     self.pending.get(timeout=.1)
                 except queue.Empty:
                     continue
-                block_started = time.monotonic() if self.flags.get('video_diagnostics') is True else None
+                block_started = time.monotonic()
+                self.begin_perf_collection()
                 try:
                     row, previous = self._sample(process, psutil, previous, time.monotonic())
                 except Exception:
+                    self.finish_perf_collection()
                     self.count('erros_coletor_n')
                     continue
                 try:
+                    row['perf_summary_coleta_anterior'] = self._previous_collection
                     started = time.perf_counter() if self.flags.get('video_diagnostics') is True else None
                     summary = json.dumps(row, separators=(',', ':'))
                     if started is not None:
                         self._previous_summary_serialization_ms = round((time.perf_counter() - started) * 1000, 3)
                     log.info('perf_summary %s', summary)
                     self._write_row(row)
-                    if block_started is not None:
-                        self.periodic_block('perf_summary', block_started, time.monotonic())
+                    ended = time.monotonic()
+                    gap = self.finish_perf_collection()
+                    self._previous_collection = dict(inicio_s=block_started, fim_s=ended,
+                        duracao_ms=round((ended - block_started) * 1000, 3), rtp_gap_durante=gap)
+                    self.periodic_block('perf_summary', block_started, ended)
                 except Exception:
+                    self.finish_perf_collection()
                     self.count('erros_escritor_n')
                     try:
                         self._close_file()

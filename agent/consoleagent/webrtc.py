@@ -768,6 +768,7 @@ class WebRtcHub:
                  video_diagnostics_enabled: bool = False, video_frame_driven_enabled: bool = False,
                  video_fps_adaptive_enabled: bool = False,
                  performance_diagnostics_enabled: bool = False, performance_diagnostics_dir=None,
+                 perf_summary_enabled: bool = True, perf_summary_interval_s: float = 10.0,
                  resource_budget=None, resource_cleanup_timeout=30.0):
         if (type(resource_cleanup_timeout) not in (int, float)
                 or not math.isfinite(resource_cleanup_timeout) or resource_cleanup_timeout <= 0):
@@ -776,6 +777,8 @@ class WebRtcHub:
         self.resource_budget = resource_budget  # Opt-in; política calibrada/injetada pelo host.
         self.performance_diagnostics_enabled = performance_diagnostics_enabled
         self.performance_diagnostics_dir = performance_diagnostics_dir
+        self.perf_summary_enabled = perf_summary_enabled
+        self.perf_summary_interval_s = perf_summary_interval_s
         self.video_diagnostics_enabled = video_diagnostics_enabled
         self.video_frame_driven_enabled = video_frame_driven_enabled
         self.video_fps_adaptive_enabled = video_fps_adaptive_enabled
@@ -1005,7 +1008,8 @@ class WebRtcHub:
             platform = str(getattr(link, '_video_platform', None) or
                            getattr(getattr(receiver, '_session', None), 'type', '')).lower()
             performance = start_performance(True, self.performance_diagnostics_dir or DEFAULT_PATH.parent / 'diagnostics',
-                platform, asyncio.get_running_loop(), receiver, flags={
+                platform, asyncio.get_running_loop(), receiver,
+                summary_enabled=self.perf_summary_enabled, summary_interval_s=self.perf_summary_interval_s, flags={
                     'native_ctr': bool(getattr(link, '_native_ctr', False)),
                     'fec': bool(getattr(link, '_fec_enabled', True)),
                     'ps5_congestion_feedback': platform == 'ps5' and getattr(link, 'ps5_congestion_feedback', False) is True,
@@ -1113,6 +1117,10 @@ class WebRtcHub:
             if diagnostics is None:
                 diagnostics = VideoDiagnostics(udp_host=True)
             diagnostics.snapshot()  # Start one common window at attachment, before fallback decisions.
+            entry['video_diagnostics_task'] = asyncio.create_task(report_video_diagnostics(diagnostics))
+        if performance is not None and self.video_diagnostics_enabled and not self.perf_summary_enabled:
+            from .media_telemetry import report_video_diagnostics
+            diagnostics.snapshot()
             entry['video_diagnostics_task'] = asyncio.create_task(report_video_diagnostics(diagnostics))
         if performance is None and diagnostics is not None and getattr(diagnostics, '_measure_collection', False):
             from .media_telemetry import LoopLagProbe

@@ -183,6 +183,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         video_frame_driven_enabled=cfg.video_frame_driven_enabled,
         video_fps_adaptive_enabled=cfg.video_fps_adaptive_enabled,
         performance_diagnostics_enabled=cfg.performance_diagnostics_enabled,
+        perf_summary_enabled=cfg.perf_summary_enabled, perf_summary_interval_s=cfg.perf_summary_interval_s,
         performance_diagnostics_dir=cfg.performance_diagnostics_dir,
     )
     app.state.webrtc = hub

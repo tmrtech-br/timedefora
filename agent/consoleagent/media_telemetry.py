@@ -729,6 +729,8 @@ class VideoDiagnostics:
         self._rtp_last_at = None
         self._rtp_frame = None
         self._rtp_au_type = None
+        self._perf_collection_active = False
+        self._perf_collection_gap = None
         self._last_source_idr_at = None
         self._remb_previous = None
         # F0 (só observação): série 1 Hz e contadores por segundo sobrevivem à janela de 10 s.
@@ -834,6 +836,19 @@ class VideoDiagnostics:
     def discard(self, stage):
         self.increment('discard_' + stage)
 
+    def begin_perf_collection(self):
+        if self._measure_collection:
+            with self._lock:
+                self._perf_collection_active = True
+                self._perf_collection_gap = None
+
+    def finish_perf_collection(self):
+        if not self._measure_collection:
+            return None
+        with self._lock:
+            self._perf_collection_active = False
+            return self._perf_collection_gap
+
     def periodic_block(self, name, started, ended):
         """Tempos monotônicos agregados; medição somente com diagnóstico ativo."""
         if not self._measure_collection or name not in ('video_metrics', 'video_diagnostics', 'perf_summary'):
@@ -892,6 +907,9 @@ class VideoDiagnostics:
             gap = None if self._rtp_last_at is None else max(0, now - self._rtp_last_at) * 1000
             if gap is not None:
                 self._times['rtp_gap'].append(gap)
+                if self._measure_collection and self._perf_collection_active:
+                    if self._perf_collection_gap is None or gap > self._perf_collection_gap['gap_ms']:
+                        self._perf_collection_gap = dict(gap_ms=round(gap, 3), at_s=now)
                 if self._measure_collection and (self._rtp_gap_max is None or gap > self._rtp_gap_max):
                     self._rtp_gap_max, self._rtp_gap_max_at = gap, now
                     self._rtp_gap_max_au_type = None if retransmission else self._rtp_au_type
