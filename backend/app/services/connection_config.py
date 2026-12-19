@@ -213,6 +213,16 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
         connection_changed = any(str(cfg.get(k) or '') != str(data.get(k) or '') for k in connection_fields)
         connection_changed = connection_changed or bool(selection) and str(cfg.get('ps5_selection_id')) != str(body.ps5_selection_id)
         connection_changed = connection_changed or bool(cloud_prepared)
+        ps5_context_changed = c['platform_code'] == 'PS5' and any(
+            str(cfg.get(key) or '') != str(data.get(key) or '')
+            for key in ('psn_account_id', 'agent_id', 'network_route')
+        )
+        if owner_user_id is None and ps5_context_changed and selection is None:
+            # O console já está bloqueado nesta transação, como na confirmação de reservas.
+            paid = [r for r in future_paid(conn, console_id=cid) if r['status'] in ('confirmed', 'active')]
+            if paid:
+                raise conflict('ps5_selection_required_paid_reservation',
+                               'Há reserva paga futura neste console. Escolha o PS5 antes de alterar a conta PSN, o agente ou a rota.')
         if only_if_changed and not connection_changed and all(cfg.get(k) == v for k, v in data.items()):
             # Mesmo sem reaplicar, aprovação/proposta/versão/conta foram conferidas
             # sob lock. PS5 também exige inventário atual antes de limpar a proposta.

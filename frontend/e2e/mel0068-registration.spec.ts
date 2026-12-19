@@ -283,3 +283,25 @@ test('admin: seleção expirada pelo servidor exige escolher novamente', async (
   await expect(page.getByText('Consulte os consoles novamente.', { exact: false })).toBeVisible();
   await expect(save).toBeDisabled();
 });
+
+test('card 417 admin avisa e permite salvar sem PS5 quando não há reserva paga', async ({ page }) => {
+  const saved = await setup(page, false);
+  await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
+  await page.getByLabel('Conta PSN vinculada', { exact: false }).selectOption('a');
+  await expect(page.getByText(/Sem escolher o PS5, a configuração ficará incompleta/)).toBeVisible();
+  const save = page.getByRole('button', { name: 'Salvar configuração', exact: true });
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).not.toHaveProperty('ps5_option_id');
+});
+
+test('card 417 admin apresenta bloqueio do backend para reserva paga', async ({ page }) => {
+  await setup(page, false);
+  await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
+  await page.getByLabel('Conta PSN vinculada', { exact: false }).selectOption('a');
+  await page.route('**/api/admin/consoles/console/connection', route => route.fulfill({ status: 409,
+    json: { code: 'ps5_selection_required_paid_reservation', detail: 'Há reserva paga futura neste console. Escolha o PS5 antes de alterar a conta PSN, o agente ou a rota.' } }));
+  await page.getByRole('button', { name: 'Salvar configuração', exact: true }).click();
+  await expect(page.getByText('Há reserva paga futura neste console. Escolha o PS5 antes de alterar a conta PSN, o agente ou a rota.')).toBeVisible();
+});
