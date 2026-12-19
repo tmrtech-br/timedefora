@@ -4,6 +4,7 @@ import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Gamepad2, Keyboard, Volume2 } from 'lucide-react';
+import ReservationDetails from '@/components/ReservationDetails';
 import PreparationLoading from '@/components/PreparationLoading';
 import { useConfirm } from '@/components/admin/common';
 import InputTester from '@/components/InputTester';
@@ -65,15 +66,7 @@ function Room() {
     {(r.resolution_notes || r.cancel_reason) && <StatusPanel kind="warn" title={r.status === 'needs_resolution' ? 'Em análise pela equipe' : 'Motivo do encerramento'}>
       <p>{r.resolution_notes || r.cancel_reason}</p>
     </StatusPanel>}
-    <section className="card" style={{ maxWidth: 560 }}>
-      <dl className="kv">
-        <dt>Tipo de reserva</dt><dd>{r.mode === 'queue' ? 'Fila' : 'Horário fixo'}</dd>
-        <dt>Início</dt><dd>{dateTime(r.starts_at)}</dd>
-        <dt>Fim</dt><dd>{dateTime(r.ends_at)}</dd>
-        <dt>Tempo contratado</dt><dd>{r.minutes} min</dd>
-        <dt>Valor</dt><dd>{moneyWithCents(r.total_cents)}</dd>
-      </dl>
-    </section>
+    <ReservationDetails reservation={r} />
     {r.cancellation_request && <StatusPanel kind="info" title={`Solicitação de cancelamento: ${CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}`}>
       {r.cancellation_request.decision_notes && <p>{r.cancellation_request.decision_notes}</p>}
     </StatusPanel>}

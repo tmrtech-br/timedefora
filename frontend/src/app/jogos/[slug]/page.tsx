@@ -235,7 +235,7 @@ export default function GamePage() {
         <p className="muted">Estamos preparando os consoles para este jogo. Favorite para acompanhar e ser um dos primeiros a jogar quando abrirmos as reservas.</p>
         <div className="row"><button type="button" className="btn primary" disabled={favBusy} onClick={toggleFav} aria-pressed={fav}><Heart size={16} fill={fav ? '#fff' : 'none'} />{fav ? 'Nos favoritos' : 'Favoritar e acompanhar'}</button>
           <Link className="btn" href="/jogos">Ver jogos disponíveis</Link></div>
-      </section> : <div className="grid2">
+      </section> : <div className={`grid2 ${styles.bookingGrid}`}>
         <section className="card" id="reservar" aria-labelledby="t-reservar">
           <h2 id="t-reservar">Escolha seu tempo</h2>
           {g.availability.consoles.length === 0 && <Alert kind="warn">Nenhum console disponível para este jogo no momento.</Alert>}

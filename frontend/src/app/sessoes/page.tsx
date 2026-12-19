@@ -3,16 +3,19 @@ import { useEffect, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
 import styles from '../pagamentos/payments.module.css';
 import table from '@/components/ResponsiveTable.module.css';
+import detailsStyles from './sessoes.module.css';
 import StatusPanel from '@/components/StatusPanel';
 import { DropdownActions, useConfirm } from '@/components/admin/common';
 import { useRouter } from 'next/navigation';
+import ReservationDetails from '@/components/ReservationDetails';
+import RecoveryPanel from '@/components/RecoveryPanel';
 import Link from 'next/link';
 import RequireAuth from '@/components/RequireAuth';
-import { Empty, ErrorBox, PageHeader, Skeleton, StatusPill } from '@/components/ui';
+import { Alert, Empty, ErrorBox, ModalShell, PageHeader, Skeleton, StatusPill } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { ApiError, post } from '@/lib/api';
 import { toast } from '@/components/Toaster';
-import { RESERVATION_STATUS, dateTime, moneyWithCents, time } from '@/lib/format';
+import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, moneyWithCents, time } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
 
 const initialFilters = { search: '', status: '', mode: '', from: '', to: '' };
@@ -31,11 +34,38 @@ function endedReason(r: Reservation): string {
   }
 }
 
+type ReservationRoom = Reservation & {
+  preparation?: { status: string; message: string } | null;
+  recovery?: { minutes: number; refund_cents: number } | null;
+};
+
+function DetailsModal({ id, onClose }: { id: string; onClose: () => void }) {
+  const { data: r, error, reload } = useApi<ReservationRoom>(`/reservations/${id}/waiting-room`, 2500);
+  return <ModalShell title="Detalhes da reserva" allowEscape compact onClose={onClose}>
+    {error && <><ErrorBox error={error} onRetry={reload} /><div className="row"><Link className="btn" href="/suporte">Abrir suporte</Link></div></>}
+    {!r && !error && <Skeleton h={200} />}
+    {r && <div className={`stack ${detailsStyles.content}`}>
+      <p>{r.game.title} · {r.console_name} · reserva {r.code}</p>
+      <div><StatusPill status={r.status} map={RESERVATION_STATUS} /></div>
+      {r.preparation?.message && <Alert inline kind="warn">{r.preparation.message}</Alert>}
+      {(r.resolution_notes || r.cancel_reason) && <StatusPanel kind="warn" title={r.status === 'needs_resolution' ? 'Em análise pela equipe' : 'Motivo do encerramento'}><p>{r.resolution_notes || r.cancel_reason}</p></StatusPanel>}
+      {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
+      <ReservationDetails reservation={r} />
+      {r.cancellation_request && <StatusPanel kind="info" title={`Solicitação de cancelamento: ${CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}`}>
+        {r.cancellation_request.decision_notes && <p>{r.cancellation_request.decision_notes}</p>}
+      </StatusPanel>}
+      <div className="row"><Link className="btn" href="/suporte">Abrir suporte</Link>
+        <Link className="btn primary" href={`/jogos/${r.game.slug}`}>{r.status === 'completed' ? 'Jogar de novo' : 'Reservar de novo'}</Link></div>
+    </div>}
+  </ModalShell>;
+}
+
 function Sessoes() {
   const router = useRouter();
   const res = useApi<Reservation[]>('/me/reservations', 10000);
   const [draft, setDraft] = useState(initialFilters);
   const [filters, setFilters] = useState(initialFilters);
+  const [details, setDetails] = useState<string | null>(null);
   const [endedId, setEndedId] = useState<string | null>(null);
   const [moreFilters, setMoreFilters] = useState(false);
   const [sure, confirmation] = useConfirm();
@@ -98,7 +128,7 @@ function Sessoes() {
       {!rows ? <Skeleton h={160} /> : !rows.length ? <Empty>Nenhuma reserva encontrada. <Link className="link-purple" href="/jogos">Ver catálogo</Link></Empty> : (
         <div className={`table-wrap card max10 ${table.cards}`}><table className="table" role="table"><thead><tr><th>Reserva</th><th>Jogo</th><th>Período</th><th>Valor</th><th>Status</th><th><span className="sr-only">Ações</span></th></tr></thead>
           <tbody>{rows.map((r) => (
-            <tr key={r.id} role="row"><td role="cell" data-label="Reserva">{r.code}</td><td role="cell" data-label="Jogo">{r.game.title}<div className="small dim">{r.console_name}</div></td>
+            <tr key={r.id} role="row" data-reservation-id={r.id}><td role="cell" data-label="Reserva">{r.code}</td><td role="cell" data-label="Jogo">{r.game.title}<div className="small dim">{r.console_name}</div></td>
               <td role="cell" data-label="Período">{dateTime(r.starts_at)} – {time(r.ends_at)}<div className="small dim">{r.mode === 'queue' ? 'início estimado' : 'horário fixo'}</div></td>
               <td role="cell" data-label="Valor">{moneyWithCents(r.total_cents)}</td><td role="cell" data-label="Status"><StatusPill status={r.status} map={RESERVATION_STATUS} /></td>
               <td role="cell" className={table.actions}><DropdownActions label={`Ações da reserva ${r.code}`} actions={r.status === 'pending_payment' ? [
@@ -106,9 +136,11 @@ function Sessoes() {
                 { id: 'cancel', label: 'Desistir', execute: () => giveUp(r) },
               ] : ['confirmed', 'active'].includes(r.status) ? [
                 { id: 'waiting', label: 'Sala de espera', execute: () => router.push(`/sessoes/${r.id}`) },
-              ] : [{ id: 'details', label: 'Detalhes', execute: () => router.push(`/sessoes/${r.id}`) }]} /></td></tr>
+              ] : [{ id: 'details', label: 'Detalhes', execute: () => setDetails(r.id) }]} /></td></tr>
+
           ))}</tbody></table></div>
       )}
+      {details && <DetailsModal key={details} id={details} onClose={() => setDetails(null)} />}
       {confirmation}
     </>
   );
