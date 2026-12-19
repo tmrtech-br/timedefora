@@ -30,14 +30,17 @@ export function canStaffPublishGames(me: { roles: string[]; permission_overrides
 
 type DetectedGame = { title: string; game_status?: string | null; title_id?: string | null; detected_at?: string | null };
 
+/** Só é "não publicado" quando a API informa um status diferente de published; campo ausente (API antiga) = desconhecido, sem aviso. */
+const isDetectedUnpublished = (g: DetectedGame) => Boolean(g.title_id && g.detected_at) && typeof g.game_status === 'string' && g.game_status !== 'published';
+
 /** Títulos de jogos já detectados no console que ainda não foram publicados no catálogo. */
 export function unpublishedDetectedTitles(games: DetectedGame[] | undefined | null): string[] {
-  return (games ?? []).filter((g) => g.title_id && g.detected_at && g.game_status !== 'published').map((g) => g.title);
+  return (games ?? []).filter(isDetectedUnpublished).map((g) => g.title);
 }
 
 /** Algum jogo detectado e não publicado ainda sem aprovação do reconhecimento (o botão Publicar fica oculto até aprovar). */
 export function unpublishedAwaitingApproval(games: (DetectedGame & { detection_approved_at?: string | null })[] | undefined | null): boolean {
-  return (games ?? []).some((g) => g.title_id && g.detected_at && g.game_status !== 'published' && !g.detection_approved_at);
+  return (games ?? []).some((g) => isDetectedUnpublished(g) && !g.detection_approved_at);
 }
 
 export function unpublishedGameNotice(titles: string[], canPublish: boolean, awaitingApproval = false): string | null {

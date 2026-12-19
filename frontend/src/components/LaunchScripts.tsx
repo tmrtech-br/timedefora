@@ -12,6 +12,7 @@ import { useAction } from '@/components/admin/common';
 import { useAuth } from '@/lib/auth';
 import { canPublishDetectedGame, canStaffPublishGames, unpublishedGameNotice, unpublishedToastKey } from '@/lib/consoleMethods';
 import { toast } from '@/components/Toaster';
+import { cachedGameStatus, loadGameStatus, rememberGameStatus } from '@/lib/gameStatusCache';
 import { recognizeGames, type RecognitionProgress } from '@/lib/recognizeGames';
 // MEL-0058: reconhecimento em lote pausado por decisão do dono até a correção ser validada no console.
 const RECOGNIZE_ALL_PAUSED = true;
@@ -388,17 +389,18 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
   const mayPublish = staff && canStaffPublishGames(me);
   // Estado de publicação: o da listagem; se a API não o enviar (versão antiga em execução), lê o jogo no catálogo.
   // Enquanto o estado é desconhecido o botão fica desabilitado: nunca presumimos "não publicado".
-  const [fetchedStatus, setFetchedStatus] = useState<string | undefined>(undefined);
+  const showPublish = mayPublish && Boolean(game.title_id && game.detected_at && game.detection_approved_at);
+  const [fetchedStatus, setFetchedStatus] = useState<string | undefined>(() => cachedGameStatus(game.game_id));
   const gameStatus = game.game_status ?? fetchedStatus;
   const gamePublished = gameStatus === 'published';
   const statusKnown = gameStatus !== undefined && gameStatus !== null;
+  // Só jogos detectados e aprovados mostram o botão; só eles precisam do fallback (cache + dedupe: no máximo 1 GET por jogo/minuto).
   useEffect(() => {
-    if (!staff || game.game_status != null) return;
+    if (!showPublish || game.game_status != null) return;
     let alive = true;
-    get<{ status?: string }>(`/admin/games/${game.game_id}`).then((g) => { if (alive && g?.status) setFetchedStatus(g.status); }).catch(() => undefined);
+    void loadGameStatus(game.game_id, (id) => get<{ status?: string }>(`/admin/games/${id}`)).then((st) => { if (alive && st) setFetchedStatus(st); });
     return () => { alive = false; };
-  }, [staff, game.game_id, game.game_status]);
-  const showPublish = mayPublish && Boolean(game.title_id && game.detected_at && game.detection_approved_at);
+  }, [showPublish, game.game_id, game.game_status]);
   const [job, setJob] = useState<{ kind: 'detect' | 'test'; result: AgentResult; started: number; log: { at: string; text: string }[] }>();
   const [code, setCode] = useState(game.title_id ?? '');
   const [codeWarning, setCodeWarning] = useState<string>();
@@ -453,13 +455,14 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
   });
   const publishGame = () => run(async () => {
     await patch(`/admin/games/${game.game_id}`, { status: 'published' });
+    rememberGameStatus(game.game_id, 'published');
     setFetchedStatus('published');
     await onSaved();
   }, 'Jogo publicado no catálogo.');
   const saveTitle = (g: Seen, fromDetection: boolean) => run(async () => {
     await put(`${base}/launch-scripts/${game.game_id}/title`, { title_id: g.title_id, title_name: g.title_name, from_detection: fromDetection });
     setJob(undefined); await onSaved();
-    if (fromDetection && !gamePublished) toast('warn', unpublishedGameNotice([game.title], mayPublish) ?? '', unpublishedToastKey(base.split('/').at(-1)!));
+    if (fromDetection && statusKnown && !gamePublished) toast('warn', unpublishedGameNotice([game.title], mayPublish) ?? '', unpublishedToastKey(base.split('/').at(-1)!));
   }, fromDetection ? 'Jogo reconhecido. As próximas preparações abrem e confirmam este jogo automaticamente.'
     : 'Código salvo. Reconheça o jogo no console para confirmar a detecção.');
 
