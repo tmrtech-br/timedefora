@@ -470,7 +470,6 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         <fieldset disabled={ownerReadOnly} className="owner-readonly-fieldset">
         
         <Field label="Método (obrigatório)" help="Define a integração usada para transmitir vídeo e enviar comandos ao console."><select value={m} onChange={(e) => set('method', e.target.value)}>
-          {m === 'unconfigured' && <option value="unconfigured" disabled>Selecione o método</option>}
           {visibleConnectionMethods(methods, savedMethod).map((x) => <option key={x.method} value={x.method} disabled={!x.applicable}>{x.label}{!x.applicable ? ' — não aplicável a esta plataforma' : ''}</option>)}</select></Field>
         {m === 'remote_play_chiaki' && cfg.network_route !== 'lan' && <Alert inline kind="warn"><span><b>Console em outra rede (pela internet):</b> mais atraso e menos estabilidade que na rede local;
           ligar o console do modo de repouso pode não funcionar; o PS4 deve ficar em modo de repouso com "Permanecer conectado à Internet" ativo. Indicado para testes — para clientes, prefira um agente na mesma rede do console.</span></Alert>}

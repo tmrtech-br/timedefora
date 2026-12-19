@@ -9,7 +9,7 @@ type MethodLike = { method: string };
  */
 export function visibleConnectionMethods<T extends MethodLike>(methods: T[] | null | undefined, savedMethod: string | undefined): T[] {
   return (methods ?? []).filter((x) => x.method === VISIBLE_CONNECTION_METHOD
-    || (x.method === savedMethod && savedMethod !== 'unconfigured'));
+    || x.method === savedMethod);
 }
 
 /** Publicar jogo pela aba de detecção: só equipe com nível admin, jogo detectado, aprovado e ainda não publicado. */
@@ -24,5 +24,6 @@ export function canStaffPublishGames(me: { roles: string[]; permission_overrides
   const overrides = me.permission_overrides ?? {};
   return me.roles.some((role) => role === 'admin' || role === 'superadmin')
     && overrides['level:admin'] !== false
+    && overrides['menu:jogos'] !== false
     && overrides['action:PATCH:/admin/games/{gid}'] !== false;
 }

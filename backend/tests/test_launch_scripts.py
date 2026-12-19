@@ -157,3 +157,14 @@ def test_card385_list_exposes_game_status_and_publish_updates_it(world):
     assert published.status_code == 200, published.text
     games = {g['game_id']: g for g in api.get(f'/admin/consoles/{cid}/launch-scripts').json()['games']}
     assert games[str(gid)]['game_status'] == 'published'
+
+
+def test_card385_operator_cannot_publish_game_403(world):
+    api, _ = admin_api('operador385', role='operator')
+    gid = world['game']['id']
+    with tx() as conn:
+        conn.execute("update games set status='draft' where id=%s", (gid,))
+    denied = api.patch(f'/admin/games/{gid}', json={'status': 'published'})
+    assert denied.status_code == 403, denied.text
+    with tx() as conn:
+        assert one(conn, 'select status from games where id=%s', (gid,))['status'] == 'draft'

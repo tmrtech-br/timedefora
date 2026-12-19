@@ -18,7 +18,7 @@ const mod = loadTs('lib/consoleMethods.ts');
 const ALL = ['remote_play_native', 'remote_play_direct', 'remote_play_chiaki', 'hdmi_capture', 'native_remote_play', 'simulated', 'unconfigured'].map((method) => ({ method }));
 
 test('card 385: seletor mostra só Remote Play nativo', () => {
-  assert.deepEqual(mod.visibleConnectionMethods(ALL, 'unconfigured').map((x) => x.method), ['remote_play_native']);
+  assert.deepEqual(mod.visibleConnectionMethods(ALL, 'unconfigured').map((x) => x.method), ['remote_play_native', 'unconfigured']);
   assert.deepEqual(mod.visibleConnectionMethods(ALL, 'remote_play_native').map((x) => x.method), ['remote_play_native']);
   assert.deepEqual(mod.visibleConnectionMethods(undefined, 'x'), []);
 });
@@ -42,10 +42,52 @@ test('card 385: permissão de publicar exige admin e não ter override negado', 
   assert.equal(mod.canStaffPublishGames(null), false);
 });
 
-test('card 385: wiring — publicar usa PATCH de jogos e recarrega; histórico e menu usam novas classes', () => {
-  const ls = read('components/LaunchScripts.tsx');
-  assert.match(ls, /patch\(`\/admin\/games\/\$\{game\.game_id\}`, \{ status: 'published' \}\)/);
-  assert.match(ls, /await onSaved\(\)/);
-  assert.match(read('components/admin/Consoles.tsx'), /className="test-detail-list"/);
-  assert.match(read('components/console-edit/console-edit.css'), /\.ce-menu-group \{[^}]*font-size: 10\.5px/);
+test('card 385: permissão exige também a chave de menu Jogos', () => {
+  assert.equal(mod.canStaffPublishGames({ roles: ['superadmin'], permission_overrides: { 'menu:jogos': false } }), false);
+  assert.equal(mod.canStaffPublishGames({ roles: ['admin'], permission_overrides: { 'level:admin': false } }), false);
+});
+
+// Comportamento real: renderiza GameOpening (LaunchScripts.tsx) com o módulo consoleMethods verdadeiro.
+function renderGame(game, me, calls) {
+  const jsx = (type, props) => ({ type, props });
+  const fallback = new Proxy({ __esModule: true, default: 'Component' }, { get: (obj, key) => obj[key] ?? key });
+  const imports = {
+    react: { useState: (v) => [v, () => {}], useRef: (v) => ({ current: v }), useEffect() {} },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    '@/components/admin/common': { useAction: () => ({ busy: false, run: (fn, ok) => { calls.ok = ok; return fn(); } }) },
+    '@/lib/auth': { useAuth: () => ({ me }) },
+    '@/lib/consoleMethods': mod,
+    '@/lib/api': { patch: async (url, body) => { calls.patch = [url, body]; }, put: async () => {}, post: async () => {}, get: async () => ({}), del: async () => {} },
+  };
+  const context = { exports: {}, require: (name) => imports[name] ?? fallback };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/components/LaunchScripts.tsx'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText, context);
+  return context.exports.GameOpening({ base: '/admin/consoles/c', game: { game_id: 'g1', title: 'Jogo', steps: [], title_id: 'PPSA01547',
+    detected_at: '2026-12-15', detection_approved_at: '2026-12-15', game_status: 'draft', ...game }, agentReady: true, account: null,
+    jobLocked: false, onSaved: async () => { calls.saved = true; } });
+}
+function nodes(tree) {
+  if (Array.isArray(tree)) return tree.flatMap(nodes);
+  if (!tree || typeof tree !== 'object') return [];
+  return [tree, ...nodes(tree.props?.children)];
+}
+const publishButton = (tree) => nodes(tree).find((n) => n.type === 'button' && n.props.children === 'Publicar');
+
+test('card 385: botão Publicar chama PATCH de jogos com status published e recarrega', async () => {
+  const calls = {};
+  const btn = publishButton(renderGame({}, { roles: ['admin'], permission_overrides: {} }, calls));
+  assert.ok(btn, 'admin vê Publicar');
+  btn.props.onClick();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(JSON.stringify(calls.patch), JSON.stringify(['/admin/games/g1', { status: 'published' }]));
+  assert.equal(calls.saved, true);
+});
+
+test('card 385: Publicar oculto para operador, sem menu Jogos, jogo já publicado ou detecção não aprovada', () => {
+  const admin = { roles: ['admin'], permission_overrides: {} };
+  assert.equal(publishButton(renderGame({}, { roles: ['operator'] }, {})), undefined);
+  assert.equal(publishButton(renderGame({}, { roles: ['admin'], permission_overrides: { 'menu:jogos': false } }, {})), undefined);
+  assert.equal(publishButton(renderGame({ game_status: 'published' }, admin, {})), undefined);
+  assert.equal(publishButton(renderGame({ detection_approved_at: null }, admin, {})), undefined);
 });
