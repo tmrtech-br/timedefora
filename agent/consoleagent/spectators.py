@@ -176,20 +176,28 @@ class SpectatorHub:
         self.peers, self.sources = {}, {}
         self._lock = asyncio.Lock()
 
-    def healthy(self):
+    def _cpu_state(self):
+        """(dentro do limite, valor para o log) a partir de uma única leitura."""
         try:
             value = self.cpu() if self.cpu else None
-            return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 70
+            if type(value) not in (int, float) or not math.isfinite(value):
+                return False, 'sem_amostra'
+            return 0 <= value <= 70, round(value, 1)
         except Exception:
-            return False
+            return False, 'sem_amostra'
+
+    def healthy(self):
+        return self._cpu_state()[0]
 
     @_private_turn_transport
     async def answer(self, binding, offer, source, allowed, *, lease_seconds=2):
         validate_offer(offer)
         if type(source) is not SyntheticSource and not (REVIEW_APPROVED and type(source) is ExistingVideoSource):
             raise PermissionError('privacy_not_proven: live source blocked')
-        if not 0 < lease_seconds <= 2 or not self.healthy() or not allowed() or not source.allowed():
-            log.warning('espectador_negado etapa=admissao cpu_ok=%s fonte_ok=%s', self.healthy(), source.allowed())
+        cpu_ok, cpu_pct = self._cpu_state()
+        if not 0 < lease_seconds <= 2 or not cpu_ok or not allowed() or not source.allowed():
+            log.warning('espectador_negado etapa=admissao cpu_ok=%s fonte_ok=%s cpu_pct=%s',
+                        cpu_ok, source.allowed(), cpu_pct)
             raise PermissionError('Spectator unavailable')
         if type(source) is ExistingVideoSource and (source.session != binding[1] or source.generation != binding[2]):
             log.warning('espectador_negado etapa=admissao motivo=geracao_divergente')
@@ -305,9 +313,10 @@ class SpectatorHub:
             return
         self.peers.pop(binding)
         pc = record['pc']
-        log.info('espectador_peer_encerrado ativos=%s lease_valida=%s cpu_ok=%s conexao=%s ice=%s',
-                 len(self.peers), record['lease'].valid(), self.healthy(),
-                 pc.connectionState, pc.iceConnectionState)
+        cpu_ok, cpu_pct = self._cpu_state()
+        log.info('espectador_peer_encerrado ativos=%s lease_valida=%s cpu_ok=%s conexao=%s ice=%s cpu_pct=%s',
+                 len(self.peers), record['lease'].valid(), cpu_ok,
+                 pc.connectionState, pc.iceConnectionState, cpu_pct)
         record['track'].stop()
         entry = self.sources[record['source']]
         entry['frames'].unsubscribe(record['queue'])
@@ -330,11 +339,12 @@ class SpectatorHub:
         if not 0 < lease_seconds <= 2:
             raise PermissionError('Invalid spectator lease')
         entry = self.peers.get(binding)
+        cpu_ok, cpu_pct = self._cpu_state()
         reason = ('peer_ausente' if entry is None else
                   'negociacao_pendente' if not entry['answer_ready'] else
                   'lease_expirada' if not entry['lease'].valid() else
-                  'cpu_indisponivel' if not self.healthy() else None)
+                  'cpu_indisponivel' if not cpu_ok else None)
         if reason:
-            log.warning('espectador_renew_negado motivo=%s', reason)
+            log.warning('espectador_renew_negado motivo=%s cpu_pct=%s', reason, cpu_pct)
             raise PermissionError('Expired spectator peer')
         entry['lease'].renew_ms(round(lease_seconds*1000))
