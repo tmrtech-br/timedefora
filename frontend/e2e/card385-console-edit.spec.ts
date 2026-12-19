@@ -104,7 +104,8 @@ for (const vp of VIEWPORTS) {
       await page.screenshot({ path: shot(`detectar-${vp.name}`), fullPage: true });
       await publish.click();
       await expect(page.getByText('Jogo publicado').first()).toBeVisible();
-      const done = page.getByRole('button', { name: 'Já publicado' });
+      const done = page.getByRole('button', { name: 'Publicar', exact: true });
+      await expect(page.getByRole('button', { name: 'Já publicado' })).toHaveCount(0);
       await expect(done).toBeVisible();
       await expect(done).toBeDisabled();
       expect(state.publishCalls).toBe(1);
@@ -180,25 +181,25 @@ test('abas mobile: alvo de toque >= 44px', async ({ page }) => {
   expect(box!.height).toBeGreaterThanOrEqual(44);
 });
 
-test('jogo já publicado: botão desabilitado "Já publicado" (API nova e API antiga sem game_status)', async ({ page }) => {
+test('jogo já publicado: botão desabilitado "Publicar" (API nova e API antiga sem game_status)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mock(page, { initial: 'published' });
   await open(page, /Detectar jogo/);
-  await expect(page.getByRole('button', { name: 'Já publicado' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toBeDisabled();
   await page.unroute('**/api/**');
   await mock(page, { initial: 'published', oldApi: true });
   await page.reload();
   await page.getByRole('button', { name: /^Ações de/ }).first().click(); await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
   await page.locator('nav.ce-menu:visible').getByRole('button', { name: /Detectar jogo/ }).first().click();
-  await expect(page.getByRole('button', { name: 'Já publicado' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toBeDisabled();
 });
 
-test('API antiga: após Publicar com sucesso o botão vira "Já publicado" sem recarregar', async ({ page }) => {
+test('API antiga: após Publicar com sucesso o botão "Publicar" fica desabilitado sem recarregar', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const state = await mock(page, { oldApi: true });
   await open(page, /Detectar jogo/);
   await page.getByRole('button', { name: 'Publicar', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Já publicado' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toBeDisabled();
   expect(state.publishCalls).toBe(1);
 });
 

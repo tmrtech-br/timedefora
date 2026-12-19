@@ -665,7 +665,7 @@ export default function Agents() {
         }} onClose={() => setSelectedAgent(null)} />}
       <section className="card stack"><h2>Agentes</h2>
         <NewRecord title="Novo agente" onClose={() => { setA(EMPTY_AGENT); setConfigFile(null); }}>{(close) => <>
-          <div className="grid3">
+          <div className="grid3 agent-new-fields">
             <AgentFields value={a} onChange={setA} />
             <Switch label="Agente SIMULADO (desenvolvimento)" help="Agente de desenvolvimento que opera sem console físico." checked={a.is_simulated} onChange={(is_simulated) => setA({ ...a, is_simulated })} />
           </div>

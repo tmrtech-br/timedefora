@@ -882,6 +882,17 @@ function NewConsoleForm({ onCreated }: { onCreated: (c: AdminConsole) => void })
   </form>;
 }
 
+function ConsoleGames({ console: c }: { console: AdminConsole }) {
+  const games = c.current_assignments ?? [];
+  if (!games.length) return <p className="muted">Nenhum jogo vinculado a este console agora.</p>;
+  return <div className="stack">
+    <p className="small muted" style={{ margin: 0 }}>{games.length === 1 ? '1 jogo vinculado agora' : `${games.length} jogos vinculados agora`}</p>
+    <ul className="console-games-summary">{games.map((g, i) => <li key={`${g.title}-${i}`}>
+      <b>{g.title}</b><span className="small muted">Disponível até {dateTime(g.ends_at)}</span>
+    </li>)}</ul>
+  </div>;
+}
+
 function ConsoleSummary({ console: c }: { console: AdminConsole }) {
   const connection = c.connection;
   const routes: Record<string, string> = { lan: 'Mesma rede (LAN)', internet_psn: 'Outra rede (PSN)', internet_port_forward: 'Outra rede (portas abertas)' };
@@ -1008,6 +1019,7 @@ export default function Consoles({ registration = false }: { registration?: bool
   const [detail, setDetail] = useState<AdminConsole | null>(null);
   const [onboarding, setOnboarding] = useState(false);
   const [viewing, setViewing] = useState<AdminConsole | null>(null);
+  const [gamesOf, setGamesOf] = useState<AdminConsole | null>(null);
   const [creating, setCreating] = useState(false);
   const { run, msg, busy } = useAction();
   const load = async (id: string) => setDetail(await get<AdminConsole>(`/admin/consoles/${id}`));
@@ -1064,9 +1076,11 @@ export default function Consoles({ registration = false }: { registration?: bool
             <span>{psnLabel}</span>
             {showCloud && <StatusPill status={cb.status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[cb.status]} />}
           </div>;
-        }], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos agora', (r) => currentGames(r as unknown as { current_assignments?: { title: string }[]; current_assignment?: { title: string } | null })],
+        }], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos', (r) => <button type="button" className="btn sm" aria-label={`Visualizar jogos cadastrados em ${String(r.name)}`}
+          onClick={() => setGamesOf(r as unknown as AdminConsole)}>Visualizar jogos cadastrados</button>],
         ['Ações', (r) => {
           const actions: DropdownActionItem[] = [
+
             { id: 'view', label: 'Ver', execute: () => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`))) },
             { id: 'edit', label: 'Editar', execute: () => openEdit(String(r.id)) },
             ...(isSuperadmin ? [{ id: 'release', label: 'Liberar console', execute: () => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) }) }] : []),
@@ -1078,6 +1092,10 @@ export default function Consoles({ registration = false }: { registration?: bool
             ? <CloudSuspension console={{ id: String(r.id), name: String(r.name), configured: true }} onChange={() => { void list.reload(); }}>{menu}</CloudSuspension>
             : menu(null)}</div>;
         }]]} /></section>
+      {gamesOf && <Modal title={`Jogos cadastrados em ${gamesOf.name}`} onClose={() => setGamesOf(null)} allowEscape>
+        <ConsoleGames console={gamesOf} />
+      </Modal>}
+
       {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)} allowEscape>
         <ConsoleSummary console={viewing} />
       </Modal>}

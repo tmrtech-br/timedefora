@@ -1,8 +1,9 @@
 'use client';
 import { useState } from 'react';
-import { Alert } from '@/components/ui';
+import { Alert, Modal } from '@/components/ui';
 
-export type SpectatorConsole = { id: string; platform_code: string; name: string; code: string; status: string };
+export type SpectatorConsole = { id: string; platform_code: string; name: string; code: string; status: string;
+  owner_name?: string | null; connection?: { agent_name?: string | null } | null };
 type Props = {
   values: Record<string, unknown>; consoles: SpectatorConsole[] | null; error?: string;
   editable: boolean; busy: boolean; ask: (key: string, value: unknown, label: string) => void;
@@ -23,6 +24,8 @@ const STATUS: Record<string, string> = { online: 'Online', offline: 'Offline', a
 export default function SpectatorSettings({ values: v, consoles, error, editable, busy, ask }: Props) {
   const [selection, setSelection] = useState<{ saved: string; value: string[] } | null>(null);
   const [limit, setLimit] = useState<{ saved: string; value: string } | null>(null);
+  const [managing, setManaging] = useState(false);
+  const [marked, setMarked] = useState<string[]>([]);
   const ps5 = consoles?.filter((c) => c.platform_code === 'PS5');
   const saved = Array.isArray(v.spectator_console_ids) ? (v.spectator_console_ids as unknown[]).filter((id): id is string => typeof id === 'string') : [];
   const savedIds = JSON.stringify(saved);
@@ -40,6 +43,35 @@ export default function SpectatorSettings({ values: v, consoles, error, editable
   const nextIds = Array.from(new Set(selected.filter((id) => ps5?.some((c) => c.id === id))));
   const changed = nextIds.length !== saved.length || nextIds.some((id) => !saved.includes(id));
   const locked = busy || !editable;
+  const draft = (ids: string[]) => { setSelection({ saved: savedIds, value: ids }); setMarked([]); };
+  const open = () => { setMarked([]); setManaging(true); };
+  // Fechar sem salvar descarta o rascunho.
+  const close = () => { setManaging(false); setSelection(null); setMarked([]); };
+  const item = (c: SpectatorConsole) => {
+    const missing = [v.spectator_mode_enabled !== true && 'ativar o modo', !saved.includes(c.id) && 'liberar este console',
+      v.spectator_requires_screen_guard !== false && v.screen_guard_enabled !== true && 'ligar a proteção de tela'].filter(Boolean);
+    return <li key={c.id}><label>
+      <input type="checkbox" aria-label={c.name || c.code} disabled={locked} checked={marked.includes(c.id)}
+        onChange={(e) => setMarked(e.target.checked ? [...marked, c.id] : marked.filter((id) => id !== c.id))} />
+      <span>
+        <b>{c.name || c.code}</b>
+        <span className="small muted">Identificador: {c.code}</span>
+        <span className="small muted">Agente: {c.connection?.agent_name || 'sem agente'}</span>
+        <span className="small muted">Status: {STATUS[c.status] ?? 'Status indisponível'}</span>
+        {c.owner_name && <span className="small muted">Proprietário: {c.owner_name}</span>}
+        <span className="small muted">{missing.length ? `Pendente: ${missing.join('; ')}.` : 'Elegível pela configuração.'}</span>
+      </span>
+    </label></li>;
+  };
+  const card = (title: string, rows: SpectatorConsole[]) => <section className="card spectator-list" aria-label={title}>
+    <h3>{title} ({rows.length})</h3>
+    {rows.length ? <ul>{rows.map(item)}</ul> : <p className="small muted">Nenhum console.</p>}
+  </section>;
+  const free = ps5?.filter((c) => !nextIds.includes(c.id)) ?? [];
+  const released = ps5?.filter((c) => nextIds.includes(c.id)) ?? [];
+  const marks = (rows: SpectatorConsole[]) => rows.filter((c) => marked.includes(c.id)).map((c) => c.id);
+  const legacy = Boolean(ps5 && saved.some((id) => !ps5.some((c) => c.id === id)));
+  const savedPs5 = ps5?.filter((c) => saved.includes(c.id)) ?? [];
   return <div className="params">
     <p className="small muted">Somente superadministradores alteram estes parâmetros. As alterações exigem confirmação e ficam na auditoria.</p>
     {v.spectator_requires_screen_guard === false && <Alert inline kind="warn">{RISK}</Alert>}
@@ -69,22 +101,39 @@ export default function SpectatorSettings({ values: v, consoles, error, editable
               : `Limite de espectadores por console: ${current} → ${parsedLimit}`)}>Salvar limite</button>
       </div>
     </div>
-    <fieldset disabled={locked || !ps5 || !!error} style={{ border: 0, padding: 0, minWidth: 0 }}>
-      <legend>Consoles PS5 liberados</legend>
-      <p className="small muted">Nenhum selecionado significa que nenhum console está liberado. PS4 não oferece transmissão para espectadores.</p>
-      {ps5 && saved.some((id) => !ps5.some((c) => c.id === id)) && <Alert inline kind="warn">A lista salva contém consoles fora desta seleção de PS5. Salvar consoles removerá essas liberações antigas.</Alert>}
-      {error ? <Alert inline kind="error">Não foi possível carregar os consoles. Tente novamente.</Alert>
-        : !ps5 ? <p role="status">Carregando consoles…</p> : !ps5.length ? <p>Nenhum console PS5 cadastrado.</p> : ps5.map((c) => {
-          const missing = [v.spectator_mode_enabled !== true && 'ativar o modo', !saved.includes(c.id) && 'liberar este console',
-            v.spectator_requires_screen_guard !== false && v.screen_guard_enabled !== true && 'ligar a proteção de tela'].filter(Boolean);
-          return <div className="param" key={c.id}>
-            <div><label><input type="checkbox" checked={selected.includes(c.id)} onChange={(e) => setSelection({ saved: savedIds, value: e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id) })} /> {c.name || c.code}</label>
-              <p>{STATUS[c.status] ?? 'Status indisponível'} · {c.code}</p>
-              <p>{missing.length ? `Pendente: ${missing.join('; ')}.` : 'Elegível pela configuração.'}</p></div>
-          </div>;
-        })}
-      <button className="btn sm" disabled={!changed} onClick={() => ask('spectator_console_ids', nextIds, 'Salvar consoles PS5 liberados para o Modo Espectador')}>Salvar consoles</button>
-    </fieldset>
+    <div className="param">
+      <div>
+        <h3>Consoles PS5 liberados</h3>
+        <p>Nenhum selecionado significa que nenhum console está liberado. PS4 não oferece transmissão para espectadores.</p>
+        {legacy && <Alert inline kind="warn">A lista salva contém consoles fora desta seleção de PS5. Salvar consoles removerá essas liberações antigas.</Alert>}
+        {error ? <Alert inline kind="error">Não foi possível carregar os consoles. Tente novamente.</Alert>
+          : !ps5 ? <p role="status">Carregando consoles…</p> : !ps5.length ? <p>Nenhum console PS5 cadastrado.</p>
+            : <p>Liberados agora: {savedPs5.length ? savedPs5.map((c) => c.name || c.code).join(', ') : 'nenhum'}.</p>}
+      </div>
+      <div className="param-ctrl">
+        <button className="btn sm" disabled={!ps5?.length || !!error} onClick={open}>Gerenciar consoles</button>
+      </div>
+    </div>
+    {managing && ps5 && <Modal title="Consoles PS5 liberados" onClose={close} allowEscape>
+      <div className="stack">
+        <div className="spectator-transfer">
+          {card('Não liberados', free)}
+          <div className="spectator-moves">
+            <button type="button" className="btn sm" aria-label="Liberar selecionados" disabled={locked || !marks(free).length}
+              onClick={() => draft([...nextIds, ...marks(free)])}><span className="spectator-arrow">&gt;</span></button>
+            <button type="button" className="btn sm" aria-label="Remover selecionados" disabled={locked || !marks(released).length}
+              onClick={() => draft(nextIds.filter((id) => !marked.includes(id)))}><span className="spectator-arrow">&lt;</span></button>
+          </div>
+          {card('Liberados', released)}
+        </div>
+        <div className="row">
+          <button type="button" className="btn sm" disabled={locked || !free.length} onClick={() => draft(ps5.map((c) => c.id))}>Adicionar todos</button>
+          <button type="button" className="btn sm" disabled={locked || !released.length} onClick={() => draft([])}>Remover todos</button>
+          <button type="button" className="btn primary sm" disabled={locked || !changed}
+            onClick={() => { setManaging(false); ask('spectator_console_ids', nextIds, 'Salvar consoles PS5 liberados para o Modo Espectador'); }}>Salvar</button>
+        </div>
+      </div>
+    </Modal>}
     <p className="small muted">O estado acima usa a configuração salva. A transmissão ainda depende de sessão ativa, autorização do jogador atual, mesmo jogo e disponibilidade do agente.</p>
   </div>;
 }

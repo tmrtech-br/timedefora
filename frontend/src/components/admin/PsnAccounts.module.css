@@ -342,3 +342,15 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Card 411: console e status (PS5, Agente, PSN ID) na mesma linha e altura; no celular, mesma largura. */
+/* Rodapé vazio do campo somava 6px abaixo da caixa e tirava os status do alinhamento. */
+.consolePicker :global(.field-foot > span:empty:only-child) { display: none; }
+.consolePicker :global(.field-foot:not(:has(span > *, .counter))) { display: none; }
+.consoleMeta > span { min-height: 42px; justify-content: center; border-radius: 9px; }
+
+@media (max-width: 700px) {
+  .consolePicker,
+  .consoleMeta { flex: 1 1 100%; }
+  .consoleMeta { flex-direction: column; align-items: stretch; }
+}

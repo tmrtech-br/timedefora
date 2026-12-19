@@ -74,6 +74,7 @@ def _servers(payload):
 
 def fetch_servers(ttl=None):
     token = _private_http.set(True)
+    reason = 'transporte'
     try:
         response = httpx.post(
             'https://rtc.live.cloudflare.com/v1/turn/keys/'
@@ -81,14 +82,18 @@ def fetch_servers(ttl=None):
             headers={'Authorization': 'Bearer ' + settings.cloudflare_turn_api_token},
             json={'ttl': settings.turn_credential_ttl_s if ttl is None else ttl}, timeout=3.0, follow_redirects=False)
         if response.status_code not in (200, 201):
+            reason = f'http_{response.status_code}'
             raise ValueError('status')
+        reason = 'resposta_invalida'
         payload = response.json()
         result = _servers(payload.get('iceServers') if isinstance(payload, dict) else None)
         if result is None:
             raise ValueError('shape')
         return result
     except Exception:
-        log.warning('TURN indisponível; usando configuração ICE padrão.')
+        # Só o código fixo e o TTL pedido: nunca payload, URL, chave ou exceção externa.
+        log.warning('TURN indisponível; usando configuração ICE padrão. motivo=%s ttl=%s',
+                    reason, settings.turn_credential_ttl_s if ttl is None else ttl)
         return None
     finally:
         _private_http.reset(token)
@@ -214,10 +219,12 @@ def prepare_spectator_configuration(conn, grant, now=None):
     if not enabled():
         return 0
     now = now or timeutil.now()
-    # Leave the provider HTTP timeout as margin; credentials never outlive the grant.
-    ttl = min(3600, math.floor((grant['expires_at'] - now).total_seconds()) - 4)
-    if ttl <= 0 or grant.get('revoked_at') is not None:
+    if (grant['expires_at'] - now).total_seconds() < 4 or grant.get('revoked_at') is not None:
         return 0
+    # A concessão é renovada enquanto houver direito: a credencial (só acesso ao
+    # relay; o vídeo continua preso à lease do agente) usa o mesmo TTL do jogador,
+    # piso de 60 s. O ticket da oferta continua limitado pela concessão.
+    ttl = settings.turn_credential_ttl_s
     from .core.errors import AppError
     try:
         ready = prepare_configuration(conn, 'spectator:' + str(grant['id']), grant, now)
@@ -227,7 +234,7 @@ def prepare_spectator_configuration(conn, grant, now=None):
         return 0  # TURN rate limiting must not revoke an admitted spectator.
     if not ready:
         return 0
-    if not reserve_budget(conn, grant['id'], now, grant['expires_at'], spectator=True):
+    if not reserve_budget(conn, grant['id'], now, now + timedelta(seconds=ttl), spectator=True):
         return 0
     return ttl
 
@@ -235,7 +242,8 @@ def prepare_spectator_configuration(conn, grant, now=None):
 def build_spectator_configuration(grant, servers, ttl, now):
     merged = settings.webrtc_ice_servers + servers
     ticket = security.encrypt(json.dumps({
-        'spectator_grant': str(grant['id']), 'expires': (now + timedelta(seconds=ttl)).timestamp(),
+        'spectator_grant': str(grant['id']),
+        'expires': min(now + timedelta(seconds=ttl), grant['expires_at']).timestamp(),
         'ice_servers': merged}))
     return {'ice_servers': merged, 'turn_ticket': ticket}
 

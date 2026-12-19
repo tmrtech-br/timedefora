@@ -46,7 +46,8 @@ class Database(unittest.TestCase):
                 create table game_sessions(id uuid primary key,reservation_id uuid references reservations,
                     user_id uuid references users,console_id uuid references consoles,status text,
                     contract_starts_at timestamptz,contract_ends_at timestamptz,console_video_generation int);
-                create table console_preparations(reservation_id uuid primary key,console_id uuid,status text);
+                create table console_preparations(reservation_id uuid primary key,console_id uuid,status text,
+                    attempt_until timestamptz);
                 create table global_settings(key text primary key,value jsonb);
                 create table audit_logs(id bigint generated always as identity primary key,
                     source text,action text,table_name text,record_id text,actor_user_id uuid,
@@ -400,6 +401,113 @@ class Database(unittest.TestCase):
                 with self.connect() as c:
                     with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
                     self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'],1)
+
+    def add_preparation(self, conn, status, attempt=None):
+        """Preparo pendente de outra reserva no mesmo aparelho físico."""
+        rid = uuid4()
+        conn.execute("""insert into reservations(id,user_id,console_id,game_id,mode,status,starts_at,ends_at)
+            values(%s,%s,%s,%s,'queue',%s,clock_timestamp()-interval '2 hours',clock_timestamp()-interval '1 hour')""",
+            (rid, self.viewer, self.console, self.game, status))
+        conn.execute("""insert into console_preparations(reservation_id,console_id,status,attempt_until)
+            values(%s,%s,'pending',clock_timestamp()+%s::interval)""", (rid, self.console, attempt))
+
+    def test_card418_orphan_preparation_of_closed_reservation_is_ignored(self):
+        for status in ('cancelled', 'completed', 'expired', 'no_show', 'refunded'):
+            for attempt in (None, '-1 minute'):
+                with self.subTest(status=status, attempt=attempt):
+                    self.setUp()
+                    with self.connect() as c: self.add_preparation(c, status, attempt)
+                    with self.connect() as c:
+                        token, grant = authority.issue(c, self.viewer, self.queue)
+                        self.assertEqual(authority.validate(c, self.viewer, self.queue, token)['id'], grant['id'])
+
+    def test_card418_live_or_in_flight_preparation_still_blocks(self):
+        cases = [(status, None) for status in ('pending_payment', 'confirmed', 'active', 'needs_resolution')]
+        # Reserva encerrada, mas o agente ainda pode estar operando o console.
+        cases.append(('cancelled', '1 minute'))
+        for status, attempt in cases:
+            with self.subTest(status=status, attempt=attempt):
+                self.setUp()
+                with self.connect() as c: token, _ = authority.issue(c, self.viewer, self.queue)
+                with self.connect() as c:
+                    self.add_preparation(c, status, attempt)
+                    with self.assertRaises(Denied): authority.validate(c, self.viewer, self.queue, token)
+                    with self.assertRaises(Denied): authority.eligible(c, self.viewer, self.queue)
+
+    def renew(self, token):
+        """Renovação real do backend; só o agente e a referência do console são falsos."""
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from app.services import spectator_transport
+
+        @contextmanager
+        def qa_tx():
+            with self.connect() as c: yield c
+        adapter = SimpleNamespace(spectator_call=lambda *a, **k: {'ok': True})
+        with patch('app.core.db.tx', qa_tx), \
+             patch('app.services.consoles.console_ref', return_value=SimpleNamespace(method='synthetic')), \
+             patch('app.gamebridge.get_adapter', return_value=adapter):
+            return spectator_transport.renew(self.viewer, self.queue, token)
+
+    def age(self, grant, seconds_left):
+        """Envelhece a concessão sem violar o limite de 60 s da tabela."""
+        with self.connect() as c:
+            c.execute("""update spectator_grants set created_at=statement_timestamp()+%s*interval '1 second'
+                -interval '60 seconds', expires_at=statement_timestamp()+%s*interval '1 second' where id=%s""",
+                (seconds_left, seconds_left, grant))
+
+    def window(self, grant):
+        with self.connect() as c:
+            return c.execute("""select extract(epoch from expires_at-clock_timestamp())::float8 remaining,
+                expires_at from spectator_grants where id=%s""", (grant,)).fetchone()
+
+    def test_card418_renewal_slides_grant_while_still_entitled(self):
+        with self.connect() as c: token, grant = authority.issue(c, self.viewer, self.queue)
+        for _ in range(3):  # cada volta equivale a passar da metade da janela de 60 s
+            self.age(grant['id'], 5)
+            self.assertEqual(self.renew(token), {'ok': True})
+            self.assertGreater(self.window(grant['id'])['remaining'], 55)
+        with self.connect() as c:
+            self.assertEqual(authority.validate(c, self.viewer, self.queue, token)['id'], grant['id'])
+            self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'], 0)
+            # O início original continua auditável na tentativa de mesmo id.
+            row = c.execute('''select a.created_at<g.created_at original from spectator_attempts a
+                join spectator_grants g on g.id=a.id where a.id=%s''', (grant['id'],)).fetchone()
+            self.assertTrue(row['original'])
+
+    def test_card418_renewal_never_passes_viewer_turn_or_contract_end(self):
+        for sql in ("update reservations set starts_at=clock_timestamp()+interval '12 seconds' where id=%s",
+                    "update game_sessions set contract_ends_at=clock_timestamp()+interval '12 seconds' where id=%s"):
+            with self.subTest(sql=sql):
+                self.setUp()
+                target = self.queue if 'reservations' in sql else self.session
+                with self.connect() as c: c.execute(sql, (target,))
+                with self.connect() as c: token, grant = authority.issue(c, self.viewer, self.queue)
+                self.age(grant['id'], 5)
+                self.renew(token)
+                remaining = self.window(grant['id'])['remaining']
+                self.assertGreater(remaining, 5)
+                self.assertLessEqual(remaining, 12)
+
+    def test_card418_lost_right_or_expired_grant_is_never_extended(self):
+        changes = [
+            ("update reservations set status='cancelled' where id=%s", 'queue'),
+            ("update reservations set starts_at=clock_timestamp()-interval '1 second' where id=%s", 'queue'),
+            ('update reservations set spectator_broadcast_allowed=false where id=%s', 'playing'),
+            ("update users set status='suspended' where id=%s", 'viewer'),
+            (None, None),  # janela vencida sem renovação
+        ]
+        for sql, target in changes:
+            with self.subTest(sql=sql):
+                self.setUp()
+                with self.connect() as c: token, grant = authority.issue(c, self.viewer, self.queue)
+                self.age(grant['id'], 5 if sql else -1)
+                if sql:
+                    with self.connect() as c: c.execute(sql, (getattr(self, target),))
+                before = self.window(grant['id'])['expires_at']
+                with self.assertRaises(Denied): self.renew(token)
+                self.assertEqual(self.window(grant['id'])['expires_at'], before)
 
     def test_wrong_scope_expiry_and_turn(self):
         with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue)

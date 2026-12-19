@@ -32,6 +32,8 @@ export type Game = Record<string, unknown> & {
   platform_codes: string[];
   genres: string[];
   console_names?: string[];
+  /** Card 412: o console deste jogo foi excluído e nenhum outro o oferece; sai da lista, o histórico fica. */
+  console_removed?: boolean;
   owner_names?: string[];
 };
 
@@ -429,21 +431,22 @@ export default function Games() {
     setRequestedGame(null);
   }, [requestedGame, list.data]);
 
+  const visible = useMemo(() => list.data?.filter((g) => !g.console_removed) ?? null, [list.data]);
   const consoleOptions = useMemo(
-    () => uniqueSorted((list.data ?? []).flatMap((g) => g.console_names ?? []), filters.console),
-    [list.data, filters.console],
+    () => uniqueSorted((visible ?? []).flatMap((g) => g.console_names ?? []), filters.console),
+    [visible, filters.console],
   );
   const platformOptions = useMemo(
-    () => uniqueSorted((list.data ?? []).flatMap((g) => g.platform_codes ?? []), filters.platform),
-    [list.data, filters.platform],
+    () => uniqueSorted((visible ?? []).flatMap((g) => g.platform_codes ?? []), filters.platform),
+    [visible, filters.platform],
   );
   const ownerOptions = useMemo(
-    () => uniqueSorted((list.data ?? []).flatMap((g) => g.owner_names ?? []), filters.owner),
-    [list.data, filters.owner],
+    () => uniqueSorted((visible ?? []).flatMap((g) => g.owner_names ?? []), filters.owner),
+    [visible, filters.owner],
   );
   const genreOptions = useMemo(
-    () => uniqueSorted((list.data ?? []).flatMap((g) => g.genres ?? []), filters.genre),
-    [list.data, filters.genre],
+    () => uniqueSorted((visible ?? []).flatMap((g) => g.genres ?? []), filters.genre),
+    [visible, filters.genre],
   );
 
   const hasActiveFilters = Boolean(
@@ -451,9 +454,9 @@ export default function Games() {
   );
 
   const filteredGames = useMemo(() => {
-    if (!list.data) return null;
+    if (!visible) return null;
     const query = filters.q.trim().toLocaleLowerCase('pt-BR');
-    return list.data.filter((g) => {
+    return visible.filter((g) => {
       if (query && !g.title.toLocaleLowerCase('pt-BR').includes(query)) return false;
       if (filters.status) {
         if (filters.status === 'pending') {
@@ -468,15 +471,15 @@ export default function Games() {
       if (filters.genre && !g.genres.includes(filters.genre)) return false;
       return true;
     });
-  }, [list.data, filters]);
+  }, [visible, filters]);
 
   const resultsLabel = useMemo(() => {
-    if (!list.data || !filteredGames) return '';
+    if (!visible || !filteredGames) return '';
     if (hasActiveFilters) {
-      return `Exibindo ${filteredGames.length} de ${list.data.length} ${list.data.length === 1 ? 'jogo' : 'jogos'}`;
+      return `Exibindo ${filteredGames.length} de ${visible.length} ${visible.length === 1 ? 'jogo' : 'jogos'}`;
     }
-    return `${list.data.length} ${list.data.length === 1 ? 'jogo cadastrado' : 'jogos cadastrados'}`;
-  }, [list.data, filteredGames, hasActiveFilters]);
+    return `${visible.length} ${visible.length === 1 ? 'jogo cadastrado' : 'jogos cadastrados'}`;
+  }, [visible, filteredGames, hasActiveFilters]);
   const metadataPanel = !editing ? (() => {
     const currentTitle = String(f.title ?? '').trim();
     if (metaState.status === 'loading') {
@@ -687,7 +690,7 @@ export default function Games() {
           <h2 style={{ margin: 0 }}>Jogos cadastrados</h2>
           {resultsLabel && <p className="small muted" role="status" aria-live="polite" style={{ margin: 0 }}>{resultsLabel}</p>}
         </div>
-        <DataTable limit={5} rows={filteredGames} error={list.error?.message} empty={hasActiveFilters ? 'Nenhum jogo encontrado para os filtros aplicados.' : 'Nenhum jogo cadastrado.'} cols={[['Jogo', (g) => g.title],
+        <DataTable limit={5} rows={filteredGames} error={list.error?.message} empty={hasActiveFilters ? 'Nenhum jogo encontrado para os filtros aplicados.' : 'Nenhum jogo cadastrado.'} cols={[['Jogo', (g) => g.title], ['Console', (g) => g.console_names?.join(', ') || '—'],
         ['Plataformas', (g) => g.platform_codes.join(', ')], ['Status', (g) => <StatusPill status={g.status} />],
         ...(imageRights ? [['Licença', (g: Game) => LIC[g.commercial_license_status]] as [string, (g: Game) => React.ReactNode]] : []),
         ['Demo', (g) => (g.is_demo ? 'sim' : 'não')], ['Em breve', (g) => (g.is_coming_soon ? <span className="pill amber">em breve</span> : 'não')],
