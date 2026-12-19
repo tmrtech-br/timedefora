@@ -120,9 +120,9 @@ export default function SpectatorSettings({ values: v, consoles, error, editable
           {card('Não liberados', free)}
           <div className="spectator-moves">
             <button type="button" className="btn sm" aria-label="Liberar selecionados" disabled={locked || !marks(free).length}
-              onClick={() => draft([...nextIds, ...marks(free)])}>&gt;</button>
+              onClick={() => draft([...nextIds, ...marks(free)])}><span className="spectator-arrow">&gt;</span></button>
             <button type="button" className="btn sm" aria-label="Remover selecionados" disabled={locked || !marks(released).length}
-              onClick={() => draft(nextIds.filter((id) => !marked.includes(id)))}>&lt;</button>
+              onClick={() => draft(nextIds.filter((id) => !marked.includes(id)))}><span className="spectator-arrow">&lt;</span></button>
           </div>
           {card('Liberados', released)}
         </div>

@@ -123,6 +123,11 @@ for (const vp of VIEWPORTS) {
       await dialog.getByRole('button', { name: 'Remover todos' }).click();
       await expect(free.getByRole('checkbox')).toHaveCount(2);
       await dialog.getByRole('checkbox', { name: 'PS5 do proprietário' }).check();
+      // Listas empilhadas no celular: setas apontam para baixo/cima (">" e "<" girados 90°).
+      for (const name of ['Liberar selecionados', 'Remover selecionados']) {
+        const turn = await dialog.getByRole('button', { name }).locator('span').evaluate((el) => getComputedStyle(el).transform);
+        expect(turn).toBe(vp.width <= 640 ? 'matrix(0, 1, -1, 0, 0, 0)' : 'none');
+      }
       await dialog.getByRole('button', { name: 'Liberar selecionados' }).click();
       await dialog.getByRole('checkbox', { name: 'PS5 Sala 1' }).check();
       await dialog.getByRole('button', { name: 'Liberar selecionados' }).click();

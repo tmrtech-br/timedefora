@@ -472,6 +472,8 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 @media (max-width: 640px) {
   .spectator-transfer { grid-template-columns: minmax(0, 1fr); }
   .spectator-moves { grid-auto-flow: column; justify-content: center; }
+  /* Listas empilhadas: ">" aponta para baixo (liberar) e "<" para cima (remover). */
+  .spectator-arrow { display: inline-block; transform: rotate(90deg); }
 }
 
 /* Card 410: novo agente. Rótulos de uma ou duas linhas não podem desalinhar as caixas da mesma fileira. */

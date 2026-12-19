@@ -240,10 +240,12 @@ def _game_filter_facets(conn, game_ids: list) -> dict[str, dict[str, list[str]]]
 
 def _games_only_on_deleted_consoles(conn) -> set[str]:
     """Jogos cujo console foi excluído e que não estão em nenhum outro console ativo. Somente leitura:
-    vínculos, reservas, sessões e pagamentos continuam gravados."""
+    vínculos, reservas, sessões e pagamentos continuam gravados. Vínculo desfeito antes (cancelled) não conta,
+    e jogo "Em breve" continua listado porque segue público no catálogo."""
     rows = all_(conn, """select distinct a.game_id::text as game_id from console_game_assignments a
         join consoles c on c.id = a.console_id and c.deleted_at is not null
-        where not exists (select 1 from console_game_assignments o join consoles oc on oc.id = o.console_id
+        join games g on g.id = a.game_id and not coalesce(g.is_coming_soon, false)
+        where a.status <> 'cancelled' and not exists (select 1 from console_game_assignments o join consoles oc on oc.id = o.console_id
             where o.game_id = a.game_id and o.status in ('active', 'pending_review') and oc.deleted_at is null)""")
     return {r['game_id'] for r in rows}
 
