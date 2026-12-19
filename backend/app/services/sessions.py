@@ -485,7 +485,8 @@ def _cleanup_agent(session_id):
             # pode impedir o stop_stream (que também revoga o controle e é o único que devolve o recibo).
             revoke_error = None
             try:
-                adapter.revoke_input(ref, str(session_id))
+                if not adapter.revoke_input(ref, str(session_id)).ok:
+                    raise AdapterError('agent_revoke_refused', 'O agente recusou a revogação do controle.')
             except AdapterError as error:
                 revoke_error = error
             if not sibling_busy and not continued:
@@ -497,7 +498,8 @@ def _cleanup_agent(session_id):
         except AdapterError as error:
             with tx() as conn:
                 agent_audit.record(conn, 'agent.stop.failed', 'game_sessions', session_id,
-                                   console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
+                                   console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id,
+                                   once=True, reason=error.code)
             if requires_confirmation or error.code not in ('not_implemented', 'not_configured', 'invalid_session'):
                 return
     with tx() as conn:

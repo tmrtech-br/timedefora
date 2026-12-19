@@ -84,6 +84,59 @@ def test_failed_revoke_stays_pending_unless_stop_is_confirmed(diagnostic_transpo
     assert len(calls) == (0 if stop == 'continued' else 1)
 
 
+def _make_sibling(w):
+    """Outro cadastro do mesmo aparelho físico (associado enquanto o aparelho está ocioso)."""
+    with tx() as conn:
+        mine = one(conn, 'select * from consoles where id=%s', (w['console']['id'],))
+        sibling = insert(conn, 'consoles', {'code': 'PS5-IRMAO', 'name': 'Irmão', 'platform_id': mine['platform_id'],
+                                            'status': 'online', 'agent_id': mine['agent_id']})
+        conn.execute('update consoles set physical_device_id=%s where id=%s', (mine['physical_device_id'], sibling['id']))
+    return sibling
+
+
+def _sibling_in_use(w, session, sibling):
+    """O irmão está em jogo: a conexão do aparelho não pode ser encerrada."""
+    r = reservation(w, timeutil.now() + timedelta(minutes=45))
+    with tx() as conn:
+        insert(conn, 'game_sessions', dict(reservation_id=r['id'], user_id=r['user_id'], console_id=sibling['id'],
+            status='active', adapter_method='remote_play_native', contract_starts_at=r['starts_at'],
+            contract_ends_at=r['ends_at']))
+
+
+def _continue_session(w, session, sibling):
+    successor = reservation(w, timeutil.now() + timedelta(minutes=5))
+    with tx() as conn:
+        following = insert(conn, 'game_sessions', dict(reservation_id=successor['id'],
+            user_id=successor['user_id'], console_id=successor['console_id'], status='active',
+            adapter_method='remote_play_native', contract_starts_at=successor['starts_at'],
+            contract_ends_at=successor['ends_at']))
+        insert(conn, 'session_events', dict(session_id=session['id'], event_type='continued',
+                                            details=Jsonb({'session_id': str(following['id'])})))
+
+
+@pytest.mark.parametrize('in_use', [_continue_session, _sibling_in_use])
+def test_refused_revoke_without_exception_stays_pending_on_console_in_use(diagnostic_transport, monkeypatch, in_use):
+    w, adapter, _ = diagnostic_transport
+    sibling = _make_sibling(w)
+    session, _ = ended_session(w, adapter)
+    in_use(w, session, sibling)
+    stops = []
+    monkeypatch.setattr(type(adapter), 'revoke_input',
+                        lambda *a, **k: AdapterResult(False, False, message='recusado'))
+    monkeypatch.setattr(type(adapter), 'stop_stream', lambda *a, **k: stops.append(1))
+
+    sessions.dispatch_agent_cleanup(session['id'])
+
+    assert not stops
+    assert pending_cleanup(session['id'])
+    with tx() as conn:
+        rows = conn.execute("select action, details from audit_logs where record_id=%s and action like 'agent.stop.%%'",
+                            (str(session['id']),)).fetchall()
+    actions = {row['action']: row['details'] for row in rows}
+    assert 'agent.stop.finished' not in actions
+    assert actions['agent.stop.failed']['reason'] == 'agent_revoke_refused'
+
+
 def staff_alerts():
     with tx() as conn:
         return conn.execute("select id from notifications where dedupe_key like %s", ('cleanup_blocked:%',)).fetchall()
