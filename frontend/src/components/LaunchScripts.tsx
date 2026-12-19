@@ -385,8 +385,19 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
   const staff = base.startsWith('/admin');
   const { me } = useAuth();
   const detected = Boolean(game.title_id && game.detected_at);
-  const gamePublished = game.game_status === 'published';
   const mayPublish = staff && canStaffPublishGames(me);
+  // Estado de publicação: o da listagem; se a API não o enviar (versão antiga em execução), lê o jogo no catálogo.
+  // Enquanto o estado é desconhecido o botão fica desabilitado: nunca presumimos "não publicado".
+  const [fetchedStatus, setFetchedStatus] = useState<string | undefined>(undefined);
+  const gameStatus = game.game_status ?? fetchedStatus;
+  const gamePublished = gameStatus === 'published';
+  const statusKnown = gameStatus !== undefined && gameStatus !== null;
+  useEffect(() => {
+    if (!staff || game.game_status != null) return;
+    let alive = true;
+    get<{ status?: string }>(`/admin/games/${game.game_id}`).then((g) => { if (alive && g?.status) setFetchedStatus(g.status); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [staff, game.game_id, game.game_status]);
   const showPublish = mayPublish && Boolean(game.title_id && game.detected_at && game.detection_approved_at);
   const [job, setJob] = useState<{ kind: 'detect' | 'test'; result: AgentResult; started: number; log: { at: string; text: string }[] }>();
   const [code, setCode] = useState(game.title_id ?? '');
@@ -442,6 +453,7 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
   });
   const publishGame = () => run(async () => {
     await patch(`/admin/games/${game.game_id}`, { status: 'published' });
+    setFetchedStatus('published');
     await onSaved();
   }, 'Jogo publicado no catálogo.');
   const saveTitle = (g: Seen, fromDetection: boolean) => run(async () => {
@@ -493,8 +505,9 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
       {job && <button className="btn sm" onClick={() => setOpen(true)}>{running ? 'Ver andamento' : 'Ver resumo'}</button>}
       {onAdvanced && <button className="btn sm" onClick={onAdvanced}>Roteiro avançado</button>}
       {staff && gamePublished && <StatusPill status="p" map={{ p: 'Jogo publicado' }} tone="green" />}
-      {showPublish && <button className="btn sm" disabled={busy || running || !canPublishDetectedGame(game)} onClick={() => void publishGame()}
-        title={gamePublished ? 'Este jogo já está publicado no catálogo' : 'Publica este jogo no catálogo (mesma ação de Catálogo > Jogos)'}>
+      {showPublish && <button className="btn sm" disabled={busy || running || !statusKnown || !canPublishDetectedGame({ ...game, game_status: gameStatus })} onClick={() => void publishGame()}
+        title={gamePublished ? 'Este jogo já está publicado no catálogo' : !statusKnown ? 'Verificando se o jogo já está publicado…'
+          : 'Publica este jogo no catálogo (mesma ação de Catálogo > Jogos)'}>
         {gamePublished ? 'Já publicado' : 'Publicar'}</button>}
     </div>
     {staff && !gamePublished && detected && !game.detection_approved_at && <p className="small muted" style={{ margin: 0 }}>

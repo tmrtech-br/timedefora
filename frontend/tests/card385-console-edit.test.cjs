@@ -123,3 +123,30 @@ test('card 385: avisos de jogo detectado e não publicado', () => {
   ];
   assert.deepEqual(Array.from(mod.unpublishedDetectedTitles(games)), ['A']);
 });
+
+// Forma real do payload de GET /admin/consoles/{id}/launch-scripts (colunas do SELECT de launch_scripts._list, com nulls).
+const REAL_ROW = { game_id: 'g1', title: 'Grand Theft Auto VI', slug: 'gta-vi', game_status: 'published', steps: [], images: {}, updated_at: null,
+  title_id: 'PPSA09999', title_name: 'Grand Theft Auto VI', settle_seconds: null, evidence_png: null, detected_at: '2026-12-01T12:00:00+00:00',
+  detection_submitted_at: null, detection_approved_at: '2026-12-01T12:05:00+00:00', detection_notes: null };
+const ADMIN = { roles: ['superadmin'], permission_overrides: {} };
+const publishLike = (tree) => nodes(tree).find((n) => n.type === 'button' && /publicad|Publicar/.test(JSON.stringify(n.props.children)) && String(n.props.title).match(/publica|Verificando/i));
+
+test('card 385: payload real com game_status published => botão "Já publicado" desabilitado', () => {
+  const btn = publishLike(renderGame(REAL_ROW, ADMIN, {}));
+  assert.ok(btn);
+  assert.equal(btn.props.disabled, true);
+  assert.match(JSON.stringify(btn.props.children), /Já publicado/);
+});
+
+test('card 385: API antiga sem game_status => botão desabilitado (estado desconhecido), nunca habilitado', () => {
+  const { game_status, ...old } = REAL_ROW;
+  const btn = publishLike(renderGame({ ...old, game_status: undefined }, ADMIN, {}));
+  assert.ok(btn);
+  assert.equal(btn.props.disabled, true);
+  assert.match(String(btn.props.title), /Verificando/);
+});
+
+test('card 385: rascunho com payload real => botão Publicar habilitado', () => {
+  const btn = publishLike(renderGame({ ...REAL_ROW, game_status: 'draft' }, ADMIN, {}));
+  assert.equal(btn.props.disabled, false);
+});

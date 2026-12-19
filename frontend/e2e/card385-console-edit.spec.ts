@@ -25,8 +25,8 @@ const METHODS = [
   { method: 'simulated', label: 'Simulador', applicable: true, operational: true, guide: '' },
 ];
 
-async function mock(page: Page, opts: { publishFails?: boolean; role?: string; approved?: boolean } = {}) {
-  const state = { status: 'draft', publishCalls: 0 };
+async function mock(page: Page, opts: { publishFails?: boolean; role?: string; approved?: boolean; oldApi?: boolean; initial?: string } = {}) {
+  const state = { status: opts.initial ?? 'draft', publishCalls: 0 };
   await page.route('**/api/**', async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname.replace(/^\/api/, '');
@@ -38,8 +38,9 @@ async function mock(page: Page, opts: { publishFails?: boolean; role?: string; a
     if (p === '/admin/consoles/c-1') return json(consoleRecord);
     if (p === '/admin/connection-methods') return json(METHODS);
     if (p === '/admin/consoles/c-1/launch-scripts') return json({ console: { id: 'c-1', name: 'PS5 0001', platform_code: 'PS5' }, agent_ready: true, buttons: [], psn_online_id: null,
-      games: [{ game_id: 'g-1', title: 'Astro Bot', slug: 'astro-bot', game_status: state.status, steps: [], images: {}, updated_at: null, title_id: 'PPSA01234',
+      games: [{ game_id: 'g-1', title: 'Astro Bot', slug: 'astro-bot', ...(opts.oldApi ? {} : { game_status: state.status }), steps: [], images: {}, updated_at: null, title_id: 'PPSA01234',
         title_name: 'Astro Bot', settle_seconds: null, evidence_png: null, detected_at: '2026-12-01T12:00:00Z', detection_approved_at: opts.approved === false ? null : '2026-12-01T12:05:00Z' }] });
+    if (p === '/admin/games/g-1' && req.method() === 'GET') return json({ id: 'g-1', status: state.status });
     if (p === '/admin/consoles/c-1/launch-scripts/g-1/detect') return json({ ok: true, state: 'streaming', message: 'ok', data: { title_id: 'PPSA09999', title_name: 'Astro Bot' } });
     if (p === '/admin/consoles/c-1/launch-test') return json({ ok: true, state: 'streaming', message: 'ok', data: { title_id: 'PPSA09999', title_name: 'Astro Bot' } });
     if (p === '/admin/consoles/c-1/launch-scripts/g-1/title') return json({ ok: true });
@@ -176,6 +177,28 @@ test('abas mobile: alvo de toque >= 44px', async ({ page }) => {
   await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
   const box = await page.locator('nav.ce-menu-tabs .ce-item').first().boundingBox();
   expect(box!.height).toBeGreaterThanOrEqual(44);
+});
+
+test('jogo já publicado: botão desabilitado "Já publicado" (API nova e API antiga sem game_status)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mock(page, { initial: 'published' });
+  await open(page, /Detectar jogo/);
+  await expect(page.getByRole('button', { name: 'Já publicado' })).toBeDisabled();
+  await page.unroute('**/api/**');
+  await mock(page, { initial: 'published', oldApi: true });
+  await page.reload();
+  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  await page.locator('nav.ce-menu:visible').getByRole('button', { name: /Detectar jogo/ }).first().click();
+  await expect(page.getByRole('button', { name: 'Já publicado' })).toBeDisabled();
+});
+
+test('API antiga: após Publicar com sucesso o botão vira "Já publicado" sem recarregar', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const state = await mock(page, { oldApi: true });
+  await open(page, /Detectar jogo/);
+  await page.getByRole('button', { name: 'Publicar', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Já publicado' })).toBeDisabled();
+  expect(state.publishCalls).toBe(1);
 });
 
 test('menu: títulos de grupo reduzidos (desktop)', async ({ page }) => {
