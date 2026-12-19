@@ -178,7 +178,10 @@ BASE_CFG = dict(psn_account_id='a1', agent_id='g1')
     ({}, {'owner_user_id': 'x'}, {}, None, None, 'ps5_account_owner_mismatch'),
     ({}, {}, {'psn_account_id': 'other'}, None, None, 'ps5_account_mismatch'),
     ({}, {'agent_id': 'g2'}, {}, None, None, 'ps5_agent_mismatch'),
-    ({}, {}, {}, {'x': 1}, None, 'ps5_device_alias_conflict'),
+    ({}, {}, {}, {'owner_user_id': 'z', 'platform_code': 'PS5'}, None, 'ps5_device_alias_conflict'),
+    ({}, {}, {}, {'owner_user_id': 'o', 'platform_code': 'PS4'}, None, 'ps5_device_alias_conflict'),
+    ({}, {}, {}, {'owner_user_id': None, 'platform_code': 'PS5'}, None, 'ps5_device_platform_owned'),
+    ({}, {'account_id': ''}, {}, None, None, None),
     ({}, {}, {}, None, {'owner_user_id': None, 'same_hmac': True, 'same_physical': True}, 'ps5_device_platform_owned'),
     ({}, {}, {}, None, {'owner_user_id': 'z', 'same_hmac': True, 'same_physical': False}, 'ps5_device_other_owner'),
     ({}, {}, {}, None, {'owner_user_id': 'o', 'same_hmac': True, 'same_physical': False}, 'ps5_device_identity_mismatch'),
@@ -191,3 +194,4 @@ def test_diagnose_selection_mapping(monkeypatch, c, a, cfg, alias, other, code):
 def test_diagnose_missing_rows(monkeypatch):
     assert _diag(monkeypatch, None, None, None) == 'ps5_console_unavailable'
     assert _diag(monkeypatch, BASE_C, None, BASE_CFG) == 'ps5_account_unavailable'
+    assert _diag(monkeypatch, BASE_C, BASE_A, None) == 'ps5_config_missing'

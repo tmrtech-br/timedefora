@@ -121,7 +121,13 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
   const [cloudOptionId, setCloudOptionId] = useState('');
   const [cloudConfirmed, setCloudConfirmed] = useState(false);
   const [discovering, setDiscovering] = useState(false);
-  useEffect(() => { setCloudOptionId(''); setCloudConfirmed(false); }, [selectionContext]);
+  useEffect(() => { setCloudOptionId(''); setCloudConfirmed(false); setDeviceCode(''); }, [selectionContext]);
+  // O hint acompanha a mensagem de erro: ambos somem juntos (useAction limpa msg em 12s).
+  useEffect(() => {
+    if (!deviceCode) return;
+    const timer = window.setTimeout(() => setDeviceCode(''), 12000);
+    return () => window.clearTimeout(timer);
+  }, [deviceCode]);
   const cloudSummary = data.data?.cloud_binding ?? c.cloud_binding;
   const needsOption = enabled && c.platform_code === 'PS5' && s.network_route === 'internet_psn';
   const connectionSaved = Boolean(data.data?.current && data.data.current.method !== 'unconfigured');
@@ -161,6 +167,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       Colocar o console em repouso quando ninguém for usar</label>
     </>}
     <div><button className="btn primary" disabled={busy || discovering || locked || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
+      setDeviceCode('');
       const body = { method: 'remote_play_native', network_route: 'internet_psn',
         console_identifier: s.console_identifier || null, resolution: s.resolution, fps: s.fps, bitrate_kbps: s.bitrate_kbps,
         standby_after_session: s.standby_after_session, keep_awake_minutes: s.keep_awake_minutes };

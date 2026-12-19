@@ -26,6 +26,7 @@ _CONSTRAINT_CODES = {
 _MESSAGES = {
     'ps5_console_unavailable': 'Este console foi removido ou está indisponível. Atualize a página e escolha outro.',
     'ps5_console_not_ps5': 'Este cadastro não é de um PS5. A seleção PSN só vale para PS5.',
+    'ps5_config_missing': 'Este console ainda não tem configuração de conexão salva. Salve a conexão do console e tente de novo.',
     'ps5_account_unavailable': 'A conta PSN não está vinculada ou está em verificação. Conclua o vínculo da conta e tente de novo.',
     'ps5_account_owner_mismatch': 'A conta PSN escolhida pertence a outro titular. Escolha uma conta PSN deste cadastro.',
     'ps5_account_mismatch': 'A conta PSN escolhida é diferente da conta pedida para este console. Escolha a conta PSN indicada no cadastro.',
@@ -61,7 +62,9 @@ def diagnose_selection(conn, console_id, account_id, duid):
         return 'ps5_console_not_ps5'
     a = one(conn, 'select owner_user_id, status, account_id, agent_action, agent_id from psn_accounts where id=%s', (account_id,))
     cfg = one(conn, 'select psn_account_id, agent_id from console_connection_configs where console_id=%s', (console_id,))
-    if not a or not cfg or a['status'] != 'linked' or not a['account_id'] or a['agent_action'] is not None:
+    if not cfg:
+        return 'ps5_config_missing'
+    if not a or a['status'] != 'linked' or a['account_id'] is None or a['agent_action'] is not None:
         return 'ps5_account_unavailable'
     if a['owner_user_id'] != c['owner_user_id']:
         return 'ps5_account_owner_mismatch'
@@ -72,11 +75,15 @@ def diagnose_selection(conn, console_id, account_id, duid):
     expected_agent = c['owner_onboarding_agent_id'] or cfg['agent_id']
     if a['agent_id'] is not None and str(a['agent_id']) != str(expected_agent):
         return 'ps5_agent_mismatch'
-    alias = one(conn, """select 1 as x from consoles al join platforms p on p.id=al.platform_id
+    alias = one(conn, """select al.owner_user_id, p.code platform_code from consoles al
+                         join platforms p on p.id=al.platform_id
                          where al.physical_device_id=%s and al.deleted_at is null
-                           and (al.owner_user_id is distinct from %s or p.code<>'PS5') limit 1""",
+                           and (al.owner_user_id is distinct from %s or p.code<>'PS5')
+                         order by (al.owner_user_id is null) desc limit 1""",
                 (c['physical_device_id'], c['owner_user_id']))
     if alias:
+        if alias['owner_user_id'] is None and c['owner_user_id'] is not None:
+            return 'ps5_device_platform_owned'
         return 'ps5_device_alias_conflict'
     hmac = security.hmac_hex('ps5-remoteplay-device-v1', duid) if duid else None
     other = one(conn, """select owner_user_id, (device_hmac=%s) same_hmac, (physical_device_id=%s) same_physical

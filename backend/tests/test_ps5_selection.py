@@ -181,7 +181,8 @@ def test_platform_and_owner_cannot_share_device(platform_world, platform_first, 
     with pytest.raises(AppError) as error:
         persist(second)
     if same_physical:
-        expected = 'ps5_device_alias_conflict'
+        # Alias da plataforma (owner NULL) no mesmo físico é "plataforma"; o inverso é alias genérico.
+        expected = 'ps5_device_platform_owned' if platform_first else 'ps5_device_alias_conflict'
     else:
         expected = 'ps5_device_other_owner' if not platform_first else 'ps5_device_platform_owned'
     assert error.value.code == expected
@@ -462,6 +463,8 @@ def test_mapping_account_agent_and_console_state(selected_world):
         assert service.diagnose_selection(conn, w['console']['id'], w['account']['id'], DUID) == 'ps5_agent_mismatch'
         conn.execute("update psn_accounts set agent_id=%s, status='pending' where id=%s", (w['agent']['id'], w['account']['id']))
         assert service.diagnose_selection(conn, w['console']['id'], w['account']['id'], DUID) == 'ps5_account_unavailable'
+        conn.execute('delete from console_connection_configs where console_id=%s', (w['console']['id'],))
+        assert service.diagnose_selection(conn, w['console']['id'], w['account']['id'], DUID) == 'ps5_config_missing'
 
 
 @pytest.mark.parametrize('mutation,code', [('deleted', 'ps5_console_unavailable'), ('platform', 'ps5_console_not_ps5')])
