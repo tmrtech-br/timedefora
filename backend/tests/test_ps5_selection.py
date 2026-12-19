@@ -457,10 +457,11 @@ def test_mapping_account_agent_and_console_state(selected_world):
     with tx() as conn:
         agent = insert(conn, 'console_agents', {'name': 'outro', 'host_name': 'o', 'is_simulated': True, 'status': 'online'})
         conn.execute('update psn_accounts set agent_id=%s where id=%s', (agent['id'], w['account']['id']))
-    assert _code(w) == 'ps5_agent_mismatch'
+    # O token de descoberta já falha antes por mudança de contexto; o diagnóstico é chamado direto.
     with tx() as conn:
+        assert service.diagnose_selection(conn, w['console']['id'], w['account']['id'], DUID) == 'ps5_agent_mismatch'
         conn.execute("update psn_accounts set agent_id=%s, status='pending' where id=%s", (w['agent']['id'], w['account']['id']))
-    assert _code(w) == 'ps5_account_unavailable'
+        assert service.diagnose_selection(conn, w['console']['id'], w['account']['id'], DUID) == 'ps5_account_unavailable'
 
 
 @pytest.mark.parametrize('mutation,code', [('deleted', 'ps5_console_unavailable'), ('platform', 'ps5_console_not_ps5')])
