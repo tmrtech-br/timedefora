@@ -4,14 +4,15 @@ import DateFilter from '@/components/DateFilter';
 import styles from '../pagamentos/payments.module.css';
 import table from '@/components/ResponsiveTable.module.css';
 import StatusPanel from '@/components/StatusPanel';
+import ReservationDetails from '@/components/ReservationDetails';
 import { useConfirm } from '@/components/admin/common';
 import Link from 'next/link';
 import RequireAuth from '@/components/RequireAuth';
-import { Empty, ErrorBox, PageHeader, Skeleton, StatusPill } from '@/components/ui';
+import { Empty, ErrorBox, ModalShell, PageHeader, Skeleton, StatusPill } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { ApiError, post } from '@/lib/api';
 import { toast } from '@/components/Toaster';
-import { RESERVATION_STATUS, dateTime, moneyWithCents, time } from '@/lib/format';
+import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, moneyWithCents, time } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
 
 const initialFilters = { search: '', status: '', mode: '', from: '', to: '' };
@@ -34,6 +35,7 @@ function Sessoes() {
   const res = useApi<Reservation[]>('/me/reservations', 10000);
   const [draft, setDraft] = useState(initialFilters);
   const [filters, setFilters] = useState(initialFilters);
+  const [details, setDetails] = useState<Reservation | null>(null);
   const [endedId, setEndedId] = useState<string | null>(null);
   const [moreFilters, setMoreFilters] = useState(false);
   const [sure, confirmation] = useConfirm();
@@ -103,9 +105,19 @@ function Sessoes() {
                   <Link className="btn sm primary" href={`/checkout/${r.id}`}>Pagar</Link>
                   <button type="button" className="btn sm" title="Libera o horário para outros jogadores" onClick={() => void giveUp(r)}>Desistir</button></div>
                 : ['confirmed', 'active'].includes(r.status) ? <Link className="btn sm primary" href={`/sessoes/${r.id}`}>Sala de espera</Link>
-                : <Link className="btn sm" href={`/sessoes/${r.id}`}>Detalhes</Link>}</td></tr>
+                : <button type="button" className="btn sm" aria-haspopup="dialog" onClick={() => setDetails(r)}>Detalhes</button>}</td></tr>
           ))}</tbody></table></div>
       )}
+      {details && <ModalShell title="Detalhes da reserva" allowEscape onClose={() => setDetails(null)}>
+        <p>{details.game.title} · {details.console_name} · reserva {details.code}</p>
+        <StatusPill status={details.status} map={RESERVATION_STATUS} />
+        {(details.resolution_notes || details.cancel_reason) && <StatusPanel kind="warn" title={details.status === 'needs_resolution' ? 'Em análise pela equipe' : 'Motivo do encerramento'}><p>{details.resolution_notes || details.cancel_reason}</p></StatusPanel>}
+        <ReservationDetails reservation={details} />
+        {details.cancellation_request && <StatusPanel kind="info" title={`Solicitação de cancelamento: ${CANCEL_REQUEST_STATUS[details.cancellation_request.status] || details.cancellation_request.status}`}>
+          {details.cancellation_request.decision_notes && <p>{details.cancellation_request.decision_notes}</p>}
+        </StatusPanel>}
+        <div className="row" style={{ marginTop: 16 }}><Link className="btn primary" href={`/jogos/${details.game.slug}`}>{details.status === 'completed' ? 'Jogar de novo' : 'Reservar de novo'}</Link></div>
+      </ModalShell>}
       {confirmation}
     </>
   );

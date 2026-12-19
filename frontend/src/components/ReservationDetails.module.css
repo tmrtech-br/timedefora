@@ -1,0 +1,8 @@
+.details { max-width: 560px; }
+.details dl { margin: 0; display: grid; }
+.details dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line2); }
+.details dl > div:first-child { padding-top: 0; }
+.details dl > div:last-child { padding-bottom: 0; border-bottom: 0; }
+.details dt { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.details dt svg { flex: none; }
+.details dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
