@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
 
+from .. import turn
 from ..config import settings
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx, update
@@ -87,6 +88,12 @@ def _resolve_affected(conn, affected: list[dict], resolution: str | None, reason
 
 
 # ================================================================== visão geral
+@router.get('/turn-budget')
+def turn_budget(p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return turn.budget_status(conn)
+
+
 @router.get('/overview')
 def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), p: Principal = Depends(OPERATOR)):
     n = timeutil.now()

@@ -8,6 +8,7 @@ import threading
 from contextlib import contextmanager
 from datetime import timedelta
 
+from . import turn
 from .config import settings
 from .core import timeutil
 from .core.db import close_pool, get_pool, insert, tx
@@ -278,6 +279,9 @@ def tick() -> dict:
 
         _step(out, 'end_expired_sessions', _run_end_sessions)
     _step(out, 'dispatch_agent_cleanup', sessions.dispatch_agent_cleanup)
+    # Card 422: medição (rede) e avisos do teto TURN, fora das travas de reserva.
+    _step(out, 'turn_measurement', turn.refresh_measurement)
+    _step(out, 'turn_budget_alerts', turn.check_budget_alerts)
     # Fora de _tick_lock e das transações/travas de reserva: apenas despacha I/O em segundo plano.
     out['inventory_refreshes'] = _step(out, 'inventory_refresh', psapp_inventory.refresh_due)
     try:

@@ -48,6 +48,44 @@ com relay real não foram confirmados. Ambos os peers ainda recebem a lista comp
 Referência do contrato: [Cloudflare Generate Credentials](https://developers.cloudflare.com/realtime/turn/generate-credentials/).
 
 
+## Uso real e avisos — card #422
+
+Com `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_ANALYTICS_API_TOKEN`, o worker consulta a
+cada 15 min a soma `egressBytes` do mês (GraphQL `callsTurnUsageAdaptiveGroups`,
+conta inteira) e o teto passa a valer: **medido + 10% + reservas ainda abertas ou
+encerradas há menos de 2 h**. Se a consulta falhar, a última medição boa vale por até
+6 h; depois disso, ou sem chave, volta o cálculo por reserva. Resposta vazia, formato
+estranho ou zero havendo sessões que usaram o relé contam como falha. Os 10% e as 2 h
+são margens escolhidas sem dado de atraso da Cloudflare: comparar com o painel dela
+na primeira semana.
+
+Administradores recebem aviso (sino + e-mail) em 70% e no esgotamento (quando não cabe
+mais 1 h), um de cada por mês, e no máximo um por dia se a medição parar. O painel
+`/admin` mostra o cartão "Relé de vídeo — mês atual". O mês é UTC (zera às 21h de
+Brasília do último dia).
+
+### Como o owner cria a chave só de leitura
+
+1. Entrar em <https://dash.cloudflare.com/profile/api-tokens> → **Create Token** →
+   **Create Custom Token** → **Get started**.
+2. Nome: `timedefora-turn-leitura`. Em **Permissions**: `Account` →
+   `Account Analytics` → `Read`. Não adicionar mais nenhuma permissão.
+3. Em **Account Resources**: `Include` → somente a conta do relé.
+4. **Continue to summary** → **Create Token**. A chave aparece uma única vez.
+5. O **Account ID** está na página inicial da conta (também aparece na URL:
+   `dash.cloudflare.com/<account-id>`).
+6. No PC da API, no **mesmo usuário do Windows que roda a API** (a proteção DPAPI é
+   por usuário), na pasta onde está o `Iniciar-Api.ps1`:
+
+   ```powershell
+   Read-Host 'Account ID' | Set-Content cloudflare-account-id.txt
+   Read-Host 'Token' -AsSecureString | ConvertFrom-SecureString | Set-Content turn-analytics-token.dpapi
+   ```
+
+Nunca enviar a chave por chat, e-mail ou commit. Antes de reiniciar a API com a chave,
+aplicar a **migration 110** (autorização do owner); reiniciar só sem sessões ativas.
+Para desligar, apagar os dois arquivos e reiniciar.
+
 ## Espectador — card #360
 
 O grant autenticado recebe credenciais efêmeras somente após a admissão pela

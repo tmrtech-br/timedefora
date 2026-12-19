@@ -26,3 +26,6 @@ agent/data/
 output/
 .playwright-cli/
 logs/
+# Segredos operacionais locais (DPAPI e IDs da Cloudflare)
+scripts/ops/*.dpapi
+scripts/ops/*-id.txt
