@@ -224,3 +224,85 @@ def test_window_reports_source_key_and_nonkey_mean_sizes():
     row = d.snapshot()
     assert row['source_keyframe_mean_bytes'] == 1000
     assert row['source_p_mean_bytes'] == 200
+
+
+def test_idr_arrival_and_rtp_gap_type_correlate_without_payload_retention(monkeypatch):
+    from consoleagent import media_telemetry as m
+    from test_h264_repasse import track, SPS, PPS, IDR
+    now = [100.0]
+    monkeypatch.setattr(m.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(m.time, 'monotonic_ns', lambda: int(now[0] * 1e9))
+    buffer, t = track()
+    d = VideoDiagnostics()
+    d._measure_collection = True
+    t.video_diagnostics = d
+    assert buffer.push(SPS + PPS + IDR)
+    d.set_rtp_au_type(m.h264_au_type([b'\x7c\x85\x11']))
+    d.rtp_sent(100)
+    now[0] += .2
+    d.rtp_sent(100)
+    now[0] += 9.8
+    assert buffer.push(SPS + PPS + IDR)
+    row = d.snapshot()
+    assert row['rtp_gap_max_ms'] == pytest.approx(200)
+    assert row['rtp_gap_max_au_type'] == 'I'
+    assert row['source_idrs'] == [dict(at_s=100.0, size_bytes=len(SPS + PPS + IDR), interval_ms=None),
+                                  dict(at_s=110.0, size_bytes=len(SPS + PPS + IDR), interval_ms=10000)]
+    assert m.h264_au_type([b'\x41\x11']) == 'P'
+    assert m.h264_au_type([b'\x78\x00\x02\x65\x01']) == 'I'
+    assert m.h264_au_type([b'\x67\x01']) is None
+    assert IDR.hex() not in str(row)
+
+
+def test_loop_lag_probe_reuses_scheduler_and_cancels():
+    from consoleagent.media_telemetry import LoopLagProbe
+    from types import SimpleNamespace
+    handles = []
+    class Handle:
+        cancelled = False
+        def cancel(self): self.cancelled = True
+    class Loop:
+        def time(self): return 10.0
+        def call_at(self, when, callback, expected):
+            handle = Handle()
+            handles.append((when, callback, expected, handle))
+            return handle
+    seen = []
+    probe = LoopLagProbe(Loop(), seen.append).start()
+    assert len(handles) == 1 and handles[0][0] == pytest.approx(10.1)
+    handles[0][1](handles[0][2])
+    assert seen == [pytest.approx(10.1)] and len(handles) == 2
+    probe.cancel()
+    assert handles[1][3].cancelled
+    handles[1][1](handles[1][2])
+    assert len(handles) == 2
+
+
+def test_loop_stalls_records_timestamps_and_overflow():
+    d = VideoDiagnostics()
+    d._measure_collection = True
+    for i in range(260): d.loop_delay(i, .06)
+    d.loop_delay(300, .01)
+    row = d.snapshot()
+    assert row['loop_stalls_gt50ms_n'] == 260
+    assert row['loop_stalls_gt50ms'][0] == {'at_s': 0, 'delay_ms': 60}
+    assert len(row['loop_stalls_gt50ms']) == 256 and row['loop_stalls_overflow'] == 4
+
+
+@pytest.mark.asyncio
+async def test_hub_close_cancels_standalone_shared_loop_probe():
+    import asyncio
+    from types import SimpleNamespace
+    from consoleagent.media_telemetry import LoopLagProbe
+    from consoleagent.webrtc import WebRtcHub
+    calls = []
+    probe = LoopLagProbe(asyncio.get_running_loop(), calls.append).start()
+    async def close(): pass
+    hub = WebRtcHub()
+    entry = {'session_id': 's1', 'pc': SimpleNamespace(close=close), 'video': None, 'audio': None,
+             'loop_delay_probe': probe}
+    hub.peers['c1'] = entry
+    await hub.close('c1')
+    await entry['closing_task']
+    await asyncio.sleep(.15)
+    assert probe.closed and calls == []

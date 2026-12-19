@@ -124,7 +124,7 @@ class EncodedH264Buffer:
             if 5 in types:
                 now = time.monotonic()
                 for track in tuple(self.idr_tracks):
-                    track.idr_arrived(now)
+                    track.idr_arrived(now, len(raw))
             if len(self._frames) >= self._limit:
                 self._invalidate()
             if self._needs_idr and (5 not in types or self._parameters.keys() != {7, 8}):
@@ -229,10 +229,16 @@ class EncodedH264Buffer:
                             'primeiro_pacote_enviado=true pedido_pacote_ms=%s idr_pacote_ms=%s',
                             self._elapsed(self.idr_requested_at, now), self._elapsed(arrival, now))
 
-            def idr_arrived(self, now):
+            def idr_arrived(self, now, size):
                 if self.readyState != 'live':
                     return
                 self.idr_arrival = now
+                diagnostics = getattr(self, 'video_diagnostics', None)
+                if diagnostics is not None and getattr(diagnostics, '_measure_collection', False):
+                    try:
+                        diagnostics.source_idr(now, size)
+                    except Exception:
+                        log.debug('IDR measurement unavailable.', exc_info=True)
                 log.info('h264_repasse causa=idr_chegada nal=5 desde_inicio_ms=%.1f pedido_idr_ms=%s',
                          (now - self.start) * 1000, self._elapsed(self.idr_requested_at, now))
 

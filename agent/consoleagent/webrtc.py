@@ -1114,9 +1114,13 @@ class WebRtcHub:
                 diagnostics = VideoDiagnostics(udp_host=True)
             diagnostics.snapshot()  # Start one common window at attachment, before fallback decisions.
             entry['video_diagnostics_task'] = asyncio.create_task(report_video_diagnostics(diagnostics))
-        if diagnostics is not None and getattr(diagnostics, '_measure_collection', False):
-            from .media_telemetry import observe_loop_delay
-            entry['loop_delay_task'] = asyncio.create_task(observe_loop_delay(diagnostics))
+        if performance is None and diagnostics is not None and getattr(diagnostics, '_measure_collection', False):
+            from .media_telemetry import LoopLagProbe
+            loop = asyncio.get_running_loop()
+            def record_loop_delay(expected):
+                now = loop.time()
+                diagnostics.loop_delay(now, max(0, now - expected))
+            entry['loop_delay_probe'] = LoopLagProbe(loop, record_loop_delay).start()
         decoded = make_link_video_track(link, self.max_width, diagnostics=diagnostics,
                                         frame_driven=self.video_frame_driven_enabled)
         ps5_1080p = getattr(link, 'video_max_width', 0) == 1920
@@ -1410,8 +1414,8 @@ class WebRtcHub:
             e['resource_watchdog'] = asyncio.get_running_loop().call_later(self.resource_cleanup_timeout, expire)
         if e.get('performance') is not None:
             e['performance'].close()
-        if e.get('loop_delay_task') is not None:
-            e['loop_delay_task'].cancel()
+        if e.get('loop_delay_probe') is not None:
+            e['loop_delay_probe'].cancel()
         if e.get('video_diagnostics_task') is not None:
             e['video_diagnostics_task'].cancel()
         if e.get('video_series_task') is not None:

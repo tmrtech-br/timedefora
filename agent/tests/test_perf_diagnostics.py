@@ -146,10 +146,24 @@ def test_executor_wait_is_measured(tmp_path):
     async def run():
         loop = asyncio.get_running_loop()
         loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
-        blocker = loop.run_in_executor(None, time.sleep, .25)
+        release = threading.Event()
+        entered = threading.Event()
+        def block():
+            entered.set()
+            release.wait(3)
+        blocker = loop.run_in_executor(None, block)
+        assert entered.wait(2)
         perf = start_performance(True, tmp_path, 'ps5', loop)
-        await asyncio.sleep(.3)
+        try:
+            deadline = loop.time() + 2
+            while perf._probe is None and loop.time() < deadline:
+                await asyncio.sleep(.01)
+            assert perf._probe is not None and not perf._probe.done()
+            await asyncio.sleep(.08)
+        finally:
+            release.set()
         await blocker
+        await asyncio.wait_for(perf._probe, 2)
         row = perf._window_snapshot()
         assert row['executor_wait_n'] >= 1
         assert row['executor_wait_max_ms'] > 50
@@ -463,3 +477,22 @@ def test_real_handler_overflow_counted_once_and_preserves_stop(tmp_path, monkeyp
     assert handler._waiting and len(handler._queue) == 0
     assert perf._window_snapshot()['receiver_overflow_n'] == 1
     perf.close()
+
+
+def test_perf_probe_records_video_window_and_cleanup(tmp_path):
+    async def run():
+        loop = asyncio.get_running_loop()
+        perf = start_performance(True, tmp_path, 'ps5', loop, flags={'video_diagnostics': True})
+        probe = perf._handle
+        assert probe is not None and not probe.closed
+        perf._tick(loop.time() - .08)
+        row = perf.snapshot()
+        assert row['loop_delay_max_ms'] >= 80
+        assert row['loop_stalls_gt50ms_n'] == 1
+        assert len(row['loop_stalls_gt50ms']) == 1
+        finish(perf)
+        assert probe.closed
+        row = perf.snapshot()
+        names = {block['name'] for block in row['periodic_blocks']}
+        assert {'video_diagnostics', 'perf_summary'} <= names
+    asyncio.run(run())

@@ -316,12 +316,9 @@ class PerformanceDiagnostics(VideoDiagnostics):
         self._loop = loop
         self._window_at = loop.time()
         self._probe_at = 0
-        self._schedule()
+        from .media_telemetry import LoopLagProbe
+        self._handle = LoopLagProbe(loop, self._tick).start()
         return self
-
-    def _schedule(self):
-        expected = self._loop.time() + .1
-        self._handle = self._loop.call_at(expected, self._tick, expected)
 
     def _tick(self, expected):
         if self._closed.is_set():
@@ -329,6 +326,7 @@ class PerformanceDiagnostics(VideoDiagnostics):
         try:
             now = self._loop.time()
             self.measure('loop_lag', now - expected)
+            self.loop_delay(now, max(0, now - expected))
             self._attach_receiver()
             executor = getattr(self._loop, '_default_executor', None)
             work_queue = getattr(executor, '_work_queue', None)
@@ -353,8 +351,6 @@ class PerformanceDiagnostics(VideoDiagnostics):
                 self._window_at = now
         except Exception:
             self.count('erros_coletor_n')
-        finally:
-            self._schedule()
 
     def _executor_probe(self, submitted):
         if not self._closed.is_set():
