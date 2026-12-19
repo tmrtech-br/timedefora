@@ -1,0 +1,28 @@
+/** Único método de conexão oferecido no seletor do console (card 385). Os demais seguem implementados e salvos, apenas ocultos. */
+export const VISIBLE_CONNECTION_METHOD = 'remote_play_native';
+
+type MethodLike = { method: string };
+
+/**
+ * Métodos exibidos no seletor: somente Remote Play nativo. Um console que já foi salvo com outro método
+ * mantém esse método visível, para o formulário não perder o valor nem apagar a configuração existente.
+ */
+export function visibleConnectionMethods<T extends MethodLike>(methods: T[] | null | undefined, savedMethod: string | undefined): T[] {
+  return (methods ?? []).filter((x) => x.method === VISIBLE_CONNECTION_METHOD
+    || (x.method === savedMethod && savedMethod !== 'unconfigured'));
+}
+
+/** Publicar jogo pela aba de detecção: só equipe com nível admin, jogo detectado, aprovado e ainda não publicado. */
+export function canPublishDetectedGame(game: {
+  title_id?: string | null; detected_at?: string | null; detection_approved_at?: string | null; game_status?: string | null;
+}): boolean {
+  return Boolean(game.title_id && game.detected_at && game.detection_approved_at) && game.game_status !== 'published';
+}
+
+export function canStaffPublishGames(me: { roles: string[]; permission_overrides?: Record<string, boolean> } | null | undefined): boolean {
+  if (!me) return false;
+  const overrides = me.permission_overrides ?? {};
+  return me.roles.some((role) => role === 'admin' || role === 'superadmin')
+    && overrides['level:admin'] !== false
+    && overrides['action:PATCH:/admin/games/{gid}'] !== false;
+}

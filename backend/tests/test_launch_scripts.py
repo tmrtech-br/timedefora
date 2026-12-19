@@ -142,3 +142,18 @@ def test_delete_assignment_hides_game_from_detection_even_with_expired_link_and_
     assert len(games) == 1
     assert games[0]['game_id'] == str(gid)
     assert games[0]['title_id'] == 'PPSA12345'
+
+
+def test_card385_list_exposes_game_status_and_publish_updates_it(world):
+    api, _ = admin_api()
+    cid = world['console']['id']
+    gid = world['game']['id']
+    with tx() as conn:
+        conn.execute("update games set status='draft' where id=%s", (gid,))
+    games = {g['game_id']: g for g in api.get(f'/admin/consoles/{cid}/launch-scripts').json()['games']}
+    assert games[str(gid)]['game_status'] == 'draft'
+
+    published = api.patch(f'/admin/games/{gid}', json={'status': 'published'})
+    assert published.status_code == 200, published.text
+    games = {g['game_id']: g for g in api.get(f'/admin/consoles/{cid}/launch-scripts').json()['games']}
+    assert games[str(gid)]['game_status'] == 'published'

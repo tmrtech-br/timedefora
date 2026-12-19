@@ -24,6 +24,7 @@ import {
 } from '@/components/console-edit/ConsoleEditShell';
 import { del, get, patch, post, put, safeErrorMessage, type ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { visibleConnectionMethods } from '@/lib/consoleMethods';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
 import InstalledGames, { linkState, type Inventory, type PendingInstalledGame } from '@/components/owner/InstalledGames';
@@ -469,7 +470,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         <fieldset disabled={ownerReadOnly} className="owner-readonly-fieldset">
         
         <Field label="Método (obrigatório)" help="Define a integração usada para transmitir vídeo e enviar comandos ao console."><select value={m} onChange={(e) => set('method', e.target.value)}>
-          {methods?.filter((x) => x.method === savedMethod || !['simulated', 'native_remote_play'].includes(x.method)).map((x) => <option key={x.method} value={x.method} disabled={!x.applicable}>{x.label}{!x.applicable ? ' — não aplicável a esta plataforma' : ''}</option>)}</select></Field>
+          {m === 'unconfigured' && <option value="unconfigured" disabled>Selecione o método</option>}
+          {visibleConnectionMethods(methods, savedMethod).map((x) => <option key={x.method} value={x.method} disabled={!x.applicable}>{x.label}{!x.applicable ? ' — não aplicável a esta plataforma' : ''}</option>)}</select></Field>
         {m === 'remote_play_chiaki' && cfg.network_route !== 'lan' && <Alert inline kind="warn"><span><b>Console em outra rede (pela internet):</b> mais atraso e menos estabilidade que na rede local;
           ligar o console do modo de repouso pode não funcionar; o PS4 deve ficar em modo de repouso com "Permanecer conectado à Internet" ativo. Indicado para testes — para clientes, prefira um agente na mesma rede do console.</span></Alert>}
         {info && <Alert inline key={m} kind={info.status === 'simulated' ? 'warn' : 'info'}><span><b>{info.label}</b> · {info.operational ? 'operacional' : 'NÃO validado com hardware'}<br />{info.guide}</span></Alert>}
@@ -701,14 +703,17 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         <DataTable rows={c.tests as unknown as Record<string, unknown>[]} empty="Nenhum teste executado." cols={[['Teste', (r) => (
           <details>
             <summary>{TESTS.find(([type]) => type === r.test_type)?.[1] ?? String(r.test_type)}</summary>
-            <dl>
-              <dt>Objetivo</dt><dd>{TEST_DETAILS[String(r.test_type)]?.[0]}</dd>
-              <dt>Resultado</dt><dd>{RESULT_PT[String(r.result)] ?? String(r.result)}</dd>
-              <dt>Duração</dt><dd>{typeof r.duration_ms === 'number' ? `${r.duration_ms} ms` : 'Indisponível'}</dd>
-              {Boolean(r.network_route) && <><dt>Rota</dt><dd>{String(r.network_route)}</dd></>}
-              <dt>Registro do adaptador</dt><dd>{String(r.message)}</dd>
-              {r.result !== 'passed' && <><dt>Possíveis causas</dt><dd>{TEST_DETAILS[String(r.test_type)]?.[1]}</dd></>}
-            </dl>
+            <div className="test-detail">
+              <h4 className="test-detail-title">Detalhes do teste</h4>
+              <dl className="test-detail-list">
+                <div><dt>Objetivo</dt><dd>{TEST_DETAILS[String(r.test_type)]?.[0]}</dd></div>
+                <div><dt>Resultado</dt><dd>{RESULT_PT[String(r.result)] ?? String(r.result)}</dd></div>
+                <div><dt>Duração</dt><dd>{typeof r.duration_ms === 'number' ? `${r.duration_ms} ms` : 'Indisponível'}</dd></div>
+                {Boolean(r.network_route) && <div><dt>Rota</dt><dd>{String(r.network_route)}</dd></div>}
+                <div><dt>Registro do adaptador</dt><dd>{String(r.message)}</dd></div>
+                {r.result !== 'passed' && <div><dt>Possíveis causas</dt><dd>{TEST_DETAILS[String(r.test_type)]?.[1]}</dd></div>}
+              </dl>
+            </div>
           </details>
         )], ['Resultado', (r) => <StatusPill status={String(r.result)} />],
           ['Simulado', (r) => (r.simulated ? 'sim' : 'não')], ['Mensagem', (r) => String(r.message)], ['Quando', (r) => dateTime(String(r.run_at))]]} />

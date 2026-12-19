@@ -242,6 +242,7 @@ function renderCloudSuspension(error, listing = false) {
     './AdminHeader': { default: () => null },
     '@/lib/api': apiMod,
     '@/lib/auth': { useAuth: () => ({ me: null }) },
+    '@/lib/consoleMethods': { visibleConnectionMethods: (m) => m || [], canPublishDetectedGame: () => false, canStaffPublishGames: () => false },
     '@/lib/hooks': { useApi: () => ({ data: null, error, loading: false, reload: async () => {}, setData: () => {} }) },
     '@/lib/format': { dateTime: () => '', money: () => '' },
     './common': {

@@ -6,15 +6,17 @@ import { ArrowDown, ArrowUp, Camera, CircleHelp, FlaskConical, Plus, Save, Trash
 import { Alert, ErrorBox, Field, Loading, ModalShell, StatusPill } from '@/components/ui';
 import ConsoleStateGuide from '@/components/owner/ConsoleStateGuide';
 import switchStyles from '@/app/configuracoes/settings.module.css';
-import { del, get, post, put } from '@/lib/api';
+import { del, get, patch, post, put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
+import { useAuth } from '@/lib/auth';
+import { canPublishDetectedGame, canStaffPublishGames } from '@/lib/consoleMethods';
 import { recognizeGames, type RecognitionProgress } from '@/lib/recognizeGames';
 // MEL-0058: reconhecimento em lote pausado por decisão do dono até a correção ser validada no console.
 const RECOGNIZE_ALL_PAUSED = true;
 
 type RefImage = { png: string; width: number };
-type GameScript = { game_id: string; title: string; slug: string; steps: string[]; images: Record<string, RefImage>; updated_at: string | null;
+type GameScript = { game_id: string; title: string; slug: string; game_status?: string | null; steps: string[]; images: Record<string, RefImage>; updated_at: string | null;
   title_id: string | null; title_name: string | null; settle_seconds: number | null; evidence_png: string | null; detected_at: string | null;
   detection_submitted_at?: string | null; detection_approved_at?: string | null; detection_notes?: string | null };
 type ScriptList = { console: { id: string; name: string; platform_code: string }; games: GameScript[]; agent_ready: boolean; buttons: string[];
@@ -380,7 +382,10 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
   onSaved: () => Promise<void>; onAdvanced?: () => void;
 }) {
   const staff = base.startsWith('/admin');
+  const { me } = useAuth();
   const detected = Boolean(game.title_id && game.detected_at);
+  const gamePublished = game.game_status === 'published';
+  const canPublish = staff && canStaffPublishGames(me) && canPublishDetectedGame(game);
   const [job, setJob] = useState<{ kind: 'detect' | 'test'; result: AgentResult; started: number; log: { at: string; text: string }[] }>();
   const [code, setCode] = useState(game.title_id ?? '');
   const [codeWarning, setCodeWarning] = useState<string>();
@@ -433,6 +438,10 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
       throw e;
     }
   });
+  const publishGame = () => run(async () => {
+    await patch(`/admin/games/${game.game_id}`, { status: 'published' });
+    await onSaved();
+  }, 'Jogo publicado no catálogo.');
   const saveTitle = (g: Seen, fromDetection: boolean) => run(async () => {
     await put(`${base}/launch-scripts/${game.game_id}/title`, { title_id: g.title_id, title_name: g.title_name, from_detection: fromDetection });
     setJob(undefined); await onSaved();
@@ -480,7 +489,12 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
         {running && job?.kind === 'test' ? 'Testando…' : 'Testar abertura'}</button>}
       {job && <button className="btn sm" onClick={() => setOpen(true)}>{running ? 'Ver andamento' : 'Ver resumo'}</button>}
       {onAdvanced && <button className="btn sm" onClick={onAdvanced}>Roteiro avançado</button>}
+      {staff && gamePublished && <StatusPill status="p" map={{ p: 'Jogo publicado' }} tone="green" />}
+      {canPublish && <button className="btn sm" disabled={busy || running} onClick={() => void publishGame()}
+        title="Publica este jogo no catálogo (mesma ação de Catálogo > Jogos)">Publicar</button>}
     </div>
+    {staff && !gamePublished && detected && !game.detection_approved_at && <p className="small muted" style={{ margin: 0 }}>
+      Aprove o reconhecimento para poder publicar este jogo.</p>}
     <div className="launch-manual">
       <div className="row" style={{ gap: 8 }}>
         <label className={`${switchStyles.switchRow} owner-switch-row`}>
