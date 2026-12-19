@@ -281,7 +281,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .skeleton { background: linear-gradient(90deg, #1a1630 0%, #241e40 50%, #1a1630 100%); background-size: 200% 100%; animation: sk 1.2s infinite; border-radius: 10px; }
 @keyframes sk { to { background-position: -200% 0; } }
 table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.table th, .table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.table th, .table td { text-align: justify; text-align-last: start; word-break: normal; overflow-wrap: normal; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+@media (max-width: 700px) { .table th, .table td { text-align: start; } }
 .table th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
 .table-wrap { overflow-x: auto; }
 .grid2 > .card { min-width: 0; }
