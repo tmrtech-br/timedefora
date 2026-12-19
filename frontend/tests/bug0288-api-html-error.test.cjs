@@ -36,6 +36,7 @@ function loadModule(relPath, imports = {}) {
     Date,
     require: (name) => {
       if (name in imports) return imports[name];
+      if (name === 'react-dom') return { createPortal: (child) => child };
       if (name === 'next/link') return (props) => jsx('a', props);
       throw new Error(`Import inesperado: ${name}`);
     },

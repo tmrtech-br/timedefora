@@ -35,7 +35,7 @@ async function mock(page: Page, role: 'admin' | 'owner') {
 
 async function openAdminEditor(page: Page) {
   await page.goto('/admin/consoles');
-  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  await page.getByRole('button', { name: /^Ações de/ }).first().click(); await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Dados do console/ })).toBeVisible();
 }
 

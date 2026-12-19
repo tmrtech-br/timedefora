@@ -24,7 +24,7 @@ test('Card 383: coluna Conta PSN alinha à esquerda indicador Cloud vinculado co
 
   // Coluna Ações mantém DropdownActions dentro de .console-actions com rótulo acessível
   assert.match(consolesSrc, /className="console-actions"[\s\S]*?<DropdownActions label=\{`Ações de \$\{String\(r\.name\)\}`\}/);
-  assert.match(commonSrc, /placeholder = 'Selecione uma ação'/);
+  assert.match(commonSrc, /aria-haspopup="menu"/);
   assert.match(commonSrc, /aria-label=\{label\}/);
 
   // Seletor de ações na grid de consoles não estica para 100% da coluna

@@ -276,7 +276,7 @@ test.describe('Resumo de console — RegistrationSummary e ConsoleSummary (propr
 
     await page.goto('/admin/consoles');
     await expect(page.getByText('PS5 Sala 01')).toBeVisible();
-    await page.getByRole('combobox', { name: /^Ações de/ }).selectOption({ label: 'Ver' });
+    await page.getByRole('button', { name: /^Ações de/ }).click(); await page.getByRole('menuitem', { name: 'Ver', exact: true }).click();
 
     const modal = page.getByRole('dialog', { name: 'PS5 Sala 01' });
     await expect(modal).toBeVisible();

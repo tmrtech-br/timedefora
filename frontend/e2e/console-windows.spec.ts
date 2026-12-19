@@ -131,7 +131,7 @@ test('vincula 3 jogos no mesmo período, mostra erro inline persistente na recus
   await setupRoutes(page);
 
   await page.goto('/admin/consoles');
-  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  await page.getByRole('button', { name: /^Ações de/ }).first().click(); await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
   await page.getByRole('button', { name: /Vínculo de jogos/ }).first().click();
 
   const panel = page.getByRole('tabpanel', { name: 'Vínculo de jogos' });

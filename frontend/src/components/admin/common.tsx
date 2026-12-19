@@ -127,11 +127,18 @@ export function DropdownActions({ actions, disabled, loading = false, loadingLab
 
   useEffect(() => {
     if (!position) return;
-    const focusFirst = window.setTimeout(() => menu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus(), 0);
+    const focusFirst = window.setTimeout(() => menu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true }), 0);
     const dismiss = (event: PointerEvent) => {
       if (!trigger.current?.contains(event.target as Node) && !menu.current?.contains(event.target as Node)) setPosition(null);
     };
-    const close = () => setPosition(null);
+    const close = (event: Event) => {
+      if (event.type === 'scroll' && menu.current?.contains(event.target as Node)) return;
+      const rect = trigger.current?.getBoundingClientRect();
+      if (!rect) { setPosition(null); return; }
+      const width = Math.min(240, window.innerWidth - 16);
+      const height = Math.min(actions.length * 44 + 16, window.innerHeight - 16);
+      setPosition({ left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)), top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)) });
+    };
     document.addEventListener('pointerdown', dismiss);
     window.addEventListener('scroll', close, true);
     window.addEventListener('resize', close);
@@ -141,11 +148,12 @@ export function DropdownActions({ actions, disabled, loading = false, loadingLab
       window.removeEventListener('scroll', close, true);
       window.removeEventListener('resize', close);
     };
-  }, [position]);
+  }, [Boolean(position), actions.length]);
 
   function execute(action: DropdownActionItem) {
     if (isDisabled || inFlightRef.current || action.disabled) return;
     setPosition(null);
+    trigger.current?.focus({ preventScroll: true });
     inFlightRef.current = true;
     try {
       const result = action.execute();
@@ -174,7 +182,7 @@ export function DropdownActions({ actions, disabled, loading = false, loadingLab
   return <div className={`dropdown-actions${isLoading ? ' is-loading' : ''}`}>
     <button ref={trigger} type="button" className="btn sm dropdown-actions-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(position)} aria-busy={isLoading || undefined} disabled={isDisabled} onClick={openMenu}>{placeholder ? placeholder : <span aria-hidden="true">•••</span>}</button>
     {isLoading && <span className="dropdown-actions-indicator" role="status" aria-live="polite" aria-label={loadingLabel}><span className="dropdown-actions-spinner spin" aria-hidden="true" /></span>}
-    {position && createPortal(<div ref={menu} className="dropdown-actions-menu" role="menu" style={{ top: position.top, left: position.left }} onKeyDown={(event) => {
+    {position && createPortal(<div ref={menu} className="dropdown-actions-menu" role="menu" style={{ top: position.top, left: position.left, maxHeight: window.innerHeight - position.top - 8 }} onKeyDown={(event) => {
       if (event.key === 'Escape') { event.preventDefault(); setPosition(null); trigger.current?.focus(); }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
         event.preventDefault();
@@ -182,10 +190,10 @@ export function DropdownActions({ actions, disabled, loading = false, loadingLab
         if (!items.length) return;
         const current = items.indexOf(document.activeElement as HTMLButtonElement);
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-        items[next].focus();
+        items[next].focus({ preventScroll: true });
       }
       if (event.key === 'Tab') setPosition(null);
-    }}>{actions.map((action) => <button key={action.id} type="button" role="menuitem" disabled={action.disabled} onClick={() => execute(action)}>{action.label}</button>)}</div>, document.body)}
+    }}>{actions.map((action) => <button key={action.id} type="button" role="menuitem" disabled={action.disabled} onClick={() => execute(action)}>{action.label}</button>)}</div>, trigger.current?.closest('dialog[open]') ?? document.body)}
   </div>;
 }
 
