@@ -772,3 +772,92 @@ async def test_late_encoder_factory_receives_selected_relay_ceiling(monkeypatch)
         await hub.close('c1')
         for entry in hub._closing.get('c1', ()): await entry['closing_task']
         await peer.close()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled,remb,gpu_pct,used,expected', [
+    (True, 1_000_000, 10, 0, True),
+    (False, 1_000_000, 10, 0, False),
+    (True, 9_000_000, 10, 0, False),
+    (True, 1_000_000, 90, 0, False),
+    (True, 1_000_000, 10, 4, False),
+])
+async def test_estimador_baixo_reuses_n12_limits_and_session_ceiling(monkeypatch, enabled, remb, gpu_pct, used, expected):
+    import threading
+    from collections import Counter, deque
+    from types import SimpleNamespace
+    import consoleagent.webrtc as webrtc
+    import consoleagent.n12_slots as registry
+    from consoleagent.config import N12Config
+    clock = [100.0]
+    class Track:
+        readyState = 'live'; fallback = False; recoverable = True
+        n12_recovery_ready = False; last_change = None; n8_remb_enabled = False
+        _state_lock = threading.RLock(); bandwidth_samples = deque()
+        def use_fallback(self, reason):
+            self.fallback = True; self.last_change = clock[0]; self.cause = reason
+    track = Track()
+    sender = SimpleNamespace(_RTCRtpSender__rtt=None)
+    encoder = SimpleNamespace(max_bitrate=8_000_000, session_ceiling=8_000_000, target_bitrate=6_000_000)
+    context = {'config': N12Config(enabled=True, n12_estimador_teto=enabled), 'fps': 30,
+               'compatible': True, 'metrics': Counter(), 'encoders': [encoder]}
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    slots = registry.NvencSlots()
+    held = [slots.try_acquire(30) for _ in range(used)]
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', slots)
+    async def fake_thread(fn, *args): return {'nvenc_pct': gpu_pct}
+    async def fake_sleep(seconds):
+        clock[0] += seconds
+        track.bandwidth_samples.clear()
+        track.bandwidth_samples.append((clock[0], 8_400_000, remb))
+        track.n12_remb = (clock[0], remb)
+        if clock[0] <= 111: assert not track.fallback
+        if clock[0] >= 112: track.readyState = 'ended'
+    monkeypatch.setattr(webrtc.asyncio, 'to_thread', fake_thread)
+    monkeypatch.setattr(webrtc.asyncio, 'sleep', fake_sleep)
+    await webrtc.n12_control(track, sender, context)
+    assert track.fallback is expected
+    assert context['metrics']['estimador_baixo'] == int(expected)
+    assert encoder.session_ceiling == (4_500_000 if expected else 8_000_000)
+
+
+def test_estimador_flag_validation():
+    from consoleagent.config import N12Config, ConfigError
+    assert not N12Config().n12_estimador_teto
+    with pytest.raises(ConfigError):
+        N12Config.from_local({'n12_estimador_teto': 1})
+
+@pytest.mark.asyncio
+async def test_estimador_respects_cooldown_after_return_to_passthrough(monkeypatch):
+    import threading
+    from collections import Counter, deque
+    from types import SimpleNamespace
+    import consoleagent.webrtc as webrtc
+    import consoleagent.n12_slots as registry
+    from consoleagent.config import N12Config
+    clock = [100.0]
+    class Track:
+        readyState = 'live'; fallback = True; recoverable = True
+        n12_recovery_ready = False; last_change = 100.0; n8_remb_enabled = False
+        _state_lock = threading.RLock(); bandwidth_samples = deque()
+        def use_fallback(self, reason): self.fallback = True; self.last_change = clock[0]
+    track = Track()
+    sender = SimpleNamespace(_RTCRtpSender__rtt=None)
+    context = {'config': N12Config(enabled=True, n12_estimador_teto=True), 'fps': 30,
+               'compatible': True, 'metrics': Counter(), 'encoders': []}
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
+    async def fake_thread(fn, *args): return {'nvenc_pct': 10}
+    async def fake_sleep(seconds):
+        clock[0] += seconds
+        if clock[0] == 101:
+            track.fallback = False; track.last_change = 101.0
+        track.bandwidth_samples.clear()
+        track.bandwidth_samples.append((clock[0], 8_400_000, 1_000_000))
+        track.n12_remb = (clock[0], 1_000_000)
+        if clock[0] <= 161: assert not track.fallback
+        if clock[0] == 162: track.readyState = 'ended'
+    monkeypatch.setattr(webrtc.asyncio, 'to_thread', fake_thread)
+    monkeypatch.setattr(webrtc.asyncio, 'sleep', fake_sleep)
+    await webrtc.n12_control(track, sender, context)
+    assert track.fallback
+    assert context['metrics']['estimador_baixo'] == 1

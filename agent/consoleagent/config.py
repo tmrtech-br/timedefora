@@ -28,6 +28,7 @@ class N12Config:
     cooldown_seconds: float = 60.0
     max_sample_gap: float = 2.0
     n12_relay_cap: bool = False
+    n12_estimador_teto: bool = False
     relay_cap_kbps: int = 4500
 
     @classmethod
@@ -39,6 +40,8 @@ class N12Config:
         value = cls(**raw)
         if type(value.enabled) is not bool:
             raise ConfigError('n12_auto_video.enabled deve ser booleano.')
+        if type(value.n12_estimador_teto) is not bool:
+            raise ConfigError('n12_auto_video.n12_estimador_teto deve ser booleano.')
         if type(value.n12_relay_cap) is not bool:
             raise ConfigError('n12_auto_video.n12_relay_cap deve ser booleano.')
         if type(value.relay_cap_kbps) is not int or not 1000 <= value.relay_cap_kbps <= 10000:
