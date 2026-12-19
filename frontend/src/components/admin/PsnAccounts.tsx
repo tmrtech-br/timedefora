@@ -1,16 +1,9 @@
 'use client';
 import SonyLoginForm from '@/components/SonyLoginForm';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
-  ChevronRight,
   Gamepad2,
-  Link2,
-  RefreshCw,
-  Search,
-  ShieldCheck,
-  Smartphone,
   Unlink,
 } from 'lucide-react';
 import { Alert, Field, Modal, StatusPill } from '@/components/ui';
@@ -19,7 +12,8 @@ import { api, ApiError, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { DataTable, NewRecord, useAction, useDelete } from './common';
 import { dateTime } from '@/lib/format';
-import PsAppLinkWizard, { APP_LINK_LABEL, APP_LINK_VERSION, friendlyError } from '@/components/PsAppLinkWizard';
+import PsnLinkWizard from '@/components/PsnLinkWizard';
+import { APP_LINK_LABEL, APP_LINK_VERSION, friendlyError } from '@/components/PsAppLinkWizard';
 import { useFeatures } from '@/lib/features';
 import { executeUnlinkSonyPs5, getPs5ActionState, type PsnPlatform } from '@/lib/psnAccountActions';
 import styles from './PsnAccounts.module.css';
@@ -29,6 +23,7 @@ type Account = Record<string, unknown> & {
   id: string; agent_id: string | null; agent_name: string | null; label: string; status: string;
   online_id: string | null; last_check_at: string | null; last_error: string; platforms?: Platform[];
   agent_action?: 'pending' | 'disabled' | 'delete' | null; agent_action_until?: string | null; app_link_status?: string; app_link_cleanup_pending?: boolean;
+  sony_tested?: boolean; ps5_queried?: boolean;
 };
 type Agent = { id: string; name: string; is_simulated: boolean };
 type PsnDevice = { platform: string; duid: string; name: string; remoteplay_enabled: boolean };
@@ -51,19 +46,10 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [unlinkPassword, setUnlinkPassword] = useState('');
   const [passwordFieldKey, setPasswordFieldKey] = useState(0);
-  const [appLink, setAppLink] = useState<'link' | 'revoke'>();
   const appLinkOn = useFeatures()?.psapp_link_enabled === true;
   const path = `/admin/psn-accounts/${account.id}`;
   const canTestPs4 = Boolean(account.agent_id && account.status !== 'disabled');
   const ps5 = getPs5ActionState(account, { appLinkOn, busy });
-  const ids = {
-    sonyHeading: useId(),
-    appHeading: useId(),
-    queryHeading: useId(),
-    sonyDesc: useId(),
-    appDesc: useId(),
-    queryDesc: useId(),
-  };
 
   useEffect(() => () => { setUnlinkPassword(''); }, []);
 
@@ -114,14 +100,6 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
     return response.message || 'Autenticação PSN validada.';
   });
 
-  const queryPs5Devices = () => execute('Consultar PS5', async () => {
-    const response = await post<{ devices: PsnDevice[] }>(path + '/devices');
-    return <DataTable rows={response.devices} empty="Nenhum PS5 retornado pela Sony." cols={[
-      ['Nome', (item) => item.name], ['Remote Play', (item) => item.remoteplay_enabled ? 'Habilitado' : 'Indisponível'],
-      ['DUID', (item) => <code>{item.duid}</code>],
-    ]} />;
-  });
-
   const confirmPs5SonyUnlink = () => execute('Desvincular Sony', async () => {
     const password = unlinkPassword;
     setUnlinkPassword('');
@@ -147,32 +125,6 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
     return outcome.message;
   }, { closeUnlinkOnStart: false });
 
-  const sonyDesc = ps5.sonyLinked
-    ? (account.online_id ? `Conta autenticada como ${account.online_id}.` : 'Conta Sony autenticada no agente.')
-    : !account.agent_id
-      ? 'Associe um agente Windows para vincular a conta Sony.'
-      : account.status === 'expired'
-        ? 'O login Sony expirou. Refaça o vínculo da conta Sony para reativar a autenticação.'
-        : account.status === 'error'
-          ? 'O vínculo Sony apresentou erro. Refaça o vínculo da conta Sony.'
-          : 'Vincule a conta Sony no agente para liberar a autenticação.';
-
-  const appDesc = ps5.appCleanupPending
-    ? 'Limpeza pendente no agente. Conclua a remoção antes de vincular novamente.'
-    : ps5.appActive
-      ? (ps5.sonyLinked
-        ? 'Vínculo ativo com o PlayStation App.'
-        : 'Vínculo ativo com o PlayStation App. Você pode desvincular o App ou refazer o vínculo Sony.')
-      : ps5.sonyLinked
-        ? 'Necessário para habilitar a consulta e a abertura de jogos no PS5.'
-        : 'Disponível após concluir o vínculo da Conta Sony.';
-
-  const queryDesc = ps5.queryPs5.disabled
-    ? (appLinkOn
-      ? 'Exige Conta Sony e PlayStation App vinculados.'
-      : 'Exige Conta Sony vinculada para consultar o console.')
-    : 'Lista os consoles PS5 disponíveis nesta conta.';
-
   return <Modal title={`Ações da conta ${account.label}`} onClose={() => { if (!busy) onClose(); }} allowEscape>
     <div className="stack">
       <div className={styles.consoleBar}>
@@ -190,136 +142,15 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
       </div>
 
       {platform === 'PS5' && <>
-        <ol className={styles.flowBar} aria-label="Fluxo de vínculos do PS5">
-          <li className={`${styles.flowItem} ${ps5.steps.sony === 'done' ? styles.flowDone : styles.flowCurrent}`}>
-            <span className={styles.flowNum} aria-hidden="true">{ps5.steps.sony === 'done' ? <CheckCircle2 size={14} /> : '1'}</span>
-            <span>Conta Sony</span>
-          </li>
-          {appLinkOn && <>
-            <li aria-hidden="true" className={styles.flowSep}><ChevronRight size={16} /></li>
-            <li className={`${styles.flowItem} ${ps5.steps.app === 'done' ? styles.flowDone : ps5.steps.app === 'pending_cleanup' ? styles.flowWarn : ps5.steps.app === 'current' ? styles.flowCurrent : ''}`}>
-              <span className={styles.flowNum} aria-hidden="true">{ps5.steps.app === 'done' ? <CheckCircle2 size={14} /> : '2'}</span>
-              <span>PlayStation App</span>
-            </li>
-          </>}
-          <li aria-hidden="true" className={styles.flowSep}><ChevronRight size={16} /></li>
-          <li className={`${styles.flowItem} ${ps5.steps.query === 'done' ? styles.flowDone : ''}`}>
-            <span className={styles.flowNum} aria-hidden="true">{ps5.steps.query === 'done' ? <CheckCircle2 size={14} /> : appLinkOn ? '3' : '2'}</span>
-            <span>Consultar PS5</span>
-          </li>
-        </ol>
-
-        <div className={`${styles.stepsGrid}${appLinkOn ? '' : ` ${styles.stepsGridTwo}`}`}>
-          <section
-            aria-labelledby={ids.sonyHeading}
-            className={`${styles.stepCard} ${ps5.sonyLinked ? styles.stepCardDone : styles.stepCardCurrent}`}
-          >
-            <div className={styles.stepBody}>
-              <div className={styles.stepHead}>
-                <h3 id={ids.sonyHeading} className={styles.stepTitle}>Conta Sony</h3>
-                <span className={`pill ${ps5.sonyLinked ? 'green' : styles.pillMuted}`}>{ps5.sonyStatusLabel}</span>
-              </div>
-              <p id={ids.sonyDesc} className={styles.stepDesc}>{sonyDesc}</p>
-            </div>
-            <div className={styles.actionRowTwo}>
-              <button
-                type="button"
-                className={`btn ${styles.actionBtn} ${ps5.sonyAction.variant === 'danger' ? `danger psn-unlink ${styles.actionBtnDanger}` : `primary ${styles.actionBtnPrimary}`}`}
-                disabled={ps5.sonyAction.disabled}
-                aria-describedby={ids.sonyDesc}
-                onClick={() => {
-                  if (ps5.sonyAction.mode === 'unlink') {
-                    setResult(undefined);
-                    setUnlinkPassword('');
-                    setConfirmUnlink(true);
-                  } else {
-                    void startSonyLink('Vincular Sony');
-                  }
-                }}
-              >
-                {ps5.sonyAction.mode === 'unlink'
-                  ? <Unlink size={16} aria-hidden="true" />
-                  : <Link2 size={16} aria-hidden="true" />}
-                <span>{ps5.sonyAction.label}</span>
-              </button>
-              <button
-                type="button"
-                className={`btn ${styles.actionBtn} ${styles.actionBtnSecondary}`}
-                disabled={ps5.testAuth.disabled}
-                aria-describedby={ids.sonyDesc}
-                onClick={() => void testAuth()}
-              >
-                <ShieldCheck size={16} aria-hidden="true" />
-                <span>{ps5.testAuth.label}</span>
-              </button>
-            </div>
-          </section>
-
-          {appLinkOn && <section
-            aria-labelledby={ids.appHeading}
-            className={`${styles.stepCard} ${ps5.steps.app === 'done' ? styles.stepCardDone : ps5.steps.app === 'pending_cleanup' ? styles.stepCardWarn : ps5.steps.app === 'current' ? styles.stepCardCurrent : styles.stepCardLocked}`}
-          >
-            <div className={styles.stepBody}>
-              <div className={styles.stepHead}>
-                <h3 id={ids.appHeading} className={styles.stepTitle}>PlayStation App</h3>
-                <span className={`pill ${ps5.appActive ? 'green' : ps5.appCleanupPending ? 'amber' : styles.pillMuted}`}>{ps5.appStatusLabel}</span>
-              </div>
-              <p id={ids.appDesc} className={styles.stepDesc}>{appDesc}</p>
-            </div>
-            <div className={styles.actionRowOne}>
-              <button
-                type="button"
-                className={`btn ${styles.actionBtn} ${ps5.appAction.variant === 'danger' ? `danger psn-unlink ${styles.actionBtnDanger}` : `primary ${styles.actionBtnPrimary}`}`}
-                disabled={ps5.appAction.disabled}
-                aria-describedby={ids.appDesc}
-                onClick={() => {
-                  setConfirmUnlink(false);
-                  setUnlinkPassword('');
-                  setAppLink(ps5.appAction.mode === 'link' ? 'link' : 'revoke');
-                }}
-              >
-                {ps5.appAction.mode === 'cleanup'
-                  ? <RefreshCw size={16} aria-hidden="true" />
-                  : ps5.appAction.mode === 'revoke'
-                    ? <Unlink size={16} aria-hidden="true" />
-                    : <Smartphone size={16} aria-hidden="true" />}
-                <span>{ps5.appAction.label}</span>
-              </button>
-            </div>
-          </section>}
-
-          <section
-            aria-labelledby={ids.queryHeading}
-            className={`${styles.stepCard} ${ps5.steps.query === 'done' ? styles.stepCardDone : styles.stepCardLocked}`}
-          >
-            <div className={styles.stepBody}>
-              <div className={styles.stepHead}>
-                <h3 id={ids.queryHeading} className={styles.stepTitle}>Consultar PS5</h3>
-                <span className={`pill ${ps5.steps.query === 'done' ? 'cyan' : styles.pillMuted}`}>{ps5.queryStatusLabel}</span>
-              </div>
-              <p id={ids.queryDesc} className={styles.stepDesc}>{queryDesc}</p>
-            </div>
-            <div className={styles.actionRowOne}>
-              <button
-                type="button"
-                className={`btn ${styles.actionBtn} ${styles.actionBtnQuery}`}
-                disabled={ps5.queryPs5.disabled}
-                aria-describedby={ids.queryDesc}
-                onClick={() => void queryPs5Devices()}
-              >
-                <Search size={16} aria-hidden="true" />
-                <span>{ps5.queryPs5.label}</span>
-              </button>
-            </div>
-          </section>
-        </div>
-
-        {canImport && <div className={styles.utilityRow}>
-          <button type="button" className="btn sm" disabled={busy || !account.agent_id || account.status === 'disabled'} onClick={() => execute('Importar Chiaki', async () => {
+        <PsnLinkWizard scope="admin" account={account} appLinkOn={appLinkOn} onChanged={onChange} extra={<>
+          {ps5.sonyLinked && <button type="button" className="btn danger psn-unlink" disabled={busy} onClick={() => {
+            setResult(undefined); setUnlinkPassword(''); setConfirmUnlink(true);
+          }}><Unlink size={16} aria-hidden="true" /> Desvincular Sony</button>}
+          {canImport && <button type="button" className="btn sm" disabled={busy || !account.agent_id || account.status === 'disabled'} onClick={() => execute('Importar Chiaki', async () => {
             await post(path + '/import/chiaki'); await onChange();
             return 'Credencial importada. Execute o teste de autenticação.';
-          })}>Importar Chiaki</button>
-        </div>}
+          })}>Importar Chiaki</button>}
+        </>} />
 
         {confirmUnlink && <form
           className={styles.confirmCard}
@@ -410,7 +241,6 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
           setLoginUrl(''); setRedirect(''); await onChange();
           return 'Conta vinculada à PSN.';
         })} />}
-      {appLink && <PsAppLinkWizard base={path} accountLabel={account.label} mode={appLink} onClose={() => setAppLink(undefined)} onChanged={() => { void onChange(); }} />}
       {busy && <p role="status">Executando ação…</p>}
       {result && <section className="card stack psn-action-result" role={result.error ? 'alert' : 'status'}>
         <h3>{result.label}</h3><div className={result.error ? 'err' : undefined}>{result.content}</div>
@@ -431,6 +261,7 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
   const [draft, setDraft] = useState(FILTERS);
   const [filters, setFilters] = useState(FILTERS);
   const [actionAccountId, setActionAccountId] = useState<string | null>(null);
+  const [newAccountId, setNewAccountId] = useState<string | null>(null);
   const { run, msg, busy } = useAction();
   const deletion = useDelete();
   const refresh = async () => { await accounts.reload(); onAccountsChanged?.(); };
@@ -455,9 +286,11 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
           </select></Field>
         </div>
         <div><button className="btn primary" disabled={busy || !agentId || newLabel.trim().length < 2} onClick={() => run(async () => {
-          await post('/admin/psn-accounts', { label: newLabel.trim(), agent_id: agentId });
+          const created = await post<{ id: string }>('/admin/psn-accounts', { label: newLabel.trim(), agent_id: agentId });
           setNewLabel(''); await refresh(); close();
-        }, 'Conta cadastrada. Use Ações para vincular à Sony.')}>Cadastrar conta</button></div>
+          // Cards 386/387: o cadastro segue direto para o assistente de vínculo (Conta Sony > PlayStation App > Consultar PS5).
+          setNewAccountId(created.id); setActionAccountId(created.id);
+        }, 'Conta cadastrada. Siga o assistente para vincular à Sony.')}>Cadastrar conta</button></div>
       </>}</NewRecord>
       <section className="card stack">
         <h2>Contas vinculadas ao agente</h2>
@@ -485,6 +318,8 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
           ...(appLinkOn ? [['PlayStation App', (a: Account) => a.platforms?.includes('PS5')
             ? <><StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL} tone={a.app_link_status === 'active' ? 'green' : 'amber'} />
             {a.app_link_cleanup_pending && <div className="small muted">Limpeza no agente pendente</div>}</> : '—'] as [string, (a: Account) => ReactNode]] : []),
+          ['Consulta PS5', (a) => a.platforms?.includes('PS5')
+            ? <StatusPill status={a.ps5_queried ? 'ok' : 'pending'} map={{ ok: 'Concluída', pending: 'Pendente' }} tone={a.ps5_queried ? 'green' : 'amber'} /> : '—'],
           ['Estado', (a) => <div className="stack"><StatusPill status={a.status} map={STATUS} />
             {a.agent_action && <Alert inline kind="warn">Aguardando confirmação do agente.
               Retome {a.agent_action === 'delete' ? 'a exclusão' : a.agent_action === 'disabled' ? 'a desvinculação' : 'a reativação'}.
@@ -506,8 +341,8 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
         ]} />
         {rows?.filter((a) => a.last_error).map((a) => <div className="small muted" key={a.id}>{a.label}: {a.last_error}</div>)}
       </section>
-      {account && <AccountActions key={account.id} account={account} initialPlatform={filters.platform || initialPlatform}
-        canImport={Boolean(options.data?.chiaki_import_enabled)} onChange={refresh} onClose={() => setActionAccountId(null)} />}
+      {account && <AccountActions key={account.id} account={account} initialPlatform={account.id === newAccountId ? 'PS5' : filters.platform || initialPlatform}
+        canImport={Boolean(options.data?.chiaki_import_enabled)} onChange={refresh} onClose={() => { setActionAccountId(null); setNewAccountId(null); }} />}
     </div>
   );
 }

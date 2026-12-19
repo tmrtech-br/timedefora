@@ -19,6 +19,8 @@ type AccountState = {
   platforms: ('PS4' | 'PS5')[];
   app_link_status: 'incomplete' | 'active' | 'revoked';
   app_link_cleanup_pending: boolean;
+  sony_tested: boolean;
+  ps5_queried: boolean;
 };
 
 type MockOptions = {
@@ -43,8 +45,11 @@ async function setupAdminMock(page: Page, opts: MockOptions = {}) {
     platforms: ['PS5'],
     app_link_status: 'incomplete',
     app_link_cleanup_pending: false,
+    sony_tested: false,
+    ps5_queried: false,
     ...opts.initial,
   };
+  if (opts.initial?.status === 'linked' && opts.initial.sony_tested === undefined) state.sony_tested = true;
   const calls: { method: string; path: string; body: unknown }[] = [];
   let revision = 3;
 
@@ -90,6 +95,7 @@ async function setupAdminMock(page: Page, opts: MockOptions = {}) {
         return reply({ code: 'agent_unreachable', detail: 'O agente não respondeu ao desativar.' }, 502);
       }
       if (next) state.status = next;
+      if (next === 'disabled') { state.sony_tested = false; state.ps5_queried = false; }
       return reply(state);
     }
     if (path === `/api/admin/psn-accounts/${ACCOUNT_ID}/login/start`) {
@@ -101,12 +107,15 @@ async function setupAdminMock(page: Page, opts: MockOptions = {}) {
       }
       state.status = 'linked';
       state.online_id = 'JogadorPS5';
+      state.sony_tested = false;
       return reply(state);
     }
     if (path === `/api/admin/psn-accounts/${ACCOUNT_ID}/test`) {
+      state.sony_tested = true;
       return reply({ ok: true, message: 'Token Sony validado.' });
     }
     if (path === `/api/admin/psn-accounts/${ACCOUNT_ID}/devices`) {
+      state.ps5_queried = true;
       return reply({
         ok: true,
         devices: [{ platform: 'PS5', duid: 'PS5-DUID-01', name: 'PS5 da Sala', remoteplay_enabled: true }],
@@ -146,6 +155,7 @@ async function setupAdminMock(page: Page, opts: MockOptions = {}) {
     if (path === `/api/admin/psn-accounts/${ACCOUNT_ID}/app-link/revoke`) {
       revision += 1;
       state.app_link_status = 'revoked';
+      state.ps5_queried = false;
       state.app_link_cleanup_pending = Boolean(opts.revokeLeavesCleanupPending);
       return reply({ state: 'revoked', revision, cleanup_pending: state.app_link_cleanup_pending });
     }
@@ -161,43 +171,16 @@ async function openActionsModal(page: Page) {
   return page.getByRole('dialog', { name: /Ações da conta Conta PS5 Principal/ });
 }
 
-test('CT01, CT02, CT03, CT04 e CT07: ciclo completo PS5 com persistência ao reabrir e recarregar', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 860 });
-  await setupAdminMock(page);
-  const dialog = await openActionsModal(page);
+const tab = (dialog: ReturnType<Page['getByRole']>, name: string) => dialog.getByRole('button', { name: new RegExp(`^Etapa \\d: ${name}`) }).first();
 
-  // CT01: sem vínculos -> somente Vincular Sony habilitado; sem botão Desvincular separado
-  await expect(dialog.getByRole('button', { name: 'Desvincular', exact: true })).toHaveCount(0);
-  const sonyBtn = dialog.getByRole('button', { name: 'Vincular Sony', exact: true });
-  const testBtn = dialog.getByRole('button', { name: 'Testar autenticação', exact: true });
-  const appBtn = dialog.getByRole('button', { name: 'Vincular PlayStation App', exact: true });
-  const queryBtn = dialog.getByRole('button', { name: 'Consultar PS5', exact: true });
+async function fillPaste(dialog: ReturnType<Page['getByRole']>, value: string) {
+  await dialog.getByRole('button', { name: /Iniciar login Sony|Gerar novo login Sony/ }).click();
+  await dialog.getByLabel('Cole a URL aqui e valide.').fill(value);
+  await dialog.getByRole('button', { name: 'Validar e testar login' }).click();
+}
 
-  await expect(sonyBtn).toBeEnabled();
-  await expect(testBtn).toBeDisabled();
-  await expect(appBtn).toBeDisabled();
-  await expect(queryBtn).toBeDisabled();
-  const initialSonyBox = await sonyBtn.boundingBox();
-
-  // CT02: vincular Sony habilita Desvincular Sony (na mesma posição), Testar autenticação e Vincular PlayStation App; Consultar PS5 continua bloqueado
-  await sonyBtn.click();
-  await dialog.getByLabel('URL completa de retorno da Sony').fill('https://example.test/redirect?code=ok-334');
-  await dialog.getByRole('button', { name: 'Concluir vínculo', exact: true }).click();
-  await expect(dialog.getByText('Conta vinculada à PSN.')).toBeVisible();
-
-  const unlinkSonyBtn = dialog.getByRole('button', { name: 'Desvincular Sony', exact: true });
-  await expect(unlinkSonyBtn).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Vincular Sony', exact: true })).toHaveCount(0);
-  await expect(testBtn).toBeEnabled();
-  await expect(appBtn).toBeEnabled();
-  await expect(queryBtn).toBeDisabled();
-
-  // Mesma posição horizontal/vertical do botão Sony alternado
-  const afterSonyBox = await unlinkSonyBtn.boundingBox();
-  expect(Math.abs((afterSonyBox?.x ?? 0) - (initialSonyBox?.x ?? 0))).toBeLessThanOrEqual(4);
-
-  // CT03: vincular PlayStation App habilita Consultar PS5 e muda botão para Desvincular PlayStation App
-  await appBtn.click();
+async function linkApp(page: Page, dialog: ReturnType<Page['getByRole']>) {
+  await dialog.getByRole('button', { name: 'Vincular PlayStation App', exact: true }).click();
   const wizard = page.getByRole('dialog', { name: /Vincular PlayStation App/ });
   await wizard.getByRole('button', { name: 'Começar agora' }).click();
   await wizard.getByRole('switch', { name: /autorizo o vínculo/ }).check();
@@ -207,40 +190,52 @@ test('CT01, CT02, CT03, CT04 e CT07: ciclo completo PS5 com persistência ao rea
   await wizard.getByLabel('Sua senha').fill('Senha-admin-1');
   await wizard.getByRole('button', { name: 'Confirmar e consultar a conta' }).click();
   await wizard.getByRole('button', { name: 'É a minha conta, vincular' }).click();
-  await expect(wizard.getByText('PlayStation App vinculado.')).toBeVisible();
+  await expect(wizard.locator('b', { hasText: 'PlayStation App vinculado.' })).toBeVisible();
   await wizard.getByRole('button', { name: 'Concluir' }).click();
+}
 
-  const unlinkAppBtn = dialog.getByRole('button', { name: 'Desvincular PlayStation App', exact: true });
-  await expect(unlinkSonyBtn).toBeEnabled();
-  await expect(testBtn).toBeEnabled();
-  await expect(unlinkAppBtn).toBeEnabled();
-  await expect(queryBtn).toBeEnabled();
+test('CT01-CT04 e CT07: ciclo completo PS5 (Sony testada, App, consulta) com persistência ao recarregar e revogação só do App', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await setupAdminMock(page);
+  const dialog = await openActionsModal(page);
 
-  await queryBtn.click();
-  await expect(dialog.getByText('PS5 da Sala')).toBeVisible();
+  // CT01: sem vínculos, só a etapa Conta Sony está aberta
+  await expect(dialog.getByRole('button', { name: 'Desvincular Sony', exact: true })).toHaveCount(0);
+  await expect(tab(dialog, 'PlayStation App')).toBeDisabled();
+  await expect(tab(dialog, 'Consultar PS5')).toBeDisabled();
+  await fillPaste(dialog, 'https://example.test/redirect?code=ok-334');
 
-  // CT07: fechar/reabrir modal e recarregar página preservam o estado real
-  await dialog.getByRole('button', { name: 'Fechar' }).click();
+  // CT02: login Sony + teste automático libera o PlayStation App; consulta continua bloqueada
+  await expect(dialog.getByText('testado com sucesso')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Desvincular Sony', exact: true })).toBeEnabled();
+  await expect(tab(dialog, 'Consultar PS5')).toBeDisabled();
+
+  // CT03: PlayStation App vinculado libera a consulta
+  await linkApp(page, dialog);
+  await expect(tab(dialog, 'Consultar PS5')).toBeEnabled();
+  await tab(dialog, 'Consultar PS5').click();
+  await dialog.getByRole('button', { name: 'Consultar PS5', exact: true }).click();
+  await expect(dialog.getByRole('list', { name: 'PS5 encontrados' })).toContainText('PS5 da Sala');
+  await expect(dialog.getByText('Vínculo PSN completo')).toBeVisible();
+
+  // CT07: recarregar preserva o estado real
   await page.reload();
   await page.getByRole('button', { name: 'Ações', exact: true }).click();
   const reopened = page.getByRole('dialog', { name: /Ações da conta Conta PS5 Principal/ });
-  await expect(reopened.getByRole('button', { name: 'Desvincular Sony', exact: true })).toBeEnabled();
-  await expect(reopened.getByRole('button', { name: 'Desvincular PlayStation App', exact: true })).toBeEnabled();
-  await expect(reopened.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeEnabled();
+  await expect(reopened.getByText('Vínculo PSN completo')).toBeVisible();
 
-  // CT04: desvincular só o PlayStation App mantém Sony e autenticação habilitados e bloqueia Consultar PS5
+  // CT04: desvincular só o PlayStation App mantém a Sony e bloqueia a consulta
+  await tab(reopened, 'PlayStation App').click();
   await reopened.getByRole('button', { name: 'Desvincular PlayStation App', exact: true }).click();
   const revokeDialog = page.getByRole('dialog', { name: /Desvincular o PlayStation App/ });
   await revokeDialog.getByLabel('Sua senha').fill('Senha-admin-1');
   await revokeDialog.getByRole('button', { name: 'Desvincular', exact: true }).click();
   const revokedDialog = page.getByRole('dialog', { name: /Vínculo removido/ });
   await expect(revokedDialog.getByText('Vínculo removido.')).toBeVisible();
-  await revokedDialog.getByRole('button', { name: 'Fechar' }).last().click();
-
+  await revokedDialog.getByRole('button', { name: 'Fechar' }).first().click();
   await expect(reopened.getByRole('button', { name: 'Desvincular Sony', exact: true })).toBeEnabled();
-  await expect(reopened.getByRole('button', { name: 'Testar autenticação', exact: true })).toBeEnabled();
   await expect(reopened.getByRole('button', { name: 'Vincular PlayStation App', exact: true })).toBeEnabled();
-  await expect(reopened.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
+  await expect(tab(reopened, 'Consultar PS5')).toBeDisabled();
 });
 
 test('CT05: desvincular Sony com PlayStation App ativo revoga o App antes do PATCH disabled e volta ao estado inicial', async ({ page }) => {
@@ -259,11 +254,9 @@ test('CT05: desvincular Sony com PlayStation App ativo revoga o App antes do PAT
   await confirmBtn.click();
 
   await expect(dialog.getByText('Conta Sony e PlayStation App desvinculados.')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Vincular Sony', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Testar autenticação', exact: true })).toBeDisabled();
-  await expect(dialog.getByRole('button', { name: 'Vincular PlayStation App', exact: true })).toBeDisabled();
-  await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
-
+  await expect(tab(dialog, 'Conta Sony')).toContainText('Pendente');
+  await expect(tab(dialog, 'PlayStation App')).toBeDisabled();
+  await expect(tab(dialog, 'Consultar PS5')).toBeDisabled();
   expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
     'POST /app-link/start',
     'GET /app-link/state',
@@ -275,9 +268,9 @@ test('CT05: desvincular Sony com PlayStation App ativo revoga o App antes do PAT
   await page.reload();
   await page.getByRole('button', { name: 'Ações', exact: true }).click();
   const reloaded = page.getByRole('dialog', { name: /Ações da conta Conta PS5 Principal/ });
-  await expect(reloaded.getByRole('button', { name: 'Vincular Sony', exact: true })).toBeEnabled();
-  await expect(reloaded.getByRole('button', { name: 'Vincular PlayStation App', exact: true })).toBeDisabled();
-  await expect(reloaded.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
+  await expect(reloaded.getByRole('button', { name: 'Iniciar login Sony' })).toBeEnabled();
+  await expect(tab(reloaded, 'PlayStation App')).toBeDisabled();
+  await expect(tab(reloaded, 'Consultar PS5')).toBeDisabled();
 });
 
 test('CT06: desvincular Sony sem PlayStation App volta ao estado inicial sem exigir senha', async ({ page }) => {
@@ -292,10 +285,8 @@ test('CT06: desvincular Sony sem PlayStation App volta ao estado inicial sem exi
   await confirmForm.getByRole('button', { name: 'Confirmar desvinculação' }).click();
 
   await expect(dialog.getByText('Conta Sony desvinculada.')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Vincular Sony', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Testar autenticação', exact: true })).toBeDisabled();
-  await expect(dialog.getByRole('button', { name: 'Vincular PlayStation App', exact: true })).toBeDisabled();
-  await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Iniciar login Sony' })).toBeEnabled();
+  await expect(tab(dialog, 'PlayStation App')).toBeDisabled();
   expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['PATCH ']);
 });
 
@@ -313,25 +304,20 @@ test('CT08: falhas não simulam sucesso nem deixam estado inconsistente (revoke 
 
   await expect(dialog.getByRole('alert')).toContainText('Verifique a senha');
   expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
-  // Estado permanece consistente (Sony e App ainda vinculados)
   await expect(dialog.getByRole('button', { name: 'Desvincular Sony', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Desvincular PlayStation App', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeEnabled();
+  await expect(tab(dialog, 'PlayStation App')).toBeEnabled();
+  await expect(tab(dialog, 'Consultar PS5')).toBeEnabled();
 });
 
 test('CT08b: falha ao concluir login Sony não habilita ações dependentes', async ({ page }) => {
   await setupAdminMock(page, { failLoginFinish: true });
   const dialog = await openActionsModal(page);
 
-  await dialog.getByRole('button', { name: 'Vincular Sony', exact: true }).click();
-  await dialog.getByLabel('URL completa de retorno da Sony').fill('https://example.test/redirect?code=expirado');
-  await dialog.getByRole('button', { name: 'Concluir vínculo', exact: true }).click();
-
+  await fillPaste(dialog, 'https://example.test/redirect?code=expirado');
   await expect(dialog.getByRole('alert')).toContainText('expirou');
-  await expect(dialog.getByRole('button', { name: 'Vincular Sony', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Testar autenticação', exact: true })).toBeDisabled();
-  await expect(dialog.getByRole('button', { name: 'Vincular PlayStation App', exact: true })).toBeDisabled();
-  await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Gerar novo login Sony' })).toBeEnabled();
+  await expect(tab(dialog, 'PlayStation App')).toBeDisabled();
+  await expect(tab(dialog, 'Consultar PS5')).toBeDisabled();
 });
 
 test('CT09: PS4 não exibe ações do PlayStation App e preserva o fluxo atual', async ({ page }) => {
@@ -358,9 +344,9 @@ test('#333 preservado: limpeza pendente no PS5 mantém botão repetível e exige
   });
   const dialog = await openActionsModal(page);
 
-  await expect(dialog.getByText('Limpeza pendente', { exact: true })).toBeVisible();
+  await expect(tab(dialog, 'PlayStation App')).toContainText('Limpeza pendente');
   await expect(dialog.getByRole('button', { name: 'Concluir limpeza do PlayStation App', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
+  await expect(tab(dialog, 'Consultar PS5')).toBeDisabled();
 
   await dialog.getByRole('button', { name: 'Desvincular Sony', exact: true }).click();
   const confirmForm = dialog.getByRole('form', { name: 'Confirmação de desvinculação Sony' });
@@ -368,7 +354,7 @@ test('#333 preservado: limpeza pendente no PS5 mantém botão repetível e exige
   await confirmForm.getByLabel('Sua senha').fill('Senha-admin-1');
   await confirmForm.getByRole('button', { name: 'Confirmar desvinculação' }).click();
 
-  await expect(dialog.getByRole('button', { name: 'Vincular Sony', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Iniciar login Sony' })).toBeEnabled();
   expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
     'POST /app-link/start',
     'GET /app-link/state',
@@ -377,7 +363,7 @@ test('#333 preservado: limpeza pendente no PS5 mantém botão repetível e exige
   ]);
 });
 
-test('psapp_link_enabled=false oculta PlayStation App e libera Consultar PS5 apenas com Sony vinculada', async ({ page }) => {
+test('psapp_link_enabled=false oculta PlayStation App e libera Consultar PS5 apenas com Sony testada', async ({ page }) => {
   await setupAdminMock(page, {
     psappLinkEnabled: false,
     initial: { status: 'linked', online_id: 'JogadorPS5', app_link_status: 'incomplete' },
@@ -386,7 +372,6 @@ test('psapp_link_enabled=false oculta PlayStation App e libera Consultar PS5 ape
 
   await expect(dialog.getByRole('button', { name: /PlayStation App/ })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Desvincular Sony', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Testar autenticação', exact: true })).toBeEnabled();
   await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeEnabled();
 });
 
@@ -405,7 +390,7 @@ test('ressalva 1: com psapp_link_enabled=false e App ativo, Desvincular Sony rev
   await confirmForm.getByRole('button', { name: 'Confirmar desvinculação' }).click();
 
   await expect(dialog.getByText('Conta Sony e PlayStation App desvinculados.')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Vincular Sony', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Iniciar login Sony' })).toBeEnabled();
   expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
     'POST /app-link/start',
     'GET /app-link/state',
@@ -438,70 +423,42 @@ test('ressalva 2: App ativo com Sony expirada permite desvincular o App ou refaz
   });
   const dialog = await openActionsModal(page);
 
-  await expect(dialog.getByText('O login Sony expirou.', { exact: false })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Vincular Sony', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Testar autenticação', exact: true })).toBeDisabled();
-  await expect(dialog.getByRole('button', { name: 'Desvincular PlayStation App', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
-
+  await expect(dialog.getByRole('button', { name: 'Iniciar login Sony' })).toBeEnabled();
+  await expect(tab(dialog, 'Consultar PS5')).toBeDisabled();
   // Desvincular o PlayStation App funciona mesmo com a Sony expirada
+  await tab(dialog, 'PlayStation App').click();
   await dialog.getByRole('button', { name: 'Desvincular PlayStation App', exact: true }).click();
   const revokeDialog = page.getByRole('dialog', { name: /Desvincular o PlayStation App/ });
   await revokeDialog.getByLabel('Sua senha').fill('Senha-admin-1');
   await revokeDialog.getByRole('button', { name: 'Desvincular', exact: true }).click();
   const revokedDialog = page.getByRole('dialog', { name: /Vínculo removido/ });
   await expect(revokedDialog.getByText('Vínculo removido.')).toBeVisible();
-  await revokedDialog.getByRole('button', { name: 'Fechar' }).last().click();
+  await revokedDialog.getByRole('button', { name: 'Fechar' }).first().click();
+  await expect(tab(dialog, 'PlayStation App')).toBeDisabled();
 
-  await expect(dialog.getByRole('button', { name: 'Vincular Sony', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Vincular PlayStation App', exact: true })).toBeDisabled();
-  await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
-
-  // Refazer o vínculo Sony reabilita Testar autenticação e Vincular PlayStation App
-  await dialog.getByRole('button', { name: 'Vincular Sony', exact: true }).click();
-  await dialog.getByLabel('URL completa de retorno da Sony').fill('https://example.test/redirect?code=relink-334');
-  await dialog.getByRole('button', { name: 'Concluir vínculo', exact: true }).click();
-
-  await expect(dialog.getByRole('button', { name: 'Desvincular Sony', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Testar autenticação', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Vincular PlayStation App', exact: true })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
+  // Refazer o vínculo Sony (com teste) reabilita o PlayStation App
+  await tab(dialog, 'Conta Sony').click();
+  await fillPaste(dialog, 'https://example.test/redirect?code=relink-334');
+  await expect(dialog.getByText('testado com sucesso')).toBeVisible();
+  await expect(tab(dialog, 'PlayStation App')).toBeEnabled();
+  await expect(tab(dialog, 'Consultar PS5')).toBeDisabled();
 });
 
-test('CT10: layout alinhado no desktop, acessível, tema escuro e sem overflow no mobile', async ({ page }) => {
+test('CT10: layout do assistente no desktop, acessível, tema escuro e sem overflow no mobile', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
   await setupAdminMock(page, {
-    initial: { status: 'linked', online_id: 'JogadorPS5', app_link_status: 'active' },
+    initial: { status: 'linked', online_id: 'JogadorPS5', app_link_status: 'active', ps5_queried: true },
   });
   const dialog = await openActionsModal(page);
 
-  // Fluxo de 3 etapas e identificação do console visíveis
-  const flow = dialog.getByRole('list', { name: 'Fluxo de vínculos do PS5' });
+  const flow = dialog.getByRole('list', { name: 'Etapas do vínculo PSN' });
   await expect(flow).toContainText('Conta Sony');
   await expect(flow).toContainText('PlayStation App');
   await expect(flow).toContainText('Consultar PS5');
   await expect(dialog.getByText('Agente Sala', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Desvincular Sony', exact: true })).toHaveClass(/danger/);
+  await expect(dialog.getByRole('button', { name: 'Desvincular Sony', exact: true }).locator('svg[aria-hidden="true"]')).toHaveCount(1);
 
-  // Quatro botões alinhados horizontalmente na mesma base no desktop
-  const buttons = [
-    dialog.getByRole('button', { name: 'Desvincular Sony', exact: true }),
-    dialog.getByRole('button', { name: 'Testar autenticação', exact: true }),
-    dialog.getByRole('button', { name: 'Desvincular PlayStation App', exact: true }),
-    dialog.getByRole('button', { name: 'Consultar PS5', exact: true }),
-  ];
-  const boxes = await Promise.all(buttons.map((b) => b.boundingBox()));
-  for (const box of boxes) {
-    expect(box).not.toBeNull();
-    expect(Math.abs((box?.y ?? 0) - (boxes[0]?.y ?? 0))).toBeLessThanOrEqual(4);
-  }
-
-  // Botões de desvinculação têm destaque vermelho e ícones decorativos aria-hidden
-  for (const unlinkBtn of [buttons[0], buttons[2]]) {
-    await expect(unlinkBtn).toHaveClass(/danger/);
-    await expect(unlinkBtn.locator('svg[aria-hidden="true"]')).toHaveCount(1);
-  }
-
-  // Mobile 390px sem overflow horizontal
   await page.setViewportSize({ width: 390, height: 844 });
   const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
   expect(noOverflow).toBe(true);

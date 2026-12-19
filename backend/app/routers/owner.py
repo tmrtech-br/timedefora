@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_flow, psapp_inventory
+from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_flow, psapp_inventory, psn_link_gates
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -137,13 +137,28 @@ def enrolled_owner(request: Request, p: Principal = Depends(invited_owner)) -> P
 @router.get('/psn-accounts')
 def accounts(p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
-        return jsonable(all_(conn, '''
+        rows = all_(conn, '''
             select a.id, a.label, a.online_id, a.status, a.last_check_at, a.agent_id, (a.sony_tested_at is not null) sony_tested,
                    coalesce(l.state,'incomplete') app_link_status,
-                   coalesce(l.cleanup_pending,false) app_link_cleanup_pending from psn_accounts a
+                   coalesce(l.cleanup_pending,false) app_link_cleanup_pending,
+                   ''' + psn_link_gates.recorded_sql('a', 'l') + ''' from psn_accounts a
             left join psapp_links l on l.psn_account_id=a.id
             where a.owner_user_id=%s order by a.label
-        ''', (p.user_id,)))
+        ''', (p.user_id,))
+        return jsonable(psn_link_gates.finish_rows(conn, rows))
+
+
+class Ps5QueryIn(BaseModel):
+    console_id: UUID | None = None
+
+
+@router.post('/psn-accounts/{account_id}/ps5-query')
+def query_ps5(account_id: UUID, body: Ps5QueryIn, p: Principal = Depends(enrolled_owner)):
+    """Etapa final do vínculo PSN: o servidor recusa a consulta fora de ordem (Sony testada e PlayStation App)."""
+    if body.console_id is not None:
+        with tx() as conn:
+            owned_console(conn, body.console_id, p.user_id)
+    return psn_accounts.query_ps5_devices(account_id, p.user_id, body.console_id)
 
 
 @router.get('/psn-accounts/{account_id}/app-link/notice')
@@ -890,11 +905,17 @@ def step2_state(conn, console_id) -> dict:
     tested = bool(sony and one(conn, 'select 1 from psn_accounts where id=%s and sony_tested_at is not null', (acc_id,)))
     if psapp_inventory.get_settings(conn).get('psapp_link_enabled') is True and c['platform_code'] == 'PS5':
         app = bool(acc_id and _psapp_active(conn, acc_id))
-        queried = bool(c['ps5_selection_id'] or c['owner_ps5_selection_id'] or ((c['owner_pending'] or {}).get('connection') or {}).get('ps5_selection_id'))
+        # Consulta PS5 do vínculo (card 387) ou console já escolhido numa consulta anterior.
+        queried = bool(c['ps5_selection_id'] or c['owner_ps5_selection_id'] or ((c['owner_pending'] or {}).get('connection') or {}).get('ps5_selection_id')
+                       or (acc_id and psn_link_gates.ps5_query_ok(conn, acc_id)))
     else:
         app, queried = True, True      # recurso desligado / PS4: não aplicável
+    # Perfil do console (card 387): proposta vigente (ainda não recusada) para a conta escolhida.
+    profile = bool(acc_id and one(conn, """select 1 from console_profiles cp join consoles c on c.physical_device_id=cp.physical_device_id
+                     where c.id=%s and cp.is_current and cp.profile_kind='padrao' and cp.psn_account_id=%s
+                       and cp.state not in ('recusado','retirado')""", (console_id, acc_id)))
     state = {'account_selected': bool(acc_id), 'sony_linked': sony, 'sony_tested': tested,
-             'psapp_linked': app and tested, 'ps5_queried': queried and app and tested}
+             'psapp_linked': app and tested, 'ps5_queried': queried and app and tested, 'profile_filled': profile}
     return {**state, 'can_continue': all(state.values())}
 
 

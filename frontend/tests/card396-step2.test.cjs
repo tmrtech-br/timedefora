@@ -37,9 +37,9 @@ test('Salvar e continuar: tudo validado libera; agente ainda pendente libera o q
 });
 
 test('lista de pendências e aviso de agente', () => {
-  assert.equal(step2Items(base, true).length, 5);
-  assert.equal(step2Items(base, false).length, 3);
-  assert.deepEqual(Array.from(step2Items(base, true).filter((i) => !i.done), (i) => i.key), ['psapp', 'ps5']);
+  assert.equal(step2Items(base, true).length, 6);
+  assert.equal(step2Items(base, false).length, 4);
+  assert.deepEqual(Array.from(step2Items(base, true).filter((i) => !i.done), (i) => i.key), ['psapp', 'ps5', 'profile']);
   assert.match(AGENT_PENDING_MESSAGE, /A equipe precisa liberar o agente/);
 });
 

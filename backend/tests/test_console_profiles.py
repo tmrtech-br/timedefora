@@ -27,7 +27,8 @@ def owned(world):
         insert(conn, 'owner_console_rates', {'console_id': world['console']['id'], 'min_minutes': 10,
                          'max_minutes': 120, 'rate_unit': 'minute', 'rate_cents': 100})
         account = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'owner_user_id': owner['id'],
-                         'label': 'QA', 'account_id': 'KgAAAAAAAAA=', 'status': 'linked'})
+                         'label': 'QA', 'account_id': 'KgAAAAAAAAA=', 'status': 'linked',
+                         'sony_tested_at': timeutil.now()})
     return {**world, 'owner': owner, 'account': account}
 
 

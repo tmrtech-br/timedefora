@@ -8,12 +8,17 @@ import { normalizeProfileName, profileNameError, type ConsoleProfile, type Conso
 import type { OwnerConsole, PsnAccount } from './shared';
 import styles from '@/components/consoleProfile.module.css';
 import { OwnerActionRecovery } from './OwnerActionRecovery';
+import ProfileTutorial, { ProfileLocked } from './ProfileTutorial';
 
 // Field injeta id/aria/required; validação própria conta pontos Unicode, como a API,
 // sem o limite nativo em unidades UTF-16 nem um contador incorreto para emojis.
 function ProfileNameInput(props: React.ComponentProps<'input'>) { return <input {...props} />; }
 
-export default function OwnerConsoleProfile({ console: c, accounts }: { console: OwnerConsole; accounts: PsnAccount[] | null }) {
+export default function OwnerConsoleProfile({ console: c, accounts, blockReason = '', onSaved }: {
+  console: OwnerConsole; accounts: PsnAccount[] | null;
+  /** Motivo pelo qual o preenchimento está bloqueado (vazio = liberado). O servidor também recusa. */
+  blockReason?: string; onSaved?: () => void;
+}) {
   const path = `/owner/consoles/${c.id}/profile`;
   const state = useApi<ConsoleProfileState>(path);
   const [editing, setEditing] = useState(false);
@@ -27,22 +32,24 @@ export default function OwnerConsoleProfile({ console: c, accounts }: { console:
   const [error, setError] = useState('');
   const [errorCode, setErrorCode] = useState('');
   const [saved, setSaved] = useState(false);
-  const eligible = accounts?.filter((a) => a.status === 'linked' && (!a.agent_id || a.agent_id === c.agent_id)) ?? [];
+  const eligible = accounts?.filter((a) => a.status === 'linked' && a.sony_tested !== false && (!a.agent_id || a.agent_id === c.agent_id)) ?? [];
 
   async function reload() {
     const result = await state.refresh();
     if (result?.ok) { setStale(false); setEditing(false); setError(''); setSaved(false); }
   }
   function edit() {
-    setDisplayName(state.data?.profile?.display_name ?? '');
-    setOnlineId(state.data?.profile?.psn_online_id ?? '');
     const linked = c.owner_requested_psn_account_id ?? c.psn_account_id;
-    setAccountId(eligible.some((a) => a.id === linked) ? linked! : eligible.length === 1 ? eligible[0].id : '');
+    const chosen = eligible.some((a) => a.id === linked) ? linked! : eligible.length === 1 ? eligible[0].id : '';
+    setDisplayName(state.data?.profile?.display_name ?? '');
+    // O Online ID já veio do vínculo Sony: sugerimos o valor, e a pessoa confere antes de enviar.
+    setOnlineId(state.data?.profile?.psn_online_id ?? eligible.find((a) => a.id === chosen)?.online_id ?? '');
+    setAccountId(chosen);
     setAttempted(false); setError(''); setSaved(false); setEditing(true);
   }
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setAttempted(true);
-    if (saving.current || stale || !state.data || profileNameError(displayName) || profileNameError(onlineId) || !eligible.some((a) => a.id === accountId)) return;
+    if (saving.current || stale || blockReason || !state.data || profileNameError(displayName) || profileNameError(onlineId) || !eligible.some((a) => a.id === accountId)) return;
     saving.current = true; setBusy(true); setError(''); setErrorCode(''); setSaved(false);
     try {
       const profile = await post<ConsoleProfile>(path, {
@@ -51,11 +58,11 @@ export default function OwnerConsoleProfile({ console: c, accounts }: { console:
       });
       // O POST devolve a nova versão; conflitos externos continuam exigindo recarga explícita.
       state.setData({ ...state.data, profile, version: profile.version });
-      setEditing(false); setSaved(true);
+      setEditing(false); setSaved(true); onSaved?.();
     } catch (err) {
       setErrorCode(err instanceof ApiError ? err.code : '');
       if (err instanceof ApiError && err.code === 'stale_profile') setStale(true);
-      else if (err instanceof ApiError && err.code === 'owner_terms_outdated') setError(err.message);
+      else if (err instanceof ApiError && ['owner_terms_outdated', 'sony_not_tested', 'psapp_not_linked'].includes(err.code)) setError(err.message);
       else setError('Não foi possível enviar o perfil. Confira o vínculo PSN e tente novamente.');
     } finally { saving.current = false; setBusy(false); }
   }
@@ -69,6 +76,8 @@ export default function OwnerConsoleProfile({ console: c, accounts }: { console:
     {saved && <p role="status">Perfil enviado para aprovação da equipe.</p>}
     {state.data && !state.error && <>
       <ConsoleProfileStatus data={state.data} />
+      {blockReason && <ProfileLocked reason={blockReason} />}
+      {(editing || !state.data.profile) && <ProfileTutorial platform={c.platform_code} />}
       {state.data.profile && <dl><dt>Nome na barra do console</dt><dd>{state.data.profile.display_name}</dd>
         <dt>Nome na PSN (Online ID)</dt><dd>{state.data.profile.psn_online_id}</dd></dl>}
       {editing &&
@@ -90,12 +99,12 @@ export default function OwnerConsoleProfile({ console: c, accounts }: { console:
             </select>
           </Field>
           {!eligible.length && <p className="small">Conclua o login Sony da conta PSN para enviar o perfil.</p>}
-          <div className="row"><button className="btn primary" disabled={busy || stale || !!state.error}>Enviar perfil para aprovação</button>
+          <div className="row"><button className="btn primary" disabled={busy || stale || !!state.error || !!blockReason}>Enviar perfil para aprovação</button>
             <button type="button" className="btn" disabled={busy} onClick={() => setEditing(false)}>Cancelar edição do perfil</button></div>
         </form>}
     </>}
     <div className="row">
-      {state.data && !state.error && !editing && <button type="button" className="btn" onClick={edit}>{state.data.profile ? 'Editar perfil' : 'Cadastrar perfil'}</button>}
+      {state.data && !state.error && !editing && <button type="button" className="btn" disabled={!!blockReason} title={blockReason || undefined} onClick={edit}>{state.data.profile ? 'Editar perfil' : 'Cadastrar perfil'}</button>}
       <button type="button" className="btn" disabled={busy || state.loading} onClick={() => void reload()}>Recarregar perfil</button>
     </div>
   </section>;
