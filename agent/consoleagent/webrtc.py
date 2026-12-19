@@ -480,7 +480,8 @@ def connect_passthrough_feedback(sender, track, *, max_bitrate=None):
             elif (isinstance(packet, RtcpPsfbPacket) and packet.fmt == RTCP_PSFB_PLI
                   and packet.media_ssrc == sender._ssrc):
                 track.report_damage('pli')
-        if ((not track.fallback or getattr(track, 'tolerant_enabled', False))
+        if ((not track.fallback or getattr(track, 'tolerant_enabled', False)
+             or getattr(track, 'n12_policy_enabled', False))
                 and isinstance(packet, RtcpPsfbPacket) and packet.fmt == RTCP_PSFB_APP):
             try:
                 bitrate, ssrcs = unpack_remb_fci(packet.fci)
@@ -488,6 +489,8 @@ def connect_passthrough_feedback(sender, track, *, max_bitrate=None):
                 pass
             else:
                 if sender._ssrc in ssrcs:
+                    if getattr(track, 'n12_policy_enabled', False):
+                        track.n12_remb = (time.monotonic(), bitrate)
                     track.apply_bandwidth(min(bitrate,max_bitrate) if max_bitrate is not None else bitrate)
         await handle_feedback(packet)
 
@@ -639,6 +642,8 @@ async def n12_control(track, sender, context):
     gpu, gpu_at = None, 0.0
     relay_since = None
     relay_last_sample = None
+    estimator_state = state
+    estimator_cap = False
     while track.readyState == 'live':
         now = time.monotonic()
         try:
@@ -653,7 +658,8 @@ async def n12_control(track, sender, context):
                 fresh = (feedback is not None and now - feedback[0] <= config.max_sample_gap
                          and loss is not None and now - loss[0] <= config.max_sample_gap
                          and type(rtt) in (int, float) and math.isfinite(rtt) and rtt >= 0)
-                bad = None if not fresh else (feedback[1] > feedback[2] * 1.15
+                bad = None if not fresh else (((feedback[2] > 0 or not config.n12_estimador_teto)
+                      and feedback[1] > feedback[2] * 1.15)
                       or loss[1] >= config.loss_percent or rtt * 1000 >= config.rtt_ms)
                 if (bad and getattr(track, 'n8_remb_enabled', False)
                         and track.ramp_since is not None and track.remb_growth_at is not None
@@ -662,6 +668,9 @@ async def n12_control(track, sender, context):
                     bad = None
                 actual_mode = 'nvenc' if track.fallback else 'passthrough'
                 if state.mode != actual_mode:
+                    if actual_mode == 'passthrough' and estimator_cap:
+                        # Evita ciclos frequentes após a primeira recuperação do estimador.
+                        limits = replace(limits, cooldown_seconds=config.cooldown_seconds * 4)
                     state = replace(state, mode=actual_mode, bad_since=None, good_since=None,
                                     last_change=track.last_change or now)
                     reason = 'rede_recuperada' if actual_mode == 'passthrough' else 'fallback_trilha'
@@ -673,6 +682,29 @@ async def n12_control(track, sender, context):
                 sample = Sample(now, True, fps, sessions, None, bad,
                                 gpu.get('nvenc_pct') if isinstance(gpu, dict) else None)
                 proposed, reason = decide(state, sample, limits)
+                if config.n12_estimador_teto:
+                    remb = getattr(track, 'n12_remb', None)
+                    estimator_bad = None
+                    if (feedback is not None and remb is not None
+                            and 0 <= now - feedback[0] <= limits.max_sample_gap
+                            and 0 <= now - remb[0] <= limits.max_sample_gap
+                            and feedback[1] > 0 and remb[1] > 0):
+                        estimator_bad = remb[1] < feedback[1] * 0.5
+                    if estimator_state.mode != state.mode or estimator_state.last_change != state.last_change:
+                        estimator_state = replace(estimator_state, mode=state.mode,
+                                                  last_change=state.last_change, bad_since=None, good_since=None)
+                    estimator_proposed, estimator_reason = decide(
+                        estimator_state, replace(sample, network_bad=estimator_bad), limits)
+                    if state.mode == 'passthrough' and estimator_proposed.mode == 'nvenc':
+                        proposed, reason = estimator_proposed, 'estimador_baixo'
+                        estimator_cap = True
+                    elif estimator_cap and state.mode == 'nvenc' and estimator_bad is not False:
+                        proposed = replace(state, bad_since=None, good_since=None)
+                        track.n12_recovery_ready = False
+                    estimator_state = estimator_proposed
+                    if state.mode == 'passthrough' and proposed.mode == 'passthrough':
+                        estimator_cap = False
+                cap = None
                 if config.n12_relay_cap:
                     try:
                         route = ice_route(sender.transport.transport)
@@ -684,9 +716,6 @@ async def n12_control(track, sender, context):
                     if cap is not None and relay_since is None:
                         relay_since = now
                     relay_last_sample = now
-                    context['relay_cap_kbps'] = cap
-                    for encoder in context.get('encoders', ()):
-                        n12_relay_ceiling(encoder, cap)
                     if cap is not None:
                         track.n12_recovery_ready = False
                         available = (sessions < (limits.nvenc_30_sessions if fps == 30 else limits.nvenc_60_sessions) and isinstance(gpu, dict)
@@ -699,6 +728,11 @@ async def n12_control(track, sender, context):
                                                        bad_since=None, good_since=None), 'relay_teto'
                         elif state.mode == 'nvenc':
                             proposed = replace(state, bad_since=None, good_since=None)
+                if estimator_cap:
+                    cap = min(cap, config.relay_cap_kbps) if cap is not None else config.relay_cap_kbps
+                context['relay_cap_kbps'] = cap
+                for encoder in context.get('encoders', ()):
+                    n12_relay_ceiling(encoder, cap)
                 if state.mode == 'passthrough' and proposed.mode == 'nvenc':
                     track.n12_recovery_ready = False
                     track.use_fallback('n12_rede')
@@ -715,6 +749,7 @@ async def n12_control(track, sender, context):
             log.warning('event=n12.decisao motivo=telemetria_indisponivel', exc_info=True)
             track.n12_recovery_ready = False
             relay_since = relay_last_sample = None
+            estimator_state = replace(estimator_state, bad_since=None, good_since=None)
             state = replace(state, bad_since=None, good_since=None)
         await asyncio.sleep(1)
 

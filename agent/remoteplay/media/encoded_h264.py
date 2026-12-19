@@ -318,11 +318,12 @@ class EncodedH264Buffer:
 
             @_state_locked
             def apply_bandwidth(self, bitrate):
-                if self.readyState != 'live' or (self.fallback and not self.tolerant_enabled):
+                if self.readyState != 'live' or (self.fallback and not self.tolerant_enabled
+                                                    and not getattr(self, 'n12_policy_enabled', False)):
                     return
                 now = time.monotonic()
                 source = self.recent_bytes
-                if self.tolerant_enabled and self.fallback:
+                if self.fallback and (self.tolerant_enabled or getattr(self, 'n12_policy_enabled', False)):
                     with buffer._lock:
                         source = tuple(buffer._source_bytes) or tuple(source)
                 recent = [(t, size) for t, size in source if now - t <= SOURCE_WINDOW_SECONDS]
@@ -359,7 +360,7 @@ class EncodedH264Buffer:
                     else:
                         self.bandwidth_low_since = None
                         self.bandwidth_low_count = 0
-                    if self.tolerant_enabled and self.fallback:
+                    if self.fallback and (self.tolerant_enabled or getattr(self, 'n12_policy_enabled', False)):
                         threshold = actual * RECOVERY_MARGIN
                         if self.n8_remb_enabled:
                             threshold = min(threshold, self.session_ceiling_bps)
@@ -442,7 +443,7 @@ class EncodedH264Buffer:
                     if cause is None:
                         self.recoverable = False
                     return
-                if self.tolerant_enabled:
+                if self.tolerant_enabled or getattr(self, 'n12_policy_enabled', False):
                     now = time.monotonic()
                     self.fallback_count += 1
                     self.recoverable = cause is not None and self.fallback_count < MAX_FALLBACKS
@@ -474,7 +475,8 @@ class EncodedH264Buffer:
             def _recovery_packet(self, now):
                 if (getattr(self, 'n12_policy_enabled', False) and not getattr(self, 'n12_recovery_ready', False)):
                     return None
-                if not self.tolerant_enabled or not self.recoverable or self.readyState != 'live':
+                if (not (self.tolerant_enabled or getattr(self, 'n12_policy_enabled', False))
+                        or not self.recoverable or self.readyState != 'live'):
                     return None
                 fresh = self.bandwidth_samples and now - self.bandwidth_samples[-1][0] <= FEEDBACK_MAX_AGE
                 if not fresh:

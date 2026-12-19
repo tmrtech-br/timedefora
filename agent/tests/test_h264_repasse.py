@@ -1016,3 +1016,19 @@ def test_n8_ceiling_below_source_recovers_at_most_twice(h264_clock):
             assert buffer.push(SPS + PPS + IDR, arrival=clock[0])
             assert isinstance(asyncio.run(t.recv()), av.VideoFrame)
             assert t.fallback
+
+
+def test_n12_sem_tolerancia_recebe_feedback_e_recupera_idr(h264_clock):
+    buffer, t = track()
+    t.n12_policy_enabled = True
+    t.n12_recovery_ready = True
+    assert not t.tolerant_enabled
+    t.use_fallback('n12_rede')
+    start = h264_clock[0]
+    for dt in range(31):
+        bandwidth(t, h264_clock, start + dt, remb=4_000_000)
+    assert t.bandwidth_samples and t.recovery_since is not None
+    asyncio.run(t.recv())
+    buffer.push(SPS + PPS + IDR, arrival=h264_clock[0])
+    assert isinstance(asyncio.run(t.recv()), av.Packet)
+    assert not t.fallback
