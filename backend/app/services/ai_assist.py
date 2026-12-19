@@ -182,15 +182,19 @@ def auto_reply_pending(limit: int = 5) -> int:
     with tx() as conn:
         if not _flag(conn, 'ai_auto_reply_enabled'):
             return 0
-        try:
-            cfg = _cfg(conn)
-        except AppError:
-            return 0
+        # Chamados pendentes primeiro (consulta pequena): sem chamado, não lê a configuração do provedor
+        # (`select *` de ~4 KB a cada ciclo de 15 s mesmo com a IA sem chave).
         rows = all_(conn, '''select t.id from support_tickets t
                              where t.status='open' and t.category = any(%s) and t.created_at > now() - interval '30 minutes'
                                and not exists (select 1 from support_messages m where m.ticket_id=t.id and m.is_staff)
                                and not exists (select 1 from ai_suggestions s where s.ticket_id=t.id and s.kind='auto_reply')
                              order by t.created_at limit %s''', (list(AUTO_CATEGORIES), limit))
+        if not rows:
+            return 0
+        try:
+            cfg = _cfg(conn)
+        except AppError:
+            return 0
     done = 0
     for r in rows:
         with tx() as conn:

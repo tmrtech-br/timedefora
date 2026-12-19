@@ -9,11 +9,13 @@ from .core import security, timeutil
 from .core.context import actor_id_var
 from .core.db import audit_event, one, tx
 from .core.db_egress import observed
+from .core.idle_backoff import IdleBackoff
 from .core.deps import Principal
 from .core.errors import AppError, forbidden
 from .core.permissions import action_key, effective_permissions_sql, is_allowed
 from .routers.admin import PairIn, run_diagnostic_batch
 from .services import agent_capacity, operational_leases
+from .services.settings_store import use_worker_settings_cache
 
 log = logging.getLogger('locaplay.diagnostics')
 
@@ -131,19 +133,37 @@ def process_one() -> bool:
     return True
 
 
+_wake = threading.Event()
+IDLE_BASE_INTERVAL = 3.0
+IDLE_MAX_INTERVAL = 8.0
+
+
+def wake_diagnostics() -> None:
+    """Novo diagnóstico enfileirado neste processo: acorda o worker sem esperar o intervalo ocioso."""
+    _wake.set()
+
+
 class DiagnosticWorker(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True, name='locaplay-diagnostics')
         self._stopping = threading.Event()
 
     def run(self):
+        use_worker_settings_cache()
+        backoff = IdleBackoff(IDLE_BASE_INTERVAL, IDLE_MAX_INTERVAL)
         while not self._stopping.is_set():
+            _wake.clear()  # antes de consultar: um wake durante o ciclo não se perde
             try:
                 if process_one():
+                    backoff.next_wait(True)
                     continue
             except Exception:
                 log.exception('Falha na fila de diagnósticos.')
-            self._stopping.wait(3)
+            # Ocioso: 3 s -> 8 s. Fila nova acorda na hora; a retomada de retry_after espera no máximo o teto.
+            if self._stopping.is_set():
+                break
+            _wake.wait(backoff.next_wait(False))
 
     def stop(self):
         self._stopping.set()
+        _wake.set()

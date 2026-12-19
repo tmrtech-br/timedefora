@@ -98,6 +98,7 @@ def flush_revocations(*, budget_seconds=.75, batch_size=4):
         raise ValueError('Invalid revocation budget')
     deadline=time.monotonic()+budget_seconds
     delivered = 0
+    _last_flush['claimed'] = False
     for _ in range(batch_size):
         if time.monotonic()>=deadline:
             break
@@ -111,6 +112,7 @@ def flush_revocations(*, budget_seconds=.75, batch_size=4):
                 from candidate c where r.grant_id=c.grant_id returning r.*''').fetchone()
             if row is None:
                 break
+        _last_flush['claimed'] = True
         remaining=deadline-time.monotonic()
         if remaining<=0:
             break  # Short claim expires even if this process exits before sending.
@@ -140,6 +142,8 @@ def flush_revocations(*, budget_seconds=.75, batch_size=4):
 
 
 _wake=threading.Event()
+IDLE_MAX_INTERVAL = 3.0  # sem revogações pendentes; wake_revocations() acorda no join/fim de sessão
+_last_flush = {'claimed': True}
 
 
 def wake_revocations():
@@ -156,13 +160,19 @@ class RevocationWorker(threading.Thread):
         from .spectators import REVIEW_APPROVED
         if not REVIEW_APPROVED:
             return
+        from ..core.idle_backoff import IdleBackoff
+        from .settings_store import use_worker_settings_cache
+        use_worker_settings_cache()
+        backoff = IdleBackoff(.5, IDLE_MAX_INTERVAL)
         while not self._stopping.is_set():
+            _wake.clear()  # antes de consultar: wake_revocations() durante o ciclo não se perde
+            busy = True
             try:
                 flush_revocations()
+                busy = _last_flush['claimed']
             except Exception:
                 pass  # Durable claims expire; never fail the player's worker cycle.
-            _wake.wait(.5)
-            _wake.clear()
+            backoff.wait(_wake, busy)
 
     def request_stop(self):
         self._stopping.set()

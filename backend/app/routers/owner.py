@@ -1686,6 +1686,8 @@ def owner_run_diagnostics(console_id: UUID, p: Principal = Depends(enrolled_owne
             'console_id': console_id, 'requested_by': p.user_id, 'created_at': timeutil.now(),
         }, returning='id, status')
         audit_event(conn, 'owner.diagnostics_queued', 'console_diagnostic_runs', run['id'])
+    from ..diagnostic_worker import wake_diagnostics  # import tardio: o worker importa o admin
+    wake_diagnostics()
     return jsonable(run)
 
 

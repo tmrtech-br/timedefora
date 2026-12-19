@@ -3,7 +3,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
+import os
 import threading
+import time
 
 DEFAULTS = {
     'psapp_link_enabled': False,               # MEL-0074: ativação explícita após QA
@@ -111,6 +113,8 @@ class _SettingsSnapshot:
     conn: object = None
     values: dict | None = None
     generation: int = -1
+    ttl: float = 0.0      # >0: cache de thread de worker, independente da conexão (use_worker_settings_cache)
+    stamp: float = 0.0
     lock: object = field(default_factory=threading.RLock)
 
 
@@ -155,12 +159,40 @@ def settings_snapshot():
         _snapshot.reset(token)
 
 
+def worker_settings_ttl() -> float:
+    """WORKER_SETTINGS_CACHE_SECONDS (padrão 10; 0 desliga). Só threads de worker usam; ver use_worker_settings_cache."""
+    try:
+        value = float(os.getenv('WORKER_SETTINGS_CACHE_SECONDS', '10'))
+    except ValueError:
+        return 10.0
+    return value if value == value and 0 <= value <= 60 else 10.0
+
+
+def use_worker_settings_cache(ttl: float | None = None) -> None:
+    """Chamar no início da thread de um worker de segundo plano: leituras repetidas dos parâmetros por ciclo
+    (a cada 2-15 s) passam a reutilizar o valor por até `ttl` s. Salvar parâmetros neste processo invalida na hora
+    (invalidate_settings_snapshots); em outro processo o atraso máximo é o ttl. Portões de ação usam
+    without_settings_snapshot e continuam lendo o banco. O contexto é da thread: não afeta requisições HTTP."""
+    ttl = worker_settings_ttl() if ttl is None else ttl
+    if ttl > 0:
+        _snapshot.set(_SettingsSnapshot(ttl=ttl))
+
+
 def get_settings(conn) -> dict:
     cache = _snapshot.get()
     if cache is None:
         return _read_settings(conn)
     with cache.lock:
         generation = _generation
+        if cache.ttl:
+            if cache.values is not None and cache.generation == generation and time.monotonic() - cache.stamp < cache.ttl:
+                return deepcopy(cache.values)
+            out = _read_settings(conn)
+            # Chaves internas ('_...', ex.: geração das concessões operacionais) mudam por outros processos/threads
+            # e sustentam exclusão mútua: nunca ficam no cache temporal; use get_internal_setting().
+            cache.generation, cache.stamp = generation, time.monotonic()
+            cache.values = {k: v for k, v in deepcopy(out).items() if not k.startswith('_')}
+            return out
         if cache.conn is conn and cache.generation == generation and cache.values is not None:
             return deepcopy(cache.values)
         out = _read_settings(conn)
@@ -168,6 +200,16 @@ def get_settings(conn) -> dict:
         # not make an older result valid for the new generation.
         cache.conn, cache.generation, cache.values = conn, generation, deepcopy(out)
         return out
+
+
+def get_internal_setting(conn, key: str, default=None):
+    """Valor de chave interna ('_...') sempre atual: em thread com cache temporal de worker lê o banco
+    (uma linha); nos demais casos segue get_settings (snapshot da requisição ou leitura direta)."""
+    cache = _snapshot.get()
+    if cache is not None and cache.ttl:
+        row = conn.execute('select value from global_settings where key=%s', (key,)).fetchone()
+        return row['value'] if row else default
+    return get_settings(conn).get(key, default)
 
 
 def _read_settings(conn) -> dict:

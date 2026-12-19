@@ -29,7 +29,7 @@ def console_ref(conn, console_id) -> ConsoleRef:
                                                        'network_route', 'public_host', 'public_port', 'console_identifier',
                                                         'psn_account_id', 'psn_device_uid', 'standby_after_session',
                                                         'keep_awake_minutes')} if row else {})
-    from .settings_store import get_settings
+    from .settings_store import get_internal_setting, get_settings
     from .profile_guard import profile_target, profile_identity_target
     flags = get_settings(conn)
     ref.settings['console_name'] = row.get('console_name') if row else None
@@ -41,7 +41,7 @@ def console_ref(conn, console_id) -> ConsoleRef:
             ('physical_device_id', 'agent_id', 'version', 'method', 'network_route', 'psn_account_id')]
         if row.get('ps5_cloud_binding_id'):
             ref.settings['has_ps5_cloud_binding'] = True
-    generation = (flags.get('_operational_active_leases') or {}).get(ref.console_id)
+    generation = (get_internal_setting(conn, '_operational_active_leases') or {}).get(ref.console_id)
     if type(generation) is int:
         ref.settings['central_exclusion_generation'] = generation
     if flags.get('console_error_guard_enabled') is True:

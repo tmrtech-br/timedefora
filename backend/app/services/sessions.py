@@ -187,6 +187,8 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         _event(conn, s['id'], 'joined', {'input_device': input_device})
         ref = profile_guard.bind_session(console_ref(conn, r['console_id']), s)
         ref.settings['require_media'] = s['first_connected_at'] is None
+    from .console_reconnect import wake_status_worker
+    wake_status_worker()  # acompanhamento de consoles em intervalo ocioso volta ao ritmo normal
     adapter = get_adapter(ref.method)
     try:
         stream = adapter.start_stream(ref, str(s['id']))
