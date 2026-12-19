@@ -26,8 +26,9 @@ subestimar o tráfego: relatórios do navegador não são uma medição de fatur
 
 Por isso a API reserva **6 GB/h** (`TURN_RESERVE_GB_PER_HOUR`) desde a emissão até o fim contratado + TTL,
 separado por mês UTC, mesmo se o navegador não reportar ou disser que usa STUN.
-Renovações cobrem apenas tempo adicional. O total efetivo é a soma, por sessão,
-do **maior** entre bytes reportados e reserva; relatórios nunca liberam reserva.
+Renovações cobrem apenas tempo adicional. O total efetivo é a soma das **reservas**.
+Os bytes reportados pelo navegador são guardados só para consulta e **nunca** aumentam
+o total (card 422: um único relatório esgotava o mês), nem liberam reserva.
 Locks mensais serializam reservas e relatórios entre workers. Reservas permanecem
 no mês mesmo após encerramento; o mês seguinte começa com seu próprio contador.
 Emissões que ultrapassariam o teto caem para STUN; atingir o teto também impede

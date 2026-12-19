@@ -135,7 +135,7 @@ def reserve_budget(conn, sid, now, end, *, spectator=False):
         start = max(cursor, row['reserved_until'] or cursor)
         estimate = math.ceil(max(0, (stop - start).total_seconds()) * (1 if spectator else settings.turn_reserve_gb_per_hour) * 10**9 / 3600)
         reserved = row['reserved_bytes'] + estimate
-        delta = max(row['reported_bytes'], reserved) - max(row['reported_bytes'], row['reserved_bytes'])
+        delta = estimate
         if total >= settings.turn_monthly_limit_gb * 10**9 or total + delta > settings.turn_monthly_limit_gb * 10**9:
             log.warning('Teto mensal TURN atingido; novas credenciais desativadas.')
             return False
@@ -207,11 +207,11 @@ def report_usage(conn, sid, report_id, via_relay, byte_count):
                             'on conflict do nothing returning report_id', (sid, report_id)).fetchone()
     if not inserted or not via_relay:
         return
-    row = _session(conn, month, sid)
-    reported = row['reported_bytes'] + byte_count
-    delta = max(reported, row['reserved_bytes']) - max(row['reported_bytes'], row['reserved_bytes'])
-    conn.execute('update turn_session_usage set reported_bytes=%s where month=%s and session_id=%s', (reported, month, sid))
-    conn.execute('update turn_usage set bytes=bytes+%s where month=%s', (delta, month))
+    _session(conn, month, sid)
+    # Card 422: o relato do navegador é só informativo. Nunca entra no total do mês,
+    # senão um único POST esgotaria o teto para todos.
+    conn.execute('update turn_session_usage set reported_bytes=reported_bytes+%s where month=%s and session_id=%s',
+                 (byte_count, month, sid))
 
 
 def prepare_spectator_configuration(conn, grant, now=None):
