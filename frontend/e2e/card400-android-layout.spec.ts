@@ -33,7 +33,6 @@ for (const vp of [{ width: 360, height: 800 }, { width: 393, height: 851 }, { wi
     const card = page.locator('.session-over');
     await expect(card.getByRole('heading', { name: 'Sessão encerrada' })).toBeVisible();
     await expect(page.getByText('Como foi a sua partida?')).toBeVisible();
-    await page.waitForFunction(() => document.documentElement.classList.contains('is-android'));
 
     // sem rolagem horizontal e nada fora do cartão de encerramento nem da tela
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
@@ -43,12 +42,19 @@ for (const vp of [{ width: 360, height: 800 }, { width: 393, height: 851 }, { wi
       expect(b.x).toBeGreaterThanOrEqual(box.x - 1);
       expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width + 1);
     }
-    for (const el of await card.locator('a.btn').all()) expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    for (const el of await page.locator('.recovery-panel button.btn').all()) expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    // cada estrela é um alvo de pelo menos 44 px
-    for (const el of await card.locator('form fieldset > div > *').all()) {
-      const b = await el.boundingBox();
-      if (b) { expect(b.width).toBeGreaterThanOrEqual(44); expect(b.height).toBeGreaterThanOrEqual(44); }
+    const actions = await card.locator('a.btn').all();
+    expect(actions.length).toBeGreaterThan(0);
+    for (const el of actions) expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const recovery = await page.locator('.recovery-panel button.btn').all();
+    expect(recovery.length).toBeGreaterThan(0);
+    for (const el of recovery) expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    // cada estrela é um alvo de pelo menos 44 px (e existem 5)
+    const stars = await card.locator('form fieldset > div > *').all();
+    expect(stars).toHaveLength(5);
+    for (const el of stars) {
+      const b = (await el.boundingBox())!;
+      expect(b.width).toBeGreaterThanOrEqual(44);
+      expect(b.height).toBeGreaterThanOrEqual(44);
     }
   });
 }
@@ -58,7 +64,6 @@ test('card 400: cabeçalho logado com nome comprido não passa da tela e tem alv
     await page.setViewportSize({ width, height: 851 });
     await mock(page, 'time_up');
     await page.goto('/jogos');
-    await page.waitForFunction(() => document.documentElement.classList.contains('is-android'));
     await expect(page.getByRole('button', { name: 'Abrir menu' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     for (const loc of [page.getByRole('button', { name: 'Abrir menu' }), page.getByRole('link', { name: 'Favoritos' }), page.getByRole('link', { name: /^Notificações/ }), page.getByRole('link', { name: /^Perfil de/ })]) {
@@ -70,13 +75,32 @@ test('card 400: cabeçalho logado com nome comprido não passa da tela e tem alv
   }
 });
 
-test('card 400: iPhone não recebe os ajustes exclusivos de Android', async ({ browser }) => {
+// O iOS (WebKit) não recebe os ajustes de Android; só dá para provar no projeto webkit.
+test('card 400: iPhone não recebe os ajustes exclusivos de Android', async ({ browser, browserName }) => {
+  test.skip(browserName !== 'webkit', 'precisa do WebKit real (-webkit-touch-callout)');
   const ctx = await browser.newContext({ ...devices['iPhone 13'] });
   const page = await ctx.newPage();
   await mock(page, 'time_up');
   await page.goto('/jogos');
   await expect(page.getByRole('button', { name: 'Abrir menu' })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.classList.contains('is-android'))).toBe(false);
   expect((await page.getByRole('button', { name: 'Abrir menu' }).boundingBox())!.width).toBeLessThan(44);
+  await expect(page.locator('.user-chip > span:not(.avatar)')).toBeVisible();
   await ctx.close();
+});
+
+// A tela da sessão (gamepad) não pode ser engordada pelos ajustes de toque do card 400.
+test('card 400: botões do gamepad da sessão ativa continuam com o tamanho original', async ({ page }) => {
+  await page.addInitScript(() => { sessionStorage.setItem('lp_input_layout', 'fake'); });
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname; const now = new Date();
+    const json = path === '/api/me/session' ? { authenticated: true, user: USER } : path === '/api/maintenance' ? { state: 'off' }
+      : path.endsWith('/sessions/layout') ? { id: 'layout', status: 'active', game: 'Jogo', console: 'PS5-01', remaining_seconds: 3600, server_time: now.toISOString(),
+          contract_ends_at: new Date(+now + 3600e3).toISOString(), input_device: 'gamepad', simulated: false, metrics: null, end_reason: null }
+      : path.endsWith('/webrtc') ? { answer: { type: 'answer', sdp: 'v=0' } } : [];
+    return route.fulfill({ json });
+  });
+  await page.goto('/jogar/layout');
+  const help = page.getByRole('button', { name: 'Ajuda do controle' });
+  await expect(help).toBeAttached();
+  expect((await help.boundingBox())!.height).toBeLessThan(40);
 });

@@ -593,7 +593,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .multi-select-opt input { width: 16px; height: 16px; accent-color: var(--purple); }
 
 /* auditoria: JSON com rolagem */
-.audit-json { margin: 0; max-height: 55dvh; overflow: auto; padding: 12px; border-radius: 9px; background: #0b0918; border: 1px solid var(--line2);
+.audit-json { margin: 0; max-height: 55vh; max-height: 55dvh; overflow: auto; padding: 12px; border-radius: 9px; background: #0b0918; border: 1px solid var(--line2);
   font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; color: #dcd6f0; }
 .param h3 { margin: 0 0 2px; font-size: 14px; }
 .param p { margin: 0; font-size: 12px; color: var(--muted); }
@@ -732,7 +732,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 /* telas estreitas: o suporte vira uma gaveta na parte de baixo, o vídeo continua visível em cima */
 @media (max-width: 1100px) {
   .play-area.with-support { grid-template-columns: minmax(0, 1fr); }
-  .support-panel { position: fixed; left: 8px; right: 8px; bottom: 8px; height: min(55dvh, 460px); z-index: 60; }
+  .support-panel { position: fixed; left: 8px; right: 8px; bottom: 8px; height: min(55vh, 460px); height: min(55dvh, 460px); z-index: 60; }
 }
 
 /* a altura da linha vem do vídeo (16:9); a conversa rola dentro do painel */
@@ -824,7 +824,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .policy-dialog { width: min(680px, calc(100% - 28px)); color: inherit; background: var(--bg2); max-height: calc(100dvh - 28px); }
 html:has(.policy-dialog[open]) { overflow: hidden; }
 .policy-dialog::backdrop { background: #000b; }
-.policy-document { overflow-y: auto; max-height: min(42dvh, 24rem); white-space: pre-line; line-height: 1.65; padding: 12px; border: 1px solid var(--line2); margin-block: 12px; }
+.policy-document { overflow-y: auto; max-height: min(42vh, 24rem); max-height: min(42dvh, 24rem); white-space: pre-line; line-height: 1.65; padding: 12px; border: 1px solid var(--line2); margin-block: 12px; }
 .policy-dialog .check { margin-block: 12px; }
 .checkout-total { border-top: 1px solid var(--line2); padding-top: 14px; margin-top: 12px; }
 
@@ -1522,22 +1522,29 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .tg-help p { margin: 0 0 8px; }
 .tg-help-close { min-height: 40px; width: 100%; border-radius: 10px; border: 0; background: var(--purple2, #8f3df0); color: #fff; font-weight: 700; }
 
-/* Card 400 (Android/Chrome): alvos de toque de 44 px. Só com `html.is-android` (PlatformClass), sem mexer no iPhone nem no desktop. */
-html.is-android :is(.btn, .btn.sm, .btn-primary, .btn-ghost, .btn-signup, .btn-outline-dark) { height: auto; min-height: 44px; }
-html.is-android :is(.icon-btn, .mobile-toggle) { min-width: 44px; min-height: 44px; }
-html.is-android .topbar .logo { min-height: 44px; }
-html.is-android .user-chip { min-height: 44px; }
-html.is-android .footer-legal { gap: 2px 6px; }
-html.is-android .footer-legal a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 6px; }
-html.is-android :is(.field input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='hidden']), .field select, .field textarea) { min-height: 44px; }
-html.is-android button[aria-controls][aria-label^='Mostrar'], html.is-android button[aria-controls][aria-label^='Ocultar'] { min-width: 44px; min-height: 44px; }
-/* Com os alvos de 44 px o cabeçalho passa da largura de celulares de 361 a 430 px: usa o modo compacto (sem nome) já usado até 360 px. */
-@media (max-width: 430px) {
-  html.is-android .topbar { gap: 4px; padding-inline: 8px; }
-  html.is-android .topbar .account { gap: 4px; }
-  html.is-android .topbar .account .user-chip { flex-shrink: 0; padding-right: 3px; }
-  html.is-android .topbar .account .user-chip > span:not(.avatar) { display: none; }
+/* Card 400 (Android/Chrome): alvos de toque de 44 px e cabeçalho compacto.
+   Só em aparelho de toque sem hover e fora do WebKit/iOS (`-webkit-touch-callout` existe só no iOS), logo iPhone e desktop não mudam.
+   `:not(:has(.play-area))` deixa a tela da sessão (gamepad, controles, WebRTC) exatamente como está. */
+@media (hover: none) and (pointer: coarse) {
+  @supports not (-webkit-touch-callout: none) {
+    html:not(:has(.play-area)) :is(.btn, .btn.sm, .btn-primary, .btn-ghost, .btn-signup, .btn-outline-dark) { height: auto; min-height: 44px; }
+    html:not(:has(.play-area)) :is(.icon-btn, .mobile-toggle) { min-width: 44px; min-height: 44px; }
+    html:not(:has(.play-area)) .topbar .logo { min-height: 44px; }
+    html:not(:has(.play-area)) .user-chip { min-width: 44px; min-height: 44px; justify-content: center; }
+    html:not(:has(.play-area)) .footer-legal { gap: 2px 6px; }
+    html:not(:has(.play-area)) .footer-legal a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 6px; }
+    html:not(:has(.play-area)) :is(.field input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='hidden']), .field select, .field textarea) { min-height: 44px; }
+    html:not(:has(.play-area)) :is(button[aria-controls][aria-label^='Mostrar'], button[aria-controls][aria-label^='Ocultar']) { min-width: 44px; min-height: 44px; }
+    html:not(:has(.play-area)) a.link-purple { padding-block: 12px; }
+    html:not(:has(.play-area)) :is(.toast-close, main button[aria-expanded]:not(.date-input-toggle)) { min-width: 44px; min-height: 44px; }
+  }
 }
-html.is-android .user-chip { min-width: 44px; justify-content: center; }
-html.is-android a.link-purple { padding-block: 12px; }
-html.is-android :is(.toast-close, button[aria-expanded]) { min-width: 44px; min-height: 44px; }
+/* Com alvos de 44 px o cabeçalho não cabe de 361 a 430 px: usa o modo compacto (só avatar; o nome segue no aria-label) já usado até 360 px. */
+@media (hover: none) and (pointer: coarse) and (max-width: 430px) {
+  @supports not (-webkit-touch-callout: none) {
+    html:not(:has(.play-area)) .topbar { gap: 4px; padding-inline: 8px; }
+    html:not(:has(.play-area)) .topbar .account { gap: 4px; }
+    html:not(:has(.play-area)) .topbar .account .user-chip { flex-shrink: 0; padding-right: 3px; }
+    html:not(:has(.play-area)) .topbar .account .user-chip > span:not(.avatar) { display: none; }
+  }
+}
