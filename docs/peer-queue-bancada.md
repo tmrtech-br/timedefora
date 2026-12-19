@@ -5,23 +5,24 @@ Os logs A1 de 16/12/2026 mostram descarte na fila Python de 128 datagramas
 na aplicação é comprovado; o gatilho de 10 s e a influência da coleta ainda
 precisam de correlação. O tamanho da rajada RTP WebRTC não mede a entrada PS5.
 
-## Opção, sem alteração da configuração real
+## Padrão e configuração local
 
 Exemplo ilustrativo: `{"consoles":{"UUID":{"peer_queue_size":1024}}}`.
-Somente inteiro estrito 128..8192. Ausência/0 usa os 128 atuais; inválido usa
-128 e emite WARNING contendo apenas `peer_queue_size`, sem valor/identidade.
+Somente inteiro estrito 128..8192. Ausência/0 usa o padrão de 4096; inválido usa
+4096 e emite WARNING contendo apenas `peer_queue_size`, sem valor/identidade.
 UUID prevalece sobre identificador e nome confirmado único; valor inválido no
 UUID não permite fallback. Booleanos, strings, floats e null são inválidos.
 Entrada explícita 128 também é opt-in e gera o log de aplicação.
 
-A opção passa do link ao receiver e à criação dos caminhos UDP de **mídia
-PSN/PS5**, inclusive redes alternativas. Controle PSN, PS4 e LAN continuam com
-o comportamento atual. Cada dispatcher configurado registra uma vez
+O padrão de 4096 vale para todos os dispatchers STUN que usam esse padrão,
+inclusive aqueles usados na negociação PSN. O override por console passa do
+link ao receiver e à criação dos caminhos UDP de **mídia PSN/PS5**, inclusive
+redes alternativas; ele não altera os demais caminhos. Cada dispatcher configurado registra uma vez
 `peer_queue aplicado pedido=<n>`; tentativas/redes distintas podem gerar mais
 de uma linha por abertura. Não muda SO_RCVBUF, remontagem, FEC, IDR ou bitrate.
 Fila cheia continua descartando o datagrama mais antigo.
 
-Rollback: remover a chave ou definir 0 e abrir outra sessão pelo fluxo autorizado.
+Para voltar a 128 na mídia PSN/PS5, configure explicitamente `peer_queue_size: 128` e abra outra sessão pelo fluxo autorizado. Remover a chave ou definir 0 restaura o padrão de 4096.
 Não muda fila de sessão já conectada. O agente lê a configuração ao iniciar;
 editar o arquivo não recarrega o processo. Este trabalho não reiniciou serviços.
 
@@ -43,8 +44,7 @@ snapshot usual de aproximadamente 10 s:
 O primeiro delta inclui atividade desde a criação da fila, inclusive negociação
 de mídia. Profundidade/deltas são obtidos atomicamente em relação às inserções;
 não há payload, endereço, clock ou logging novo por pacote. Somente medição
-habilitada usa lock/contabiliza profundidade. A configuração off preserva o
-limite e a política de descarte; o diagnóstico off não instala esses contadores.
+habilitada usa lock/contabiliza profundidade. A configuração ausente usa o limite padrão e preserva a política de descarte; o diagnóstico off não instala esses contadores.
 
 `collector_snapshot_ms` mede a coleta até o snapshot; no coletor de performance
 inclui leituras de processo/host anteriores ao snapshot. `collector_serialization_ms`

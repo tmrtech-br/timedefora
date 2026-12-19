@@ -31,11 +31,12 @@ def fill(dispatcher, count):
         dispatcher.datagram_received(i.to_bytes(4, 'big'), ('offline', 0))
 
 
-def test_off_preserves_drop_oldest_and_no_measurement(caplog):
+@pytest.mark.parametrize('options', [{}, {'peer_queue_size': 0}])
+def test_default_preserves_drop_oldest_and_no_measurement(caplog, options):
     with caplog.at_level(logging.INFO):
-        d = _Dispatcher()
-        fill(d, 129)
-    assert d.peer_packets.maxsize == 128 and d.dropped == 1
+        d = _Dispatcher(**options)
+        fill(d, 4097)
+    assert d.peer_packets.maxsize == 4096 and d.dropped == 1
     assert d.peer_packets.get_nowait()[0] == (1).to_bytes(4, 'big')
     assert d.take_peer_queue_snapshot() is None
     assert 'peer_queue aplicado' not in caplog.text
@@ -57,7 +58,7 @@ def test_on_applies_and_counts_every_drop(size, caplog):
 
 
 def test_counter_exceeds_uint32_and_reset_never_becomes_negative():
-    d = _Dispatcher(diagnostics=True)
+    d = _Dispatcher(peer_queue_size=128, diagnostics=True)
     d.dropped = 2**32 - 1
     assert d.take_peer_queue_snapshot()['dropped_total'] == 2**32 - 1
     fill(d, 130)
@@ -71,7 +72,7 @@ def test_counter_exceeds_uint32_and_reset_never_becomes_negative():
 @pytest.mark.parametrize('value', [True, '1024', 1024.0, -1, 127, 8193])
 def test_dispatcher_defensive_validation(value, caplog):
     d = _Dispatcher(peer_queue_size=value)
-    assert d.peer_packets.maxsize == 128
+    assert d.peer_packets.maxsize == 4096
     assert [r.message for r in caplog.records] == ['peer_queue_size']
 
 
@@ -87,7 +88,7 @@ def test_stun_client_forwards_options_without_opening_socket():
 def test_perf_exports_queue_and_collection_cost_only_with_video_diagnostics(tmp_path, enabled):
     import json
     from consoleagent.perf_diagnostics import PerformanceDiagnostics
-    d = _Dispatcher(diagnostics=True)
+    d = _Dispatcher(peer_queue_size=128, diagnostics=True)
     fill(d, 135)
     calls = []
     def snapshot():
@@ -197,7 +198,7 @@ async def test_media_binds_only_enabled_ps5_and_cleans_up(monkeypatch, enabled, 
     class Udp:
         transport = Mock()
         transport.is_closing.return_value = False
-        def __init__(self): self.d = _Dispatcher(diagnostics=True)
+        def __init__(self): self.d = _Dispatcher(peer_queue_size=128, diagnostics=True)
         async def receive_peer_packet(self): await asyncio.Future()
         def take_peer_queue_snapshot(self): return self.d.take_peer_queue_snapshot()
     monkeypatch.setattr(media, 'Session', Session)
