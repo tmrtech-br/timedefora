@@ -144,7 +144,8 @@ test.describe('Resumo de console — RegistrationSummary e ConsoleSummary (propr
     await page.reload();
     await expect(page.getByText('PlayStation 4 Sala')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Ver', exact: true }).click();
+    await page.getByRole('button', { name: 'Ações de PlayStation 4 Sala' }).click();
+    await page.getByRole('menuitem', { name: 'Ver', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'PlayStation 4 Sala' });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText('Dados do console')).toBeVisible();

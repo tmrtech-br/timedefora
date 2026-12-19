@@ -1,3 +1,4 @@
+import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
 
 const MESSAGE = 'A duração mínima é de 10 minutos.';
@@ -76,7 +77,7 @@ test('cadastro do proprietário: mínimo nove não envia, dez salva', async ({ p
     return reply([]);
   });
   await page.goto('/proprietario#cadastro');
-  await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+  await continueOwnerRegistration(page);
   await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: /Preço/ }).click();
   const minimum = page.getByLabel('Sessão mínima (min)', { exact: true });
   await expect(minimum).toHaveAttribute('min', '10');

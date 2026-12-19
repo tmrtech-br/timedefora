@@ -41,7 +41,7 @@ type Opts = { aiOn?: boolean; saved?: boolean; failPost?: boolean; failInitialGe
 
 async function setup(page: Page, { aiOn = true, saved = true, failPost = false, failInitialGetOnce = false, delayGetMs = 0, delayPostMs = 0 }: Opts = {}) {
   assertNotProduction('mel0252-layout-analise-ia');
-  let failedOnce = false;
+  let failedLoads = 0;
   await installMockApi(page, makeUserSession(['admin', 'superadmin']), async ({ route, path, method, url }) => {
     if (path === '/api/admin/sessions') { route.fulfill({ json: [ACTIVE_SESSION] }); return true; }
     if (path === '/api/admin/incidents/ai-status') { route.fulfill({ json: { enabled: aiOn } }); return true; }
@@ -57,8 +57,8 @@ async function setup(page: Page, { aiOn = true, saved = true, failPost = false, 
         else route.fulfill({ json: { content: FRESH, created_at: '2026-12-12T15:30:00Z' } });
       } else {
         if (delayGetMs > 0) await new Promise((resolve) => setTimeout(resolve, delayGetMs));
-        if (failInitialGetOnce && !failedOnce) {
-          failedOnce = true;
+        if (failInitialGetOnce && failedLoads < 2) {
+          failedLoads += 1;
           route.fulfill({ status: 502, json: { code: 'upstream_error', message: 'Falha ao carregar análise salva.' } });
           return true;
         }
@@ -157,6 +157,7 @@ test.describe('[MEL-0252] Analisar com IA: botão e layout da análise @admin @r
 
       // Incidente resolvido + texto livre sem títulos + botão com rótulo longo simulado
       await buttons.nth(1).click();
+      await page.getByRole('menuitem', { name: 'Analisar com a IA' }).click();
       await expect(dialog).toBeVisible();
       await expect(dialog.getByText('HDMI: sem sinal no segundo console.')).toBeVisible();
       await expect(dialog.getByRole('heading', { level: 3 })).toHaveCount(0);

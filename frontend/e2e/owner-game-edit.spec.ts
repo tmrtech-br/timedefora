@@ -1,3 +1,4 @@
+import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
 
 const CONSOLE_ID = '11111111-1111-1111-1111-111111111111';
@@ -123,7 +124,7 @@ async function setupOwnerEdit(page: Page, featuredRank: number | null) {
   });
 
   await page.goto('/proprietario#cadastro');
-  await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+  await continueOwnerRegistration(page);
   await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Jogos vinculados' }).click();
   await page.getByRole('button', { name: /^Ações do jogo / }).first().click();
   await page.getByRole('menuitem', { name: 'Editar jogo' }).click();

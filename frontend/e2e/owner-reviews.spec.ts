@@ -129,6 +129,7 @@ test.describe('OwnerReviews e contador de aprovações', () => {
           ],
         });
       }
+      if (path.endsWith('/admin/owner-reviews/agent-pending')) return route.fulfill({ json: { consoles: [], released_agents: 0 } });
       if (path.endsWith('/admin/owner-reviews/game-changes')) return route.fulfill({ json: [] });
       if (path.endsWith('/admin/owner-reviews/detections')) return route.fulfill({ json: [] });
       if (path.endsWith('/admin/agents')) return route.fulfill({ json: [] });
@@ -181,6 +182,7 @@ test.describe('OwnerReviews e contador de aprovações', () => {
               ],
         });
       }
+      if (path.endsWith('/admin/owner-reviews/agent-pending')) return route.fulfill({ json: { consoles: [], released_agents: 0 } });
       if (path.endsWith('/admin/owner-reviews/game-changes')) return route.fulfill({ json: [] });
       if (path.endsWith('/admin/owner-reviews/detections')) return route.fulfill({ json: [] });
       if (path.endsWith('/admin/agents')) return route.fulfill({ json: [{ id: 'ag-1', name: 'Agente-01' }] });

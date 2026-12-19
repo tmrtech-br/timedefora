@@ -66,6 +66,7 @@ function makeReview(id: string, status: 'submitted' | 'changes_pending' = 'submi
 test('selo conta apenas cadastros submitted, aparece no grupo fechado e no item, e mantém rótulo acessível', async ({ page }) => {
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (path === '/api/me/session') return route.fulfill({ json: { authenticated: true, user: adminUser } });
     if (path === '/api/admin/owner-reviews') {
       return route.fulfill({
@@ -101,6 +102,7 @@ test('selo exibe 99+ acima de 99 e preserva quantidade exata no rótulo acessív
   const many = Array.from({ length: 105 }, (_, i) => makeReview(String(i + 1), 'submitted'));
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (path === '/api/me/session') return route.fulfill({ json: { authenticated: true, user: adminUser } });
     if (path === '/api/admin/owner-reviews') return route.fulfill({ json: many });
     return route.fulfill({ json: [] });
@@ -117,6 +119,7 @@ test('selo some quando a fila está vazia ou ocorre erro, mantendo o menu funcio
   let fail = false;
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (path === '/api/me/session') return route.fulfill({ json: { authenticated: true, user: adminUser } });
     if (path === '/api/admin/owner-reviews') {
       if (fail) return route.fulfill({ status: 500, json: { detail: 'Erro interno' } });
@@ -148,6 +151,7 @@ test('selo atualiza sem recarregar ao recusar cadastro, evita requisições dupl
   await page.route('**/api/**', (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (path === '/api/me/session') return route.fulfill({ json: { authenticated: true, user: adminUser } });
     if (path === '/api/admin/agents') return route.fulfill({ json: [{ id: 'agent', name: 'Agente' }] });
     if (path === '/api/admin/owner-reviews') {
@@ -186,6 +190,7 @@ test('selo atualiza sem recarregar ao recusar cadastro, evita requisições dupl
 test('selo fica visível com menu recolhido e no menu do celular', async ({ page }) => {
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (path === '/api/me/session') return route.fulfill({ json: { authenticated: true, user: adminUser } });
     if (path === '/api/admin/owner-reviews') return route.fulfill({ json: [makeReview('1', 'submitted')] });
     return route.fulfill({ json: [] });
@@ -207,6 +212,7 @@ test('usuário sem acesso à aprovação de consoles não faz requisição para 
   let reviewRequests = 0;
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (path === '/api/me/session') {
       return route.fulfill({
         json: {

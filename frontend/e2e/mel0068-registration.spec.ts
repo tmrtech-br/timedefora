@@ -1,3 +1,4 @@
+import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
 
 async function setup(page: Page, owner: boolean, enabled: unknown = true, submitted = false) {
@@ -49,7 +50,11 @@ async function setup(page: Page, owner: boolean, enabled: unknown = true, submit
     return reply([]);
   });
   await page.goto(owner ? '/proprietario#cadastro' : '/admin/consoles');
-  await page.getByRole('button', { name: owner ? 'Continuar cadastro' : 'Editar', exact: true }).first().click();
+  if (owner) await continueOwnerRegistration(page);
+  else {
+    await page.getByRole('button', { name: /^Ações de / }).first().click();
+    await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
+  }
   if (owner) await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Conexão e transmissão' }).click();
   else await page.getByRole('button', { name: /Método de conexão e transmissão/ }).first().click();
   return saved;
@@ -168,7 +173,7 @@ test('proprietário: salva e retoma rascunho sem persistir a opção PS5', async
   expect(draft.console.fields.connection.network_route).toBe('internet_psn');
   expect(JSON.stringify(draft)).not.toContain('opaque-a');
   await page.reload();
-  await page.getByRole('button', { name: 'Continuar cadastro', exact: true }).click();
+  await continueOwnerRegistration(page);
   await expect(page.getByLabel('Rota de rede', { exact: false })).toHaveValue('internet_psn');
   await expect(page.getByRole('button', { name: 'Salvar e continuar', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();

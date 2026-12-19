@@ -77,14 +77,14 @@ for (const viewport of [{ width: 1366, height: 900 }, { width: 390, height: 844 
         .getByRole('button', { name: 'Excluir vínculo', exact: true }).click();
       await expect(editor.getByText(/Não é possível excluir o vínculo: há reserva futura/)).toBeVisible();
       const gameCell = editor.locator('td[data-label="Jogo"]');
-      await expect(gameCell).toHaveText(gameTitle);
+      await expect(gameCell).toHaveText(`${gameTitle} · Aguardando detecção`);
       await expect(gameCell).toBeVisible();
     });
 
     test('operador não recebe ação de exclusão', async ({ page }) => {
       const { editor } = await open(page, { role: 'operator' });
       const gameCell = editor.locator('td[data-label="Jogo"]');
-      await expect(gameCell).toHaveText(gameTitle);
+      await expect(gameCell).toHaveText(`${gameTitle} · Aguardando detecção`);
       await expect(gameCell).toBeVisible();
       await expect(editor.getByRole('button', { name: /Ações do vínculo de/ })).toHaveCount(0);
     });
