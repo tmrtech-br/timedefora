@@ -126,8 +126,11 @@ def test_consulta_vale_so_depois_do_ultimo_vinculo_do_app_real(world, monkeypatc
     assert api.post(f"/owner/psn-accounts/{acc['id']}/ps5-query", json={}).json()['queried'] is True
     with tx() as conn:
         assert psn_link_gates.ps5_query_ok(conn, acc['id']) is True
-        conn.execute('update psapp_links set confirmed_at=clock_timestamp(), revision=revision+1 where psn_account_id=%s', (acc['id'],))
-        assert psn_link_gates.ps5_query_ok(conn, acc['id']) is False   # novo vínculo do App invalida a consulta anterior
+        done = conn.execute('update psapp_links set confirmed_at=clock_timestamp(), revision=revision+1 where psn_account_id=%s', (acc['id'],))
+        assert done.rowcount == 1
+        seen = conn.execute('''select l.confirmed_at, (select max(occurred_at) from audit_logs where action=%s and record_id=%s) q
+                               from psapp_links l where l.psn_account_id=%s''', (psn_link_gates.QUERY_ACTION, str(acc['id']), acc['id'])).fetchone()
+        assert psn_link_gates.ps5_query_ok(conn, acc['id']) is False, seen   # novo vínculo do App invalida a consulta anterior
     assert api.post(f"/owner/psn-accounts/{acc['id']}/ps5-query", json={}).json()['queried'] is True
     with tx() as conn:
         assert psn_link_gates.ps5_query_ok(conn, acc['id']) is True
