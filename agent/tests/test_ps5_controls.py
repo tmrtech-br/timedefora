@@ -2,6 +2,8 @@
 from pathlib import Path
 import json
 import re
+import threading
+import time
 from itertools import chain, repeat
 from types import SimpleNamespace as NS
 
@@ -94,7 +96,8 @@ def setup(monkeypatch, *, responds=True, returns=True, kind='home', failure=Fals
     runtime._focused_name = lambda image: ConsoleRuntime._focused_name(runtime, image)
     runtime._screen_text = lambda image: read(image) + ([kind] if kind != 'home' else [])
     monkeypatch.setattr(vision, 'read_text', read)
-    monkeypatch.setattr(server.time, 'sleep', lambda _: None)
+    # Substitui apenas a referência do servidor; o módulo time real permanece intacto.
+    monkeypatch.setattr(server, 'time', NS(sleep=lambda _: None, monotonic=time.monotonic))
     return runtime, state
 
 
@@ -360,6 +363,25 @@ def test_ps5_passively_waits_for_return_to_settle(monkeypatch):
     assert [s['return_motion'] for s in result['data']['samples']] == [2.5]
     assert [s['return_recaptures'] for s in result['data']['samples']] == [1]
     assert clock.sleeps.count(0.5) == 1
+    assert state.calls == ['dpad_right', 'dpad_left']
+
+
+def test_ps5_settling_ignores_sleep_in_unrelated_thread(monkeypatch):
+    runtime, state = setup(monkeypatch)
+    settling_clock(monkeypatch)
+    original_frame = runtime.link.frame
+    def frame():
+        if state.tick == 4:
+            worker = threading.Thread(target=lambda: time.sleep(0.5))
+            worker.start()
+            worker.join()
+        return original_frame()
+    runtime.link.frame = frame
+    measurements = chain([0.25, 16.89], repeat(4.38))
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok']
+    assert result['data']['samples'][0]['return_recaptures'] == 6
     assert state.calls == ['dpad_right', 'dpad_left']
 
 
