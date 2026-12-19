@@ -1008,3 +1008,71 @@ async def test_estimador_30s_e_mantem_nvenc_apesar_de_remb_recuperado(monkeypatc
     await webrtc.n12_control(track, SimpleNamespace(_RTCRtpSender__rtt=0.01), context)
     assert events == [(130.0, 'n12_rede')]
     assert context['metrics']['estimador_baixo'] == 1
+
+@pytest.mark.parametrize('name,valid,invalid', [
+    ('estimador_inicio_seconds', (0, 3600, 5.5), (-1, 3601, True, float('nan'))),
+    ('estimador_sustentado_seconds', (1, 3600, 15.5), (0, 3601, False, float('inf'))),
+])
+def test_estimador_tempos_configuracao(name, valid, invalid):
+    from consoleagent.config import ConfigError, N12Config
+    for value in valid:
+        assert getattr(N12Config.from_local({name: value}), name) == value
+    for value in invalid:
+        with pytest.raises(ConfigError):
+            N12Config.from_local({name: value})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled,start,sustained,bad_seconds,relay,expected_at,reason', [
+    (True, 10, 20, 10, False, 130, 'estimador_baixo'),
+    (True, 5, 15, 10, False, 120, 'estimador_baixo'),
+    (True, 5, 15, 25, False, 130, 'estimador_baixo'),
+    (False, 5, 15, 10, False, 111, 'rede_ruim'),
+    (True, 10, 20, 10, True, 110, 'relay_teto'),
+    (True, 10, 20, 10, 'late', 130, 'estimador_baixo'),
+])
+async def test_estimador_tempos_bitrate_e_relay(monkeypatch, enabled, start, sustained, bad_seconds, relay, expected_at, reason):
+    import threading
+    from collections import Counter, deque
+    from types import SimpleNamespace
+    import consoleagent.webrtc as webrtc
+    import consoleagent.n12_slots as registry
+    import consoleagent.media_telemetry as telemetry
+    from consoleagent.config import N12Config
+    clock = [100.0]
+    events = []
+    class Track:
+        readyState = 'live'; fallback = False; recoverable = True
+        n12_recovery_ready = False; last_change = None; n8_remb_enabled = False
+        _state_lock = threading.RLock(); bandwidth_samples = deque()
+        def use_fallback(self, cause):
+            self.fallback = True; self.last_change = clock[0]; events.append(clock[0])
+    track = Track()
+    encoder = SimpleNamespace(max_bitrate=8_000_000, session_ceiling=8_000_000, target_bitrate=6_000_000)
+    config = N12Config.from_local({'enabled': True, 'n12_estimador_teto': enabled,
+        'estimador_inicio_seconds': start, 'estimador_sustentado_seconds': sustained,
+        'bad_seconds': bad_seconds, 'n12_relay_cap': bool(relay)})
+    context = {'config': config, 'fps': 30, 'compatible': True, 'metrics': Counter(), 'encoders': [encoder]}
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
+    monkeypatch.setattr(telemetry, 'ice_route', lambda transport: 'turn' if relay is True or (relay == 'late' and 131 <= clock[0] < 135) else 'direct')
+    async def gpu(fn, *args): return {'nvenc_pct': 10}
+    async def sleep(seconds):
+        clock[0] += seconds
+        track.bandwidth_samples.clear()
+        track.bandwidth_samples.append((clock[0], 8_400_000, 1_000_000))
+        track.n12_remb = (clock[0], 1_000_000)
+        track.n12_loss = (clock[0], 0)
+        if clock[0] <= expected_at: assert not track.fallback
+        if clock[0] == expected_at + (8 if relay == 'late' else 2): track.readyState = 'ended'
+    monkeypatch.setattr(webrtc.asyncio, 'to_thread', gpu)
+    monkeypatch.setattr(webrtc.asyncio, 'sleep', sleep)
+    sender = SimpleNamespace(_RTCRtpSender__rtt=0.01, transport=SimpleNamespace(transport=object()))
+    await webrtc.n12_control(track, sender, context)
+    assert events == [expected_at]
+    assert context['metrics'][reason] == 1
+    if relay:
+        assert encoder.session_ceiling == 4_500_000
+    if relay == 'late':
+        assert context['relay_cap_kbps'] == 4500
+        assert not track.n12_recovery_ready
