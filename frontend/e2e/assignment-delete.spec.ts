@@ -37,7 +37,7 @@ async function open(page: Page, { denied = false, role = 'admin' } = {}) {
     await route.fulfill({ json });
   });
   await page.goto('/admin/consoles');
-  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  await page.getByRole('button', { name: /^Ações de/ }).first().click(); await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
   const editor = page.getByRole('dialog', { name: `Editar ${consoleName}`, exact: true });
   await editor.getByRole('button', { name: /Vínculo de jogos/ }).click();
   return { editor, requests };
@@ -49,8 +49,9 @@ for (const viewport of [{ width: 1366, height: 900 }, { width: 390, height: 844 
 
     test('confirma jogo e console, volta sem excluir e exclui somente vínculo', async ({ page }) => {
       const { editor, requests } = await open(page);
-      const remove = editor.getByRole('button', { name: `Excluir vínculo de ${gameTitle} no console ${consoleName}` });
+      const remove = editor.getByRole('button', { name: `Ações do vínculo de ${gameTitle} no console ${consoleName}` });
       await remove.click();
+      await page.getByRole('menuitem', { name: 'Excluir vínculo' }).click();
       const confirmation = page.getByRole('dialog', { name: 'Excluir vínculo de jogo', exact: true });
       await expect(confirmation).toContainText(gameTitle);
       await expect(confirmation).toContainText(consoleName);
@@ -58,6 +59,7 @@ for (const viewport of [{ width: 1366, height: 900 }, { width: 390, height: 844 
       await confirmation.getByRole('button', { name: 'Voltar', exact: true }).click();
       expect(requests).toHaveLength(0);
       await remove.click();
+      await page.getByRole('menuitem', { name: 'Excluir vínculo' }).click();
       const rect = await confirmation.evaluate(el => ({ width: el.clientWidth, scrollWidth: el.scrollWidth }));
       expect(rect.scrollWidth).toBeLessThanOrEqual(rect.width);
       await page.screenshot({ path: test.info().outputPath('confirmation.png'), fullPage: true });
@@ -69,21 +71,22 @@ for (const viewport of [{ width: 1366, height: 900 }, { width: 390, height: 844 
 
     test('mostra motivo da recusa e mantém vínculo', async ({ page }) => {
       const { editor } = await open(page, { denied: true });
-      await editor.getByRole('button', { name: `Excluir vínculo de ${gameTitle} no console ${consoleName}` }).click();
+      await editor.getByRole('button', { name: `Ações do vínculo de ${gameTitle} no console ${consoleName}` }).click();
+      await page.getByRole('menuitem', { name: 'Excluir vínculo' }).click();
       await page.getByRole('dialog', { name: 'Excluir vínculo de jogo', exact: true })
         .getByRole('button', { name: 'Excluir vínculo', exact: true }).click();
       await expect(editor.getByText(/Não é possível excluir o vínculo: há reserva futura/)).toBeVisible();
       const gameCell = editor.locator('td[data-label="Jogo"]');
-      await expect(gameCell).toHaveText(gameTitle);
+      await expect(gameCell).toHaveText(`${gameTitle} · Aguardando detecção`);
       await expect(gameCell).toBeVisible();
     });
 
     test('operador não recebe ação de exclusão', async ({ page }) => {
       const { editor } = await open(page, { role: 'operator' });
       const gameCell = editor.locator('td[data-label="Jogo"]');
-      await expect(gameCell).toHaveText(gameTitle);
+      await expect(gameCell).toHaveText(`${gameTitle} · Aguardando detecção`);
       await expect(gameCell).toBeVisible();
-      await expect(editor.getByRole('button', { name: /Excluir vínculo de/ })).toHaveCount(0);
+      await expect(editor.getByRole('button', { name: /Ações do vínculo de/ })).toHaveCount(0);
     });
   });
 }

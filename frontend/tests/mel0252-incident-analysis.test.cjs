@@ -85,7 +85,8 @@ test('MEL-0252: conteúdo vazio não gera blocos e HTML é preservado como texto
 
 test('MEL-0252: Ops usa o texto integral nos botões e não inventa campos estruturados', () => {
   const ops = fs.readFileSync(path.join(__dirname, '..', 'src/components/admin/Ops.tsx'), 'utf8');
-  assert.match(ops, /className="btn sm btn-wrap" aria-haspopup="dialog"/);
+  assert.match(ops, /label: 'Analisar com a IA'/);
+  assert.match(ops, /setAnalysis\(\{ id: String\(r\.id\), label: String\(r\.description\) \}\)/);
   assert.match(ops, /parseAnalysis\(current\.content\)/);
   assert.match(ops, /ai-analysis-section/);
   assert.doesNotMatch(ops, /dangerouslySetInnerHTML/);

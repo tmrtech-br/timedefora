@@ -129,6 +129,7 @@ test.describe('OwnerReviews e contador de aprovações', () => {
           ],
         });
       }
+      if (path.endsWith('/admin/owner-reviews/agent-pending')) return route.fulfill({ json: { consoles: [], released_agents: 0 } });
       if (path.endsWith('/admin/owner-reviews/game-changes')) return route.fulfill({ json: [] });
       if (path.endsWith('/admin/owner-reviews/detections')) return route.fulfill({ json: [] });
       if (path.endsWith('/admin/agents')) return route.fulfill({ json: [] });
@@ -181,6 +182,7 @@ test.describe('OwnerReviews e contador de aprovações', () => {
               ],
         });
       }
+      if (path.endsWith('/admin/owner-reviews/agent-pending')) return route.fulfill({ json: { consoles: [], released_agents: 0 } });
       if (path.endsWith('/admin/owner-reviews/game-changes')) return route.fulfill({ json: [] });
       if (path.endsWith('/admin/owner-reviews/detections')) return route.fulfill({ json: [] });
       if (path.endsWith('/admin/agents')) return route.fulfill({ json: [{ id: 'ag-1', name: 'Agente-01' }] });
@@ -212,7 +214,8 @@ test.describe('OwnerReviews e contador de aprovações', () => {
     await page.getByRole('button', { name: 'Limpar filtros' }).click();
     await expect(page.getByText('PS4 Beta')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Ver cadastro de PS4 Alpha' }).click();
+    await page.getByRole('button', { name: 'Ações de PS4 Alpha' }).click();
+    await page.getByRole('menuitem', { name: 'Ver cadastro' }).click();
     const modal = page.getByRole('dialog', { name: 'Análise do cadastro' });
     await expect(modal).toBeVisible();
     await modal.getByRole('tab', { name: /Jogos/ }).click();

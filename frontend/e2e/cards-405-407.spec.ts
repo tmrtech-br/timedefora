@@ -24,8 +24,9 @@ for (const [device, width, height] of [['desktop', 1440, 900], ['android', 360, 
       return false;
     });
     await page.goto('/sessoes');
-    const detailsButton = page.getByRole('button', { name: 'Detalhes', exact: true });
+    const detailsButton = page.getByRole('button', { name: 'Ações da reserva RES-405' });
     await detailsButton.click();
+    await page.getByRole('menuitem', { name: 'Detalhes', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Detalhes da reserva' });
     await expect(dialog).toBeVisible();
     await expect(page).toHaveURL(/\/sessoes$/);

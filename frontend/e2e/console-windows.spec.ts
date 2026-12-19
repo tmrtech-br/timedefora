@@ -131,7 +131,7 @@ test('vincula 3 jogos no mesmo período, mostra erro inline persistente na recus
   await setupRoutes(page);
 
   await page.goto('/admin/consoles');
-  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  await page.getByRole('button', { name: /^Ações de/ }).first().click(); await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
   await page.getByRole('button', { name: /Vínculo de jogos/ }).first().click();
 
   const panel = page.getByRole('tabpanel', { name: 'Vínculo de jogos' });
@@ -139,12 +139,12 @@ test('vincula 3 jogos no mesmo período, mostra erro inline persistente na recus
 
   for (const game of GAMES.slice(0, 3)) {
     await fillWindowForm(page, game.id);
-    await expect(panel.getByRole('table').getByRole('cell', { name: game.title, exact: true })).toBeVisible();
+    await expect(panel.getByRole('table').getByRole('cell', { name: `${game.title} · Aguardando detecção`, exact: true })).toBeVisible();
   }
 
   await expect(panel.getByText('3 vínculo(s)')).toBeVisible();
   for (const game of GAMES.slice(0, 3)) {
-    await expect(panel.getByRole('table').getByRole('cell', { name: game.title, exact: true })).toBeVisible();
+    await expect(panel.getByRole('table').getByRole('cell', { name: `${game.title} · Aguardando detecção`, exact: true })).toBeVisible();
   }
 
   // 4º vínculo recusado: erro inline junto ao botão "Vincular jogo", sem depender de toast flutuante

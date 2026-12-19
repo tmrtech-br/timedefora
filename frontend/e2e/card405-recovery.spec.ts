@@ -15,7 +15,8 @@ for (const status of ['needs_resolution', 'completed'] as const) {
       return false;
     });
     await page.goto('/sessoes');
-    await page.getByRole('button', { name: 'Detalhes', exact: true }).click();
+    await page.getByRole('button', { name: 'Ações da reserva RES-FALHA' }).click();
+    await page.getByRole('menuitem', { name: 'Detalhes', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Detalhes da reserva' });
     await expect(dialog.getByText('Falha ao preparar o console.')).toBeVisible();
     await expect(dialog.getByRole('link', { name: 'Abrir sala de espera' })).toHaveCount(0);
@@ -60,7 +61,8 @@ test('detalhes permitem tentar novamente após falha da sala', async ({ page }) 
     return false;
   });
   await page.goto('/sessoes');
-  await page.getByRole('button', { name: 'Detalhes', exact: true }).click();
+  await page.getByRole('button', { name: 'Ações da reserva ERRO' }).click();
+  await page.getByRole('menuitem', { name: 'Detalhes', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Detalhes da reserva' });
   const retry = dialog.getByRole('button', { name: /tentar novamente/i });
   await expect(retry).toBeVisible();
@@ -68,4 +70,22 @@ test('detalhes permitem tentar novamente após falha da sala', async ({ page }) 
   available = true;
   await retry.click();
   await expect(dialog.getByText('Tipo de reserva')).toBeVisible();
+});
+
+
+test('sala de espera permanece um link funcional no menu da reserva', async ({ page }) => {
+  assertNotProduction('card-405-link-sala');
+  const reservation = { id: 'res-confirmada', code: 'CONFIRMADA', status: 'confirmed', mode: 'scheduled', minutes: 30,
+    starts_at: '2026-12-01T15:00:00Z', ends_at: '2026-12-01T15:30:00Z', total_cents: 1500,
+    game: { title: 'Jogo QA', slug: 'jogo-qa', cover_url: null }, console_name: 'PS5' };
+  await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+    if (path === '/api/me/reservations') { await route.fulfill({ json: [reservation] }); return true; }
+    return false;
+  });
+  await page.goto('/sessoes');
+  await page.getByRole('button', { name: 'Ações da reserva CONFIRMADA' }).click();
+  const link = page.getByRole('menuitem', { name: 'Sala de espera' });
+  await expect(link).toHaveAttribute('href', '/sessoes/res-confirmada');
+  await link.click();
+  await expect(page).toHaveURL(/\/sessoes\/res-confirmada$/);
 });

@@ -35,7 +35,7 @@ async function mock(page: Page, role: 'admin' | 'owner') {
 
 async function openAdminEditor(page: Page) {
   await page.goto('/admin/consoles');
-  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  await page.getByRole('button', { name: /^Ações de/ }).first().click(); await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Dados do console/ })).toBeVisible();
 }
 
@@ -101,7 +101,8 @@ test('proprietário: mesma apresentação, sem ação exclusiva do admin', async
   await page.setViewportSize({ width: 1440, height: 900 });
   await mock(page, 'owner');
   await page.goto('/proprietario#cadastro');
-  await page.getByRole('button', { name: 'Editar' }).first().click();
+  await page.getByRole('button', { name: /^Ações de / }).first().click();
+  await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
   const hero = page.getByRole('region', { name: 'Resumo do console' });
   await expect(hero.getByRole('heading', { name: 'PS5 0001' })).toBeVisible();
   const menu = page.getByRole('navigation', { name: 'Etapas do cadastro' });
@@ -121,7 +122,8 @@ for (const [name, width, height] of [['tablet', 820, 1100], ['celular', 390, 844
     await page.setViewportSize({ width, height });
     await mock(page, 'owner');
     await page.goto('/proprietario#cadastro');
-    await page.getByRole('button', { name: 'Editar' }).first().click();
+    await page.getByRole('button', { name: /^Ações de / }).first().click();
+  await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
     await expect(page.getByRole('navigation', { name: 'Etapas do cadastro' })).toBeHidden();
     const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
     await expect(tabs.getByRole('button', { name: 'Dados do console' })).toHaveAttribute('aria-current', 'step');
@@ -166,7 +168,8 @@ test('proprietário 320px: sem conteúdo cortado nas bordas', async ({ page }) =
   await page.setViewportSize({ width: 320, height: 700 });
   await mock(page, 'owner');
   await page.goto('/proprietario#cadastro');
-  await page.getByRole('button', { name: 'Editar' }).first().click();
+  await page.getByRole('button', { name: /^Ações de / }).first().click();
+  await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
   expect(await noOverflow(page)).toBe(true);
   await page.waitForTimeout(600);
   await page.screenshot({ path: shot('owner-mobile-320') });

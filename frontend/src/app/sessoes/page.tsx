@@ -5,9 +5,9 @@ import styles from '../pagamentos/payments.module.css';
 import table from '@/components/ResponsiveTable.module.css';
 import detailsStyles from './sessoes.module.css';
 import StatusPanel from '@/components/StatusPanel';
+import { DropdownActions, useConfirm } from '@/components/admin/common';
 import ReservationDetails from '@/components/ReservationDetails';
 import RecoveryPanel from '@/components/RecoveryPanel';
-import { useConfirm } from '@/components/admin/common';
 import Link from 'next/link';
 import RequireAuth from '@/components/RequireAuth';
 import { Alert, Empty, ErrorBox, ModalShell, PageHeader, Skeleton, StatusPill } from '@/components/ui';
@@ -129,11 +129,13 @@ function Sessoes() {
             <tr key={r.id} role="row" data-reservation-id={r.id}><td role="cell" data-label="Reserva">{r.code}</td><td role="cell" data-label="Jogo">{r.game.title}<div className="small dim">{r.console_name}</div></td>
               <td role="cell" data-label="Período">{dateTime(r.starts_at)} – {time(r.ends_at)}<div className="small dim">{r.mode === 'queue' ? 'início estimado' : 'horário fixo'}</div></td>
               <td role="cell" data-label="Valor">{moneyWithCents(r.total_cents)}</td><td role="cell" data-label="Status"><StatusPill status={r.status} map={RESERVATION_STATUS} /></td>
-              <td role="cell" className={table.actions}>{r.status === 'pending_payment' ? <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-                  <Link className="btn sm primary" href={`/checkout/${r.id}`}>Pagar</Link>
-                  <button type="button" className="btn sm" title="Libera o horário para outros jogadores" onClick={() => void giveUp(r)}>Desistir</button></div>
-                : ['confirmed', 'active'].includes(r.status) ? <Link className="btn sm primary" href={`/sessoes/${r.id}`}>Sala de espera</Link>
-                : <button type="button" className="btn sm" aria-haspopup="dialog" onClick={() => setDetails(r.id)}>Detalhes</button>}</td></tr>
+              <td role="cell" className={table.actions}><DropdownActions label={`Ações da reserva ${r.code}`} actions={r.status === 'pending_payment' ? [
+                { id: 'pay', label: 'Pagar', href: `/checkout/${r.id}` },
+                { id: 'cancel', label: 'Desistir', execute: () => giveUp(r) },
+              ] : ['confirmed', 'active'].includes(r.status) ? [
+                { id: 'waiting', label: 'Sala de espera', href: `/sessoes/${r.id}` },
+              ] : [{ id: 'details', label: 'Detalhes', execute: () => setDetails(r.id) }]} /></td></tr>
+
           ))}</tbody></table></div>
       )}
       {details && <DetailsModal key={details} id={details} onClose={() => setDetails(null)} />}

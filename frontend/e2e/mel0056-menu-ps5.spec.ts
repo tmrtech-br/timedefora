@@ -306,7 +306,8 @@ test.describe('MEL-0056: opção "menu" adaptada à plataforma em LaunchScripts'
 
     const startSelect = page.getByLabel('Como o console está agora?');
 
-    await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: 'Continuar cadastro' }).click();
+    await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: /^Ações de / }).click();
+    await page.getByRole('menuitem', { name: 'Continuar cadastro', exact: true }).click();
     await page.getByRole('button', { name: 'Avançar' }).click();
     await expect(startSelect).toHaveCount(0);
 
@@ -315,7 +316,8 @@ test.describe('MEL-0056: opção "menu" adaptada à plataforma em LaunchScripts'
     await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
 
     await page.getByRole('button', { name: 'Cadastros' }).click();
-    await page.locator('tr', { hasText: 'Meu PS4' }).getByRole('button', { name: 'Continuar cadastro' }).click();
+    await page.locator('tr', { hasText: 'Meu PS4' }).getByRole('button', { name: /^Ações de / }).click();
+    await page.getByRole('menuitem', { name: 'Continuar cadastro', exact: true }).click();
     await page.getByRole('button', { name: 'Avançar' }).click();
     await expect(startSelect).toHaveCount(0);
   });
@@ -475,7 +477,8 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
     await setupOwnerGuideMocks(page);
     await page.goto('/proprietario#cadastro');
 
-    await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: 'Continuar cadastro' }).click();
+    await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: /^Ações de / }).click();
+    await page.getByRole('menuitem', { name: 'Continuar cadastro', exact: true }).click();
     await page.getByRole('button', { name: 'Avançar' }).click();
     await page.getByRole('button', { name: 'Como deixar o console' }).click();
 
@@ -516,7 +519,8 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
     await expect(page.getByRole('button', { name: 'Reconhecer jogo' })).toBeEnabled();
 
     await page.getByRole('button', { name: 'Cadastros' }).click();
-    await page.locator('tr', { hasText: 'Meu PS4' }).getByRole('button', { name: 'Continuar cadastro' }).click();
+    await page.locator('tr', { hasText: 'Meu PS4' }).getByRole('button', { name: /^Ações de / }).click();
+    await page.getByRole('menuitem', { name: 'Continuar cadastro', exact: true }).click();
     await page.getByRole('button', { name: 'Avançar' }).click();
     await page.getByRole('button', { name: 'Como deixar o console' }).click();
 
@@ -549,7 +553,8 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
     await setupOwnerGuideMocks(page);
     await page.goto('/proprietario#cadastro');
 
-    await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: 'Continuar cadastro' }).click();
+    await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: /^Ações de / }).click();
+    await page.getByRole('menuitem', { name: 'Continuar cadastro', exact: true }).click();
     await page.getByRole('button', { name: 'Avançar' }).click();
     await page.getByRole('button', { name: 'Como deixar o console' }).click();
 

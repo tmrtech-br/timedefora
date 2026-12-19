@@ -8,7 +8,7 @@ import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
 import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
-import { DataTable, fromLocalInput, need, NewRecord, useAction, useAsk, useDelete } from './common';
+import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, useAction, useAsk, useDelete } from './common';
 
 type R = Record<string, unknown>;
 const INPUT_LABEL: Record<string, string> = { gamepad: 'Controle', keyboard_mouse: 'Teclado e mouse' };
@@ -90,13 +90,14 @@ export function Reservations() {
         <input className="btn" aria-label="Buscar por código ou usuário" placeholder="Código ou usuário" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <section className="card"><h2>Reservas</h2><DataTable rows={list.data} error={list.error?.message} cols={[['Código', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`],
         ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`], ['Total', (r) => money(Number(r.total_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />],
-        ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <div className="row">
-          <button className="btn sm danger" onClick={async () => {
+        ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <DropdownActions label={`Ações da reserva ${String(r.code)}`} actions={[
+          { id: 'cancel', label: 'Cancelar', execute: async () => {
             const reason = await ask({ title: `Cancelar a reserva ${r.code}?`, label: 'Justificativa', danger: true, confirm: 'Cancelar e reembolsar',
               message: <>O pagamento de <b>{String(r.username)}</b> será <b>reembolsado</b> e o horário liberado. A justificativa fica na auditoria.</> });
             if (reason) run(async () => { await post(`/admin/reservations/${r.id}/cancel`, { reason, refund: true }); list.reload(); }, 'Cancelada e reembolsada.');
-          }}>Cancelar</button>
-          {['confirmed', 'needs_resolution'].includes(String(r.status)) && <button className="btn sm" onClick={() => setResched({ id: String(r.id), start: '', reason: '' })}>Remarcar</button>}</div> : null]]} /></section>
+          } },
+          ...(['confirmed', 'needs_resolution'].includes(String(r.status)) ? [{ id: 'reschedule', label: 'Remarcar', execute: () => setResched({ id: String(r.id), start: '', reason: '' }) }] : []),
+        ]} /> : null]]} /></section>
       {resched && <Modal title="Remarcar reserva" onClose={() => setResched(null)}>
         <div className="stack">
           <Field label="Novo horário"><input type="datetime-local" value={resched.start} onChange={(e) => setResched({ ...resched, start: e.target.value })} /></Field>
@@ -109,16 +110,16 @@ export function Reservations() {
       </Modal>}
       <section className="card"><h2>Solicitações de cancelamento</h2>
         <DataTable rows={crs.data} error={crs.error?.message} empty="Nenhuma solicitação." cols={[['Reserva', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Início', (r) => dateTime(String(r.starts_at))],
-          ['Motivo', (r) => String(r.reason)], ['Status', (r) => <StatusPill status={String(r.status)} map={CANCEL_REQUEST_STATUS} tone={({ requested: 'amber', approved: 'green', denied: 'red' } as Record<string, string>)[String(r.status)]} />], ['', (r) => r.status === 'requested' ? <div className="row">
-            <button className="btn sm primary" onClick={async () => {
-              const notes = await ask({ title: `Aprovar o cancelamento de ${r.code}?`, label: 'Observação para o cliente', confirm: 'Aprovar e reembolsar',
-                message: 'A reserva é cancelada com reembolso integral e o cliente é avisado.' });
+          ['Motivo', (r) => String(r.reason)], ['Status', (r) => <StatusPill status={String(r.status)} map={CANCEL_REQUEST_STATUS} tone={({ requested: 'amber', approved: 'green', denied: 'red' } as Record<string, string>)[String(r.status)]} />], ['', (r) => r.status === 'requested' ? <DropdownActions label={`Ações da solicitação ${String(r.code)}`} actions={[
+            { id: 'approve', label: 'Aprovar', execute: async () => {
+              const notes = await ask({ title: `Aprovar o cancelamento de ${r.code}?`, label: 'Observação para o cliente', confirm: 'Aprovar e reembolsar', message: 'A reserva é cancelada com reembolso integral e o cliente é avisado.' });
               if (notes) run(async () => { await post(`/admin/cancellation-requests/${r.id}/decide`, { approve: true, notes }); crs.reload(); list.reload(); }, 'Aprovada.');
-            }}>Aprovar</button>
-            <button className="btn sm danger" onClick={async () => {
+            } },
+            { id: 'deny', label: 'Negar', execute: async () => {
               const notes = await ask({ title: `Negar o cancelamento de ${r.code}?`, label: 'Motivo da negativa (o cliente verá)', danger: true, confirm: 'Negar' });
               if (notes) run(async () => { await post(`/admin/cancellation-requests/${r.id}/decide`, { approve: false, notes }); crs.reload(); }, 'Negada.');
-            }}>Negar</button></div> : String(r.decision_notes || '')]]} /></section>
+            } },
+          ]} /> : String(r.decision_notes || '')]]} /></section>
       {askDialog}
     </div>
   );
@@ -189,8 +190,7 @@ export function Sessions() {
   const solutions = useApi<R[]>('/admin/incidents/solutions');
   const aiOn = Boolean(useApi<{ enabled: boolean }>('/admin/incidents/ai-status').data?.enabled);
   const [analysis, setAnalysis] = useState<{ id: string; label: string } | null>(null);
-  const aiButton = (r: R) => aiOn && <button type="button" className="btn sm btn-wrap" aria-haspopup="dialog"
-    onClick={() => setAnalysis({ id: String(r.id), label: String(r.description) })}>Analisar com a IA</button>;
+  const aiButton = (r: R) => aiOn && <DropdownActions label={`Ações do incidente ${String(r.id)}`} actions={[{ id: 'analysis', label: 'Analisar com a IA', execute: () => setAnalysis({ id: String(r.id), label: String(r.description) }) }]} />;
   const { me } = useAuth();
   const canPropose = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin');
   const isSuper = !!me?.roles.includes('superadmin');
@@ -205,17 +205,16 @@ export function Sessions() {
       {msg}
       <section className="card"><h2>Sessões ativas</h2><DataTable rows={s.data} error={s.error?.message} empty="Nenhuma sessão ativa." cols={[['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.title} · ${r.console_name}`],
         ['Término', (r) => time(String(r.contract_ends_at))], ['Entrada', (r) => INPUT_LABEL[String(r.input_device)] || '—'], ['Método', (r) => String(r.adapter_method)],
-        ['', (r) => <div className="row incident-actions">
-          <button type="button" className="btn sm danger btn-wrap" onClick={async () => {
-            const reason = await ask({ title: `Encerrar a sessão de ${String(r.username)}?`, label: 'Justificativa do encerramento', danger: true, confirm: 'Encerrar sessão', minLength: 5,
-              message: 'O controle é revogado na hora, sem compensação. Use "Falha → compensar" se o problema foi da plataforma.' });
+        ['', (r) => <DropdownActions label={`Ações da sessão de ${String(r.username)}`} actions={[
+          { id: 'terminate', label: 'Encerrar', execute: async () => {
+            const reason = await ask({ title: `Encerrar a sessão de ${String(r.username)}?`, label: 'Justificativa do encerramento', danger: true, confirm: 'Encerrar sessão', minLength: 5, message: 'O controle é revogado na hora, sem compensação. Use "Falha → compensar" se o problema foi da plataforma.' });
             if (reason) run(async () => { await post(`/admin/sessions/${r.id}/terminate`, { reason, compensation: 'none' }); s.reload(); }, 'Sessão encerrada.');
-          }}>Encerrar</button>
-          <button type="button" className="btn sm btn-wrap" onClick={async () => {
-            const reason = await ask({ title: 'Encerrar por falha operacional?', label: 'Descreva a falha', confirm: 'Encerrar e compensar', minLength: 5,
-              message: 'A sessão é encerrada, um incidente é aberto e fica registrada compensação por reembolso ao cliente.' });
+          } },
+          { id: 'failure', label: 'Falha → compensar', execute: async () => {
+            const reason = await ask({ title: 'Encerrar por falha operacional?', label: 'Descreva a falha', confirm: 'Encerrar e compensar', minLength: 5, message: 'A sessão é encerrada, um incidente é aberto e fica registrada compensação por reembolso ao cliente.' });
             if (reason) run(async () => { await post(`/admin/sessions/${r.id}/terminate`, { reason, compensation: 'refund' }); s.reload(); inc.reload(); }, 'Encerrada por falha; incidente aberto.');
-          }}>Falha → compensar</button></div>]]} /></section>
+          } },
+        ]} />]]} /></section>
       {askDialog}
       <section className="card stack"><h2>Incidentes</h2>
         <div className="row"><select className="btn" aria-label="Tipo de incidente" value={i.kind} onChange={(e) => setI({ ...i, kind: e.target.value })}><option value="console_failure">Falha de console</option><option value="stream_failure">Falha de stream</option><option value="agent_offline">Agente offline</option><option value="platform_delay">Atraso da plataforma</option><option value="other">Outro</option></select>
@@ -229,7 +228,10 @@ export function Sessions() {
             inc.reload();
           }, 'Incidente registrado.')}>Registrar</button></div>
         <DataTable limit={5} rows={inc.data} error={inc.error?.message} empty="Nenhum incidente aberto." cols={[['Tipo', (r) => INCIDENT_LABEL[String(r.kind)] || String(r.kind)], ['Console', (r) => String(r.console_name || '—')], ['Descrição', (r) => <span className="incident-desc">{String(r.description)}</span>],
-          ['Desde', (r) => dateTime(String(r.started_at))], ['', (r) => <div className="row incident-actions"><button type="button" className="btn sm btn-wrap" onClick={() => setRes({ id: String(r.id), label: String(r.description), compensation: 'none', notes: '', ownerRental: Boolean(r.owner_rental), fault: '', ownerCents: '' })}>Resolver</button>{aiButton(r)}</div>]]} />
+          ['Desde', (r) => dateTime(String(r.started_at))], ['', (r) => <DropdownActions label={`Ações do incidente ${String(r.id)}`} actions={[
+            { id: 'resolve', label: 'Resolver', execute: () => setRes({ id: String(r.id), label: String(r.description), compensation: 'none', notes: '', ownerRental: Boolean(r.owner_rental), fault: '', ownerCents: '' }) },
+            ...(aiOn ? [{ id: 'analysis', label: 'Analisar com a IA', execute: () => setAnalysis({ id: String(r.id), label: String(r.description) }) }] : []),
+          ]} />]]} />
       </section>
       <section className="card stack incidents-resolved"><h2>Histórico de incidentes resolvidos</h2>
         <DataTable limit={5} rows={resolved} empty="Nenhum incidente resolvido ainda." cols={[
@@ -272,11 +274,11 @@ export function Sessions() {
           ['Motivo', (r) => String(r.reason || '—') + (r.rule ? ` · ${String(r.rule)}` : '')],
           ['Orientação', (r) => <span className="small incident-desc" style={{ display: 'block', maxWidth: 360 }}>{String(r.guidance)}</span>],
           ['Situação', (r) => <StatusPill status={String(r.status)} map={{ pending: 'Pendente', approved: 'Aprovada', retired: 'Aposentada' }} tone={r.status === 'approved' ? 'green' : r.status === 'pending' ? 'amber' : 'gray'} />],
-          ['', (r) => isSuper && r.status === 'pending'
-            ? <button type="button" className="btn sm btn-wrap" disabled={busy} onClick={() => run(async () => { await post(`/admin/incidents/solutions/${r.id}/approve`, {}); solutions.reload(); cloudInc.reload(); }, 'Solução aprovada.')}>Aprovar</button>
-            : isSuper && r.status === 'approved'
-              ? <button type="button" className="btn sm danger btn-wrap" disabled={busy} onClick={() => run(async () => { await post(`/admin/incidents/solutions/${r.id}/retire`, {}); solutions.reload(); cloudInc.reload(); }, 'Solução aposentada.')}>Aposentar</button>
-              : null],
+          ['', (r) => isSuper && (r.status === 'pending' || r.status === 'approved') ? <DropdownActions label={`Ações da solução ${String(r.id)}`} disabled={busy} actions={[
+            r.status === 'pending'
+              ? { id: 'approve', label: 'Aprovar', execute: () => run(async () => { await post(`/admin/incidents/solutions/${r.id}/approve`, {}); solutions.reload(); cloudInc.reload(); }, 'Solução aprovada.') }
+              : { id: 'retire', label: 'Aposentar', execute: () => run(async () => { await post(`/admin/incidents/solutions/${r.id}/retire`, {}); solutions.reload(); cloudInc.reload(); }, 'Solução aposentada.') },
+          ]} /> : null],
         ]} />
       </section>
       {analysis && <IncidentAnalysis incident={analysis} onClose={() => setAnalysis(null)} />}
@@ -366,9 +368,10 @@ export function Channels() {
             {!shown.length && <span className="pill red">não aparece</span>}<ul className="small" style={{ margin: 0, paddingLeft: 16 }}>{issues.map((x) => <li key={x}>{x}</li>)}</ul></div>
             : <span className="pill green">sim — {shown.join(', ')}</span>; }],
         ['Status', (r) => <select className="btn sm" value={String(r.status)} onChange={(e) => run(async () => { await patch(`/admin/channels/${r.id}`, { status: e.target.value }); ch.reload(); })}><option value="offline">offline</option><option value="live">ao vivo</option><option value="disabled">desativado</option></select>],
-        ['', (r) => <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-          <button className="btn sm" onClick={() => edit(r)}>Editar</button>
-          <button className="btn sm danger" onClick={() => deletion.remove(`/admin/channels/${r.id}`, 'Excluir canal?', (request) => run(async () => { await request(); ch.reload(); }, 'Removido.'))}>Excluir</button></div>]]} /></section>
+        ['', (r) => <DropdownActions label={`Ações do canal ${String(r.channel_name || r.external_url)}`} actions={[
+          { id: 'edit', label: 'Editar', execute: () => edit(r) },
+          { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/channels/${r.id}`, 'Excluir canal?', (request) => run(async () => { await request(); ch.reload(); }, 'Removido.')) },
+        ]} />]]} /></section>
     </div>
   );
 }

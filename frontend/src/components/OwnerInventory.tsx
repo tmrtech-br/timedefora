@@ -8,7 +8,7 @@ import { ApiError, post, put } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
-import { DataTable, useAction } from '@/components/admin/common';
+import { DataTable, DropdownActions, useAction } from '@/components/admin/common';
 import OwnerDashboard from '@/components/owner/OwnerDashboard';
 import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
@@ -101,7 +101,7 @@ function Payments() {
       <DataTable limit={10} rows={payouts.data} error={payouts.error?.message} empty="Nenhum repasse ainda."
         cols={[['Valor', (r) => money(r.amount_cents)], ['Sessão', (r) => r.game], ['Destino', (r) => r.destination_masked ?? '—'],
           ['Situação', (r) => PAYOUT_LABEL[r.status] ?? r.status], ['Pago em', (r) => (r.paid_at ? dateTime(r.paid_at) : '—')],
-          ['', (r) => (r.proof_url ? <a className="link-purple" href={r.proof_url} target="_blank" rel="noopener noreferrer">Comprovante</a> : null)]]} /></div>
+          ['', (r) => (r.proof_url ? <DropdownActions label={`Ações do repasse de ${r.game}`} actions={[{ id: 'proof', label: 'Comprovante', href: r.proof_url, target: '_blank', rel: 'noopener noreferrer' }]} /> : null)]]} /></div>
   </section>;
 }
 

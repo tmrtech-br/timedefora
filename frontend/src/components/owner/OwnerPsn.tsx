@@ -3,7 +3,7 @@ import { useState } from 'react';
 import PsnLinkWizard from '@/components/PsnLinkWizard';
 import { Field, Modal, StatusPill } from '@/components/ui';
 import { post, put } from '@/lib/api';
-import { DataTable, NewRecord, useAction, useDelete } from '@/components/admin/common';
+import { DataTable, DropdownActions, NewRecord, useAction, useDelete } from '@/components/admin/common';
 import { ConsolePicker, type OwnerConsole, type PsnAccount } from './shared';
 import { useDraftValue } from './registrationDraft';
 import { APP_LINK_LABEL } from '@/components/PsAppLinkWizard';
@@ -63,13 +63,12 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
             {a.app_link_status !== 'active' && !a.app_link_cleanup_pending && !!appLinkBlockReason(a) && <div className="small muted">{appLinkBlockReason(a)}</div>}</>] as [string, (a: PsnAccount) => React.ReactNode]] : []),
           ...(isPs5 ? [['Consulta PS5', (a: PsnAccount) => <StatusPill status={a.ps5_queried ? 'ok' : 'pending'} map={{ ok: 'Concluída', pending: 'Pendente' }}
             tone={a.ps5_queried ? 'green' : 'amber'} />] as [string, (a: PsnAccount) => React.ReactNode]] : []),
-          ['', (a) => <div className="row" style={{ gap: 6 }}>
-            <button className="btn sm primary" disabled={busy || a.status === 'disabled'} onClick={() => setWizardAccountId(a.id)}>
-              {a.status === 'linked' && a.sony_tested ? 'Ver vínculo' : a.status === 'linked' ? 'Continuar vínculo' : 'Vincular conta'}</button>
-            <button className="btn sm danger" disabled={busy} onClick={() => deletion.remove(`/owner/psn-accounts/${a.id}`, `Excluir a conta ${a.label}?`,
+          ['', (a) => <DropdownActions label={`Ações da conta ${a.label}`} disabled={busy} actions={[
+            { id: 'link', label: a.status === 'linked' && a.sony_tested ? 'Ver vínculo' : a.status === 'linked' ? 'Continuar vínculo' : 'Vincular conta', disabled: a.status === 'disabled', execute: () => setWizardAccountId(a.id) },
+            { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/psn-accounts/${a.id}`, `Excluir a conta ${a.label}?`,
               (request) => run(async () => { await request(); reloadAccounts(); reloadConsoles(); }, 'Conta PSN excluída.'),
-              'O login Sony guardado no agente também é apagado. Não é possível excluir uma conta em uso por um console aprovado.')}>Excluir</button>
-          </div>]]} />
+              'O login Sony guardado no agente também é apagado. Não é possível excluir uma conta em uso por um console aprovado.') },
+          ]} />]]} />
     </div>
     <div className="card stack">
       <h2 style={{ margin: 0 }}>Conta PSN do console</h2>

@@ -1,3 +1,4 @@
+import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
 
 const CONSOLE_ID = '11111111-1111-1111-1111-111111111111';
@@ -107,7 +108,7 @@ for (const viewport of [
     await mockOwnerPortal(page);
 
     await page.goto('/proprietario#cadastro');
-    await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+    await continueOwnerRegistration(page);
 
     const tabs = page.getByRole('navigation', { name: viewport.width < 901 ? 'Progresso do cadastro' : 'Etapas do cadastro' });
 
