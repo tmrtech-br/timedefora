@@ -1,13 +1,14 @@
 """Consultas de catálogo: status do jogo, popularidade real, destaque e seções do dashboard."""
 import copy
 import json
+import os
 import threading
 import time
 from datetime import datetime, timedelta
 
 from ..core import timeutil
 from . import game_offerings, scheduling
-from .settings_store import disabled_platforms, get_settings
+from .settings_store import disabled_platforms, get_settings, settings_generation
 
 STATUS_LABEL = {'available': 'Disponível', 'in_use': 'Em uso', 'queue_open': 'Fila aberta', 'scheduled': 'Agendado',
                 'unavailable': 'Indisponível', 'maintenance': 'Manutenção', 'closed': 'Encerrado'}
@@ -20,6 +21,65 @@ _CARD_CACHE_MAX_ENTRIES = 512
 def clear_card_cache() -> None:
     with _card_cache_lock:
         _card_cache.clear()
+    invalidate_catalog_cache()
+
+
+# Card 340 fase C: partes editoriais do catálogo (lista de jogos publicados, rótulos, popularidade) mudam raramente
+# mas eram relidas inteiras (`select * from games`) a cada request da home/lista (~35 KB por request). Cache de
+# processo com TTL curto. Disponibilidade, fila e preço continuam vivos (card/scheduling). CATALOG_CACHE_TTL_SECONDS=0
+# desliga (rollback sem reverter código). Escritas pelos helpers insert/update em games/atribuições e salvar
+# parâmetros invalidam na hora; demais escritas diretas expiram no máximo no TTL.
+_shared_cache: dict[tuple, tuple[float, object]] = {}
+_shared_lock = threading.Lock()
+_shared_epoch = 0
+_SHARED_MAX_ENTRIES = 64
+
+
+def catalog_cache_ttl() -> float:
+    raw = os.getenv('CATALOG_CACHE_TTL_SECONDS')
+    if raw is None:
+        return 60.0
+    try:
+        value = float(raw)
+    except ValueError:
+        return 60.0
+    return value if value == value and 0 <= value <= 300 else 60.0
+
+
+def invalidate_catalog_cache() -> None:
+    global _shared_epoch
+    with _shared_lock:
+        _shared_cache.clear()
+        _shared_epoch += 1
+
+
+def invalidate_after_commit(conn) -> None:
+    """Invalida só depois do commit (senão uma leitura concorrente repovoaria com dado antigo)."""
+    from ..core.db import after_commit
+    try:
+        after_commit(conn, invalidate_catalog_cache)
+    except RuntimeError:   # fora de transação gerenciada
+        invalidate_catalog_cache()
+
+
+def _shared(key: tuple, loader):
+    ttl = catalog_cache_ttl()
+    if ttl <= 0:
+        return loader()
+    key = (*key, settings_generation())
+    mono = time.monotonic()
+    with _shared_lock:
+        hit = _shared_cache.get(key)
+        epoch = _shared_epoch
+        if hit is not None and mono - hit[0] < ttl:
+            return copy.deepcopy(hit[1])
+    value = loader()
+    with _shared_lock:
+        if epoch == _shared_epoch:   # uma invalidação durante a leitura descarta o resultado
+            if len(_shared_cache) >= _SHARED_MAX_ENTRIES:
+                _shared_cache.pop(next(iter(_shared_cache)))
+            _shared_cache[key] = (mono, copy.deepcopy(value))
+    return value
 
 
 def ratings_by_game_owner(conn, game_ids: list) -> dict[tuple[str, str | None], tuple[int, float]]:
@@ -139,6 +199,10 @@ def game_live(conn, game: dict, *, ratings_map: dict | None = None, ratings_enab
 
 
 def popularity(conn, days: int, metric: str) -> dict:
+    return _shared(('popularity', days, metric), lambda: _popularity(conn, days, metric))
+
+
+def _popularity(conn, days: int, metric: str) -> dict:
     since = timeutil.now() - timedelta(days=days)
     if metric == 'revenue':
         q = """select r.game_id, sum(p.amount_cents) v from payments p join reservations r on r.id=p.reservation_id
@@ -154,6 +218,10 @@ def popularity(conn, days: int, metric: str) -> dict:
 
 def labels_by_game(conn, game_ids: list) -> dict[str, tuple[list[dict], list[str]]]:
     """Plataformas e gêneros de vários jogos em 2 consultas (em vez de 2 por jogo)."""
+    return _shared(('labels', tuple(sorted(str(g) for g in game_ids))), lambda: _labels_by_game(conn, game_ids))
+
+
+def _labels_by_game(conn, game_ids: list) -> dict[str, tuple[list[dict], list[str]]]:
     out: dict[str, tuple[list[dict], list[str]]] = {str(gid): ([], []) for gid in game_ids}
     if not out:
         return out
@@ -244,6 +312,10 @@ def registered_owners(conn) -> list[str]:
 def published_games(conn, owner: str = '') -> list[dict]:
     """Jogos publicados, exceto os que só existem em plataformas desligadas nos Parâmetros."""
     off = disabled_platforms(conn)
+    return _shared(('games', owner.strip(), tuple(off)), lambda: _published_games(conn, owner, off))
+
+
+def _published_games(conn, owner: str, off: list) -> list[dict]:
     owner_q = owner.strip()
     owner_sql = ''
     params: list = [off]

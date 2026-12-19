@@ -33,6 +33,7 @@ os.environ['DATABASE_URL'] = TEST_DB
 os.environ.setdefault('APP_SECRET_KEY', 'test-secret-key-for-automated-tests-000000')
 os.environ.setdefault('DELETION_EMAIL_HMAC_KEYS', '{"v1":"dedicated-deletion-key-for-tests-0105"}')
 os.environ['RUN_WORKER'] = 'false'
+os.environ.setdefault('CATALOG_CACHE_TTL_SECONDS', '0')   # testes escrevem e leem na hora (card 340 C)
 os.environ['PAYMENT_PROVIDER'] = 'simulated'
 os.environ['EMAIL_PROVIDER'] = 'dev'
 os.environ['MP_WEBHOOK_SECRET'] = 'whsec-test'

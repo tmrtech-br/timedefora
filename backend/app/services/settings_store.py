@@ -119,6 +119,11 @@ _generation = 0
 _generation_lock = threading.Lock()
 
 
+def settings_generation() -> int:
+    """Epoca local de salvamentos de parametros; caches derivados incluem-na na chave."""
+    return _generation
+
+
 def invalidate_settings_snapshots() -> None:
     """Invalidate process-local in-flight read snapshots after a committed save.
 

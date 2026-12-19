@@ -19,6 +19,7 @@ from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
 from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_flow, psapp_inventory, psn_link_gates, profile_policy
+from ..services import catalog as catalog_service
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -1749,5 +1750,6 @@ def delete_owner_game(console_id: UUID, game_id: UUID, body: DeleteIn, p: Princi
             raise conflict('game_in_use', 'Este jogo está vinculado a outro proprietário ou à plataforma. Peça à equipe para revisar o vínculo.')
         conn.execute("""update console_game_assignments set status='cancelled' where game_id=%s and status in ('active','pending_review')""", (game_id,))
         conn.execute("update games set deleted_at=%s, status='archived' where id=%s", (timeutil.now(), game_id))
+        catalog_service.invalidate_after_commit(conn)
         audit_event(conn, 'owner.game_deleted', 'games', game_id, reason=body.reason)
     return {'ok': True}

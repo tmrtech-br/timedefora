@@ -30,6 +30,7 @@ from ..services.settings_store import DEFAULTS, get_settings, invalidate_setting
 from .common import DeleteIn, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_flow, ps5_cloud, title_catalog
+from ..services import catalog as catalog_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -181,6 +182,7 @@ GAME_FIELDS = {'slug', 'title', 'short_description', 'description', 'cover_url',
 
 
 def _set_game_relations(conn, game_id, platform_codes: list[str] | None, genres: list[str] | None) -> None:
+    catalog_service.invalidate_after_commit(conn)
     if platform_codes is not None:
         plats = all_(conn, 'select id from platforms where code = any(%s)', (platform_codes,))
         if len(plats) != len(set(platform_codes)):
@@ -573,6 +575,7 @@ def delete_game(gid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
         if _future_paid_for_game(conn, gid):
             raise conflict('has_reservations', 'Não é possível excluir: há reservas futuras deste jogo.')
         conn.execute("update games set deleted_at=%s, status='archived' where id=%s", (timeutil.now(), gid))
+        catalog_service.invalidate_after_commit(conn)
         conn.execute("update console_game_assignments set status='archived' where game_id=%s and status='active' and starts_at > %s", (gid, timeutil.now()))
         audit_event(conn, 'game.deleted', 'games', gid, reason=body.reason)
     return {'ok': True}

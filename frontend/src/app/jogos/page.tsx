@@ -16,6 +16,8 @@ type Filters = { platforms: { code: string; name: string; family: string }[]; ge
 // Última lista recebida por filtro: ao voltar para a tela ela aparece na hora e é atualizada em seguida.
 // O catálogo é público (igual para todos), então não há dado de uma pessoa aparecendo para outra.
 const lastLists = new Map<string, G[]>();
+// Card 340: antes 20 s; o servidor guarda a parte editorial por 60 s.
+const LIST_POLL_MS = 45_000;
 
 function Catalog() {
   const sp = useSearchParams();
@@ -47,7 +49,7 @@ function Catalog() {
       window.history.replaceState(null, '', nextQuery ? `?${nextQuery}` : '/jogos');
     }
   }, [debounced, platform, genre, availability, owner, maxPrice, sort]);
-  const games = useApi<G[]>(`/catalog/games?${qs}`, 20000);
+  const games = useApi<G[]>(`/catalog/games?${qs}`, LIST_POLL_MS);
   const { error, loading, reload } = games;
   if (games.data) lastLists.set(qs, games.data);
   const data = games.data ?? lastLists.get(qs) ?? null;
