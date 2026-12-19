@@ -5,7 +5,7 @@ Objetivo: medir quanto CPU/rede o agente usa com 1 PS5 + 1 PS4 simultâneos e pr
 ## Antes de começar
 
 1. Sem sessão ativa nem reserva (`game_sessions.ended_at is null`).
-2. Em `agent/config.json` (backup antes): `"performance_diagnostics_enabled": true` e `"video_diagnostics_enabled": true`. Reiniciar o agente.
+2. Em `agent/config.json` (backup antes), habilitar `"performance_diagnostics_enabled": true`, `"video_diagnostics_enabled": true` e `"perf_summary_enabled": true`: o resumo é necessário para os CSVs e para `tools/analisar_bancada.py`. Um `config.json` existente com `"perf_summary_enabled": true` explícito continua ligado. Reiniciar o agente somente pelo responsável e sem sessão ativa.
 3. Descobrir o PID **real** do agente (o venv cria um launcher; o filho é quem escuta a porta):
    `(Get-NetTCPConnection -LocalPort 8765 -State Listen).OwningProcess`
 4. Fechar programas desnecessários (exceto AnyDesk). Pasta dos CSVs do host: `E:\LocadoraOnline\bancada\<data>\`. CSVs do agente: `agent\diagnostics\perf-*.csv`.

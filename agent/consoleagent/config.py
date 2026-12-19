@@ -97,7 +97,7 @@ class AgentConfig:
     control_trace_seconds: int = 120  # F0b: 1..600 s, bounded buffer
     control_trace_enabled: bool = False       # F0.3: liga control_trace (numérico, 120 s, buffer limitado) sem variável de ambiente
     performance_diagnostics_enabled: bool = False
-    perf_summary_enabled: bool = True
+    perf_summary_enabled: bool = False
     perf_summary_interval_s: float = 10.0
     performance_diagnostics_dir: str | None = None
     loop_watchdog_enabled: bool = False       # diagnóstico das travadas do event loop; só observa

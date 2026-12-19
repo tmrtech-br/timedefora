@@ -61,9 +61,9 @@ em memória usa o diretório do config padrão. Não habilitar para produção n
 
 ## Escrita, limites e encerramento
 
-O callback só entrega um sinal numa fila limitada de 8 entradas por sessão.
+Para gerar `perf_summary` e os CSVs usados por `tools/analisar_bancada.py`, configure por agente `"perf_summary_enabled": true`; o padrão é `false`. Um `config.json` existente com `"perf_summary_enabled": true` explícito continua ligado. Com a coleta habilitada, o callback só entrega um sinal numa fila limitada de 8 entradas por sessão.
 Agregação para CSV/log, psutil, git, abertura, flush e retenção rodam no escritor,
-fora do loop e da codificação. A cada 10 s sai `perf_summary {json}` e uma linha CSV;
+fora do loop e da codificação. No intervalo configurado por `perf_summary_interval_s` (padrão 10 s), sai `perf_summary {json}` e uma linha CSV;
 fechamento solicita a janela parcial final sem bloquear o loop com join. O
 escritor drena a fila e termina. Erros não imprimem caminhos/valores de exceções.
 
