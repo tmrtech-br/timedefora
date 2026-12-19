@@ -428,6 +428,8 @@ def dispatch_agent_cleanup(session_id=None, *, limit=50):
             _cleanup_agent(row['id'])
         except Exception:
             log.exception('Falha ao encerrar a conexão da sessão %s', row['id'])
+    if session_id is None:   # ciclo do worker
+        preparation.alert_stuck_cleanups()
 
 
 def _cleanup_agent(session_id):
@@ -481,15 +483,26 @@ def _cleanup_agent(session_id):
     if ref.method != 'unconfigured':
         try:
             adapter = get_adapter(ref.method)
-            adapter.revoke_input(ref, str(session_id))
+            # Card 419: com a concessão vencida o agente só aceita limpeza, e a revogação é recusada. Ela não
+            # pode impedir o stop_stream (que também revoga o controle e é o único que devolve o recibo).
+            revoke_error = None
+            try:
+                revoked = adapter.revoke_input(ref, str(session_id))
+                if not (revoked and revoked.ok):   # sem resultado também não é confirmação
+                    raise AdapterError('agent_revoke_refused', 'O agente recusou a revogação do controle.')
+            except AdapterError as error:
+                revoke_error = error
             if not sibling_busy and not continued:
                 result = adapter.stop_stream(ref, str(session_id), standby=standby, keep_connected=keep_connected)
                 if not result.ok:
                     raise AdapterError('agent_stop_failed', 'O agente não confirmou o encerramento da conexão.')
+            elif revoke_error:
+                raise revoke_error  # conexão em uso: sem stop, só a revogação confirma esta sessão
         except AdapterError as error:
             with tx() as conn:
                 agent_audit.record(conn, 'agent.stop.failed', 'game_sessions', session_id,
-                                   console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
+                                   console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id,
+                                   once=True, reason=error.code)
             if requires_confirmation or error.code not in ('not_implemented', 'not_configured', 'invalid_session'):
                 return
     with tx() as conn:

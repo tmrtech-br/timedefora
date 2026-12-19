@@ -30,11 +30,18 @@ import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
 import InstalledGames, { linkState, type Inventory, type PendingInstalledGame } from '@/components/owner/InstalledGames';
 import InstalledGameRegisterModal from './InstalledGameRegisterModal';
-import { DataTable, DropdownActions, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';
+import { DataTable, DropdownActions, type DropdownActionItem, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
 function currentGames(c: { current_assignments?: { title: string }[]; current_assignment?: { title?: string } | null }) {
   return c.current_assignments?.map((a) => a.title).join(', ') || c.current_assignment?.title || '—';
+}
+
+/** O servidor verifica reservas sob lock; esta indicação antecipa o resultado possível. */
+export function needsPs5SelectionWarning(platform: string, saved: { agent_id?: unknown; psn_account_id?: unknown; network_route?: unknown }, draft: { agent_id?: unknown; psn_account_id?: unknown; network_route?: unknown }, hasSelection: boolean): boolean {
+  if (platform !== 'PS5' || draft.network_route !== 'internet_psn' || hasSelection) return false;
+  return (['agent_id', 'psn_account_id', 'network_route'] as const)
+    .some((key) => String(saved[key] || '') !== String(draft[key] || ''));
 }
 
 type Conn = Record<string, unknown> & { method: string; method_label?: string; connection_status: string; agent_id: string | null; psn_account_id?: string | null; validated_at: string | null;
@@ -230,8 +237,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
     </form>
     <DataTable rows={assignments.data} error={assignments.error?.message ?? games.error?.message} empty="Nenhum vínculo na agenda."
       cols={[[ 'Jogo', (r) => <>{r.game_title}{c.platform_code === 'PS5' && <small className="muted"> · {r.detection_approved ? 'Detecção aprovada' : 'Aguardando detecção'}</small>}</> ], ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
-        ['Ações', (r) => canDelete && <button type="button" className="btn sm danger" disabled={busy || linking}
-          aria-label={`Excluir vínculo de ${r.game_title} no console ${c.name}`} onClick={async () => {
+        ['Ações', (r) => canDelete && <DropdownActions label={`Ações do vínculo de ${r.game_title} no console ${c.name}`} disabled={busy || linking} actions={[{ id: 'delete', label: 'Excluir vínculo', execute: async () => {
             if (!await confirm({ title: 'Excluir vínculo de jogo', danger: true, confirm: 'Excluir vínculo',
               message: <>Excluir o vínculo de <strong>{r.game_title}</strong> no console <strong>{c.name}</strong> ({c.code}),
                 de {dateTime(r.starts_at)} até {dateTime(r.ends_at)}? O jogo, o console e o histórico serão preservados.</> })) return;
@@ -240,7 +246,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
               void assignments.reload();
               onChange();
             }, 'Vínculo excluído.');
-          }}><Trash2 size={14} aria-hidden />Excluir vínculo</button>]]} />
+          } }]} />]]} />
   </ConsoleSection>;
 }
 
@@ -367,6 +373,14 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
     });
   };
   const savedRoute = c.connection.network_route || 'lan';
+  const effectiveRoute = m === 'remote_play_chiaki' || m === 'remote_play_native' ? cfg.network_route : 'lan';
+  const effectiveAccount = m === 'remote_play_native' && (effectiveRoute === 'lan' || effectiveRoute === 'internet_psn') ? cfg.psn_account_id : null;
+  const warnMissingPs5 = needsOption && needsPs5SelectionWarning(c.platform_code,
+    { agent_id: c.connection.agent_id, psn_account_id: c.connection.psn_account_id, network_route: savedRoute },
+    { agent_id: cfg.agent_id, psn_account_id: effectiveAccount, network_route: effectiveRoute },
+    Boolean(optionId || savedSelection));
+  const warnPsnToLan = c.platform_code === 'PS5' && savedMethod === 'remote_play_native'
+    && savedRoute === 'internet_psn' && m === 'remote_play_native' && effectiveRoute === 'lan';
   const usesPsn = savedRoute === 'internet_psn';
   const nativePsnRoute = savedMethod === 'remote_play_native' && usesPsn;
   const needsPin = savedMethod === 'remote_play_direct' ||
@@ -571,6 +585,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
           </fieldset>
         </div>}
         <Field label="Motivo da alteração (registrado na auditoria)" help="Justificativa registrada junto às alterações de conexão."><input maxLength={500} value={String(cfg.reason || '')} onChange={(e) => set('reason', e.target.value)} /></Field>
+        {warnMissingPs5 && <Alert inline kind="warn">Sem escolher o PS5, a configuração ficará incompleta. Se houver reserva paga futura, escolha o PS5 para salvar.</Alert>}
+        {warnPsnToLan && <Alert inline kind="warn">Se houver reserva paga futura, resolva as reservas ou aguarde seu término antes de mudar para a rota LAN.</Alert>}
         <div className="row"><button className="btn primary" disabled={busy || discovering || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>{discovering ? 'Aguardando consulta PS5…' : 'Salvar configuração'}</button>
           <button className="btn" disabled={busy || m === 'unconfigured'} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/connection`, { method: 'unconfigured', reason: 'Desativado no painel' }); onChange(); }, 'Conexão desativada.')}>Desativar</button>
           {c.connection.psn_account_id && <button className="btn danger" disabled={busy} onClick={unlinkPsn}>Desvincular conta PSN</button>}
@@ -758,7 +774,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         </ConsoleSection>}
       {!onboarding && <ConsoleSection group={group} title="Histórico de métodos (rollback)" summary={`${c.method_history?.length ?? 0} alterações`}><fieldset disabled={ownerReadOnly} className="owner-readonly-fieldset">
         <DataTable rows={c.method_history ?? []} cols={[['De', (r) => methods?.find((m) => m.method === r.from_method)?.label ?? 'Método anterior'], ['Para', (r) => methods?.find((m) => m.method === r.to_method)?.label ?? 'Método novo'], ['Motivo', (r) => String(r.reason)],
-          ['Quando', (r) => dateTime(String(r.created_at))], ['', (r) => <button className="btn sm" onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/connection/rollback/${r.id}`); onChange(); }, 'Configuração anterior restaurada (requer nova validação).')}>Restaurar</button>]]} /></fieldset></ConsoleSection>}
+          ['Quando', (r) => dateTime(String(r.created_at))], ['', (r) => <DropdownActions label={`Ações da configuração ${String(r.created_at)}`} actions={[{ id: 'restore', label: 'Restaurar', execute: () => run(async () => { await post(`/admin/consoles/${c.id}/connection/rollback/${r.id}`); onChange(); }, 'Configuração anterior restaurada (requer nova validação).') }]} />]]} /></fieldset></ConsoleSection>}
       {!onboarding && onDelete && <ConsoleSection group={group} title="Excluir console" summary={c.active_session ? 'Sessão ativa' : 'Exige confirmação'}>
         
         <p className="small muted" style={{ margin: 0 }}>Remove o console da operação: despublica, arquiva os vínculos futuros e libera capturadora/controle. O histórico (reservas, sessões, auditoria) é mantido.
@@ -950,8 +966,8 @@ function isTransientCloudPollError(error: unknown, hasLoadedData: boolean): bool
   return false;
 }
 
-export function CloudSuspension({ console: c, onChange }: {
-  console: { id: string; name: string; configured?: boolean }; onChange: () => void;
+export function CloudSuspension({ console: c, onChange, children }: {
+  console: { id: string; name: string; configured?: boolean }; onChange: () => void; children?: (action: DropdownActionItem | null) => React.ReactNode;
 }) {
   const configured = c.configured !== false;
   const path = configured ? `/admin/consoles/${c.id}/cloud-suspension` : null;
@@ -984,12 +1000,14 @@ export function CloudSuspension({ console: c, onChange }: {
     void suspension.reload();
   }
   const localUntil = until ? new Date(until).toLocaleString('pt-BR') : '';
-  if (!configured || (!showError && !active && !open && !msg)) return null;
+  const cloudAction: DropdownActionItem | null = active ? { id: 'cloud-release', label: 'Liberar suspensão', execute: () => { setReason(''); setOpen(true); } } : null;
+  if (!configured || (!showError && !active && !open && !msg)) return children ? <>{children(null)}</> : null;
   return <div className="console-cloud-suspension">
+    {children?.(cloudAction)}
     {showError && <span className="small muted console-cloud-msg" role="status">Suspensão cloud: {safeErrorMessage(suspension.error)}</span>}
     {active && <>
       <span className="small console-cloud-msg">Abertura pela nuvem suspensa até {localUntil} (horário local).</span>
-      <button type="button" className="btn sm" onClick={() => { setReason(''); setOpen(true); }}>Liberar suspensão</button>
+      {!children && cloudAction && <DropdownActions label={`Ações da suspensão de ${c.name}`} actions={[cloudAction]} />}
     </>}
     {!open && msg}
     {open && <Modal title={`Liberar suspensão de ${c.name}`} onClose={() => { if (!busy) setOpen(false); }}>
@@ -1077,20 +1095,24 @@ export default function Consoles({ registration = false }: { registration?: bool
           </div>;
         }], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos', (r) => <button type="button" className="btn sm" aria-label={`Visualizar jogos cadastrados em ${String(r.name)}`}
           onClick={() => setGamesOf(r as unknown as AdminConsole)}>Visualizar jogos cadastrados</button>],
-        ['Ações', (r) => <div className="console-actions">
-          <DropdownActions label={`Ações de ${String(r.name)}`} disabled={busy} actions={[
+        ['Ações', (r) => {
+          const actions: DropdownActionItem[] = [
+
             { id: 'view', label: 'Ver', execute: () => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`))) },
             { id: 'edit', label: 'Editar', execute: () => openEdit(String(r.id)) },
             ...(isSuperadmin ? [{ id: 'release', label: 'Liberar console', execute: () => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) }) }] : []),
             { id: 'delete', label: 'Excluir', execute: () => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) }) },
-          ]} />
-          {isSuperadmin && canHaveCloudSuspension(r as { platform_code?: unknown; connection?: Partial<Conn> | null }) && (
-            <CloudSuspension console={{ id: String(r.id), name: String(r.name), configured: true }} onChange={() => { void list.reload(); }} />
-          )}
-        </div>]]} /></section>
+          ];
+          const menu = (cloudAction: DropdownActionItem | null) => <DropdownActions label={`Ações de ${String(r.name)}`} disabled={busy} actions={cloudAction ? [...actions, cloudAction] : actions} />;
+          const eligible = isSuperadmin && canHaveCloudSuspension(r as { platform_code?: unknown; connection?: Partial<Conn> | null });
+          return <div className="console-actions">{eligible
+            ? <CloudSuspension console={{ id: String(r.id), name: String(r.name), configured: true }} onChange={() => { void list.reload(); }}>{menu}</CloudSuspension>
+            : menu(null)}</div>;
+        }]]} /></section>
       {gamesOf && <Modal title={`Jogos cadastrados em ${gamesOf.name}`} onClose={() => setGamesOf(null)} allowEscape>
         <ConsoleGames console={gamesOf} />
       </Modal>}
+
       {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)} allowEscape>
         <ConsoleSummary console={viewing} />
       </Modal>}

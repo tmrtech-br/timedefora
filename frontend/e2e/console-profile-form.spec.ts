@@ -1,3 +1,4 @@
+import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
 
 const consoleId = '11111111-1111-1111-1111-111111111111';
@@ -21,6 +22,7 @@ async function setup(page: Page, admin = false, initial: typeof profile | null =
       id: admin ? 'admin-test' : 'owner-test', username: 'Teste', email: 'teste@example.test', email_verified: true,
       roles: admin ? ['superadmin'] : ['owner'], mfa_enabled: true, mfa_verified: true, admin_mfa_required: false,
     } } });
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (path === '/api/owner/program-terms') return route.fulfill({ json: { id: 'terms', version: '1', title: 'Termos', body: 'Termos', accepted_at: '2026-11-01T00:00:00Z', is_owner: true, is_staff: false } });
     if (path === '/api/owner/consoles' || path === '/api/admin/consoles') return route.fulfill({ json: [consoleRecord] });
     if (path === '/api/owner/psn-accounts') return route.fulfill({ json: [{ id: accountId, label: 'Conta Teste', online_id: 'OnlineTeste', status: 'linked', agent_id: null }] });
@@ -52,7 +54,7 @@ async function setup(page: Page, admin = false, initial: typeof profile | null =
     await page.getByRole('button', { name: 'Recarregar fila de perfis' }).click();
   } else {
     await page.goto('/proprietario#cadastro');
-    await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+    await continueOwnerRegistration(page);
   }
   return { state, proposals, reviews, setStale: (value: boolean) => { stale = value; }, setFail: (value: boolean) => { fail = value; } };
 }

@@ -23,7 +23,8 @@ for (const device of ['Desktop Chrome', 'Pixel 7'] as const) {
       });
       await page.goto('/admin/financeiro');
       for (let i = 0; i < 2; i++) {
-        await page.getByRole('button', { name: 'Reembolsar', exact: true }).click();
+        await page.getByRole('button', { name: /^Ações do pagamento / }).first().click();
+        await page.getByRole('menuitem', { name: 'Reembolsar', exact: true }).click();
         await page.getByLabel('Valor do reembolso (R$)').fill('1,00');
         await page.getByRole('button', { name: 'Continuar', exact: true }).click();
         await page.getByLabel('Motivo (registrado na auditoria)').fill('Estorno parcial de teste');

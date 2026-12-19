@@ -69,7 +69,8 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   await page.keyboard.press('Space');   // após o fim, o servidor recusa
   await page.goto('/sessoes');
   const reservationId = reservationPath.split('/').pop();
-  await page.locator(`tr[data-reservation-id="${reservationId}"]`).getByRole('button', { name: 'Detalhes', exact: true }).click();
+  await page.locator(`tr[data-reservation-id="${reservationId}"]`).getByRole('button', { name: /^Ações da reserva/ }).click();
+  await page.getByRole('menuitem', { name: 'Detalhes', exact: true }).click();
   const details = page.getByRole('dialog', { name: 'Detalhes da reserva' });
   await expect(details).toBeVisible();
   await expect(details.getByRole('link', { name: 'Abrir suporte' })).toHaveAttribute('href', '/suporte');

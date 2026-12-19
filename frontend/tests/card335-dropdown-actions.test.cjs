@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-const jsx = (type, props) => ({ type, props });
+const jsx = (type, props) => { if (props?.ref && type === 'button') props.ref.current = { getBoundingClientRect: () => ({ right: 200, bottom: 50 }), contains: () => false, closest: () => null, focus: () => {} }; return { type, props }; };
 const jsxRuntime = { jsx, jsxs: jsx, Fragment: Symbol('Fragment') };
 
 function createRenderer() {
@@ -40,6 +40,7 @@ function createRenderer() {
   const src = fs.readFileSync(path.join(__dirname, '../src/components/admin/common.tsx'), 'utf8');
   const imports = {
     react: reactStub,
+    'react-dom': { createPortal: (child) => child },
     'react/jsx-runtime': jsxRuntime,
     '@/components/ui': { Alert: () => null, Field: () => null, Modal: () => null },
     '@/lib/api': { del: async () => {}, safeErrorMessage: (e) => String(e) },
@@ -49,6 +50,8 @@ function createRenderer() {
     exports: {},
     Date,
     Promise,
+    window: { innerWidth: 360, innerHeight: 700, setTimeout: () => 1, clearTimeout: () => {}, addEventListener: () => {}, removeEventListener: () => {} },
+    document: { body: {}, addEventListener: () => {}, removeEventListener: () => {} },
     require(name) {
       if (name in imports) return imports[name];
       if (name === 'next/link') return ({ children }) => children;
@@ -104,158 +107,95 @@ function findAll(node, predicate, out = []) {
   return out;
 }
 
-test('CT01/CT03: renderiza somente o select com opção padrão e nenhum botão Executar', () => {
+function trigger(tree) { return findAll(tree, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'menu')[0]; }
+function items(tree) { return findAll(tree, (n) => n.props?.role === 'menuitem'); }
+function open(render, props) { trigger(render(props)).props.onClick(); return render(props); }
+
+test('CT01/CT03: botão acessível abre menu sem executar ação', () => {
   const { render } = createRenderer();
   let calls = 0;
-  const tree = render({
-    label: 'Ações de PS5-01',
-    actions: [
-      { id: 'view', label: 'Ver', execute: () => { calls++; } },
-      { id: 'edit', label: 'Editar', execute: () => { calls++; } },
-    ],
-  });
-
-  const buttons = findAll(tree, (n) => n.type === 'button');
-  assert.equal(buttons.length, 0, 'Não deve renderizar botão Executar');
-
-  const selects = findAll(tree, (n) => n.type === 'select');
-  assert.equal(selects.length, 1);
-  const select = selects[0];
-  assert.equal(select.props.value, '');
-  assert.equal(select.props['aria-label'], 'Ações de PS5-01');
-
-  const options = findAll(select, (n) => n.type === 'option');
-  assert.equal(options[0].props.value, '');
-  assert.equal(options[0].props.children, 'Selecione uma ação');
-
-  // CT03: opção padrão não dispara nada
-  const fakeTarget = { value: '' };
-  select.props.onChange({ target: fakeTarget, currentTarget: fakeTarget });
+  const props = { label: 'Ações de PS5-01', actions: [{ id: 'view', label: 'Ver', execute: () => calls++ }, { id: 'edit', label: 'Editar', execute: () => calls++ }] };
+  const closed = render(props);
+  assert.equal(trigger(closed).props['aria-label'], props.label);
+  assert.equal(trigger(closed).props['aria-expanded'], false);
+  assert.equal(findAll(closed, (n) => n.type === 'select').length, 0);
+  const opened = open(render, props);
+  assert.equal(trigger(opened).props['aria-expanded'], true);
+  assert.deepEqual(items(opened).map((item) => item.props.children), ['Ver', 'Editar']);
   assert.equal(calls, 0);
 });
 
-test('CT02/CT08: selecionar ação válida síncrona executa na hora e restaura seleção padrão', () => {
+test('ações de navegação preservam link e abertura em nova aba', () => {
+  const { render } = createRenderer();
+  const props = { actions: [{ id: 'receipt', label: 'Comprovante', href: 'https://example.test/receipt', target: '_blank', rel: 'noopener noreferrer' }] };
+  const link = items(open(render, props))[0];
+  assert.equal(link.type, 'a');
+  assert.equal(link.props.href, 'https://example.test/receipt');
+  assert.equal(link.props.target, '_blank');
+  assert.equal(link.props.rel, 'noopener noreferrer');
+});
+
+test('CT02/CT08: ação síncrona executa e pode ser escolhida novamente', () => {
   const { render } = createRenderer();
   const executed = [];
-  const props = {
-    actions: [
-      { id: 'edit', label: 'Editar', execute: () => { executed.push('edit'); } },
-      { id: 'delete', label: 'Excluir', execute: () => { executed.push('delete'); } },
-    ],
-  };
-
-  const select = findAll(render(props), (n) => n.type === 'select')[0];
-  const fakeTarget = { value: 'edit' };
-  select.props.onChange({ target: fakeTarget, currentTarget: fakeTarget });
-  assert.deepEqual(executed, ['edit']);
-  assert.equal(fakeTarget.value, '', 'Deve restaurar o DOM para a opção padrão imediatamente');
-
-  // CT08: permite selecionar a mesma ação novamente
-  const selectAfter = findAll(render(props), (n) => n.type === 'select')[0];
-  assert.equal(selectAfter.props.value, '');
-  const fakeTarget2 = { value: 'edit' };
-  selectAfter.props.onChange({ target: fakeTarget2, currentTarget: fakeTarget2 });
+  const props = { actions: [{ id: 'edit', label: 'Editar', execute: () => executed.push('edit') }] };
+  items(open(render, props))[0].props.onClick();
+  assert.equal(trigger(render(props)).props['aria-expanded'], false);
+  items(open(render, props))[0].props.onClick();
   assert.deepEqual(executed, ['edit', 'edit']);
 });
 
-test('CT06/CT07/CT08: ação assíncrona exibe carregamento, bloqueia duplicatas e restaura após sucesso ou erro', async () => {
+test('CT06/CT07/CT08: ação assíncrona bloqueia duplicatas e libera após sucesso ou erro', async () => {
   const { render } = createRenderer();
-  let resolveRun;
-  let calls = 0;
-  const props = {
-    actions: [
-      {
-        id: 'view',
-        label: 'Ver',
-        execute: () => {
-          calls += 1;
-          return new Promise((resolve) => { resolveRun = resolve; });
-        },
-      },
-    ],
-  };
-
-  const select1 = findAll(render(props), (n) => n.type === 'select')[0];
-  const target1 = { value: 'view' };
-  select1.props.onChange({ target: target1, currentTarget: target1 });
+  let resolveRun, rejectRun, calls = 0;
+  const props = { actions: [{ id: 'view', label: 'Ver', execute: () => { calls++; return new Promise((resolve, reject) => { resolveRun = resolve; rejectRun = reject; }); } }] };
+  const item = items(open(render, props))[0];
+  item.props.onClick(); item.props.onClick();
   assert.equal(calls, 1);
-
-  // CT06: segunda chamada no mesmo tick (antes do re-render) é bloqueada por inFlightRef
-  const targetDupSameTick = { value: 'view' };
-  select1.props.onChange({ target: targetDupSameTick, currentTarget: targetDupSameTick });
-  assert.equal(calls, 1);
-
-  // Durante processamento: feedback de carregamento + disabled + aria-busy
-  const loadingTree = render(props);
-  const loadingSelect = findAll(loadingTree, (n) => n.type === 'select')[0];
-  assert.equal(loadingSelect.props.disabled, true);
-  assert.equal(loadingSelect.props['aria-busy'], true);
-  const statusIndicator = findAll(loadingTree, (n) => n.props?.role === 'status');
-  assert.equal(statusIndicator.length, 1);
-
-  // CT06: tentativa durante estado loading também é ignorada
-  const targetDupDuringLoading = { value: 'view' };
-  loadingSelect.props.onChange({ target: targetDupDuringLoading, currentTarget: targetDupDuringLoading });
-  assert.equal(calls, 1);
-
-  // Conclusão com sucesso: restaura estado e permite re-selecionar
-  resolveRun();
-  await new Promise((r) => setTimeout(r, 0));
-
-  const doneTree = render(props);
-  const doneSelect = findAll(doneTree, (n) => n.type === 'select')[0];
-  assert.equal(doneSelect.props.disabled, false);
-  assert.equal(doneSelect.props['aria-busy'], undefined);
-  assert.equal(doneSelect.props.value, '');
-
-  // CT07/CT08: rejeição também libera estado e permite tentar de novo
-  let rejectRun;
-  const errorProps = {
-    actions: [
-      {
-        id: 'fail',
-        label: 'Falhar',
-        execute: () => {
-          calls += 1;
-          return new Promise((_res, rej) => { rejectRun = rej; });
-        },
-      },
-    ],
-  };
-  const errSelect = findAll(render(errorProps), (n) => n.type === 'select')[0];
-  const errTarget = { value: 'fail' };
-  errSelect.props.onChange({ target: errTarget, currentTarget: errTarget });
+  const loading = render(props);
+  assert.equal(trigger(loading).props.disabled, true);
+  assert.equal(trigger(loading).props['aria-busy'], true);
+  assert.equal(findAll(loading, (n) => n.props?.role === 'status').length, 1);
+  resolveRun(); await new Promise((r) => setTimeout(r, 0));
+  assert.equal(trigger(render(props)).props.disabled, false);
+  items(open(render, props))[0].props.onClick();
   assert.equal(calls, 2);
-  rejectRun(new Error('Falha simulada'));
-  await new Promise((r) => setTimeout(r, 0));
-
-  const recoveredSelect = findAll(render(errorProps), (n) => n.type === 'select')[0];
-  assert.equal(recoveredSelect.props.disabled, false);
-  assert.equal(recoveredSelect.props.value, '');
+  rejectRun(new Error('Falha simulada')); await new Promise((r) => setTimeout(r, 0));
+  assert.equal(trigger(render(props)).props.disabled, false);
 });
 
-test('CT09: respeita ações desabilitadas, inexistentes e estado disabled/loading externo', () => {
+test('CT09: respeita ação desabilitada e estados externos', () => {
   const { render } = createRenderer();
   let calls = 0;
-  const actions = [
-    { id: 'disabled-act', label: 'Indisponível', disabled: true, execute: () => { calls++; } },
-    { id: 'allowed', label: 'Permitida', execute: () => { calls++; } },
-  ];
-
-  const select = findAll(render({ actions }), (n) => n.type === 'select')[0];
-  select.props.onChange({ target: { value: 'disabled-act' }, currentTarget: { value: 'disabled-act' } });
-  select.props.onChange({ target: { value: 'inexistente' }, currentTarget: { value: 'inexistente' } });
+  const actions = [{ id: 'disabled', label: 'Indisponível', disabled: true, execute: () => calls++ }, { id: 'allowed', label: 'Permitida', execute: () => calls++ }];
+  const menu = open(render, { actions });
+  assert.equal(items(menu)[0].props.disabled, true);
+  items(menu)[0].props.onClick();
   assert.equal(calls, 0);
+  trigger(render({ actions })).props.onClick();
+  assert.equal(trigger(render({ actions, disabled: true })).props.disabled, true);
+  assert.equal(trigger(render({ actions, loading: true })).props['aria-busy'], true);
+});
 
-  const disabledSelect = findAll(render({ actions, disabled: true }), (n) => n.type === 'select')[0];
-  disabledSelect.props.onChange({ target: { value: 'allowed' }, currentTarget: { value: 'allowed' } });
-  assert.equal(calls, 0);
+test('Escape no botão fecha o menu antes da transferência de foco', () => {
+  const { render } = createRenderer();
+  const props = { actions: [{ id: 'view', label: 'Ver', execute: () => {} }] };
+  const tree = open(render, props);
+  let prevented = false;
+  trigger(tree).props.onKeyDown({ key: 'Escape', preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(trigger(render(props)).props['aria-expanded'], false);
+});
 
-  const loadingSelect = findAll(render({ actions, loading: true }), (n) => n.type === 'select')[0];
-  assert.equal(loadingSelect.props.disabled, true);
-  assert.equal(loadingSelect.props['aria-busy'], true);
-  loadingSelect.props.onChange({ target: { value: 'allowed' }, currentTarget: { value: 'allowed' } });
-  assert.equal(calls, 0);
+test('Escape fecha o menu e devolve o foco ao botão', () => {
+  const { render } = createRenderer();
+  const props = { actions: [{ id: 'view', label: 'Ver', execute: () => {} }] };
+  const tree = open(render, props);
+  const menu = findAll(tree, (n) => n.props?.role === 'menu')[0];
+  let prevented = false;
+  menu.props.onKeyDown({ key: 'Escape', preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(trigger(render(props)).props['aria-expanded'], false);
 });
 
 test('CT01: auditoria estática confirma ausência de botão Executar em DropdownActions, Consoles e People e exceção documentada em Agents', () => {

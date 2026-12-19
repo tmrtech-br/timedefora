@@ -7,7 +7,7 @@ import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, minutesLabel, time } from '@/lib/format';
-import { DataTable, fromLocalInput, NewRecord, toLocalInput, useAction, useDelete } from './common';
+import { DataTable, DropdownActions, fromLocalInput, NewRecord, toLocalInput, useAction, useDelete } from './common';
 
 type Ev = { id: string; console_id: string; starts_at: string; ends_at: string; title: string; kind: 'assignment' | 'reservation' | 'blackout'; status?: string; cancel_requested?: boolean };
 type Cal = { consoles: { id: string; code: string; name: string; status: string; is_published: boolean }[]; events: Ev[] };
@@ -194,10 +194,10 @@ export default function Agenda() {
             ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
             ['Duração', (r) => minutesLabel(mins(r.starts_at, r.ends_at))],
             ['Recorrência', (r) => r.recurrence_group_id ? 'recorrente' : 'única'],
-            ['Ações', (r) => <div className="row">
-              <button className="btn sm" onClick={() => { setDlgErr(''); setDlg({ kind: 'end', a: r, ends_at: toLocalInput(r.ends_at), reason: '' }); }}>Alterar fim</button>
-              <button className="btn sm danger" onClick={() => { setDlgErr(''); setDlg({ kind: 'cancel', a: r, refund: false, reason: '' }); }}>Cancelar</button>
-            </div>],
+            ['Ações', (r) => <DropdownActions label={`Ações do vínculo de ${r.game_title}`} actions={[
+              { id: 'end', label: 'Alterar fim', execute: () => { setDlgErr(''); setDlg({ kind: 'end', a: r, ends_at: toLocalInput(r.ends_at), reason: '' }); } },
+              { id: 'cancel', label: 'Cancelar', execute: () => { setDlgErr(''); setDlg({ kind: 'cancel', a: r, refund: false, reason: '' }); } },
+            ]} />],
           ]} />
       </section>
 

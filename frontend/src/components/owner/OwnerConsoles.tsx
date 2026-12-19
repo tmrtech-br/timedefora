@@ -5,7 +5,7 @@ import { Plus } from 'lucide-react';
 import { Modal, StatusPill } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { OwnerConsoleHistory } from '@/components/OwnerReviewPanel';
-import { DataTable, useAction, useDelete } from '@/components/admin/common';
+import { DataTable, DropdownActions, useAction, useDelete } from '@/components/admin/common';
 import OwnerRegistration, { RegistrationSummary } from './OwnerRegistration';
 import { ConnectionPendingNotice, type ConnectionSettings } from './OwnerConnection';
 import { readRegistrationDrafts, type RegistrationDraft, type RegistrationDrafts } from './registrationDraft';
@@ -89,15 +89,15 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
       ['Console', (item) => <span><strong>{item.name}</strong><br /><small className="muted">{item.code}</small></span>],
       ['Plataforma', (item) => item.platform_code],
       ['Status', (item) => <StatusPill status={registrationStatus(item)} map={LABELS} />],
-      ['Ações', (item) => <div className="row">
-        <button className="btn sm" onClick={() => setView(item)}>Ver</button>
-        {item.review_status !== 'submitted' && <button className="btn sm" onClick={() => setOpen({ id: item.id, step: 0 })}>Editar</button>}
-        {registrationStatus(item) !== 'published' && <button className="btn sm" onClick={() => setOpen({ id: item.id })}>Continuar cadastro</button>}
-        {item.review_status === 'rejected' && <button className="btn sm" onClick={() => setReason(item)}>Ver motivo</button>}
-        <button className="btn sm danger" onClick={() => deletion.remove(`/owner/consoles/${item.id}`, `Excluir o console ${item.name}?`,
+      ['Ações', (item) => <DropdownActions label={`Ações de ${item.name}`} actions={[
+        { id: 'view', label: 'Ver', execute: () => setView(item) },
+        ...(item.review_status !== 'submitted' ? [{ id: 'edit', label: 'Editar', execute: () => setOpen({ id: item.id, step: 0 }) }] : []),
+        ...(registrationStatus(item) !== 'published' ? [{ id: 'continue', label: 'Continuar cadastro', execute: () => setOpen({ id: item.id }) }] : []),
+        ...(item.review_status === 'rejected' ? [{ id: 'reason', label: 'Ver motivo', execute: () => setReason(item) }] : []),
+        { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/consoles/${item.id}`, `Excluir o console ${item.name}?`,
           (request) => run(async () => { await request(); removeDraft(item.id); await reload(); }, 'Console excluído.'),
-          'O console sai do ar e do portal. A exclusão só é possível sem reservas futuras.')}>Excluir</button>
-      </div>],
+          'O console sai do ar e do portal. A exclusão só é possível sem reservas futuras.') },
+      ]} />],
     ]} />
     {viewConsole && <Modal title={viewConsole.name} onClose={() => setView(undefined)} allowEscape>
       <div className="stack"><div><StatusPill status={registrationStatus(viewConsole)} map={LABELS} /></div>

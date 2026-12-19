@@ -7,7 +7,7 @@ import { ApiError, patch } from '@/lib/api';
 import { toast } from '@/components/Toaster';
 import { useApi } from '@/lib/hooks';
 import { dateTime, duration } from '@/lib/format';
-import { DataTable } from './common';
+import { DataTable, DropdownActions } from './common';
 import styles from './feedback.module.css';
 
 type Item = {
@@ -111,9 +111,7 @@ export default function Feedback() {
               <span className="small muted">{r.reservation_code} · {matchInfo(r)}</span>
               <div className="spread" style={{ marginTop: 6 }}>
                 {r.hidden_at ? <span className="pill amber">Ocultada</span> : <span className="small dim">Visível</span>}
-                <button type="button" className="btn sm" disabled={busyId === r.id} onClick={() => void toggleHidden(r)}>
-                  {r.hidden_at ? 'Reexibir' : 'Ocultar'}
-                </button>
+                <DropdownActions label={`Moderação da avaliação de ${r.username}`} disabled={busyId === r.id} actions={[{ id: 'moderate', label: r.hidden_at ? 'Reexibir' : 'Ocultar', execute: () => toggleHidden(r) }]} />
               </div>
             </li>
           ))}
@@ -127,7 +125,7 @@ export default function Feedback() {
           ['Jogo', (r) => <div>{r.game}<div className="small muted">{r.console}</div></div>],
           ['Jogador', (r) => r.username],
           ['Partida', (r) => <div>{r.reservation_code}<div className="small muted">{matchInfo(r)}</div></div>],
-          ['Moderação', (r) => <div className="row" style={{ gap: 6 }}>{r.hidden_at && <span className="pill amber">Ocultada</span>}<button type="button" className="btn sm" disabled={busyId === r.id} onClick={() => void toggleHidden(r)}>{r.hidden_at ? 'Reexibir' : 'Ocultar'}</button></div>],
+          ['Moderação', (r) => <div className="row" style={{ gap: 6 }}>{r.hidden_at && <span className="pill amber">Ocultada</span>}<DropdownActions label={`Moderação da avaliação de ${r.username}`} disabled={busyId === r.id} actions={[{ id: 'moderate', label: r.hidden_at ? 'Reexibir' : 'Ocultar', execute: () => toggleHidden(r) }]} /></div>],
         ]} /></div>
         <p className="small muted">A lista mostra as 200 avaliações mais recentes do filtro. O resumo considera todas.</p>
       </section>

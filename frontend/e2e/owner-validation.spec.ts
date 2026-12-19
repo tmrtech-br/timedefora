@@ -1,3 +1,4 @@
+import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test } from '@playwright/test';
 
 for (const published of [false, true]) {
@@ -28,18 +29,18 @@ for (const published of [false, true]) {
       return reply([]);
     });
     await page.goto('/proprietario#cadastro');
-    await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+    await continueOwnerRegistration(page);
     const tabs = page.getByRole('navigation', { name: 'Etapas do cadastro' });
     await expect(tabs.getByRole('button', { name: 'Teste', exact: false })).toHaveAttribute('aria-current', 'step');
     await expect(tabs.getByRole('button', { name: 'Detectar jogo' })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Avançar', exact: true })).toBeDisabled();
     await page.getByRole('button', { name: 'Salvar rascunho' }).click();
     await page.reload();
-    await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+    await continueOwnerRegistration(page);
     await expect(tabs.getByRole('button', { name: 'Detectar jogo' })).toBeDisabled();
     validated = true;
     await page.reload();
-    await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+    await continueOwnerRegistration(page);
     await expect(tabs.getByRole('button', { name: 'Detectar jogo' })).toBeEnabled();
     await tabs.getByRole('button', { name: 'Teste', exact: false }).click();
     await page.getByRole('button', { name: 'Avançar', exact: true }).click();
@@ -81,7 +82,7 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas já alcan�
   await page.getByRole('button', { name: 'Salvar rascunho' }).click();
   await page.reload();
   await expect(page.getByText('Em rascunho', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+  await continueOwnerRegistration(page);
   await expect(page.getByLabel('Nome *', { exact: true })).toHaveValue('Console de teste');
   await page.getByLabel('Código do console').fill('CONSOLE');
   await page.getByRole('button', { name: 'Salvar e continuar' }).click();
@@ -144,7 +145,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   });
 
   await page.goto('/proprietario#cadastro');
-  await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+  await continueOwnerRegistration(page);
   const review = page.locator('#validacao');
   await expect(review.getByText('Em andamento', { exact: true })).toBeVisible();
   await review.getByRole('button', { name: 'Aplicar configuração e testar' }).click();
@@ -168,14 +169,15 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   await expect(page.getByText('Aguardando aprovação', { exact: true })).toBeVisible();
   reviewStatus = 'rejected';
   await page.reload();
-  await page.getByRole('button', { name: 'Ver motivo', exact: true }).click();
+  await page.getByRole('button', { name: /^Ações de / }).first().click();
+  await page.getByRole('menuitem', { name: 'Ver motivo', exact: true }).click();
   const rejection = page.getByRole('dialog', { name: 'Motivo da reprovação' });
   await expect(rejection.getByText('Confira o horário de sábado.')).toBeVisible();
   await rejection.getByRole('button', { name: 'Fechar', exact: true }).click();
   reviewStatus = 'approved';
   validated = true;
   await page.reload();
-  await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+  await continueOwnerRegistration(page);
   await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Detectar jogo' }).click();
   await expect(page.getByText(/Jogos ocultos ao cliente por falta de reconhecimento aprovado: Jogo sem reconhecimento/)).toBeVisible();
   await expect(review.getByRole('button', { name: 'Publicar para aluguel' })).toBeEnabled();
@@ -250,6 +252,7 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
     const path = new URL(request.url()).pathname;
     const reply = (json: unknown) => route.fulfill({ json });
     if (path === '/api/me/session') return reply({ authenticated: true, user: { id: 'admin', username: 'admin', roles: ['superadmin'], mfa_enabled: true, mfa_verified: true } });
+    if (path === '/api/admin/owner-reviews/agent-pending') return reply({ consoles: [], released_agents: 0 });
     if (path === '/api/admin/agents') return reply([{ id: 'agent', name: 'Agente' }]);
     if (path === '/api/admin/owner-reviews') return reply(approved ? others : [{
       id: 'console', code: 'PS4-01', name: 'Console para revisão', platform_code: 'PS4', status: 'submitted',
@@ -278,12 +281,13 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
   await page.getByLabel('Situação', { exact: true }).selectOption('submitted');
   await expect(approvalsTableWrap).toHaveAttribute('data-limited', 'false');
   await expect(approvalsTableWrap.locator('tbody').getByRole('row')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: /Ver cadastro de Outro console/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Ações de Outro console/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Aprovar vínculo', exact: false })).toHaveCount(0);
   await page.getByLabel('Buscar cadastro').fill('sem resultado');
   await expect(page.getByText('Nenhum cadastro corresponde aos filtros.')).toBeVisible();
   await page.getByRole('button', { name: 'Limpar filtros' }).click();
-  await page.getByRole('button', { name: 'Ver cadastro de Console para revisão' }).click();
+  await page.getByRole('button', { name: 'Ações de Console para revisão' }).click();
+    await page.getByRole('menuitem', { name: 'Ver cadastro' }).click();
   await page.getByRole('tab', { name: 'Decisão' }).click();
   const approve = page.getByRole('button', { name: 'Aprovar vínculo', exact: false });
   await expect(approve).toBeDisabled();
@@ -297,5 +301,5 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
   await page.getByRole('tab', { name: 'Decisão' }).click();
   await expect(approve).toBeEnabled();
   await approve.click();
-  await expect(page.getByRole('button', { name: 'Ver cadastro de Console para revisão' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Ações de Console para revisão' })).toHaveCount(0);
 });

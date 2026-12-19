@@ -172,10 +172,11 @@ test.describe('[AUD-0003] Repasses financeiros: visual + integração real em ba
 
     await expect(page.getByRole('cell', { name: 'Cancelado (apuração mudou)' })).toBeVisible();
     const cancelledRow = page.locator('tr').filter({ hasText: 'RES-099' });
-    await expect(cancelledRow.getByRole('button', { name: /Marcar como pago/i })).toHaveCount(0);
+    await expect(cancelledRow.getByRole('button', { name: /^Ações do repasse/ })).toHaveCount(0);
 
     const openRow = page.locator('tr').filter({ hasText: 'RES-101' });
-    await openRow.getByRole('button', { name: /Marcar como pago/i }).click();
+    await openRow.getByRole('button', { name: /^Ações do repasse/ }).click();
+    await page.getByRole('menuitem', { name: /Marcar como pago/i }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: /Confirmar pagamento/i }).click();
