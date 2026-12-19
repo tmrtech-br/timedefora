@@ -101,8 +101,12 @@ de quem está jogando); a API pergunta ao agente se recebeu o código e emite um
 comprovante de 10 min preso à reserva, ao usuário e ao IP. Agente antigo (sem
 `direct_probe_v1`) ou fora do ar: não há venda nesse modo.
 
-Venda feita assim em que o jogador entra na sessão e nenhum quadro chega ao navegador é
-falha da plataforma: estorno automático. Limites: passar no teste não garante a rede no
+Venda feita assim em que o jogador tenta entrar e nenhum quadro chega ao navegador é
+falha da plataforma: estorno automático. "Tentou entrar" é a entrada registrada ou um
+pedido de entrada do próprio dono da reserva dentro do horário pago, mesmo recusado.
+Quem não fez nenhum pedido continua como ausência, sem devolução automática; isso inclui
+quem não conseguiu nem alcançar o site (o servidor não tem como distinguir: tratar pelo
+suporte). O aviso de primeiro quadro só conta se for da geração de vídeo atual. Limites: passar no teste não garante a rede no
 horário; o canal é leve e não mede qualidade.
 
 Antes de publicar a API: aplicar a **migration 112** (autorização do owner). Depois,

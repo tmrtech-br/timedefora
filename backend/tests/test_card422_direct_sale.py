@@ -8,6 +8,7 @@ from app import turn
 from app.config import settings
 from app.core import timeutil
 from app.core.db import all_, one, tx
+from app.core.errors import conflict
 from app.gamebridge import AdapterError
 from app.services import direct_test, sessions
 from conftest import at, login, make_user, reserve
@@ -19,6 +20,7 @@ GB = 10**9
 
 class FakeAgent:
     """Agente com a função de teste; `connected` simula o que ele observou no canal."""
+    simulated = False
     def __init__(self):
         self.calls, self.connected, self.received, self.supported, self.down = [], False, None, True, False
 
@@ -233,3 +235,58 @@ def test_session_inherits_the_direct_only_mark(world, freeze, agent):
     assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 200
     with tx() as conn:
         assert one(conn, 'select direct_only_sale from game_sessions where reservation_id=%s', (rid,))['direct_only_sale']
+
+
+def test_video_notice_with_wrong_generation_does_not_block_the_refund(world, freeze, cloud):
+    api, rid, sid = direct_session(world, freeze)
+    response = api.post(f'/sessions/{sid}/video-ready', json={'video_generation': 99},
+                        headers={'X-Input-Token': api.input_token})
+    assert response.status_code == 200, response.text
+    assert finish(sid) == 'failure'
+    assert len(refunds_of(rid)) == 1
+
+
+def waiting_session(world, freeze, agent):
+    """Venda direta paga, sessão liberada pelo worker (console real) e jogador ainda fora."""
+    api, rid = pending(world, freeze)
+    stored(800)
+    assert checkout(api, rid, prove(api, rid, agent)).status_code == 200
+    payment = payments_of(rid)[0]['id']
+    assert api.post(f'/payments/simulated/{payment}/notify', json={'outcome': 'approved'}).status_code == 200
+    with tx() as conn:
+        sid = sessions.prepare_session(conn, one(conn, 'select * from reservations where id=%s', (rid,)))['id']
+        conn.execute("update game_sessions set adapter_method='remote_play_native' where id=%s", (sid,))
+    return api, rid, sid
+
+
+def refuse_entry(monkeypatch):
+    def busy(conn, r):
+        raise conflict('console_busy', 'O console ainda está em uso.')
+    monkeypatch.setattr(sessions, 'prepare_session', busy)
+
+
+def test_customer_who_tried_and_never_got_in_is_refunded(world, freeze, agent, monkeypatch):
+    api, rid, sid = waiting_session(world, freeze, agent)
+    refuse_entry(monkeypatch)
+    assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 409
+    assert finish(sid, 'no_show') == 'failure'
+    assert [r['amount_cents'] for r in refunds_of(rid)] == [5000]
+
+
+def test_customer_who_never_tried_is_not_refunded(world, freeze, agent):
+    api, rid, sid = waiting_session(world, freeze, agent)
+    assert finish(sid, 'no_show') == 'no_show'
+    assert refunds_of(rid) == []
+
+
+def test_attempt_by_someone_else_or_outside_the_paid_time_does_not_count(world, freeze, agent, monkeypatch):
+    api, rid, sid = waiting_session(world, freeze, agent)
+    refuse_entry(monkeypatch)
+    other = login(make_user('intruso'))
+    assert other.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code >= 400
+    freeze(at(2, 7, 50))
+    assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code >= 400
+    freeze(at(2, 9))
+    assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code >= 400
+    assert finish(sid, 'no_show') == 'no_show'
+    assert refunds_of(rid) == []

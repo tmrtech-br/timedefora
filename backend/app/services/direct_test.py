@@ -135,13 +135,22 @@ def require_for_checkout(conn, r, user_id, proof, ip) -> None:
 
 
 def never_reached_player(conn, s) -> bool:
-    """Sessão de venda em modo direto: o jogador entrou e nenhum quadro chegou ao navegador?"""
+    """Sessão de venda em modo direto: o jogador tentou entrar e nenhum quadro chegou ao navegador?
+
+    Tentativa = entrada registrada ('joined') ou pedido de entrada do próprio dono no horário pago,
+    mesmo recusado. Sem nenhum dos dois, é ausência por vontade própria: sem devolução automática.
+    """
     if get_adapter(s['adapter_method']).simulated:
         return False
     events = {e['event_type'] for e in conn.execute(
         "select distinct event_type from session_events where session_id=%s and event_type in ('joined','player_video')",
         (s['id'],)).fetchall()}
-    return 'joined' in events and 'player_video' not in events
+    if 'player_video' in events:
+        return False
+    if 'joined' in events:
+        return True
+    return conn.execute('select direct_join_attempt_at from reservations where id=%s',
+                        (s['reservation_id'],)).fetchone()['direct_join_attempt_at'] is not None
 
 
 def refund_failed_sale(conn, reservation_id) -> None:
