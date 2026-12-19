@@ -17,6 +17,7 @@ def store(env, monkeypatch):
     env.conn = MagicMock()
     env.rows = []
     monkeypatch.setattr(service, 'tx', discovery.tx)
+    monkeypatch.setattr(service, 'diagnose_selection', lambda *a, **k: None)
 
     def one(conn, query, params):
         if 'insert into ps5_console_selections' in query:
@@ -111,3 +112,86 @@ def test_persisted_name_cannot_echo_private_identifier(store, secret):
     store.devices[0]['name'] = secret
     save(store, option())
     assert store.rows[0][6] == 'PS5'
+
+
+def _violation(name):
+    """ExclusionViolation com diag.constraint_name (diag é somente leitura)."""
+    class Violation(ExclusionViolation):
+        diag = type('Diag', (), {'constraint_name': name})()
+    return Violation('private-detail')
+
+
+@pytest.mark.parametrize('name,code', [
+    ('ps5_console_selections_device_hmac_coalesce_excl', 'ps5_device_other_holder'),
+    ('ps5_console_selections_physical_device_id_coalesce_excl', 'ps5_device_other_holder'),
+    ('ps5_console_selections_device_hmac_physical_device_id_excl', 'ps5_device_identity_mismatch'),
+    ('ps5_console_selections_physical_device_id_device_hmac_excl', 'ps5_device_identity_mismatch'),
+    ('unknown_constraint', 'ps5_selection_conflict'), (None, 'ps5_selection_conflict')])
+def test_constraint_name_maps_to_specific_error(name, code):
+    exc = _violation(name)
+    error = service._db_conflict(exc, None, 'c', 'a', None)
+    assert error.code == code and error.status == 409
+    assert 'private-detail' not in error.message
+
+
+@pytest.mark.parametrize('error_type', [DeadlockDetected, SerializationFailure])
+def test_transient_errors_ask_retry(error_type):
+    error = service._db_conflict(error_type('x'), None, 'c', 'a', None)
+    assert error.code == 'ps5_selection_conflict' and 'Tente novamente' in error.message
+
+
+def test_diagnosis_wins_over_constraint_name(monkeypatch):
+    monkeypatch.setattr(service, 'diagnose_selection', lambda *a: 'ps5_device_platform_owned')
+    exc = _violation('ps5_console_selections_device_hmac_coalesce_excl')
+    assert service._db_conflict(exc, None, 'c', 'a', 'd').code == 'ps5_device_platform_owned'
+
+
+def test_all_codes_have_actionable_message_without_ids():
+    for code, message in service._MESSAGES.items():
+        assert message and 'uuid' not in message.lower()
+    assert 'suporte' in service._MESSAGES['ps5_device_platform_owned']
+
+
+def _diag(monkeypatch, console, account, cfg, alias=None, other=None):
+    def one(conn, query, params=None):
+        if 'from consoles x join platforms' in query: return console
+        if 'from psn_accounts' in query: return account
+        if 'console_connection_configs' in query: return cfg
+        if 'from consoles al' in query: return alias
+        if 'from ps5_console_selections' in query: return other
+        raise AssertionError(query)
+    monkeypatch.setattr(service, 'one', one)
+    return service.diagnose_selection(None, 'c1', 'a1', 'ab' * 32)
+
+
+BASE_C = dict(id='c1', deleted_at=None, owner_user_id='o', physical_device_id='p', owner_requested_psn_account_id='a1',
+              owner_onboarding_agent_id=None, platform_code='PS5')
+BASE_A = dict(owner_user_id='o', status='linked', account_id='sony', agent_action=None, agent_id='g1')
+BASE_CFG = dict(psn_account_id='a1', agent_id='g1')
+
+
+@pytest.mark.parametrize('c,a,cfg,alias,other,code', [
+    ({}, {}, {}, None, None, None),
+    ({'deleted_at': 1}, {}, {}, None, None, 'ps5_console_unavailable'),
+    ({'platform_code': 'PS4'}, {}, {}, None, None, 'ps5_console_not_ps5'),
+    ({}, {'status': 'pending'}, {}, None, None, 'ps5_account_unavailable'),
+    ({}, {'owner_user_id': 'x'}, {}, None, None, 'ps5_account_owner_mismatch'),
+    ({}, {}, {'psn_account_id': 'other'}, None, None, 'ps5_account_mismatch'),
+    ({}, {'agent_id': 'g2'}, {}, None, None, 'ps5_agent_mismatch'),
+    ({}, {}, {}, {'owner_user_id': 'z', 'platform_code': 'PS5'}, None, 'ps5_device_alias_conflict'),
+    ({}, {}, {}, {'owner_user_id': 'o', 'platform_code': 'PS4'}, None, 'ps5_device_alias_conflict'),
+    ({}, {}, {}, {'owner_user_id': None, 'platform_code': 'PS5'}, None, 'ps5_device_platform_owned'),
+    ({}, {'account_id': ''}, {}, None, None, None),
+    ({}, {}, {}, None, {'owner_user_id': None, 'same_hmac': True, 'same_physical': True}, 'ps5_device_platform_owned'),
+    ({}, {}, {}, None, {'owner_user_id': 'z', 'same_hmac': True, 'same_physical': False}, 'ps5_device_other_owner'),
+    ({}, {}, {}, None, {'owner_user_id': 'o', 'same_hmac': True, 'same_physical': False}, 'ps5_device_identity_mismatch'),
+    ({}, {}, {}, None, {'owner_user_id': 'o', 'same_hmac': True, 'same_physical': True}, None),
+])
+def test_diagnose_selection_mapping(monkeypatch, c, a, cfg, alias, other, code):
+    assert _diag(monkeypatch, {**BASE_C, **c}, {**BASE_A, **a}, {**BASE_CFG, **cfg}, alias, other) == code
+
+
+def test_diagnose_missing_rows(monkeypatch):
+    assert _diag(monkeypatch, None, None, None) == 'ps5_console_unavailable'
+    assert _diag(monkeypatch, BASE_C, None, BASE_CFG) == 'ps5_account_unavailable'
+    assert _diag(monkeypatch, BASE_C, BASE_A, None) == 'ps5_config_missing'

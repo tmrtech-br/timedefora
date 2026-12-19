@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Wifi } from 'lucide-react';
 import { Alert, Field } from '@/components/ui';
 import { put } from '@/lib/api';
+import { ps5DeviceSupportHint } from '@/lib/ps5SelectionErrors';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
 import switchStyles from '@/app/configuracoes/settings.module.css';
@@ -100,6 +101,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
   const [stored, setS, cached] = useDraftValue<Settings>('connection', DEFAULT);
   const s = { ...DEFAULT, ...stored };
   const { run, msg, busy } = useAction();
+  const [deviceCode, setDeviceCode] = useState('');
   useEffect(() => {
     const src = data.data?.pending ?? (data.data?.current && data.data.current.method !== 'unconfigured' ? data.data.current : null);
     if (src && !cached) setS({ ...DEFAULT, ...src, console_identifier: src.console_identifier ?? '', internal_host: src.internal_host ?? '', public_host: src.public_host ?? '' } as Settings);
@@ -119,7 +121,13 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
   const [cloudOptionId, setCloudOptionId] = useState('');
   const [cloudConfirmed, setCloudConfirmed] = useState(false);
   const [discovering, setDiscovering] = useState(false);
-  useEffect(() => { setCloudOptionId(''); setCloudConfirmed(false); }, [selectionContext]);
+  useEffect(() => { setCloudOptionId(''); setCloudConfirmed(false); setDeviceCode(''); }, [selectionContext]);
+  // O hint acompanha a mensagem de erro: ambos somem juntos (useAction limpa msg em 12s).
+  useEffect(() => {
+    if (!deviceCode) return;
+    const timer = window.setTimeout(() => setDeviceCode(''), 12000);
+    return () => window.clearTimeout(timer);
+  }, [deviceCode]);
   const cloudSummary = data.data?.cloud_binding ?? c.cloud_binding;
   const needsOption = enabled && c.platform_code === 'PS5' && s.network_route === 'internet_psn';
   const connectionSaved = Boolean(data.data?.current && data.data.current.method !== 'unconfigured');
@@ -128,6 +136,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
     {!wizard && <h2 style={{ margin: 0 }}>Conexão e transmissão</h2>}
     <p className="small muted" style={{ margin: 0 }}>Defina como o agente se conecta ao console e a qualidade da imagem enviada ao jogador.</p>
     {msg}
+    {ps5DeviceSupportHint(deviceCode) && <Alert inline kind="warn"><span role="note">{ps5DeviceSupportHint(deviceCode)}</span></Alert>}
     {wizard && <AgentNotice consoleId={c.id} state={c.agent_state} locked={locked || !!c.approved_at} onChanged={() => { void data.reload(); }} />}
     <ConnectionPendingNotice pending={data.data?.pending} current={data.data?.current} reviewStatus={c.review_status} onGoToTest={onGoToTest} />
     {enabled ? <NativeConnection platform={c.platform_code} consoleId={c.id} scope="owner" value={{ ...s, agent_id: c.agent_id, ps5_selection_id: savedSelection, ps5_display_name: saved.name }} set={set}
@@ -158,6 +167,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       Colocar o console em repouso quando ninguém for usar</label>
     </>}
     <div><button className="btn primary" disabled={busy || discovering || locked || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
+      setDeviceCode('');
       const body = { method: 'remote_play_native', network_route: 'internet_psn',
         console_identifier: s.console_identifier || null, resolution: s.resolution, fps: s.fps, bitrate_kbps: s.bitrate_kbps,
         standby_after_session: s.standby_after_session, keep_awake_minutes: s.keep_awake_minutes };
@@ -169,11 +179,13 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       try {
         await put(`/owner/consoles/${c.id}/connection-settings`, payload);
       } catch (error) {
+        setDeviceCode(String((error as { code?: unknown })?.code ?? ''));
         if (needsOption) selectOption('');
         setCloudOptionId('');
         setCloudConfirmed(false);
         throw error;
       }
+      setDeviceCode('');
       setCloudOptionId('');
       setCloudConfirmed(false);
       data.reload(); onSaved();
