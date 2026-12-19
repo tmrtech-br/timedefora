@@ -143,9 +143,11 @@ A thread dona da conexão parou no meio do handler e nada no banco limitava isso
   da barreira, sem ida extra ao banco e compatível com pooler em modo transação):
   `idle_in_transaction_session_timeout` (`DB_TX_IDLE_TIMEOUT_MS`, padrão 60000) e
   `lock_timeout` (`DB_TX_LOCK_TIMEOUT_MS`, padrão 15000). `0` desliga. Jobs legitimamente
-  longos usam `tx(idle_timeout_ms=..., lock_timeout_ms=...)`. Não há `ALTER ROLE` nem migration.
-  Limitação: o limite vale depois do primeiro SELECT; uma parada entre o `BEGIN` e esse
-  SELECT não é coberta (janela de microssegundos de código Python).
+  longos usam `tx(idle_timeout_ms=..., lock_timeout_ms=...)`. 
+  O limite por transação vale depois do primeiro SELECT; a janela entre o `BEGIN` e esse
+  SELECT é coberta pela migration 109, que fixa `idle_in_transaction_session_timeout=5min`
+  na role das migrations (novas sessões; ver `migrations/109_*.md`, rollback incluso).
+  `lock_timeout` não é fixado na role porque migrations esperam locks legitimamente.
 - `DB_TX_SLOW_LOG_SECONDS` (padrão 20, `0` desliga): transação aberta além do limite gera
   um log único com `handler=módulo:função:linha`, rota (modelo, ex. `POST /sessions/{sid}/end`),
   `request_id` e nome da thread. Sem SQL, IP, usuário ou URL real.
