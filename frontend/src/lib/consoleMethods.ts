@@ -27,3 +27,19 @@ export function canStaffPublishGames(me: { roles: string[]; permission_overrides
     && overrides['menu:jogos'] !== false
     && overrides['action:PATCH:/admin/games/{gid}'] !== false;
 }
+
+type DetectedGame = { title: string; game_status?: string | null; title_id?: string | null; detected_at?: string | null };
+
+/** Títulos de jogos já detectados no console que ainda não foram publicados no catálogo. */
+export function unpublishedDetectedTitles(games: DetectedGame[] | undefined | null): string[] {
+  return (games ?? []).filter((g) => g.title_id && g.detected_at && g.game_status !== 'published').map((g) => g.title);
+}
+
+export function unpublishedGameNotice(titles: string[], canPublish: boolean): string | null {
+  if (!titles.length) return null;
+  const list = titles.join(', ');
+  const action = canPublish ? 'Use o botão Publicar na aba Detectar jogo no console' : 'Peça a um administrador para publicar';
+  return titles.length === 1
+    ? `O jogo ${list} foi detectado, mas ainda não foi publicado e não aparece para os jogadores. ${action}.`
+    : `Jogos detectados e ainda não publicados: ${list}. Eles não aparecem para os jogadores. ${action}.`;
+}

@@ -24,7 +24,8 @@ import {
 } from '@/components/console-edit/ConsoleEditShell';
 import { del, get, patch, post, put, safeErrorMessage, type ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { visibleConnectionMethods } from '@/lib/consoleMethods';
+import { canStaffPublishGames, unpublishedDetectedTitles, unpublishedGameNotice, visibleConnectionMethods } from '@/lib/consoleMethods';
+import { toast } from '@/components/Toaster';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
 import InstalledGames, { linkState, type Inventory, type PendingInstalledGame } from '@/components/owner/InstalledGames';
@@ -276,6 +277,14 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
   const [since] = useState(() => new Date().toISOString());
   const calendar = useApi<{ id: string; game_title: string; starts_at: string; ends_at: string }[]>(`/admin/assignments?console_id=${c.id}&date_from=${since}`);
   const { run, msg, busy } = useAction();
+  /** Avisa (nunca publica) quando há jogo detectado neste console que ainda não foi publicado no catálogo. */
+  const warnUnpublished = async () => {
+    try {
+      const data = await get<{ games: { title: string; game_status?: string | null; title_id?: string | null; detected_at?: string | null }[] }>(`/admin/consoles/${c.id}/launch-scripts`);
+      const notice = unpublishedGameNotice(unpublishedDetectedTitles(data.games), canStaffPublishGames(me));
+      if (notice) toast('warn', notice);
+    } catch { /* aviso é só informativo */ }
+  };
   const [sure, confirmation] = useConfirm();
   const [opening, setOpening] = useState(() => {
     const [startDate = '', startTime = ''] = localInput(c.operating_starts_at).split('T');
@@ -397,6 +406,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
     setCloudOptionId('');
     setCloudConfirmed(false);
     onChange();
+    void warnUnpublished();
   }, 'Configuração salva. Execute os testes para validar novamente.');
   const unlinkPsn = async () => {
     const confirmed = await sure({
@@ -450,6 +460,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
             setSavedBasic({ ...basic, name: basic.name.trim() });
             setBasic({ ...basic, name: basic.name.trim() });
             onChange();
+            void warnUnpublished();
           }, 'Dados salvos.')} />}
         </fieldset>
       </ConsoleSection>
@@ -762,7 +773,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
             Jogos ocultos ao cliente por falta de reconhecimento aprovado: {c.publication_games.excluded_games.map((g) => g.title).join(', ')}.
             {' '}Os demais jogos podem ser publicados. Reservas existentes são mantidas.</p>}
           <div className="row">
-          <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>
+          <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); void warnUnpublished(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>
           {!c.is_published && cloudBanner && psappLinkEnabled && (
             <button type="button" className="btn" onClick={goToCloudBinding}>Ir para Conexão e transmissão</button>
           )}

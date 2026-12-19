@@ -57,6 +57,7 @@ function renderGame(game, me, calls) {
     '@/components/admin/common': { useAction: () => ({ busy: false, run: (fn, ok) => { calls.ok = ok; return fn(); } }) },
     '@/lib/auth': { useAuth: () => ({ me }) },
     '@/lib/consoleMethods': mod,
+    '@/components/Toaster': { toast: (kind, text) => { (calls.toasts ||= []).push([kind, text]); } },
     '@/lib/api': { patch: async (url, body) => { calls.patch = [url, body]; }, put: async () => {}, post: async () => {}, get: async () => ({}), del: async () => {} },
   };
   const context = { exports: {}, require: (name) => imports[name] ?? fallback };
@@ -84,10 +85,34 @@ test('card 385: botão Publicar chama PATCH de jogos com status published e reca
   assert.equal(calls.saved, true);
 });
 
-test('card 385: Publicar oculto para operador, sem menu Jogos, jogo já publicado ou detecção não aprovada', () => {
+const publishLabel = (tree) => { const b = publishButton(tree); return b && b.props; };
+const findBtn = (tree, label) => nodes(tree).find((n) => n.type === 'button' && n.props.children === label || (n.type === 'button' && Array.isArray(n.props.children) && n.props.children.includes(label)));
+
+test('card 385: Publicar oculto para operador, sem menu Jogos ou detecção não aprovada', () => {
   const admin = { roles: ['admin'], permission_overrides: {} };
   assert.equal(publishButton(renderGame({}, { roles: ['operator'] }, {})), undefined);
   assert.equal(publishButton(renderGame({}, { roles: ['admin'], permission_overrides: { 'menu:jogos': false } }, {})), undefined);
-  assert.equal(publishButton(renderGame({ game_status: 'published' }, admin, {})), undefined);
   assert.equal(publishButton(renderGame({ detection_approved_at: null }, admin, {})), undefined);
+});
+
+test('card 385: jogo já publicado mostra botão desabilitado "Já publicado" e não chama PATCH', () => {
+  const calls = {};
+  const tree = renderGame({ game_status: 'published' }, { roles: ['admin'], permission_overrides: {} }, calls);
+  assert.equal(publishButton(tree), undefined);
+  const btn = nodes(tree).find((n) => n.type === 'button' && String(n.props.title).includes('já está publicado'));
+  assert.ok(btn, 'botão visível');
+  assert.equal(btn.props.disabled, true);
+  assert.match(JSON.stringify(btn.props.children), /Já publicado/);
+});
+
+test('card 385: avisos de jogo detectado e não publicado', () => {
+  assert.equal(mod.unpublishedGameNotice([], true), null);
+  assert.match(mod.unpublishedGameNotice(['Astro Bot'], true), /Astro Bot.*não foi publicado.*botão Publicar/);
+  assert.match(mod.unpublishedGameNotice(['A', 'B'], false), /A, B.*administrador/);
+  const games = [
+    { title: 'A', title_id: 'X', detected_at: 'd', game_status: 'draft' },
+    { title: 'B', title_id: 'X', detected_at: 'd', game_status: 'published' },
+    { title: 'C', title_id: null, detected_at: null, game_status: 'draft' },
+  ];
+  assert.deepEqual(Array.from(mod.unpublishedDetectedTitles(games)), ['A']);
 });

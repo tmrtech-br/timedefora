@@ -25,7 +25,7 @@ const METHODS = [
   { method: 'simulated', label: 'Simulador', applicable: true, operational: true, guide: '' },
 ];
 
-async function mock(page: Page, opts: { publishFails?: boolean } = {}) {
+async function mock(page: Page, opts: { publishFails?: boolean; detected?: boolean } = {}) {
   const state = { status: 'draft', publishCalls: 0 };
   await page.route('**/api/**', async (route) => {
     const req = route.request();
@@ -40,6 +40,9 @@ async function mock(page: Page, opts: { publishFails?: boolean } = {}) {
     if (p === '/admin/consoles/c-1/launch-scripts') return json({ console: { id: 'c-1', name: 'PS5 0001', platform_code: 'PS5' }, agent_ready: true, buttons: [], psn_online_id: null,
       games: [{ game_id: 'g-1', title: 'Astro Bot', slug: 'astro-bot', game_status: state.status, steps: [], images: {}, updated_at: null, title_id: 'PPSA01234',
         title_name: 'Astro Bot', settle_seconds: null, evidence_png: null, detected_at: '2026-12-01T12:00:00Z', detection_approved_at: '2026-12-01T12:05:00Z' }] });
+    if (p === '/admin/consoles/c-1/launch-scripts/g-1/detect') return json({ ok: true, state: 'streaming', message: 'ok', data: { title_id: 'PPSA09999', title_name: 'Astro Bot' } });
+    if (p === '/admin/consoles/c-1/launch-test') return json({ ok: true, state: 'streaming', message: 'ok', data: { title_id: 'PPSA09999', title_name: 'Astro Bot' } });
+    if (p === '/admin/consoles/c-1/launch-scripts/g-1/title') return json({ ok: true });
     if (p === '/admin/games/g-1' && req.method() === 'PATCH') {
       state.publishCalls += 1;
       if (opts.publishFails) return json({ detail: 'Informe ao menos uma plataforma antes de publicar.', code: 'validation_error' }, 422);
@@ -99,7 +102,9 @@ for (const vp of VIEWPORTS) {
       await page.screenshot({ path: shot(`detectar-${vp.name}`), fullPage: true });
       await publish.click();
       await expect(page.getByText('Jogo publicado').first()).toBeVisible();
-      await expect(publish).toBeHidden();
+      const done = page.getByRole('button', { name: 'Já publicado' });
+      await expect(done).toBeVisible();
+      await expect(done).toBeDisabled();
       expect(state.publishCalls).toBe(1);
       expect(await noOverflow(page)).toBe(true);
     });
@@ -114,11 +119,37 @@ for (const vp of VIEWPORTS) {
   });
 }
 
+for (const vp of VIEWPORTS) {
+  test(`toast de jogo não publicado após detecção (${vp.name})`, async ({ page }) => {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    const state = await mock(page);
+    await open(page, /Detectar jogo/);
+    await page.getByRole('button', { name: /Reconhecer de novo/ }).click();
+    await page.getByRole('button', { name: 'Sim, salvar' }).click();
+    await expect(page.getByText(/ainda não foi publicado/).first()).toBeVisible();
+    expect(state.publishCalls).toBe(0);
+    await page.screenshot({ path: shot(`toast-${vp.name}`) });
+  });
+}
+
+test('toast ao salvar dados com jogo detectado não publicado', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mock(page);
+  await open(page, /Dados do console/);
+  await page.getByLabel(/^Nome/).first().fill('PS5 0001 editado');
+  await page.getByRole('button', { name: /Salvar/ }).first().click();
+  await expect(page.getByText(/ainda não foi publicado/).first()).toBeVisible();
+});
+
 test('menu: títulos de grupo reduzidos (desktop)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mock(page);
   await open(page, /Dados do console/);
   const size = await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByText('Configuração', { exact: true }).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   expect(size).toBeLessThanOrEqual(11);
+  const rail = await page.locator('nav.ce-menu-rail').boundingBox();
+  expect(rail!.width).toBeLessThanOrEqual(206);
+  const item = await page.locator('nav.ce-menu-rail .ce-item').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect(item).toBeLessThanOrEqual(13);
   await page.screenshot({ path: shot('menu-desktop') });
 });

@@ -24,29 +24,29 @@
 .ce-badge.gray { color: #cfc9e2; border-color: #5b5478; }
 
 /* Superfície: menu + conteúdo */
-.ce-surface { display: grid; grid-template-columns: minmax(220px, 262px) minmax(0, 1fr); border: 1px solid var(--line2); border-radius: 16px;
+.ce-surface { display: grid; grid-template-columns: minmax(176px, 204px) minmax(0, 1fr); border: 1px solid var(--line2); border-radius: 16px;
   background: var(--bg2); min-width: 0; overflow: clip; }
 .ce-content { min-width: 0; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
 
 /* Menu em grupos */
-.ce-menu-rail { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-right: 1px solid var(--line2); align-self: stretch; background: rgba(8, 5, 20, .35); }
+.ce-menu-rail { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; border-right: 1px solid var(--line2); align-self: stretch; background: rgba(8, 5, 20, .35); }
 .ce-menu-rail button.ce-item { flex: none; max-height: none; min-height: 0; }
 .ce-menu-group { margin: 12px 8px 4px; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #b98cf7; }
 .ce-menu-group:first-child { margin-top: 4px; }
 .ce-menu-rail .ce-menu-group:not(:first-child) { padding-top: 12px; border-top: 1px solid var(--line2); }
-.ce-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; text-align: left; font: inherit; font-size: 14.5px; font-weight: 500;
+.ce-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; text-align: left; font: inherit; font-size: 13px; line-height: 1.3; font-weight: 500;
   color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 10px; cursor: pointer;
   transition: background .15s, border-color .15s, color .15s; }
-.ce-item svg { flex: none; color: #cbb8ee; }
+.ce-item svg { flex: none; width: 17px; height: 17px; color: #cbb8ee; }
 .ce-item-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ce-item:hover:not(:disabled):not([aria-current]) { background: rgba(145, 94, 220, .16); border-color: #5d3f93; transform: none; }
 .ce-item[aria-current] { background: linear-gradient(90deg, #6d35c8, #7f45dd); border-color: #a770f0; color: #fff; font-weight: 600; }
 .ce-item[aria-current] svg { color: #fff; }
 .ce-item:disabled { color: var(--muted); cursor: default; opacity: .7; }
 .ce-item:focus-visible { outline: 2px solid #d0a8ff; outline-offset: 2px; }
-.ce-check { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%; background: #28ca72; color: #07240f; }
+.ce-check { display: grid; place-items: center; width: 18px; height: 18px; flex: none; border-radius: 50%; background: #28ca72; color: #07240f; }
 .ce-check.ce-check-warning { background: #f5ad42; color: #382100; }
-.ce-check svg { color: inherit; }
+.ce-check svg { color: inherit; width: 12px; height: 12px; }
 .ce-lock { color: var(--muted); }
 .ce-item.danger, .ce-item.danger svg { color: #ff6f7f; }
 .ce-item.danger:hover:not(:disabled):not([aria-current]) { background: rgba(255, 90, 110, .12); border-color: #8a3a47; }
