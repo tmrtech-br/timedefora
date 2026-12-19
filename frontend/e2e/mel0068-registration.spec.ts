@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function setup(page: Page, owner: boolean, enabled: unknown = true, submitted = false) {
+async function setup(page: Page, owner: boolean, enabled: unknown = true, submitted = false, legacyPortForward = false) {
   const saved: Record<string, unknown>[] = [];
   let platform = 'PS5';
-  const connection = { method: 'remote_play_native', network_route: 'lan', agent_id: 'pc',
+  const connection = { method: legacyPortForward ? 'remote_play_chiaki' : 'remote_play_native', network_route: legacyPortForward ? 'internet_port_forward' : 'lan', agent_id: 'pc',
     internal_host: '192.0.2.1', console_identifier: 'Sala', resolution: '1080p', fps: 60,
     codec: 'h265', bitrate_kbps: 9000, version: 7, connection_status: 'offline' };
   const accounts = ['a', 'b'].map(id => ({ id, label: `Conta ${id}`, status: 'linked', agent_id: 'pc', owner_user_id: owner ? 'owner' : null }));
@@ -23,6 +23,7 @@ async function setup(page: Page, owner: boolean, enabled: unknown = true, submit
     if (path.endsWith('/psn-accounts')) return reply(accounts);
     if (path.endsWith('/connection-methods')) return reply([{ method: 'remote_play_native', label: 'Remote Play nativo', applicable: true, operational: true }]);
     if (path.endsWith('/agents')) return reply([{ id: 'pc', name: 'PC teste', is_simulated: false }]);
+    if (path.endsWith('/video-quality')) return route.fulfill({ status: 503, json: { detail: 'Indisponível no teste' } });
     if (path.endsWith('/consoles')) return reply([record()]);
     if (path.endsWith('/ps5-options')) {
       const selected = request.postDataJSON().account_id;
@@ -55,11 +56,28 @@ async function setup(page: Page, owner: boolean, enabled: unknown = true, submit
   return saved;
 }
 
+test('proprietário preserva rota LAN anterior ao salvar sem convertê-la', async ({ page }) => {
+  const saved = await setup(page, true);
+  await expect(page.getByText('A rota anterior está preservada.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).toMatchObject({ network_route: 'lan', internal_host: '192.0.2.1' });
+});
+
+test('proprietário preserva rota antiga incompatível até conversão explícita', async ({ page }) => {
+  const saved = await setup(page, true, true, false, true);
+  await expect(page.getByText('Esta configuração antiga continua preservada.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Salvar e continuar', exact: true })).toBeDisabled();
+  expect(saved).toHaveLength(0);
+  await page.getByRole('button', { name: 'Usar Outra rede (PSN)' }).click();
+  await expect(page.getByLabel('Rota de rede', { exact: false })).toHaveValue('internet_psn');
+});
+
 for (const owner of [false, true]) {
   test(`${owner ? 'proprietário' : 'admin'}: PS5 oferece LAN e PSN, seleção explícita e qualidade efetiva`, async ({ page }) => {
     const saved = await setup(page, owner);
-    const route = page.getByLabel('Rota de rede', { exact: false });
-    await route.selectOption('internet_psn');
+    if (owner) await page.getByRole('button', { name: 'Usar Outra rede (PSN)' }).click();
+    else await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
     if (!owner) await page.getByLabel('Conta PSN vinculada', { exact: false }).selectOption('a');
     await expect(page.getByText('H.264 · 720p · 30 fps · 6000 kbps', { exact: false })).toBeVisible();
     await expect(page.getByLabel('Resolução', { exact: true })).toHaveCount(0);
@@ -87,15 +105,20 @@ for (const owner of [false, true]) {
   test(`${owner ? 'proprietário' : 'admin'}: trocar conta ou rota invalida o dispositivo`, async ({ page }) => {
     await setup(page, owner);
     const tabs = page.getByRole('navigation', { name: 'Etapas do cadastro' });
-    await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
+    if (owner) await page.getByRole('button', { name: 'Usar Outra rede (PSN)' }).click();
+    else await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
     if (!owner) await page.getByLabel('Conta PSN vinculada', { exact: false }).selectOption('a');
     await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
     await page.getByLabel('Console PS5 da conta').selectOption('opaque-a');
     const save = page.getByRole('button', { name: owner ? 'Salvar e continuar' : 'Salvar configuração', exact: true });
     await expect(save).toBeEnabled();
-    await page.getByLabel('Rota de rede', { exact: false }).selectOption('lan');
-    await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
-    await expect(save).toBeDisabled();
+    if (!owner) {
+      await page.getByLabel('Rota de rede', { exact: false }).selectOption('lan');
+      await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
+      await expect(save).toBeDisabled();
+    } else {
+      await expect(page.getByLabel('Rota de rede', { exact: false }).locator('option')).toHaveCount(1);
+    }
     if (owner) {
       await tabs.getByRole('button', { name: 'Configurações de uso' }).click();
       const account = page.getByLabel('Conta PSN que o console vai usar');
@@ -112,7 +135,8 @@ for (const owner of [false, true]) {
 
   test(`${owner ? 'proprietário' : 'admin'}: mudar plataforma remove a seleção PS5`, async ({ page }) => {
     const saved = await setup(page, owner);
-    await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
+    if (owner) await page.getByRole('button', { name: 'Usar Outra rede (PSN)' }).click();
+    else await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
     if (!owner) await page.getByLabel('Conta PSN vinculada', { exact: false }).selectOption('a');
     await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
     await page.getByLabel('Console PS5 da conta').selectOption('opaque-a');
@@ -159,7 +183,7 @@ test('proprietário: proposta submetida permanece bloqueada para edição', asyn
 
 test('proprietário: salva e retoma rascunho sem persistir a opção PS5', async ({ page }) => {
   await setup(page, true);
-  await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
+  await page.getByRole('button', { name: 'Usar Outra rede (PSN)' }).click();
   await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
   await page.getByLabel('Console PS5 da conta').selectOption('opaque-a');
   await page.getByRole('button', { name: 'Salvar rascunho', exact: true }).click();

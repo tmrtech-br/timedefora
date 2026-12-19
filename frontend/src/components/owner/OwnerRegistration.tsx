@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, BadgeCheck, CalendarClock, CircleDollarSign, Check, ClipboardCheck, FlaskConical, Gamepad2, Headphones, Radio, ScanSearch, UserRoundCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BadgeCheck, CalendarClock, CircleDollarSign, Check, ClipboardCheck, FlaskConical, Gamepad2, Headphones, Radio, ScanSearch, UserRoundCheck, X } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading } from '@/components/ui';
 import { ConsoleBadge, ConsoleDataFields, ConsoleEditLayout, ConsoleHero, ConsoleSideMenu, ConsoleStepHeading, type ConsoleMenuItem } from '@/components/console-edit/ConsoleEditShell';
 import { toast } from '@/components/Toaster';
@@ -298,7 +298,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
                 <div className="card stack">
                   {review.data?.step2 && <ul className="stack small" style={{ gap: 4, margin: 0, padding: 0, listStyle: 'none' }} aria-label="Pendências da etapa">
                     {step2Items(review.data.step2, current.platform_code === 'PS5').map((item) => <li key={item.key}>
-                      <span aria-hidden>{item.done ? '✓' : '○'}</span> {item.label}</li>)}</ul>}
+                      <span aria-hidden="true" style={{ color: item.done ? '#49d697' : '#ff6b78', verticalAlign: 'middle' }}>{item.done ? <Check size={17} /> : <X size={17} />}</span> {item.label} <span className="sr-only">{item.done ? 'Concluído' : 'Pendente'}</span></li>)}</ul>}
                   <div className="owner-step-actions">{validateButton}</div></div></>
               : <div className="card stack"><p className="small muted" style={{ margin: 0 }}>Esta plataforma não usa conta PSN.</p>
                 <div className="owner-step-actions">{validateButton}</div></div>)}

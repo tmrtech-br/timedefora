@@ -131,6 +131,9 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
   const cloudSummary = data.data?.cloud_binding ?? c.cloud_binding;
   const needsOption = enabled && c.platform_code === 'PS5' && s.network_route === 'internet_psn';
   const connectionSaved = Boolean(data.data?.current && data.data.current.method !== 'unconfigured');
+  // O contrato do proprietário não aceita Chiaki nem redirecionamento de portas.
+  // Preserve essas configurações até que a troca para PSN seja escolhida explicitamente.
+  const unsupportedLegacy = s.network_route !== 'internet_psn' && (!enabled || s.method !== 'remote_play_native' || s.network_route !== 'lan');
 
   return <div className="card stack">
     {!wizard && <h2 style={{ margin: 0 }}>Conexão e transmissão</h2>}
@@ -139,6 +142,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
     {ps5DeviceSupportHint(deviceCode) && <Alert inline kind="warn"><span role="note">{ps5DeviceSupportHint(deviceCode)}</span></Alert>}
     {wizard && <AgentNotice consoleId={c.id} state={c.agent_state} locked={locked || !!c.approved_at} onChanged={() => { void data.reload(); }} />}
     <ConnectionPendingNotice pending={data.data?.pending} current={data.data?.current} reviewStatus={c.review_status} onGoToTest={onGoToTest} />
+    {unsupportedLegacy && <Alert inline kind="warn">Esta configuração antiga continua preservada. Para salvar alterações por aqui, escolha Outra rede (PSN) ou procure a equipe.</Alert>}
     {enabled ? <NativeConnection platform={c.platform_code} consoleId={c.id} scope="owner" value={{ ...s, agent_id: c.agent_id, ps5_selection_id: savedSelection, ps5_display_name: saved.name }} set={set}
       accountId={accountId} optionId={optionId} onSelect={selectOption}
       cloudOptionId={cloudOptionId} onSelectCloud={setCloudOptionId} cloudConfirmed={cloudConfirmed} onConfirmCloud={setCloudConfirmed}
@@ -166,7 +170,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
         onChange={(e) => set('standby_after_session', e.target.checked)} />
       Colocar o console em repouso quando ninguém for usar</label>
     </>}
-    <div><button className="btn primary" disabled={busy || discovering || locked || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
+    <div><button className="btn primary" disabled={busy || discovering || locked || unsupportedLegacy || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
       setDeviceCode('');
       const body = { method: 'remote_play_native', network_route: 'internet_psn',
         console_identifier: s.console_identifier || null, resolution: s.resolution, fps: s.fps, bitrate_kbps: s.bitrate_kbps,

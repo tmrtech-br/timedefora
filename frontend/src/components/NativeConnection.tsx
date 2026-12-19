@@ -201,9 +201,12 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     }
   }
   return <fieldset id="ps5-connection-selection" className="stack" disabled={disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, gridColumn: '1 / -1' }}>
-    <div className="grid2"><Field label="Rota de rede"><select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', e.target.value); }}>
-      <option value="lan">Mesma rede (LAN)</option><option value="internet_psn">Outra rede (PSN)</option>
-    </select></Field>
+    <div className="grid2"><Field label="Rota de rede">{scope === 'owner' && !psn ? <div className="stack" style={{ gap: 8 }}>
+      <span role="status">A rota anterior está preservada. Para usar Outra rede (PSN), confirme a alteração.</span>
+      <button type="button" className="btn" onClick={() => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', 'internet_psn'); }}>Usar Outra rede (PSN)</button>
+    </div> : <select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', e.target.value); }}>
+      {scope === 'admin' && <option value="lan">Mesma rede (LAN)</option>}<option value="internet_psn">Outra rede (PSN)</option>
+    </select>}</Field>
     {accounts && <Field label={psn ? 'Conta PSN vinculada' : 'Conta PSN do console'}>
       <select value={accountId} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('psn_account_id', e.target.value); }}>
         <option value="">{psn ? 'Selecione uma conta' : 'Seleção automática (comportamento atual)'}</option>

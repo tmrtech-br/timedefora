@@ -1,6 +1,6 @@
 /* Cores das marcas: as mesmas do SVG (Ps5ProfileIllustration) e dos rótulos dos campos. */
 .expander { border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); min-width: 0; }
-.expander > summary { cursor: pointer; padding: 11px 14px; font-size: 13.5px; font-weight: 600; list-style-position: inside; border-radius: 12px; }
+.expander > summary { cursor: pointer; padding: 8px 10px; font-size: 12px; font-weight: 600; list-style-position: inside; border-radius: 12px; }
 .expander > summary:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
 .body { display: grid; gap: 14px; padding: 0 14px 14px; min-width: 0; }
 .figure { margin: 0; display: grid; gap: 8px; min-width: 0; container-type: inline-size; }
