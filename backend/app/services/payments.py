@@ -22,7 +22,7 @@ from ..config import settings
 from ..core import security, timeutil
 from ..core.db import after_commit, audit_event, insert, tx
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
-from . import legal, maintenance, notifications, owner_settlements, preparation, scheduling
+from . import direct_test, legal, maintenance, notifications, owner_settlements, preparation, scheduling
 from .payment_providers import get_provider
 from .settings_store import get_settings
 
@@ -53,7 +53,8 @@ def _retry_schedule_contention(fn):
 
 
 @_retry_schedule_contention
-def start_checkout(user, reservation_id, method: str, connection_consent: dict | None = None) -> dict:
+def start_checkout(user, reservation_id, method: str, connection_consent: dict | None = None,
+                   direct_proof: str | None = None, client_ip: str | None = None) -> dict:
     if method not in ('pix', 'card'):
         raise bad_request('invalid_method', 'Escolha Pix ou cartão.')
     with tx() as conn:
@@ -69,6 +70,7 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
         if not scheduling.physical_slot_available(conn, r['id']):
             raise conflict('slot_taken', 'O aparelho está ocupado neste horário. Escolha outro horário.')
         legal.accept_checkout_connection(conn, r, connection_consent)
+        direct_test.require_for_checkout(conn, r, user.user_id, direct_proof, client_ip)
         if r['total_cents'] == 0:
             outcome = scheduling.confirm_reservation(conn, r['id'], 'free')
             return {'free': True, 'status': outcome}

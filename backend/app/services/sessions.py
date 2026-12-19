@@ -16,7 +16,7 @@ from ..core.errors import AppError, conflict, forbidden, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..gamebridge.contract import validate_command
 from .. import turn
-from . import agent_audit, console_power, notifications, owner_settlements, preparation, scheduling, profile_guard
+from . import agent_audit, console_power, direct_test, notifications, owner_settlements, preparation, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
 from .console_reconnect import (player_video_deadline, apply_console_status, resolve_console_outages, lock_session,
@@ -261,6 +261,11 @@ def video_ready(session_id, token: str, generation: int) -> dict:
         s = console_reconnect.lock_session(conn, session_id)
         _token_session(conn, session_id, token, recovery=True)
         n = timeutil.now()
+        # Prova durável de que o vídeo chegou ao navegador (usada pela venda em modo direto).
+        conn.execute("""insert into session_events(session_id, event_type, details)
+                        select %s, 'player_video', '{}'::jsonb where not exists
+                        (select 1 from session_events where session_id=%s and event_type='player_video')""",
+                     (session_id, session_id))
         credited = False
         if s and s['status'] == 'active' and s['console_video_generation'] == generation:
             credited = console_reconnect.finish_player_recovery(conn, s, n, confirmed=True)
@@ -386,6 +391,10 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     s = lock_session(conn, s['id'])
     if not s or s['status'] not in ('ready', 'active'):
         return
+    # Card 422: quem passou no teste de conexão direta e não recebeu vídeo é falha nossa, com devolução.
+    direct_failed = reason in ('time_up', 'user_ended', 'no_show', 'failure') and direct_test.never_reached_player(conn, s)
+    if direct_failed:
+        reason, status = 'failure', 'ended'
     s = close_on_end(conn, s, n, reason)
     used = used_seconds(conn, s, n)
     changed = conn.execute("""update game_sessions set status=%s, ended_at=%s, end_reason=%s, seconds_used=%s,
@@ -402,6 +411,8 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     _event(conn, s['id'], 'ended', {'reason': reason})
     if reason == 'failure' or s['uncredited_seconds'] > 0:
         incident(conn, s)
+    if direct_failed:
+        direct_test.refund_failed_sale(conn, s['reservation_id'])
     owner_settlements.refresh(conn, s['reservation_id'])
     # Reserva concluída deixa de ocupar a agenda (status fora de OCCUPYING): o restante do intervalo fica livre.
     scheduling.recompute_queue(conn, s['console_id'])
