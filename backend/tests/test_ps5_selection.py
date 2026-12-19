@@ -180,7 +180,11 @@ def test_platform_and_owner_cannot_share_device(platform_world, platform_first, 
     # Mesmo físico: o guard já recusa o primeiro por titular incompatível no LAN.
     with pytest.raises(AppError) as error:
         persist(second)
-    assert error.value.code == 'ps5_selection_conflict'
+    if same_physical:
+        expected = 'ps5_device_alias_conflict'
+    else:
+        expected = 'ps5_device_other_owner' if not platform_first else 'ps5_device_platform_owned'
+    assert error.value.code == expected
 
 
 @pytest.mark.parametrize('key', ['device_hmac', 'physical_device_id'])
@@ -293,7 +297,7 @@ def test_physical_identity_constraints(selected_world, same_physical, duid, allo
     else:
         with pytest.raises(AppError) as error:
             persist(other, duid=duid)
-        assert error.value.code == 'ps5_selection_conflict'
+        assert error.value.code == 'ps5_device_identity_mismatch'
 
 
 def test_alias_accounts_cannot_bypass_owner_or_physical(selected_world):
@@ -312,7 +316,7 @@ def test_lan_alias_with_incompatible_owner_prevents_selection(selected_world):
     sibling(selected_world, owner=make_user('lanowner'))
     with pytest.raises(AppError) as error:
         persist(selected_world)
-    assert error.value.code == 'ps5_selection_conflict'
+    assert error.value.code == 'ps5_device_alias_conflict'
 
 
 def test_lan_owner_change_invalidates_physical_binding(selected_world):
@@ -412,9 +416,82 @@ def test_concurrent_incompatible_bindings(selected_world,isolation):
                 service.persist_selection(tok,item['console']['id'],item['account']['id'],conn=conn)
             return 'ok'
         except AppError as error:
-            assert error.code=='ps5_selection_conflict'
+            assert error.code.startswith('ps5_')
             return 'conflict'
         except psycopg.errors.SerializationFailure:
             return 'conflict'
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(attempt,[w,other]))==['conflict','ok']
+
+
+def _code(w, **kwargs):
+    with pytest.raises(AppError) as error:
+        persist(w, **kwargs)
+    assert error.value.status == 409
+    for private in (DUID, 'synthetic-sony', str(w['console']['id']), str(w['account']['id'])):
+        assert private not in error.value.message
+    return error.value.code
+
+
+def test_mapping_platform_lab_console_holds_same_device(selected_world):
+    """Caso real dos cards 389/392: console de laboratório (titular nulo) com a seleção ativa."""
+    w = selected_world
+    lab = sibling(w, same_physical=False, owner={'id': None})
+    with tx() as conn:
+        lab['account'] = insert(conn, 'psn_accounts', {
+            'label': 'Lab', 'agent_id': w['agent']['id'], 'status': 'linked', 'account_id': 'synthetic-lab'})
+    persist(lab)
+    assert _code(w) == 'ps5_device_platform_owned'
+    assert 'suporte' in service._MESSAGES['ps5_device_platform_owned']
+
+
+def test_mapping_account_agent_and_console_state(selected_world):
+    w = selected_world
+    with tx() as conn:
+        other = insert(conn, 'psn_accounts', {'label': 'Outra', 'agent_id': w['agent']['id'],
+                       'owner_user_id': w['owner']['id'], 'status': 'linked', 'account_id': 'synthetic-other'})
+    with tx() as conn:
+        with pytest.raises(AppError) as error:
+            service.persist_resolved_selection(DUID, w['console']['id'], other['id'], destination='configuration', conn=conn)
+        assert error.value.code == 'ps5_account_mismatch'
+    with tx() as conn:
+        agent = insert(conn, 'console_agents', {'name': 'outro', 'host_name': 'o', 'is_simulated': True, 'status': 'online'})
+        conn.execute('update psn_accounts set agent_id=%s where id=%s', (agent['id'], w['account']['id']))
+    assert _code(w) == 'ps5_agent_mismatch'
+    with tx() as conn:
+        conn.execute("update psn_accounts set agent_id=%s, status='pending' where id=%s", (w['agent']['id'], w['account']['id']))
+    assert _code(w) == 'ps5_account_unavailable'
+
+
+@pytest.mark.parametrize('mutation,code', [('deleted', 'ps5_console_unavailable'), ('platform', 'ps5_console_not_ps5')])
+def test_mapping_console_removed_or_other_platform(selected_world, mutation, code):
+    w = selected_world
+    with tx() as conn:
+        tok = token(conn, w)
+        if mutation == 'deleted':
+            conn.execute('update consoles set deleted_at=now() where id=%s', (w['console']['id'],))
+        else:
+            conn.execute("update consoles set platform_id=(select id from platforms where code='PS4') where id=%s", (w['console']['id'],))
+        with pytest.raises(AppError) as error:
+            service.persist_resolved_selection(DUID, w['console']['id'], w['account']['id'], destination='configuration', conn=conn)
+        assert error.value.code == code
+
+
+def test_gist_constraint_names_are_the_real_ones(selected_world):
+    """Os nomes mapeados em _CONSTRAINT_CODES precisam ser os gerados pelo PostgreSQL em 075."""
+    with tx() as conn:
+        names = {r['conname'] for r in conn.execute(
+            "select conname from pg_constraint where conrelid='ps5_console_selections'::regclass and contype='x'").fetchall()}
+    assert set(service._CONSTRAINT_CODES) == names
+
+
+@pytest.mark.parametrize('same_physical', [True, False])
+def test_gist_violation_maps_by_constraint_name_without_precheck(selected_world, monkeypatch, same_physical):
+    """Corrida: sem a pré-checagem, diag.constraint_name da EXCLUDE real define o código."""
+    w = selected_world
+    other = sibling(w, same_physical=same_physical)
+    persist(w)
+    monkeypatch.setattr(service, 'diagnose_selection', lambda *a, **k: None)
+    with pytest.raises(AppError) as error:
+        persist(other, duid=DUID if not same_physical else 'cd' * 32)
+    assert error.value.code == 'ps5_device_identity_mismatch'

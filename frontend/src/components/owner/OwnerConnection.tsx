@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Wifi } from 'lucide-react';
 import { Alert, Field } from '@/components/ui';
 import { put } from '@/lib/api';
+import { ps5DeviceSupportHint } from '@/lib/ps5SelectionErrors';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
 import switchStyles from '@/app/configuracoes/settings.module.css';
@@ -100,6 +101,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
   const [stored, setS, cached] = useDraftValue<Settings>('connection', DEFAULT);
   const s = { ...DEFAULT, ...stored };
   const { run, msg, busy } = useAction();
+  const [deviceCode, setDeviceCode] = useState('');
   useEffect(() => {
     const src = data.data?.pending ?? (data.data?.current && data.data.current.method !== 'unconfigured' ? data.data.current : null);
     if (src && !cached) setS({ ...DEFAULT, ...src, console_identifier: src.console_identifier ?? '', internal_host: src.internal_host ?? '', public_host: src.public_host ?? '' } as Settings);
@@ -128,6 +130,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
     {!wizard && <h2 style={{ margin: 0 }}>Conexão e transmissão</h2>}
     <p className="small muted" style={{ margin: 0 }}>Defina como o agente se conecta ao console e a qualidade da imagem enviada ao jogador.</p>
     {msg}
+    {ps5DeviceSupportHint(deviceCode) && <Alert inline kind="warn"><span role="note">{ps5DeviceSupportHint(deviceCode)}</span></Alert>}
     {wizard && <AgentNotice consoleId={c.id} state={c.agent_state} locked={locked || !!c.approved_at} onChanged={() => { void data.reload(); }} />}
     <ConnectionPendingNotice pending={data.data?.pending} current={data.data?.current} reviewStatus={c.review_status} onGoToTest={onGoToTest} />
     {enabled ? <NativeConnection platform={c.platform_code} consoleId={c.id} scope="owner" value={{ ...s, agent_id: c.agent_id, ps5_selection_id: savedSelection, ps5_display_name: saved.name }} set={set}
@@ -169,11 +172,13 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       try {
         await put(`/owner/consoles/${c.id}/connection-settings`, payload);
       } catch (error) {
+        setDeviceCode(String((error as { code?: unknown })?.code ?? ''));
         if (needsOption) selectOption('');
         setCloudOptionId('');
         setCloudConfirmed(false);
         throw error;
       }
+      setDeviceCode('');
       setCloudOptionId('');
       setCloudConfirmed(false);
       data.reload(); onSaved();
