@@ -28,7 +28,8 @@ def test_ttl_and_separate_budget(cloud, monkeypatch):
     reserve = Mock(return_value=True)
     monkeypatch.setattr(turn, 'reserve_budget', reserve)
     conn = Mock(); conn.execute.return_value.fetchone.return_value = None
-    assert turn.prepare_spectator_configuration(conn, cloud, NOW) == 56
+    # Card 418: a concessão renova, então a credencial usa o TTL do jogador (nunca abaixo de 60 s).
+    assert turn.prepare_spectator_configuration(conn, cloud, NOW) == turn.settings.turn_credential_ttl_s >= 60
     assert reserve.call_args.args[1] == cloud['id']
     assert reserve.call_args.kwargs == {'spectator': True}
     turn.security.rate_limit.assert_any_call('turn-session:spectator:' + str(cloud['id']), turn.settings.turn_cred_rate_per_min, 60)
@@ -309,3 +310,14 @@ def test_capability_probe_releases_database_connection_first(cloud, monkeypatch)
         return True
     monkeypatch.setattr(gamebridge, 'get_adapter', lambda *a: SimpleNamespace(spectator_turn_supported=probe))
     assert spectator_transport.turn_supported({**cloud, 'console_id': uuid.uuid4()}) is True
+
+
+def test_card418_endpoint_requests_full_ttl_and_keeps_ticket_inside_grant(cloud, monkeypatch):
+    call = endpoint(monkeypatch, cloud)
+    monkeypatch.setattr(turn, 'reserve_budget', Mock(return_value=True))
+    monkeypatch.setattr(turn, 'prepare_configuration', Mock(return_value=True))
+    provider = Mock(return_value=SERVERS); monkeypatch.setattr(turn, 'fetch_servers', provider)
+    result = call()
+    assert provider.call_args.kwargs['ttl'] == turn.settings.turn_credential_ttl_s >= 60
+    # O ticket da oferta continua limitado pela concessão.
+    assert f'"expires": {cloud["expires_at"].timestamp()}' in result['turn_ticket']
