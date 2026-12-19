@@ -63,15 +63,14 @@ export function summarizeBrowserIce(report: RTCStatsReport): Record<string, unkn
 export async function collectDecoderCapabilities(nav: Navigator): Promise<Record<string, unknown>> {
   const result: Record<string, unknown> = {};
   const n = nav as Navigator & { deviceMemory?: number; userAgentData?: { platform?: string; getHighEntropyValues?: (hints: string[]) => Promise<{ model?: string }> } };
-  for (const [key, value] of Object.entries({ hardwareConcurrency: n.hardwareConcurrency, deviceMemory: n.deviceMemory })) {
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 1024) result[key] = value;
-  }
+  if (Number.isInteger(n.hardwareConcurrency) && n.hardwareConcurrency >= 1 && n.hardwareConcurrency <= 1024) result.hardwareConcurrency = n.hardwareConcurrency;
+  if (typeof n.deviceMemory === 'number' && Number.isFinite(n.deviceMemory) && n.deviceMemory >= 0.25 && n.deviceMemory <= 8) result.deviceMemory = n.deviceMemory;
   const ua = n.userAgentData;
   if (ua && ['Android', 'iOS', 'Windows', 'macOS', 'Linux', 'Chrome OS'].includes(ua.platform ?? '')) result.platform = ua.platform;
   if (ua?.getHighEntropyValues) {
     try {
       const { model } = await ua.getHighEntropyValues(['model']);
-      if (typeof model === 'string' && /^[A-Za-z][A-Za-z0-9 _-]{0,39}$/.test(model) && !/\d{8}/.test(model)) result.model = model;
+      if (typeof model === 'string' && model.length <= 32 && !/[\r\n]/.test(model) && /^[A-Za-z][A-Za-z0-9_-]*(?: [A-Za-z0-9][A-Za-z0-9_-]*)?$/.test(model) && !/[A-Za-z0-9]{12}/.test(model) && !/(?:^| )[a-f0-9]{8,}(?: |$)/i.test(model)) result.model = model;
     } catch { /* indisponível */ }
   }
   if (nav.mediaCapabilities?.decodingInfo) {

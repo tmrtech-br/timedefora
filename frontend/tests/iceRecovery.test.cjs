@@ -48,7 +48,7 @@ test('coleta trata ausência de getStats e exceção síncrona sem expor erro', 
   assert.equal(timers.size, 0);
 });
 
-async function mount({ legacy = false, statsReject = false, stats, status = 200, holdAnswer = false, turn = false, usageFailures = 0, search, userAgent = '' } = {}) {
+async function mount({ legacy = false, statsReject = false, stats, status = 200, holdAnswer = false, turn = false, usageFailures = 0, search, userAgent = '', rejectCapabilities = false } = {}) {
   let releaseAnswer; const answerGate = new Promise(resolve => { releaseAnswer = resolve; });
   const hooks = [], peers = [], timers = new Map(), logs = [], frames = new Map();
   const events = new Map();
@@ -97,6 +97,7 @@ async function mount({ legacy = false, statsReject = false, stats, status = 200,
     clearInterval: id => intervals.delete(id),
   };
   const diagnostic = load('lib/ice-diagnostics.ts', clock);
+  if (rejectCapabilities) diagnostic.collectDecoderCapabilities = () => Promise.reject(Error('private'));
   const Component = load('components/ConsoleVideo.tsx', {
     AbortController, RTCPeerConnection: Peer, MediaStream: class {},
     URLSearchParams, ...(search === undefined ? {} : { window: { location: { search } }, navigator: { userAgent } }),
@@ -481,4 +482,32 @@ test('decoder metrics and capabilities remain bounded and private', async () => 
   assert.equal(device['avc1.42001f'].smooth, false);
   assert.ok(Buffer.byteLength(serializeBrowserIce(report, device)) <= 4096);
   assert.ok(!JSON.stringify(device).includes('private'));
+});
+
+test('capabilities reject unsafe models and tolerate missing or rejecting APIs', async () => {
+  const { collectDecoderCapabilities } = load('lib/ice-diagnostics.ts');
+  for (const model of ['POCO C85\n', 'A'.repeat(33), 'abcdef12', 'AbCdEfGhIjKl', 'three free words', 'model12345678']) {
+    const result = await collectDecoderCapabilities({ userAgentData: { getHighEntropyValues: async () => ({ model }) } });
+    assert.equal(result.model, undefined, model);
+  }
+  const missing = await collectDecoderCapabilities({ hardwareConcurrency: 8 });
+  assert.equal(missing.hardwareConcurrency, 8);
+  const rejecting = await collectDecoderCapabilities({ mediaCapabilities: { decodingInfo: async () => { throw Error('private'); } } });
+  assert.equal(rejecting['avc1.42001f'], undefined);
+});
+
+test('oversized device payload is never sent', () => {
+  const { serializeBrowserIce } = load('lib/ice-diagnostics.ts');
+  assert.equal(serializeBrowserIce(new Map(), { model: 'x'.repeat(4096) }), null);
+});
+
+
+test('falha inesperada nas capacidades mantém amostra e limpa timeout', async t => {
+  const m = await mount({ search: '?diag=1', rejectCapabilities: true });
+  t.after(m.cleanup);
+  m.peers[0].channel.open();
+  await m.flush();
+  assert.equal(m.peers[0].sent.length, 1);
+  assert.equal(m.pendingTimers(1500), 0);
+  assert.ok(!m.peers[0].sent[0].includes('private'));
 });

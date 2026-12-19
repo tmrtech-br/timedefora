@@ -260,7 +260,11 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         const control = conn.createDataChannel('locaplay-controls', { ordered: false, maxRetransmits: 0 });
         controlRef.current = control;
         if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').get('diag') === '1') {
-          const capabilities = Promise.race([collectDecoderCapabilities(navigator), new Promise<Record<string, unknown>>(resolve => setTimeout(() => resolve({}), 1500))]);
+          let capabilitiesTimer: ReturnType<typeof setTimeout>;
+          const capabilities = Promise.race([
+            collectDecoderCapabilities(navigator),
+            new Promise<Record<string, unknown>>(resolve => { capabilitiesTimer = setTimeout(() => resolve({}), 1500); }),
+          ]).catch(() => ({})).finally(() => clearTimeout(capabilitiesTimer));
           let collecting = false;
           const sampleIce = async () => {
             if (collecting || closed || control.readyState !== 'open' || control.bufferedAmount >= 1024) return;

@@ -116,3 +116,20 @@ def test_decoder_metrics_and_interval_summary(monkeypatch, caplog):
     assert 'POCO C85' in caplog.text and 'FFmpeg' in caplog.text
     assert 'private' not in caplog.text
     assert safe_browser('ice-diag:' + json.dumps({'model': '192.0.2.4', 'decoderImplementation': 'private', 'platform': 'private'})).get('model') is None
+
+
+def test_device_limits_model_and_canonical_decoder():
+    import json
+    def parse(**values):
+        return safe_browser('ice-diag:' + json.dumps(values))
+    for invalid in (0, 1025, 1.5, True, 1e15):
+        assert 'hardwareConcurrency' not in parse(hardwareConcurrency=invalid)
+    for invalid in (0, 0.24, 8.1, True, 1e15):
+        assert 'deviceMemory' not in parse(deviceMemory=invalid)
+    assert parse(hardwareConcurrency=1024, deviceMemory=0.25)['hardwareConcurrency'] == 1024
+    assert parse(deviceMemory=8)['deviceMemory'] == 8
+    for model in ('POCO C85\n', 'A' * 33, 'abcdef12', 'AbCdEfGhIjKl', 'three free words', 'model12345678'):
+        assert 'model' not in parse(model=model)
+    assert parse(model='POCO C85')['model'] == 'POCO C85'
+    assert parse(decoderImplementation='fFmPeG')['decoderImplementation'] == 'FFmpeg'
+    assert safe_browser('ice-diag:' + json.dumps({'model': 'x' * 4096})) is None

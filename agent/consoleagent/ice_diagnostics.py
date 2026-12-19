@@ -7,7 +7,7 @@ from collections import Counter
 
 TYPES = {'host', 'srflx', 'relay', 'prflx', 'mdns'}
 STATES = {'new', 'gathering', 'complete', 'checking', 'connected', 'completed', 'disconnected', 'failed', 'closed'}
-METRICS = {'currentRoundTripTime', 'availableIncomingBitrate', 'jitterBufferDelay', 'jitterBufferEmittedCount', 'framesDecoded', 'framesDropped', 'totalDecodeTime', 'freezeCount', 'totalFreezesDuration', 'pauseCount', 'totalPausesDuration', 'framesReceived', 'framesPerSecond', 'totalInterFrameDelay', 'totalSquaredInterFrameDelay', 'jitterBufferTargetDelay', 'jitterBufferMinimumDelay', 'keyFramesDecoded', 'qpSum', 'frameWidth', 'frameHeight', 'hardwareConcurrency', 'deviceMemory'}
+METRICS = {'currentRoundTripTime', 'availableIncomingBitrate', 'jitterBufferDelay', 'jitterBufferEmittedCount', 'framesDecoded', 'framesDropped', 'totalDecodeTime', 'freezeCount', 'totalFreezesDuration', 'pauseCount', 'totalPausesDuration', 'framesReceived', 'framesPerSecond', 'totalInterFrameDelay', 'totalSquaredInterFrameDelay', 'jitterBufferTargetDelay', 'jitterBufferMinimumDelay', 'keyFramesDecoded', 'qpSum', 'frameWidth', 'frameHeight'}
 PAIR_STATES = {'frozen', 'waiting', 'in-progress', 'succeeded', 'failed'}
 PAIR_NUMBERS = {'requestsSent', 'responsesReceived', 'bytesSent', 'bytesReceived', 'currentRoundTripTime'}
 MAX_PAIRS = 64
@@ -46,15 +46,27 @@ def safe_browser(payload):
         value = data.get(key)
         if type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1e15:
             out[key] = value
+    cores = data.get('hardwareConcurrency')
+    if type(cores) is int and 1 <= cores <= 1024:
+        out['hardwareConcurrency'] = cores
+    memory = data.get('deviceMemory')
+    if type(memory) in (int, float) and math.isfinite(memory) and 0.25 <= memory <= 8:
+        out['deviceMemory'] = memory
     if type(data.get('powerEfficientDecoder')) is bool:
         out['powerEfficientDecoder'] = data['powerEfficientDecoder']
     decoder = data.get('decoderImplementation')
-    if isinstance(decoder, str) and decoder.lower() in {x.lower() for x in ('ExternalDecoder', 'FFmpeg', 'libvpx', 'Dav1d', 'MediaCodec', 'VideoToolbox', 'D3D11', 'GpuVideoDecoder', 'MojoVideoDecoder')}:
-        out['decoderImplementation'] = decoder
+    decoders = ('ExternalDecoder', 'FFmpeg', 'libvpx', 'Dav1d', 'MediaCodec', 'VideoToolbox', 'D3D11', 'GpuVideoDecoder', 'MojoVideoDecoder')
+    if isinstance(decoder, str):
+        canonical = next((name for name in decoders if name.lower() == decoder.lower()), None)
+        if canonical:
+            out['decoderImplementation'] = canonical
     if data.get('platform') in ('Android', 'iOS', 'Windows', 'macOS', 'Linux', 'Chrome OS'):
         out['platform'] = data['platform']
     model = data.get('model')
-    if isinstance(model, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9 _-]{0,39}', model) and not re.search(r'\d{8}', model):
+    if (isinstance(model, str) and len(model) <= 32
+            and re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*(?: [A-Za-z0-9][A-Za-z0-9_-]*)?', model)
+            and not re.search(r'[A-Za-z0-9]{12}', model)
+            and not re.search(r'(?:^| )[A-Fa-f0-9]{8,}(?: |$)', model)):
         out['model'] = model
     for codec in ('avc1.42001f', 'avc1.4d4028'):
         info = data.get(codec)
