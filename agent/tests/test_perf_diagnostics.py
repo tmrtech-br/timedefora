@@ -496,3 +496,151 @@ def test_perf_probe_records_video_window_and_cleanup(tmp_path):
         names = {block['name'] for block in row['periodic_blocks']}
         assert {'video_diagnostics', 'perf_summary'} <= names
     asyncio.run(run())
+
+
+def test_perf_summary_config_defaults_and_validation(tmp_path):
+    cfg = load(config_file(tmp_path))
+    assert cfg.perf_summary_enabled is True and cfg.perf_summary_interval_s == 10
+    cfg = load(config_file(tmp_path, perf_summary_enabled=False, perf_summary_interval_s=60))
+    assert cfg.perf_summary_enabled is False and cfg.perf_summary_interval_s == 60
+    for value in (None, 1, 'true'):
+        with pytest.raises(ConfigError, match='perf_summary_enabled'):
+            load(config_file(tmp_path, perf_summary_enabled=value))
+    for value in (True, None, '10', 0, 3601, float('nan')):
+        with pytest.raises(ConfigError, match='perf_summary_interval_s'):
+            load(config_file(tmp_path, perf_summary_interval_s=value))
+
+
+def test_disabled_summary_never_starts_writer_or_collects_on_close(tmp_path, monkeypatch):
+    def forbidden(*args, **kwargs): pytest.fail('coleta periódica foi iniciada')
+    monkeypatch.setattr(PerformanceDiagnostics, '_writer', forbidden)
+    loop = asyncio.new_event_loop()
+    try:
+        perf = PerformanceDiagnostics(tmp_path, 'ps5', summary_enabled=False)
+        perf.start(loop)
+        perf.enqueue()
+        perf.close()
+        assert perf._thread is None and perf.pending.empty()
+        assert list(tmp_path.iterdir()) == []
+    finally:
+        loop.close()
+
+
+def test_summary_interval_controls_scheduling(tmp_path, monkeypatch):
+    class Loop:
+        now = 0.0
+        _default_executor = None
+        def time(self): return self.now
+    perf = PerformanceDiagnostics(tmp_path, 'ps5', summary_interval_s=60)
+    perf._loop = loop = Loop()
+    perf._window_at, perf._probe_at = 0, 0
+    calls = []
+    monkeypatch.setattr(perf, 'enqueue', lambda: calls.append(loop.now))
+    loop.now = 10
+    perf._tick(10)
+    assert calls == []
+    loop.now = 60
+    perf._tick(60)
+    assert calls == [60]
+
+
+def test_perf_collection_marks_rtp_gap_and_preserves_measurement_opt_in(monkeypatch):
+    from consoleagent import media_telemetry as m
+    clock = [10.0]
+    monkeypatch.setattr(m.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(m.time, 'monotonic_ns', lambda: int(clock[0] * 1e9))
+    d = m.VideoDiagnostics()
+    d.begin_perf_collection()
+    d.rtp_sent(100)
+    assert d.finish_perf_collection() is None
+    d._measure_collection = True
+    d.begin_perf_collection()
+    clock[0] += .125
+    d.rtp_sent(100)
+    clock[0] += .01
+    d.rtp_sent(100)
+    gap = d.finish_perf_collection()
+    assert gap['gap_ms'] == pytest.approx(125) and gap['at_s'] == pytest.approx(10.125)
+    clock[0] += .4
+    d.rtp_sent(100)
+    assert d.finish_perf_collection() == gap
+
+
+@pytest.mark.asyncio
+async def test_slow_summary_wait_does_not_block_loop(tmp_path, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+    def slow_sample(self, process, psutil, previous, now):
+        entered.set()
+        if not release.wait(3): raise RuntimeError('timeout synthetic collector')
+        return {}, previous
+    monkeypatch.setattr(PerformanceDiagnostics, '_sample', slow_sample)
+    monkeypatch.setattr(PerformanceDiagnostics, '_write_row', lambda *args: None)
+    perf = start_performance(True, tmp_path, 'ps5', asyncio.get_running_loop())
+    try:
+        perf.enqueue()
+        deadline = asyncio.get_running_loop().time() + 3
+        while not entered.is_set() and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(.01)
+        assert entered.is_set()
+        before = asyncio.get_running_loop().time()
+        await asyncio.sleep(.03)
+        assert asyncio.get_running_loop().time() - before < .5
+    finally:
+        release.set()
+        finish(perf)
+
+
+def test_perf_summary_includes_previous_collection_duration(tmp_path, monkeypatch, caplog):
+    written = threading.Event()
+    count = [0]
+    def write(self, row):
+        time.sleep(.02)  # escrita sintética incluída no tempo total
+        count[0] += 1
+        if count[0] >= 2: written.set()
+    monkeypatch.setattr(PerformanceDiagnostics, '_write_row', write)
+    loop = asyncio.new_event_loop()
+    caplog.set_level(logging.INFO, logger='consoleagent.perf_diagnostics')
+    perf = start_performance(True, tmp_path, 'ps5', loop, flags={'video_diagnostics': True})
+    try:
+        perf.enqueue()
+        perf.enqueue()
+        assert written.wait(5)
+    finally:
+        finish(perf)
+        loop.close()
+    rows = [json.loads(record.message.split('perf_summary ', 1)[1]) for record in caplog.records
+            if record.message.startswith('perf_summary ')]
+    assert len(rows) >= 2 and rows[0]['perf_summary_coleta_anterior'] is None
+    timing = rows[1]['perf_summary_coleta_anterior']
+    assert timing['inicio_s'] <= timing['fim_s']
+    assert timing['duracao_ms'] >= 20
+    assert timing['rtp_gap_durante'] is None
+
+
+@pytest.mark.asyncio
+async def test_hub_summary_off_keeps_video_diagnostics_and_cleans_up(tmp_path, monkeypatch):
+    import aiortc
+    from unittest.mock import AsyncMock
+    from consoleagent import webrtc
+    sdp = ('v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n'
+           'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n')
+    peer = SimpleNamespace(on=lambda *_: lambda f: f, addTrack=lambda _: SimpleNamespace(transport=SimpleNamespace()),
+                           setRemoteDescription=AsyncMock(), createAnswer=AsyncMock(return_value=SimpleNamespace(sdp=sdp, type='answer')),
+                           close=AsyncMock())
+    async def local(answer): peer.localDescription = answer
+    peer.setLocalDescription = local
+    monkeypatch.setattr(aiortc, 'RTCPeerConnection', lambda _: peer)
+    monkeypatch.setattr(webrtc, 'observe_sender', lambda *args: False)
+    receiver = SimpleNamespace(_session=SimpleNamespace(type='PS5', stream=None))
+    link = SimpleNamespace(running=True, video_fps=30, video_frame=lambda: None, receiver=receiver)
+    hub = webrtc.WebRtcHub(audio=False, performance_diagnostics_enabled=True, performance_diagnostics_dir=tmp_path,
+                          video_diagnostics_enabled=True, perf_summary_enabled=False)
+    await hub.answer('c1', 's1', {'sdp': sdp, 'type': 'offer'}, link)
+    entry = hub.peers['c1']
+    perf, task = entry['performance'], entry['video_diagnostics_task']
+    assert perf._thread is None and not task.done()
+    await hub.close('c1')
+    await entry['closing_task']
+    await asyncio.sleep(0)
+    assert perf._closed.is_set() and task.cancelled()
+    assert list(tmp_path.iterdir()) == []

@@ -97,6 +97,8 @@ class AgentConfig:
     control_trace_seconds: int = 120  # F0b: 1..600 s, bounded buffer
     control_trace_enabled: bool = False       # F0.3: liga control_trace (numérico, 120 s, buffer limitado) sem variável de ambiente
     performance_diagnostics_enabled: bool = False
+    perf_summary_enabled: bool = True
+    perf_summary_interval_s: float = 10.0
     performance_diagnostics_dir: str | None = None
     loop_watchdog_enabled: bool = False       # diagnóstico das travadas do event loop; só observa
     loop_watchdog_dir: str | None = None
@@ -162,6 +164,11 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
         raise ConfigError('exit_reopen_enabled deve ser booleano.')
     if type(cfg.console_error_guard_enabled) is not bool:
         raise ConfigError('console_error_guard_enabled deve ser booleano.')
+    if type(cfg.perf_summary_enabled) is not bool:
+        raise ConfigError('perf_summary_enabled deve ser booleano.')
+    if (type(cfg.perf_summary_interval_s) not in (int, float) or not math.isfinite(cfg.perf_summary_interval_s)
+            or not 1 <= cfg.perf_summary_interval_s <= 3600):
+        raise ConfigError('perf_summary_interval_s deve estar entre 1 e 3600 segundos.')
     if type(cfg.performance_diagnostics_enabled) is not bool:
         raise ConfigError('performance_diagnostics_enabled deve ser booleano.')
     if cfg.performance_diagnostics_dir is not None and (
