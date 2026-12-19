@@ -203,10 +203,15 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         async def sample():
             import psutil
             import time
+            from collections import deque
+            # Média de 3 s: uma amostra isolada de 250 ms passa de 70% com frequência
+            # sem haver sobrecarga e derrubava o espectador no meio da negociação.
+            window = deque(maxlen=12)
             psutil.cpu_percent(interval=None)
             while True:
                 await asyncio.sleep(.25)
-                spectator_cpu.update(value=psutil.cpu_percent(interval=None), at=time.monotonic())
+                window.append(psutil.cpu_percent(interval=None))
+                spectator_cpu.update(value=sum(window) / len(window), at=time.monotonic())
                 if not spectator_hub.healthy():
                     await spectator_hub.stop()
         app.state.spectator_monitor = asyncio.create_task(sample())
