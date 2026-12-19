@@ -15,6 +15,63 @@ from collections import deque
 log = logging.getLogger(__name__)
 
 
+
+class LoopLagProbe:
+    """Uma sonda por sessão; o mesmo agendador serve desempenho e vídeo."""
+    def __init__(self, loop, callback):
+        self.loop, self.callback = loop, callback
+        self.handle = None
+        self.closed = False
+
+    def start(self):
+        self._schedule()
+        return self
+
+    def _schedule(self):
+        if not self.closed:
+            expected = self.loop.time() + .1
+            self.handle = self.loop.call_at(expected, self._tick, expected)
+
+    def _tick(self, expected):
+        if self.closed:
+            return
+        try:
+            self.callback(expected)
+        finally:
+            self._schedule()
+
+    def cancel(self):
+        self.closed = True
+        if self.handle is not None:
+            self.handle.cancel()
+
+
+def h264_au_type(payloads):
+    """I indica IDR; P indica VCL não IDR, não o slice_type do H.264."""
+    found_non_idr = False
+    for payload in payloads:
+        if not payload:
+            continue
+        kind = payload[0] & 31
+        if kind == 28 and len(payload) > 1:
+            kinds = (payload[1] & 31,)
+        elif kind == 24:
+            kinds = []
+            pos = 1
+            while pos + 2 <= len(payload):
+                size = int.from_bytes(payload[pos:pos + 2], 'big')
+                pos += 2
+                if size <= 0 or pos + size > len(payload):
+                    break
+                kinds.append(payload[pos] & 31)
+                pos += size
+        else:
+            kinds = (kind,)
+        if 5 in kinds:
+            return 'I'
+        found_non_idr |= 1 in kinds
+    return 'P' if found_non_idr else None
+
 def weak_owner(owner):
     """Real aiortc owners support weakref; retain compatibility with duck types."""
     try:
@@ -585,6 +642,13 @@ def observe_sender(sender, metrics, encoder_factory=None):
         result = await original(codec, track)
         if getattr(metrics, 'diagnostics', None) is not None and result is None:
             metrics.diagnostics.discard('send')
+        diagnostics = getattr(metrics, 'diagnostics', None)
+        if result is not None and getattr(diagnostics, '_measure_collection', False):
+            try:
+                kind = h264_au_type(result.payloads) if str(codec.mimeType).lower() == 'video/h264' else None
+                diagnostics.set_rtp_au_type(kind)
+            except Exception:
+                log.debug('AU classification unavailable.', exc_info=True)
         metrics.record_output(result.payloads if result else ())
         return result
 
@@ -603,6 +667,8 @@ async def report_video(metrics, sender, link, family, console_id=None, console_n
     while True:
         await asyncio.sleep(10)
         now = time.monotonic()
+        diagnostics = getattr(metrics, 'diagnostics', None)
+        block_started = now if getattr(diagnostics, '_measure_collection', False) else None
         elapsed, start = now - start, now
         receiver = getattr(link, 'receiver', None)
         frames = getattr(receiver, 'video_access_units', 0)
@@ -625,6 +691,8 @@ async def report_video(metrics, sender, link, family, console_id=None, console_n
         metrics.last_report = dict(row)
         metrics.last_report_at = time.time()
         log.info('video_metrics %s', json.dumps(row, separators=(',', ':')))
+        if block_started is not None:
+            diagnostics.periodic_block('video_metrics', block_started, time.monotonic())
 
 
 class VideoDiagnostics:
@@ -660,6 +728,8 @@ class VideoDiagnostics:
         self._burst_sums = [0, 0, 0]
         self._rtp_last_at = None
         self._rtp_frame = None
+        self._rtp_au_type = None
+        self._last_source_idr_at = None
         self._remb_previous = None
         # F0 (só observação): série 1 Hz e contadores por segundo sobrevivem à janela de 10 s.
         self._series = deque(maxlen=60)
@@ -678,6 +748,16 @@ class VideoDiagnostics:
         self._source_started = time.monotonic()
         self._source_bytes = self._source_frames = 0
         self._source_key_bytes = self._source_keys = 0
+        self._rtp_gap_max = None
+        self._rtp_gap_max_at = None
+        self._rtp_gap_max_au_type = None
+        self._loop_delays_over_50 = []
+        self._loop_delay_overflow = 0
+        self._source_idrs = []
+        self._source_idr_overflow = 0
+        self._loop_delay_max = None
+        self._loop_delay_max_at = None
+        self._periodic_blocks = []
         self._extra = {}
         self._burst_max = [0, 0, 0]
         self._burst_packet_max = [0, 0, 0]
@@ -754,6 +834,44 @@ class VideoDiagnostics:
     def discard(self, stage):
         self.increment('discard_' + stage)
 
+    def periodic_block(self, name, started, ended):
+        """Tempos monotônicos agregados; medição somente com diagnóstico ativo."""
+        if not self._measure_collection or name not in ('video_metrics', 'video_diagnostics', 'perf_summary'):
+            return
+        with self._lock:
+            if len(self._periodic_blocks) < 32:
+                self._periodic_blocks.append(dict(name=name, start_s=started, end_s=ended,
+                                                  duration_ms=round(max(0, ended - started) * 1000, 3)))
+
+    def source_idr(self, now, size):
+        if not self._measure_collection:
+            return
+        with self._lock:
+            interval = None if self._last_source_idr_at is None else max(0, now - self._last_source_idr_at)
+            self._last_source_idr_at = now
+            if len(self._source_idrs) < 256:
+                self._source_idrs.append(dict(at_s=now, size_bytes=size,
+                                              interval_ms=None if interval is None else round(interval * 1000, 3)))
+            else:
+                self._source_idr_overflow += 1
+
+    def set_rtp_au_type(self, kind):
+        if self._measure_collection:
+            with self._lock:
+                self._rtp_au_type = kind if kind in ('I', 'P') else None
+
+    def loop_delay(self, now, delay):
+        if not self._measure_collection:
+            return
+        with self._lock:
+            if delay > .050:
+                if len(self._loop_delays_over_50) < 256:
+                    self._loop_delays_over_50.append(dict(at_s=now, delay_ms=round(delay * 1000, 3)))
+                else:
+                    self._loop_delay_overflow += 1
+            if self._loop_delay_max is None or delay > self._loop_delay_max:
+                self._loop_delay_max, self._loop_delay_max_at = delay, now
+
     def raw_rtt(self, seconds):
         with self._lock:
             self._extra['rtt_raw_last_ms'] = seconds * 1000
@@ -774,6 +892,9 @@ class VideoDiagnostics:
             gap = None if self._rtp_last_at is None else max(0, now - self._rtp_last_at) * 1000
             if gap is not None:
                 self._times['rtp_gap'].append(gap)
+                if self._measure_collection and (self._rtp_gap_max is None or gap > self._rtp_gap_max):
+                    self._rtp_gap_max, self._rtp_gap_max_at = gap, now
+                    self._rtp_gap_max_au_type = None if retransmission else self._rtp_au_type
             self._rtp_last_at = now
             self._series_sent_bytes += size
             for i, window in enumerate((5_000_000, 20_000_000, 100_000_000)):
@@ -985,6 +1106,18 @@ class VideoDiagnostics:
         with self._lock:
             row = dict(self._values, **self._metadata)
             row.update(self._extra)
+            if self._measure_collection:
+                row['rtp_gap_max_ms'] = round(self._rtp_gap_max, 3) if self._rtp_gap_max is not None else None
+                row['rtp_gap_max_at_s'] = self._rtp_gap_max_at
+                row['rtp_gap_max_au_type'] = self._rtp_gap_max_au_type
+                row['source_idrs'] = list(self._source_idrs)
+                row['source_idr_overflow'] = self._source_idr_overflow
+                row['loop_stalls_gt50ms_n'] = len(self._loop_delays_over_50) + self._loop_delay_overflow
+                row['loop_stalls_gt50ms'] = list(self._loop_delays_over_50)
+                row['loop_stalls_overflow'] = self._loop_delay_overflow
+                row['loop_delay_max_ms'] = round(self._loop_delay_max * 1000, 3) if self._loop_delay_max is not None else None
+                row['loop_delay_max_at_s'] = self._loop_delay_max_at
+                row['periodic_blocks'] = list(self._periodic_blocks)
             if any(self._burst_max):
                 row.update({f'rtp_burst_max_bytes_{ms}ms': self._burst_max[i]
                             for i, ms in enumerate((5, 20, 100))})
@@ -1083,8 +1216,11 @@ async def report_video_series(metrics):
 async def report_video_diagnostics(metrics):
     while True:
         await asyncio.sleep(10)
+        started = time.monotonic() if metrics._measure_collection else None
         row = summarize_video_diagnostics(metrics.snapshot())
         log.info('video_diagnostics %s', serialize_video_diagnostics(row, measure=metrics._measure_collection))
+        if started is not None:
+            metrics.periodic_block('video_diagnostics', started, time.monotonic())
 
 
 def serialize_video_diagnostics(row, *, measure=False):
