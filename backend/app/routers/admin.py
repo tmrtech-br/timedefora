@@ -1661,6 +1661,7 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
         if all(cfg[k] for k in ('video_validated_at', 'audio_validated_at', 'control_validated_at', 'heartbeat_validated_at')) \
                 and cfg['connection_status'] == 'online' and not cfg['validated_at']:
             conn.execute('update console_connection_configs set validated_at=%s, validated_by=%s where id=%s', (n, p.user_id, cfg['id']))
+            catalog_service.invalidate_after_commit(conn)
             conn.execute("update consoles set status='online' where id=%s and status in ('offline','unconfigured','degraded')", (cid,))
     return {'test_type': test_type, 'result': result, 'message': message, 'simulated': simulated,
             'duration_ms': duration_ms,

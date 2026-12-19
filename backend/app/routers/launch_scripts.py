@@ -152,6 +152,8 @@ def _save_title(console_id: UUID, game_id: UUID, body: TitleIn, p: Principal, ow
         n = timeutil.now()
         # Código salvo pela equipe já vale como aprovado; pelo proprietário, volta para a conferência da equipe.
         approved = n if owner_id is None else None
+        from ..services.catalog import invalidate_after_commit  # import tardio: evita ciclo
+        invalidate_after_commit(conn)  # cache do catálogo (card 340 C)
         conn.execute('''insert into game_launch_scripts(console_id, game_id, title_id, title_name, settle_seconds, updated_by, updated_at,
                                                         evidence_png, detected_at, detected_by,
                                                         detection_submitted_at, detection_approved_at, detection_approved_by, detection_notes)
@@ -217,9 +219,13 @@ def _review_detection(console_id: UUID, game_id: UUID, body: DetectionReviewIn, 
         if not body.approve and len(body.notes.strip()) < 3:
             raise conflict('notes_required', 'Explique ao proprietário o que corrigir.')
         if body.approve:
+            from ..services.catalog import invalidate_after_commit  # import tardio: evita ciclo
+            invalidate_after_commit(conn)  # cache do catálogo (card 340 C)
             conn.execute('''update game_launch_scripts set detection_approved_at=%s, detection_approved_by=%s, detection_notes=null
                             where console_id=%s and game_id=%s''', (timeutil.now(), p.user_id, console_id, game_id))
         else:
+            from ..services.catalog import invalidate_after_commit  # import tardio: evita ciclo
+            invalidate_after_commit(conn)  # cache do catálogo (card 340 C)
             conn.execute('''update game_launch_scripts set detection_approved_at=null, detection_approved_by=null,
                             detection_submitted_at=null, detection_notes=%s where console_id=%s and game_id=%s''',
                          (body.notes.strip(), console_id, game_id))
@@ -342,6 +348,8 @@ def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 
 def _delete(console_id: UUID, game_id: UUID, p: Principal, owner_id: str | None):
     with tx(p.user_id) as conn:
         _console(conn, console_id, owner_id)
+        from ..services.catalog import invalidate_after_commit  # import tardio: evita ciclo
+        invalidate_after_commit(conn)  # cache do catálogo (card 340 C)
         conn.execute('delete from game_launch_scripts where console_id=%s and game_id=%s', (console_id, game_id))
         audit_event(conn, 'console.launch_script_deleted', 'consoles', console_id, details={'game_id': str(game_id)})
     return {'ok': True}

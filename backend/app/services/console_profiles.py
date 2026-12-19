@@ -158,6 +158,8 @@ def deactivate_requirement(conn, console_id):
                              profile_required_since=null,profile_deadline=null,profile_expired_at=null
                              where id=%s and profile_requirement_enabled returning id''', (device['id'],)).fetchone()
     if changed:
+        from .catalog import invalidate_after_commit  # import tardio: evita ciclo
+        invalidate_after_commit(conn)  # cache do catálogo (card 340 C)
         conn.execute('''update consoles c set is_published=true from console_connection_configs cfg
                         where c.physical_device_id=%s and not c.is_published
                         and c.profile_unpublished_revision=c.publication_revision and c.deleted_at is null
