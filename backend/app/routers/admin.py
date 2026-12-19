@@ -1447,6 +1447,8 @@ def enqueue_diagnostic_run(cid: uuid.UUID, body: DiagnosticIn | None = None, p: 
             'pairing_code_enc': security.encrypt(body.code) if body and body.code else None,
         }, returning='id, status')
         audit_event(conn, 'console.diagnostics_queued', 'console_diagnostic_runs', row['id'])
+    from ..diagnostic_worker import wake_diagnostics  # import tardio: o worker importa este módulo
+    wake_diagnostics()
     return jsonable(row)
 
 

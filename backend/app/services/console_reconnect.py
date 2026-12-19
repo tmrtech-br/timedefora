@@ -10,10 +10,11 @@ from time import monotonic as _probe_clock
 from ..core import timeutil
 from ..core.db import insert, tx
 from ..core.db_egress import observed
+from ..core.idle_backoff import IdleBackoff
 from ..gamebridge import AdapterError, get_adapter
 from . import notifications
 from .consoles import console_ref
-from .settings_store import get_settings
+from .settings_store import get_settings, use_worker_settings_cache
 
 log = logging.getLogger('locaplay.console_reconnect')
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='console-status')
@@ -24,6 +25,7 @@ _processing = set()
 _wake = threading.Event()
 MAX_PENDING = 4
 POLL_INTERVAL = 2.0
+IDLE_MAX_INTERVAL = 6.0  # sem sessões ativas; wake_status_worker() acorda no join
 STATUS_QUERY_TIMEOUT = 5.0
 FINAL_OBSERVATION_GRACE = STATUS_QUERY_TIMEOUT + POLL_INTERVAL
 PLAYER_VIDEO_GRACE = timedelta(seconds=20)
@@ -521,12 +523,19 @@ def _apply_completed():
                 _processing.discard(sid)
 
 
+def has_active_session() -> bool:
+    """Existe sessão ativa com mídia já conectada (vencida ou não)? Mantém o intervalo base do acompanhamento:
+    `rows` só traz as vencidas pelo filtro de POLL_INTERVAL e ficaria vazio entre duas consultas."""
+    with tx() as conn:
+        return conn.execute("select 1 from game_sessions where status='active' and first_connected_at is not null limit 1").fetchone() is not None
+
+
 @observed('worker.console_status')
 def poll_console_sessions(n, stop_event=None):
     """Sem espera de rede. Um pedido por agente; resultados prontos são aplicados no mesmo ciclo."""
     _apply_completed()
     if stop_event and stop_event.is_set():
-        return
+        return False
     with tx() as conn:
         rows = conn.execute("""select s.*, coalesce(cfg.agent_id,c.agent_id) agent_id
             from game_sessions s join consoles c on c.id=s.console_id
@@ -580,6 +589,15 @@ def poll_console_sessions(n, stop_event=None):
             future.add_done_callback(lambda _: _wake.set())
     _apply_completed()
     resolve_console_outages(n)
+    with _pending_lock:
+        if rows or _pending:
+            return True
+    return has_active_session()
+
+
+def wake_status_worker() -> None:
+    """Acorda o acompanhamento de consoles (ex.: sessão que acabou de conectar) sem esperar o intervalo ocioso."""
+    _wake.set()
 
 
 class ConsoleStatusWorker(threading.Thread):
@@ -589,13 +607,17 @@ class ConsoleStatusWorker(threading.Thread):
         self._stopping = threading.Event()
 
     def run(self):
+        use_worker_settings_cache()
+        _backoff = IdleBackoff(POLL_INTERVAL, IDLE_MAX_INTERVAL)
+        busy = True
         while not self._stopping.is_set():
+            _wake.clear()  # antes de consultar: conclusão/wake durante o ciclo não se perde
             try:
-                poll_console_sessions(timeutil.now(), self._stopping)
+                busy = poll_console_sessions(timeutil.now(), self._stopping) is not False
             except Exception:
+                busy = True
                 log.exception('Falha no acompanhamento da conexão do console')
-            _wake.wait(POLL_INTERVAL)
-            _wake.clear()
+            _backoff.wait(_wake, busy)
 
     def request_stop(self):
         self._stopping.set()

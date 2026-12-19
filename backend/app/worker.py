@@ -16,7 +16,7 @@ from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
 from .services import console_power, console_profiles, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
 from .services.consoles import console_ref
-from .services.settings_store import get_settings
+from .services.settings_store import get_settings, use_worker_settings_cache
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
 from .services.title_catalog import schedule_weekly_sync
 from .services.account_deletion import process_cleanup
@@ -380,6 +380,7 @@ class WorkerThread(threading.Thread):
         self._spectator_revocations = RevocationWorker()
 
     def run(self):
+        use_worker_settings_cache()  # leituras repetidas dos parâmetros por ciclo (card 340 E); rollback por env
         self._diagnostics.start()
         self._console_status.start()
         self._spectator_revocations.start()
