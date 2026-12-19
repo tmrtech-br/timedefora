@@ -69,6 +69,10 @@ def test_admin_manages_psn_metadata_and_agent_failures(monkeypatch):
 
     with monkeypatch.context() as scope:
         scope.setattr(psn_accounts, '_send_agent', read_devices)
+        # Cards 386/387: a consulta PS5 exige o login Sony testado (o servidor recusa fora de ordem).
+        assert admin.post(path + '/devices').status_code == 409
+        with tx() as conn:
+            conn.execute("update psn_accounts set status='linked', sony_tested_at=now() where id=%s", (account['id'],))
         devices = admin.post(path + '/devices')
         assert devices.status_code == 200 and devices.json()['devices'] == []
 

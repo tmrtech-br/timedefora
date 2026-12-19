@@ -202,10 +202,20 @@ def test_envio_ps5_com_recurso_ligado_exige_playstation_app_e_consulta(world, mo
         conn.execute('''update consoles set owner_pending = owner_pending || jsonb_build_object('connection', jsonb_build_object('ps5_selection_id', gen_random_uuid()::text))
                         where id=%s''', (cid,))
     assert 'Consulte o PS5' not in _missing(api, cid) and 'PlayStation App' not in _missing(api, cid)
+    # perfil não exigido pela política do aparelho (padrão): não bloqueia "Salvar e continuar"
+    s2 = api.get(f'/owner/consoles/{cid}/review').json()['step2']
+    assert s2['ps5_queried'] is True and s2['profile_required'] is False and s2['can_continue'] is True
+    # card 387: política exigindo o perfil -> sem o Perfil preenchido, "Salvar e continuar" bloqueia no servidor
+    with tx() as conn:
+        conn.execute('''update physical_console_devices set profile_requirement_enabled=true
+                        where id=(select physical_device_id from consoles where id=%s)''', (cid,))
+    s2 = api.get(f'/owner/consoles/{cid}/review').json()['step2']
+    assert s2['profile_required'] is True and s2['profile_filled'] is False and s2['can_continue'] is False
+    monkeypatch.setattr(owner, '_profile_filled', lambda conn, console_id, acc_id: True)
     assert api.get(f'/owner/consoles/{cid}/review').json()['step2']['can_continue'] is True
 
 
-def test_envio_ps5_com_recurso_desligado_e_ps4_nao_exigem_playstation_app(world):
+def test_envio_ps5_com_recurso_desligado_e_ps4_nao_exigem_playstation_app(world, monkeypatch):
     _enable_psapp(False)
     api, user = _owner('dono_gate_off')
     cid, _ = _gate_console(api, user, 'PS5', 'GATE-OFF')
@@ -214,4 +224,5 @@ def test_envio_ps5_com_recurso_desligado_e_ps4_nao_exigem_playstation_app(world)
     _enable_psapp(True)
     cid4, _ = _gate_console(api, user, 'PS4', 'GATE-PS4')
     assert 'PlayStation App' not in _missing(api, cid4) and 'Consulte o PS5' not in _missing(api, cid4)
-    assert api.get(f'/owner/consoles/{cid4}/review').json()['step2']['can_continue'] is True
+    s4 = api.get(f'/owner/consoles/{cid4}/review').json()['step2']
+    assert s4['can_continue'] is True and s4['profile_required'] is False and s4['profile_filled'] is False

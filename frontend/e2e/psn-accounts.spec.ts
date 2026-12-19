@@ -6,7 +6,7 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
     id: 'console', code: 'PS5-01', name: 'PS5 de teste', platform_code: 'PS5',
     agent_id: null, owner_requested_psn_account_id: null as string | null,
   };
-  const account = { id: 'psn', label: 'Conta de teste', status: 'pending', agent_id: null };
+  const account = { id: 'psn', label: 'Conta de teste', status: 'pending', agent_id: null, sony_tested: false };
   const loginUrl = 'https://example.test/login';
   const redirectUrl = `https://remoteplay.dl.playstation.net/remoteplay/redirect?code=${'ficticio'.repeat(32)}`;
   let submittedRedirect: unknown;
@@ -24,6 +24,10 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
     if (path === '/api/owner/consoles/console/review') return route.fulfill({ json: { status: 'draft',
       setup: { connection: true, psn: account.status === 'linked', games: true, price, availability: false },
       pending: {}, pending_windows: [], missing: [],
+      // Cards 386/387: o servidor só libera "Salvar e continuar" com tudo validado (PS5 sem o recurso do App ligado)
+      step2: { account_selected: !!consoleRow.owner_requested_psn_account_id, sony_linked: account.status === 'linked', sony_tested: account.sony_tested,
+        psapp_linked: account.sony_tested, ps5_queried: account.sony_tested, profile_filled: account.sony_tested,
+        can_continue: account.status === 'linked' && account.sony_tested },
     } });
     if (path === '/api/owner/consoles/console/games') return route.fulfill({ json: { games: [], drafts: [], assignments: [] } });
     if (path === '/api/owner/consoles/console/availability') {
@@ -47,6 +51,10 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
       account.status = 'linked';
       return route.fulfill({ json: account });
     }
+    if (path === '/api/owner/psn-accounts/psn/test') {
+      account.sony_tested = true;
+      return route.fulfill({ json: { ok: true, message: 'Conta verificada na Sony.' } });
+    }
     return route.fulfill({ json: [] });
   });
 
@@ -58,19 +66,21 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
   await page.getByLabel('Nome para identificar a conta').fill(account.label);
   await page.getByRole('button', { name: 'Cadastrar conta PSN' }).click();
 
-  const accountsCard = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Contas PSN' }) });
-  await accountsCard.getByRole('button', { name: 'Fazer login Sony' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Login na conta Sony' });
+  // Cards 386/387: o cadastro abre direto o assistente; o vínculo Sony só vale depois do teste
+  const dialog = page.getByRole('dialog', { name: /Vínculo da conta Conta de teste/ });
+  await dialog.getByRole('button', { name: 'Iniciar login Sony' }).click();
   await expect(dialog.getByRole('link', { name: 'Abrir login Sony' })).toHaveAttribute('href', loginUrl);
-  const redirectInput = dialog.getByLabel('URL completa de retorno da Sony');
+  const redirectInput = dialog.getByLabel('Cole a URL aqui e valide.');
   await redirectInput.fill(redirectUrl);
   await expect(redirectInput).toHaveValue(redirectUrl);
-  await dialog.getByRole('button', { name: 'Concluir vínculo' }).click();
+  await dialog.getByRole('button', { name: 'Validar e testar login' }).click();
   await expect(dialog.getByRole('alert')).toContainText('expirou ou já foi usado');
-  await dialog.getByRole('button', { name: 'Reiniciar login Sony' }).click();
+  await dialog.getByRole('button', { name: 'Gerar novo login Sony' }).click();
   await expect(redirectInput).toHaveValue('');
   await redirectInput.fill(redirectUrl);
-  await dialog.getByRole('button', { name: 'Concluir vínculo' }).click();
+  await dialog.getByRole('button', { name: 'Validar e testar login' }).click();
+  await expect(dialog.getByText('testado com sucesso')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Fechar' }).first().click();
   await expect(consoleCard.getByText('Conectada', { exact: true })).toBeVisible();
   expect(submittedRedirect).toEqual({ redirect_url: redirectUrl });
   await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
@@ -91,9 +101,10 @@ test('admin gerencia contas PSN com respostas simuladas do backend', async ({ pa
   const user = { id: 'user', full_name: 'Pessoa Auditora', username: 'audit', roles: ['admin'],
     mfa_enabled: true, mfa_verified: true };
   const agent = { id: 'agent', name: 'Windows', is_simulated: false };
-  const account = { id: 'psn', label: 'Conta de teste', agent_name: agent.name, agent_id: agent.id, status: 'pending' };
+  const account = { id: 'psn', label: 'Conta de teste', agent_name: agent.name, agent_id: agent.id, status: 'pending', sony_tested: false };
   let exists = false;
   let chiakiImportEnabled = false;
+  let tests = 0;
   const payloads: unknown[] = [];
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -121,7 +132,11 @@ test('admin gerencia contas PSN com respostas simuladas do backend', async ({ pa
     if (path.endsWith('/devices/ps4-lan')) return reply({
       ok: true, devices: [{ host_name: 'PS4 teste', address: '192.0.2.4', state: 'ligado' }],
     });
-    if (path.endsWith('/test')) return reply({ ok: false, message: 'Token expirado para teste.' });
+    if (path.endsWith('/test')) {
+      tests += 1;
+      if (tests === 1) account.sony_tested = true;
+      return reply(tests === 1 ? { ok: true, message: 'Conta verificada na Sony.' } : { ok: false, message: 'Token expirado para teste.' });
+    }
     if (method === 'DELETE') {
       exists = false;
       return reply({ ok: true });
@@ -142,14 +157,15 @@ test('admin gerencia contas PSN com respostas simuladas do backend', async ({ pa
     await actions.getByLabel('Console').selectOption(platform);
   };
   const importButton = actions.getByRole('button', { name: 'Importar Chiaki' });
-  await openActions('PS5');
+  await expect(actions.getByLabel('Console')).toHaveValue('PS5');   // o cadastro abre direto o assistente do PS5
   await expect(importButton).toHaveCount(0);
-  await actions.getByRole('button', { name: 'Vincular Sony', exact: true }).click();
+  await actions.getByRole('button', { name: 'Iniciar login Sony' }).click();
   const redirect = 'https://example.test/redirect?code=ficticio';
-  await actions.getByLabel('URL completa de retorno da Sony').fill(redirect);
-  await actions.getByRole('button', { name: 'Concluir vínculo' }).click();
-  await actions.getByRole('button', { name: 'Consultar PS5' }).click();
-  await expect(page.getByText('Nenhum PS5 retornado pela Sony.')).toBeVisible();
+  await actions.getByLabel('Cole a URL aqui e valide.').fill(redirect);
+  await actions.getByRole('button', { name: 'Validar e testar login' }).click();
+  await expect(actions.getByText('testado com sucesso')).toBeVisible();
+  await actions.getByRole('button', { name: 'Consultar PS5', exact: true }).click();
+  await expect(actions.getByRole('alert')).toContainText('nenhum PS5');
   await actions.getByLabel('Console').selectOption('PS4');
   await actions.getByRole('button', { name: 'Buscar PS4 na rede local' }).click();
   await expect(actions.getByRole('heading', { name: 'Buscar PS4 na rede local' })).toBeVisible();

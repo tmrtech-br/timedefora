@@ -5,6 +5,7 @@ from psycopg.errors import ExclusionViolation
 from ..core import security, timeutil
 from ..core.db import audit_event, one
 from ..core.errors import conflict, not_found, unprocessable
+from . import psn_link_gates
 from .profile_policy import normalize_account, deadline, public_profile, require_testable, require_current_material, requirement_enforced, validate_profile_name, validate_rejection_reason
 
 log = logging.getLogger('locaplay.profiles')
@@ -56,6 +57,12 @@ def propose(conn, console_id, owner_id, name, account_id, expected_version, psn_
         raise not_found('Conta PSN não encontrada para este aparelho.')
     if account['status'] != 'linked' or account['agent_action']:
         raise conflict('profile_account_unavailable', 'Conclua o vínculo PSN antes de propor o perfil.')
+    # Card 387: o perfil só é preenchido após o vínculo Sony testado e do PlayStation App (PS5 com o recurso ligado).
+    if not account['sony_tested_at']:
+        raise conflict('sony_not_tested', 'Teste o login Sony da conta antes de preencher o perfil do console.')
+    if psn_link_gates.app_link_required(conn) and one(conn, '''select 1 from consoles c join platforms p on p.id=c.platform_id
+                     where c.id=%s and p.code='PS5' ''', (console_id,)) and not psn_link_gates.app_active(conn, account_id):
+        raise conflict('psapp_not_linked', 'Vincule o PlayStation App à conta antes de preencher o perfil do console.')
     normalized = normalize_account(account['account_id'])
     lock_idle(conn, device['id'])
     device = one(conn, 'select * from physical_console_devices where id=%s', (device['id'],))

@@ -19,7 +19,7 @@ from ..core import security
 from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, conflict, forbidden, not_found, unprocessable
-from ..services import psn_oauth, ps_app_link, psapp_flow, psapp_inventory
+from ..services import psn_link_gates, psn_oauth, ps_app_link, psapp_flow, psapp_inventory
 from .common import DeleteIn, jsonable
 
 router = APIRouter(prefix='/admin/psn-accounts', tags=['admin-psn'])
@@ -158,6 +158,8 @@ def list_accounts(p: Principal = Depends(OPERATOR)):
                                     p.last_check_at, p.last_error, p.created_at, p.updated_at, p.agent_action, p.agent_action_until,
                                     coalesce(l.state,'incomplete') app_link_status,
                                     coalesce(l.cleanup_pending,false) app_link_cleanup_pending,
+                                    (p.sony_tested_at is not null) sony_tested,
+                                    ''' + psn_link_gates.recorded_sql('p', 'l') + ''',
                                     array(select distinct pl.code from console_connection_configs cfg
                                           join consoles c on c.id=cfg.console_id and c.deleted_at is null
                                           join platforms pl on pl.id=c.platform_id
@@ -166,7 +168,7 @@ def list_accounts(p: Principal = Depends(OPERATOR)):
                              from psn_accounts p left join console_agents a on a.id=p.agent_id
                              left join psapp_links l on l.psn_account_id=p.id
                              order by a.name, p.label''')
-        return jsonable(rows)
+        return jsonable(psn_link_gates.finish_rows(conn, rows))
 
 
 @router.get('/{account_id}/app-link/notice')
@@ -557,9 +559,71 @@ def import_chiaki(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
 def list_devices(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         row = _account(conn, account_id)
+        # Cards 386/387: a consulta é a 3ª etapa do vínculo e o servidor a recusa fora de ordem (sem bypass pela API).
+        psn_link_gates.require_query_ready(conn, account_id)
         target = _agent_target(conn, row)
     # Consulta PS5 na PSN; NÃO garante conexão, vídeo, áudio ou holepunch.
-    return _send_agent(target, '/devices')
+    response = _send_agent(target, '/devices')
+    devices = response.get('devices')
+    if isinstance(devices, list) and any(isinstance(d, dict) and d.get('platform') == 'PS5'
+                                         and d.get('remoteplay_enabled') is True for d in devices):
+        with tx() as conn:
+            _account(conn, account_id, lock=True)
+            psn_link_gates.require_query_ready(conn, account_id)   # reteste Sony / novo vínculo durante a consulta
+            psn_link_gates.record_ps5_query(conn, account_id)
+    return response
+
+
+def query_ps5_devices(account_id, owner_user_id: str, console_id=None) -> dict:
+    """Consulta PS5 da conta do proprietário (etapa final do vínculo). Nunca devolve DUID nem credenciais."""
+    from ..services import ps5_selection
+    from ..services.ps5_discovery import _RefreshedDiscoveryFailure, _server_devices
+    with tx() as conn:
+        row = _account(conn, account_id, owner_user_id=owner_user_id)
+        psn_link_gates.require_query_ready(conn, account_id)
+        creds = row['credentials_enc']
+        target = None if creds else _agent_target(conn, row)
+    try:
+        if creds:
+            devices, refreshed = _server_devices(creds)
+            if refreshed:   # CAS: um novo login concorrente nunca é sobrescrito
+                with tx() as conn:
+                    conn.execute('update psn_accounts set credentials_enc=%s where id=%s and credentials_enc=%s',
+                                 (refreshed, account_id, creds))
+        else:
+            devices = _send_agent(target, '/devices').get('devices')
+    except _RefreshedDiscoveryFailure as error:
+        with tx() as conn:
+            conn.execute('update psn_accounts set credentials_enc=%s where id=%s and credentials_enc=%s',
+                         (error.credentials_enc, account_id, creds))
+        raise AppError(502, 'ps5_query_failed', 'Não foi possível consultar o PS5 agora. Tente novamente.') from None
+    except AppError as error:
+        if error.code == 'ps5_discovery_failed':
+            raise AppError(502, 'ps5_query_failed', 'Não foi possível consultar o PS5 agora. Tente novamente.') from None
+        raise
+    if not isinstance(devices, list) or len(devices) > 30:
+        raise AppError(502, 'ps5_query_failed', 'Não foi possível consultar o PS5 agora. Tente novamente.')
+    found = []
+    with tx() as conn:
+        for index, device in enumerate(d for d in devices if isinstance(d, dict) and d.get('platform') == 'PS5'):
+            name = str(device.get('name') or f'PS5 {index + 1}')[:80]
+            enabled = device.get('remoteplay_enabled') is True
+            item = {'name': name, 'remoteplay_enabled': enabled, 'message': None}
+            duid = device.get('duid')
+            if enabled and console_id is not None and isinstance(duid, str):
+                # Mesmas mensagens do cadastro (PR 515): o aparelho pode já ser da plataforma ou de outro titular.
+                code = ps5_selection.diagnose_selection(conn, console_id, account_id, duid)
+                item['message'] = ps5_selection.selection_message(code)
+            elif not enabled:
+                item['message'] = 'Ative o Remote Play (Uso Remoto) nas configurações deste PS5 e consulte de novo.'
+            found.append(item)
+        # Só vale como consulta se houver PS5 com Remote Play ligado; recheca os gates (reteste Sony concorrente).
+        queried = any(item['remoteplay_enabled'] for item in found)
+        if queried:
+            _account(conn, account_id, owner_user_id=owner_user_id, lock=True)
+            psn_link_gates.require_query_ready(conn, account_id)
+            psn_link_gates.record_ps5_query(conn, account_id)
+    return {'devices': found, 'queried': queried}
 
 
 @router.post('/{account_id}/devices/ps4-lan')

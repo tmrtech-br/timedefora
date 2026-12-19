@@ -19,7 +19,7 @@ async function mock(page: Page, opts: { identifyError?: { status: number; code: 
       roles: ['superadmin'], mfa_enabled: true, mfa_verified: true, admin_mfa_required: false, permission_overrides: {} } } });
     if (path === '/api/admin/psn-accounts') return route.fulfill({ json: [{
       id: ACCOUNT, agent_id: 'ag', agent_name: 'Agente Teste', label: 'Conta PS5', status: 'linked', online_id: null,
-      last_check_at: null, last_error: '', platforms: ['PS5'], app_link_status: status }] });
+      last_check_at: null, last_error: '', platforms: ['PS5'], app_link_status: status, sony_tested: true }] });
     if (path === '/api/admin/psn-accounts/options') return route.fulfill({ json: { chiaki_import_enabled: false } });
     if (path === '/api/admin/agents') return route.fulfill({ json: [{ id: 'ag', name: 'Agente Teste', is_simulated: false }] });
     if (path.endsWith('/app-link/notice')) return route.fulfill({ json: NOTICE });
@@ -123,7 +123,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 740 
       await page.getByRole('button', { name: 'Confirmar e consultar a conta' }).click();
       await expect(page.getByText('JogadorTeste')).toBeVisible();
       await page.getByRole('button', { name: 'É a minha conta, vincular' }).click();
-      await expect(page.getByText('PlayStation App vinculado.')).toBeVisible();
+      await expect(page.locator('b', { hasText: 'PlayStation App vinculado.' })).toBeVisible();
 
       const by = (name: string) => calls.find((c) => c.path === name)!;
       expect(by('start').body).toMatchObject({ action: 'link', version: 'ps-app-link-security-v1' });
@@ -173,6 +173,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 740 
     test('conta vinculada oferece desvincular com senha', async ({ page }) => {
       const calls = await mock(page, { linked: true });
       await open(page);
+      await page.getByRole('button', { name: /^Etapa \d: PlayStation App/ }).first().click();
       await expect(page.getByRole('button', { name: 'Vincular PlayStation App', exact: true })).toHaveCount(0);
       await page.getByRole('button', { name: 'Desvincular PlayStation App' }).click();
       await page.getByLabel('Sua senha').fill('Senha-de-teste-1');
