@@ -32,6 +32,17 @@ async function setup(page: import('@playwright/test').Page, roles = ['superadmin
   return { writes, values };
 }
 
+// Card 413: a escolha dos consoles passou para a janela com as listas "Não liberados" e "Liberados".
+const manage = (page: import('@playwright/test').Page) => page.getByRole('button', { name: 'Gerenciar consoles' }).click();
+const picker = (page: import('@playwright/test').Page) => page.getByRole('dialog', { name: 'Consoles PS5 liberados' });
+const list = (page: import('@playwright/test').Page, name: 'Liberados' | 'Não liberados') => picker(page).getByRole('region', { name, exact: true });
+const closePicker = (page: import('@playwright/test').Page) => picker(page).getByRole('button', { name: 'Fechar', exact: true }).first().click();
+async function move(page: import('@playwright/test').Page, name: string, to: 'liberar' | 'remover') {
+  await picker(page).getByRole('checkbox', { name }).check();
+  await picker(page).getByRole('button', { name: to === 'liberar' ? 'Liberar selecionados' : 'Remover selecionados' }).click();
+}
+const saveConsoles = (page: import('@playwright/test').Page) => picker(page).getByRole('button', { name: 'Salvar', exact: true }).click();
+
 async function confirm(page: import('@playwright/test').Page) {
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -39,15 +50,19 @@ async function confirm(page: import('@playwright/test').Page) {
 
 test('superadmin configura PS5, limite e proteção com auditoria e estado salvo', async ({ page }) => {
   const { writes } = await setup(page);
-  await expect(page.getByRole('checkbox', { name: 'Sala PS4' })).toHaveCount(0);
-  await expect(page.getByText('Online · PS5-QA')).toBeVisible();
-  await expect(page.getByText('Pendente: liberar este console.')).toBeVisible();
-  await page.getByRole('checkbox', { name: 'Sala PS5' }).check();
-  await expect(page.getByText('Pendente: liberar este console.')).toBeVisible();
-  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await manage(page);
+  await expect(picker(page).getByRole('checkbox', { name: 'Sala PS4' })).toHaveCount(0);
+  await expect(picker(page).getByText('Status: Online')).toBeVisible();
+  await expect(picker(page).getByText('Identificador: PS5-QA')).toBeVisible();
+  await expect(picker(page).getByText('Pendente: liberar este console.')).toBeVisible();
+  await move(page, 'Sala PS5', 'liberar');
+  await expect(picker(page).getByText('Pendente: liberar este console.')).toBeVisible();
+  await saveConsoles(page);
   await page.getByRole('dialog').getByRole('textbox').fill('Teste isolado do card 319');
   await confirm(page);
-  await expect(page.getByText('Elegível pela configuração.')).toBeVisible();
+  await manage(page);
+  await expect(picker(page).getByText('Elegível pela configuração.')).toBeVisible();
+  await closePicker(page);
   expect(writes[0]).toEqual({ key: 'spectator_console_ids', value: [ps5], reason: 'Teste isolado do card 319' });
   const limit = page.getByRole('spinbutton', { name: 'Limite de espectadores por console' });
   for (const invalid of ['0', '51', '1.5', '']) {
@@ -62,14 +77,20 @@ test('superadmin configura PS5, limite e proteção com auditoria e estado salvo
   await page.getByRole('switch', { name: 'Exigir proteção de tela para espectadores', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('telas sensíveis');
   await confirm(page);
-  await expect(page.getByText('Pendente: ligar a proteção de tela.')).toBeVisible();
+  await manage(page);
+  await expect(picker(page).getByText('Pendente: ligar a proteção de tela.')).toBeVisible();
+  await closePicker(page);
   await page.getByRole('switch', { name: 'Proteção de tela', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Global');
   await confirm(page);
-  await expect(page.getByText('Elegível pela configuração.')).toBeVisible();
+  await manage(page);
+  await expect(picker(page).getByText('Elegível pela configuração.')).toBeVisible();
+  await closePicker(page);
   await page.getByRole('switch', { name: 'Ativar Modo Espectador' }).click();
   await confirm(page);
-  await expect(page.getByText('Pendente: ativar o modo.')).toBeVisible();
+  await manage(page);
+  await expect(picker(page).getByText('Pendente: ativar o modo.')).toBeVisible();
+  await closePicker(page);
   expect(writes.map((w) => w.key)).toEqual(['spectator_console_ids', 'spectator_max_per_console', 'spectator_max_per_console', 'spectator_requires_screen_guard', 'screen_guard_enabled', 'spectator_mode_enabled']);
   await page.screenshot({ path: 'test-results/card319-spectator-settings.png', fullPage: true });
 });
@@ -83,7 +104,12 @@ for (const role of ['admin', 'operator']) {
       return;
     }
     for (const toggle of await page.getByRole('switch').all()) await expect(toggle).toBeDisabled();
-    await expect(page.getByRole('checkbox', { name: 'Sala PS5' })).toBeDisabled();
+    await manage(page);
+    await expect(picker(page).getByRole('checkbox', { name: 'Sala PS5' })).toBeDisabled();
+    for (const action of ['Liberar selecionados', 'Remover selecionados', 'Adicionar todos', 'Remover todos', 'Salvar']) {
+      await expect(picker(page).getByRole('button', { name: action, exact: true })).toBeDisabled();
+    }
+    await closePicker(page);
     await expect(page.getByRole('spinbutton', { name: 'Limite de espectadores por console' })).toBeDisabled();
     expect(writes).toHaveLength(0);
   });
@@ -101,46 +127,54 @@ test('console_busy explica impedimento sem alterar estado salvo', async ({ page 
 test('seleção por teclado, cancelamento e lista vazia no celular', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const { writes } = await setup(page);
-  const checkbox = page.getByRole('checkbox', { name: 'Sala PS5' });
+  await manage(page);
+  const checkbox = picker(page).getByRole('checkbox', { name: 'Sala PS5' });
   await checkbox.focus();
   await page.keyboard.press('Space');
   await expect(checkbox).toBeChecked();
-  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await picker(page).getByRole('button', { name: 'Liberar selecionados' }).press('Enter');
+  await saveConsoles(page);
   await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
   expect(writes).toHaveLength(0);
-  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await manage(page);
+  // Cancelar a confirmação preserva o rascunho para nova tentativa.
+  await expect(list(page, 'Liberados').getByRole('checkbox', { name: 'Sala PS5' })).toBeVisible();
+  await saveConsoles(page);
   await confirm(page);
-  await expect(page.getByText('Elegível pela configuração.')).toBeVisible();
-  await checkbox.uncheck();
-  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await manage(page);
+  await expect(picker(page).getByText('Elegível pela configuração.')).toBeVisible();
+  await move(page, 'Sala PS5', 'remover');
+  await expect(list(page, 'Liberados').getByRole('checkbox')).toHaveCount(0);
+  await saveConsoles(page);
   await confirm(page);
   expect(writes[1].value).toEqual([]);
-  await expect(page.getByText('Pendente: liberar este console.')).toBeVisible();
+  await manage(page);
+  await expect(picker(page).getByText('Pendente: liberar este console.')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/card319-spectator-mobile.png', fullPage: true });
 });
 
 test('salvar outro parâmetro preserva os rascunhos de consoles e limite', async ({ page }) => {
   await setup(page);
-  const checkbox = page.getByRole('checkbox', { name: 'Sala PS5' });
   const limit = page.getByRole('spinbutton', { name: 'Limite de espectadores por console' });
-  await checkbox.check();
   await limit.fill('7');
   await page.getByRole('switch', { name: 'Ativar Modo Espectador' }).click();
   await confirm(page);
-  await expect(checkbox).toBeChecked();
   await expect(limit).toHaveValue('7');
-  await expect(page.getByText('Pendente: ativar o modo; liberar este console.')).toBeVisible();
+  await manage(page);
+  await expect(picker(page).getByText('Pendente: ativar o modo; liberar este console.')).toBeVisible();
+  await closePicker(page);
   await page.getByRole('button', { name: 'Salvar limite' }).click();
   await confirm(page);
-  await expect(checkbox).toBeChecked();
   await expect(page.getByText('De 1 a 50 espectadores. Atual: 7.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Salvar limite' })).toBeDisabled();
   await limit.fill('8');
-  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await manage(page);
+  await move(page, 'Sala PS5', 'liberar');
+  await saveConsoles(page);
   await confirm(page);
   await expect(limit).toHaveValue('8');
-  await expect(page.getByRole('button', { name: 'Salvar consoles', exact: true })).toBeDisabled();
+  await expect(page.getByText('Liberados agora: Sala PS5.')).toBeVisible();
 });
 
 test('risco destacado e confirmação antes de dispensar proteção', async ({ page }) => {
@@ -198,17 +232,17 @@ test('substitui PS4 salvo por PS5 marcado, recarrega estado e remove aviso', asy
   await page.goto('/admin/parametros');
   await page.getByRole('combobox', { name: 'Tipo', exact: true }).selectOption('spectator');
   await expect(page.getByText('A lista salva contém consoles fora desta seleção de PS5.')).toBeVisible();
-  await expect(page.getByText('Pendente: liberar este console.')).toBeVisible();
-  const checkbox = page.getByRole('checkbox', { name: 'PS5-TDF-0001' });
-  await checkbox.check();
-  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await manage(page);
+  await expect(picker(page).getByText('Pendente: liberar este console.')).toBeVisible();
+  await move(page, 'PS5-TDF-0001', 'liberar');
+  await saveConsoles(page);
   await confirm(page);
   expect(writes).toEqual([{ key: 'spectator_console_ids', value: [ps5], reason: '' }]);
   await expect(page.getByText('A lista salva contém consoles fora desta seleção de PS5.')).toHaveCount(0);
-  await expect(page.getByText('Pendente: liberar este console.')).toHaveCount(0);
-  await expect(page.getByText('Elegível pela configuração.')).toBeVisible();
-  await expect(checkbox).toBeChecked();
-  await expect(page.getByRole('button', { name: 'Salvar consoles', exact: true })).toBeDisabled();
+  await manage(page);
+  await expect(picker(page).getByText('Pendente: liberar este console.')).toHaveCount(0);
+  await expect(picker(page).getByText('Elegível pela configuração.')).toBeVisible();
+  await expect(list(page, 'Liberados').getByRole('checkbox', { name: 'PS5-TDF-0001' })).toBeVisible();
 });
 
 test('exibe erro inline se backend recusar ou recarga falhar ao salvar consoles', async ({ page }) => {
@@ -249,17 +283,19 @@ test('exibe erro inline se backend recusar ou recarga falhar ao salvar consoles'
   });
   await page.goto('/admin/parametros');
   await page.getByRole('combobox', { name: 'Tipo', exact: true }).selectOption('spectator');
-  const checkbox = page.getByRole('checkbox', { name: 'PS5-TDF-0001' });
-  await checkbox.check();
-  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await manage(page);
+  await move(page, 'PS5-TDF-0001', 'liberar');
+  await saveConsoles(page);
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Modo Espectador aceita somente consoles PS5 existentes.');
   await page.getByRole('dialog').getByRole('button', { name: 'Cancelar', exact: true }).click();
-  await expect(checkbox).toBeChecked();
+  await expect(page.getByText('Liberados agora: nenhum.')).toBeVisible();
 
   // PUT grava (200), mas GET /admin/settings falha: não fecha o modal com estado velho e orienta atualizar a página.
   mode = 'reload_fail';
-  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await manage(page);
+  await expect(list(page, 'Liberados').getByRole('checkbox', { name: 'PS5-TDF-0001' })).toBeVisible();
+  await saveConsoles(page);
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Alteração salva no servidor, mas não foi possível recarregar os parâmetros atualizados');
@@ -271,8 +307,9 @@ test('exibe erro inline se backend recusar ou recarga falhar ao salvar consoles'
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('A lista salva contém consoles fora desta seleção de PS5.')).toHaveCount(0);
-  await expect(page.getByText('Pendente: liberar este console.')).toHaveCount(0);
-  await expect(page.getByText('Elegível pela configuração.')).toBeVisible();
+  await manage(page);
+  await expect(picker(page).getByText('Pendente: liberar este console.')).toHaveCount(0);
+  await expect(picker(page).getByText('Elegível pela configuração.')).toBeVisible();
 });
 
 test('limite de espectadores aceita 1 a 50 com aviso de desempenho acima de 10', async ({ page }) => {

@@ -238,6 +238,16 @@ def _game_filter_facets(conn, game_ids: list) -> dict[str, dict[str, list[str]]]
     return facets
 
 
+def _games_only_on_deleted_consoles(conn) -> set[str]:
+    """Jogos cujo console foi excluído e que não estão em nenhum outro console ativo. Somente leitura:
+    vínculos, reservas, sessões e pagamentos continuam gravados."""
+    rows = all_(conn, """select distinct a.game_id::text as game_id from console_game_assignments a
+        join consoles c on c.id = a.console_id and c.deleted_at is not null
+        where not exists (select 1 from console_game_assignments o join consoles oc on oc.id = o.console_id
+            where o.game_id = a.game_id and o.status in ('active', 'pending_review') and oc.deleted_at is null)""")
+    return {r['game_id'] for r in rows}
+
+
 def _owner_game_snapshot(conn, game: dict) -> dict:
     snapshot = _game_view(conn, game)
     snapshot['genres'].sort()
@@ -481,11 +491,13 @@ def list_games(p: Principal = Depends(OPERATOR), include_deleted: bool = False):
     with tx() as conn:
         rows = all_(conn, 'select * from games ' + ('' if include_deleted else 'where deleted_at is null ') + 'order by title')
         facets = _game_filter_facets(conn, [g['id'] for g in rows])
+        removed = _games_only_on_deleted_consoles(conn)
         return [
             {
                 **_game_view(conn, g),
                 'console_names': facets.get(str(g['id']), {}).get('console_names', []),
                 'owner_names': facets.get(str(g['id']), {}).get('owner_names', []),
+                'console_removed': str(g['id']) in removed,
             }
             for g in rows
         ]
@@ -905,6 +917,9 @@ CONSOLE_FIELDS = {'code', 'name', 'manufacturer', 'model', 'serial_number', 'des
 def _console_view(conn, c: dict) -> dict:
     out = jsonable(c)
     out['publication_games'] = game_offerings.publication_games(conn, c['id'])
+    owner = one(conn, 'select btrim(username) username from users where id=%s and deleted_at is null',
+                (c['owner_user_id'],)) if c.get('owner_user_id') else None
+    out['owner_name'] = owner['username'] if owner else None
     cfg = one(conn, '''select cfg.*, ag.name agent_name from console_connection_configs cfg
                        left join console_agents ag on ag.id=cfg.agent_id where cfg.console_id=%s''', (c['id'],))
     out['platform_code'] = one(conn, 'select code from platforms where id=%s', (c['platform_id'],))['code']
