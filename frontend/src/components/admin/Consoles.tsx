@@ -24,7 +24,7 @@ import {
 } from '@/components/console-edit/ConsoleEditShell';
 import { del, get, patch, post, put, safeErrorMessage, type ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { canStaffPublishGames, unpublishedDetectedTitles, unpublishedGameNotice, visibleConnectionMethods } from '@/lib/consoleMethods';
+import { canStaffPublishGames, unpublishedAwaitingApproval, unpublishedDetectedTitles, unpublishedGameNotice, unpublishedToastKey, visibleConnectionMethods } from '@/lib/consoleMethods';
 import { toast } from '@/components/Toaster';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
@@ -280,9 +280,9 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
   /** Avisa (nunca publica) quando há jogo detectado neste console que ainda não foi publicado no catálogo. */
   const warnUnpublished = async () => {
     try {
-      const data = await get<{ games: { title: string; game_status?: string | null; title_id?: string | null; detected_at?: string | null }[] }>(`/admin/consoles/${c.id}/launch-scripts`);
-      const notice = unpublishedGameNotice(unpublishedDetectedTitles(data.games), canStaffPublishGames(me));
-      if (notice) toast('warn', notice);
+      const data = await get<{ games: { title: string; game_status?: string | null; title_id?: string | null; detected_at?: string | null; detection_approved_at?: string | null }[] }>(`/admin/consoles/${c.id}/launch-scripts`);
+      const notice = unpublishedGameNotice(unpublishedDetectedTitles(data.games), canStaffPublishGames(me), unpublishedAwaitingApproval(data.games));
+      if (notice) toast('warn', notice, unpublishedToastKey(c.id));
     } catch { /* aviso é só informativo */ }
   };
   const [sure, confirmation] = useConfirm();

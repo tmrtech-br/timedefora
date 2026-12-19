@@ -25,7 +25,7 @@ const METHODS = [
   { method: 'simulated', label: 'Simulador', applicable: true, operational: true, guide: '' },
 ];
 
-async function mock(page: Page, opts: { publishFails?: boolean; detected?: boolean } = {}) {
+async function mock(page: Page, opts: { publishFails?: boolean; role?: string; approved?: boolean } = {}) {
   const state = { status: 'draft', publishCalls: 0 };
   await page.route('**/api/**', async (route) => {
     const req = route.request();
@@ -33,13 +33,13 @@ async function mock(page: Page, opts: { publishFails?: boolean; detected?: boole
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (p === '/maintenance') return json({ state: 'off' });
     if (p === '/me/session') return json({ authenticated: true, user: { id: 'u', email: 't@example.test', username: 'teste', full_name: 'Teste', email_verified: true,
-      roles: ['superadmin'], admin_mfa_required: false, mfa_enabled: true, mfa_verified: true, permission_overrides: {} } });
+      roles: [opts.role ?? 'superadmin'], admin_mfa_required: false, mfa_enabled: true, mfa_verified: true, permission_overrides: {} } });
     if (p === '/admin/consoles') return json([consoleRecord]);
     if (p === '/admin/consoles/c-1') return json(consoleRecord);
     if (p === '/admin/connection-methods') return json(METHODS);
     if (p === '/admin/consoles/c-1/launch-scripts') return json({ console: { id: 'c-1', name: 'PS5 0001', platform_code: 'PS5' }, agent_ready: true, buttons: [], psn_online_id: null,
       games: [{ game_id: 'g-1', title: 'Astro Bot', slug: 'astro-bot', game_status: state.status, steps: [], images: {}, updated_at: null, title_id: 'PPSA01234',
-        title_name: 'Astro Bot', settle_seconds: null, evidence_png: null, detected_at: '2026-12-01T12:00:00Z', detection_approved_at: '2026-12-01T12:05:00Z' }] });
+        title_name: 'Astro Bot', settle_seconds: null, evidence_png: null, detected_at: '2026-12-01T12:00:00Z', detection_approved_at: opts.approved === false ? null : '2026-12-01T12:05:00Z' }] });
     if (p === '/admin/consoles/c-1/launch-scripts/g-1/detect') return json({ ok: true, state: 'streaming', message: 'ok', data: { title_id: 'PPSA09999', title_name: 'Astro Bot' } });
     if (p === '/admin/consoles/c-1/launch-test') return json({ ok: true, state: 'streaming', message: 'ok', data: { title_id: 'PPSA09999', title_name: 'Astro Bot' } });
     if (p === '/admin/consoles/c-1/launch-scripts/g-1/title') return json({ ok: true });
@@ -132,13 +132,50 @@ for (const vp of VIEWPORTS) {
   });
 }
 
-test('toast ao salvar dados com jogo detectado não publicado', async ({ page }) => {
+async function saveDados(page: Page, times = 1) {
+  await page.getByLabel(/^Nome/).first().fill('PS5 0001 editado');
+  for (let i = 0; i < times; i++) {
+    await page.getByRole('button', { name: /Salvar/ }).first().click();
+    await page.waitForTimeout(300);
+    await page.getByLabel(/^Nome/).first().fill(`PS5 0001 editado ${i}`);
+  }
+}
+
+test('toast ao salvar dados com jogo detectado não publicado, sem empilhar (dedupe)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mock(page);
   await open(page, /Dados do console/);
-  await page.getByLabel(/^Nome/).first().fill('PS5 0001 editado');
-  await page.getByRole('button', { name: /Salvar/ }).first().click();
+  await saveDados(page, 3);
   await expect(page.getByText(/ainda não foi publicado/).first()).toBeVisible();
+  await expect(page.getByText(/ainda não foi publicado/)).toHaveCount(1);
+  await expect(page.getByText(/Use o botão Publicar/)).toHaveCount(1);
+});
+
+test('sem permissão de admin: aviso manda pedir a um administrador', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mock(page, { role: 'operator' });
+  await open(page, /Dados do console/);
+  await saveDados(page);
+  await expect(page.getByText(/Peça a um administrador para publicar/)).toBeVisible();
+  await expect(page.getByText(/Use o botão Publicar/)).toHaveCount(0);
+});
+
+test('reconhecimento não aprovado: aviso manda aprovar antes de publicar (sem citar o botão oculto)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mock(page, { approved: false });
+  await open(page, /Dados do console/);
+  await saveDados(page);
+  await expect(page.getByText(/Aprove o reconhecimento/)).toBeVisible();
+  await expect(page.getByText(/Use o botão Publicar/)).toHaveCount(0);
+});
+
+test('abas mobile: alvo de toque >= 44px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mock(page);
+  await page.goto('/admin/consoles');
+  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  const box = await page.locator('nav.ce-menu-tabs .ce-item').first().boundingBox();
+  expect(box!.height).toBeGreaterThanOrEqual(44);
 });
 
 test('menu: títulos de grupo reduzidos (desktop)', async ({ page }) => {

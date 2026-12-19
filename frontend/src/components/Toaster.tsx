@@ -4,15 +4,16 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 
 export type NoticeKind = 'ok' | 'error' | 'warn' | 'info';
-type Toast = { id: number; kind: NoticeKind; text: string };
+type Toast = { id: number; kind: NoticeKind; text: string; key?: string };
 const EVENT = 'lp-toast';
 const DIALOG_EVENT = 'lp-toast-dialog';
 const NoticeViewport = createContext<HTMLDivElement | null>(null);
 const icons = { ok: CheckCircle2, error: XCircle, warn: AlertTriangle, info: Info };
 
 /** Mostra um aviso flutuante em qualquer tela (sobrevive a recarregamentos de componente). */
-export function toast(kind: Toast['kind'], text: string) {
-  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(EVENT, { detail: { kind, text } }));
+/** `key` (opcional) mantém um único aviso ativo por chave: um novo aviso com a mesma chave substitui o anterior. */
+export function toast(kind: Toast['kind'], text: string, key?: string) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(EVENT, { detail: { kind, text, key } }));
 }
 
 export function updateNoticeDialog() {
@@ -73,9 +74,9 @@ export default function Toaster({ children }: { children: ReactNode }) {
     let seq = 0;
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const onToast = (e: Event) => {
-      const { kind, text } = (e as CustomEvent<{ kind: Toast['kind']; text: string }>).detail;
+      const { kind, text, key } = (e as CustomEvent<{ kind: Toast['kind']; text: string; key?: string }>).detail;
       const id = ++seq;
-      setItems((xs) => [...xs.slice(-3), { id, kind, text }]);
+      setItems((xs) => [...xs.filter((x) => key === undefined || x.key !== key).slice(-3), { id, kind, text, key }]);
       const timer = setTimeout(() => {
         timers.delete(timer);
         setItems((xs) => xs.filter((x) => x.id !== id));

@@ -109,6 +109,13 @@ test('card 385: avisos de jogo detectado e não publicado', () => {
   assert.equal(mod.unpublishedGameNotice([], true), null);
   assert.match(mod.unpublishedGameNotice(['Astro Bot'], true), /Astro Bot.*não foi publicado.*botão Publicar/);
   assert.match(mod.unpublishedGameNotice(['A', 'B'], false), /A, B.*administrador/);
+  const awaiting = mod.unpublishedGameNotice(['A'], true, true);
+  assert.match(awaiting, /Aprove o reconhecimento/);
+  assert.doesNotMatch(awaiting, /botão Publicar/);
+  assert.match(mod.unpublishedGameNotice(['A'], false, true), /administrador/);
+  assert.equal(mod.unpublishedAwaitingApproval([{ title: 'A', title_id: 'X', detected_at: 'd', game_status: 'draft', detection_approved_at: null }]), true);
+  assert.equal(mod.unpublishedAwaitingApproval([{ title: 'A', title_id: 'X', detected_at: 'd', game_status: 'draft', detection_approved_at: 'y' }]), false);
+  assert.equal(mod.unpublishedToastKey('c1'), 'unpublished:c1');
   const games = [
     { title: 'A', title_id: 'X', detected_at: 'd', game_status: 'draft' },
     { title: 'B', title_id: 'X', detected_at: 'd', game_status: 'published' },

@@ -10,7 +10,7 @@ import { del, get, patch, post, put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
 import { useAuth } from '@/lib/auth';
-import { canPublishDetectedGame, canStaffPublishGames, unpublishedGameNotice } from '@/lib/consoleMethods';
+import { canPublishDetectedGame, canStaffPublishGames, unpublishedGameNotice, unpublishedToastKey } from '@/lib/consoleMethods';
 import { toast } from '@/components/Toaster';
 import { recognizeGames, type RecognitionProgress } from '@/lib/recognizeGames';
 // MEL-0058: reconhecimento em lote pausado por decisão do dono até a correção ser validada no console.
@@ -447,7 +447,7 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
   const saveTitle = (g: Seen, fromDetection: boolean) => run(async () => {
     await put(`${base}/launch-scripts/${game.game_id}/title`, { title_id: g.title_id, title_name: g.title_name, from_detection: fromDetection });
     setJob(undefined); await onSaved();
-    if (fromDetection && !gamePublished) toast('warn', unpublishedGameNotice([game.title], mayPublish) ?? '');
+    if (fromDetection && !gamePublished) toast('warn', unpublishedGameNotice([game.title], mayPublish) ?? '', unpublishedToastKey(base.split('/').at(-1)!));
   }, fromDetection ? 'Jogo reconhecido. As próximas preparações abrem e confirmam este jogo automaticamente.'
     : 'Código salvo. Reconheça o jogo no console para confirmar a detecção.');
 

@@ -51,7 +51,7 @@ function loadConsolesModule({ useApiImpl }) {
     './AdminHeader': { default: () => null },
     '@/lib/api': apiMod,
     '@/lib/auth': { useAuth: () => ({ me: null }) },
-    '@/lib/consoleMethods': { visibleConnectionMethods: (m) => m || [], canPublishDetectedGame: () => false, canStaffPublishGames: () => false, unpublishedDetectedTitles: () => [], unpublishedGameNotice: () => null },
+    '@/lib/consoleMethods': { visibleConnectionMethods: (m) => m || [], canPublishDetectedGame: () => false, canStaffPublishGames: () => false, unpublishedDetectedTitles: () => [], unpublishedGameNotice: () => null, unpublishedAwaitingApproval: () => false, unpublishedToastKey: () => 'k' },
     '@/components/Toaster': { toast: () => {} },
     '@/lib/hooks': { useApi: useApiImpl },
     '@/lib/format': { dateTime: () => '', money: () => '' },

@@ -86,7 +86,7 @@
 @media (max-width: 900px) {
   .ce-layout > .ce-menu-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 4px 2px 8px; scroll-snap-type: x proximity; max-width: 100%; }
   .ce-menu-tabs .ce-menu-group { display: none; }
-  .ce-menu-tabs .ce-item { width: auto; flex: 0 0 auto; white-space: nowrap; scroll-snap-align: start; border-color: var(--line2); padding: 9px 12px; }
+  .ce-menu-tabs .ce-item { width: auto; flex: 0 0 auto; white-space: nowrap; scroll-snap-align: start; border-color: var(--line2); padding: 9px 12px; min-height: 44px; font-size: 14px; }
   .ce-menu-tabs .ce-item-title { overflow-wrap: normal; }
   .ce-surface { grid-template-columns: minmax(0, 1fr); }
   .ce-surface > .ce-menu-rail { display: none; }
