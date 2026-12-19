@@ -264,7 +264,19 @@ def insert(conn, table: str, data: dict, returning: str = '*') -> dict:
     q = sql.SQL('insert into {t} ({c}) values ({v}) returning ' + returning).format(
         t=sql.Identifier(table), c=sql.SQL(',').join(map(sql.Identifier, cols)),
         v=sql.SQL(',').join(sql.Placeholder() * len(cols)))
-    return conn.execute(q, [data[c] for c in cols]).fetchone()
+    row = conn.execute(q, [data[c] for c in cols]).fetchone()
+    _catalog_write(conn, table)
+    return row
+
+
+# Escritas por estes helpers invalidam o cache de catálogo (card 340 C) depois do commit.
+_CATALOG_TABLES = frozenset({'games', 'console_game_assignments', 'game_platforms', 'game_genres'})
+
+
+def _catalog_write(conn, table: str) -> None:
+    if table in _CATALOG_TABLES:
+        from ..services.catalog import invalidate_after_commit
+        invalidate_after_commit(conn)
 
 
 def update(conn, table: str, row_id: Any, data: dict, returning: str = '*') -> dict | None:
@@ -273,7 +285,9 @@ def update(conn, table: str, row_id: Any, data: dict, returning: str = '*') -> d
         return conn.execute(sql.SQL('select * from {t} where id=%s').format(t=sql.Identifier(table)), (row_id,)).fetchone()
     sets = sql.SQL(',').join(sql.SQL('{c}=%s').format(c=sql.Identifier(c)) for c in data)
     q = sql.SQL('update {t} set {s} where id=%s returning ' + returning).format(t=sql.Identifier(table), s=sets)
-    return conn.execute(q, [*data.values(), row_id]).fetchone()
+    row = conn.execute(q, [*data.values(), row_id]).fetchone()
+    _catalog_write(conn, table)
+    return row
 
 
 def is_invalid_text_db_error(exc: Exception) -> bool:

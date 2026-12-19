@@ -280,6 +280,8 @@ def _finish(conn, r, p, adapter, res, error, n):
     if data.get('cloud_binding_missing') is True:
         log.warning('preparo_ps5_sem_vinculo_cloud console_id=%s reserva=%s', r['console_id'], r['code'])
     if data.get('review_required') is True:
+        from .catalog import invalidate_after_commit  # import tardio: evita ciclo
+        invalidate_after_commit(conn)  # cache do catálogo (card 340 C)
         conn.execute('''update game_launch_scripts set detection_approved_at=null,detection_approved_by=null,
                         detection_submitted_at=null,detection_notes=%s where console_id=%s and game_id=%s''',
                      ('Código divergente na abertura: refaça o reconhecimento e revise o vínculo.', r['console_id'], r['game_id']))

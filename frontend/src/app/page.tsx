@@ -10,6 +10,10 @@ import { minutesLabel, moneyShort } from '@/lib/format';
 import type { GameCard as G } from '@/lib/types';
 import { useFeatures } from '@/lib/features';
 
+// Card 340: a home era atualizada a cada 15 s (~35 KB de consulta ao banco por requisição). A disponibilidade
+// continua viva no servidor; a aba também recarrega ao voltar a ficar visível.
+const HOME_POLL_MS = 45_000;
+
 type Home = {
   demo_mode: boolean; sales_paused: boolean;
   featured: (G & { packages: { minutes: number; price_cents: number }[];
@@ -20,7 +24,7 @@ type Home = {
 };
 
 export default function HomePage() {
-  const { data, error, reload } = useApi<Home>('/catalog/home', 15000);
+  const { data, error, reload } = useApi<Home>('/catalog/home', HOME_POLL_MS);
   const features = useFeatures();
   const idle = !!data?.live_queue && !data.live_queue.playing && !data.live_queue.next && !data.live_queue.my_position;
   const homeJsonLd = {

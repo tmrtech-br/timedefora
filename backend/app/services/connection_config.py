@@ -289,6 +289,8 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
         if c.get('owner_ps5_cloud_binding_id'):
             from . import ps5_cloud
             ps5_cloud.apply_approved_cloud_binding(conn, cid)
+        from .catalog import invalidate_after_commit  # import tardio: evita ciclo
+        invalidate_after_commit(conn)  # cache do catálogo (card 340 C)
         conn.execute("update consoles set is_published=false, status=%s where id=%s",
                      ('unconfigured' if body.method == 'unconfigured' else 'offline', cid))
     release_connection(previous)

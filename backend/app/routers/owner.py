@@ -19,6 +19,7 @@ from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
 from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_flow, psapp_inventory, psn_link_gates, profile_policy
+from ..services import catalog as catalog_service
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -1086,6 +1087,7 @@ def owner_unpublish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx(p.user_id) as conn:
         owned_console(conn, console_id, p.user_id, allow_published=True)
         conn.execute('update consoles set is_published=false, agent_capacity_released=true where id=%s', (console_id,))
+        catalog_service.invalidate_after_commit(conn)
         audit_event(conn, 'owner.console_unpublished', 'consoles', console_id)
     return {'ok': True, 'message': 'Console fora do ar para novas reservas. As já pagas continuam valendo.'}
 
@@ -1336,10 +1338,12 @@ def delete_console(console_id: UUID, body: DeleteIn, p: Principal = Depends(enro
         n = timeutil.now()
         previous = console_ref(conn, console_id)
         conn.execute("update consoles set deleted_at=%s, is_published=false, status='disabled' where id=%s", (n, console_id))
+        catalog_service.invalidate_after_commit(conn)
         from ..services import spectator_consoles
         spectator_consoles.prune_deleted(conn)
         conn.execute("""update console_game_assignments set status='archived' where console_id=%s
                         and status in ('active','pending_review') and ends_at > %s""", (console_id, n))
+        catalog_service.invalidate_after_commit(conn)
         # Libera a conta PSN e os dispositivos: senão a conta seguia "presa" ao console excluído.
         conn.execute('''update console_connection_configs
                         set capture_device_id=null, control_adapter_id=null, psn_account_id=null, psn_device_uid=null,
@@ -1730,6 +1734,7 @@ def delete_game_window(console_id: UUID, assignment_id: UUID, body: DeleteIn, p:
         if one(conn, """select 1 from reservations where assignment_id=%s and status in ('pending_payment','confirmed','active')""", (assignment_id,)):
             raise conflict('has_reservations', 'Há reservas neste período. Aguarde elas terminarem para excluir.')
         conn.execute("update console_game_assignments set status='cancelled', updated_by=%s where id=%s", (p.user_id, assignment_id))
+        catalog_service.invalidate_after_commit(conn)
         if a['status'] == 'active':
             _changed(conn, row)
         audit_event(conn, 'owner.game_window_deleted', 'console_game_assignments', assignment_id, reason=body.reason)
@@ -1751,5 +1756,6 @@ def delete_owner_game(console_id: UUID, game_id: UUID, body: DeleteIn, p: Princi
             raise conflict('game_in_use', 'Este jogo está vinculado a outro proprietário ou à plataforma. Peça à equipe para revisar o vínculo.')
         conn.execute("""update console_game_assignments set status='cancelled' where game_id=%s and status in ('active','pending_review')""", (game_id,))
         conn.execute("update games set deleted_at=%s, status='archived' where id=%s", (timeutil.now(), game_id))
+        catalog_service.invalidate_after_commit(conn)
         audit_event(conn, 'owner.game_deleted', 'games', game_id, reason=body.reason)
     return {'ok': True}

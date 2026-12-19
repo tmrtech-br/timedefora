@@ -30,6 +30,7 @@ from ..services.settings_store import DEFAULTS, get_settings, invalidate_setting
 from .common import DeleteIn, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_flow, ps5_cloud, title_catalog
+from ..services import catalog as catalog_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -181,6 +182,7 @@ GAME_FIELDS = {'slug', 'title', 'short_description', 'description', 'cover_url',
 
 
 def _set_game_relations(conn, game_id, platform_codes: list[str] | None, genres: list[str] | None) -> None:
+    catalog_service.invalidate_after_commit(conn)
     if platform_codes is not None:
         plats = all_(conn, 'select id from platforms where code = any(%s)', (platform_codes,))
         if len(plats) != len(set(platform_codes)):
@@ -573,6 +575,7 @@ def delete_game(gid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
         if _future_paid_for_game(conn, gid):
             raise conflict('has_reservations', 'Não é possível excluir: há reservas futuras deste jogo.')
         conn.execute("update games set deleted_at=%s, status='archived' where id=%s", (timeutil.now(), gid))
+        catalog_service.invalidate_after_commit(conn)
         conn.execute("update console_game_assignments set status='archived' where game_id=%s and status='active' and starts_at > %s", (gid, timeutil.now()))
         audit_event(conn, 'game.deleted', 'games', gid, reason=body.reason)
     return {'ok': True}
@@ -1134,11 +1137,13 @@ def set_console_status(cid: uuid.UUID, body: StatusIn, p: Principal = Depends(OP
         if body.status in ('maintenance', 'disabled'):
             _resolve_affected(conn, _future_paid(conn, console_id=cid), body.resolution, body.reason, p.user_id)
             conn.execute('update consoles set status=%s, is_published=false where id=%s', (body.status, cid))
+            catalog_service.invalidate_after_commit(conn)
         else:
             cfg = one(conn, 'select validated_at from console_connection_configs where console_id=%s', (cid,))
             agent = agent_capacity.for_console(conn, cid) if c['status'] == 'disabled' else None
             previous = agent_capacity.snapshot(conn, agent)
             conn.execute('update consoles set status=%s where id=%s', ('online' if cfg and cfg['validated_at'] else 'unconfigured', cid))
+            catalog_service.invalidate_after_commit(conn)
             agent_capacity.validate(conn, agent, previous=previous)
         audit_event(conn, 'console.status_changed', 'consoles', cid, reason=body.reason, details={'status': body.status})
         return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
@@ -1179,9 +1184,11 @@ def delete_console(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)
         audit_event(conn, 'console.deleted', 'consoles', cid, reason=body.reason)
         previous = console_ref(conn, cid)
         conn.execute("update consoles set deleted_at=%s, is_published=false, status='disabled' where id=%s", (timeutil.now(), cid))
+        catalog_service.invalidate_after_commit(conn)
         from ..services import spectator_consoles
         spectator_consoles.prune_deleted(conn)
         conn.execute("update console_game_assignments set status='archived' where console_id=%s and status='active' and ends_at > %s", (cid, timeutil.now()))
+        catalog_service.invalidate_after_commit(conn)
         conn.execute('''update console_connection_configs
                         set capture_device_id=null, control_adapter_id=null, psn_account_id=null, psn_device_uid=null,
                             connection_status=%s, method=%s
@@ -1647,6 +1654,7 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
                 if result != 'inconclusive':
                     conn.execute("update console_connection_configs set connection_status='error', last_check_at=%s where id=%s", (n, cfg['id']))
                 conn.execute('update consoles set is_published=false where id=%s', (cid,))
+                catalog_service.invalidate_after_commit(conn)
         if test_type == 'pair' and result == 'passed' and data.get('secret_reference'):
             conn.execute("update remote_play_pairings set status='revoked', revoked_at=%s where console_id=%s and status in ('pending','paired')", (n, cid))
             insert(conn, 'remote_play_pairings', {'console_id': cid, 'agent_id': cfg['agent_id'], 'status': 'paired',
@@ -1655,6 +1663,7 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
         if all(cfg[k] for k in ('video_validated_at', 'audio_validated_at', 'control_validated_at', 'heartbeat_validated_at')) \
                 and cfg['connection_status'] == 'online' and not cfg['validated_at']:
             conn.execute('update console_connection_configs set validated_at=%s, validated_by=%s where id=%s', (n, p.user_id, cfg['id']))
+            catalog_service.invalidate_after_commit(conn)
             conn.execute("update consoles set status='online' where id=%s and status in ('offline','unconfigured','degraded')", (cid,))
     return {'test_type': test_type, 'result': result, 'message': message, 'simulated': simulated,
             'duration_ms': duration_ms,
@@ -1747,6 +1756,7 @@ def _publish_console_in_transaction(conn, cid, require_assignment=False, owner_v
         agent_capacity.lock_agent(conn, agent_id)
     previous = agent_capacity.snapshot(conn, current_agent)
     conn.execute('update consoles set is_published=true, agent_capacity_released=false where id=%s', (cid,))
+    catalog_service.invalidate_after_commit(conn)
     published_agent = agent_capacity.for_console(conn, cid)
     agent_capacity.validate(conn, published_agent,
                             previous=previous if current_agent == published_agent else None)
@@ -1758,6 +1768,7 @@ def _publish_console_in_transaction(conn, cid, require_assignment=False, owner_v
 def unpublish_console(cid: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         conn.execute('update consoles set is_published=false, agent_capacity_released=true where id=%s', (cid,))
+        catalog_service.invalidate_after_commit(conn)
         return {'ok': True, 'message': 'Console despublicado. Reservas existentes foram mantidas; novas vendas bloqueadas.'}
 
 
@@ -1942,6 +1953,7 @@ class ReasonIn(BaseModel):
 def _cancel_assignment_row(conn, aid, reason, actor_id):
     # Baixa lógica: reservas e sessões históricas continuam referenciando a mesma linha.
     conn.execute("update console_game_assignments set status='cancelled', updated_by=%s where id=%s", (actor_id, aid))
+    catalog_service.invalidate_after_commit(conn)
     audit_event(conn, 'assignment.cancelled', 'console_game_assignments', aid, reason=reason)
 
 
@@ -3569,6 +3581,7 @@ def approve_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = De
                              (cid, rate['min_minutes'], rate['max_minutes'], rate['rate_unit'], rate['rate_cents']))
             conn.execute("update console_game_assignments set status='active', updated_by=%s where console_id=%s and status='pending_review'",
                          (p.user_id, cid))
+            catalog_service.invalidate_after_commit(conn)
             hours = (c['owner_pending'] or {}).get('hours')
             if hours is not None:
                 apply_hours(conn, cid, hours)
@@ -3617,6 +3630,7 @@ def reject_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = Dep
         if c['owner_approved_at'] is not None:
             # Console já aprovado: descarta as alterações pedidas; se estiver no ar, segue com a versão aprovada.
             conn.execute("update console_game_assignments set status='cancelled' where console_id=%s and status='pending_review'", (cid,))
+            catalog_service.invalidate_after_commit(conn)
         # Sempre "reprovado": o proprietário vê o motivo, corrige e reenvia (testes e publicação ficam bloqueados até lá).
         status = 'rejected'
         # Console nunca aprovado: a proposta (conexão, horários) é o próprio cadastro em ajuste e fica; aprovado: descarta.

@@ -653,6 +653,8 @@ def register_installed_game(
         if len(plat_rows) != len(unique_platforms):
             raise AppError(422, 'invalid_platform', 'Plataforma inválida.')
 
+        from .catalog import invalidate_after_commit  # import tardio: evita ciclo
+        invalidate_after_commit(conn)  # cadastro de jogo novo (rascunho) entra no catálogo só depois de publicado; mantém o cache coerente
         game = one(conn, '''insert into games(
                 slug, title, short_description, description, cover_url, banner_url, trailer_url,
                 trailer_licensed, age_rating, release_date, requirements, status,
@@ -688,6 +690,8 @@ def register_installed_game(
         set title_id=excluded.title_id, title_name=excluded.title_name, detection_approved_at=null,
             detection_submitted_at=null, updated_by=excluded.updated_by, updated_at=excluded.updated_at''',
         (console_id, game['id'], code, game['title'], p.user_id))
+    from .catalog import invalidate_after_commit as _invalidate_catalog  # import tardio: evita ciclo
+    _invalidate_catalog(conn)
     audit_event(conn, 'psn.inventory.game_registered', 'consoles', console_id,
                 details={'game_id': str(game['id']), 'code': code})
     return game

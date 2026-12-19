@@ -203,6 +203,8 @@ def _console_health(conn, n) -> None:
                      (c['id'], c['agent_id'], 'online' if ok else 'offline', simulated, err))
         new_status = 'online' if ok else 'offline'
         if new_status != c['status']:
+            from .services.catalog import invalidate_after_commit  # import tardio: evita ciclo
+            invalidate_after_commit(conn)  # cache do catálogo (card 340 C)
             conn.execute('update consoles set status=%s where id=%s', (new_status, c['id']))
             if not ok and not conn.execute("select 1 from service_incidents where console_id=%s and resolved_at is null and kind='agent_offline'",
                                            (c['id'],)).fetchone():

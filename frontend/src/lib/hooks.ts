@@ -13,6 +13,7 @@ export function useApi<T>(path: string | null, intervalMs = 0) {
   const [errorState, setErrorState] = useState<{ path: string | null; value: ApiError | null }>({ path, value: null });
   const [loading, setLoading] = useState(!!path);
   const request = useRef<AbortController | null>(null);
+  const lastStart = useRef(0);
   const setData = useCallback((action: SetStateAction<T | null>) => {
     setDataState((prev) => {
       const current = prev.path === path ? prev.value : null;
@@ -25,6 +26,7 @@ export function useApi<T>(path: string | null, intervalMs = 0) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    lastStart.current = monotonicNow();
     let timedOut = false;
     const timeoutId = setTimeout(() => {
       timedOut = true;
@@ -65,7 +67,14 @@ export function useApi<T>(path: string | null, intervalMs = 0) {
     const timer = intervalMs && path ? setInterval(() => {
       if (!request.current && document.visibilityState === 'visible') load();
     }, intervalMs) : undefined;
+    // Polls lentos (> 15 s): ao voltar para a aba, atualiza se a última busca já tem mais de 10 s.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && !request.current && monotonicNow() - lastStart.current > 10_000) load();
+    };
+    const slow = !!intervalMs && !!path && intervalMs > 15_000;
+    if (slow) document.addEventListener('visibilitychange', onVisible);
     return () => {
+      if (slow) document.removeEventListener('visibilitychange', onVisible);
       request.current?.abort();
       request.current = null;
       clearInterval(timer);
