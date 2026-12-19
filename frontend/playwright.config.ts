@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 // Para testes integrados reais, exige ambiente isolado (E2E_QA_OPT_IN=1, E2E_ALLOW_WRITE=1,
-// backend APP_ENV=test + provedor simulado e banco descartável). Produção é bloqueada por default em helpers/env.ts.
+// backend APP_ENV=test + HEALTH_PUBLIC_DETAILS=1 + provedor simulado e banco descartável). Produção é bloqueada por default em helpers/env.ts.
 const runId = (process.env.E2E_RUN_ID || '').replace(/[^a-zA-Z0-9._-]/g, '');
 const reportFolder = runId ? `playwright-report/${runId}` : 'playwright-report';
 const resultsBase = runId ? `test-results/${runId}` : 'test-results';

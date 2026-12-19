@@ -96,9 +96,13 @@ def _harden_public_endpoints() -> bool:
     return settings.env.strip().lower() not in ('development', 'dev', 'local', 'test')
 
 
-def _harden_public_health() -> bool:
-    """Preserve the independent CONF-07 health policy."""
-    return settings.env.strip().lower() in ('production', 'commercial', 'comercial')
+def _public_health_details() -> bool:
+    """CONF-07: public health is minimal unless a local test environment opts in.
+
+    Loopback is deliberately not trusted: tunnelled traffic also arrives as 127.0.0.1.
+    """
+    return settings.health_public_details and settings.env.strip().lower() in (
+        'development', 'dev', 'local', 'test', 'qa')
 
 
 app = FastAPI(title='LocaPlay API', version='1.0.0', lifespan=lifespan,
@@ -348,10 +352,10 @@ def _health_diagnostics():
 @app.get('/health')
 def health():
     details = _health_diagnostics()
-    if _harden_public_health():
-        # Keep probe state and the frontend's simulated-payment warning accurate.
-        return {key: details[key] for key in ('status', 'database', 'payments_simulated')}
-    return details
+    if _public_health_details():
+        return details
+    # Keep probe state and the frontend's simulated-payment warning accurate.
+    return {key: details[key] for key in ('status', 'database', 'payments_simulated')}
 
 
 @app.get('/admin/health', dependencies=[Depends(require_role('admin'))])
