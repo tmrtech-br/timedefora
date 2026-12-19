@@ -638,7 +638,7 @@ async def n12_control(track, sender, context):
                     bad_seconds=config.bad_seconds, good_seconds=config.good_seconds,
                     cooldown_seconds=config.cooldown_seconds, max_sample_gap=config.max_sample_gap)
     session_started = time.monotonic()
-    estimator_limits = replace(limits, bad_seconds=max(20.0, limits.bad_seconds))
+    estimator_limits = replace(limits, bad_seconds=max(config.estimador_sustentado_seconds, limits.bad_seconds))
     state = State(mode='nvenc' if track.fallback else 'passthrough',
                   last_change=session_started if track.fallback else None)
     gpu, gpu_at = None, 0.0
@@ -690,7 +690,7 @@ async def n12_control(track, sender, context):
                                 gpu.get('nvenc_pct') if isinstance(gpu, dict) else None)
                 proposed, reason = decide(state, sample, limits)
                 if config.n12_estimador_teto:
-                    if now - session_started < 10.0:
+                    if now - session_started < config.estimador_inicio_seconds:
                         estimator_bad = None
                     if estimator_state.mode != state.mode or estimator_state.last_change != state.last_change:
                         estimator_state = replace(estimator_state, mode=state.mode,

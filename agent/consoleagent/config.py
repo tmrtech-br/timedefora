@@ -29,6 +29,8 @@ class N12Config:
     max_sample_gap: float = 2.0
     n12_relay_cap: bool = False
     n12_estimador_teto: bool = False
+    estimador_inicio_seconds: float = 10.0
+    estimador_sustentado_seconds: float = 20.0
     relay_cap_kbps: int = 4500
 
     @classmethod
@@ -49,7 +51,8 @@ class N12Config:
         ranges = {'cpu_limit': (1, 100), 'nvenc_limit': (1, 100),
                   'loss_percent': (0, 100), 'rtt_ms': (1, 60000),
                   'bad_seconds': (10, 3600), 'good_seconds': (30, 3600),
-                  'cooldown_seconds': (60, 3600), 'max_sample_gap': (0.1, 30)}
+                  'cooldown_seconds': (60, 3600), 'max_sample_gap': (0.1, 30),
+                  'estimador_inicio_seconds': (0, 3600), 'estimador_sustentado_seconds': (10, 3600)}
         for name, (low, high) in ranges.items():
             number = getattr(value, name)
             if type(number) not in (int, float) or not math.isfinite(number) or not low <= number <= high:
