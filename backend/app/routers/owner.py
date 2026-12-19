@@ -892,6 +892,13 @@ def _psapp_active(conn, account_id) -> bool:
     return bool(one(conn, "select 1 from psapp_links where psn_account_id=%s and state='active' and not cleanup_pending", (account_id,)))
 
 
+def _profile_filled(conn, console_id, acc_id) -> bool:
+    """Perfil do console (card 387): proposta vigente (ainda não recusada) para a conta escolhida."""
+    return bool(acc_id and one(conn, """select 1 from console_profiles cp join consoles c on c.physical_device_id=cp.physical_device_id
+                     where c.id=%s and cp.is_current and cp.profile_kind='padrao' and cp.psn_account_id=%s
+                       and cp.state not in ('recusado','retirado')""", (console_id, acc_id)))
+
+
 def step2_state(conn, console_id) -> dict:
     """Bloqueios da etapa 2 calculados no servidor (fonte única da tela e do envio). Só controlam avanço/envio:
     nunca impedem salvar rascunho. 'Testar' e 'perfil' dependem de dados novos (fases 1B/2) e não entram aqui."""
@@ -910,10 +917,7 @@ def step2_state(conn, console_id) -> dict:
                        or (acc_id and psn_link_gates.ps5_query_ok(conn, acc_id)))
     else:
         app, queried = True, True      # recurso desligado / PS4: não aplicável
-    # Perfil do console (card 387): proposta vigente (ainda não recusada) para a conta escolhida.
-    profile = bool(acc_id and one(conn, """select 1 from console_profiles cp join consoles c on c.physical_device_id=cp.physical_device_id
-                     where c.id=%s and cp.is_current and cp.profile_kind='padrao' and cp.psn_account_id=%s
-                       and cp.state not in ('recusado','retirado')""", (console_id, acc_id)))
+    profile = _profile_filled(conn, console_id, acc_id)
     state = {'account_selected': bool(acc_id), 'sony_linked': sony, 'sony_tested': tested,
              'psapp_linked': app and tested, 'ps5_queried': queried and app and tested, 'profile_filled': profile}
     return {**state, 'can_continue': all(state.values())}

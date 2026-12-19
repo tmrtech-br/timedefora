@@ -202,10 +202,16 @@ def test_envio_ps5_com_recurso_ligado_exige_playstation_app_e_consulta(world, mo
         conn.execute('''update consoles set owner_pending = owner_pending || jsonb_build_object('connection', jsonb_build_object('ps5_selection_id', gen_random_uuid()::text))
                         where id=%s''', (cid,))
     assert 'Consulte o PS5' not in _missing(api, cid) and 'PlayStation App' not in _missing(api, cid)
+    # card 387: sem o Perfil do console preenchido, "Salvar e continuar" continua bloqueado no servidor
+    s2 = api.get(f'/owner/consoles/{cid}/review').json()['step2']
+    assert s2['ps5_queried'] is True and s2['profile_filled'] is False and s2['can_continue'] is False
+    monkeypatch.setattr(owner, '_profile_filled', lambda conn, console_id, acc_id: True)
     assert api.get(f'/owner/consoles/{cid}/review').json()['step2']['can_continue'] is True
 
 
-def test_envio_ps5_com_recurso_desligado_e_ps4_nao_exigem_playstation_app(world):
+def test_envio_ps5_com_recurso_desligado_e_ps4_nao_exigem_playstation_app(world, monkeypatch):
+    from app.routers import owner
+    monkeypatch.setattr(owner, '_profile_filled', lambda conn, console_id, acc_id: True)
     _enable_psapp(False)
     api, user = _owner('dono_gate_off')
     cid, _ = _gate_console(api, user, 'PS5', 'GATE-OFF')
