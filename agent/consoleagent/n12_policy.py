@@ -173,6 +173,30 @@ def offer_has_h264(offer_sdp):
         return False
 
 
+def offer_has_supported_h264(offer_sdp):
+    """Verifica perfis implementados, sem equiparar Constrained High a High."""
+    from aiortc.sdp import H264Profile, SessionDescription, parse_h264_profile_level_id
+    supported = {H264Profile.PROFILE_MAIN, H264Profile.PROFILE_HIGH,
+                 H264Profile.PROFILE_BASELINE, H264Profile.PROFILE_CONSTRAINED_BASELINE}
+    try:
+        offer = SessionDescription.parse(offer_sdp)
+        for media in offer.media:
+            if media.kind != 'video' or media.port == 0:
+                continue
+            for codec in media.rtp.codecs:
+                if codec.mimeType.lower() != 'video/h264' or codec.clockRate != 90000:
+                    continue
+                try:
+                    profile, _ = parse_h264_profile_level_id(codec.parameters.get('profile-level-id', '42e01f'))
+                except (TypeError, ValueError):
+                    continue
+                if profile in supported and str(codec.parameters.get('packetization-mode', '0')) == '1':
+                    return True
+    except (TypeError, ValueError, AttributeError, IndexError):
+        pass
+    return False
+
+
 def initial_admission(*, compatible, fps, cpu_percent, nvenc_percent, slots, config, now):
     """Decide e reserva capacidade local antes de admitir uma conexão nova."""
     limits = Limits(cpu_percent=config.cpu_limit, nvenc_percent=config.nvenc_limit,

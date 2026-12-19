@@ -807,12 +807,18 @@ class WebRtcHub:
         n12 = getattr(link, 'n12_auto_video', None)
         host_sample = None
         if getattr(n12, 'enabled', False) is True:
-            from .n12_policy import offer_has_h264
+            from .n12_policy import offer_has_h264, offer_has_supported_h264
             if not offer_has_h264(offer.get('sdp')):
                 if getattr(n12, 'enabled_explicit', False):
                     log.warning('event=n12.decisao modo=recusado motivo=codec_incompativel')
                     raise N12CodecUnavailable('A oferta não contém H.264 compatível com a conexão.')
                 log.info('event=n12.decisao modo=legado motivo=codec_incompativel')
+                n12 = None
+            elif not offer_has_supported_h264(offer.get('sdp')):
+                if getattr(n12, 'enabled_explicit', False):
+                    log.warning('event=n12.decisao modo=recusado motivo=perfil_h264_nao_suportado')
+                    raise N12CodecUnavailable('A oferta não contém perfil H.264 suportado.')
+                log.info('event=n12.decisao modo=legado motivo=perfil_h264_nao_suportado')
                 n12 = None
             else:
                 host_sample = await n12_host_sample()

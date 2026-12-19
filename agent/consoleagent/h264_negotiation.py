@@ -65,7 +65,10 @@ def select_mobile_capability(offer_sdp, *, width, fps):
             logging.getLogger(__name__).info(
                 'event=h264.mobile_capacity descarte=constrained_high_sps_indisponivel')
             continue
-        if profile not in profiles or str(params.get('packetization-mode', '0')) != '1':
+        if profile not in profiles:
+            logging.getLogger(__name__).debug('event=h264.mobile_capacity descarte=perfil_nao_suportado')
+            continue
+        if str(params.get('packetization-mode', '0')) != '1':
             continue
         for rank, (target_width, target_fps, mbs) in enumerate(targets):
             # Níveis efetivamente usados pelo encoder. Não libera 1080p60/F3.2.
