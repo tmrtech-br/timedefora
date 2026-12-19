@@ -1,5 +1,5 @@
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
-.panel { display: grid; gap: 14px; min-width: 0; }
+.panel { display: grid; align-content: start; gap: 14px; min-width: 0; }
 .summary:global(.kv) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; margin: 0; }
 .summary > dt, .summary > dd { padding-block: 16px; border-bottom: 1px solid var(--line2); }
 .summary > :nth-last-child(-n + 2) { border-bottom: 0; }
