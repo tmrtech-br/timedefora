@@ -5,6 +5,12 @@ import psycopg
 from app.core.db import get_pool
 
 
+def _ensure_retention_index(c):
+    # O CI é descartável; em produção o índice deve ser criado CONCURRENTLY.
+    c.execute("""create index if not exists audit_logs_retention_idx on public.audit_logs
+        (public.audit_retention_days(table_name, action, changed_fields), occurred_at, id)""")
+
+
 def test_heartbeat_is_ignored_but_status_and_other_changes_are_audited():
     with get_pool().connection() as c, c.transaction():
         c.execute('''create temporary table game_sessions (id int, status text,
@@ -32,6 +38,7 @@ def test_heartbeat_is_ignored_but_status_and_other_changes_are_audited():
 def test_retention_policies_disabled_by_default_and_immutable():
     with get_pool().connection() as c:
         assert c.execute('select enabled from audit_retention_config').fetchone()['enabled'] is False
+        assert c.execute("select bool_and(relrowsecurity) as enabled from pg_class where oid in ('public.audit_retention_config'::regclass, 'public.audit_retention_authorized'::regclass)").fetchone()['enabled'] is True
         for table, action, fields, days in [
             ('payments', 'UPDATE', None, 90), ('webhook_events', 'INSERT', None, 90),
             ('refunds', 'DELETE', None, 90), ('owner_payouts', 'UPDATE', None, 90),
@@ -53,6 +60,7 @@ def test_retention_policies_disabled_by_default_and_immutable():
 
 def test_retention_batches_boundaries_and_direct_delete_blocked():
     with get_pool().connection() as c:
+        _ensure_retention_index(c)
         try:
             c.execute("""insert into audit_logs(source,action,table_name,occurred_at)
                 select 'app','card421', 'auth_sessions', statement_timestamp()-interval '4 days'
@@ -77,11 +85,13 @@ def test_retention_batches_boundaries_and_direct_delete_blocked():
 
 def test_application_role_cannot_forge_authorization_or_delete():
     with get_pool().connection() as c:
+        _ensure_retention_index(c)
         c.execute('create role card421_untrusted nologin')
         try:
             c.execute('grant usage on schema public to card421_untrusted')
             c.execute('grant select, delete on audit_logs to card421_untrusted')
-            c.execute("insert into audit_logs(source,action,table_name,occurred_at) values ('app','card421role','auth_sessions',statement_timestamp()-interval '99 days')")
+            row_id = c.execute("""insert into audit_logs(source,action,table_name,occurred_at)
+                values ('app','card421role','auth_sessions',statement_timestamp()-interval '99 days') returning id""").fetchone()['id']
             c.execute('set role card421_untrusted')
             try:
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -94,12 +104,71 @@ def test_application_role_cannot_forge_authorization_or_delete():
                     with c.transaction():
                         c.execute('select public.audit_retention_batch()')
                 c.execute("select set_config('app.audit_retention', 'true', false)")
-                with pytest.raises(psycopg.errors.RaiseException):
-                    with c.transaction():
-                        c.execute("delete from audit_logs where action='card421role'")
+                # A RLS padrão esconde a linha e DELETE não dispara o trigger.
+                assert c.execute('delete from audit_logs where id=%s', (row_id,)).rowcount == 0
             finally:
                 c.execute('reset role')
+            assert c.execute('select count(*) as n from audit_logs where id=%s', (row_id,)).fetchone()['n'] == 1
+            # As políticas temporárias forçam o caminho do trigger, provando
+            # que mesmo uma linha visível não pode ser excluída diretamente.
+            c.execute('create policy card421_select on audit_logs for select to card421_untrusted using (true)')
+            c.execute('create policy card421_delete on audit_logs for delete to card421_untrusted using (true)')
+            c.execute('set role card421_untrusted')
+            try:
+                with pytest.raises(psycopg.errors.RaiseException):
+                    with c.transaction():
+                        c.execute('delete from audit_logs where id=%s', (row_id,))
+            finally:
+                c.execute('reset role')
+            assert c.execute('select count(*) as n from audit_logs where id=%s', (row_id,)).fetchone()['n'] == 1
+            c.execute('drop policy card421_select on audit_logs')
+            c.execute('drop policy card421_delete on audit_logs')
+            # Apenas o EXECUTE da rotina é concedido; sem política de RLS o
+            # role continua incapaz de excluir diretamente, mas a função apaga.
+            c.execute('grant execute on function audit_retention_batch() to card421_untrusted')
+            c.execute('update audit_retention_config set enabled=true')
+            c.execute('set role card421_untrusted')
+            try:
+                assert c.execute('select audit_retention_batch() as n').fetchone()['n'] == 1
+                assert c.execute('delete from audit_logs where id=%s', (row_id,)).rowcount == 0
+            finally:
+                c.execute('reset role')
+            assert c.execute('select count(*) as n from audit_logs where id=%s', (row_id,)).fetchone()['n'] == 0
         finally:
+            c.execute('reset role')
+            c.execute('update audit_retention_config set enabled=false')
+            c.execute('drop policy if exists card421_select on audit_logs')
+            c.execute('drop policy if exists card421_delete on audit_logs')
+            c.execute('revoke execute on function audit_retention_batch() from card421_untrusted')
             c.execute('revoke all on audit_logs from card421_untrusted')
             c.execute('revoke all on schema public from card421_untrusted')
             c.execute('drop role card421_untrusted')
+
+
+def test_retention_requires_index_and_indexes_expired_classes():
+    with get_pool().connection() as c:
+        c.execute('drop index if exists public.audit_logs_retention_idx')
+        try:
+            c.execute('update audit_retention_config set enabled=true')
+            with pytest.raises(psycopg.errors.RaiseException, match='índice de retenção'):
+                with c.transaction():
+                    c.execute('select audit_retention_batch()')
+            _ensure_retention_index(c)
+            c.execute("""insert into audit_logs(source,action,table_name,occurred_at)
+                select 'app', 'card421retained', 'payments', statement_timestamp()-interval '89 days'
+                from generate_series(1,3000)""")
+            c.execute("""insert into audit_logs(source,action,table_name,occurred_at)
+                values ('app','card421expired','auth_sessions',statement_timestamp()-interval '4 days')""")
+            with c.transaction():
+                c.execute('set local enable_seqscan=off')
+                plan = c.execute("""explain select id from audit_logs
+                    where audit_retention_days(table_name,action,changed_fields)=3
+                      and occurred_at < statement_timestamp()-interval '3 days'
+                    order by occurred_at,id limit 500 for update skip locked""").fetchall()
+                assert 'audit_logs_retention_idx' in str(plan)
+                assert 'Index Cond' in str(plan)
+            assert c.execute('select audit_retention_batch() as n').fetchone()['n'] == 1
+            assert c.execute("select count(*) as n from audit_logs where action='card421retained'").fetchone()['n'] == 3000
+            assert c.execute("select count(*) as n from audit_logs where action='card421expired'").fetchone()['n'] == 0
+        finally:
+            c.execute('update audit_retention_config set enabled=false')

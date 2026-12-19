@@ -17,9 +17,10 @@ não podem ser distinguidos por essa lista. A alteração de status da sessão �
 identificada por `changed_fields` ou pela ação explícita `session.*`.
 
 Cada ciclo executa no máximo um lote de 500 linhas, em transação própria, com
-`SKIP LOCKED`, timeout de comando de 3 segundos e de trava de 500 ms. O índice
-existente por `occurred_at` limita candidatos a mais de três dias. Erros são
-registrados pelo worker, sem impedir as outras etapas. Exclusões não são
+`SKIP LOCKED`, timeout de comando de 3 segundos e de trava de 500 ms. A rotina exige o índice por classe e data descrito abaixo e busca cada classe
+separadamente, sem percorrer as linhas ainda retidas das outras classes. Erros
+são registrados pelo worker, sem impedir as outras etapas. O timeout limita o
+comando, inclusive quando há grande número de linhas bloqueadas. Exclusões não são
 possíveis por um simples ajuste de variável de sessão: o trigger exige uma
 permissão privada por linha, transação e processo, criada e removida pela
 rotina. A rotina só pode executar a política fixa; não recebe IDs, datas nem
@@ -29,8 +30,12 @@ limites do cliente.
 
 A migration nasce com `audit_retention_config.enabled=false`; o worker também
 nasce com `AUDIT_RETENTION_ENABLED=false`. Ambas as chaves precisam ser ligadas.
-A função de limpeza e as tabelas de controle não concedem privilégios públicos;
-a migration remove também grants explícitos derivados dos privilégios padrão.
+As duas tabelas de controle têm RLS habilitado sem políticas públicas. A função
+de limpeza e as tabelas não concedem privilégios públicos; a migration remove
+também grants explícitos derivados dos privilégios padrão. A função executa com
+`row_security=off`: seu owner precisa contornar a RLS de `audit_logs` e ser
+proprietário das tabelas privadas; se não puder, o comando falha em vez de
+parecer ter limpado zero linhas. A conta do worker não precisa contornar RLS.
 Antes da implantação, verifique os privilégios efetivos e suas heranças: o role
 da aplicação não pode possuir `audit_logs`, as tabelas privadas ou as funções,
 ser superusuário, herdar o owner, nem poder criar/substituir objetos nessas
@@ -43,8 +48,26 @@ public.audit_retention_batch() TO <role_do_worker>`). Não conceda acesso às
 tabelas privadas. Nunca use uma conta com privilégios de administrador para o
 worker como solução alternativa.
 
-Após backup verificado, revisão da classificação, revisão independente e
-aprovação humana, o coordenador poderá conceder EXECUTE ao worker, definir
+Após o backup e antes de ativar, o coordenador deve criar o índice abaixo em
+uma conexão administrativa autorizada, **fora de transação**, durante janela
+planejada e após verificar espaço e carga. `CONCURRENTLY` evita bloquear escritas
+durante a maior parte da construção, mas exige varreduras da tabela e pode
+consumir recursos; uma falha pode deixar índice inválido. Consulte o estado em
+`pg_index` e remova ou recrie o índice inválido de forma concorrente conforme o
+procedimento do provedor. A função recusa execução sem o índice válido e com os
+três campos esperados; a migration não o cria automaticamente:
+
+```sql
+CREATE INDEX CONCURRENTLY audit_logs_retention_idx ON public.audit_logs
+  (public.audit_retention_days(table_name, action, changed_fields), occurred_at, id);
+```
+
+Se o corpo de `audit_retention_days` for modificado, planeje e faça `REINDEX
+INDEX CONCURRENTLY public.audit_logs_retention_idx` antes de reativar a rotina,
+pois um índice de expressão não é recalculado automaticamente nessa alteração.
+
+Após revisão da classificação, revisão independente e aprovação humana, o
+coordenador poderá conceder EXECUTE ao worker, definir
 `enabled=true` em `public.audit_retention_config` e definir
 `AUDIT_RETENTION_ENABLED=true` no ambiente do worker. A alteração da variável só
 produz efeito quando a configuração do processo é recarregada; qualquer reinício

@@ -44,6 +44,8 @@ create table if not exists public.audit_retention_authorized (
   backend integer not null, xid bigint not null, audit_id bigint not null,
   primary key (backend, xid, audit_id)
 );
+alter table public.audit_retention_config enable row level security;
+alter table public.audit_retention_authorized enable row level security;
 revoke all on public.audit_retention_config, public.audit_retention_authorized from public;
 
 create or replace function public.audit_logs_immutable() returns trigger
@@ -85,19 +87,42 @@ $$;
 
 -- Cada chamada processa no máximo 500 linhas e exige commit ao final do lote.
 create or replace function public.audit_retention_batch() returns integer
-language plpgsql security definer set search_path = pg_catalog, public as $$
-declare v_count integer;
+language plpgsql security definer
+set search_path = pg_catalog, public
+set row_security = off
+set enable_seqscan = off as $$
+declare v_count integer := 0; v_total integer := 0; v_days integer;
 begin
   if not coalesce((select enabled from public.audit_retention_config where singleton), false) then
     return 0;
   end if;
-  insert into public.audit_retention_authorized (backend, xid, audit_id)
-    select pg_backend_pid(), txid_current(), a.id
-      from public.audit_logs a
-     where a.occurred_at < statement_timestamp() - interval '3 days'
-       and a.occurred_at < statement_timestamp() - make_interval(days => public.audit_retention_days(a.table_name, a.action, a.changed_fields))
-     order by a.occurred_at, a.id
-     for update skip locked limit 500;
+  -- A criação CONCURRENTLY ocorre fora da migration transacional. Sem o índice
+  -- exato, falha fechado: não varrer repetidamente as classes ainda retidas.
+  if not exists (
+    select 1 from pg_index i
+    where i.indexrelid = to_regclass('public.audit_logs_retention_idx')
+      and i.indrelid = 'public.audit_logs'::regclass and i.indisvalid and i.indisready
+      and i.indnkeyatts = 3 and i.indpred is null
+      and pg_get_indexdef(i.indexrelid, 1, true) = 'audit_retention_days(table_name, action, changed_fields)'
+      and pg_get_indexdef(i.indexrelid, 2, true) = 'occurred_at'
+      and pg_get_indexdef(i.indexrelid, 3, true) = 'id'
+  ) then
+    raise exception 'índice de retenção ausente, inválido ou incompatível';
+  end if;
+  -- A igualdade na primeira coluna do índice permite buscar diretamente os
+  -- vencidos de cada classe, sem percorrer registros de outras retenções.
+  foreach v_days in array array[90, 7, 3] loop
+    exit when v_total >= 500;
+    insert into public.audit_retention_authorized (backend, xid, audit_id)
+      select pg_backend_pid(), txid_current(), a.id
+        from public.audit_logs a
+       where public.audit_retention_days(a.table_name, a.action, a.changed_fields) = v_days
+         and a.occurred_at < statement_timestamp() - make_interval(days => v_days)
+       order by a.occurred_at, a.id
+       limit (500 - v_total) for update skip locked;
+    get diagnostics v_count = row_count;
+    v_total := v_total + v_count;
+  end loop;
   delete from public.audit_logs a using public.audit_retention_authorized permit
    where permit.backend = pg_backend_pid() and permit.xid = txid_current() and permit.audit_id = a.id;
   get diagnostics v_count = row_count;
