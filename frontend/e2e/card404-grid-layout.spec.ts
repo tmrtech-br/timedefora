@@ -5,9 +5,9 @@ import path from 'node:path';
 
 const root = path.resolve(__dirname, '..');
 const current = readFileSync(path.join(root, 'src/app/globals.css'), 'utf8');
-const baseline = execFileSync('git', ['show', '912c649a:frontend/src/app/globals.css'], { cwd: root, encoding: 'utf8' });
+const baseline = process.env.CARD403_CAPTURES === '1' ? execFileSync('git', ['show', '912c649a:frontend/src/app/globals.css'], { cwd: root, encoding: 'utf8' }) : '';
 const mobile = readFileSync(path.join(root, 'src/components/ResponsiveTable.module.css'), 'utf8').replace(/:global\(([^)]+)\)/g, '$1');
-const beforeMobile = execFileSync('git', ['show', '912c649a:frontend/src/components/ResponsiveTable.module.css'], { cwd: root, encoding: 'utf8' }).replace(/:global\(([^)]+)\)/g, '$1');
+const beforeMobile = process.env.CARD403_CAPTURES === '1' ? execFileSync('git', ['show', '912c649a:frontend/src/components/ResponsiveTable.module.css'], { cwd: root, encoding: 'utf8' }).replace(/:global\(([^)]+)\)/g, '$1') : '';
 
 function fixture(css: string, responsive: string, after: boolean) {
   return `<!doctype html><html lang="pt-BR"><head><style>${css}\n${responsive}\nbody { padding: 24px; background:#171126; color:#fff; } .example { max-width: 1050px; margin:auto; } .card { padding:18px; } .table-wrap { max-width:100%; } @media(max-width:700px){body{padding:12px}.card{padding:12px}}</style></head><body><main class="example"><h1>Consoles</h1><section class="card"><div class="table-wrap cards"><table class="table"><thead><tr><th>Console</th><th>Descrição</th><th>Ações</th></tr></thead><tbody>

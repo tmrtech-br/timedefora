@@ -10,7 +10,7 @@
   .cards.cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .cards.cards tbody { display: grid; gap: 10px; }
   .cards.cards tbody tr { display: grid; gap: 8px; height: auto; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
-  .cards.cards tbody td { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); column-gap: 10px; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .cards.cards tbody td { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); column-gap: 10px; padding: 0; border: 0; overflow-wrap: break-word; }
   .cards.cards tbody td::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 3; color: var(--muted); }
   .cards.cards tbody td > * { justify-self: start; }
   .cards.cards tbody td.actions { display: block; margin-top: 4px; }
