@@ -1,3 +1,4 @@
+import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
 
 const CONSOLE_ID = 'console-bug0055';
@@ -115,7 +116,7 @@ async function mockOwnerDetectFlow(page: Page) {
 
 async function openDetectStep(page: Page) {
   await page.goto('/proprietario#cadastro');
-  await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+  await continueOwnerRegistration(page);
   await page.getByRole('button', { name: /Detectar jogo/ }).first().click();
   await expect(page.getByRole('button', { name: 'Como deixar o console' })).toBeVisible();
 }

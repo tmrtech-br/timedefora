@@ -1,3 +1,4 @@
+import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test } from '@playwright/test';
 
 test('proprietário cadastra e conecta a conta PSN pelo console sem agente', async ({ page }) => {
@@ -59,7 +60,7 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
   });
 
   await page.goto('/proprietario#cadastro');
-  await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+  await continueOwnerRegistration(page);
   const consoleCard = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Conta PSN do console' }) });
   await expect(consoleCard.getByText('Cadastre uma conta', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Novo cadastro' }).click();

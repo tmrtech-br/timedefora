@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Alert, Field, Modal } from '@/components/ui';
 import { del, safeErrorMessage, type ApiError } from '@/lib/api';
 import cards from '@/components/ResponsiveTable.module.css';
@@ -95,95 +96,141 @@ export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows, co
 
 export const DataTable = ScrollableDataGrid;
 
-const DROPDOWN_LOADING_VALUE = '__dropdown_action_loading__';
-
 export type DropdownActionItem = {
   id: string;
   label: string;
-  execute: () => void | Promise<unknown>;
   disabled?: boolean;
-};
+} & ({ execute: () => void | Promise<unknown>; href?: never; target?: never; rel?: never }
+  | { href: string; execute?: never; target?: string; rel?: string });
 
-export function DropdownActions({
-  actions,
-  disabled,
-  loading = false,
-  loadingLabel = 'Executando…',
-  placeholder = 'Selecione uma ação',
-  label = 'Selecionar ação',
-}: {
+export function DropdownActions({ actions, disabled, loading = false, loadingLabel = 'Executando…', label = 'Ações', placeholder }: {
   actions: DropdownActionItem[];
   disabled?: boolean;
   loading?: boolean;
   loadingLabel?: string;
-  placeholder?: string;
   label?: string;
+  placeholder?: string;
 }) {
   const [running, setRunning] = useState(false);
+  const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
+  const restoreFocusRef = useRef(false);
+  const isLoading = running || loading;
+  const isDisabled = Boolean(disabled || isLoading);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
 
-  const isLoading = running || loading;
-  const isDisabled = Boolean(disabled || isLoading);
+  useEffect(() => {
+    if (!isLoading && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      if (document.activeElement === document.body) trigger.current?.focus({ preventScroll: true });
+    }
+  }, [isLoading]);
 
-  function handleChange(event: ChangeEvent<HTMLSelectElement>) {
-    const nextId = event.target.value;
-    if (event.currentTarget) event.currentTarget.value = '';
-    if (!nextId || isDisabled || inFlightRef.current) return;
+  function measurePosition() {
+    const rect = trigger.current?.getBoundingClientRect();
+    if (!rect || rect.bottom <= 0 || rect.top >= window.innerHeight) return null;
+    const grid = trigger.current?.closest('.table-wrap');
+    if (grid) {
+      const bounds = grid.getBoundingClientRect();
+      if (rect.bottom <= bounds.top || rect.top >= bounds.bottom || rect.right <= bounds.left || rect.left >= bounds.right) return null;
+    }
+    const width = Math.min(240, window.innerWidth - 16);
+    const below = Math.max(0, window.innerHeight - rect.bottom - 12);
+    const above = Math.max(0, rect.top - 12);
+    const desired = actions.length * 44 + 16;
+    const opensAbove = below < desired && above > below;
+    const height = Math.min(desired, opensAbove ? above : below);
+    if (height <= 0) return null;
+    return { left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)), top: opensAbove ? rect.top - height - 4 : rect.bottom + 4, maxHeight: height };
+  }
 
-    const action = actions.find((item) => item.id === nextId && !item.disabled);
-    if (!action) return;
+  useEffect(() => {
+    if (!position) return;
+    const focusFirst = window.setTimeout(() => menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled):not([aria-disabled="true"])')?.focus({ preventScroll: true }), 0);
+    const dismiss = (event: PointerEvent) => {
+      if (!trigger.current?.contains(event.target as Node) && !menu.current?.contains(event.target as Node)) setPosition(null);
+    };
+    const reposition = (event: Event) => {
+      if (event.type === 'scroll' && event.target instanceof Node && menu.current?.contains(event.target)) return;
+      setPosition(measurePosition());
+    };
+    document.addEventListener('pointerdown', dismiss);
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
+    return () => {
+      window.clearTimeout(focusFirst);
+      document.removeEventListener('pointerdown', dismiss);
+      window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('resize', reposition);
+    };
+  }, [Boolean(position), actions.length]);
 
+  function execute(action: DropdownActionItem) {
+    if (isDisabled || inFlightRef.current || action.disabled || !action.execute) return;
+    setPosition(null);
+    trigger.current?.focus({ preventScroll: true });
     inFlightRef.current = true;
     try {
       const result = action.execute();
       if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        restoreFocusRef.current = true;
         setRunning(true);
-        Promise.resolve(result)
-          .catch(() => { /* erros tratados pelo fluxo da ação */ })
-          .finally(() => {
-            inFlightRef.current = false;
-            if (mountedRef.current) setRunning(false);
-          });
-      } else {
-        inFlightRef.current = false;
-      }
+        Promise.resolve(result).catch(() => { /* erros tratados pelo fluxo da ação */ }).finally(() => {
+          inFlightRef.current = false;
+          if (mountedRef.current) setRunning(false);
+        });
+      } else inFlightRef.current = false;
     } catch {
       inFlightRef.current = false;
       if (mountedRef.current) setRunning(false);
     }
   }
 
-  return (
-    <div className={`dropdown-actions${isLoading ? ' is-loading' : ''}`}>
-      <select
-        className={`btn sm dropdown-actions-select${isLoading ? ' is-loading' : ''}`}
-        aria-label={label}
-        aria-busy={isLoading || undefined}
-        value={isLoading ? DROPDOWN_LOADING_VALUE : ''}
-        disabled={isDisabled}
-        onChange={handleChange}
-      >
-        <option value="">{placeholder}</option>
-        {isLoading && <option value={DROPDOWN_LOADING_VALUE} disabled>{loadingLabel}</option>}
-        {actions.map((action) => (
-          <option key={action.id} value={action.id} disabled={action.disabled}>
-            {action.label}
-          </option>
-        ))}
-      </select>
-      {isLoading && (
-        <span className="dropdown-actions-indicator" role="status" aria-live="polite" aria-label={loadingLabel}>
-          <span className="dropdown-actions-spinner spin" aria-hidden="true" />
-        </span>
-      )}
-    </div>
-  );
+  function openMenu() {
+    if (position) { setPosition(null); return; }
+    setPosition(measurePosition());
+  }
+
+  return <div className={`dropdown-actions${isLoading ? ' is-loading' : ''}`}>
+    <button ref={trigger} type="button" className="btn sm dropdown-actions-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(position)} aria-busy={isLoading || undefined} disabled={isDisabled} onClick={openMenu} onKeyDown={(event) => { if (event.key === 'Escape' && position) { event.preventDefault(); setPosition(null); trigger.current?.focus({ preventScroll: true }); } else if (event.key === 'Tab' && position) setPosition(null); }}>{placeholder ? placeholder : <span aria-hidden="true">•••</span>}</button>
+    {isLoading && <span className="dropdown-actions-indicator" role="status" aria-live="polite" aria-label={loadingLabel}><span className="dropdown-actions-spinner spin" aria-hidden="true" /></span>}
+    {position && createPortal(<div ref={menu} className="dropdown-actions-menu" role="menu" style={{ top: position.top, left: position.left, maxHeight: position.maxHeight }} onKeyDown={(event) => {
+      if (event.key === 'Escape') { event.preventDefault(); setPosition(null); trigger.current?.focus(); }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        const items = Array.from(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled):not([aria-disabled="true"])') ?? []);
+        if (!items.length) return;
+        const current = items.indexOf(document.activeElement as HTMLElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[next].focus({ preventScroll: true });
+        const container = menu.current;
+        if (container) {
+          const outer = container.getBoundingClientRect();
+          const inner = items[next].getBoundingClientRect();
+          if (inner.bottom > outer.bottom) container.scrollTop += inner.bottom - outer.bottom;
+          else if (inner.top < outer.top) container.scrollTop -= outer.top - inner.top;
+        }
+      }
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        const root = trigger.current?.closest('dialog[open]') ?? document;
+        const candidates = Array.from(root.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex]')).filter((node) =>
+          node.tabIndex >= 0 && !node.matches(':disabled') && !node.closest('[inert], [aria-hidden="true"]') && getComputedStyle(node).visibility !== 'hidden' && node.getClientRects().length > 0 && !menu.current?.contains(node));
+        candidates.sort((a, b) => (a.tabIndex || Number.MAX_SAFE_INTEGER) - (b.tabIndex || Number.MAX_SAFE_INTEGER));
+        const index = candidates.indexOf(trigger.current!);
+        const next = candidates[index + (event.shiftKey ? -1 : 1)] ?? (root instanceof HTMLDialogElement ? candidates[event.shiftKey ? candidates.length - 1 : 0] : null);
+        setPosition(null);
+        (next ?? trigger.current)?.focus({ preventScroll: true });
+      }
+    }}>{actions.map((action) => action.href ? <a key={action.id} role="menuitem" href={action.disabled ? undefined : action.href} target={action.target} rel={action.rel} aria-disabled={action.disabled || undefined} onClick={(event) => { if (action.disabled) event.preventDefault(); else setPosition(null); }}>{action.label}</a> : <button key={action.id} type="button" role="menuitem" disabled={action.disabled} onClick={() => execute(action)}>{action.label}</button>)}</div>, trigger.current?.closest('dialog[open]') ?? document.body)}
+  </div>;
 }
 
 /** Lista suspensa com marcação múltipla (aparência de <select>, sem caixa com rolagem). */

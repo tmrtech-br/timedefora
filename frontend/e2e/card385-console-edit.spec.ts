@@ -58,7 +58,7 @@ async function mock(page: Page, opts: { publishFails?: boolean; role?: string; a
 
 async function open(page: Page, tab: RegExp) {
   await page.goto('/admin/consoles');
-  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  await page.getByRole('button', { name: /^Ações de/ }).first().click(); await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Dados do console/ })).toBeVisible();
   await page.locator('nav.ce-menu:visible').getByRole('button', { name: tab }).first().click();
 }
@@ -176,7 +176,7 @@ test('abas mobile: alvo de toque >= 44px', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mock(page);
   await page.goto('/admin/consoles');
-  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  await page.getByRole('button', { name: /^Ações de/ }).first().click(); await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
   const box = await page.locator('nav.ce-menu-tabs .ce-item').first().boundingBox();
   expect(box!.height).toBeGreaterThanOrEqual(44);
 });
@@ -189,7 +189,7 @@ test('jogo já publicado: botão desabilitado "Publicar" (API nova e API antiga 
   await page.unroute('**/api/**');
   await mock(page, { initial: 'published', oldApi: true });
   await page.reload();
-  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  await page.getByRole('button', { name: /^Ações de/ }).first().click(); await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
   await page.locator('nav.ce-menu:visible').getByRole('button', { name: /Detectar jogo/ }).first().click();
   await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toBeDisabled();
 });

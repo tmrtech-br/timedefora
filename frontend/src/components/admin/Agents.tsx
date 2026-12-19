@@ -8,7 +8,7 @@ import { ApiError, del, get, patch, post, safeErrorMessage } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateKey, dateTime, shortDateTime, shortDay, shortRange, shortTime } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
-import { DataTable, need, NewRecord, useAction, useDelete } from './common';
+import { DataTable, DropdownActions, need, NewRecord, useAction, useDelete } from './common';
 import styles from './agents.module.css';
 
 const AGENT_STATUS: Record<string, string> = { online: 'online', offline: 'offline', degraded: 'instável', unknown: 'aguardando primeiro sinal' };
@@ -705,7 +705,7 @@ export default function Agents() {
             return occupancy ? `${occupancy.peak}/${occupancy.capacity}` : '—';
           }],
           ['Consoles vinculados', r => String((r.occupancy as AgentOccupancy | undefined)?.consoles.length ?? '—')],
-          ['Último heartbeat', (r) => dateTime(r.last_heartbeat_at as string)], ['Ações', (r) => <button className="btn sm" onClick={() => setSelectedAgent({ row: r })}>Ações</button>]]} />
+          ['Último heartbeat', (r) => dateTime(r.last_heartbeat_at as string)], ['Ações', (r) => <DropdownActions label={`Ações de ${String(r.name)}`} actions={[{ id: 'manage', label: 'Gerenciar agente', execute: () => setSelectedAgent({ row: r }) }]} />]]} />
       </section>
       <section className={`card stack ${styles.captureCard}`}>
         <div className={styles.captureHead}>
@@ -726,7 +726,10 @@ export default function Agents() {
           if (cId) await patch(`/admin/capture-devices/${cId}`, c);
           else await post('/admin/capture-devices', c); caps.reload(); close(); }, cId ? 'Capturadora atualizada.' : 'Capturadora cadastrada.')}>{cId ? 'Salvar' : 'Cadastrar'}</button></>}</NewRecord>
         <DataTable rows={caps.data} error={caps.error?.message} cols={[['Agente', (r) => String(r.agent_name)], ['Dispositivo', (r) => `${r.manufacturer} ${r.model}`], ['ID / entrada', (r) => `${r.device_identifier} · ${r.input_port}`],
-          ['Em uso', (r) => (r.used_by_console ? 'sim' : 'não')], ['Ações', (r) => <div className="row"><button className="btn sm" onClick={() => { setC(formValues(EMPTY_CAPTURE, r)); setCId(String(r.id)); }}>Editar</button><button className="btn sm danger" onClick={() => deletion.remove(`/admin/capture-devices/${r.id}`, 'Excluir capturadora?', (request) => run(async () => { await request(); caps.reload(); }, 'Exclusão concluída.'))}>Excluir</button></div>]]} />
+          ['Em uso', (r) => (r.used_by_console ? 'sim' : 'não')], ['Ações', (r) => <DropdownActions label={`Ações da capturadora ${String(r.model)}`} actions={[
+            { id: 'edit', label: 'Editar', execute: () => { setC(formValues(EMPTY_CAPTURE, r)); setCId(String(r.id)); } },
+            { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/capture-devices/${r.id}`, 'Excluir capturadora?', (request) => run(async () => { await request(); caps.reload(); }, 'Exclusão concluída.')) },
+          ]} />]]} />
       </section>
       <section className="card stack"><h2>Adaptadores de controle</h2>
         <NewRecord title="Novo adaptador" editingTitle={kId ? "Editar adaptador" : undefined} onClose={() => { setKId(''); setK(EMPTY_CONTROL); }}>{(close) => <><div className="grid3"><Field label="Agente" help="Computador que controla o dispositivo."><select value={k.agent_id} onChange={(e) => setK({ ...k, agent_id: e.target.value })}><option value="">Selecione</option>{agentOpts}</select></Field>
@@ -740,7 +743,10 @@ export default function Agents() {
           else await post('/admin/control-adapters', k); ctls.reload(); close(); }, kId ? 'Adaptador atualizado.' : 'Adaptador cadastrado.')}>{kId ? 'Salvar' : 'Cadastrar'}</button></>}</NewRecord>
         <DataTable rows={ctls.data} error={ctls.error?.message} cols={[['Agente', (r) => String(r.agent_name)], ['Tipo', (r) => String(r.adapter_type)], ['Identificador', (r) => String(r.identifier)],
           ['Autorizado', (r) => (r.authorized ? 'sim' : 'não')], ['Em uso', (r) => (r.used_by_console ? 'sim' : 'não')],
-          ['Ações', (r) => <div className="row"><button className="btn sm" onClick={() => { setK(formValues(EMPTY_CONTROL, r)); setKId(String(r.id)); }}>Editar</button><button className="btn sm danger" onClick={() => deletion.remove(`/admin/control-adapters/${r.id}`, 'Excluir adaptador?', (request) => run(async () => { await request(); ctls.reload(); }, 'Exclusão concluída.'))}>Excluir</button></div>]]} />
+          ['Ações', (r) => <DropdownActions label={`Ações do adaptador ${String(r.identifier)}`} actions={[
+            { id: 'edit', label: 'Editar', execute: () => { setK(formValues(EMPTY_CONTROL, r)); setKId(String(r.id)); } },
+            { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/control-adapters/${r.id}`, 'Excluir adaptador?', (request) => run(async () => { await request(); ctls.reload(); }, 'Exclusão concluída.')) },
+          ]} />]]} />
       </section>
     </div>
   );

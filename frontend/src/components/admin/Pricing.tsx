@@ -6,7 +6,7 @@ import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
-import { DataTable, fromLocalInput, need, NewRecord, nowLocalInput, useAction, useDelete } from './common';
+import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, nowLocalInput, useAction, useDelete } from './common';
 
 export default function Pricing() {
   const pk = useApi<Record<string, unknown>[]>('/admin/packages');
@@ -47,9 +47,11 @@ export default function Pricing() {
           valid_until: fromLocalInput(p.valid_until) }); pk.reload(); close(); }, 'Pacote criado.')}>Criar</button></>}</NewRecord>
         <DataTable limit={5} rows={pk.data} error={pk.error?.message} cols={[['Nome', (r) => String(r.name)], ['Minutos', (r) => String(r.minutes)], ['Preço', (r) => money(Number(r.price_cents))],
           ['Escopo', (r) => [r.game_title, r.console_name, r.platform_code].filter(Boolean).join(' · ') || 'geral'], ['Faixa', (r) => (r.local_start_time ? `${r.local_start_time}–${r.local_end_time}` : '—')],
-          ['Ativo', (r) => <button className="btn sm" onClick={() => run(async () => { await patch(`/admin/packages/${r.id}`, { active: !r.active }); pk.reload(); })}>{r.active ? 'ativo (desativar)' : 'inativo (ativar)'}</button>],
-          ['', (r) => <button className="btn sm danger" onClick={() => deletion.remove(`/admin/packages/${r.id}`, `Excluir o pacote ${r.name}?`,
-            (request) => run(async () => { await request(); pk.reload(); }, 'Pacote excluído.'))}>Excluir</button>]]} />
+          ['Ativo', (r) => r.active ? 'ativo' : 'inativo'],
+          ['', (r) => <DropdownActions label={`Ações do pacote ${String(r.name)}`} actions={[
+            { id: 'toggle', label: r.active ? 'Desativar' : 'Ativar', execute: () => run(async () => { await patch(`/admin/packages/${r.id}`, { active: !r.active }); pk.reload(); }) },
+            { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/packages/${r.id}`, `Excluir o pacote ${r.name}?`, (request) => run(async () => { await request(); pk.reload(); }, 'Pacote excluído.')) },
+          ]} />]]} />
       </section>
       <section className="card stack"><h2>Cupons</h2><NewRecord title="Novo cupom">{(close) => <><div className="grid3">
         <Field label="Código"><input maxLength={30} value={c.code} onChange={(e) => setC({ ...c, code: e.target.value.toUpperCase() })} /></Field>
@@ -70,9 +72,10 @@ export default function Pricing() {
           await post('/admin/coupons', { ...c, max_redemptions: c.max_redemptions ? Number(c.max_redemptions) : null, valid_until: fromLocalInput(c.valid_until), game_id: c.game_id || null }); cp.reload(); close(); }, 'Cupom criado.')}>Criar</button></>}</NewRecord>
         <DataTable limit={5} rows={cp.data} error={cp.error?.message} cols={[['Código', (r) => String(r.code)], ['Desconto', (r) => (r.discount_type === 'percent' ? `${r.discount_value}%` : money(Number(r.discount_value)))],
           ['Usos', (r) => `${r.used}/${r.max_redemptions ?? '∞'}`], ['Validade', (r) => dateTime(r.valid_until as string)],
-          ['', (r) => <button className="btn sm" onClick={() => run(async () => { await patch(`/admin/coupons/${r.id}`, { active: !r.active }); cp.reload(); })}>{r.active ? 'Desativar' : 'Ativar'}</button>],
-          ['', (r) => <button className="btn sm danger" onClick={() => deletion.remove(`/admin/coupons/${r.id}`, `Excluir o cupom ${r.code}?`,
-            (request) => run(async () => { await request(); cp.reload(); }, 'Cupom excluído.'))}>Excluir</button>]]} />
+          ['', (r) => <DropdownActions label={`Ações do cupom ${String(r.code)}`} actions={[
+            { id: 'toggle', label: r.active ? 'Desativar' : 'Ativar', execute: () => run(async () => { await patch(`/admin/coupons/${r.id}`, { active: !r.active }); cp.reload(); }) },
+            { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/coupons/${r.id}`, `Excluir o cupom ${r.code}?`, (request) => run(async () => { await request(); cp.reload(); }, 'Cupom excluído.')) },
+          ]} />]]} />
       </section>
     </div>
   );

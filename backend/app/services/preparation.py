@@ -107,9 +107,42 @@ def public_message(message: str | None, *, retry_at: datetime | None = None) -> 
     return 'O console ainda não ficou pronto. A equipe foi avisada.'
 
 
+CLEANUP_BLOCKED = 'Console aguardando o encerramento da sessão anterior (limpeza não confirmada pelo agente).'
+# Logo após o fim de uma sessão a limpeza pendente é normal; só vira incidente se persistir.
+CLEANUP_ALERT_AFTER = timedelta(seconds=60)
+
+
+def alert_stuck_cleanups() -> None:
+    """Avisa a equipe da limpeza presa mesmo sem preparo na fila. A chave por sessão evita repetir a cada ciclo."""
+    with tx() as conn:
+        stuck = conn.execute("""select s.id, c.code from game_sessions s join consoles c on c.id=s.console_id
+                                where s.agent_cleanup_pending and s.ended_at<=%s""",
+                             (timeutil.now() - CLEANUP_ALERT_AFTER,)).fetchall()
+        for s in stuck:
+            _alert_cleanup_blocked(conn, s['id'], s['code'], CLEANUP_BLOCKED)
+
+
+def _alert_cleanup_blocked(conn, session_id, console_code: str, detail: str) -> None:
+    notify_staff(conn, 'staff_incident', {
+        'incidente': f"Console {console_code}: limpeza presa impede novos preparos",
+        'detalhe': f"{detail} Confira o ConsoleAgent."},
+        dedupe=f"cleanup_blocked:{session_id}", link='/admin/sessoes')
+
+
+def _record_cleanup_blocked(conn, r: dict, p: dict, n) -> None:
+    stuck = conn.execute("""select id from game_sessions where console_id in (select public.physical_console_ids(%s))
+                            and agent_cleanup_pending and ended_at<=%s order by ended_at limit 1""",
+                         (r['console_id'], n - CLEANUP_ALERT_AFTER)).fetchone()
+    if not stuck or p['status'] != 'pending':
+        return
+    conn.execute('update console_preparations set last_message=%s where id=%s', (CLEANUP_BLOCKED, p['id']))
+    console = conn.execute('select code from consoles where id=%s', (r['console_id'],)).fetchone()
+    _alert_cleanup_blocked(conn, stuck['id'], console['code'], f"Reserva {r['code']} aguardando. {CLEANUP_BLOCKED}")
+
+
 def _timeout_message(p: dict) -> str:
     message = 'Prazo de preparação esgotado antes de o console ficar pronto.'
-    if not int(p.get('attempts') or 0):
+    if not int(p.get('attempts') or 0) and p['last_message'] != CLEANUP_BLOCKED:
         message += (' Nenhuma tentativa de preparo chegou ao agente: API, banco, rede do PC do host ou agente '
                     'indisponíveis no período.')
     return f"{message} Último andamento: {p['last_message']}" if p['last_message'] else message
@@ -185,9 +218,12 @@ def _claim(conn, reservation_id, n):
             _fail(conn, r, p, 'Vínculo do PlayStation App incompleto neste PS5. A equipe precisa concluir o '
                               'vínculo da conta PSN no cadastro do console antes de novas reservas.')
         return 'failed'
-    if conn.execute("""select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and agent_cleanup_pending
-                       union all select 1 from console_diagnostic_runs where console_id in (select public.physical_console_ids(%s))
-                       and status in ('running','cancelling') limit 1""", (r['console_id'], r['console_id'])).fetchone():
+    if conn.execute('select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) '
+                    'and agent_cleanup_pending limit 1', (r['console_id'],)).fetchone():
+        _record_cleanup_blocked(conn, r, p, n)
+        return 'pending'
+    if conn.execute("""select 1 from console_diagnostic_runs where console_id in (select public.physical_console_ids(%s))
+                       and status in ('running','cancelling') limit 1""", (r['console_id'],)).fetchone():
         return 'pending'
     if blocked_by_maintenance(conn, r):
         defer_for_maintenance(conn, r, n)
@@ -259,10 +295,10 @@ def _claim(conn, reservation_id, n):
     attempt_seconds = max(90.0, 8 * float(timeout) + 10)
     attempt = conn.execute("""
         update console_preparations set attempts=attempts+1,
-            last_message=case when last_message like %s then '' else last_message end,
+            last_message=case when last_message like %s or last_message=%s then '' else last_message end,
             attempt_until=clock_timestamp() + make_interval(secs=>%s)
         where id=%s returning attempts
-    """, (CLOUD_PAUSED + '%', attempt_seconds, p['id'])).fetchone()['attempts']
+    """, (CLOUD_PAUSED + '%', CLEANUP_BLOCKED, attempt_seconds, p['id'])).fetchone()['attempts']
     if attempt == 1:
         agent_audit.record(conn, 'agent.prepare.requested', 'console_preparations', p['id'],
                            console_id=r['console_id'], slug=game.get('slug'), reservation_id=r['id'], once=True)

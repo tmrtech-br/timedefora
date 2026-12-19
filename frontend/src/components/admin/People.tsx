@@ -246,13 +246,11 @@ export function Users() {
             ...(sup && r.id !== me?.id ? [{ id: 'permissions', label: 'Permissões', execute: () => openPermissions(r) }] : []),
             ...(sup && r.id !== me?.id && me?.permission_overrides?.['action:DELETE:/admin/users/{uid}'] !== false
               ? [{ id: 'delete', label: 'Excluir', execute: () => { void removeUser(r); } }] : []),
-          ]} />
-          {sup && <select className="btn sm" aria-label={`Alterar papéis de ${String(r.username)}`} value="" disabled={busy} onChange={(e) => {
-            const raw = e.target.value;
-            e.currentTarget.value = '';
-            if (raw && !busy) void changeRole(r, raw);
-          }}>
-            <option value="">Papéis…</option>{['operator', 'admin', 'superadmin', 'owner'].map((x) => <option key={x} value={`${(r.roles as string[]).includes(x) ? '-' : '+'}:${x}`}>{(r.roles as string[]).includes(x) ? 'Remover' : 'Conceder'} {ROLE_NAMES[x] ?? x}</option>)}</select>}</div>]]} /></section>
+            ...(sup ? ['operator', 'admin', 'superadmin', 'owner'].map((x) => {
+              const hasRole = (r.roles as string[]).includes(x);
+              return { id: `role-${x}`, label: `${hasRole ? 'Remover' : 'Conceder'} ${ROLE_NAMES[x] ?? x}`, execute: () => changeRole(r, `${hasRole ? '-' : '+'}:${x}`) };
+            }) : []),
+          ]} /></div>]]} /></section>
       {sup && <PermissionProfiles />}
       {askDialog}
       {roleConfirmDialog}
@@ -318,10 +316,10 @@ export function Notifications() {
         <div className="row"><button className="btn primary" onClick={() => run(async () => { await put(`/admin/notification-templates/${edit.id}`, { subject: edit.subject, body_text: edit.body_text, body_html: edit.body_html, active: edit.active }); setEdit(null); t.reload(); }, 'Template salvo.')}>Salvar</button>
           <button className="btn" onClick={() => setEdit(null)}>Cancelar</button></div></div></Modal>}
       <section className="card"><h2>Templates</h2><DataTable rows={t.data} error={t.error?.message} cols={[['Código', (r) => String(r.code)], ['Canal', (r) => String(r.channel)], ['Assunto', (r) => String(r.subject)], ['Versão', (r) => String(r.version)],
-        ['', (r) => <button className="btn sm" onClick={() => setEdit(r)}>Editar</button>]]} /></section>
+        ['', (r) => <DropdownActions label={`Ações do template ${String(r.code)}`} actions={[{ id: 'edit', label: 'Editar', execute: () => setEdit(r) }]} />]]} /></section>
       <section className="card"><h2>Entregas de e-mail</h2><DataTable rows={d.data} error={d.error?.message} cols={[['Quando', (r) => dateTime(String(r.created_at))], ['Evento', (r) => String(r.event_code)], ['Para', (r) => String(r.to_address)],
         ['Status', (r) => String(r.status)], ['Tentativas', (r) => String(r.attempts)], ['Erro', (r) => String(r.last_error || '')],
-        ['', (r) => r.status === 'failed' ? <button className="btn sm" onClick={() => run(async () => { await post(`/admin/notification-deliveries/${r.id}/retry`); d.reload(); }, 'Reenvio solicitado.')}>Reenviar</button> : null]]} /></section>
+        ['', (r) => r.status === 'failed' ? <DropdownActions label={`Ações da entrega ${String(r.id)}`} actions={[{ id: 'retry', label: 'Reenviar', execute: () => run(async () => { await post(`/admin/notification-deliveries/${r.id}/retry`); d.reload(); }, 'Reenvio solicitado.') }]} /> : null]]} /></section>
     </div>
   );
 }
@@ -360,10 +358,10 @@ export function Lgpd() {
       {msg}
       <section className="card"><h2>Solicitações LGPD</h2><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Usuário', (r) => String(r.username)], ['Tipo', (r) => DATA_REQUEST_TYPE[String(r.request_type)] ?? 'Outro'], ['Detalhes', (r) => String(r.details)],
         ['Status', (r) => DATA_REQUEST_STATUS[String(r.status)] ?? 'Indefinido'], ['Criada', (r) => dateTime(String(r.created_at))],
-        ['', (r) => ['open', 'in_progress'].includes(String(r.status)) && r.execution_state !== 'cleanup_pending' ? <div className="row">{(['in_progress', 'completed', 'rejected'] as const).filter((s) => r.request_type !== 'deletion' || s !== 'completed').map((s) => <button key={s} className="btn sm" onClick={async () => {
-          const resolution = await ask({ title: `Solicitação LGPD: ${DR_STATUS_PT[s]}`, label: 'Registro da resolução', confirm: DR_STATUS_PT[s], danger: s === 'rejected' });
-          if (resolution) run(async () => { await post(`/admin/data-requests/${r.id}/resolve`, { status: s, resolution }); list.reload(); }, 'Atualizado.');
-        }}>{DR_STATUS_PT[s]}</button>)}</div> : String(r.resolution || '')]]} /></section>
+        ['', (r) => ['open', 'in_progress'].includes(String(r.status)) && r.execution_state !== 'cleanup_pending' ? <DropdownActions label={`Ações da solicitação de ${String(r.username)}`} actions={(['in_progress', 'completed', 'rejected'] as const).filter((status) => r.request_type !== 'deletion' || status !== 'completed').map((status) => ({ id: status, label: DR_STATUS_PT[status], execute: async () => {
+          const resolution = await ask({ title: `Solicitação LGPD: ${DR_STATUS_PT[status]}`, label: 'Registro da resolução', confirm: DR_STATUS_PT[status], danger: status === 'rejected' });
+          if (resolution) run(async () => { await post(`/admin/data-requests/${r.id}/resolve`, { status, resolution }); list.reload(); }, 'Atualizado.');
+        } }))} /> : String(r.resolution || '')]]} /></section>
       {askDialog}
     </div>
   );

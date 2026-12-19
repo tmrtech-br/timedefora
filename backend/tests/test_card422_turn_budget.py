@@ -124,10 +124,11 @@ def test_zero_while_sessions_used_the_relay_is_distrusted(world, freeze, analyti
     api, _, sid = active(world, freeze)
     seed_usage(295 * GB)
     with tx() as conn:
+        assert turn.reserve_budget(conn, sid, timeutil.now(), timeutil.now() + timedelta(hours=1))
         turn.report_usage(conn, sid, uuid.uuid4(), True, 123)
     analytics.return_value = graphql(0)
     assert turn.refresh_measurement() is False
-    assert month_total() == 295 * GB
+    assert month_total() == 295 * GB + 6 * GB  # a reserva da sessão entra no cálculo antigo
 
 
 def test_last_good_measurement_lasts_at_most_6_hours(world, freeze, analytics):

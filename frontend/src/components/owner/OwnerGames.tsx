@@ -17,7 +17,7 @@ import {
 import gamesStyles from '@/components/admin/Games.module.css';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
-import { DataTable, fromLocalInput, NewRecord, useAction, useDelete } from '@/components/admin/common';
+import { DataTable, DropdownActions, fromLocalInput, NewRecord, useAction, useDelete } from '@/components/admin/common';
 import { EMPTY_GAME, GameRegistrationFields, gameRegistrationBody } from '@/components/admin/Games';
 import DateTimeField, { isLocalDateTime } from '@/components/admin/DateTimeField';
 import { ConsolePicker, type OwnerConsole } from './shared';
@@ -349,8 +349,10 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
       <DataTable limit={3} rows={games.data.assignments} empty="Nenhum período cadastrado."
         cols={[['Jogo', (a) => a.title.replace(/ \(aguardando validação\)$/, '')], ['De', (a) => dateTime(a.starts_at)], ['Até', (a) => dateTime(a.ends_at)],
           ['Situação', (a) => a.status === 'pending_review' ? 'Período aguardando aprovação' : a.game_status === 'draft' ? 'Jogo em revisão' : 'Período ativo'],
-          ['', (a) => !locked && <button className="btn sm danger" onClick={() => deletion.remove(`/owner/consoles/${current.id}/games/${a.id}`, `Excluir o período de ${a.title}?`,
-            (request) => run(async () => { await request(); await games.reload(); }, 'Período excluído.'), 'Não é possível excluir um período com reservas.')}>Excluir</button>]]} />
+          ['', (a) => !locked && <DropdownActions label={`Ações do período de ${a.title}`} actions={[
+            { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/consoles/${current.id}/games/${a.id}`, `Excluir o período de ${a.title}?`,
+              (request) => run(async () => { await request(); await games.reload(); }, 'Período excluído.'), 'Não é possível excluir um período com reservas.') },
+          ]} />]]} />
       {games.data.assignments.length > 0 && <p className="small muted" style={{ margin: 0 }}>Depois da aprovação e dos testes, reconheça cada jogo na aba Detectar jogo
         para o sistema abrir e confirmar o jogo sozinho a cada aluguel.</p>}
       {owned.length > 0 && <div className="owner-games-owned">
@@ -359,9 +361,11 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
         <DataTable limit={3} rows={owned} cols={[['Jogo', (g) => g.title], ['Status', (g) => <><StatusPill status={g.status ?? 'draft'} />
           {g.revision_status === 'pending' && <p className="small">Alteração aguardando análise</p>}
           {g.revision_status === 'rejected' && <p className="small">Alteração recusada: {g.revision_notes}</p>}</>],
-          ['', (g) => !locked && <div className="row"><button className="btn sm" onClick={() => setEditingGame(g.id)}><Pencil size={14} aria-hidden /> Editar jogo</button>
-            <button className="btn sm danger" onClick={() => deletion.remove(`/owner/consoles/${current.id}/game-drafts/${g.id}`, `Excluir o jogo ${g.title}?`,
-            (request) => run(async () => { await request(); await games.reload(); }, 'Jogo excluído.'), 'Os períodos deste jogo também são removidos.')}>Excluir jogo</button></div>]]} /></div>}
+          ['', (g) => !locked && <DropdownActions label={`Ações do jogo ${g.title}`} actions={[
+            { id: 'edit', label: 'Editar jogo', execute: () => setEditingGame(g.id) },
+            { id: 'delete', label: 'Excluir jogo', execute: () => deletion.remove(`/owner/consoles/${current.id}/game-drafts/${g.id}`, `Excluir o jogo ${g.title}?`,
+              (request) => run(async () => { await request(); await games.reload(); }, 'Jogo excluído.'), 'Os períodos deste jogo também são removidos.') },
+          ]} />]]} /></div>}
       {actions && <div className="owner-step-actions">{actions}</div>}
     </div>}
   </section>;

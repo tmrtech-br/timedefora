@@ -10,7 +10,7 @@ import { get, post } from '@/lib/api';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money, PAYMENT_STATUS } from '@/lib/format';
-import { DataTable, useAction, useAsk } from './common';
+import { DataTable, DropdownActions, useAction, useAsk } from './common';
 
 type R = Record<string, unknown>;
 type Sum = { daily?: { day: string; gross_cents: number; refunds_cents: number }[]; payments_by_status?: { status: string; count: number; amount_cents: number }[];
@@ -138,19 +138,18 @@ export default function Finance() {
       })()}
       <section className="card"><h2>Pagamentos</h2><DataTable limit={5} rows={pays.data} error={pays.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Usuário', (r) => String(r.username)],
         ['Provedor', (r) => label_of(PROVIDER, r.provider)], ['Valor', (r) => money(Number(r.amount_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={PAYMENT_STATUS} />],
-        ['', (r) => <div className="row">{r.status === 'approved' && <button className="btn sm" onClick={async () => {
-          const max = Number(r.amount_cents) / 100;
-          const v = await ask({ title: `Reembolsar ${String(r.reservation_code)}?`, label: 'Valor do reembolso (R$)', inputMode: 'decimal', minLength: 1,
-            defaultValue: max.toFixed(2).replace('.', ','), confirm: 'Continuar', message: `Pago: ${money(Number(r.amount_cents))}. Para reembolso parcial, informe um valor menor.`,
-            validate: (x) => { const n = Number(x.replace(',', '.')); return !Number.isFinite(n) || n <= 0 ? 'Informe um valor maior que zero.' : n > max ? `O máximo é ${money(Number(r.amount_cents))}.` : null; } });
-          if (v === null) return;
-          const reason = await ask({ title: 'Motivo do reembolso', label: 'Motivo (registrado na auditoria)', danger: true, confirm: `Reembolsar R$ ${v}` });
-          if (reason) {
-            const intent_id = crypto.randomUUID();
-            run(async () => { await post(`/admin/payments/${r.id}/refund`, { amount_cents: Math.round(Number(v.replace(',', '.')) * 100), reason, intent_id }); pays.reload(); refunds.reload(); }, 'Reembolso processado.');
-          }
-        }}>Reembolsar</button>}
-          {r.provider === 'mercadopago' && <button className="btn sm" onClick={() => run(async () => { await post(`/admin/payments/${r.id}/reconcile`); pays.reload(); }, 'Conciliado.')}>Conciliar</button>}</div>]]} /></section>
+        ['', (r) => r.status === 'approved' || r.provider === 'mercadopago' ? <DropdownActions label={`Ações do pagamento ${String(r.reservation_code)}`} actions={[
+          ...(r.status === 'approved' ? [{ id: 'refund', label: 'Reembolsar', execute: async () => {
+            const max = Number(r.amount_cents) / 100;
+            const v = await ask({ title: `Reembolsar ${String(r.reservation_code)}?`, label: 'Valor do reembolso (R$)', inputMode: 'decimal', minLength: 1,
+              defaultValue: max.toFixed(2).replace('.', ','), confirm: 'Continuar', message: `Pago: ${money(Number(r.amount_cents))}. Para reembolso parcial, informe um valor menor.`,
+              validate: (x) => { const n = Number(x.replace(',', '.')); return !Number.isFinite(n) || n <= 0 ? 'Informe um valor maior que zero.' : n > max ? `O máximo é ${money(Number(r.amount_cents))}.` : null; } });
+            if (v === null) return;
+            const reason = await ask({ title: 'Motivo do reembolso', label: 'Motivo (registrado na auditoria)', danger: true, confirm: `Reembolsar R$ ${v}` });
+            if (reason) { const intent_id = crypto.randomUUID(); run(async () => { await post(`/admin/payments/${r.id}/refund`, { amount_cents: Math.round(Number(v.replace(',', '.')) * 100), reason, intent_id }); pays.reload(); refunds.reload(); }, 'Reembolso processado.'); }
+          } }] : []),
+          ...(r.provider === 'mercadopago' ? [{ id: 'reconcile', label: 'Conciliar', execute: () => run(async () => { await post(`/admin/payments/${r.id}/reconcile`); pays.reload(); }, 'Conciliado.') }] : []),
+        ]} /> : null]]} /></section>
       <section className="card"><h2>Reembolsos</h2><DataTable limit={5} rows={refunds.data} error={refunds.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Valor', (r) => money(Number(r.amount_cents))], ['Motivo', (r) => String(r.reason)], ['Status', (r) => label_of(REFUND_STATUS, r.status)]]} /></section>
       <section className="card"><h2>Webhooks recebidos</h2><DataTable limit={5} rows={hooks.data} error={hooks.error?.message} cols={[['Recebido', (r) => dateTime(String(r.received_at))], ['Provedor', (r) => label_of(PROVIDER, r.provider)], ['Recurso', (r) => String(r.resource_id)],
         ['Assinatura', (r) => (r.signature_valid ? 'válida' : 'inválida')], ['Processamento', (r) => label_of(WEBHOOK_STATUS, r.processing_status)], ['Erro', (r) => String(r.error || '')]]} /></section>

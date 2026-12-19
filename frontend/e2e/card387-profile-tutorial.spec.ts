@@ -1,3 +1,4 @@
+import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
 
 const consoleId = '11111111-1111-1111-1111-111111111111';
@@ -20,7 +21,7 @@ async function setup(page: Page, platform: 'PS5' | 'PS4') {
     return route.fulfill({ status: 200, json: [] });
   });
   await page.goto('/proprietario#cadastro');
-  await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+  await continueOwnerRegistration(page);
 }
 
 test('etapa de uso anuncia os estados concluído e pendente', async ({ page }) => {

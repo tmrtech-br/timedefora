@@ -369,8 +369,10 @@ def report_usage(conn, sid, report_id, via_relay, byte_count):
         return
     _session(conn, month, sid)
     # Card 422: o relato do navegador é só informativo. Nunca entra no total do mês,
-    # senão um único POST esgotaria o teto para todos.
-    conn.execute('update turn_session_usage set reported_bytes=reported_bytes+%s where month=%s and session_id=%s',
+    # senão um único POST esgotaria o teto para todos. O acumulado guardado também é
+    # limitado à reserva da sessão, para não distorcer o painel.
+    conn.execute('update turn_session_usage set reported_bytes=least(reported_bytes+%s, reserved_bytes) '
+                 'where month=%s and session_id=%s',
                  (byte_count, month, sid))
 
 
