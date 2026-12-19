@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Alert, Field, Modal } from '@/components/ui';
 import { del, safeErrorMessage, type ApiError } from '@/lib/api';
 import cards from '@/components/ResponsiveTable.module.css';
@@ -95,8 +96,6 @@ export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows, co
 
 export const DataTable = ScrollableDataGrid;
 
-const DROPDOWN_LOADING_VALUE = '__dropdown_action_loading__';
-
 export type DropdownActionItem = {
   id: string;
   label: string;
@@ -104,86 +103,90 @@ export type DropdownActionItem = {
   disabled?: boolean;
 };
 
-export function DropdownActions({
-  actions,
-  disabled,
-  loading = false,
-  loadingLabel = 'Executando…',
-  placeholder = 'Selecione uma ação',
-  label = 'Selecionar ação',
-}: {
+export function DropdownActions({ actions, disabled, loading = false, loadingLabel = 'Executando…', label = 'Ações', placeholder }: {
   actions: DropdownActionItem[];
   disabled?: boolean;
   loading?: boolean;
   loadingLabel?: string;
-  placeholder?: string;
   label?: string;
+  placeholder?: string;
 }) {
   const [running, setRunning] = useState(false);
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
+  const isLoading = running || loading;
+  const isDisabled = Boolean(disabled || isLoading);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
 
-  const isLoading = running || loading;
-  const isDisabled = Boolean(disabled || isLoading);
+  useEffect(() => {
+    if (!position) return;
+    const focusFirst = window.setTimeout(() => menu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus(), 0);
+    const dismiss = (event: PointerEvent) => {
+      if (!trigger.current?.contains(event.target as Node) && !menu.current?.contains(event.target as Node)) setPosition(null);
+    };
+    const close = () => setPosition(null);
+    document.addEventListener('pointerdown', dismiss);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.clearTimeout(focusFirst);
+      document.removeEventListener('pointerdown', dismiss);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [position]);
 
-  function handleChange(event: ChangeEvent<HTMLSelectElement>) {
-    const nextId = event.target.value;
-    if (event.currentTarget) event.currentTarget.value = '';
-    if (!nextId || isDisabled || inFlightRef.current) return;
-
-    const action = actions.find((item) => item.id === nextId && !item.disabled);
-    if (!action) return;
-
+  function execute(action: DropdownActionItem) {
+    if (isDisabled || inFlightRef.current || action.disabled) return;
+    setPosition(null);
     inFlightRef.current = true;
     try {
       const result = action.execute();
       if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
         setRunning(true);
-        Promise.resolve(result)
-          .catch(() => { /* erros tratados pelo fluxo da ação */ })
-          .finally(() => {
-            inFlightRef.current = false;
-            if (mountedRef.current) setRunning(false);
-          });
-      } else {
-        inFlightRef.current = false;
-      }
+        Promise.resolve(result).catch(() => { /* erros tratados pelo fluxo da ação */ }).finally(() => {
+          inFlightRef.current = false;
+          if (mountedRef.current) setRunning(false);
+        });
+      } else inFlightRef.current = false;
     } catch {
       inFlightRef.current = false;
       if (mountedRef.current) setRunning(false);
     }
   }
 
-  return (
-    <div className={`dropdown-actions${isLoading ? ' is-loading' : ''}`}>
-      <select
-        className={`btn sm dropdown-actions-select${isLoading ? ' is-loading' : ''}`}
-        aria-label={label}
-        aria-busy={isLoading || undefined}
-        value={isLoading ? DROPDOWN_LOADING_VALUE : ''}
-        disabled={isDisabled}
-        onChange={handleChange}
-      >
-        <option value="">{placeholder}</option>
-        {isLoading && <option value={DROPDOWN_LOADING_VALUE} disabled>{loadingLabel}</option>}
-        {actions.map((action) => (
-          <option key={action.id} value={action.id} disabled={action.disabled}>
-            {action.label}
-          </option>
-        ))}
-      </select>
-      {isLoading && (
-        <span className="dropdown-actions-indicator" role="status" aria-live="polite" aria-label={loadingLabel}>
-          <span className="dropdown-actions-spinner spin" aria-hidden="true" />
-        </span>
-      )}
-    </div>
-  );
+  function openMenu() {
+    if (position) { setPosition(null); return; }
+    const rect = trigger.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = Math.min(240, window.innerWidth - 16);
+    const estimatedHeight = Math.min(actions.length * 44 + 16, window.innerHeight - 16);
+    setPosition({ left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)), top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - estimatedHeight - 8)) });
+  }
+
+  return <div className={`dropdown-actions${isLoading ? ' is-loading' : ''}`}>
+    <button ref={trigger} type="button" className="btn sm dropdown-actions-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(position)} aria-busy={isLoading || undefined} disabled={isDisabled} onClick={openMenu}>{placeholder ? placeholder : <span aria-hidden="true">•••</span>}</button>
+    {isLoading && <span className="dropdown-actions-indicator" role="status" aria-live="polite" aria-label={loadingLabel}><span className="dropdown-actions-spinner spin" aria-hidden="true" /></span>}
+    {position && createPortal(<div ref={menu} className="dropdown-actions-menu" role="menu" style={{ top: position.top, left: position.left }} onKeyDown={(event) => {
+      if (event.key === 'Escape') { event.preventDefault(); setPosition(null); trigger.current?.focus(); }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        const items = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
+        if (!items.length) return;
+        const current = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[next].focus();
+      }
+      if (event.key === 'Tab') setPosition(null);
+    }}>{actions.map((action) => <button key={action.id} type="button" role="menuitem" disabled={action.disabled} onClick={() => execute(action)}>{action.label}</button>)}</div>, document.body)}
+  </div>;
 }
 
 /** Lista suspensa com marcação múltipla (aparência de <select>, sem caixa com rolagem). */
