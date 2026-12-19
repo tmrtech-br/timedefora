@@ -653,6 +653,8 @@ def register_installed_game(
         if len(plat_rows) != len(unique_platforms):
             raise AppError(422, 'invalid_platform', 'Plataforma inválida.')
 
+        from .catalog import invalidate_after_commit  # import tardio: evita ciclo
+        invalidate_after_commit(conn)  # cadastro de jogo novo (rascunho) entra no catálogo só depois de publicado; mantém o cache coerente
         game = one(conn, '''insert into games(
                 slug, title, short_description, description, cover_url, banner_url, trailer_url,
                 trailer_licensed, age_rating, release_date, requirements, status,

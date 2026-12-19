@@ -114,3 +114,18 @@ def test_invalidate_after_commit_waits_for_commit(monkeypatch):
     assert invalidated == [] and len(actions) == 1
     actions[0]()
     assert invalidated == [1]
+
+
+def test_owner_case_is_normalized_and_random_owners_cannot_evict_main(monkeypatch):
+    loads = []
+    monkeypatch.setattr(catalog, '_published_games', lambda conn, owner, off: loads.append(owner) or [{'id': 'x'}])
+    monkeypatch.setattr(catalog, 'disabled_platforms', lambda conn: [])
+    catalog.published_games(None)                     # lista completa (balde main)
+    catalog.published_games(None, owner='Ana'); catalog.published_games(None, owner=' ANA ')
+    assert loads == ['', 'Ana']                       # caixa/espacos: mesma entrada
+    for i in range(200):                               # cliente varrendo owners aleatorios
+        catalog.published_games(None, owner=f'rand{i}')
+    assert len([k for k in catalog._shared_cache if k[0] == 'owner']) <= 16
+    before = len(loads)
+    catalog.published_games(None)                     # a lista completa continua em cache
+    assert len(loads) == before

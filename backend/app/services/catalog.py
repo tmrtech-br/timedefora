@@ -32,7 +32,9 @@ def clear_card_cache() -> None:
 _shared_cache: dict[tuple, tuple[float, object]] = {}
 _shared_lock = threading.Lock()
 _shared_epoch = 0
-_SHARED_MAX_ENTRIES = 64
+# Limite por balde: o filtro `owner` vem de query pública; chaves aleatórias só podem girar o balde 'owner'
+# e nunca expulsam a lista completa, rótulos e popularidade (balde 'main').
+_SHARED_MAX_ENTRIES = {'main': 64, 'owner': 16}
 
 
 def catalog_cache_ttl() -> float:
@@ -62,11 +64,11 @@ def invalidate_after_commit(conn) -> None:
         invalidate_catalog_cache()
 
 
-def _shared(key: tuple, loader):
+def _shared(key: tuple, loader, bucket: str = 'main'):
     ttl = catalog_cache_ttl()
     if ttl <= 0:
         return loader()
-    key = (*key, settings_generation())
+    key = (bucket, *key, settings_generation())
     mono = time.monotonic()
     with _shared_lock:
         hit = _shared_cache.get(key)
@@ -76,8 +78,9 @@ def _shared(key: tuple, loader):
     value = loader()
     with _shared_lock:
         if epoch == _shared_epoch:   # uma invalidação durante a leitura descarta o resultado
-            if len(_shared_cache) >= _SHARED_MAX_ENTRIES:
-                _shared_cache.pop(next(iter(_shared_cache)))
+            same = [k for k in _shared_cache if k[0] == bucket]
+            if len(same) >= _SHARED_MAX_ENTRIES[bucket]:
+                _shared_cache.pop(same[0])
             _shared_cache[key] = (mono, copy.deepcopy(value))
     return value
 
@@ -312,7 +315,10 @@ def registered_owners(conn) -> list[str]:
 def published_games(conn, owner: str = '') -> list[dict]:
     """Jogos publicados, exceto os que só existem em plataformas desligadas nos Parâmetros."""
     off = disabled_platforms(conn)
-    return _shared(('games', owner.strip(), tuple(off)), lambda: _published_games(conn, owner, off))
+    # lower(): o SQL compara lower(btrim(username)) = lower(owner); a chave normalizada junta variações de caixa.
+    owner_key = owner.strip().lower()
+    return _shared(('games', owner_key, tuple(off)), lambda: _published_games(conn, owner, off),
+                   bucket='owner' if owner_key else 'main')
 
 
 def _published_games(conn, owner: str, off: list) -> list[dict]:
