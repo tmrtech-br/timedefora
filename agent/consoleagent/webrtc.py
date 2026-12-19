@@ -809,9 +809,13 @@ class WebRtcHub:
         if getattr(n12, 'enabled', False) is True:
             from .n12_policy import offer_has_h264
             if not offer_has_h264(offer.get('sdp')):
-                log.warning('event=n12.decisao modo=recusado motivo=codec_incompativel')
-                raise N12CodecUnavailable('A oferta não contém H.264 compatível com a conexão.')
-            host_sample = await n12_host_sample()
+                if getattr(n12, 'enabled_explicit', False):
+                    log.warning('event=n12.decisao modo=recusado motivo=codec_incompativel')
+                    raise N12CodecUnavailable('A oferta não contém H.264 compatível com a conexão.')
+                log.info('event=n12.decisao modo=legado motivo=codec_incompativel')
+                n12 = None
+            else:
+                host_sample = await n12_host_sample()
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())
         async with lock:
             n12_context = None

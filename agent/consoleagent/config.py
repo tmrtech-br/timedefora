@@ -32,14 +32,16 @@ class N12Config:
     estimador_inicio_seconds: float = 10.0
     estimador_sustentado_seconds: float = 20.0
     relay_cap_kbps: int = 4500
+    enabled_explicit: bool = field(default=False, init=False, repr=False, compare=False)
 
     @classmethod
     def from_local(cls, raw):
         if raw is None:
             return cls()
-        if not isinstance(raw, dict) or set(raw) - set(cls.__dataclass_fields__):
+        if not isinstance(raw, dict) or set(raw) - {name for name, option in cls.__dataclass_fields__.items() if option.init}:
             raise ConfigError('n12_auto_video deve conter apenas opções conhecidas.')
         value = cls(**raw)
+        object.__setattr__(value, 'enabled_explicit', 'enabled' in raw)
         if type(value.enabled) is not bool:
             raise ConfigError('n12_auto_video.enabled deve ser booleano.')
         if type(value.n12_estimador_teto) is not bool:

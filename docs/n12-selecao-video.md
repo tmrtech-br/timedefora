@@ -1,6 +1,8 @@
 # Seleção experimental de vídeo N12
 
-O N12 fica ligado por padrão para consoles PS5 PSN, inclusive novos e sem entrada em `consoles`. Para desativá-lo por console, configure `"n12_auto_video": {"enabled": false}`; uma configuração N12 inválida também desativa o N12 para esse console. A alteração afeta novas conexões e não altera uma conexão já em andamento. As flags `n12_estimador_teto` e `n12_relay_cap` continuam desligadas por padrão.
+O N12 fica ligado por padrão para consoles PS5 PSN, inclusive novos e sem entrada em `consoles`. Para desativá-lo por console, configure `"n12_auto_video": {"enabled": false}`; uma configuração N12 inválida também desativa o N12 para esse console. A alteração afeta novas conexões e não altera uma conexão já em andamento. As flags `n12_estimador_teto` e `n12_relay_cap` continuam desligadas por padrão. Se a oferta não contiver H.264 ativo, a ativação padrão usa a negociação legada; com `enabled: true` explícito, a oferta é recusada por codec incompatível.
+
+A admissão N12 pode recusar uma nova conexão com `n12_capacidade_host` quando não há capacidade NVENC nem CPU suficiente para o fallback; telemetria ausente também não comprova capacidade. Com capacidade disponível, os limites permitem uma sessão: até quatro unidades de 30 FPS ou duas sessões de 60 FPS, compartilhadas no processo. A capacidade real depende da carga do host e não é garantida apenas pela contagem.
 
 Parâmetros opcionais: `cpu_limit` (70%), `nvenc_limit` (60%), `loss_percent` (10%), `rtt_ms` (500), `bad_seconds` (10), `good_seconds` (30), `cooldown_seconds` (60) e `max_sample_gap` (2). Os tempos mínimos de degradação, recuperação e intervalo entre mudanças são 10, 30 e 60 segundos. A admissão usa o maior de três intervalos de um segundo de CPU, coletados antes do bloqueio de negociação; amostras ausentes ou com mais de cinco segundos não provam capacidade. O feedback precisa estar recente para acionar uma troca.
 

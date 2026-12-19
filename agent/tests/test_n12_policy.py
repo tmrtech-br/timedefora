@@ -129,7 +129,7 @@ async def test_no_h264_rejects_only_new_connection_when_enabled(monkeypatch):
     monkeypatch.setattr(hub, '_answer', answer)
     offer = {'sdp': ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
                      'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n'), 'type': 'offer'}
-    link = SimpleNamespace(n12_auto_video=N12Config(enabled=True))
+    link = SimpleNamespace(n12_auto_video=N12Config.from_local({'enabled': True}))
     with pytest.raises(N12CodecUnavailable) as error:
         await hub.answer('c1', 'new', offer, link)
     assert error.value.code == 'n12_codec_incompativel'
@@ -1142,3 +1142,68 @@ def test_n12_padrao_aplicado_ao_runtime_ps5(local, expected, monkeypatch):
     assert (n12 is not None and n12.enabled) is expected
     if n12 is not None:
         assert not n12.n12_estimador_teto and not n12.n12_relay_cap
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('config', [None, {}, {'cpu_limit': 65}, {'enabled': False}])
+async def test_oferta_vp8_usa_legado_quando_n12_padrao_ou_desligado(monkeypatch, config):
+    from types import SimpleNamespace
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from aiortc.sdp import SessionDescription
+    from consoleagent.config import N12Config
+    from consoleagent.webrtc import WebRtcHub
+    async def noop(*args): pass
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
+    link = SimpleNamespace(running=True, video_fps=30, video_frame=lambda: None,
+                           n12_auto_video=N12Config.from_local(config))
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    hub = WebRtcHub(ice_servers=[], audio=False)
+    try:
+        peer.addTransceiver('video', direction='recvonly')
+        offer = SessionDescription.parse((await peer.createOffer()).sdp)
+        offer.media[0].rtp.codecs = [codec for codec in offer.media[0].rtp.codecs
+                                     if codec.mimeType.lower() == 'video/vp8']
+        offer.media[0].fmt = [codec.payloadType for codec in offer.media[0].rtp.codecs]
+        answer, _ = await hub.answer('c1', 's1', {'type': 'offer', 'sdp': str(offer)}, link)
+        assert SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0].mimeType.lower() == 'video/vp8'
+        assert 'n12_slot' not in hub.peers['c1']
+    finally:
+        await hub.close('c1')
+        for entry in hub._closing.get('c1', ()): await entry['closing_task']
+        await peer.close()
+
+
+@pytest.mark.parametrize('fps', [30, 60])
+def test_admissao_primeira_sessao_com_capacidade(fps):
+    from consoleagent.config import N12Config
+    from consoleagent.n12_policy import initial_admission
+    from consoleagent.n12_slots import NvencSlots
+    state, _, slot = initial_admission(compatible=None, fps=fps, cpu_percent=20, nvenc_percent=10,
+                                      slots=NvencSlots(), config=N12Config(), now=1)
+    assert state.mode == 'nvenc' and slot is not None
+    slot.release()
+
+
+def test_padrao_ligado_nao_altera_runtime_com_sessao_ativa(monkeypatch):
+    from fastapi.testclient import TestClient
+    from consoleagent.config import AgentConfig
+    import consoleagent.server as server
+    monkeypatch.setattr(server, 'target_from', lambda *args: None)
+    cfg = AgentConfig(api_url='http://127.0.0.1:8000', agent_token='x', api_to_agent_token='token',
+                      consoles={'c1': {'n12_auto_video': {'enabled': False}}}, ps5_psn_native_enabled=True)
+    app = server.create_app(cfg)
+    body = {'poll_only': True, 'method': 'remote_play_native',
+            'target': {'route': 'internet_psn', 'platform_code': 'PS5',
+                       'ps5_association': {'test': True}, 'psn_account_id': 'test'}}
+    client = TestClient(app)
+    headers = {'Authorization': 'Bearer token'}
+    assert client.post('/v1/consoles/c1/connect', json=body, headers=headers).status_code == 200
+    runtime = app.state.runtimes['c1']
+    link = runtime.link
+    assert link.n12_auto_video is None
+    runtime.session_id = 'sessao-ativa'
+    cfg.consoles['c1'].pop('n12_auto_video')
+    assert client.post('/v1/consoles/c1/connect', json=body, headers=headers).status_code == 200
+    assert app.state.runtimes['c1'] is runtime and runtime.link is link
+    assert runtime.session_id == 'sessao-ativa' and link.n12_auto_video is None
