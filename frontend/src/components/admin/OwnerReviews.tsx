@@ -9,7 +9,7 @@ import { CLOUD_STATUS_LABEL, type CloudBindingSummary } from '@/lib/ps5Cloud';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
-import { DataTable, useAction } from './common';
+import { DataTable, DropdownActions, useAction } from './common';
 import { GameSummary, type Game } from './Games';
 import LaunchScripts from '@/components/LaunchScripts';
 import { CalendarClock, Check, CircleDashed, Eye, Gamepad2, Gavel, LayoutGrid, Network, Radio, UserRound } from 'lucide-react';
@@ -394,7 +394,7 @@ function GameChanges() {
       ['Jogo', (r) => <span style={{ overflowWrap: 'anywhere' }}>{r.title}</span>],
       ['Console', (r) => <span style={{ overflowWrap: 'anywhere' }}>{r.console_name}</span>],
       ['Enviado em', (r) => dateTime(r.submitted_at)],
-      ['Ações', (r) => <button type="button" className="btn sm primary" style={{ height: 'auto', minHeight: 30, paddingBlock: 5, whiteSpace: 'normal' }} onClick={() => setInspecting(r)}>Conferir alteração</button>],
+      ['Ações', (r) => <DropdownActions label={`Ações de ${r.title}`} actions={[{ id: 'inspect', label: 'Conferir alteração', execute: () => setInspecting(r) }]} />],
     ]} />
     {inspecting && <Modal title={`Alteração de ${inspecting.title}`} onClose={() => setInspecting(undefined)} allowEscape>
       <GameChangeDecision key={inspecting.revision_id} change={inspecting} onDone={() => { setInspecting(undefined); void changes.reload(); }} />
@@ -463,7 +463,7 @@ export default function OwnerReviews() {
           ['O que falta validar', (r) => { const todo = reviewChecks(r).filter((x) => !x.ok);
             return todo.length ? <div className="review-missing" style={{ maxWidth: '100%' }}>{todo.map((x) => <span key={x.id} className="pill amber" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: '100%' }} title={x.detail}>{x.label}</span>)}</div>
               : <span className="pill green" style={{ whiteSpace: 'normal', maxWidth: '100%' }}>Pronto para aprovar</span>; }],
-          ['Ações', (r) => <button type="button" className="btn sm primary" aria-label={`Ver cadastro de ${r.name}`} onClick={() => setOpened(r.id)}><Eye size={14} aria-hidden />Ver</button>],
+          ['Ações', (r) => <DropdownActions label={`Ações de ${r.name}`} actions={[{ id: 'view', label: 'Ver cadastro', execute: () => setOpened(r.id) }]} />],
         ]} />
       </section>
       <GameChanges />
@@ -476,7 +476,7 @@ export default function OwnerReviews() {
           ['Proprietário', (r) => <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}><div>{r.owner_name || r.owner_username}</div><small className="dim">{r.owner_email}</small></div>],
           ['Jogos pendentes', (r) => <div className="review-missing" style={{ maxWidth: '100%' }}>{r.games.map((g) => <span key={g.game_id} className="pill amber" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: '100%' }}>{g.title}</span>)}</div>],
           ['Enviado em', (r) => r.games[0]?.submitted_at ? dateTime(r.games[0].submitted_at) : '—'],
-          ['Ações', (r) => <button type="button" className="btn sm primary" style={{ height: 'auto', minHeight: 30, paddingBlock: 5, whiteSpace: 'normal' }} aria-label={`Conferir reconhecimentos de ${r.name}`} onClick={() => setInspecting(r)}><Eye size={14} aria-hidden />Conferir</button>],
+          ['Ações', (r) => <DropdownActions label={`Ações dos reconhecimentos de ${r.name}`} actions={[{ id: 'inspect', label: 'Conferir reconhecimentos', execute: () => setInspecting(r) }]} />],
         ]} />
       </section>
       {selected && <Modal title="Análise do cadastro" onClose={() => setOpened(undefined)} allowEscape>

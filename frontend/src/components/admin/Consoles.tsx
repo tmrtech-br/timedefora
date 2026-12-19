@@ -230,8 +230,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
     </form>
     <DataTable rows={assignments.data} error={assignments.error?.message ?? games.error?.message} empty="Nenhum vínculo na agenda."
       cols={[[ 'Jogo', (r) => <>{r.game_title}{c.platform_code === 'PS5' && <small className="muted"> · {r.detection_approved ? 'Detecção aprovada' : 'Aguardando detecção'}</small>}</> ], ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
-        ['Ações', (r) => canDelete && <button type="button" className="btn sm danger" disabled={busy || linking}
-          aria-label={`Excluir vínculo de ${r.game_title} no console ${c.name}`} onClick={async () => {
+        ['Ações', (r) => canDelete && <DropdownActions label={`Ações do vínculo de ${r.game_title} no console ${c.name}`} disabled={busy || linking} actions={[{ id: 'delete', label: 'Excluir vínculo', execute: async () => {
             if (!await confirm({ title: 'Excluir vínculo de jogo', danger: true, confirm: 'Excluir vínculo',
               message: <>Excluir o vínculo de <strong>{r.game_title}</strong> no console <strong>{c.name}</strong> ({c.code}),
                 de {dateTime(r.starts_at)} até {dateTime(r.ends_at)}? O jogo, o console e o histórico serão preservados.</> })) return;
@@ -240,7 +239,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
               void assignments.reload();
               onChange();
             }, 'Vínculo excluído.');
-          }}><Trash2 size={14} aria-hidden />Excluir vínculo</button>]]} />
+          } }]} />]]} />
   </ConsoleSection>;
 }
 

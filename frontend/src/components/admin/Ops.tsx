@@ -8,7 +8,7 @@ import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
 import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
-import { DataTable, fromLocalInput, need, NewRecord, useAction, useAsk, useDelete } from './common';
+import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, useAction, useAsk, useDelete } from './common';
 
 type R = Record<string, unknown>;
 const INPUT_LABEL: Record<string, string> = { gamepad: 'Controle', keyboard_mouse: 'Teclado e mouse' };
@@ -90,13 +90,14 @@ export function Reservations() {
         <input className="btn" aria-label="Buscar por código ou usuário" placeholder="Código ou usuário" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <section className="card"><h2>Reservas</h2><DataTable rows={list.data} error={list.error?.message} cols={[['Código', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`],
         ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`], ['Total', (r) => money(Number(r.total_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />],
-        ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <div className="row">
-          <button className="btn sm danger" onClick={async () => {
+        ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <DropdownActions label={`Ações da reserva ${String(r.code)}`} actions={[
+          { id: 'cancel', label: 'Cancelar', execute: async () => {
             const reason = await ask({ title: `Cancelar a reserva ${r.code}?`, label: 'Justificativa', danger: true, confirm: 'Cancelar e reembolsar',
               message: <>O pagamento de <b>{String(r.username)}</b> será <b>reembolsado</b> e o horário liberado. A justificativa fica na auditoria.</> });
             if (reason) run(async () => { await post(`/admin/reservations/${r.id}/cancel`, { reason, refund: true }); list.reload(); }, 'Cancelada e reembolsada.');
-          }}>Cancelar</button>
-          {['confirmed', 'needs_resolution'].includes(String(r.status)) && <button className="btn sm" onClick={() => setResched({ id: String(r.id), start: '', reason: '' })}>Remarcar</button>}</div> : null]]} /></section>
+          } },
+          ...(['confirmed', 'needs_resolution'].includes(String(r.status)) ? [{ id: 'reschedule', label: 'Remarcar', execute: () => setResched({ id: String(r.id), start: '', reason: '' }) }] : []),
+        ]} /> : null]]} /></section>
       {resched && <Modal title="Remarcar reserva" onClose={() => setResched(null)}>
         <div className="stack">
           <Field label="Novo horário"><input type="datetime-local" value={resched.start} onChange={(e) => setResched({ ...resched, start: e.target.value })} /></Field>

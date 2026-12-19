@@ -20,7 +20,7 @@ import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { dateTime, PLATFORM_SHORT } from '@/lib/format';
-import { DataTable, MultiSelect, need, useAction, useDelete } from './common';
+import { DataTable, DropdownActions, MultiSelect, need, useAction, useDelete } from './common';
 import styles from './Games.module.css';
 
 export type Game = Record<string, unknown> & {
@@ -691,14 +691,13 @@ export default function Games() {
         ['Plataformas', (g) => g.platform_codes.join(', ')], ['Status', (g) => <StatusPill status={g.status} />],
         ...(imageRights ? [['Licença', (g: Game) => LIC[g.commercial_license_status]] as [string, (g: Game) => React.ReactNode]] : []),
         ['Demo', (g) => (g.is_demo ? 'sim' : 'não')], ['Em breve', (g) => (g.is_coming_soon ? <span className="pill amber">em breve</span> : 'não')],
-        ['Ações', (g) => <div className="row">
-          <button className="btn sm" onClick={() => setViewing(g)}>Ver</button>
-          <button className="btn sm" onClick={() => edit(g)}>Editar</button>
-          <button className="btn sm danger" onClick={() => deletion.remove(`/admin/games/${g.id}`, `Excluir ${g.title}?`,
-            (request) => run(async () => { await request(); list.reload(); }, 'Jogo excluído.'))}>Excluir</button>
-          {g.status !== 'published'
-          ? <button className="btn sm primary" onClick={() => run(async () => { await patch(`/admin/games/${g.id}`, { status: 'published' }); list.reload(); }, 'Publicado.')}>Publicar</button>
-          : <button className="btn sm" onClick={() => run(async () => { await patch(`/admin/games/${g.id}`, { status: 'unpublished', resolution: 'keep_existing' }); list.reload(); }, 'Despublicado (reservas mantidas).')}>Despublicar</button>}</div>]]} /></section>
+        ['Ações', (g) => <DropdownActions label={`Ações de ${g.title}`} actions={[
+          { id: 'view', label: 'Ver', execute: () => setViewing(g) },
+          { id: 'edit', label: 'Editar', execute: () => edit(g) },
+          { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/games/${g.id}`, `Excluir ${g.title}?`, (request) => run(async () => { await request(); list.reload(); }, 'Jogo excluído.')) },
+          ...(g.status !== 'published' ? [{ id: 'publish', label: 'Publicar', execute: () => run(async () => { await patch(`/admin/games/${g.id}`, { status: 'published' }); list.reload(); }, 'Publicado.') }]
+            : [{ id: 'unpublish', label: 'Despublicar', execute: () => run(async () => { await patch(`/admin/games/${g.id}`, { status: 'unpublished', resolution: 'keep_existing' }); list.reload(); }, 'Despublicado (reservas mantidas).') }]),
+        ]} />]]} /></section>
     </div>
   );
 }
