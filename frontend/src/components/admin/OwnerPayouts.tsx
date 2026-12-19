@@ -6,7 +6,7 @@ import AdminHeader from './AdminHeader';
 import { post } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
-import { DataTable, useAction } from './common';
+import { DataTable, DropdownActions, useAction } from './common';
 import styles from './OwnerPayouts.module.css';
 
 type Payout = {
@@ -64,7 +64,7 @@ export default function OwnerPayouts() {
           ['Destino', (p) => <DestinationText d={p.destination} kind={p.destination_kind} />],
           ['Situação', (p) => PAYOUT_STATUS[p.status] ?? p.status],
           ['', (p) => p.status === 'awaiting_manual' || p.status === 'failed'
-            ? <button className="btn sm primary" onClick={() => { setPaying(p); setProof(''); setNotes(''); }}>Marcar como pago</button> : null]]} />
+            ? <DropdownActions label={`Ações do repasse de ${p.owner_username}`} actions={[{ id: 'paid', label: 'Marcar como pago', execute: () => { setPaying(p); setProof(''); setNotes(''); } }]} /> : null]]} />
       {paying && <Modal title={`Repasse de ${money(paying.amount_cents)} para ${paying.owner_username}`} onClose={() => setPaying(null)}>
         <div className="stack">
           <Alert inline kind="info"><DestinationText d={paying.destination} kind={paying.destination_kind} /></Alert>

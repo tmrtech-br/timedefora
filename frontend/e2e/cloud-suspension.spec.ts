@@ -34,7 +34,8 @@ async function setup(page: Page, role = 'superadmin', active = true, unavailable
 test('superadmin confirma após conferir console e informar motivo', async ({ page }) => {
   const state = await setup(page);
   await expect(page.getByText(/suspensa até/)).toContainText('12:00:00');
-  await page.getByRole('button', { name: 'Liberar suspensão', exact: true }).click();
+  await page.getByRole('button', { name: 'Ações da suspensão de PS5 Teste' }).click();
+  await page.getByRole('menuitem', { name: 'Liberar suspensão', exact: true }).click();
   await expect(page.getByText(/Confira o console antes/)).toBeVisible();
   const screenshot = test.info().outputPath('confirmacao-suspensao.png');
   await page.screenshot({ path: screenshot });
@@ -45,14 +46,14 @@ test('superadmin confirma após conferir console e informar motivo', async ({ pa
   await expect(confirm).toBeDisabled();
   await page.getByLabel('Motivo da liberação da suspensão').fill('Conferi o console antes de liberar');
   await confirm.click();
-  await expect(page.getByRole('button', { name: 'Liberar suspensão', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Ações da suspensão de PS5 Teste' })).toHaveCount(0);
   expect(state.releases).toEqual([{ reason: 'Conferi o console antes de liberar' }]);
 });
 
 for (const role of ['admin', 'operator']) {
   test(`${role} não consulta nem vê liberação de suspensão`, async ({ page }) => {
     const state = await setup(page, role);
-    await expect(page.getByRole('button', { name: 'Liberar suspensão', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Ações da suspensão de PS5 Teste' })).toHaveCount(0);
     expect(state.queries()).toBe(0);
   });
 }
@@ -60,11 +61,11 @@ for (const role of ['admin', 'operator']) {
 test('sem suspensão ativa não mostra botão', async ({ page }) => {
   const state = await setup(page, 'superadmin', false);
   await expect.poll(state.queries).toBeGreaterThan(0);
-  await expect(page.getByRole('button', { name: 'Liberar suspensão', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Ações da suspensão de PS5 Teste' })).toHaveCount(0);
 });
 
 test('agente indisponível exibe erro sem permitir liberação', async ({ page }) => {
   await setup(page, 'superadmin', true, true);
   await expect(page.getByText('Suspensão cloud: Agente indisponível')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Liberar suspensão', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Ações da suspensão de PS5 Teste' })).toHaveCount(0);
 });

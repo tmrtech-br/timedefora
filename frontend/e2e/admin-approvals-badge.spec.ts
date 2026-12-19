@@ -168,7 +168,8 @@ test('selo atualiza sem recarregar ao recusar cadastro, evita requisições dupl
   expect(reviewRequests).toBeLessThanOrEqual(2);
   const requestsAfterLoad = reviewRequests;
 
-  await page.getByRole('button', { name: 'Ver cadastro de Console 1' }).click();
+  await page.getByRole('button', { name: 'Ações de Console 1' }).click();
+    await page.getByRole('menuitem', { name: 'Ver cadastro' }).click();
   await page.getByRole('tab', { name: 'Decisão' }).click();
   await page.getByLabel('Motivo da recusa / observações').fill('Ajustar horário de funcionamento.');
   await page.getByRole('button', { name: 'Recusar com motivo' }).click();

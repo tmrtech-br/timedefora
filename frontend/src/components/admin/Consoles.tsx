@@ -757,7 +757,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         </ConsoleSection>}
       {!onboarding && <ConsoleSection group={group} title="Histórico de métodos (rollback)" summary={`${c.method_history?.length ?? 0} alterações`}><fieldset disabled={ownerReadOnly} className="owner-readonly-fieldset">
         <DataTable rows={c.method_history ?? []} cols={[['De', (r) => methods?.find((m) => m.method === r.from_method)?.label ?? 'Método anterior'], ['Para', (r) => methods?.find((m) => m.method === r.to_method)?.label ?? 'Método novo'], ['Motivo', (r) => String(r.reason)],
-          ['Quando', (r) => dateTime(String(r.created_at))], ['', (r) => <button className="btn sm" onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/connection/rollback/${r.id}`); onChange(); }, 'Configuração anterior restaurada (requer nova validação).')}>Restaurar</button>]]} /></fieldset></ConsoleSection>}
+          ['Quando', (r) => dateTime(String(r.created_at))], ['', (r) => <DropdownActions label={`Ações da configuração ${String(r.created_at)}`} actions={[{ id: 'restore', label: 'Restaurar', execute: () => run(async () => { await post(`/admin/consoles/${c.id}/connection/rollback/${r.id}`); onChange(); }, 'Configuração anterior restaurada (requer nova validação).') }]} />]]} /></fieldset></ConsoleSection>}
       {!onboarding && onDelete && <ConsoleSection group={group} title="Excluir console" summary={c.active_session ? 'Sessão ativa' : 'Exige confirmação'}>
         
         <p className="small muted" style={{ margin: 0 }}>Remove o console da operação: despublica, arquiva os vínculos futuros e libera capturadora/controle. O histórico (reservas, sessões, auditoria) é mantido.
@@ -977,7 +977,7 @@ export function CloudSuspension({ console: c, onChange }: {
     {showError && <span className="small muted console-cloud-msg" role="status">Suspensão cloud: {safeErrorMessage(suspension.error)}</span>}
     {active && <>
       <span className="small console-cloud-msg">Abertura pela nuvem suspensa até {localUntil} (horário local).</span>
-      <button type="button" className="btn sm" onClick={() => { setReason(''); setOpen(true); }}>Liberar suspensão</button>
+      <DropdownActions label={`Ações da suspensão de ${c.name}`} actions={[{ id: 'release', label: 'Liberar suspensão', execute: () => { setReason(''); setOpen(true); } }]} />
     </>}
     {!open && msg}
     {open && <Modal title={`Liberar suspensão de ${c.name}`} onClose={() => { if (!busy) setOpen(false); }}>

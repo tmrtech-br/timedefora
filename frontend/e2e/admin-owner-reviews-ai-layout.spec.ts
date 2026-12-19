@@ -230,7 +230,8 @@ test.describe('[MEL-259] Card Agente e pré-análise da IA em Admin/Aprovações
     expect(capacityCalls).toBe(0);
 
     // Abre o modal de análise e navega nas abas via teclado (ArrowRight)
-    await page.getByRole('button', { name: `Ver cadastro de ${review.name}` }).click();
+    await page.getByRole('button', { name: `Ações de ${review.name}` }).click();
+    await page.getByRole('menuitem', { name: 'Ver cadastro' }).click();
     const modal = page.getByRole('dialog', { name: 'Análise do cadastro' });
     await expect(modal).toBeVisible();
 

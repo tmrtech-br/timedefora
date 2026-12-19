@@ -57,7 +57,7 @@ function loadConsolesModule({ useApiImpl }) {
     '@/lib/format': { dateTime: () => '', money: () => '' },
     './common': {
       DataTable: () => null,
-      DropdownActions: () => null,
+      DropdownActions: ({ actions }) => jsx('div', { children: actions.map((action) => jsx('button', { children: action.label, disabled: action.disabled, onClick: action.execute })) }),
       FIELD_LABELS: {},
       fromLocalInput: (v) => v,
       useAction: () => ({ run: async () => {}, msg: null, busy: false }),

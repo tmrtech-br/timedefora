@@ -278,12 +278,13 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
   await page.getByLabel('Situação', { exact: true }).selectOption('submitted');
   await expect(approvalsTableWrap).toHaveAttribute('data-limited', 'false');
   await expect(approvalsTableWrap.locator('tbody').getByRole('row')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: /Ver cadastro de Outro console/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Ações de Outro console/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Aprovar vínculo', exact: false })).toHaveCount(0);
   await page.getByLabel('Buscar cadastro').fill('sem resultado');
   await expect(page.getByText('Nenhum cadastro corresponde aos filtros.')).toBeVisible();
   await page.getByRole('button', { name: 'Limpar filtros' }).click();
-  await page.getByRole('button', { name: 'Ver cadastro de Console para revisão' }).click();
+  await page.getByRole('button', { name: 'Ações de Console para revisão' }).click();
+    await page.getByRole('menuitem', { name: 'Ver cadastro' }).click();
   await page.getByRole('tab', { name: 'Decisão' }).click();
   const approve = page.getByRole('button', { name: 'Aprovar vínculo', exact: false });
   await expect(approve).toBeDisabled();
@@ -297,5 +298,5 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
   await page.getByRole('tab', { name: 'Decisão' }).click();
   await expect(approve).toBeEnabled();
   await approve.click();
-  await expect(page.getByRole('button', { name: 'Ver cadastro de Console para revisão' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Ações de Console para revisão' })).toHaveCount(0);
 });

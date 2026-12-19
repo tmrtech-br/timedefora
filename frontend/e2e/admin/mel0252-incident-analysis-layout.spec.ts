@@ -103,7 +103,7 @@ test.describe('[MEL-0252] Analisar com IA: botão e layout da análise @admin @r
       await setup(page);
       await openSessions(page);
 
-      const buttons = page.getByRole('button', { name: 'Analisar com a IA' });
+      const buttons = page.getByRole('button', { name: /^Ações do incidente / });
       await expect(buttons.first()).toBeVisible();
       expect(await buttons.count(), 'um botão por incidente (aberto e resolvido)').toBe(2);
       const visibleInCards = await buttons.evaluateAll((els) => els.map((btn) => {
@@ -117,8 +117,13 @@ test.describe('[MEL-0252] Analisar com IA: botão e layout da análise @admin @r
       await expectNoClippedButtons(page, `${vp.name} lista`);
       await assertCleanGeometry(page, `${vp.name} lista`);
 
+      await buttons.last().click();
+      await expect(page.getByRole('menuitem', { name: 'Analisar com a IA' })).toBeVisible();
+      await page.keyboard.press('Escape');
+
       // Incidente aberto: blocos estruturados em seções legíveis, alinhadas e sem overflow
       await buttons.first().click();
+      await page.getByRole('menuitem', { name: 'Analisar com a IA' }).click();
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible();
       await expect(dialog.getByText(LONG)).toBeVisible();
@@ -169,8 +174,10 @@ test.describe('[MEL-0252] Analisar com IA: botão e layout da análise @admin @r
     await setup(page, { saved: false, delayGetMs: 180, delayPostMs: 180 });
     await openSessions(page);
 
-    const opener = page.getByRole('button', { name: 'Analisar com a IA' }).first();
+    const opener = page.getByRole('button', { name: /^Ações do incidente / }).first();
     await opener.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Analisar com a IA' }).focus();
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
@@ -196,7 +203,8 @@ test.describe('[MEL-0252] Analisar com IA: botão e layout da análise @admin @r
     await setup(page, { failInitialGetOnce: true, failPost: true });
     await openSessions(page);
 
-    await page.getByRole('button', { name: 'Analisar com a IA' }).first().click();
+    await page.getByRole('button', { name: /^Ações do incidente / }).first().click();
+    await page.getByRole('menuitem', { name: 'Analisar com a IA' }).click();
     const dialog = page.getByRole('dialog');
     await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible();
     await page.getByRole('button', { name: 'Tentar novamente' }).click();
@@ -215,6 +223,9 @@ test.describe('[MEL-0252] Analisar com IA: botão e layout da análise @admin @r
     await setup(page, { aiOn: false });
     await openSessions(page);
     await expect(page.getByRole('heading', { name: 'Incidentes', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Analisar com a IA/ })).toHaveCount(0);
+    const incidentMenu = page.getByRole('button', { name: /^Ações do incidente / });
+    await expect(incidentMenu).toHaveCount(1);
+    await incidentMenu.click();
+    await expect(page.getByRole('menuitem', { name: 'Analisar com a IA' })).toHaveCount(0);
   });
 });

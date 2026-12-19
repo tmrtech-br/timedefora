@@ -212,7 +212,8 @@ test.describe('OwnerReviews e contador de aprovações', () => {
     await page.getByRole('button', { name: 'Limpar filtros' }).click();
     await expect(page.getByText('PS4 Beta')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Ver cadastro de PS4 Alpha' }).click();
+    await page.getByRole('button', { name: 'Ações de PS4 Alpha' }).click();
+    await page.getByRole('menuitem', { name: 'Ver cadastro' }).click();
     const modal = page.getByRole('dialog', { name: 'Análise do cadastro' });
     await expect(modal).toBeVisible();
     await modal.getByRole('tab', { name: /Jogos/ }).click();
