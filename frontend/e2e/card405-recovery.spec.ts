@@ -18,7 +18,17 @@ for (const status of ['needs_resolution', 'completed'] as const) {
     await page.getByRole('button', { name: 'Detalhes', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Detalhes da reserva' });
     await expect(dialog.getByText('Falha ao preparar o console.')).toBeVisible();
-    await expect(dialog.getByRole('link', { name: 'Abrir sala de espera' })).toHaveAttribute('href', '/sessoes/res-falha');
+    await expect(dialog.getByRole('link', { name: 'Abrir sala de espera' })).toHaveCount(0);
+    const pill = dialog.locator('.pill').first();
+    const card = dialog.locator('section').filter({ hasText: 'Tipo de reserva' });
+    const actions = dialog.getByRole('link', { name: 'Abrir suporte' }).locator('..');
+    const pillBox = (await pill.boundingBox())!;
+    const cardBox = (await card.boundingBox())!;
+    const actionsBox = (await actions.boundingBox())!;
+    expect(pillBox.x).toBeCloseTo(cardBox.x, 0);
+    expect(actionsBox.x).toBeCloseTo(cardBox.x, 0);
+    expect(actionsBox.width).toBeCloseTo(cardBox.width, 0);
+    expect(pillBox.width).toBeLessThan(cardBox.width);
     await expect(dialog.getByRole('link', { name: 'Abrir suporte' })).toHaveAttribute('href', '/suporte');
     await expect(dialog.getByRole('button', { name: /Remarcar Jogo QA/ })).toBeVisible();
     await expect(dialog.getByRole('button', { name: /Prefiro o estorno/ })).toBeVisible();

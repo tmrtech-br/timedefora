@@ -1,0 +1,2 @@
+.content { width: 100%; }
+.content > section { max-width: none; }

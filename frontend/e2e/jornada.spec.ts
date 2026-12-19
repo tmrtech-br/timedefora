@@ -72,7 +72,8 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   await page.locator(`tr[data-reservation-id="${reservationId}"]`).getByRole('button', { name: 'Detalhes', exact: true }).click();
   const details = page.getByRole('dialog', { name: 'Detalhes da reserva' });
   await expect(details).toBeVisible();
-  await expect(details.getByRole('link', { name: 'Abrir sala de espera' })).toHaveAttribute('href', reservationPath);
+  await expect(details.getByRole('link', { name: 'Abrir suporte' })).toHaveAttribute('href', '/suporte');
+  await expect(details.getByRole('link', { name: 'Abrir sala de espera' })).toHaveCount(0);
   await page.goto('/pagamentos');
   await expect(page.locator('table')).toContainText('simulado');
 });
