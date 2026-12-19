@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function setup(page: Page, owner: boolean, enabled: unknown = true, submitted = false, legacyPortForward = false) {
+async function setup(page: Page, owner: boolean, enabled: unknown = true, submitted = false, legacyPortForward = false, chiakiPsn = false, featureDelay = 0) {
   const saved: Record<string, unknown>[] = [];
   let platform = 'PS5';
-  const connection = { method: legacyPortForward ? 'remote_play_chiaki' : 'remote_play_native', network_route: legacyPortForward ? 'internet_port_forward' : 'lan', agent_id: 'pc',
+  const connection = { method: legacyPortForward || chiakiPsn ? 'remote_play_chiaki' : 'remote_play_native', network_route: chiakiPsn ? 'internet_psn' : legacyPortForward ? 'internet_port_forward' : 'lan', agent_id: 'pc',
     internal_host: '192.0.2.1', console_identifier: 'Sala', resolution: '1080p', fps: 60,
     codec: 'h265', bitrate_kbps: 9000, version: 7, connection_status: 'offline' };
   const accounts = ['a', 'b'].map(id => ({ id, label: `Conta ${id}`, status: 'linked', agent_id: 'pc', owner_user_id: owner ? 'owner' : null }));
@@ -18,13 +18,17 @@ async function setup(page: Page, owner: boolean, enabled: unknown = true, submit
     const reply = (json: unknown) => route.fulfill({ json });
     if (path === '/api/me/session') return reply({ authenticated: true, user: { id: 'owner', username: 'teste', roles: [owner ? 'owner' : 'superadmin'], email_verified: true, mfa_enabled: true, mfa_verified: true } });
     if (path === '/api/maintenance') return reply({ state: 'off' });
-    if (path === '/api/features') return reply({ ps5_psn_enabled: enabled });
+    if (path === '/api/features') {
+      if (featureDelay) await new Promise(resolve => setTimeout(resolve, featureDelay));
+      return reply({ ps5_psn_enabled: enabled });
+    }
     if (path === '/api/owner/program-terms') return reply({ is_owner: true, accepted_at: '2026-12-01' });
     if (path.endsWith('/psn-accounts')) return reply(accounts);
     if (path.endsWith('/connection-methods')) return reply([{ method: 'remote_play_native', label: 'Remote Play nativo', applicable: true, operational: true }]);
     if (path.endsWith('/agents')) return reply([{ id: 'pc', name: 'PC teste', is_simulated: false }]);
-    if (path.endsWith('/video-quality')) return route.fulfill({ status: 503, json: { detail: 'Indisponível no teste' } });
+    if (path.endsWith('/video-quality')) return reply({ console_id: 'console', platform_code: 'PS5', mode: 'configured', active_session: false, agent_reachable: true, network_route: 'internet_psn', configured: { console_request: { resolution: '720p', fps: 30, bitrate_kbps: 6000, codec: 'h264' }, player_webrtc: {} }, effective: null, alerts: [] });
     if (path.endsWith('/consoles')) return reply([record()]);
+    if (path.endsWith('/ps5-cloud-options')) return reply({ online_id: 'Teste', options: [] });
     if (path.endsWith('/ps5-options')) {
       const selected = request.postDataJSON().account_id;
       expect(accounts.some(a => a.id === selected)).toBe(true);
@@ -50,7 +54,8 @@ async function setup(page: Page, owner: boolean, enabled: unknown = true, submit
     return reply([]);
   });
   await page.goto(owner ? '/proprietario#cadastro' : '/admin/consoles');
-  await page.getByRole('button', { name: owner ? 'Continuar cadastro' : 'Editar', exact: true }).first().click();
+  if (owner) await page.getByRole('button', { name: 'Continuar cadastro', exact: true }).first().click();
+  else await page.getByLabel('Ações de Console Teste').selectOption('edit');
   if (owner) await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Conexão e transmissão' }).click();
   else await page.getByRole('button', { name: /Método de conexão e transmissão/ }).first().click();
   return saved;
@@ -71,6 +76,47 @@ test('proprietário preserva rota antiga incompatível até conversão explícit
   expect(saved).toHaveLength(0);
   await page.getByRole('button', { name: 'Usar Outra rede (PSN)' }).click();
   await expect(page.getByLabel('Rota de rede', { exact: false })).toHaveValue('internet_psn');
+  await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
+  await page.getByLabel('Console PS5 da conta').selectOption('opaque-a');
+  await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).toMatchObject({ method: 'remote_play_native', network_route: 'internet_psn', ps5_option_id: 'opaque-a' });
+});
+
+test('proprietário preserva Chiaki em PSN até conversão explícita', async ({ page }) => {
+  const saved = await setup(page, true, true, false, false, true);
+  await expect(page.getByText('Esta configuração antiga continua preservada.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Salvar e continuar', exact: true })).toBeDisabled();
+  expect(saved).toHaveLength(0);
+  await page.getByRole('button', { name: 'Usar Outra rede (PSN)' }).click();
+  await expect(page.getByLabel('Rota de rede', { exact: false })).toHaveValue('internet_psn');
+  await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
+  await page.getByLabel('Console PS5 da conta').selectOption('opaque-a');
+  await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).toMatchObject({ method: 'remote_play_native', network_route: 'internet_psn', ps5_option_id: 'opaque-a' });
+});
+
+test('proprietário com PSN desativado recebe orientação disponível para rota antiga', async ({ page }) => {
+  const saved = await setup(page, true, false);
+  await expect(page.getByText('Esta configuração antiga continua preservada.', { exact: false })).toContainText('procure a equipe');
+  await expect(page.getByText('Esta configuração antiga continua preservada.', { exact: false })).not.toContainText('escolha Outra rede');
+  await expect(page.getByRole('button', { name: 'Salvar e continuar', exact: true })).toBeDisabled();
+  expect(saved).toHaveLength(0);
+});
+
+test('carregamento das opções não exibe aviso de rota antiga prematuramente', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as Window & { earlyLegacyWarning?: boolean }).earlyLegacyWarning = false;
+    const observer = new MutationObserver(() => {
+      const text = document.body?.textContent || '';
+      if (text.includes('Esta configuração antiga continua preservada.') || text.includes('Por enquanto o aluguel pela internet (PSN) funciona só com PS4.')) (window as Window & { earlyLegacyWarning?: boolean }).earlyLegacyWarning = true;
+    });
+    observer.observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  await setup(page, true, true, false, false, false, 3000);
+  await expect(page.getByRole('button', { name: 'Usar Outra rede (PSN)' })).toBeVisible();
+  expect(await page.evaluate(() => (window as Window & { earlyLegacyWarning?: boolean }).earlyLegacyWarning)).toBe(false);
 });
 
 for (const owner of [false, true]) {
@@ -79,7 +125,10 @@ for (const owner of [false, true]) {
     if (owner) await page.getByRole('button', { name: 'Usar Outra rede (PSN)' }).click();
     else await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
     if (!owner) await page.getByLabel('Conta PSN vinculada', { exact: false }).selectOption('a');
-    await expect(page.getByText('H.264 · 720p · 30 fps · 6000 kbps', { exact: false })).toBeVisible();
+    const quality = page.getByRole('region', { name: 'Qualidade de vídeo do PS5' });
+    await expect(quality.getByText('720p · 30 fps', { exact: true })).toBeVisible();
+    await expect(quality.getByText('H.264', { exact: true })).toBeVisible();
+    await expect(quality.getByText('6.000 kbps', { exact: false })).toBeVisible();
     await expect(page.getByLabel('Resolução', { exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
     const device = page.getByLabel('Console PS5 da conta');
