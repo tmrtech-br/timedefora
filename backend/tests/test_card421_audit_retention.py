@@ -172,3 +172,62 @@ def test_retention_requires_index_and_indexes_expired_classes():
             assert c.execute("select count(*) as n from audit_logs where action='card421expired'").fetchone()['n'] == 0
         finally:
             c.execute('update audit_retention_config set enabled=false')
+
+
+def test_declared_action_retention_classes():
+    import json
+    from pathlib import Path
+    actions = json.loads((Path(__file__).resolve().parents[1] / 'unit_tests/card421_audit_actions.json').read_text(encoding='utf-8'))['actions']
+    with get_pool().connection() as c:
+        for action, expected in actions.items():
+            sample = action.replace('*', 'example')
+            result = c.execute('select audit_retention_days(null,%s,null) as days', (sample,)).fetchone()['days']
+            assert result == expected, (action, result, expected)
+        assert c.execute("select audit_retention_days('coupon_redemptions','INSERT',null) as d").fetchone()['d'] == 90
+
+
+def test_stateful_audit_survives_purge_and_remains_usable():
+    from uuid import uuid4
+    from app.services import agent_audit, psn_link_gates, spectators, title_catalog
+
+    with get_pool().connection() as c:
+        _ensure_retention_index(c)
+        agent = c.execute("insert into console_agents(name,host_name) values ('card421-state','host') returning id").fetchone()['id']
+        account = c.execute("""insert into psn_accounts(agent_id,label,status,sony_tested_at)
+            values (%s,'state-test','linked',statement_timestamp()-interval '130 days') returning id""", (agent,)).fetchone()['id']
+        user, reservation, revoked = uuid4(), uuid4(), uuid4()
+        c.execute("""insert into audit_logs(source,action,table_name,record_id,actor_user_id,occurred_at,details) values
+          ('app','psn.ps5_queried','psn_accounts',%s,null,statement_timestamp()-interval '120 days','{}'),
+          ('app','spectator.preference','reservations',%s,%s,statement_timestamp()-interval '120 days',
+             '{"allowed":true,"consent_version":"2:unguarded"}'),
+          ('app','spectator.preference','reservations',%s,%s,statement_timestamp()-interval '120 days',
+             '{"allowed":true,"consent_version":"2:unguarded"}'),
+          ('app','spectator.preference','reservations',%s,%s,statement_timestamp()-interval '120 days',
+             '{"allowed":false,"consent_version":"2:unguarded"}'),
+          ('app','game.title_catalog_sync','game_title_catalog',null,null,statement_timestamp()-interval '4 days',
+             '{"source":"igdb","error":null}'),
+          ('app','psn.inventory.unavailable','psn_accounts',%s,null,statement_timestamp()-interval '120 days',
+             '{"reason":"unavailable","snapshot_id":"old"}'),
+          ('app','agent.prepare.requested','console_preparations','state-prep',null,statement_timestamp()-interval '120 days','{}'),
+          ('app','agent.stop.requested','game_sessions','state-session',null,statement_timestamp()-interval '120 days','{}'),
+          ('app','card421.expired','auth_sessions','obsolete',null,statement_timestamp()-interval '120 days','{}')""",
+          (str(account), str(reservation), user, str(revoked), user, str(revoked), user, str(account)))
+        try:
+            c.execute('update audit_retention_config set enabled=true')
+            assert c.execute('select audit_retention_batch() as n').fetchone()['n'] == 1
+            assert psn_link_gates.ps5_query_ok(c, account)
+            assert spectators.has_current_consent(c, reservation, user, '2:unguarded')
+            assert not spectators.has_current_consent(c, revoked, user, '2:unguarded')
+            assert c.execute("select details->>'reason' as reason from audit_logs where action='psn.inventory.unavailable' and record_id=%s", (str(account),)).fetchone()['reason'] == 'unavailable'
+            agent_audit.record(c, 'agent.prepare.requested', 'console_preparations', 'state-prep',
+                               console_id=agent, once=True)
+            assert c.execute("select count(*) as n from audit_logs where action='agent.prepare.requested' and record_id='state-prep'").fetchone()['n'] == 1
+            assert c.execute("select count(*) as n from audit_logs where action='agent.stop.requested' and record_id='state-session'").fetchone()['n'] == 1
+            assert c.execute("select count(*) as n from audit_logs where action='card421.expired'").fetchone()['n'] == 0
+            class NoExternalSync:
+                source = 'igdb'
+                def pages(self):
+                    raise AssertionError('a sincronização semanal deveria ser evitada')
+            assert title_catalog.sync_catalog(client=NoExternalSync(), weekly=True).get('skipped') is True
+        finally:
+            c.execute('update audit_retention_config set enabled=false')
