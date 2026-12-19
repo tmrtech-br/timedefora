@@ -538,16 +538,13 @@ def spectator_token(rid: uuid.UUID, body: SpectatorAttemptIn, response: Response
                 now = timeutil.now()
                 ttl = turn.prepare_spectator_configuration(conn, current, now)
             # No authority lock or pool connection during provider I/O.
-            if ttl:
-                now = timeutil.now()
-                ttl = max(0, min(ttl, int((grant['expires_at'] - now).total_seconds()) - 4))
             servers = turn.fetch_servers(ttl=ttl) if ttl else None
             if servers:
                 with tx() as conn:
                     current = spectator_authority.validate(conn, p.user_id, rid, token)
                     if current['id'] != grant['id']:
                         raise spectators.Denied('Spectator unavailable')
-                if timeutil.now() < now + timedelta(seconds=ttl):
+                if timeutil.now() < grant['expires_at']:
                     configuration = turn.build_spectator_configuration(grant, servers, ttl, now)
     except spectators.Denied:
         # An actual authority denial must still fail closed, never issue TURN.

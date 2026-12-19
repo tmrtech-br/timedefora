@@ -154,7 +154,9 @@ def validate(conn, user_id, reservation_id, token):
             where key in ('spectator_mode_enabled','spectator_console_ids',
                           'screen_guard_enabled','spectator_requires_screen_guard') for share),
         config as (select coalesce(jsonb_object_agg(key,value),'{}'::jsonb) cfg from locked_settings)
-        select g.*,e.broadcast_allowed from candidate e join spectator_grants g
+        select g.*,e.broadcast_allowed,
+          g.expires_at<clock_timestamp()+interval '30 seconds' renewal_due
+        from candidate e join spectator_grants g
           on g.console_id=e.console_id and g.physical_device_id=e.physical_device_id
           and g.session_id=e.session_id and g.media_generation=e.media_generation
         cross join config
@@ -176,6 +178,23 @@ def validate(conn, user_id, reservation_id, token):
     if not grant or grant.get('broadcast_allowed') is not True:
         raise Denied('Spectator unavailable')
     return grant
+
+
+def extend(conn, grant_id):
+    """Renova a janela de 60 s. Chamar só após validate(), na mesma transação,
+    e só quando ela indicar `renewal_due`: cada ida ao banco gasta a lease de 2 s.
+
+    Nunca ressuscita concessão revogada ou vencida, nem passa do fim do contrato
+    do jogador ou do início da vez do espectador. `created_at` desliza junto para
+    respeitar o limite de 60 s da tabela; o início original fica em
+    spectator_attempts, com o mesmo id.
+    """
+    conn.execute('''update spectator_grants g set created_at=n.t,
+          expires_at=least(n.t+interval '60 seconds', s.contract_ends_at, r.starts_at)
+        from (select statement_timestamp() t) n, game_sessions s, reservations r
+        where g.id=%s and s.id=g.session_id and r.id=g.reservation_id
+          and g.revoked_at is null and g.expires_at>n.t
+          and least(s.contract_ends_at, r.starts_at)>n.t''', (grant_id,))
 
 
 def denial_reason(conn, user_id, reservation_id, token):

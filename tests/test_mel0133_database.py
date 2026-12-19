@@ -434,6 +434,81 @@ class Database(unittest.TestCase):
                     with self.assertRaises(Denied): authority.validate(c, self.viewer, self.queue, token)
                     with self.assertRaises(Denied): authority.eligible(c, self.viewer, self.queue)
 
+    def renew(self, token):
+        """Renovação real do backend; só o agente e a referência do console são falsos."""
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from app.services import spectator_transport
+
+        @contextmanager
+        def qa_tx():
+            with self.connect() as c: yield c
+        adapter = SimpleNamespace(spectator_call=lambda *a, **k: {'ok': True})
+        with patch('app.core.db.tx', qa_tx), \
+             patch('app.services.consoles.console_ref', return_value=SimpleNamespace(method='synthetic')), \
+             patch('app.gamebridge.get_adapter', return_value=adapter):
+            return spectator_transport.renew(self.viewer, self.queue, token)
+
+    def age(self, grant, seconds_left):
+        """Envelhece a concessão sem violar o limite de 60 s da tabela."""
+        with self.connect() as c:
+            c.execute("""update spectator_grants set created_at=statement_timestamp()+%s*interval '1 second'
+                -interval '60 seconds', expires_at=statement_timestamp()+%s*interval '1 second' where id=%s""",
+                (seconds_left, seconds_left, grant))
+
+    def window(self, grant):
+        with self.connect() as c:
+            return c.execute("""select extract(epoch from expires_at-clock_timestamp())::float8 remaining,
+                expires_at from spectator_grants where id=%s""", (grant,)).fetchone()
+
+    def test_card418_renewal_slides_grant_while_still_entitled(self):
+        with self.connect() as c: token, grant = authority.issue(c, self.viewer, self.queue)
+        for _ in range(3):  # cada volta equivale a passar da metade da janela de 60 s
+            self.age(grant['id'], 5)
+            self.assertEqual(self.renew(token), {'ok': True})
+            self.assertGreater(self.window(grant['id'])['remaining'], 55)
+        with self.connect() as c:
+            self.assertEqual(authority.validate(c, self.viewer, self.queue, token)['id'], grant['id'])
+            self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'], 0)
+            # O início original continua auditável na tentativa de mesmo id.
+            row = c.execute('''select a.created_at<g.created_at original from spectator_attempts a
+                join spectator_grants g on g.id=a.id where a.id=%s''', (grant['id'],)).fetchone()
+            self.assertTrue(row['original'])
+
+    def test_card418_renewal_never_passes_viewer_turn_or_contract_end(self):
+        for sql in ("update reservations set starts_at=clock_timestamp()+interval '12 seconds' where id=%s",
+                    "update game_sessions set contract_ends_at=clock_timestamp()+interval '12 seconds' where id=%s"):
+            with self.subTest(sql=sql):
+                self.setUp()
+                target = self.queue if 'reservations' in sql else self.session
+                with self.connect() as c: c.execute(sql, (target,))
+                with self.connect() as c: token, grant = authority.issue(c, self.viewer, self.queue)
+                self.age(grant['id'], 5)
+                self.renew(token)
+                remaining = self.window(grant['id'])['remaining']
+                self.assertGreater(remaining, 5)
+                self.assertLessEqual(remaining, 12)
+
+    def test_card418_lost_right_or_expired_grant_is_never_extended(self):
+        changes = [
+            ("update reservations set status='cancelled' where id=%s", 'queue'),
+            ("update reservations set starts_at=clock_timestamp()-interval '1 second' where id=%s", 'queue'),
+            ('update reservations set spectator_broadcast_allowed=false where id=%s', 'playing'),
+            ("update users set status='suspended' where id=%s", 'viewer'),
+            (None, None),  # janela vencida sem renovação
+        ]
+        for sql, target in changes:
+            with self.subTest(sql=sql):
+                self.setUp()
+                with self.connect() as c: token, grant = authority.issue(c, self.viewer, self.queue)
+                self.age(grant['id'], 5 if sql else -1)
+                if sql:
+                    with self.connect() as c: c.execute(sql, (getattr(self, target),))
+                before = self.window(grant['id'])['expires_at']
+                with self.assertRaises(Denied): self.renew(token)
+                self.assertEqual(self.window(grant['id'])['expires_at'], before)
+
     def test_wrong_scope_expiry_and_turn(self):
         with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue)
         with self.connect() as c:

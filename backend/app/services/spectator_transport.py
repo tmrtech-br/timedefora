@@ -78,7 +78,9 @@ def renew(user_id, reservation_id, token):
         'generation': grant['media_generation'], 'lease_ms': 2000})
     try:
         with tx() as conn:
-            _validate(conn, user_id, reservation_id, token, 'renew_depois')
+            current = _validate(conn, user_id, reservation_id, token, 'renew_depois')
+            if current.get('renewal_due'):
+                authority.extend(conn, current['id'])
     except BaseException:
         get_adapter(ref.method).spectator_call(ref, 'close', {
             'grant_id': str(grant['id']), 'session_id': str(grant['session_id'])})
