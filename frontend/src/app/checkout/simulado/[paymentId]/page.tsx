@@ -1,6 +1,6 @@
 'use client';
 import { useParams, useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Activity, CalendarClock, Check, Coins, Copy, CreditCard, FlaskConical, Info, Zap } from 'lucide-react';
 import QrCode from '@/components/QrCode';
 import { WhatsAppIcon } from '@/components/ShareStream';
@@ -25,13 +25,19 @@ function Sim() {
   const { data, error, reload } = useApi<Pay>(`/payments/${paymentId}`);
   const [err, setErr] = useState('');
   const [copied, setCopied] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const processingRef = useRef(false);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <Skeleton h={200} />;
   const pix = data.method === 'pix';
   const code = simulatedPixCode(data);
   async function notify(outcome: 'approved' | 'rejected') {
+    if (processingRef.current) return;
+    processingRef.current = true;
+    setProcessing(true);
+    setErr('');
     try { await post(`/payments/simulated/${paymentId}/notify`, { outcome }); router.push(`/checkout/retorno?reserva=${data!.reservation_id}`); }
-    catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro'); reload(); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro'); processingRef.current = false; setProcessing(false); reload(); }
   }
   async function copy() {
     try {
@@ -67,8 +73,9 @@ function Sim() {
             <dt><Coins size={18} aria-hidden />Valor</dt><dd><strong className={styles.amount}>{moneyWithCents(data.amount_cents)}</strong></dd>
           </dl>
           {err && <Alert kind="error">{err}</Alert>}
-          <div className="row"><button className="btn primary" onClick={() => notify('approved')} disabled={data.status === 'approved'}>Simular pagamento aprovado</button>
-            <button className="btn danger" onClick={() => notify('rejected')} disabled={data.status === 'approved'}>Simular recusa</button></div>
+          {processing && <p role="status" className="small muted">Processando pagamento…</p>}
+          <div className="row"><button className="btn primary" onClick={() => notify('approved')} disabled={processing || data.status === 'approved'}>Simular pagamento aprovado</button>
+            <button className="btn danger" onClick={() => notify('rejected')} disabled={processing || data.status === 'approved'}>Simular recusa</button></div>
         </section>
         {pix && (
           <section className={`card ${styles.panel} ${styles.pix}`} aria-labelledby="sim-pix">

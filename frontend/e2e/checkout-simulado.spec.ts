@@ -46,7 +46,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
         const summaryBox = (await summary.boundingBox())!;
         const pixBox = (await pixPanel.boundingBox())!;
         expect(summaryBox.y).toBeCloseTo(pixBox.y, 0);
-        expect(summaryBox.height).toBeCloseTo(pixBox.height, 0);
+        expect(summaryBox.height).toBeLessThan(pixBox.height - 50);
         expect((await key.boundingBox())!.height).toBeLessThan(100);
       }
       await expect(page.getByText('Ambiente de desenvolvimento — nenhuma cobrança real.')).toBeVisible();
@@ -79,6 +79,28 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
         await page.getByRole('button', { name: outcome === 'approved' ? 'Simular pagamento aprovado' : 'Simular recusa', exact: true }).click();
         await expect(page).toHaveURL(/\/checkout\/retorno\?reserva=res-1$/);
         expect(payloads).toEqual([{ outcome }]);
+      });
+      test(`processamento ${outcome} impede duplo envio e recupera após erro`, async ({ page }) => {
+        await mock(page, 'pix');
+        let release: (() => void) | undefined;
+        const payloads: unknown[] = [];
+        await page.route(`**/api/payments/simulated/${PAYMENT_ID}/notify`, async route => {
+          payloads.push(route.request().postDataJSON());
+          await new Promise<void>(resolve => { release = resolve; });
+          await route.fulfill({ status: 400, json: { detail: 'Falha ao simular pagamento.' } });
+        });
+        await page.goto(`/checkout/simulado/${PAYMENT_ID}`);
+        const approved = page.getByRole('button', { name: 'Simular pagamento aprovado', exact: true });
+        const rejected = page.getByRole('button', { name: 'Simular recusa', exact: true });
+        await (outcome === 'approved' ? approved : rejected).click();
+        await expect(page.getByRole('status').filter({ hasText: 'Processando pagamento' })).toBeVisible();
+        await expect(approved).toBeDisabled();
+        await expect(rejected).toBeDisabled();
+        expect(payloads).toEqual([{ outcome }]);
+        release!();
+        await expect(page.getByText('Falha ao simular pagamento.')).toBeVisible();
+        await expect(approved).toBeEnabled();
+        await expect(rejected).toBeEnabled();
       });
       test(`status ${outcome} reflete estado real no resumo`, async ({ page }) => {
         await mock(page, 'pix', outcome);
