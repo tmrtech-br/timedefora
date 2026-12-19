@@ -78,6 +78,9 @@ def prepare_session(conn, r: dict) -> dict:
         'profile_guard_enabled': proof is not None, 'profile_version': proof['profile_version'] if proof else None,
         'profile_generation': proof['generation'] if proof else None,
         'profile_proof_at': proof['at'] if proof else None})
+    if r.get('direct_only_sale'):
+        conn.execute('update game_sessions set direct_only_sale=true where id=%s', (s['id'],))
+        s = {**s, 'direct_only_sale': True}
     conn.execute("update reservations set status='active' where id=%s", (r['id'],))
     _event(conn, s['id'], 'console_released')
     return s
@@ -392,7 +395,8 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     if not s or s['status'] not in ('ready', 'active'):
         return
     # Card 422: quem passou no teste de conexão direta e não recebeu vídeo é falha nossa, com devolução.
-    direct_failed = reason in ('time_up', 'user_ended', 'no_show', 'failure') and direct_test.never_reached_player(conn, s)
+    direct_failed = (bool(s.get('direct_only_sale')) and reason in ('time_up', 'user_ended', 'no_show', 'failure')
+                     and direct_test.never_reached_player(conn, s))
     if direct_failed:
         reason, status = 'failure', 'ended'
     s = close_on_end(conn, s, n, reason)

@@ -175,7 +175,7 @@ def test_other_customer_cannot_test_my_reservation(world, freeze, agent):
 def direct_session(world, freeze, mark=True):
     api, rid, sid = active(world, freeze)
     with tx() as conn:
-        conn.execute('update reservations set direct_only_sale=%s where id=%s', (mark, rid))
+        conn.execute('update game_sessions set direct_only_sale=%s where id=%s', (mark, sid))
     return api, rid, sid
 
 
@@ -222,3 +222,14 @@ def test_customer_who_never_opened_the_session_is_still_no_show(world, freeze, c
         conn.execute("delete from session_events where session_id=%s and event_type='joined'", (sid,))
     assert finish(sid, 'no_show') == 'no_show'
     assert refunds_of(rid) == []
+
+
+def test_session_inherits_the_direct_only_mark(world, freeze, agent):
+    api, rid = pending(world, freeze)
+    stored(800)
+    assert checkout(api, rid, prove(api, rid, agent)).status_code == 200
+    payment = payments_of(rid)[0]['id']
+    assert api.post(f'/payments/simulated/{payment}/notify', json={'outcome': 'approved'}).status_code == 200
+    assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 200
+    with tx() as conn:
+        assert one(conn, 'select direct_only_sale from game_sessions where reservation_id=%s', (rid,))['direct_only_sale']

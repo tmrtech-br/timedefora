@@ -747,6 +747,12 @@ def physical_slot_available(conn, reservation_id) -> bool:
                         (reservation_id,)).fetchone()['available']
 
 
+def require_direct_connection(conn, r, user_id, proof, client_ip) -> None:
+    """Card 422: com o teto do relé curto, o checkout só aceita quem provou conectar direto."""
+    from . import direct_test
+    direct_test.require_for_checkout(conn, r, user_id, proof, client_ip)
+
+
 def confirm_reservation(conn, reservation_id, source: str, approved_at=None) -> str:
     """Chamado pelo processamento de pagamento aprovado. Retorna o estado final.
     Pagamento tardio: se o hold expirou e o horário ainda está livre, reconfirma; se não, NÃO fura a fila:

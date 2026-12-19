@@ -135,11 +135,8 @@ def require_for_checkout(conn, r, user_id, proof, ip) -> None:
 
 
 def never_reached_player(conn, s) -> bool:
-    """Venda em modo direto em que o jogador entrou e nenhum quadro chegou ao navegador."""
-    # to_jsonb: a regra não quebra o encerramento de sessões antes da migration 111.
-    row = conn.execute("""select to_jsonb(r)->>'direct_only_sale' = 'true' as direct from reservations r where r.id=%s""",
-                       (s['reservation_id'],)).fetchone()
-    if not row or not row['direct'] or get_adapter(s['adapter_method']).simulated:
+    """Sessão de venda em modo direto: o jogador entrou e nenhum quadro chegou ao navegador?"""
+    if get_adapter(s['adapter_method']).simulated:
         return False
     events = {e['event_type'] for e in conn.execute(
         "select distinct event_type from session_events where session_id=%s and event_type in ('joined','player_video')",
