@@ -22,3 +22,5 @@ As falhas não foram desativadas nem tiveram suas verificações removidas. As q
 - `e2e/jornada.spec.ts` foi atualizado e listado com `npx playwright test e2e/jornada.spec.ts --list`; sua execução integral não foi feita por exigir backend descartável.
 - A tentativa de iniciar o build de produção local com `API_URL=http://127.0.0.1:1; npm run start -- --hostname 127.0.0.1 --port 31991` foi rejeitada pela revisão automática com `blocked by policy`. O coordenador dispensou a repetição local do CT-03 nesse modo; o CT-03 passou no servidor de desenvolvimento isolado e o CI do PR deverá validar o restante.
 - O build final com `API_URL=http://127.0.0.1:1; npm run build` passou. Os testes anteriores com falhas, descritos acima, não foram desativados.
+
+Após a nova atualização da `main`, `npm test` passou com 397 testes, `npm run lint` passou e a bateria isolada de navegador passou com 76 cenários em Chromium, incluindo os cards 403, 404, 405–407 e 409–413. Na rodada anterior ao último merge, a grade com e-mail longo em `<small>` passou nos três tamanhos em WebKit. O build integrado foi repetido com `API_URL=http://127.0.0.1:1` e passou.
