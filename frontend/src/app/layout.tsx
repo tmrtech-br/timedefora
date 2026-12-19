@@ -14,6 +14,7 @@ import './motion.css';
 import MaintenanceGate from '@/components/MaintenanceGate';
 import AppShell from '@/components/AppShell';
 import ChunkRecovery from '@/components/ChunkRecovery';
+import PlatformClass from '@/components/PlatformClass';
 import AiAssistant from '@/components/AiAssistant';
 import { AuthProvider } from '@/lib/auth';
 
@@ -38,6 +39,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     <html lang="pt-BR">
       <body>
         <ChunkRecovery />
+        <PlatformClass />
         <AuthProvider>
           <MaintenanceGate><AppShell>{children}</AppShell></MaintenanceGate>
           <AiAssistant />

@@ -421,7 +421,7 @@ function Player() {
           <h2>Sessão encerrada</h2>
           <p className="muted">{(s.end_reason && END_REASON[s.end_reason]) || 'O tempo contratado terminou.'} O controle do console foi liberado para o próximo jogador.</p>
           <SessionRating sessionId={sessionId} />
-          <div className="row" style={{ justifyContent: 'center' }}>
+          <div className="row session-over-actions">
             {recoveryAvailable && s.reservation_id && <Link className="btn primary" href={`/sessoes/${s.reservation_id}`}>
               <CalendarPlus size={16} aria-hidden />Remarcar ou receber estorno</Link>}
             {recoveryAvailable && <Link className="btn" href="/suporte"><Headphones size={16} aria-hidden />Falar com o suporte</Link>}

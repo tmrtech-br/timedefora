@@ -10,6 +10,8 @@
 *, *::before, *::after { box-sizing: border-box; }
 :where(*) { scrollbar-width: thin; scrollbar-color: var(--purple) var(--bg2); }
 html, body { margin: 0; }
+/* Card 400 (A1): sem zoom por duplo toque no Android; o pinch do usuário continua livre (acessibilidade). */
+html { touch-action: manipulation; }
 body {
   background: radial-gradient(ellipse 30% 40% at 6% 72%, rgba(119, 33, 168, .28), transparent 70%),
               linear-gradient(115deg, #0e0b1f 0%, #0a0a19 55%, #100c1f 100%);
@@ -591,7 +593,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .multi-select-opt input { width: 16px; height: 16px; accent-color: var(--purple); }
 
 /* auditoria: JSON com rolagem */
-.audit-json { margin: 0; max-height: 55vh; overflow: auto; padding: 12px; border-radius: 9px; background: #0b0918; border: 1px solid var(--line2);
+.audit-json { margin: 0; max-height: 55dvh; overflow: auto; padding: 12px; border-radius: 9px; background: #0b0918; border: 1px solid var(--line2);
   font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; color: #dcd6f0; }
 .param h3 { margin: 0 0 2px; font-size: 14px; }
 .param p { margin: 0; font-size: 12px; color: var(--muted); }
@@ -730,7 +732,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 /* telas estreitas: o suporte vira uma gaveta na parte de baixo, o vídeo continua visível em cima */
 @media (max-width: 1100px) {
   .play-area.with-support { grid-template-columns: minmax(0, 1fr); }
-  .support-panel { position: fixed; left: 8px; right: 8px; bottom: 8px; height: min(55vh, 460px); z-index: 60; }
+  .support-panel { position: fixed; left: 8px; right: 8px; bottom: 8px; height: min(55dvh, 460px); z-index: 60; }
 }
 
 /* a altura da linha vem do vídeo (16:9); a conversa rola dentro do painel */
@@ -739,6 +741,15 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 /* ---------------------------------------------------------------- tela de jogo: fim de sessão, mouse, cronômetro */
 .session-over { display: grid; justify-items: center; gap: 10px; text-align: center; padding: 36px 20px; }
 .session-over h2 { margin: 0; } .session-over p { margin: 0; max-width: 560px; } .session-over > svg { color: var(--violet); }
+/* Card 400 (Android): em celular estreito o cartão de encerramento perdia largura útil e a avaliação vazava para fora dele. */
+.session-over-actions { justify-content: center; }
+@media (max-width: 560px) {
+  .session-over { padding: 28px 14px; }
+  .session-over-actions { width: 100%; flex-direction: column; align-items: stretch; }
+}
+@media (hover: none) and (pointer: coarse) {
+  .session-over .btn, .recovery-panel .btn { height: auto; min-height: 44px; }
+}
 .countdown.urgent { color: var(--amber); animation: pulse-urgent 1s ease-in-out infinite; }
 @keyframes pulse-urgent { 50% { opacity: .55; } }
 .session-clock {
@@ -813,7 +824,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .policy-dialog { width: min(680px, calc(100% - 28px)); color: inherit; background: var(--bg2); max-height: calc(100dvh - 28px); }
 html:has(.policy-dialog[open]) { overflow: hidden; }
 .policy-dialog::backdrop { background: #000b; }
-.policy-document { overflow-y: auto; max-height: min(42vh, 24rem); white-space: pre-line; line-height: 1.65; padding: 12px; border: 1px solid var(--line2); margin-block: 12px; }
+.policy-document { overflow-y: auto; max-height: min(42dvh, 24rem); white-space: pre-line; line-height: 1.65; padding: 12px; border: 1px solid var(--line2); margin-block: 12px; }
 .policy-dialog .check { margin-block: 12px; }
 .checkout-total { border-top: 1px solid var(--line2); padding-top: 14px; margin-top: 12px; }
 
@@ -1510,3 +1521,23 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   background: rgba(14, 10, 30, .94); border: 1px solid rgba(199, 144, 252, .5); color: #f2eefc; font-size: 13px; line-height: 1.45; touch-action: auto; }
 .tg-help p { margin: 0 0 8px; }
 .tg-help-close { min-height: 40px; width: 100%; border-radius: 10px; border: 0; background: var(--purple2, #8f3df0); color: #fff; font-weight: 700; }
+
+/* Card 400 (Android/Chrome): alvos de toque de 44 px. Só com `html.is-android` (PlatformClass), sem mexer no iPhone nem no desktop. */
+html.is-android :is(.btn, .btn.sm, .btn-primary, .btn-ghost, .btn-signup, .btn-outline-dark) { height: auto; min-height: 44px; }
+html.is-android :is(.icon-btn, .mobile-toggle) { min-width: 44px; min-height: 44px; }
+html.is-android .topbar .logo { min-height: 44px; }
+html.is-android .user-chip { min-height: 44px; }
+html.is-android .footer-legal { gap: 2px 6px; }
+html.is-android .footer-legal a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 6px; }
+html.is-android :is(.field input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='hidden']), .field select, .field textarea) { min-height: 44px; }
+html.is-android button[aria-controls][aria-label^='Mostrar'], html.is-android button[aria-controls][aria-label^='Ocultar'] { min-width: 44px; min-height: 44px; }
+/* Com os alvos de 44 px o cabeçalho passa da largura de celulares de 361 a 430 px: usa o modo compacto (sem nome) já usado até 360 px. */
+@media (max-width: 430px) {
+  html.is-android .topbar { gap: 4px; padding-inline: 8px; }
+  html.is-android .topbar .account { gap: 4px; }
+  html.is-android .topbar .account .user-chip { flex-shrink: 0; padding-right: 3px; }
+  html.is-android .topbar .account .user-chip > span:not(.avatar) { display: none; }
+}
+html.is-android .user-chip { min-width: 44px; justify-content: center; }
+html.is-android a.link-purple { padding-block: 12px; }
+html.is-android :is(.toast-close, button[aria-expanded]) { min-width: 44px; min-height: 44px; }
