@@ -1548,3 +1548,10 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
     html:not(:has(.play-area)) .topbar .account .user-chip > span:not(.avatar) { display: none; }
   }
 }
+/* Card 400 (Android/Chrome, telas ≤560 px): o texto justificado com hifenização quebrava palavras ao meio ("desenvolvi-mento") nos avisos
+   flutuantes estreitos. Alinha à esquerda, sem hifenizar. Fora do iOS e fora da tela de sessão; a posição dos avisos não muda. */
+@media (hover: none) and (pointer: coarse) and (max-width: 560px) {
+  @supports not (-webkit-touch-callout: none) {
+    html:not(:has(.play-area)) .toast-content { text-align: start; hyphens: manual; }
+  }
+}
