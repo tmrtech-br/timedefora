@@ -8,7 +8,7 @@ import { normalizeProfileName, profileNameError, type ConsoleProfile, type Conso
 import type { OwnerConsole, PsnAccount } from './shared';
 import styles from '@/components/consoleProfile.module.css';
 import { OwnerActionRecovery } from './OwnerActionRecovery';
-import ProfileTutorial, { ProfileLocked } from './ProfileTutorial';
+import ProfileTutorial, { ProfileLocked, ProfileMark } from './ProfileTutorial';
 
 // Field injeta id/aria/required; validação própria conta pontos Unicode, como a API,
 // sem o limite nativo em unidades UTF-16 nem um contador incorreto para emojis.
@@ -83,13 +83,13 @@ export default function OwnerConsoleProfile({ console: c, accounts, blockReason 
       {editing &&
         <form className="stack" noValidate onSubmit={submit}>
           <p className="small">O nome deve ser EXCLUSIVO no console: nenhum outro perfil pode ter o mesmo nome. A equipe confere antes de aprovar.</p>
-          <Field label="Nome na barra do console" required hint={c.platform_code === 'PS4'
+          <Field label="Nome na barra do console" mark={<ProfileMark n={1} />} required hint={c.platform_code === 'PS4'
             ? 'Copie exatamente como aparece no canto superior da tela inicial do PS4. Até 80 caracteres.'
             : 'Copie exatamente como aparece no canto superior da tela inicial do PS5. Até 80 caracteres.'}
             error={attempted ? profileNameError(displayName) : undefined}>
             <ProfileNameInput value={displayName} disabled={busy} onChange={(e) => setDisplayName(e.target.value)} />
           </Field>
-          <Field label="Nome na PSN (Online ID)" required hint="Informe o Online ID da conta PSN usada neste perfil. Até 80 caracteres."
+          <Field label="Nome na PSN (Online ID)" mark={<ProfileMark n={2} />} required hint="Informe o Online ID da conta PSN usada neste perfil. Até 80 caracteres."
             error={attempted ? profileNameError(onlineId) : undefined}>
             <ProfileNameInput value={onlineId} disabled={busy} onChange={(e) => setOnlineId(e.target.value)} />
           </Field>
