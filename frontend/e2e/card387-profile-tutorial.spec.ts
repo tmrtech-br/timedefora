@@ -40,13 +40,27 @@ for (const [label, size] of [['desktop', { width: 1280, height: 900 }], ['mobile
     await expect(card.getByLabel('Nome na barra do console', { exact: false })).toBeVisible();
     await expect(card.getByLabel('Nome na PSN (Online ID)', { exact: false })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await expect(card.getByRole('heading', { name: 'Nome na barra do console' })).toBeVisible();
+    // selos não cobrem os nomes e, no celular, todo texto da ilustração fica legível (>= 11px)
+    const drawing = await card.getByRole('img', { name: 'Ilustração da tela de Perfil do PS5' }).evaluate((svg: SVGSVGElement) => {
+      const hit = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+      const names = [...svg.querySelectorAll('[data-name]')].map((n) => n.getBoundingClientRect());
+      return {
+        covered: [...svg.querySelectorAll('[data-badge]')].flatMap((b) => names.map((n, i) => hit(b.getBoundingClientRect(), n)
+          ? `selo ${b.getAttribute('data-badge')} sobre o nome ${i + 1}: ${JSON.stringify([b.getBoundingClientRect(), n])}` : '')).filter(Boolean),
+        smallest: Math.min(...[...svg.querySelectorAll('text')].map((t) => Number(t.getAttribute('font-size')) * scale)),
+      };
+    });
+    expect(drawing.covered).toEqual([]);
+    if (size.width < 600) expect(drawing.smallest).toBeGreaterThanOrEqual(11);
     // expansor: recolhe e reabre pelo teclado
     await tutorial.focus(); await page.keyboard.press('Enter');
     await expect(card.getByRole('img', { name: 'Ilustração da tela de Perfil do PS5' })).toBeHidden();
     await page.keyboard.press('Enter');
     await expect(card.getByRole('img', { name: 'Ilustração da tela de Perfil do PS5' })).toBeVisible();
     if (SHOTS) {
-      await page.addStyleTag({ content: '*{position:static !important}' });   // barra fixa não cobre a captura
+      await page.addStyleTag({ content: '*{position:static !important} nextjs-portal{display:none !important}' });   // barra fixa não cobre a captura
       await card.screenshot({ path: `${SHOTS}/card387-tutorial-${label}.png` });
     }
   });

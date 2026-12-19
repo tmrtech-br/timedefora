@@ -12,10 +12,47 @@ export const MARK_AMBER = '#ffbf3c';
 const TABS = [['Visão geral', 40, true], ['Jogos', 218, false], ['Amigos', 316, false], ['Compartilhados', 424, false]] as const;
 const RECENT = [['Aventura Estelar', '41 horas', '#7045c2'], ['Corrida Neon', '20 horas', '#2f8dff'], ['Arena Pixel', '4 horas', '#e0457b']] as const;
 
-export default function Ps5ProfileIllustration({ className }: { className?: string }) {
+function Badge({ n, x, y, r, color }: { n: 1 | 2; x: number; y: number; r: number; color: string }) {
+  return <>
+    <circle data-badge={n} cx={x} cy={y} r={r} fill={color} stroke="#0b0918" strokeWidth="3" />
+    <text x={x} y={y + r * 0.38} fontSize={r * 1.15} textAnchor="middle" fill="#0b0918">{n}</text>
+  </>;
+}
+
+/** Versão estreita (celular): recorte do topo do Perfil com letras grandes o bastante para 360px de tela. */
+function Compact({ uid }: { uid: string }) {
+  return <>
+    <g aria-hidden="true" fontFamily="system-ui, sans-serif">
+      <rect width="360" height="300" rx="14" fill={`url(#${uid}-bg)`} />
+      <circle cx="50" cy="66" r="34" fill={`url(#${uid}-av)`} />
+      <circle cx="50" cy="56" r="11" fill="#f4f0ff" opacity=".85" />
+      <path d="M28 89c3-15 13-21 22-21s19 6 22 21a34 34 0 0 1-44 0z" fill="#f4f0ff" opacity=".85" />
+      <text data-name="1" x="100" y="62" fontSize="29" fill="#f4f0ff">Nome Exemplo</text>
+      <text data-name="2" x="100" y="109" fontSize="23" fontStyle="italic" fill="#f4f0ff">exemplo-0001</text>
+      <text x="20" y="160" fontSize="17" fill="#d7d0ef">Aventura Estelar (jogo fictício)</text>
+      <rect x="14" y="174" width="112" height="36" rx="6" fill="none" stroke="#f4f0ff" strokeWidth="2" />
+      <text x="24" y="198" fontSize="17" fill="#f4f0ff">Visão geral</text>
+      <text x="146" y="198" fontSize="17" fill="#f4f0ff">Jogos</text>
+      <text x="216" y="198" fontSize="17" fill="#f4f0ff">Amigos</text>
+      <rect x="14" y="222" width="160" height="44" rx="6" fill={`url(#${uid}-card)`} />
+      <text x="24" y="250" fontSize="16" fill="#f4f0ff">Troféus: 16</text>
+      <rect x="186" y="222" width="160" height="44" rx="6" fill={`url(#${uid}-card)`} />
+      <text x="196" y="250" fontSize="16" fill="#f4f0ff">Jogos: 7</text>
+      <text x="20" y="288" fontSize="16" fill="#a9a2c3">Ilustração fictícia</text>
+    </g>
+    <g aria-hidden="true" fontFamily="system-ui, sans-serif" fontWeight="700">
+      <rect x="93" y="30" width="214" height="44" rx="6" fill="none" stroke={MARK_RED} strokeWidth="4" />
+      <Badge n={1} x={330} y={52} r={17} color={MARK_RED} />
+      <rect x="93" y="86" width="166" height="32" rx="6" fill="none" stroke={MARK_AMBER} strokeWidth="4" strokeDasharray="10 6" />
+      <Badge n={2} x={281} y={102} r={17} color={MARK_AMBER} />
+    </g>
+  </>;
+}
+
+export default function Ps5ProfileIllustration({ className, compact = false }: { className?: string; compact?: boolean }) {
   const uid = useId().replace(/:/g, '');
   const title = `${uid}-t`; const desc = `${uid}-d`;
-  return <svg className={className} viewBox="0 0 800 500" role="img" aria-labelledby={title} aria-describedby={desc} xmlns="http://www.w3.org/2000/svg">
+  return <svg className={className} viewBox={compact ? '0 0 360 300' : '0 0 800 500'} role="img" aria-labelledby={title} aria-describedby={desc} xmlns="http://www.w3.org/2000/svg">
     <title id={title}>Ilustração da tela de Perfil do PS5</title>
     <desc id={desc}>Exemplo fictício. A marca 1, vermelha, mostra o nome grande ao lado do avatar, que é o nome na barra do console. A marca 2, amarela e tracejada, mostra o Online ID da PSN, logo abaixo do nome.</desc>
     <defs>
@@ -23,6 +60,7 @@ export default function Ps5ProfileIllustration({ className }: { className?: stri
       <linearGradient id={`${uid}-av`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#c45bff" /><stop offset="1" stopColor="#2f8dff" /></linearGradient>
       <linearGradient id={`${uid}-card`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#2a2450" /><stop offset="1" stopColor="#1a1631" /></linearGradient>
     </defs>
+    {compact ? <Compact uid={uid} /> : <>
     <g aria-hidden="true" fontFamily="system-ui, sans-serif">
       <rect width="800" height="500" rx="18" fill={`url(#${uid}-bg)`} />
       {/* avatar fictício */}
@@ -31,10 +69,10 @@ export default function Ps5ProfileIllustration({ className }: { className?: stri
       <path d="M52 124c4-20 18-28 30-28s26 8 30 28a46 46 0 0 1-60 0z" fill="#f4f0ff" opacity=".85" />
       <circle cx="116" cy="124" r="8" fill="#2fe07c" stroke="#0b0918" strokeWidth="3" />
       {/* nomes */}
-      <text x="150" y="86" fontSize="40" fill="#f4f0ff">Nome Exemplo</text>
-      <text x="150" y="124" fontSize="25" fontStyle="italic" fill="#f4f0ff">exemplo-0001</text>
-      <rect x="330" y="104" width="14" height="24" rx="3" fill="#a9a2c3" />
-      <text x="354" y="124" fontSize="17" fill="#d7d0ef">Aventura Estelar (jogo fictício)</text>
+      <text data-name="1" x="150" y="86" fontSize="40" fill="#f4f0ff">Nome Exemplo</text>
+      <text data-name="2" x="150" y="124" fontSize="25" fontStyle="italic" fill="#f4f0ff">exemplo-0001</text>
+      <rect x="374" y="104" width="14" height="24" rx="3" fill="#a9a2c3" />
+      <text x="398" y="124" fontSize="17" fill="#d7d0ef">Aventura Estelar (jogo fictício)</text>
       <text x="640" y="150" fontSize="12" fill="#a9a2c3">Português (Brasil)</text>
       {/* abas */}
       {TABS.map(([label, x, active]) => <g key={label}>
@@ -68,12 +106,13 @@ export default function Ps5ProfileIllustration({ className }: { className?: stri
       <text x="632" y="420" fontSize="15" fill="#d7d0ef">Amigos:</text><text x="632" y="440" fontSize="16" fill="#f4f0ff">-</text>
       <text x="40" y="480" fontSize="12" fill="#a9a2c3">Ilustração fictícia — não é uma captura real</text>
     </g>
-    {/* marcas (acima do conteúdo): 1 vermelha cheia, 2 amarela tracejada */}
+    {/* marcas (acima do conteúdo): 1 vermelha cheia, 2 amarela tracejada; selos à direita, fora dos nomes */}
     <g aria-hidden="true" fontFamily="system-ui, sans-serif" fontWeight="700">
-      <rect x="142" y="42" width="290" height="56" rx="6" fill="none" stroke={MARK_RED} strokeWidth="5" />
-      <circle cx="142" cy="44" r="21" fill={MARK_RED} stroke="#0b0918" strokeWidth="3" /><text x="142" y="52" fontSize="24" textAnchor="middle" fill="#0b0918">1</text>
+      <rect x="142" y="42" width="300" height="56" rx="6" fill="none" stroke={MARK_RED} strokeWidth="5" />
+      <Badge n={1} x={458} y={70} r={21} color={MARK_RED} />
       <rect x="142" y="102" width="178" height="30" rx="6" fill="none" stroke={MARK_AMBER} strokeWidth="5" strokeDasharray="12 7" />
-      <circle cx="142" cy="132" r="21" fill={MARK_AMBER} stroke="#0b0918" strokeWidth="3" /><text x="142" y="140" fontSize="24" textAnchor="middle" fill="#0b0918">2</text>
+      <Badge n={2} x={340} y={120} r={19} color={MARK_AMBER} />
     </g>
+    </>}
   </svg>;
 }

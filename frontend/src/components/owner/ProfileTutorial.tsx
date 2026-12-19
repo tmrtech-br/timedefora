@@ -17,12 +17,13 @@ export default function ProfileTutorial({ platform }: { platform: string }) {
     <summary>Onde encontrar os dois nomes no {name}</summary>
     <div className={styles.body}>
       {ps5 && <figure className={styles.figure}>
-        <Ps5ProfileIllustration className={styles.illustration} />
-        <figcaption>Exemplo ilustrativo com nomes fictícios: a marca 1 (vermelha) é o nome no perfil do console e a marca 2 (amarela, tracejada) é o Online ID da PSN.</figcaption>
+        <Ps5ProfileIllustration className={`${styles.illustration} ${styles.wide}`} />
+        <Ps5ProfileIllustration className={`${styles.illustration} ${styles.narrow}`} compact />
+        <figcaption>Exemplo ilustrativo com nomes fictícios: a marca 1 (vermelha) é o nome na barra do console e a marca 2 (amarela, tracejada) é o Online ID da PSN.</figcaption>
       </figure>}
       <ol className={styles.tutorial} aria-label="Onde encontrar os nomes do perfil">
         <li className={`${styles.item} ${styles.itemRed}`}>
-          <h4><ProfileMark n={1} />Nome no perfil do console</h4>
+          <h4><ProfileMark n={1} />Nome na barra do console</h4>
           <p>É o nome que aparece ao lado do seu avatar, no canto superior da tela inicial do {name}. Copie exatamente igual, com maiúsculas, acentos e símbolos.</p>
         </li>
         <li className={`${styles.item} ${styles.itemAmber}`}>
