@@ -16,13 +16,15 @@ adicionar ação, avalie também leituras que usem a auditoria como estado.
 Alguns eventos são preservados **por tempo indeterminado**, sem entrar na busca
 de vencidos: `psn.ps5_queried` (estado do vínculo), `game.title_catalog_sync`
 (trava semanal e status), `spectator.preference` (consentimento),
-`psn.inventory.unavailable` (motivo da captura) e `agent.prepare.*` / eventos
+`agent.prepare.*` / eventos
 `agent.stop.*` usados pelo mecanismo de deduplicação. A preservação cobre todas
 as versões desses eventos, inclusive revogações; não escolhe um único último
 registro que poderia apagar uma negação ou uma prova necessária. Isso implica
 crescimento contínuo e deve ser revisto quando os estados forem migrados para
 armazenamento próprio, com uma política aprovada para seus dados históricos.
-Outras leituras são consultas de histórico administrativo (`agent.capacity_rejected`,
+`psn.inventory.unavailable` segue o prazo de 3 dias; o motivo do snapshot atual
+continua disponível durante o TTL de 5 minutos. Outras leituras são consultas
+de histórico administrativo (`agent.capacity_rejected`,
 listagem geral) e seguem os prazos normais; não são autorizações operacionais.
 As ações administrativas legadas sem identificação inequívoca ainda requerem
 inventário do banco antes da ativação. A alteração de status da sessão é

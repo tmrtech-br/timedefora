@@ -67,7 +67,7 @@ returns integer language sql immutable set search_path = pg_catalog as $$
   select case
     when p_action = any (array['agent.prepare.discarded','agent.prepare.failed','agent.prepare.ready','agent.prepare.requested',
         'agent.stop.failed','agent.stop.finished','agent.stop.requested','game.title_catalog_sync',
-        'psn.inventory.unavailable','psn.ps5_queried','spectator.preference']) then 0
+        'psn.ps5_queried','spectator.preference']) then 0
     when p_table = any (array['payments','payment_events','webhook_events','refunds',
       'owner_settlements','owner_payouts','owner_payout_destinations','payment_simulations',
       'coupon_redemptions'])

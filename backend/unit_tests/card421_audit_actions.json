@@ -137,7 +137,7 @@
     "psn.credentials_pushed": 3,
     "psn.inventory.*": 3,
     "psn.inventory.game_registered": 3,
-    "psn.inventory.unavailable": 0,
+    "psn.inventory.unavailable": 3,
     "psn.login_linked": 3,
     "psn.login_started": 3,
     "psn.owner_agent_assigned": 3,

@@ -206,19 +206,22 @@ def test_stateful_audit_survives_purge_and_remains_usable():
              '{"allowed":false,"consent_version":"2:unguarded"}'),
           ('app','game.title_catalog_sync','game_title_catalog',null,null,statement_timestamp()-interval '4 days',
              '{"source":"igdb","error":null}'),
-          ('app','psn.inventory.unavailable','psn_accounts',%s,null,statement_timestamp()-interval '120 days',
+          ('app','psn.inventory.unavailable','psn_accounts',%s,null,statement_timestamp()-interval '4 days',
              '{"reason":"unavailable","snapshot_id":"old"}'),
+          ('app','psn.inventory.unavailable','psn_accounts',%s,null,statement_timestamp()-interval '2 minutes',
+             '{"reason":"unavailable","snapshot_id":"current"}'),
           ('app','agent.prepare.requested','console_preparations','state-prep',null,statement_timestamp()-interval '120 days','{}'),
           ('app','agent.stop.requested','game_sessions','state-session',null,statement_timestamp()-interval '120 days','{}'),
           ('app','card421.expired','auth_sessions','obsolete',null,statement_timestamp()-interval '120 days','{}')""",
-          (str(account), str(reservation), user, str(revoked), user, str(revoked), user, str(account)))
+          (str(account), str(reservation), user, str(revoked), user, str(revoked), user, str(account), str(account)))
         try:
             c.execute('update audit_retention_config set enabled=true')
-            assert c.execute('select audit_retention_batch() as n').fetchone()['n'] == 1
+            assert c.execute('select audit_retention_batch() as n').fetchone()['n'] == 2
             assert psn_link_gates.ps5_query_ok(c, account)
             assert spectators.has_current_consent(c, reservation, user, '2:unguarded')
             assert not spectators.has_current_consent(c, revoked, user, '2:unguarded')
-            assert c.execute("select details->>'reason' as reason from audit_logs where action='psn.inventory.unavailable' and record_id=%s", (str(account),)).fetchone()['reason'] == 'unavailable'
+            inventory = c.execute("select details->>'snapshot_id' as snapshot from audit_logs where action='psn.inventory.unavailable' and record_id=%s", (str(account),)).fetchall()
+            assert [row['snapshot'] for row in inventory] == ['current']
             agent_audit.record(c, 'agent.prepare.requested', 'console_preparations', 'state-prep',
                                console_id=agent, once=True)
             assert c.execute("select count(*) as n from audit_logs where action='agent.prepare.requested' and record_id='state-prep'").fetchone()['n'] == 1
