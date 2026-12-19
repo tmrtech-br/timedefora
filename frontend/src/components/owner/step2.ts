@@ -1,7 +1,7 @@
 /** Regras puras da etapa 2 do cadastro (cards 387 e 396). O backend é a autoridade; aqui só se decide o que mostrar. */
 export type AgentState = 'assigned' | 'auto_available' | 'choice_required' | 'pending_team';
 export type Step2 = {
-  account_selected: boolean; sony_linked: boolean; sony_tested?: boolean; psapp_linked: boolean; ps5_queried: boolean; profile_filled?: boolean; can_continue: boolean;
+  account_selected: boolean; sony_linked: boolean; sony_tested?: boolean; psapp_linked: boolean; ps5_queried: boolean; profile_filled?: boolean; profile_required?: boolean; can_continue: boolean;
 };
 
 export const AGENT_PENDING_MESSAGE =
@@ -14,7 +14,8 @@ export function step2Items(s?: Step2 | null, needsPsApp = true): { key: string; 
     ...(needsPsApp ? [{ key: 'psapp', label: 'PlayStation App vinculado', done: !!s?.psapp_linked },
       { key: 'ps5', label: 'PS5 consultado', done: !!s?.ps5_queried }] : []),
     { key: 'account', label: 'Conta PSN escolhida para o console', done: !!s?.account_selected },
-    { key: 'profile', label: 'Perfil do console preenchido', done: !!s?.profile_filled },
+    // O perfil só entra na lista quando a política do aparelho o exige (mesma regra do envio no servidor).
+    ...(s?.profile_required ? [{ key: 'profile', label: 'Perfil do console preenchido', done: !!s?.profile_filled }] : []),
   ];
   return items;
 }

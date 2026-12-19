@@ -928,9 +928,13 @@ def step2_state(conn, console_id) -> dict:
     else:
         app, queried, selected = True, True, True      # recurso desligado / PS4: não aplicável
     profile = _profile_filled(conn, console_id, acc_id)
+    profile_required = _profile_required(conn, console_id)     # mesma política do envio (_setup_issues)
     state = {'account_selected': bool(acc_id), 'sony_linked': sony, 'sony_tested': tested,
-             'psapp_linked': app and tested, 'ps5_queried': queried and app and tested, 'profile_filled': profile}
-    return {**state, 'ps5_selected': selected and app and tested, 'can_continue': all(state.values())}
+             'psapp_linked': app and tested, 'ps5_queried': queried and app and tested}
+    if profile_required:
+        state['profile_filled'] = profile
+    return {**state, 'profile_filled': profile, 'profile_required': profile_required,
+            'ps5_selected': selected and app and tested, 'can_continue': all(state.values())}
 
 
 def _is_connection_validated(conn, console_id) -> bool:
