@@ -233,6 +233,22 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
                                reservations=[{'code': r['code'], 'starts_at': r['starts_at'].isoformat()} for r in fut])
             insert(conn, 'console_method_changes', {'console_id': cid, 'from_method': cfg['method'], 'to_method': body.method,
                                                     'config_snapshot': Jsonb(jsonable_encoder(cfg)), 'reason': body.reason, 'changed_by': p.user_id})
+        ps5_context_changed = c['platform_code'] == 'PS5' and any(
+            str(cfg.get(key) or '') != str(data.get(key) or '')
+            for key in ('psn_account_id', 'agent_id', 'network_route')
+        )
+        psn_to_lan = (c['platform_code'] == 'PS5' and cfg['method'] == 'remote_play_native'
+                      and cfg.get('network_route') == 'internet_psn'
+                      and body.method == 'remote_play_native' and body.network_route == 'lan')
+        if owner_user_id is None and ps5_context_changed and selection is None and (_is_ps5(c, body) or psn_to_lan):
+            # O console já está bloqueado nesta transação, como na confirmação de reservas.
+            paid = [r for r in future_paid(conn, console_id=cid) if r['status'] in ('confirmed', 'active')]
+            if paid:
+                if psn_to_lan:
+                    raise conflict('ps5_route_paid_reservation',
+                                   'Há reserva paga futura neste console. Resolva as reservas ou aguarde seu término antes de mudar para a rota LAN.')
+                raise conflict('ps5_selection_required_paid_reservation',
+                               'Há reserva paga futura neste console. Escolha o PS5 antes de alterar a conta PSN, o agente ou a rota.')
         previous = console_ref(conn, cid) if connection_changed else None
         data['connection_status'] = 'unconfigured' if body.method == 'unconfigured' else 'offline'
         # Qualquer alteração exige nova validação completa.

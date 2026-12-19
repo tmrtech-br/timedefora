@@ -37,6 +37,13 @@ function currentGames(c: { current_assignments?: { title: string }[]; current_as
   return c.current_assignments?.map((a) => a.title).join(', ') || c.current_assignment?.title || '—';
 }
 
+/** O servidor verifica reservas sob lock; esta indicação antecipa o resultado possível. */
+export function needsPs5SelectionWarning(platform: string, saved: { agent_id?: unknown; psn_account_id?: unknown; network_route?: unknown }, draft: { agent_id?: unknown; psn_account_id?: unknown; network_route?: unknown }, hasSelection: boolean): boolean {
+  if (platform !== 'PS5' || draft.network_route !== 'internet_psn' || hasSelection) return false;
+  return (['agent_id', 'psn_account_id', 'network_route'] as const)
+    .some((key) => String(saved[key] || '') !== String(draft[key] || ''));
+}
+
 type Conn = Record<string, unknown> & { method: string; method_label?: string; connection_status: string; agent_id: string | null; psn_account_id?: string | null; validated_at: string | null;
   video_validated_at: string | null; audio_validated_at: string | null; control_validated_at: string | null; heartbeat_validated_at: string | null };
 export type AdminConsole = { id: string; code: string; name: string; platform_code: string; status: string; is_published: boolean; model: string; serial_number: string | null;
@@ -366,6 +373,14 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
     });
   };
   const savedRoute = c.connection.network_route || 'lan';
+  const effectiveRoute = m === 'remote_play_chiaki' || m === 'remote_play_native' ? cfg.network_route : 'lan';
+  const effectiveAccount = m === 'remote_play_native' && (effectiveRoute === 'lan' || effectiveRoute === 'internet_psn') ? cfg.psn_account_id : null;
+  const warnMissingPs5 = needsOption && needsPs5SelectionWarning(c.platform_code,
+    { agent_id: c.connection.agent_id, psn_account_id: c.connection.psn_account_id, network_route: savedRoute },
+    { agent_id: cfg.agent_id, psn_account_id: effectiveAccount, network_route: effectiveRoute },
+    Boolean(optionId || savedSelection));
+  const warnPsnToLan = c.platform_code === 'PS5' && savedMethod === 'remote_play_native'
+    && savedRoute === 'internet_psn' && m === 'remote_play_native' && effectiveRoute === 'lan';
   const usesPsn = savedRoute === 'internet_psn';
   const nativePsnRoute = savedMethod === 'remote_play_native' && usesPsn;
   const needsPin = savedMethod === 'remote_play_direct' ||
@@ -570,6 +585,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
           </fieldset>
         </div>}
         <Field label="Motivo da alteração (registrado na auditoria)" help="Justificativa registrada junto às alterações de conexão."><input maxLength={500} value={String(cfg.reason || '')} onChange={(e) => set('reason', e.target.value)} /></Field>
+        {warnMissingPs5 && <Alert inline kind="warn">Sem escolher o PS5, a configuração ficará incompleta. Se houver reserva paga futura, escolha o PS5 para salvar.</Alert>}
+        {warnPsnToLan && <Alert inline kind="warn">Se houver reserva paga futura, resolva as reservas ou aguarde seu término antes de mudar para a rota LAN.</Alert>}
         <div className="row"><button className="btn primary" disabled={busy || discovering || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>{discovering ? 'Aguardando consulta PS5…' : 'Salvar configuração'}</button>
           <button className="btn" disabled={busy || m === 'unconfigured'} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/connection`, { method: 'unconfigured', reason: 'Desativado no painel' }); onChange(); }, 'Conexão desativada.')}>Desativar</button>
           {c.connection.psn_account_id && <button className="btn danger" disabled={busy} onClick={unlinkPsn}>Desvincular conta PSN</button>}
