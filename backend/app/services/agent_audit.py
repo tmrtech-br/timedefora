@@ -12,9 +12,11 @@ def record(conn, action, table, record_id, *, console_id, slug='', reservation_i
     if reason:
         details['reason'] = reason
     # Preparação/sessão é bloqueada pelo chamador. Polling só gera início e resultado final.
+    # once=True vale por motivo: uma falha anterior não esconde um motivo novo.
     conn.execute("""insert into audit_logs(source, action, table_name, record_id, details)
                     select 'app', %s, %s, %s, %s
                     where not %s or not exists (
                         select 1 from audit_logs where source='app' and action=%s
-                        and table_name=%s and record_id=%s)""",
-                 (action, table, str(record_id), Jsonb(details), once, action, table, str(record_id)))
+                        and table_name=%s and record_id=%s
+                        and coalesce(details->>'reason','')=%s)""",
+                 (action, table, str(record_id), Jsonb(details), once, action, table, str(record_id), reason))

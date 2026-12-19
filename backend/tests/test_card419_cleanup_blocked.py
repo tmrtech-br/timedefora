@@ -170,3 +170,64 @@ def test_cleanup_that_just_started_does_not_alert(diagnostic_transport):
     assert preparation.ensure_now(r['id']) == 'pending'
 
     assert not staff_alerts()
+
+
+def failed_reasons(session_id):
+    with tx() as conn:
+        rows = conn.execute("select details from audit_logs where record_id=%s and action='agent.stop.failed'",
+                            (str(session_id),)).fetchall()
+    return sorted(row['details'].get('reason', '') for row in rows)
+
+
+def retry_cleanup(session_id):
+    with tx() as conn:
+        conn.execute('update game_sessions set agent_cleanup_attempt_until=null where id=%s', (session_id,))
+    sessions.dispatch_agent_cleanup(session_id)
+
+
+def test_new_refusal_reason_is_recorded_after_an_earlier_failure(diagnostic_transport, monkeypatch):
+    w, adapter, _ = diagnostic_transport
+    session, _ = ended_session(w, adapter)
+
+    def offline(*args, **kwargs):
+        raise AdapterError('agent_unreachable', 'offline')
+
+    monkeypatch.setattr(type(adapter), 'revoke_input', lambda *a, **k: AdapterResult(True, False))
+    monkeypatch.setattr(type(adapter), 'stop_stream', offline)
+    sessions.dispatch_agent_cleanup(session['id'])
+    _continue_session(w, session, None)
+    monkeypatch.setattr(type(adapter), 'revoke_input', lambda *a, **k: AdapterResult(False, False))
+
+    retry_cleanup(session['id'])
+    retry_cleanup(session['id'])
+
+    assert failed_reasons(session['id']) == ['agent_revoke_refused', 'agent_unreachable']
+
+
+def test_stuck_cleanup_alerts_staff_once_without_any_preparation(diagnostic_transport, monkeypatch):
+    w, adapter, _ = diagnostic_transport
+    session, _ = ended_session(w, adapter, ended_seconds_ago=120)
+    _continue_session(w, session, None)
+    make_user('operador419', roles=('operator',))
+    monkeypatch.setattr(type(adapter), 'revoke_input', lambda *a, **k: AdapterResult(False, False))
+
+    sessions.dispatch_agent_cleanup()
+    first = staff_alerts()
+    sessions.dispatch_agent_cleanup()
+
+    assert pending_cleanup(session['id'])
+    assert first and len(staff_alerts()) == len(first)
+
+
+def test_worker_cycle_does_not_alert_a_cleanup_that_just_started(diagnostic_transport, monkeypatch):
+    w, adapter, _ = diagnostic_transport
+    session, _ = ended_session(w, adapter, ended_seconds_ago=5)
+    _continue_session(w, session, None)
+    make_user('operador419', roles=('operator',))
+    monkeypatch.setattr(type(adapter), 'revoke_input', lambda *a, **k: AdapterResult(False, False))
+
+    sessions.dispatch_agent_cleanup()
+
+    assert pending_cleanup(session['id'])
+    assert not staff_alerts()
+

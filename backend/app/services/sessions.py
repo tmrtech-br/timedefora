@@ -428,6 +428,8 @@ def dispatch_agent_cleanup(session_id=None, *, limit=50):
             _cleanup_agent(row['id'])
         except Exception:
             log.exception('Falha ao encerrar a conexão da sessão %s', row['id'])
+    if session_id is None:   # ciclo do worker
+        preparation.alert_stuck_cleanups()
 
 
 def _cleanup_agent(session_id):

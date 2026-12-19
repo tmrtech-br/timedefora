@@ -112,6 +112,23 @@ CLEANUP_BLOCKED = 'Console aguardando o encerramento da sessão anterior (limpez
 CLEANUP_ALERT_AFTER = timedelta(seconds=60)
 
 
+def alert_stuck_cleanups() -> None:
+    """Avisa a equipe da limpeza presa mesmo sem preparo na fila. A chave por sessão evita repetir a cada ciclo."""
+    with tx() as conn:
+        stuck = conn.execute("""select s.id, c.code from game_sessions s join consoles c on c.id=s.console_id
+                                where s.agent_cleanup_pending and s.ended_at<=%s""",
+                             (timeutil.now() - CLEANUP_ALERT_AFTER,)).fetchall()
+        for s in stuck:
+            _alert_cleanup_blocked(conn, s['id'], s['code'], CLEANUP_BLOCKED)
+
+
+def _alert_cleanup_blocked(conn, session_id, console_code: str, detail: str) -> None:
+    notify_staff(conn, 'staff_incident', {
+        'incidente': f"Console {console_code}: limpeza presa impede novos preparos",
+        'detalhe': f"{detail} Confira o ConsoleAgent."},
+        dedupe=f"cleanup_blocked:{session_id}", link='/admin/sessoes')
+
+
 def _record_cleanup_blocked(conn, r: dict, p: dict, n) -> None:
     stuck = conn.execute("""select id from game_sessions where console_id in (select public.physical_console_ids(%s))
                             and agent_cleanup_pending and ended_at<=%s order by ended_at limit 1""",
@@ -120,10 +137,7 @@ def _record_cleanup_blocked(conn, r: dict, p: dict, n) -> None:
         return
     conn.execute('update console_preparations set last_message=%s where id=%s', (CLEANUP_BLOCKED, p['id']))
     console = conn.execute('select code from consoles where id=%s', (r['console_id'],)).fetchone()
-    notify_staff(conn, 'staff_incident', {
-        'incidente': f"Console {console['code']}: limpeza presa impede novos preparos",
-        'detalhe': f"Reserva {r['code']} aguardando. {CLEANUP_BLOCKED} Confira o ConsoleAgent."},
-        dedupe=f"cleanup_blocked:{stuck['id']}", link='/admin/sessoes')
+    _alert_cleanup_blocked(conn, stuck['id'], console['code'], f"Reserva {r['code']} aguardando. {CLEANUP_BLOCKED}")
 
 
 def _timeout_message(p: dict) -> str:
