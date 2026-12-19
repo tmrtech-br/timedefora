@@ -105,7 +105,7 @@ Venda feita assim em que o jogador entra na sessão e nenhum quadro chega ao nav
 falha da plataforma: estorno automático. Limites: passar no teste não garante a rede no
 horário; o canal é leve e não mede qualidade.
 
-Antes de publicar a API: aplicar a **migration 111** (autorização do owner). Depois,
+Antes de publicar a API: aplicar a **migration 112** (autorização do owner). Depois,
 atualizar e reiniciar o ConsoleAgent (sem sessões ativas) e testar em 4G e Wi-Fi.
 
 ## Espectador — card #360
