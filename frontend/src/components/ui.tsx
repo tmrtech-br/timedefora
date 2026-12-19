@@ -70,7 +70,7 @@ export function validationMessage(el: Control): string {
  * - Inputs de texto recebem `maxLength` padrão de 50 (textarea: 2000) e exibem o contador "n/máx".
  * - `required`: ao sair do campo vazio, mostra "Preencha este campo." (o servidor também valida).
  */
-export function Field({ label, error, children, hint, help, required }: { label: string; error?: string; children: React.ReactNode; hint?: string; help?: string; required?: boolean }) {
+export function Field({ label, error, children, hint, help, required, mark }: { label: string; mark?: React.ReactNode; error?: string; children: React.ReactNode; hint?: string; help?: string; required?: boolean }) {
   const id = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const [touched, setTouched] = useState(false);
@@ -113,6 +113,7 @@ export function Field({ label, error, children, hint, help, required }: { label:
   return (
     <div ref={rootRef} className={`field ${shownError ? 'invalid' : ''}`}>
       <div className="field-label">
+        {mark}
         <label htmlFor={id}>{label}{mandatory && <span className="req" aria-hidden> *</span>}</label>
         {help && <FieldHelp text={help} />}
       </div>
