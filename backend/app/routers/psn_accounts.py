@@ -565,8 +565,11 @@ def list_devices(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     # Consulta PS5 na PSN; NÃO garante conexão, vídeo, áudio ou holepunch.
     response = _send_agent(target, '/devices')
     devices = response.get('devices')
-    if isinstance(devices, list) and any(isinstance(d, dict) and d.get('platform') == 'PS5' for d in devices):
+    if isinstance(devices, list) and any(isinstance(d, dict) and d.get('platform') == 'PS5'
+                                         and d.get('remoteplay_enabled') is True for d in devices):
         with tx() as conn:
+            _account(conn, account_id, lock=True)
+            psn_link_gates.require_query_ready(conn, account_id)   # reteste Sony / novo vínculo durante a consulta
             psn_link_gates.record_ps5_query(conn, account_id)
     return response
 
@@ -610,13 +613,17 @@ def query_ps5_devices(account_id, owner_user_id: str, console_id=None) -> dict:
             if enabled and console_id is not None and isinstance(duid, str):
                 # Mesmas mensagens do cadastro (PR 515): o aparelho pode já ser da plataforma ou de outro titular.
                 code = ps5_selection.diagnose_selection(conn, console_id, account_id, duid)
-                item['message'] = ps5_selection._MESSAGES.get(code) if code else None
+                item['message'] = ps5_selection.selection_message(code)
             elif not enabled:
                 item['message'] = 'Ative o Remote Play (Uso Remoto) nas configurações deste PS5 e consulte de novo.'
             found.append(item)
-        if found:
+        # Só vale como consulta se houver PS5 com Remote Play ligado; recheca os gates (reteste Sony concorrente).
+        queried = any(item['remoteplay_enabled'] for item in found)
+        if queried:
+            _account(conn, account_id, owner_user_id=owner_user_id, lock=True)
+            psn_link_gates.require_query_ready(conn, account_id)
             psn_link_gates.record_ps5_query(conn, account_id)
-    return {'devices': found, 'queried': bool(found)}
+    return {'devices': found, 'queried': queried}
 
 
 @router.post('/{account_id}/devices/ps4-lan')
