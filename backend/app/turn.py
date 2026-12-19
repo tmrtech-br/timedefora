@@ -74,6 +74,7 @@ def _servers(payload):
 
 def fetch_servers(ttl=None):
     token = _private_http.set(True)
+    reason = 'transporte'
     try:
         response = httpx.post(
             'https://rtc.live.cloudflare.com/v1/turn/keys/'
@@ -81,14 +82,18 @@ def fetch_servers(ttl=None):
             headers={'Authorization': 'Bearer ' + settings.cloudflare_turn_api_token},
             json={'ttl': settings.turn_credential_ttl_s if ttl is None else ttl}, timeout=3.0, follow_redirects=False)
         if response.status_code not in (200, 201):
+            reason = f'http_{response.status_code}'
             raise ValueError('status')
+        reason = 'resposta_invalida'
         payload = response.json()
         result = _servers(payload.get('iceServers') if isinstance(payload, dict) else None)
         if result is None:
             raise ValueError('shape')
         return result
     except Exception:
-        log.warning('TURN indisponível; usando configuração ICE padrão.')
+        # Só o código fixo e o TTL pedido: nunca payload, URL, chave ou exceção externa.
+        log.warning('TURN indisponível; usando configuração ICE padrão. motivo=%s ttl=%s',
+                    reason, settings.turn_credential_ttl_s if ttl is None else ttl)
         return None
     finally:
         _private_http.reset(token)
