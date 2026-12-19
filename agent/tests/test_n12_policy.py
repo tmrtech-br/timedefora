@@ -779,7 +779,9 @@ async def test_late_encoder_factory_receives_selected_relay_ceiling(monkeypatch)
     (True, 1_000_000, 10, 0, True),
     (False, 1_000_000, 10, 0, False),
     pytest.param(True, 9_000_000, 10, 0, False, id='pc-direto-banda-boa'),
+    pytest.param(False, 9_000_000, 10, 0, False, id='pc-direto-flag-desligada'),
     pytest.param(True, 12_000_000, 10, 0, False, id='iphone-safari-direto-banda-boa'),
+    pytest.param(False, 12_000_000, 10, 0, False, id='iphone-safari-flag-desligada'),
     (True, 1_000_000, 90, 0, False),
     (True, 1_000_000, 10, 4, False),
 ])
@@ -1010,8 +1012,8 @@ async def test_estimador_30s_e_mantem_nvenc_apesar_de_remb_recuperado(monkeypatc
     assert context['metrics']['estimador_baixo'] == 1
 
 @pytest.mark.parametrize('name,valid,invalid', [
-    ('estimador_inicio_seconds', (0, 3600, 5.5), (-1, 3601, True, float('nan'))),
-    ('estimador_sustentado_seconds', (1, 3600, 15.5), (0, 3601, False, float('inf'))),
+    ('estimador_inicio_seconds', (0, 3600, 5.5), (-1, 3601, True, float('nan'), '10', None)),
+    ('estimador_sustentado_seconds', (10, 3600, 15.5), (0, 9.9, 3601, False, float('inf'), '20', None)),
 ])
 def test_estimador_tempos_configuracao(name, valid, invalid):
     from consoleagent.config import ConfigError, N12Config
@@ -1076,3 +1078,33 @@ async def test_estimador_tempos_bitrate_e_relay(monkeypatch, enabled, start, sus
     if relay == 'late':
         assert context['relay_cap_kbps'] == 4500
         assert not track.n12_recovery_ready
+
+
+@pytest.mark.parametrize('field,value', [
+    ('estimador_inicio_seconds', None),
+    ('estimador_sustentado_seconds', '20'),
+    ('bad_seconds', 9),
+])
+def test_n12_config_invalida_resolucao_preserva_sessao(field, value, caplog):
+    from consoleagent.config import AgentConfig, N12Config
+    from consoleagent.video_quality import resolve_console_flag
+    cfg = AgentConfig(api_url='https://example.com', agent_token='x', api_to_agent_token='y',
+                      consoles={'c1': {'n12_auto_video': {'enabled': True, field: value}}})
+    result = resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video')
+    assert result == N12Config()
+    assert not result.enabled
+    assert 'n12_auto_video invalido' in caplog.text
+
+
+def test_n12_config_invalida_nao_impede_criar_runtime():
+    from fastapi.testclient import TestClient
+    from consoleagent.config import AgentConfig
+    from consoleagent.server import create_app
+    cfg = AgentConfig(api_url='http://127.0.0.1:8000', agent_token='x', api_to_agent_token='token',
+                      consoles={'c1': {'n12_auto_video': {'enabled': True, 'estimador_inicio_seconds': None}}})
+    app = create_app(cfg)
+    response = TestClient(app).post('/v1/consoles/c1/connect', json={'poll_only': True},
+                                    headers={'Authorization': 'Bearer token'})
+    assert response.status_code == 200
+    assert response.json()['state'] == 'stopped'
+    assert app.state.runtimes['c1'].link.n12_auto_video is None
