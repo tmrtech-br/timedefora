@@ -13,7 +13,7 @@ export function ProfileMark({ n }: { n: 1 | 2 }) {
 export default function ProfileTutorial({ platform }: { platform: string }) {
   const ps5 = platform !== 'PS4';
   const name = ps5 ? 'PS5' : 'PS4';
-  return <details className={styles.expander} open>
+  return <details className={styles.expander}>
     <summary>Onde encontrar os dois nomes no {name}</summary>
     <div className={styles.body}>
       {ps5 && <figure className={styles.figure}>

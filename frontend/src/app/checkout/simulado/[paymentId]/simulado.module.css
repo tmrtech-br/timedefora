@@ -1,5 +1,5 @@
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
-.panel { display: grid; gap: 14px; min-width: 0; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
+.panel { display: grid; align-content: start; gap: 14px; min-width: 0; }
 .summary:global(.kv) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; margin: 0; }
 .summary > dt, .summary > dd { padding-block: 16px; border-bottom: 1px solid var(--line2); }
 .summary > :nth-last-child(-n + 2) { border-bottom: 0; }
@@ -15,7 +15,7 @@
 .badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--amber); color: var(--amber); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .key { display: grid; gap: 10px; width: 100%; min-width: 0; padding: 10px; border: 1px solid rgba(177, 60, 255, .45); border-radius: 12px; background: rgba(155, 47, 240, .07); }
 .key label { display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; }
-.key textarea { width: 100%; min-width: 0; min-height: 100px; resize: none; padding: 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel); color: var(--text); font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.key textarea { width: 100%; min-width: 0; min-height: 72px; resize: none; padding: 8px; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel); color: var(--text); font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
 .notice { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 12px; border: 1px solid rgba(177, 60, 255, .3); border-radius: 12px; line-height: 1.5; }
 .notice svg { flex-shrink: 0; color: var(--purple); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; width: 100%; }
@@ -26,7 +26,7 @@
 /* Card 400 (Android/Chrome): botões de simulação em coluna e chave Pix inteira visível. Fora do iOS e do desktop (mesmo critério do bloco Android de globals.css). */
 @media (hover: none) and (pointer: coarse) {
   @supports not (-webkit-touch-callout: none) {
-    .key textarea { min-height: 136px; field-sizing: content; }
+    .key textarea { min-height: 72px; field-sizing: content; }
     .notice { text-align: start; }
   }
 }

@@ -2,7 +2,7 @@
 import NativeConnection, { nativePayload, useNativeSelection } from '@/components/NativeConnection';
 import Ps5CloudBinding from '@/components/Ps5CloudBinding';
 import { unifiedCloudFields, type CloudBindingSummary } from '@/lib/ps5Cloud';
-import { useFeatures } from '@/lib/features';
+import { useFeaturesState } from '@/lib/features';
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Wifi } from 'lucide-react';
 import { Alert, Field } from '@/components/ui';
@@ -96,7 +96,8 @@ export function ConnectionPendingNotice({ pending, current, reviewStatus, onGoTo
 export default function OwnerConnection({ console: c, onSaved, wizard = false, onGoToTest }: {
   console: OwnerConsole; onSaved: () => void; wizard?: boolean; onGoToTest?: () => void;
 }) {
-  const enabled = useFeatures()?.ps5_psn_enabled === true;
+  const features = useFeaturesState();
+  const enabled = features.data?.ps5_psn_enabled === true;
   const data = useApi<{ current: (Omit<Partial<Settings>, 'method'> & { method: string }) | null; pending: Settings | null; cloud_binding?: CloudBindingSummary }>(`/owner/consoles/${c.id}/connection-settings`);
   const [stored, setS, cached] = useDraftValue<Settings>('connection', DEFAULT);
   const s = { ...DEFAULT, ...stored };
@@ -114,9 +115,9 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
   const saved = useMemo(() => {
     const src = data.data?.pending ?? data.data?.current;
     return { id: src?.ps5_selection_id || '', name: src?.ps5_display_name,
-      context: `${c.id}/${c.platform_code}/${src?.network_route}/${accountId}/${c.agent_id}` };
+      context: `${c.id}/${c.platform_code}/${src?.method}/${src?.network_route}/${accountId}/${c.agent_id}` };
   }, [data.data]);
-  const selectionContext = `${c.id}/${c.platform_code}/${s.network_route}/${accountId}/${c.agent_id}`;
+  const selectionContext = `${c.id}/${c.platform_code}/${s.method}/${s.network_route}/${accountId}/${c.agent_id}`;
   const [optionId, selectOption, savedSelection] = useNativeSelection(selectionContext, saved.id, saved.context);
   const [cloudOptionId, setCloudOptionId] = useState('');
   const [cloudConfirmed, setCloudConfirmed] = useState(false);
@@ -131,6 +132,9 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
   const cloudSummary = data.data?.cloud_binding ?? c.cloud_binding;
   const needsOption = enabled && c.platform_code === 'PS5' && s.network_route === 'internet_psn';
   const connectionSaved = Boolean(data.data?.current && data.data.current.method !== 'unconfigured');
+  // O contrato do proprietário não aceita Chiaki nem redirecionamento de portas.
+  // Preserve essas configurações até que a troca para PSN seja escolhida explicitamente.
+  const unsupportedLegacy = s.method !== 'remote_play_native' || s.network_route !== 'internet_psn' && (!enabled || s.network_route !== 'lan');
 
   return <div className="card stack">
     {!wizard && <h2 style={{ margin: 0 }}>Conexão e transmissão</h2>}
@@ -139,7 +143,8 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
     {ps5DeviceSupportHint(deviceCode) && <Alert inline kind="warn"><span role="note">{ps5DeviceSupportHint(deviceCode)}</span></Alert>}
     {wizard && <AgentNotice consoleId={c.id} state={c.agent_state} locked={locked || !!c.approved_at} onChanged={() => { void data.reload(); }} />}
     <ConnectionPendingNotice pending={data.data?.pending} current={data.data?.current} reviewStatus={c.review_status} onGoToTest={onGoToTest} />
-    {enabled ? <NativeConnection platform={c.platform_code} consoleId={c.id} scope="owner" value={{ ...s, agent_id: c.agent_id, ps5_selection_id: savedSelection, ps5_display_name: saved.name }} set={set}
+    {features.data && unsupportedLegacy && <Alert inline kind="warn">Esta configuração antiga continua preservada. {enabled ? 'Para salvar alterações por aqui, escolha Outra rede (PSN) ou procure a equipe.' : 'Para alterar essa configuração, procure a equipe.'}</Alert>}
+    {!features.data ? <p className="small muted" role="status">{features.loading ? 'Carregando opções de conexão…' : 'Não foi possível carregar as opções de conexão. Tente novamente.'}{!features.loading && <button type="button" className="btn sm" onClick={() => void features.reload()}>Tentar novamente</button>}</p> : enabled ? <NativeConnection platform={c.platform_code} consoleId={c.id} scope="owner" value={{ ...s, agent_id: c.agent_id, ps5_selection_id: savedSelection, ps5_display_name: saved.name }} set={set}
       accountId={accountId} optionId={optionId} onSelect={selectOption}
       cloudOptionId={cloudOptionId} onSelectCloud={setCloudOptionId} cloudConfirmed={cloudConfirmed} onConfirmCloud={setCloudConfirmed}
       onDiscoveringChange={setDiscovering}
@@ -166,7 +171,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
         onChange={(e) => set('standby_after_session', e.target.checked)} />
       Colocar o console em repouso quando ninguém for usar</label>
     </>}
-    <div><button className="btn primary" disabled={busy || discovering || locked || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
+    <div><button className="btn primary" disabled={busy || discovering || locked || !features.data || unsupportedLegacy || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
       setDeviceCode('');
       const body = { method: 'remote_play_native', network_route: 'internet_psn',
         console_identifier: s.console_identifier || null, resolution: s.resolution, fps: s.fps, bitrate_kbps: s.bitrate_kbps,
