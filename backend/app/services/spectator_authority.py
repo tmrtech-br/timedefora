@@ -41,7 +41,11 @@ _ELIGIBLE_SQL = '''select r.id reservation_id,r.user_id,c.physical_device_id,
           and s.contract_starts_at<=clock_timestamp() and s.contract_ends_at>clock_timestamp()
           and not exists (select 1 from console_preparations prep
             join consoles cp on cp.id=prep.console_id
-            where cp.physical_device_id=c.physical_device_id and prep.status='pending')
+            where cp.physical_device_id=c.physical_device_id and prep.status='pending'
+              -- Preparo órfão de reserva encerrada não bloqueia, salvo tentativa do agente em voo.
+              and (prep.attempt_until>clock_timestamp() or not exists (
+                select 1 from reservations pr where pr.id=prep.reservation_id
+                  and pr.status in ('cancelled','completed','expired','no_show','refunded'))))
         order by s.id limit 1'''
 _ELIGIBLE_SQL = _ELIGIBLE_SQL.replace('s.console_video_generation', _MEDIA_GENERATION_SQL)
 

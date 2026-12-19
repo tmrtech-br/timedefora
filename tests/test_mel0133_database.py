@@ -46,7 +46,8 @@ class Database(unittest.TestCase):
                 create table game_sessions(id uuid primary key,reservation_id uuid references reservations,
                     user_id uuid references users,console_id uuid references consoles,status text,
                     contract_starts_at timestamptz,contract_ends_at timestamptz,console_video_generation int);
-                create table console_preparations(reservation_id uuid primary key,console_id uuid,status text);
+                create table console_preparations(reservation_id uuid primary key,console_id uuid,status text,
+                    attempt_until timestamptz);
                 create table global_settings(key text primary key,value jsonb);
                 create table audit_logs(id bigint generated always as identity primary key,
                     source text,action text,table_name text,record_id text,actor_user_id uuid,
@@ -400,6 +401,38 @@ class Database(unittest.TestCase):
                 with self.connect() as c:
                     with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
                     self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'],1)
+
+    def add_preparation(self, conn, status, attempt=None):
+        """Preparo pendente de outra reserva no mesmo aparelho físico."""
+        rid = uuid4()
+        conn.execute("""insert into reservations(id,user_id,console_id,game_id,mode,status,starts_at,ends_at)
+            values(%s,%s,%s,%s,'queue',%s,clock_timestamp()-interval '2 hours',clock_timestamp()-interval '1 hour')""",
+            (rid, self.viewer, self.console, self.game, status))
+        conn.execute("""insert into console_preparations(reservation_id,console_id,status,attempt_until)
+            values(%s,%s,'pending',clock_timestamp()+%s::interval)""", (rid, self.console, attempt))
+
+    def test_card418_orphan_preparation_of_closed_reservation_is_ignored(self):
+        for status in ('cancelled', 'completed', 'expired', 'no_show', 'refunded'):
+            for attempt in (None, '-1 minute'):
+                with self.subTest(status=status, attempt=attempt):
+                    self.setUp()
+                    with self.connect() as c: self.add_preparation(c, status, attempt)
+                    with self.connect() as c:
+                        token, grant = authority.issue(c, self.viewer, self.queue)
+                        self.assertEqual(authority.validate(c, self.viewer, self.queue, token)['id'], grant['id'])
+
+    def test_card418_live_or_in_flight_preparation_still_blocks(self):
+        cases = [(status, None) for status in ('pending_payment', 'confirmed', 'active', 'needs_resolution')]
+        # Reserva encerrada, mas o agente ainda pode estar operando o console.
+        cases.append(('cancelled', '1 minute'))
+        for status, attempt in cases:
+            with self.subTest(status=status, attempt=attempt):
+                self.setUp()
+                with self.connect() as c: token, _ = authority.issue(c, self.viewer, self.queue)
+                with self.connect() as c:
+                    self.add_preparation(c, status, attempt)
+                    with self.assertRaises(Denied): authority.validate(c, self.viewer, self.queue, token)
+                    with self.assertRaises(Denied): authority.eligible(c, self.viewer, self.queue)
 
     def test_wrong_scope_expiry_and_turn(self):
         with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue)
