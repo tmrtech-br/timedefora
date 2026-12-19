@@ -587,7 +587,8 @@ def test_card417_changing_from_psn_to_lan_is_guarded(env, monkeypatch, paid):
     monkeypatch.setattr(env.service, 'future_paid', lambda conn, console_id=None: [{'status': 'confirmed'}] if paid else [])
     if paid:
         with pytest.raises(AppError) as error: apply(env)
-        assert error.value.code == 'ps5_selection_required_paid_reservation'
+        assert error.value.code == 'ps5_route_paid_reservation'
+        assert 'resolva as reservas' in error.value.message.lower() and 'LAN' in error.value.message
         assert not env.writes
     else:
         apply(env)
@@ -601,3 +602,32 @@ def test_card417_valid_ps5_selection_allows_change_with_paid_reservation(ps5, mo
     apply(ps5)
     assert ps5.writes[0]['psn_account_id'] == ACCOUNT
     assert ps5.calls == ['announcement', 'inventory']
+
+
+@pytest.mark.parametrize('method', ['unconfigured', 'simulated'])
+def test_card417_method_change_keeps_affected_reservations_error(env, monkeypatch, method):
+    from datetime import datetime, timezone
+    env.console['platform_code'] = 'PS5'
+    env.body.method = method
+    env.body.network_route = 'lan'
+    env.body.agent_id = None
+    future = [{'status': 'confirmed', 'code': 'RES-417', 'starts_at': datetime(2099, 1, 1, tzinfo=timezone.utc)}]
+    monkeypatch.setattr(env.service, 'future_paid', lambda conn, console_id=None: future)
+    with pytest.raises(AppError) as error:
+        apply(env)
+    assert error.value.code == 'affected_reservations'
+    assert error.value.extra['reservations'][0]['code'] == 'RES-417'
+    assert not env.writes
+
+
+def test_card417_lan_agent_change_with_paid_reservation_does_not_require_ps5_selection(env, monkeypatch):
+    env.console['platform_code'] = 'PS5'
+    env.cfg['network_route'] = env.body.network_route = 'lan'
+    env.cfg['agent_id'] = UUID(int=99)
+    env.body.internal_host = '192.0.2.10'
+    env.body.console_identifier = 'PS5-QA'
+    monkeypatch.setattr(env.service, 'future_paid', lambda conn, console_id=None: [{'status': 'confirmed'}])
+    monkeypatch.setattr(env.service.agent_capacity, 'lock_agent', lambda *a: None)
+    monkeypatch.setattr(env.service.agent_capacity, 'validate', lambda *a, **kw: None)
+    apply(env)
+    assert env.writes[0]['agent_id'] == AGENT
