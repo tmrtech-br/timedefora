@@ -690,7 +690,8 @@ def register_installed_game(
         set title_id=excluded.title_id, title_name=excluded.title_name, detection_approved_at=null,
             detection_submitted_at=null, updated_by=excluded.updated_by, updated_at=excluded.updated_at''',
         (console_id, game['id'], code, game['title'], p.user_id))
-    invalidate_after_commit(conn)
+    from .catalog import invalidate_after_commit as _invalidate_catalog  # import tardio: evita ciclo
+    _invalidate_catalog(conn)
     audit_event(conn, 'psn.inventory.game_registered', 'consoles', console_id,
                 details={'game_id': str(game['id']), 'code': code})
     return game
