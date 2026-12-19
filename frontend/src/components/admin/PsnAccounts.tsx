@@ -135,9 +135,9 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
           </select></Field>
         </div>
         <div className={styles.consoleMeta}>
-          {platform && <span className={styles.consoleBadge}><Gamepad2 size={15} aria-hidden="true" /> {platform}</span>}
-          {account.agent_name && <span className={styles.metaTag}>Agente: <strong>{account.agent_name}</strong></span>}
-          {account.online_id && <span className={styles.metaTag}>PSN ID: <strong>{account.online_id}</strong></span>}
+          {platform && <span className={styles.consoleBadge} data-testid="psn-meta-platform"><Gamepad2 size={15} aria-hidden="true" /> {platform}</span>}
+          {account.agent_name && <span className={styles.metaTag} data-testid="psn-meta-agent">Agente: <strong>{account.agent_name}</strong></span>}
+          {account.online_id && <span className={styles.metaTag} data-testid="psn-meta-psn-id">PSN ID: <strong>{account.online_id}</strong></span>}
         </div>
       </div>
 

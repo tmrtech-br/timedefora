@@ -476,6 +476,7 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
         {detected && (game.detection_approved_at ? <StatusPill status="a" map={{ a: 'Aprovado pela equipe' }} tone="green" />
           : game.detection_submitted_at ? <StatusPill status="w" map={{ w: 'Aguardando a equipe' }} tone="amber" />
           : <StatusPill status="n" map={{ n: 'Não enviado à equipe' }} tone="purple" />)}
+        {staff && gamePublished && <StatusPill status="p" map={{ p: 'Jogo publicado' }} tone="green" />}
       </div></div>
     {msg}
     {game.detection_notes && !game.detection_approved_at && <div className="owner-review-notes">
@@ -507,11 +508,10 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
         {running && job?.kind === 'test' ? 'Testando…' : 'Testar abertura'}</button>}
       {job && <button className="btn sm" onClick={() => setOpen(true)}>{running ? 'Ver andamento' : 'Ver resumo'}</button>}
       {onAdvanced && <button className="btn sm" onClick={onAdvanced}>Roteiro avançado</button>}
-      {staff && gamePublished && <StatusPill status="p" map={{ p: 'Jogo publicado' }} tone="green" />}
       {showPublish && <button className="btn sm" disabled={busy || running || !statusKnown || !canPublishDetectedGame({ ...game, game_status: gameStatus })} onClick={() => void publishGame()}
         title={gamePublished ? 'Este jogo já está publicado no catálogo' : !statusKnown ? 'Verificando se o jogo já está publicado…'
           : 'Publica este jogo no catálogo (mesma ação de Catálogo > Jogos)'}>
-        {gamePublished ? 'Já publicado' : 'Publicar'}</button>}
+        Publicar</button>}
     </div>
     {staff && !gamePublished && detected && !game.detection_approved_at && <p className="small muted" style={{ margin: 0 }}>
       Aprove o reconhecimento para poder publicar este jogo.</p>}

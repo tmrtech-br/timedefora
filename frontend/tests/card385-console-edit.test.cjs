@@ -98,14 +98,15 @@ test('card 385: Publicar oculto para operador, sem menu Jogos ou detecção não
   assert.equal(publishButton(renderGame({ detection_approved_at: null }, admin, {})), undefined);
 });
 
-test('card 385: jogo já publicado mostra botão desabilitado "Já publicado" e não chama PATCH', () => {
+test('card 385: jogo já publicado mostra só "Publicar" desabilitado e não chama PATCH', () => {
   const calls = {};
   const tree = renderGame({ game_status: 'published' }, { roles: ['admin'], permission_overrides: {} }, calls);
-  assert.equal(publishButton(tree), undefined);
+  assert.equal(publishButton(tree).props.disabled, true);
   const btn = nodes(tree).find((n) => n.type === 'button' && String(n.props.title).includes('já está publicado'));
   assert.ok(btn, 'botão visível');
   assert.equal(btn.props.disabled, true);
-  assert.match(JSON.stringify(btn.props.children), /Já publicado/);
+  assert.match(JSON.stringify(btn.props.children), /Publicar/);
+  assert.doesNotMatch(JSON.stringify(btn.props.children), /Já publicado/);
 });
 
 test('card 385: avisos de jogo detectado e não publicado', () => {
@@ -134,11 +135,12 @@ const REAL_ROW = { game_id: 'g1', title: 'Grand Theft Auto VI', slug: 'gta-vi', 
 const ADMIN = { roles: ['superadmin'], permission_overrides: {} };
 const publishLike = (tree) => nodes(tree).find((n) => n.type === 'button' && /publicad|Publicar/.test(JSON.stringify(n.props.children)) && String(n.props.title).match(/publica|Verificando/i));
 
-test('card 385: payload real com game_status published => botão "Já publicado" desabilitado', () => {
+test('card 385: payload real com game_status published => botão "Publicar" desabilitado', () => {
   const btn = publishLike(renderGame(REAL_ROW, ADMIN, {}));
   assert.ok(btn);
   assert.equal(btn.props.disabled, true);
-  assert.match(JSON.stringify(btn.props.children), /Já publicado/);
+  assert.match(JSON.stringify(btn.props.children), /Publicar/);
+  assert.doesNotMatch(JSON.stringify(btn.props.children), /Já publicado/);
 });
 
 test('card 385: API antiga sem game_status => botão desabilitado (estado desconhecido), nunca habilitado', () => {
