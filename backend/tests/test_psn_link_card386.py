@@ -1,5 +1,6 @@
 """Cards 386/387: vínculo PSN completo (Sony testada, PlayStation App e consulta PS5) imposto no servidor."""
 import time
+import uuid
 
 import pytest
 
@@ -111,7 +112,7 @@ def _activate_app(owner_user, acc):
     from conftest import admin_api
     from app.core.deps import load_principal
     from test_psapp_link_data import activate
-    api, admin_user = admin_api(f'psapp_gate_{security.new_token()[:5]}')
+    api, admin_user = admin_api(f'psapp_gate_{uuid.uuid4().hex[:6]}')
     p = load_principal(api.c.cookies.get('lp_session'))
     with tx() as conn:
         conn.execute("update psn_accounts set account_id='12345', online_id='Player_1' where id=%s", (acc['id'],))
