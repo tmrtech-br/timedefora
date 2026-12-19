@@ -44,6 +44,8 @@ for (const [device, width, height] of [['desktop', 1440, 900], ['android', 360, 
     await expect(games.locator('li')).toHaveCount(4);
     expect(await games.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
     await expect(games.locator('li').first()).toContainText('10 min');
+    await expect(games.locator('li span').first()).toHaveAttribute('title', 'Um');
+    await expect(page.getByText('Role para ver mais jogos')).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('perfil-depois.png'), fullPage: true });
 
     await page.goto('/jogos/jogo-qa');

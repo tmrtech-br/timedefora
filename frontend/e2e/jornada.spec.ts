@@ -68,8 +68,11 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   await expect(page.getByRole('heading', { name: 'Sessão encerrada' })).toBeVisible();
   await page.keyboard.press('Space');   // após o fim, o servidor recusa
   await page.goto('/sessoes');
-  await page.getByRole('link', { name: 'Detalhes', exact: true }).and(page.locator(`[href="${reservationPath}"]`)).click();
-  await expect(page.getByRole('heading', { name: 'Detalhes da reserva' })).toBeVisible();
+  const reservationId = reservationPath.split('/').pop();
+  await page.locator(`tr[data-reservation-id="${reservationId}"]`).getByRole('button', { name: 'Detalhes', exact: true }).click();
+  const details = page.getByRole('dialog', { name: 'Detalhes da reserva' });
+  await expect(details).toBeVisible();
+  await expect(details.getByRole('link', { name: 'Abrir sala de espera' })).toHaveAttribute('href', reservationPath);
   await page.goto('/pagamentos');
   await expect(page.locator('table')).toContainText('simulado');
 });

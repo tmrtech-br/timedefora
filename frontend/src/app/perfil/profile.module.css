@@ -109,3 +109,5 @@
 .topGames ul { display: grid; grid-auto-rows: 36px; max-height: 108px; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
 .topGames li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; border-bottom: 1px solid var(--line2); }
 .topGames li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.topGamesHint { color: var(--muted); font-size: 12px; }

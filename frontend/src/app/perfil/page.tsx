@@ -107,7 +107,7 @@ function Perfil() {
             <dt>Total gasto</dt><dd>{moneyWithCents(stats.data.total_spent_cents)}</dd><dt>Favoritos</dt><dd>{stats.data.favorites}</dd>
             </dl>
           : !stats.error && <div role="status" aria-label="Carregando estatísticas"><Skeleton h={120} /></div>}
-          {stats.data && <div className={styles.topGames}><span>Mais jogados</span>{stats.data.top_games.length ? <ul tabIndex={stats.data.top_games.length > 3 ? 0 : undefined} aria-label="Mais jogados">{stats.data.top_games.map((t, index) => <li key={`${t.title}-${index}`}><span>{t.title}</span><span>{t.minutes} min</span></li>)}</ul> : <span>—</span>}</div>}
+          {stats.data && <div className={styles.topGames}><span>Mais jogados</span>{stats.data.top_games.length ? <ul tabIndex={stats.data.top_games.length > 3 ? 0 : undefined} aria-label="Mais jogados">{stats.data.top_games.map((t, index) => <li key={`${t.title}-${index}`}><span title={t.title}>{t.title}</span><span>{t.minutes} min</span></li>)}</ul> : <span>—</span>}{stats.data.top_games.length > 3 && <span className={styles.topGamesHint}>Role para ver mais jogos</span>}</div>}
           <p className="small dim">Conta criada em {dateTime(me.created_at)}.</p>
         </section>
         <section className={`card stack ${styles.compact} ${styles.linked}`}>
