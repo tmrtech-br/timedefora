@@ -366,6 +366,14 @@ def tick() -> dict:
     cleanup = _step(out, 'account_deletion_cleanup', process_cleanup)
     if 'account_deletion_cleanup_error' not in out:
         out['account_deletion_cleanup'] = cleanup
+    if settings.audit_retention_enabled:
+        def _audit_retention():
+            # Uma transação curta por ciclo; nenhuma varredura de lotes na mesma transação.
+            with tx() as conn:
+                conn.execute("set local statement_timeout = '3s'")
+                conn.execute("set local lock_timeout = '500ms'")
+                return conn.execute('select public.audit_retention_batch() as count').fetchone()['count']
+        out['audit_retention_deleted'] = _step(out, 'audit_retention', _audit_retention)
     catalog = _step(out, 'title_catalog', schedule_weekly_sync)
     if 'title_catalog_error' not in out:
         out['title_catalog'] = catalog
