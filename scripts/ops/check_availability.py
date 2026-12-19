@@ -1,6 +1,7 @@
 """Verifica os endpoints públicos sem depender do notebook de produção."""
 import json
 import sys
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -10,7 +11,7 @@ ENDPOINTS = (
 )
 
 
-def check(name, url, is_health):
+def check_once(name, url, is_health):
     try:
         request = Request(url, headers={"User-Agent": "TimeDeFora-availability-monitor/1.0", "Cache-Control": "no-cache"})
         with urlopen(request, timeout=15) as response:
@@ -25,6 +26,15 @@ def check(name, url, is_health):
     except (HTTPError, URLError, OSError, ValueError, TimeoutError) as exc:
         print(f"{name}: indisponível ({type(exc).__name__})", file=sys.stderr)
         return False
+
+
+def check(name, url, is_health):
+    for attempt in range(3):
+        if check_once(name, url, is_health):
+            return True
+        if attempt < 2:
+            time.sleep(10)
+    return False
 
 
 def main():

@@ -1,14 +1,23 @@
 name: Disponibilidade externa
 on:
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    - cron: '7,37 * * * *'
   workflow_dispatch:
+    inputs:
+      test_alert:
+        description: 'Simular falha para testar entrega do aviso'
+        required: false
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   availability:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
       - name: Verificar API e site
         run: python3 scripts/ops/check_availability.py
+      - name: Simular falha para testar aviso
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_alert }}
+        run: exit 1
