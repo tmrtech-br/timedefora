@@ -490,6 +490,7 @@ class PerformanceDiagnostics(VideoDiagnostics):
         host_net = psutil.net_io_counters()
         if measure_collection:
             self.peer_queue_snapshot = getattr(self._receiver, 'peer_queue_snapshot', None)
+        diagnostics_started = time.monotonic() if measure_collection else None
         diagnostics_row = super().snapshot()
         from .media_telemetry import summarize_video_diagnostics, serialize_video_diagnostics
         if snapshot_started is not None:
@@ -497,6 +498,8 @@ class PerformanceDiagnostics(VideoDiagnostics):
             diagnostics_row['collector_previous_summary_serialization_ms'] = self._previous_summary_serialization_ms
         diagnostics_json = serialize_video_diagnostics(diagnostics_row, measure=measure_collection)
         log.info('video_diagnostics %s', json.dumps(summarize_video_diagnostics(diagnostics_row), separators=(',', ':')))
+        if diagnostics_started is not None:
+            self.periodic_block('video_diagnostics', diagnostics_started, time.monotonic())
         row.update(schema_version=1, ts_monotonic_s=now, janela_s=elapsed,
                    sessao_opaca=self.session, plataforma=self.plataforma, commit=self.commit,
                    flags=json.dumps(self.flags, sort_keys=True),
@@ -621,6 +624,7 @@ class PerformanceDiagnostics(VideoDiagnostics):
                     self.pending.get(timeout=.1)
                 except queue.Empty:
                     continue
+                block_started = time.monotonic() if self.flags.get('video_diagnostics') is True else None
                 try:
                     row, previous = self._sample(process, psutil, previous, time.monotonic())
                 except Exception:
@@ -633,6 +637,8 @@ class PerformanceDiagnostics(VideoDiagnostics):
                         self._previous_summary_serialization_ms = round((time.perf_counter() - started) * 1000, 3)
                     log.info('perf_summary %s', summary)
                     self._write_row(row)
+                    if block_started is not None:
+                        self.periodic_block('perf_summary', block_started, time.monotonic())
                 except Exception:
                     self.count('erros_escritor_n')
                     try:

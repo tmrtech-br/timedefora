@@ -172,3 +172,55 @@ def test_periodic_log_is_compact_and_preserves_each_remb():
     assert summary['remb_events'] == remb
     assert 'rtp_frames' not in summary and 'queue_events' not in summary
     assert len(original['rtp_frames']) == 100
+
+
+def test_window_keeps_peak_rtp_gap_beyond_sample_limit_and_resets(monkeypatch):
+    from consoleagent import media_telemetry as m
+    now = [100.0]
+    monkeypatch.setattr(m.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(m.time, 'monotonic_ns', lambda: int(now[0] * 1e9))
+    d = VideoDiagnostics()
+    d._measure_collection = True
+    d.rtp_sent(100)
+    now[0] += .4
+    d.rtp_sent(100)
+    for _ in range(1000):
+        now[0] += .001
+        d.rtp_sent(100)
+    row = d.snapshot()
+    assert row['rtp_gap_max_ms'] == pytest.approx(400)
+    assert row['rtp_gap_max_at_s'] == pytest.approx(100.4)
+    assert row['rtp_gap_p95_ms'] == pytest.approx(1)
+    row = d.snapshot()
+    assert row['rtp_gap_max_ms'] is None
+
+
+def test_periodic_and_loop_measurements_are_bounded_and_opt_in():
+    d = VideoDiagnostics()
+    d.periodic_block('video_metrics', 10, 10.1)
+    d.loop_delay(11, .02)
+    assert 'periodic_blocks' not in d.snapshot()
+    d._measure_collection = True
+    for i in range(40):
+        d.periodic_block('video_metrics', i, i + .01)
+    d.periodic_block('private', 0, 1)
+    d.loop_delay(12, .02)
+    d.loop_delay(13, .03)
+    d.loop_delay(14, .01)
+    row = d.snapshot()
+    assert len(row['periodic_blocks']) == 32
+    assert row['periodic_blocks'][0] == {'name': 'video_metrics', 'start_s': 0, 'end_s': .01, 'duration_ms': 10}
+    assert row['loop_delay_max_ms'] == 30 and row['loop_delay_max_at_s'] == 13
+    row = d.snapshot()
+    assert row['loop_delay_max_ms'] is None and row['periodic_blocks'] == []
+
+
+def test_window_reports_source_key_and_nonkey_mean_sizes():
+    d = VideoDiagnostics()
+    d.received(1000)
+    d.source_keyframe(1000)
+    d.received(100)
+    d.received(300)
+    row = d.snapshot()
+    assert row['source_keyframe_mean_bytes'] == 1000
+    assert row['source_p_mean_bytes'] == 200

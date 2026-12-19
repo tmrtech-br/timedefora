@@ -603,6 +603,8 @@ async def report_video(metrics, sender, link, family, console_id=None, console_n
     while True:
         await asyncio.sleep(10)
         now = time.monotonic()
+        diagnostics = getattr(metrics, 'diagnostics', None)
+        block_started = now if getattr(diagnostics, '_measure_collection', False) else None
         elapsed, start = now - start, now
         receiver = getattr(link, 'receiver', None)
         frames = getattr(receiver, 'video_access_units', 0)
@@ -625,6 +627,8 @@ async def report_video(metrics, sender, link, family, console_id=None, console_n
         metrics.last_report = dict(row)
         metrics.last_report_at = time.time()
         log.info('video_metrics %s', json.dumps(row, separators=(',', ':')))
+        if block_started is not None:
+            diagnostics.periodic_block('video_metrics', block_started, time.monotonic())
 
 
 class VideoDiagnostics:
@@ -678,6 +682,11 @@ class VideoDiagnostics:
         self._source_started = time.monotonic()
         self._source_bytes = self._source_frames = 0
         self._source_key_bytes = self._source_keys = 0
+        self._rtp_gap_max = None
+        self._rtp_gap_max_at = None
+        self._loop_delay_max = None
+        self._loop_delay_max_at = None
+        self._periodic_blocks = []
         self._extra = {}
         self._burst_max = [0, 0, 0]
         self._burst_packet_max = [0, 0, 0]
@@ -754,6 +763,22 @@ class VideoDiagnostics:
     def discard(self, stage):
         self.increment('discard_' + stage)
 
+    def periodic_block(self, name, started, ended):
+        """Tempos monotônicos agregados; medição somente com diagnóstico ativo."""
+        if not self._measure_collection or name not in ('video_metrics', 'video_diagnostics', 'perf_summary'):
+            return
+        with self._lock:
+            if len(self._periodic_blocks) < 32:
+                self._periodic_blocks.append(dict(name=name, start_s=started, end_s=ended,
+                                                  duration_ms=round(max(0, ended - started) * 1000, 3)))
+
+    def loop_delay(self, now, delay):
+        if not self._measure_collection:
+            return
+        with self._lock:
+            if self._loop_delay_max is None or delay > self._loop_delay_max:
+                self._loop_delay_max, self._loop_delay_max_at = delay, now
+
     def raw_rtt(self, seconds):
         with self._lock:
             self._extra['rtt_raw_last_ms'] = seconds * 1000
@@ -774,6 +799,8 @@ class VideoDiagnostics:
             gap = None if self._rtp_last_at is None else max(0, now - self._rtp_last_at) * 1000
             if gap is not None:
                 self._times['rtp_gap'].append(gap)
+                if self._measure_collection and (self._rtp_gap_max is None or gap > self._rtp_gap_max):
+                    self._rtp_gap_max, self._rtp_gap_max_at = gap, now
             self._rtp_last_at = now
             self._series_sent_bytes += size
             for i, window in enumerate((5_000_000, 20_000_000, 100_000_000)):
@@ -985,6 +1012,12 @@ class VideoDiagnostics:
         with self._lock:
             row = dict(self._values, **self._metadata)
             row.update(self._extra)
+            if self._measure_collection:
+                row['rtp_gap_max_ms'] = round(self._rtp_gap_max, 3) if self._rtp_gap_max is not None else None
+                row['rtp_gap_max_at_s'] = self._rtp_gap_max_at
+                row['loop_delay_max_ms'] = round(self._loop_delay_max * 1000, 3) if self._loop_delay_max is not None else None
+                row['loop_delay_max_at_s'] = self._loop_delay_max_at
+                row['periodic_blocks'] = list(self._periodic_blocks)
             if any(self._burst_max):
                 row.update({f'rtp_burst_max_bytes_{ms}ms': self._burst_max[i]
                             for i, ms in enumerate((5, 20, 100))})
@@ -1083,8 +1116,21 @@ async def report_video_series(metrics):
 async def report_video_diagnostics(metrics):
     while True:
         await asyncio.sleep(10)
+        started = time.monotonic() if metrics._measure_collection else None
         row = summarize_video_diagnostics(metrics.snapshot())
         log.info('video_diagnostics %s', serialize_video_diagnostics(row, measure=metrics._measure_collection))
+        if started is not None:
+            metrics.periodic_block('video_diagnostics', started, time.monotonic())
+
+
+async def observe_loop_delay(metrics):
+    """Atraso do agendamento, não uma prova da causa nem duração de bloqueio puro."""
+    loop = asyncio.get_running_loop()
+    while True:
+        expected = loop.time() + 0.1
+        await asyncio.sleep(0.1)
+        now = loop.time()
+        metrics.loop_delay(now, max(0, now - expected))
 
 
 def serialize_video_diagnostics(row, *, measure=False):
