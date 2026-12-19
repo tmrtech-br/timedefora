@@ -101,3 +101,18 @@ def test_diagnostic_failure_does_not_interrupt_ice_event(monkeypatch):
         emitter.on('iceconnectionstatechange', lambda: observed.append('connected'))
         emitter.emit('iceconnectionstatechange')
         assert observed == ['connected']
+
+
+def test_decoder_metrics_and_interval_summary(monkeypatch, caplog):
+    import json
+    clock = iter([100, 110, 120])
+    monkeypatch.setattr('consoleagent.ice_diagnostics.time.monotonic', lambda: next(clock))
+    diagnostic = IceDiagnostic(logging.getLogger('decoder'), SimpleNamespace(), {}, 'opaque')
+    with caplog.at_level(logging.INFO, logger='decoder'):
+        diagnostic.browser('ice-diag:' + json.dumps({'framesDecoded': 100, 'totalInterFrameDelay': 2, 'totalFreezesDuration': 1, 'decoderImplementation': 'FFmpeg', 'model': 'POCO C85', 'avc1.42001f': {'supported': True, 'secret': 'private'}}))
+        diagnostic.browser('ice-diag:' + json.dumps({'framesDecoded': 200, 'totalInterFrameDelay': 4, 'totalFreezesDuration': 1.5, 'powerEfficientDecoder': False, 'framesReceived': 210}))
+    assert 'freeze_ms_por_min=3000.0' in caplog.text
+    assert 'atraso_medio_quadro_ms=20.0' in caplog.text
+    assert 'POCO C85' in caplog.text and 'FFmpeg' in caplog.text
+    assert 'private' not in caplog.text
+    assert safe_browser('ice-diag:' + json.dumps({'model': '192.0.2.4', 'decoderImplementation': 'private', 'platform': 'private'})).get('model') is None

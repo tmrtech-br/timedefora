@@ -1,12 +1,13 @@
 """Diagnóstico ICE limitado a enumerações e números, sem dados de rede."""
 import json
 import math
+import re
 import time
 from collections import Counter
 
 TYPES = {'host', 'srflx', 'relay', 'prflx', 'mdns'}
 STATES = {'new', 'gathering', 'complete', 'checking', 'connected', 'completed', 'disconnected', 'failed', 'closed'}
-METRICS = {'currentRoundTripTime', 'availableIncomingBitrate', 'jitterBufferDelay', 'jitterBufferEmittedCount', 'framesDecoded', 'framesDropped', 'totalDecodeTime', 'freezeCount'}
+METRICS = {'currentRoundTripTime', 'availableIncomingBitrate', 'jitterBufferDelay', 'jitterBufferEmittedCount', 'framesDecoded', 'framesDropped', 'totalDecodeTime', 'freezeCount', 'totalFreezesDuration', 'pauseCount', 'totalPausesDuration', 'framesReceived', 'framesPerSecond', 'totalInterFrameDelay', 'totalSquaredInterFrameDelay', 'jitterBufferTargetDelay', 'jitterBufferMinimumDelay', 'keyFramesDecoded', 'qpSum', 'frameWidth', 'frameHeight', 'hardwareConcurrency', 'deviceMemory'}
 PAIR_STATES = {'frozen', 'waiting', 'in-progress', 'succeeded', 'failed'}
 PAIR_NUMBERS = {'requestsSent', 'responsesReceived', 'bytesSent', 'bytesReceived', 'currentRoundTripTime'}
 MAX_PAIRS = 64
@@ -45,6 +46,20 @@ def safe_browser(payload):
         value = data.get(key)
         if type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1e15:
             out[key] = value
+    if type(data.get('powerEfficientDecoder')) is bool:
+        out['powerEfficientDecoder'] = data['powerEfficientDecoder']
+    decoder = data.get('decoderImplementation')
+    if isinstance(decoder, str) and decoder.lower() in {x.lower() for x in ('ExternalDecoder', 'FFmpeg', 'libvpx', 'Dav1d', 'MediaCodec', 'VideoToolbox', 'D3D11', 'GpuVideoDecoder', 'MojoVideoDecoder')}:
+        out['decoderImplementation'] = decoder
+    if data.get('platform') in ('Android', 'iOS', 'Windows', 'macOS', 'Linux', 'Chrome OS'):
+        out['platform'] = data['platform']
+    model = data.get('model')
+    if isinstance(model, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9 _-]{0,39}', model) and not re.search(r'\d{8}', model):
+        out['model'] = model
+    for codec in ('avc1.42001f', 'avc1.4d4028'):
+        info = data.get(codec)
+        if isinstance(info, dict):
+            out[codec] = {key: info[key] for key in ('supported', 'smooth', 'powerEfficient') if type(info.get(key)) is bool}
     raw_counts = data.get('candidateCounts')
     if isinstance(raw_counts, dict):
         out['candidateCounts'] = {k: v for k, v in raw_counts.items() if k in TYPES and type(v) is int and 0 <= v <= 10000}
@@ -73,6 +88,7 @@ class IceDiagnostic:
         self.started = time.monotonic()
         self.times = {}
         self.last_browser = 0.0
+        self.previous_browser = None
 
     def state(self, state):
         try:
@@ -150,3 +166,15 @@ class IceDiagnostic:
             return
         self.last_browser = now
         self.log.info('event=ice.diagnostico sessao=%s navegador=%s', self.session, data)
+        previous = self.previous_browser
+        self.previous_browser = (now, data)
+        if previous:
+            elapsed = now - previous[0]
+            old = previous[1]
+            def delta(key):
+                a, b = data.get(key), old.get(key)
+                return a - b if a is not None and b is not None and a >= b else None
+            freezes, delay, frames = delta('totalFreezesDuration'), delta('totalInterFrameDelay'), delta('framesDecoded')
+            freeze_rate = round(freezes * 60000 / elapsed, 2) if freezes is not None and elapsed > 0 else None
+            frame_delay = round(delay * 1000 / frames, 2) if delay is not None and frames else None
+            self.log.info('event=ice.diagnostico sessao=%s freeze_ms_por_min=%s atraso_medio_quadro_ms=%s', self.session, freeze_rate, frame_delay)

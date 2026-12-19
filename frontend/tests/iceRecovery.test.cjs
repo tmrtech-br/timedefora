@@ -468,3 +468,17 @@ test('payload ICE limita pares e bytes com truncamento explícito', () => {
   assert.ok(parsed.pairs.length < 64);
   assert.equal(parsed.pairs_truncated, true);
 });
+
+test('decoder metrics and capabilities remain bounded and private', async () => {
+  const { summarizeBrowserIce, collectDecoderCapabilities, serializeBrowserIce } = load('lib/ice-diagnostics.ts');
+  const report = new Map([['v', { type: 'inbound-rtp', kind: 'video', framesReceived: 120, totalFreezesDuration: 2, powerEfficientDecoder: false, decoderImplementation: 'FFmpeg', frameWidth: 1280 }]]);
+  const summary = summarizeBrowserIce(report);
+  assert.equal(summary.framesReceived, 120);
+  assert.equal(summary.powerEfficientDecoder, false);
+  assert.equal(summary.decoderImplementation, 'FFmpeg');
+  const device = await collectDecoderCapabilities({ hardwareConcurrency: 8, deviceMemory: 4, userAgentData: { platform: 'Android', getHighEntropyValues: async () => ({ model: 'POCO C85', secret: 'private' }) }, mediaCapabilities: { decodingInfo: async () => ({ supported: true, smooth: false, powerEfficient: true }) } });
+  assert.equal(device.model, 'POCO C85');
+  assert.equal(device['avc1.42001f'].smooth, false);
+  assert.ok(Buffer.byteLength(serializeBrowserIce(report, device)) <= 4096);
+  assert.ok(!JSON.stringify(device).includes('private'));
+});
