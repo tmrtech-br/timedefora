@@ -167,6 +167,16 @@ test('CT09: respeita ação desabilitada e estados externos', () => {
   assert.equal(trigger(render({ actions, loading: true })).props['aria-busy'], true);
 });
 
+test('Escape no botão fecha o menu antes da transferência de foco', () => {
+  const { render } = createRenderer();
+  const props = { actions: [{ id: 'view', label: 'Ver', execute: () => {} }] };
+  const tree = open(render, props);
+  let prevented = false;
+  trigger(tree).props.onKeyDown({ key: 'Escape', preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(trigger(render(props)).props['aria-expanded'], false);
+});
+
 test('Escape fecha o menu e devolve o foco ao botão', () => {
   const { render } = createRenderer();
   const props = { actions: [{ id: 'view', label: 'Ver', execute: () => {} }] };

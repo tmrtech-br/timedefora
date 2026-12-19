@@ -180,7 +180,7 @@ export function DropdownActions({ actions, disabled, loading = false, loadingLab
   }
 
   return <div className={`dropdown-actions${isLoading ? ' is-loading' : ''}`}>
-    <button ref={trigger} type="button" className="btn sm dropdown-actions-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(position)} aria-busy={isLoading || undefined} disabled={isDisabled} onClick={openMenu}>{placeholder ? placeholder : <span aria-hidden="true">•••</span>}</button>
+    <button ref={trigger} type="button" className="btn sm dropdown-actions-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(position)} aria-busy={isLoading || undefined} disabled={isDisabled} onClick={openMenu} onKeyDown={(event) => { if (event.key === 'Escape' && position) { event.preventDefault(); setPosition(null); trigger.current?.focus({ preventScroll: true }); } }}>{placeholder ? placeholder : <span aria-hidden="true">•••</span>}</button>
     {isLoading && <span className="dropdown-actions-indicator" role="status" aria-live="polite" aria-label={loadingLabel}><span className="dropdown-actions-spinner spin" aria-hidden="true" /></span>}
     {position && createPortal(<div ref={menu} className="dropdown-actions-menu" role="menu" style={{ top: position.top, left: position.left, maxHeight: window.innerHeight - position.top - 8 }} onKeyDown={(event) => {
       if (event.key === 'Escape') { event.preventDefault(); setPosition(null); trigger.current?.focus(); }
