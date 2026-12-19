@@ -246,13 +246,11 @@ export function Users() {
             ...(sup && r.id !== me?.id ? [{ id: 'permissions', label: 'Permissões', execute: () => openPermissions(r) }] : []),
             ...(sup && r.id !== me?.id && me?.permission_overrides?.['action:DELETE:/admin/users/{uid}'] !== false
               ? [{ id: 'delete', label: 'Excluir', execute: () => { void removeUser(r); } }] : []),
-          ]} />
-          {sup && <select className="btn sm" aria-label={`Alterar papéis de ${String(r.username)}`} value="" disabled={busy} onChange={(e) => {
-            const raw = e.target.value;
-            e.currentTarget.value = '';
-            if (raw && !busy) void changeRole(r, raw);
-          }}>
-            <option value="">Papéis…</option>{['operator', 'admin', 'superadmin', 'owner'].map((x) => <option key={x} value={`${(r.roles as string[]).includes(x) ? '-' : '+'}:${x}`}>{(r.roles as string[]).includes(x) ? 'Remover' : 'Conceder'} {ROLE_NAMES[x] ?? x}</option>)}</select>}</div>]]} /></section>
+            ...(sup ? ['operator', 'admin', 'superadmin', 'owner'].map((x) => {
+              const hasRole = (r.roles as string[]).includes(x);
+              return { id: `role-${x}`, label: `${hasRole ? 'Remover' : 'Conceder'} ${ROLE_NAMES[x] ?? x}`, execute: () => changeRole(r, `${hasRole ? '-' : '+'}:${x}`) };
+            }) : []),
+          ]} /></div>]]} /></section>
       {sup && <PermissionProfiles />}
       {askDialog}
       {roleConfirmDialog}

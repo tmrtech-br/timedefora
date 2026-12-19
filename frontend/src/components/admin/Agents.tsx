@@ -8,7 +8,7 @@ import { ApiError, del, get, patch, post, safeErrorMessage } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateKey, dateTime, shortDateTime, shortDay, shortRange, shortTime } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
-import { DataTable, need, NewRecord, useAction, useDelete } from './common';
+import { DataTable, DropdownActions, need, NewRecord, useAction, useDelete } from './common';
 import styles from './agents.module.css';
 
 const AGENT_STATUS: Record<string, string> = { online: 'online', offline: 'offline', degraded: 'instável', unknown: 'aguardando primeiro sinal' };
@@ -705,7 +705,7 @@ export default function Agents() {
             return occupancy ? `${occupancy.peak}/${occupancy.capacity}` : '—';
           }],
           ['Consoles vinculados', r => String((r.occupancy as AgentOccupancy | undefined)?.consoles.length ?? '—')],
-          ['Último heartbeat', (r) => dateTime(r.last_heartbeat_at as string)], ['Ações', (r) => <button className="btn sm" onClick={() => setSelectedAgent({ row: r })}>Ações</button>]]} />
+          ['Último heartbeat', (r) => dateTime(r.last_heartbeat_at as string)], ['Ações', (r) => <DropdownActions label={`Ações de ${String(r.name)}`} actions={[{ id: 'manage', label: 'Gerenciar agente', execute: () => setSelectedAgent({ row: r }) }]} />]]} />
       </section>
       <section className={`card stack ${styles.captureCard}`}>
         <div className={styles.captureHead}>
