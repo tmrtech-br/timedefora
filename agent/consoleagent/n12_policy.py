@@ -173,7 +173,6 @@ def offer_has_h264(offer_sdp):
         return False
 
 
-
 def offer_has_supported_h264(offer_sdp):
     """Verifica perfis implementados, sem equiparar Constrained High a High."""
     from aiortc.sdp import H264Profile, SessionDescription, parse_h264_profile_level_id

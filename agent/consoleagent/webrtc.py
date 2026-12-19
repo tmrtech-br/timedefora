@@ -815,8 +815,11 @@ class WebRtcHub:
                 log.info('event=n12.decisao modo=legado motivo=codec_incompativel')
                 n12 = None
             elif not offer_has_supported_h264(offer.get('sdp')):
-                log.warning('event=n12.decisao modo=recusado motivo=perfil_h264_nao_suportado')
-                raise N12CodecUnavailable('A oferta não contém perfil H.264 suportado.')
+                if getattr(n12, 'enabled_explicit', False):
+                    log.warning('event=n12.decisao modo=recusado motivo=perfil_h264_nao_suportado')
+                    raise N12CodecUnavailable('A oferta não contém perfil H.264 suportado.')
+                log.info('event=n12.decisao modo=legado motivo=perfil_h264_nao_suportado')
+                n12 = None
             else:
                 host_sample = await n12_host_sample()
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())

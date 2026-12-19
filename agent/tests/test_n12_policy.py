@@ -1230,7 +1230,7 @@ async def test_n12_recusa_apenas_perfis_h264_nao_suportados_sem_tocar_peer(monke
         sdp = await offer_for(peer, profiles)
         with pytest.raises(N12CodecUnavailable):
             await hub.answer('c1', 'new', {'type': 'offer', 'sdp': sdp},
-                             SimpleNamespace(n12_auto_video=N12Config()))
+                             SimpleNamespace(n12_auto_video=N12Config.from_local({'enabled': True})))
         assert hub.peers['c1'] is previous
     finally:
         await peer.close()
@@ -1292,3 +1292,45 @@ def test_n12_oferta_descarta_perfil_invalido_e_packetization_incompativel():
     assert not offer_has_supported_h264(header + 'a=fmtp:96 packetization-mode=0;profile-level-id=42e01f\r\n')
     assert not offer_has_supported_h264(header + 'a=fmtp:96 packetization-mode=1;profile-level-id=640c1f\r\n')
     assert offer_has_supported_h264(header + 'a=fmtp:96 packetization-mode=1;profile-level-id=42001f\r\n')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('profile,mode', [('640c1f', '1'), ('42e01f', '0')])
+@pytest.mark.parametrize('explicit', [False, True])
+async def test_n12_oferta_vp8_e_h264_nao_suportado(monkeypatch, profile, mode, explicit):
+    from types import SimpleNamespace
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from aiortc.sdp import SessionDescription
+    from consoleagent.config import N12Config
+    from consoleagent.webrtc import WebRtcHub, N12CodecUnavailable
+    from test_h264_main import main_codec
+    async def noop(*args): pass
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    hub = WebRtcHub(ice_servers=[], audio=False)
+    config = N12Config.from_local({'enabled': True} if explicit else None)
+    link = SimpleNamespace(running=True, video_fps=30, video_frame=lambda: None, n12_auto_video=config)
+    try:
+        peer.addTransceiver('video', direction='recvonly')
+        offer = SessionDescription.parse((await peer.createOffer()).sdp)
+        vp8 = next(c for c in offer.media[0].rtp.codecs if c.mimeType.lower() == 'video/vp8')
+        h264 = main_codec(profile, mode=mode)
+        offer.media[0].rtp.codecs = [vp8, h264]
+        offer.media[0].fmt = [vp8.payloadType, h264.payloadType]
+        payload = {'type': 'offer', 'sdp': str(offer)}
+        if explicit:
+            previous = {'session_id': 'old'}
+            hub.peers['c1'] = previous
+            with pytest.raises(N12CodecUnavailable):
+                await hub.answer('c1', 'new', payload, link)
+            assert hub.peers['c1'] is previous
+            del hub.peers['c1']
+        else:
+            answer, _ = await hub.answer('c1', 'new', payload, link)
+            assert SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0].mimeType.lower() == 'video/vp8'
+            assert 'n12_slot' not in hub.peers['c1']
+    finally:
+        await hub.close('c1')
+        for entry in hub._closing.get('c1', ()): await entry['closing_task']
+        await peer.close()

@@ -66,7 +66,7 @@ def select_mobile_capability(offer_sdp, *, width, fps):
                 'event=h264.mobile_capacity descarte=constrained_high_sps_indisponivel')
             continue
         if profile not in profiles:
-            logging.getLogger(__name__).info('event=h264.mobile_capacity descarte=perfil_nao_suportado')
+            logging.getLogger(__name__).debug('event=h264.mobile_capacity descarte=perfil_nao_suportado')
             continue
         if str(params.get('packetization-mode', '0')) != '1':
             continue
