@@ -41,6 +41,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
       expect(await page.getByRole('img', { name: 'QR code do Pix simulado' }).locator('path').evaluateAll(paths => paths.map(path => path.getAttribute('d')))).toEqual(expectedPaths);
       const key = page.getByLabel('Pix copia e cola');
       await expect(key).toHaveValue(CODE);
+      if (viewport.width === 1280) {
+        const pixPanel = page.getByRole('region', { name: 'Pague com Pix' });
+        const summaryBox = (await summary.boundingBox())!;
+        const pixBox = (await pixPanel.boundingBox())!;
+        expect(summaryBox.y).toBeCloseTo(pixBox.y, 0);
+        expect(summaryBox.height).toBeCloseTo(pixBox.height, 0);
+        expect((await key.boundingBox())!.height).toBeLessThan(100);
+      }
       await expect(page.getByText('Ambiente de desenvolvimento — nenhuma cobrança real.')).toBeVisible();
       await expect(page.getByText(/Este código não é pagável/)).toBeVisible();
       await key.focus();
