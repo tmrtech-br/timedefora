@@ -33,7 +33,8 @@ def test_lab_flag_uuid_precedes_name_and_is_strict():
 
 
 @pytest.mark.parametrize('lab', [False, True])
-def test_connect_resolves_lab_and_overrides_only_selected_link(monkeypatch, lab):
+@pytest.mark.parametrize('n12', [False, True])
+def test_connect_resolves_lab_and_overrides_only_selected_link(monkeypatch, lab, n12):
     from fastapi.testclient import TestClient
     from consoleagent.config import AgentConfig
     from consoleagent import server
@@ -45,7 +46,11 @@ def test_connect_resolves_lab_and_overrides_only_selected_link(monkeypatch, lab)
     cfg = AgentConfig('unused','synthetic','synthetic',ps5_psn_native_enabled=True,
                       ps5_psn_1080p_enabled=True,ps5_psn_fps60_enabled=True,
                       consoles={'uuid':{'n8_passthrough_lab_enabled':lab,
-                        'video_quality_experiment':{'enabled':True,'source_resolution':'inherit'}}})
+                        'n12_auto_video': {'enabled': n12},
+                        'video_quality_experiment':{'enabled':True,'source_resolution':'inherit'}},
+                        'other': {'n8_passthrough_lab_enabled': False,
+                        'n12_auto_video': {'enabled': False},
+                        'video_quality_experiment': {'enabled': True, 'source_resolution': 'inherit'}}})
     monkeypatch.setattr(server,'ConsoleRuntime',Runtime)
     monkeypatch.setattr(server,'target_from',lambda *args:NS())
     app = server.create_app(cfg)
@@ -55,11 +60,20 @@ def test_connect_resolves_lab_and_overrides_only_selected_link(monkeypatch, lab)
             'ps5_association':{'contract':'synthetic'},'psn_account_id':'synthetic'}},
             headers={'Authorization':'Bearer synthetic'})
         assert response.status_code == 200 and response.json()['ok']
+        response = client.post('/v1/consoles/other/connect', json={
+            'method':'remote_play_native','target':{'route':'internet_psn','platform_code':'PS5',
+            'ps5_association':{'contract':'synthetic'},'psn_account_id':'synthetic'}},
+            headers={'Authorization':'Bearer synthetic'})
+        assert response.status_code == 200 and response.json()['ok']
     link = app.state.runtimes['uuid'].link
+    other = app.state.runtimes['other'].link
     assert link.n8_passthrough_lab_enabled is lab
-    assert link._ps5_1080p is (not lab)
+    assert (link.n12_auto_video is not None) is n12
+    assert link._ps5_1080p is (not (lab or n12))
     assert link._ps5_fps60 is (not lab)
-    assert link._ps5_720p_high is lab
+    assert link._ps5_720p_high is (lab or n12)
+    assert other.n12_auto_video is None and not other.n8_passthrough_lab_enabled
+    assert other._ps5_1080p and other._ps5_fps60 and not other._ps5_720p_high
     configured = server.configured_ps5_video_quality(cfg,link.video_quality_experiment,n8_lab=lab)
     assert configured['console_request']['bitrate_kbps'] == (10000 if lab else 15000)
 
