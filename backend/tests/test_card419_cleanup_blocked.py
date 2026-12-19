@@ -114,15 +114,16 @@ def _continue_session(w, session, sibling):
                                             details=Jsonb({'session_id': str(following['id'])})))
 
 
+@pytest.mark.parametrize('answer', [AdapterResult(False, False, message='recusado'), None])
 @pytest.mark.parametrize('in_use', [_continue_session, _sibling_in_use])
-def test_refused_revoke_without_exception_stays_pending_on_console_in_use(diagnostic_transport, monkeypatch, in_use):
+def test_refused_revoke_without_exception_stays_pending_on_console_in_use(diagnostic_transport, monkeypatch, in_use, answer):
     w, adapter, _ = diagnostic_transport
     sibling = _make_sibling(w)
     session, _ = ended_session(w, adapter)
     in_use(w, session, sibling)
     stops = []
     monkeypatch.setattr(type(adapter), 'revoke_input',
-                        lambda *a, **k: AdapterResult(False, False, message='recusado'))
+                        lambda *a, **k: answer)
     monkeypatch.setattr(type(adapter), 'stop_stream', lambda *a, **k: stops.append(1))
 
     sessions.dispatch_agent_cleanup(session['id'])

@@ -487,7 +487,8 @@ def _cleanup_agent(session_id):
             # pode impedir o stop_stream (que também revoga o controle e é o único que devolve o recibo).
             revoke_error = None
             try:
-                if not adapter.revoke_input(ref, str(session_id)).ok:
+                revoked = adapter.revoke_input(ref, str(session_id))
+                if not (revoked and revoked.ok):   # sem resultado também não é confirmação
                     raise AdapterError('agent_revoke_refused', 'O agente recusou a revogação do controle.')
             except AdapterError as error:
                 revoke_error = error
