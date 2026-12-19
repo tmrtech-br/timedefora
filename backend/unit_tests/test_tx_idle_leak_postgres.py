@@ -383,3 +383,108 @@ def test_avatar_upload_database_work_runs_off_the_event_loop(monkeypatch, tmp_pa
     result = asyncio.run(me.upload_avatar(FakeUpload(buffer.getvalue()), SimpleNamespace(user_id='u1')))
     assert result['avatar_url'].startswith('/api/media/avatars/')
     assert threads and threading.get_ident() not in threads
+
+
+# ------------------------------------------------------------------ revisão do PR: override explícito e 503
+def test_explicit_zero_overrides_idle_timeout_even_above_role_default(dsn, monkeypatch):
+    """owner_payouts.dispatch usa tx(idle_timeout_ms=0): sem limite, mesmo com valor de role/sessão."""
+    own = ObservedConnectionPool(
+        dsn, min_size=1, max_size=1, timeout=3, open=True, name='teste401b',
+        kwargs={'row_factory': dict_row, 'autocommit': True, 'prepare_threshold': None,
+                'options': '-c idle_in_transaction_session_timeout=300000'})
+    monkeypatch.setattr(db, '_pool', own)
+    monkeypatch.setattr(settings, 'db_tx_idle_timeout_ms', 300)
+    monkeypatch.setattr(settings, 'db_tx_slow_log_seconds', 0)
+    try:
+        with db.tx(idle_timeout_ms=0) as conn:
+            assert conn.execute('show idle_in_transaction_session_timeout').fetchone()['idle_in_transaction_session_timeout'] == '0'
+            time.sleep(1.0)   # ocioso bem além do padrão do ambiente (300 ms): não pode ser encerrado
+            assert conn.execute('select 1 ok').fetchone()['ok'] == 1
+        with db.tx() as conn:   # sem parâmetro vale o padrão do ambiente
+            assert conn.execute('show idle_in_transaction_session_timeout').fetchone()['idle_in_transaction_session_timeout'] == '300ms'
+    finally:
+        own.close()
+
+
+def test_payout_worker_step_runs_without_idle_timeout():
+    import inspect
+    from app import worker
+    source = inspect.getsource(worker)
+    assert 'with tx(idle_timeout_ms=0) as conn:' in source
+    assert source.index('with tx(idle_timeout_ms=0) as conn:') < source.index('owner_payouts.dispatch(conn, n)')
+
+
+@pytest.fixture
+def http_client(monkeypatch):
+    import httpx
+    from app import main
+
+    monkeypatch.setattr(main, '_maintenance_status', lambda: {'state': 'inactive'})
+    added = []
+
+    def add(path, fn):
+        main.app.add_api_route(path, fn, methods=['GET'])
+        added.append(main.app.router.routes[-1])
+
+    async def call(path):
+        transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url='http://t') as client:
+            return await client.get(path, headers={'origin': 'http://localhost'})
+
+    yield add, lambda path: asyncio.run(call(path))
+    for route in added:
+        main.app.router.routes.remove(route)
+
+
+def test_lock_timeout_returns_503_retry_later_over_http(pool, http_client, monkeypatch):
+    add, call = http_client
+    monkeypatch.setattr(settings, 'db_tx_slow_log_seconds', 0)
+    key = 40100002
+
+    def contended():
+        with db.tx(lock_timeout_ms=200) as conn:
+            conn.execute('select pg_advisory_xact_lock(%s)', (key,))
+        return {'ok': True}
+
+    add('/__t401/contended', contended)
+    holder_ready, release = threading.Event(), threading.Event()
+
+    def holder():
+        with db.tx() as conn:
+            conn.execute('select pg_advisory_xact_lock(%s)', (key,))
+            holder_ready.set()
+            release.wait(10)
+
+    thread = threading.Thread(target=holder)
+    thread.start()
+    try:
+        assert holder_ready.wait(5)
+        response = call('/__t401/contended')
+    finally:
+        release.set()
+        thread.join(10)
+    assert response.status_code == 503
+    assert response.json()['code'] == 'retry_later'
+    assert response.headers['retry-after'] == '1'
+    assert 'lock' not in response.text.lower().replace('retry_later', '')   # sem vazar texto do erro
+    assert wait_until(lambda: pool.get_stats()['pool_available'] == pool.get_stats()['pool_size'])
+
+
+@pytest.mark.parametrize('error', [
+    psycopg.errors.LockNotAvailable('segredo-interno'),
+    psycopg.errors.IdleInTransactionSessionTimeout('segredo-interno'),
+    psycopg.errors.QueryCanceled('segredo-interno'),
+    psycopg.OperationalError('segredo-interno'),
+])
+def test_database_busy_errors_map_to_503_retry_later(http_client, error):
+    add, call = http_client
+
+    def failing():
+        raise error
+
+    add('/__t401/failing', failing)
+    response = call('/__t401/failing')
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'Banco temporariamente ocupado. Tente novamente em instantes.',
+                               'code': 'retry_later'}
+    assert 'segredo-interno' not in response.text

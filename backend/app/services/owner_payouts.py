@@ -118,7 +118,11 @@ def cancel_stale(conn, n=None, *, settlement_id=None) -> int:
 
 
 def dispatch(conn, n=None) -> int:
-    """Envia os repasses agendados pelo provedor configurado (ou deixa para pagamento manual)."""
+    """Envia os repasses agendados pelo provedor configurado (ou deixa para pagamento manual).
+
+    RESTRIÇÃO: `prov.send()` é chamada de rede em loop dentro da transação do chamador. O chamador deve abrir
+    `tx(idle_timeout_ms=0)` (worker.py): um timeout de ociosidade derrubaria a sessão depois de um envio já
+    feito, desfazendo o registro e permitindo reenvio (pagamento duplicado)."""
     n = n or timeutil.now()
     cancel_stale(conn, n)
     # Proprietário cadastrou o destino depois: o repasse volta para a fila de envio.

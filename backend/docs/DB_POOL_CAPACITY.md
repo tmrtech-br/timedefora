@@ -148,6 +148,19 @@ A thread dona da conexão parou no meio do handler e nada no banco limitava isso
   SELECT é coberta pela migration 109, que fixa `idle_in_transaction_session_timeout=5min`
   na role das migrations (novas sessões; ver `migrations/109_*.md`, rollback incluso).
   `lock_timeout` não é fixado na role porque migrations esperam locks legitimamente.
+  O `ALTER ROLE` é cluster-wide (todos os bancos da role). Erros dele viram `NOTICE`.
+- **A espera pela barreira advisory (`pg_advisory_xact_lock[_shared](1052026)`, primeiro statement de
+  `tx()`) NÃO é limitada por `lock_timeout`**: o limite só vale a partir do statement seguinte da mesma
+  transação. A exclusão de conta (`exclusive_lifecycle`) segue esperando as transações compartilhadas
+  terminarem; o que as encerra por ociosidade é o timeout de ociosidade, não o `lock_timeout`.
+- `lock_timeout` de 15 s: todas as esperas de lock do app são de linha/advisory curtas (reserva, console,
+  `operational_leases`/680205, `account_deletion`/8162026); nenhuma segura o lock por >15 s (o `statement_timeout`
+  do pooler já cortava antes). Estourado, vira 503 `retry_later` (handler global).
+- `owner_payouts.dispatch` chama o provedor em loop dentro de uma transação: o worker usa
+  `tx(idle_timeout_ms=0)` para não perder o registro de um envio já feito (reenvio = pagamento duplicado).
+  Qualquer nova transação com chamada externa deve fazer o mesmo ou, melhor, sair da transação antes.
+- Erros `LockNotAvailable`, `IdleInTransactionSessionTimeout`, `QueryCanceled` e `OperationalError`
+  viram `503 {code: retry_later}` com `Retry-After: 1` no handler global (`main.py: db_busy_error`).
 - `DB_TX_SLOW_LOG_SECONDS` (padrão 20, `0` desliga): transação aberta além do limite gera
   um log único com `handler=módulo:função:linha`, rota (modelo, ex. `POST /sessions/{sid}/end`),
   `request_id` e nome da thread. Sem SQL, IP, usuário ou URL real.

@@ -159,13 +159,15 @@ def _ensure_watchdog() -> None:
 
 def _tx_guard_sql(idle_ms: int | None, lock_ms: int | None) -> tuple[str, list[str]]:
     """set_config(..., true) = SET LOCAL: vale só nesta transação, então é seguro atrás de pooler em modo transação."""
+    # Parâmetro explícito sempre é aplicado (0 = sem limite, inclusive acima do valor da role, migration 109);
+    # sem parâmetro vale o padrão do ambiente, e 0 no ambiente apenas não define nada.
     idle = settings.db_tx_idle_timeout_ms if idle_ms is None else idle_ms
     lock = settings.db_tx_lock_timeout_ms if lock_ms is None else lock_ms
     sql_parts, params = '', []
-    if idle > 0:
+    if idle > 0 or idle_ms is not None:
         sql_parts += ", set_config('idle_in_transaction_session_timeout', %s, true)"
         params.append(str(int(idle)))
-    if lock > 0:
+    if lock > 0 or lock_ms is not None:
         sql_parts += ", set_config('lock_timeout', %s, true)"
         params.append(str(int(lock)))
     return sql_parts, params
@@ -180,7 +182,8 @@ def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
     Também aplica, só nesta transação, idle_in_transaction_session_timeout e lock_timeout: se a thread dona
     da conexão parar (cliente/agente caiu no meio do handler), o servidor encerra a sessão e libera os locks
     em vez de segurá-los indefinidamente. Jobs legitimamente longos passam `idle_timeout_ms`/`lock_timeout_ms`
-    (0 = sem limite)."""
+    (0 = sem limite, também sobre o valor da role). A espera pela barreira advisory (primeiro statement) NÃO é
+    limitada por lock_timeout: o limite só vale a partir do statement seguinte."""
     actions: list[Callable[[], None]] = []
     pool = get_heartbeat_pool() if heartbeat else get_pool()
     wait_start = time.monotonic()

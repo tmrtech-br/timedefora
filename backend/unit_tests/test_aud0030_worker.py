@@ -54,7 +54,7 @@ def test_tick_continues_after_step_failure(monkeypatch, inventory_failure):
             return FakeResult()
 
     @contextmanager
-    def fake_tx():
+    def fake_tx(*args, **kwargs):
         active['transaction'] += 1
         try:
             yield FakeConn()

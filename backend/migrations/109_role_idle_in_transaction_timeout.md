@@ -2,7 +2,7 @@
 
 ## O que muda no banco
 `ALTER ROLE <role das migrations> SET idle_in_transaction_session_timeout = 300000` (5 min).
-Nenhuma tabela, índice, dado ou função é alterado. Só novas sessões da role são afetadas;
+**O ALTER ROLE vale para o cluster inteiro** (todos os bancos em que a role conecta, inclusive outros projetos/ferramentas que usem a mesma role), não só para este banco. Nenhuma tabela, índice, dado ou função é alterado. Só novas sessões da role são afetadas;
 sessões abertas continuam como estão até reconectar.
 
 ## Por quê
@@ -13,7 +13,8 @@ entre `BEGIN` e o primeiro SELECT e caminhos fora de `tx()`.
 
 ## Segurança operacional
 - Idempotente: reexecutar apenas reafirma o valor.
-- Sem permissão (`insufficient_privilege`), a migration não falha: emite `NOTICE` com o comando.
+- Qualquer erro do `ALTER ROLE` (`exception when others`: permissão, role gerenciada etc.) vira `NOTICE` com a mensagem e o comando manual; a migration nunca derruba o deploy.
+- Transações que precisam passar de 5 min ociosas (ex.: `owner_payouts.dispatch`, que chama o provedor em loop) usam `tx(idle_timeout_ms=0)`, que sobrescreve também o valor da role.
 - `lock_timeout` não é fixado na role porque migrations esperam locks legitimamente.
 
 ## Rollback
