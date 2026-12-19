@@ -242,3 +242,114 @@ def test_revocation_worker_idle_backoff_and_busy_rate(monkeypatch):
     time.sleep(0.2)
     assert len(calls) > idle_calls
     worker.request_stop(); worker.join(timeout=3)
+
+
+# ---- revisão: cálculo real de "ocupado", wake do join, console_ref, rollback por env ----
+
+class _Rows:
+    def __init__(self, rows): self.rows = rows
+    def fetchall(self): return list(self.rows)
+    def fetchone(self): return self.rows[0] if self.rows else None
+
+
+def _fake_poll_env(monkeypatch, cr, *, due_rows, active_exists, pending):
+    class Ctx:
+        def __enter__(s):
+            class C:
+                def execute(self, query, params=None):
+                    if 'limit 1' in query and "status='active'" in query and 'first_connected_at is not null' in query:
+                        return _Rows([{'?column?': 1}] if active_exists else [])
+                    return _Rows(due_rows)
+            return C()
+        def __exit__(s, *a): return False
+    monkeypatch.setattr(cr, 'tx', lambda *a, **k: Ctx())
+    monkeypatch.setattr(cr, '_apply_completed', lambda: None)
+    monkeypatch.setattr(cr, 'resolve_console_outages', lambda n: None)
+    monkeypatch.setattr(cr, '_pending', dict(pending))
+
+
+def test_poll_busy_when_active_session_exists_even_if_none_is_due(monkeypatch):
+    from app.services import console_reconnect as cr
+    from app.core import timeutil
+    _fake_poll_env(monkeypatch, cr, due_rows=[], active_exists=True, pending={})
+    assert cr.poll_console_sessions(timeutil.now()) is True    # intervalo base mantido
+
+
+def test_poll_idle_only_without_sessions_and_pending(monkeypatch):
+    from app.services import console_reconnect as cr
+    from app.core import timeutil
+    _fake_poll_env(monkeypatch, cr, due_rows=[], active_exists=False, pending={})
+    assert cr.poll_console_sessions(timeutil.now()) is False   # backoff
+    _fake_poll_env(monkeypatch, cr, due_rows=[], active_exists=False, pending={'sid': object()})
+    assert cr.poll_console_sessions(timeutil.now()) is True    # sonda em andamento
+
+
+def test_worker_interval_follows_real_poll_result(monkeypatch):
+    """Sem mockar poll_console_sessions: sessão ativa => espera base (2 s); sem sessão => 2, 4, 6."""
+    from app.services import console_reconnect as cr
+    from app.core import timeutil
+    waits = []
+    class Ev(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return False
+    ev = Ev()
+    monkeypatch.setattr(cr, '_wake', ev)
+    monkeypatch.setattr(cr, 'use_worker_settings_cache', lambda: None)
+    for active, expected in ((True, [2.0, 2.0, 2.0]), (False, [2.0, 4.0, 6.0])):
+        waits.clear()
+        _fake_poll_env(monkeypatch, cr, due_rows=[], active_exists=active, pending={})
+        worker = cr.ConsoleStatusWorker()
+        calls = []
+        real = cr.poll_console_sessions
+        def counted(n, stop, real=real, calls=calls, worker=worker):
+            calls.append(1)
+            if len(calls) == 3:
+                worker._stopping.set()
+            return real(n, stop)
+        monkeypatch.setattr(cr, 'poll_console_sessions', counted)
+        worker.run()
+        assert waits == expected, (active, waits)
+        monkeypatch.setattr(cr, 'poll_console_sessions', real)
+
+
+def test_rollback_env_keeps_base_interval_in_all_workers(monkeypatch):
+    from app import diagnostic_worker as dw
+    from app.services import console_reconnect as cr, spectator_transport as st
+    monkeypatch.setenv('WORKER_IDLE_BACKOFF', 'false')
+    for base, cap in ((cr.POLL_INTERVAL, cr.IDLE_MAX_INTERVAL), (dw.IDLE_BASE_INTERVAL, dw.IDLE_MAX_INTERVAL), (.5, st.IDLE_MAX_INTERVAL)):
+        b = IdleBackoff(base, cap)
+        assert [b.next_wait(False) for _ in range(4)] == [base] * 4
+
+
+def test_join_wakes_status_worker_after_session_commit():
+    import inspect
+    from app.services import sessions
+    src = inspect.getsource(sessions.join)
+    assert 'wake_status_worker()' in src
+    assert src.index('wake_status_worker()') < src.index('adapter = get_adapter(ref.method)')
+    assert src.index("ref.settings['require_media']") < src.index('wake_status_worker()')
+
+
+def test_console_ref_reads_lease_generation_live_in_worker_thread(monkeypatch):
+    from app.services import consoles
+    conn_queries = []
+    class Conn:
+        def execute(self, query, params=None):
+            conn_queries.append(query)
+            if 'from consoles c join platforms' in query:
+                return _Rows([])
+            if 'from global_settings where key' in query:
+                return _Rows([{'value': {'c9': 5}}])
+            return _Rows([{'key': 'sales_paused', 'value': False}])
+    def scenario():
+        store.use_worker_settings_cache(10)
+        conn = Conn()
+        consoles.console_ref(conn, 'c9')           # preenche o cache temporal
+        ref = consoles.console_ref(conn, 'c9')
+        return ref.settings.get('central_exclusion_generation')
+    out = []
+    t = threading.Thread(target=lambda: out.append(scenario())); t.start(); t.join()
+    assert out == [5]                                         # valor vivo, nunca do cache
+    assert sum('from global_settings where key' in q for q in conn_queries) == 2
+    assert sum(q.strip().startswith('select key, value') for q in conn_queries) == 1

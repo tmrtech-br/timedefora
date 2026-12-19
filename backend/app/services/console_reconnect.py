@@ -523,6 +523,13 @@ def _apply_completed():
                 _processing.discard(sid)
 
 
+def has_active_session() -> bool:
+    """Existe sessão ativa com mídia já conectada (vencida ou não)? Mantém o intervalo base do acompanhamento:
+    `rows` só traz as vencidas pelo filtro de POLL_INTERVAL e ficaria vazio entre duas consultas."""
+    with tx() as conn:
+        return conn.execute("select 1 from game_sessions where status='active' and first_connected_at is not null limit 1").fetchone() is not None
+
+
 @observed('worker.console_status')
 def poll_console_sessions(n, stop_event=None):
     """Sem espera de rede. Um pedido por agente; resultados prontos são aplicados no mesmo ciclo."""
@@ -583,7 +590,9 @@ def poll_console_sessions(n, stop_event=None):
     _apply_completed()
     resolve_console_outages(n)
     with _pending_lock:
-        return bool(rows) or bool(_pending)
+        if rows or _pending:
+            return True
+    return has_active_session()
 
 
 def wake_status_worker() -> None:
