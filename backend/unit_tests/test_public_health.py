@@ -23,22 +23,34 @@ def health_client(monkeypatch):
     return TestClient(main.app)
 
 
-@pytest.mark.parametrize('env', ['production', 'commercial', 'comercial', ' Production '])
-def test_commercial_public_minimum(health_client, monkeypatch, env):
+MINIMUM = {'status': 'ok', 'database': True, 'payments_simulated': True}
+
+
+@pytest.mark.parametrize('env', ['production', 'commercial', 'comercial', ' Production ',
+                                 'staging', 'development', 'test', '', 'unknown'])
+def test_public_health_is_minimal_in_any_env(health_client, monkeypatch, env):
     monkeypatch.setattr(main.settings, 'env', env)
+    monkeypatch.setattr(main.settings, 'health_public_details', False)
     response = health_client.get('/health')
     assert response.status_code == 200
-    assert response.json() == {'status': 'ok', 'database': True, 'payments_simulated': True}
+    assert response.json() == MINIMUM
     assert response.headers['cache-control'] == 'no-store'
 
 
-@pytest.mark.parametrize('env', ['development', 'staging'])
-def test_legacy_health_unchanged(health_client, monkeypatch, env):
+@pytest.mark.parametrize('env', ['development', 'dev', 'local', 'test', 'qa', ' Test '])
+def test_local_opt_in_exposes_diagnostics_for_test_guards(health_client, monkeypatch, env):
     monkeypatch.setattr(main.settings, 'env', env)
+    monkeypatch.setattr(main.settings, 'health_public_details', True)
     assert health_client.get('/health').json() == {
-        'status': 'ok', 'database': True, 'env': env, 'payment_provider': 'simulated',
-        'payments_simulated': True, 'email_provider': 'dev',
+        **MINIMUM, 'env': env, 'payment_provider': 'simulated', 'email_provider': 'dev',
         'gamebridge_contract': main.CONTRACT_VERSION, 'real_consoles_validated': False}
+
+
+@pytest.mark.parametrize('env', ['staging', 'production', 'commercial', '', 'unknown'])
+def test_opt_in_is_ignored_outside_local_envs(health_client, monkeypatch, env):
+    monkeypatch.setattr(main.settings, 'env', env)
+    monkeypatch.setattr(main.settings, 'health_public_details', True)
+    assert health_client.get('/health').json() == MINIMUM
 
 
 @pytest.mark.parametrize('role,enabled,verified,status', [

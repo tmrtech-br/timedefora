@@ -69,7 +69,7 @@ Os testes de performance **não fazem parte do gate obrigatório** (`.github/wor
    Não exige banco, API rodando nem `PERF_QA_OPT_IN=1`; valida isolamento, guardas fail-closed, limites e avaliação com relatórios sintéticos.
 
 2. **Execução opcional contra ambiente local efêmero (manual/nightly com `continue-on-error: true`):**
-   - Defina explicitamente `PERF_QA_OPT_IN=1`, `APP_ENV=test`, `PAYMENT_PROVIDER=simulated`, `EMAIL_PROVIDER=dev`, `PERF_BASE_URL=http://127.0.0.1:8019`, `PERF_FRONTEND_URL=http://127.0.0.1:3019` e `PERF_DATABASE_URL=postgresql://postgres@127.0.0.1:5439/locaplay_perf_test`.
+   - Defina explicitamente `PERF_QA_OPT_IN=1`, `APP_ENV=test`, `HEALTH_PUBLIC_DETAILS=1` (na API; sem ela o `/health` não informa `env` e os guardas bloqueiam), `PAYMENT_PROVIDER=simulated`, `EMAIL_PROVIDER=dev`, `PERF_BASE_URL=http://127.0.0.1:8019`, `PERF_FRONTEND_URL=http://127.0.0.1:3019` e `PERF_DATABASE_URL=postgresql://postgres@127.0.0.1:5439/locaplay_perf_test`.
    - Use os tetos padrão baixos (`20 VUs / 50 RPS / 120s`) para smoke de regressão (`run_load.py`, `run_spike.py`, `run_soak.py` esperando código `0`; em `run_stress.py`, código `2` indica ponto de saturação atingido com segurança e código `3` indica configuração/limite bloqueado).
    - Consulte `evaluation` no JSON gerado (`tests/performance/reports/*_report.json`) para inspecionar o status por estágio e o resultado global.
 

@@ -113,6 +113,8 @@ class Settings:
     session_days: int = field(default_factory=lambda: int(os.getenv('SESSION_DAYS', '14')))
     # E-mail: dev (grava em dev_mailbox), smtp ou resend
     email_provider: str = field(default_factory=lambda: os.getenv('EMAIL_PROVIDER', 'dev'))
+    # Só ambientes locais de teste: os guardas E2E/carga leem o diagnóstico no /health.
+    health_public_details: bool = field(default_factory=lambda: os.getenv('HEALTH_PUBLIC_DETAILS', '') == '1')
     email_from: str = field(default_factory=lambda: os.getenv('EMAIL_FROM', 'timedefora <nao-responda@locaplay.local>'))
     smtp_host: str = field(default_factory=lambda: os.getenv('SMTP_HOST', ''))
     smtp_port: int = field(default_factory=lambda: int(os.getenv('SMTP_PORT', '587')))

@@ -17,9 +17,8 @@ o prefixo `/api` pelo rewrite. O bloqueio na rota real cobre esse caminho.
 Os testes também verificam ausência de aliases diretos. A busca no frontend e
 CI não encontrou dependência do schema OpenAPI servido pela API.
 
-`/health` tem política própria (CONF-07): `production`, `commercial` e
-`comercial` reduzem os diagnósticos públicos. Essa política não é afetada pelo
-CONF-03; em `staging`, os diagnósticos continuam expostos.
+`/health` tem política própria (CONF-07): o público é mínimo em qualquer
+ambiente. Essa política não é afetada pelo CONF-03.
 
 Validação offline, a partir da raiz do worktree, em PowerShell:
 

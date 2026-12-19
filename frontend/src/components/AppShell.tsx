@@ -120,7 +120,7 @@ export function Sidebar({ open, collapsed, onToggle, onNavigate }: {
   );
 }
 
-type Health = { payment_provider: string; payments_simulated: boolean };
+type Health = { payments_simulated: boolean };
 
 function InstagramIcon() {
   return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
