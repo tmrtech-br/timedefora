@@ -17,8 +17,8 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class N12Config:
-    """Opções locais por console; ausência mantém o fluxo legado."""
-    enabled: bool = False
+    """Opções locais por console; N12 ativo por padrão."""
+    enabled: bool = True
     cpu_limit: float = 70.0
     nvenc_limit: float = 60.0
     loss_percent: float = 10.0

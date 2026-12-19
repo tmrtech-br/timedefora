@@ -84,12 +84,19 @@ def test_source_level_asymmetry_and_profile(source, asymmetry, expected):
     assert source_compatible(offer, buf) is expected
 
 
-def test_n12_console_config_is_off_by_default_and_validated():
+def test_n12_console_config_is_on_by_default_and_validated():
     import pytest
     from consoleagent.config import AgentConfig, ConfigError, N12Config
     from consoleagent.video_quality import resolve_console_flag
     cfg = AgentConfig(api_url='https://example.com', agent_token='x', api_to_agent_token='y')
+    default = resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video')
+    assert default.enabled and not default.n12_estimador_teto and not default.n12_relay_cap
+    cfg.consoles['c1'] = {}
+    assert resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video').enabled
+    cfg.consoles['c1'] = {'n12_auto_video': {'enabled': False}}
     assert not resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video').enabled
+    cfg.consoles['c1'] = {'n12_auto_video': {'cpu_limit': 65}}
+    assert resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video').enabled
     cfg.consoles['c1'] = {'n12_auto_video': {'enabled': True, 'cpu_limit': 65}}
     assert resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video') == N12Config(enabled=True, cpu_limit=65)
     for raw in ({'enabled': 1}, {'bad_seconds': 9}, {'cooldown_seconds': 1}, {'cpu_limit': float('nan')}, {'other': 1}):
@@ -127,7 +134,7 @@ async def test_no_h264_rejects_only_new_connection_when_enabled(monkeypatch):
         await hub.answer('c1', 'new', offer, link)
     assert error.value.code == 'n12_codec_incompativel'
     assert hub.peers['c1'] is previous and not called
-    link.n12_auto_video = N12Config()
+    link.n12_auto_video = N12Config(enabled=False)
     assert await hub.answer('c1', 'new', offer, link) == ({}, 'ok')
     assert called
 
@@ -1091,7 +1098,7 @@ def test_n12_config_invalida_resolucao_preserva_sessao(field, value, caplog):
     cfg = AgentConfig(api_url='https://example.com', agent_token='x', api_to_agent_token='y',
                       consoles={'c1': {'n12_auto_video': {'enabled': True, field: value}}})
     result = resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video')
-    assert result == N12Config()
+    assert result == N12Config(enabled=False)
     assert not result.enabled
     assert 'n12_auto_video invalido' in caplog.text
 
@@ -1108,3 +1115,30 @@ def test_n12_config_invalida_nao_impede_criar_runtime():
     assert response.status_code == 200
     assert response.json()['state'] == 'stopped'
     assert app.state.runtimes['c1'].link.n12_auto_video is None
+
+
+@pytest.mark.parametrize('local,expected', [
+    (None, True),
+    ({}, True),
+    ({'n12_auto_video': {'enabled': False}}, False),
+    ({'n12_auto_video': {'enabled': True, 'bad_seconds': 1}}, False),
+])
+def test_n12_padrao_aplicado_ao_runtime_ps5(local, expected, monkeypatch):
+    from fastapi.testclient import TestClient
+    from consoleagent.config import AgentConfig
+    from consoleagent.server import create_app
+    import consoleagent.server as server
+    monkeypatch.setattr(server, 'target_from', lambda *args: None)
+    cfg = AgentConfig(api_url='http://127.0.0.1:8000', agent_token='x', api_to_agent_token='token',
+                      consoles={} if local is None else {'c1': local}, ps5_psn_native_enabled=True)
+    app = create_app(cfg)
+    body = {'poll_only': True, 'method': 'remote_play_native',
+            'target': {'route': 'internet_psn', 'platform_code': 'PS5',
+                       'ps5_association': {'test': True}, 'psn_account_id': 'test'}}
+    response = TestClient(app).post('/v1/consoles/c1/connect', json=body,
+                                    headers={'Authorization': 'Bearer token'})
+    assert response.status_code == 200
+    n12 = app.state.runtimes['c1'].link.n12_auto_video
+    assert (n12 is not None and n12.enabled) is expected
+    if n12 is not None:
+        assert not n12.n12_estimador_teto and not n12.n12_relay_cap

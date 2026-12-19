@@ -1,6 +1,6 @@
 # Seleção experimental de vídeo N12
 
-A configuração é local, por console PS5 PSN, e fica desligada por padrão. Em `consoles`, configure `"n12_auto_video": {"enabled": true}` para um console de bancada. Desligar a flag mantém o caminho anterior nas próximas conexões; não altera uma conexão já em andamento.
+O N12 fica ligado por padrão para consoles PS5 PSN, inclusive novos e sem entrada em `consoles`. Para desativá-lo por console, configure `"n12_auto_video": {"enabled": false}`; uma configuração N12 inválida também desativa o N12 para esse console. A alteração afeta novas conexões e não altera uma conexão já em andamento. As flags `n12_estimador_teto` e `n12_relay_cap` continuam desligadas por padrão.
 
 Parâmetros opcionais: `cpu_limit` (70%), `nvenc_limit` (60%), `loss_percent` (10%), `rtt_ms` (500), `bad_seconds` (10), `good_seconds` (30), `cooldown_seconds` (60) e `max_sample_gap` (2). Os tempos mínimos de degradação, recuperação e intervalo entre mudanças são 10, 30 e 60 segundos. A admissão usa o maior de três intervalos de um segundo de CPU, coletados antes do bloqueio de negociação; amostras ausentes ou com mais de cinco segundos não provam capacidade. O feedback precisa estar recente para acionar uma troca.
 
