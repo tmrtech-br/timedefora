@@ -90,7 +90,9 @@ def parse_binding_response(packet: bytes, txid: bytes) -> tuple[str, int]:
     raise ValueError('Resposta STUN sem endereço mapeado.')
 
 
-# Fila padrão em datagramas; ao encher, descarta o pacote mais antigo.
+# A fila de 128 descartou datagramas em medições de imagem; 4096 reduz esses descartes.
+# Se o consumidor atrasar, uma fila cheia pode acumular aproximadamente 1,5 a 4,5 s
+# de dados a 30 a 10 Mbps antes de descartar o datagrama mais antigo.
 PEER_QUEUE_SIZE = 4096
 
 

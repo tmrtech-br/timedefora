@@ -1,6 +1,6 @@
 # Fila UDP PSN/PS5: opção local e A/B
 
-Os logs A1 de 16/12/2026 mostram descarte na fila Python de 128 datagramas
+Os logs A1 de 16/12/2026 mostraram descarte na antiga fila Python de 128 datagramas
 (`rcv-a1.log:559,593`), mesmo com InErrors do Windows em zero. O descarte
 na aplicação é comprovado; o gatilho de 10 s e a influência da coleta ainda
 precisam de correlação. O tamanho da rajada RTP WebRTC não mede a entrada PS5.
@@ -14,10 +14,14 @@ UUID prevalece sobre identificador e nome confirmado único; valor inválido no
 UUID não permite fallback. Booleanos, strings, floats e null são inválidos.
 Entrada explícita 128 também é opt-in e gera o log de aplicação.
 
-O padrão de 4096 vale para todos os dispatchers STUN que usam esse padrão,
-inclusive aqueles usados na negociação PSN. O override por console passa do
+O padrão global é 4096 datagramas para todo `StunClient` sem opção explícita,
+inclusive na negociação e no controle PSN; caminhos PS4 e LAN que usam esse
+cliente também recebem o novo padrão. Uma fila cheia pode ocupar aproximadamente
+7 MB, dependendo do tamanho dos datagramas e da sobrecarga de objetos, e acumular
+cerca de 1,5 a 4,5 segundos de dados a 30 a 10 Mbps antes de descartar. O override por console passa do
 link ao receiver e à criação dos caminhos UDP de **mídia PSN/PS5**, inclusive
-redes alternativas; ele não altera os demais caminhos. Cada dispatcher configurado registra uma vez
+redes alternativas; ele não altera os demais caminhos. Cada dispatcher configurado
+registra uma vez
 `peer_queue aplicado pedido=<n>`; tentativas/redes distintas podem gerar mais
 de uma linha por abertura. Não muda SO_RCVBUF, remontagem, FEC, IDR ou bitrate.
 Fila cheia continua descartando o datagrama mais antigo.

@@ -76,6 +76,10 @@ def test_dispatcher_defensive_validation(value, caplog):
     assert [r.message for r in caplog.records] == ['peer_queue_size']
 
 
+def test_stun_client_default_queue_without_opening_socket():
+    assert StunClient()._make_dispatcher().peer_packets.maxsize == 4096
+
+
 def test_stun_client_forwards_options_without_opening_socket():
     client = StunClient(peer_queue_size=1024, diagnostics=True)
     d = client._make_dispatcher()
@@ -150,23 +154,24 @@ async def test_udp_path_passes_queue_options_to_networks(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_networks_creates_configured_dispatcher_without_sockets(monkeypatch):
+@pytest.mark.parametrize('options,expected', [({}, 4096), ({'peer_queue_size': 1024}, 1024)])
+async def test_networks_creates_configured_dispatcher_without_sockets(monkeypatch, options, expected):
     from remoteplay.psn import network
     from remoteplay.remote.stun import Mapping
     seen = []
-    class Udp:
+    class Udp(StunClient):
         def __init__(self, *, local_address, **kw):
-            self.local_address = local_address
-            self.dispatcher = _Dispatcher(**kw)
+            super().__init__(local_address=local_address, **kw)
+            self.dispatcher = self._make_dispatcher()
             seen.append(self.dispatcher)
         async def __aenter__(self): return self
         async def __aexit__(self, *a): pass
         async def probe_many(self):
             return (Mapping('192.0.2.1', 1, 'a', 1), Mapping('192.0.2.1', 1, 'b', 1))
     monkeypatch.setattr(network, 'StunClient', Udp)
-    async with network.open_networks(local_address='192.0.2.1', peer_queue_size=4096, diagnostics=True):
-        assert seen[0].peer_packets.maxsize == 4096
-        fill(seen[0], 4098)
+    async with network.open_networks(local_address='192.0.2.1', diagnostics=True, **options):
+        assert seen[0].peer_packets.maxsize == expected
+        fill(seen[0], expected + 2)
         assert seen[0].take_peer_queue_snapshot()['dropped_delta'] == 2
 
 
