@@ -166,11 +166,15 @@ async def upload_avatar(file: UploadFile = File(...), p: Principal = Depends(cur
         log.warning('Armazenamento de avatares indisponível ao gravar upload (user_id=%s).', p.user_id)
         raise AppError(503, 'avatar_storage_unavailable',
                        'Não foi possível salvar a foto de perfil no momento. Tente novamente em instantes.')
-    try:
+    def _store_avatar_url() -> str | None:
         with tx() as conn:
             row = one(conn, 'select avatar_url from users where id=%s', (p.user_id,))
-            old_url = row['avatar_url'] if row else None
             conn.execute('update users set avatar_url=%s where id=%s', (f'/api/media/avatars/{name}', p.user_id))
+            return row['avatar_url'] if row else None
+
+    try:
+        # Em thread: tx() síncrono no event loop congela o servidor se o pool estiver cheio.
+        old_url = await run_in_threadpool(_store_avatar_url)
     except Exception:
         try:
             target_path.unlink(missing_ok=True)

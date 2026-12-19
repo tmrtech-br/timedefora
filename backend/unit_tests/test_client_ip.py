@@ -328,7 +328,8 @@ def test_actor_ip_in_tx_follows_resolved_client_ip(monkeypatch):
 
         resp = asyncio.run(security_middleware(req, call_next))
         assert resp.status_code == 200
-        assert captured_params == [('', '198.51.100.77', req.headers.get('x-request-id') or captured_params[0][2])]
+        # Os parâmetros seguintes são os limites SET LOCAL de tempo da transação (card 401).
+        assert [p[:3] for p in captured_params] == [('', '198.51.100.77', req.headers.get('x-request-id') or captured_params[0][2])]
     finally:
         actor_id_var.reset(tok_actor)
         actor_ip_var.reset(tok_ip)

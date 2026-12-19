@@ -13,6 +13,18 @@ def _bool(name: str, default: bool) -> bool:
     return default if v is None else v.strip().lower() in ('1', 'true', 'yes', 'on')
 
 
+def _non_negative_int(name: str, default: int) -> int:
+    """Inteiro >= 0 (0 desliga o recurso); valor inválido volta ao padrão sem ecoar o conteúdo."""
+    try:
+        value = int(os.getenv(name, str(default)))
+        if value >= 0:
+            return value
+    except ValueError:
+        pass
+    log.warning('%s inválido; usando padrão.', name)
+    return default
+
+
 def _positive_float(name: str, default: str) -> float:
     try:
         value = float(os.getenv(name, default))
@@ -69,6 +81,15 @@ class Settings:
     # psycopg não tem overflow: max_size é o teto absoluto por pool/processo.
     db_pool_timeout: float = field(default_factory=lambda: _positive_float('DB_POOL_TIMEOUT', '30'))
     db_heartbeat_pool_timeout: float = field(default_factory=lambda: _positive_float('DB_HEARTBEAT_POOL_TIMEOUT', '30'))
+    # Rede de segurança por transação (SET LOCAL no início de tx()): uma thread/cliente parado não pode segurar
+    # locks indefinidamente. Valores em ms; 0 desliga. Funciona também atrás do pooler em modo transação.
+    db_tx_idle_timeout_ms: int = field(default_factory=lambda: _non_negative_int('DB_TX_IDLE_TIMEOUT_MS', 60000))
+    db_tx_lock_timeout_ms: int = field(default_factory=lambda: _non_negative_int('DB_TX_LOCK_TIMEOUT_MS', 15000))
+    # Transação aberta há mais de N s gera log com o handler que a abriu (0 desliga).
+    db_tx_slow_log_seconds: int = field(default_factory=lambda: _non_negative_int('DB_TX_SLOW_LOG_SECONDS', 20))
+    # Opcional: teto de threads do anyio (0 = padrão da biblioteca). Mantê-lo próximo do pool evita fila de threads
+    # esperando conexão; só ligar após medir (afeta também rotas sem banco).
+    threadpool_max_threads: int = field(default_factory=lambda: _non_negative_int('THREADPOOL_MAX_THREADS', 0))
     db_pool_http_503: bool = field(default_factory=lambda: _bool('DB_POOL_HTTP_503', False))
     db_pool_metrics: bool = field(default_factory=lambda: _bool('DB_POOL_METRICS', False))
     # Agregação local opt-in; não envia métricas/consultas ao Supabase.
