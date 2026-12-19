@@ -15,6 +15,7 @@ function loadTs(file) {
 }
 const read = (f) => fs.readFileSync(path.join(__dirname, '../src', f), 'utf8');
 const mod = loadTs('lib/consoleMethods.ts');
+const cacheMod = loadTs('lib/gameStatusCache.ts');
 const ALL = ['remote_play_native', 'remote_play_direct', 'remote_play_chiaki', 'hdmi_capture', 'native_remote_play', 'simulated', 'unconfigured'].map((method) => ({ method }));
 
 test('card 385: seletor mostra só Remote Play nativo', () => {
@@ -49,14 +50,16 @@ test('card 385: permissão exige também a chave de menu Jogos', () => {
 
 // Comportamento real: renderiza GameOpening (LaunchScripts.tsx) com o módulo consoleMethods verdadeiro.
 function renderGame(game, me, calls) {
+  cacheMod.clearGameStatusCache();
   const jsx = (type, props) => ({ type, props });
   const fallback = new Proxy({ __esModule: true, default: 'Component' }, { get: (obj, key) => obj[key] ?? key });
   const imports = {
-    react: { useState: (v) => [v, () => {}], useRef: (v) => ({ current: v }), useEffect() {} },
+    react: { useState: (v) => [typeof v === 'function' ? v() : v, () => {}], useRef: (v) => ({ current: v }), useEffect() {} },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/components/admin/common': { useAction: () => ({ busy: false, run: (fn, ok) => { calls.ok = ok; return fn(); } }) },
     '@/lib/auth': { useAuth: () => ({ me }) },
     '@/lib/consoleMethods': mod,
+    '@/lib/gameStatusCache': cacheMod,
     '@/components/Toaster': { toast: (kind, text) => { (calls.toasts ||= []).push([kind, text]); } },
     '@/lib/api': { patch: async (url, body) => { calls.patch = [url, body]; }, put: async () => {}, post: async () => {}, get: async () => ({}), del: async () => {} },
   };
@@ -122,4 +125,52 @@ test('card 385: avisos de jogo detectado e não publicado', () => {
     { title: 'C', title_id: null, detected_at: null, game_status: 'draft' },
   ];
   assert.deepEqual(Array.from(mod.unpublishedDetectedTitles(games)), ['A']);
+});
+
+// Forma real do payload de GET /admin/consoles/{id}/launch-scripts (colunas do SELECT de launch_scripts._list, com nulls).
+const REAL_ROW = { game_id: 'g1', title: 'Grand Theft Auto VI', slug: 'gta-vi', game_status: 'published', steps: [], images: {}, updated_at: null,
+  title_id: 'PPSA09999', title_name: 'Grand Theft Auto VI', settle_seconds: null, evidence_png: null, detected_at: '2026-12-01T12:00:00+00:00',
+  detection_submitted_at: null, detection_approved_at: '2026-12-01T12:05:00+00:00', detection_notes: null };
+const ADMIN = { roles: ['superadmin'], permission_overrides: {} };
+const publishLike = (tree) => nodes(tree).find((n) => n.type === 'button' && /publicad|Publicar/.test(JSON.stringify(n.props.children)) && String(n.props.title).match(/publica|Verificando/i));
+
+test('card 385: payload real com game_status published => botão "Já publicado" desabilitado', () => {
+  const btn = publishLike(renderGame(REAL_ROW, ADMIN, {}));
+  assert.ok(btn);
+  assert.equal(btn.props.disabled, true);
+  assert.match(JSON.stringify(btn.props.children), /Já publicado/);
+});
+
+test('card 385: API antiga sem game_status => botão desabilitado (estado desconhecido), nunca habilitado', () => {
+  const { game_status, ...old } = REAL_ROW;
+  const btn = publishLike(renderGame({ ...old, game_status: undefined }, ADMIN, {}));
+  assert.ok(btn);
+  assert.equal(btn.props.disabled, true);
+  assert.match(String(btn.props.title), /Verificando/);
+});
+
+test('card 385: rascunho com payload real => botão Publicar habilitado', () => {
+  const btn = publishLike(renderGame({ ...REAL_ROW, game_status: 'draft' }, ADMIN, {}));
+  assert.equal(btn.props.disabled, false);
+});
+
+test('card 385: API sem game_status = desconhecido, sem aviso falso de não publicado', () => {
+  const unknown = { title: 'A', title_id: 'X', detected_at: 'd', detection_approved_at: 'y' };
+  assert.deepEqual(Array.from(mod.unpublishedDetectedTitles([unknown, { ...unknown, game_status: null }])), []);
+  assert.equal(mod.unpublishedAwaitingApproval([{ ...unknown, detection_approved_at: null }]), false);
+  assert.deepEqual(Array.from(mod.unpublishedDetectedTitles([{ ...unknown, game_status: 'draft' }])), ['A']);
+});
+
+test('card 385: cache de estado do jogo — 1 GET por jogo, dedupe de chamadas simultâneas, limite e TTL', async () => {
+  cacheMod.clearGameStatusCache();
+  let gets = 0;
+  const fetcher = async () => { gets += 1; return { status: 'published' }; };
+  const [a, b] = await Promise.all([cacheMod.loadGameStatus('g1', fetcher), cacheMod.loadGameStatus('g1', fetcher)]);
+  assert.equal(a, 'published'); assert.equal(b, 'published'); assert.equal(gets, 1);
+  assert.equal(await cacheMod.loadGameStatus('g1', fetcher), 'published'); assert.equal(gets, 1);
+  assert.equal(cacheMod.cachedGameStatus('g1', Date.now() + 61_000), undefined);
+  for (let i = 0; i < 150; i++) cacheMod.rememberGameStatus(`x${i}`, 'draft');
+  assert.equal(cacheMod.cachedGameStatus('x0'), undefined);
+  assert.equal(cacheMod.cachedGameStatus('x149'), 'draft');
+  assert.equal(await cacheMod.loadGameStatus('boom', async () => { throw new Error('x'); }), undefined);
 });
