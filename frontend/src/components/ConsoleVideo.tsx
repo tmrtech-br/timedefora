@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { csrfToken } from '@/lib/api';
-import { collectIceDiagnostic, collectTurnUsage, serializeBrowserIce } from '@/lib/ice-diagnostics';
+import { collectIceDiagnostic, collectTurnUsage, serializeBrowserIce, collectDecoderCapabilities } from '@/lib/ice-diagnostics';
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
 import { applyJitterTarget, currentTuning, nativeVideoSize, separateAudioMsid } from '@/lib/tuning';
 import { videoOverlayText } from '@/lib/consoleConnectionText';
@@ -260,13 +260,18 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         const control = conn.createDataChannel('locaplay-controls', { ordered: false, maxRetransmits: 0 });
         controlRef.current = control;
         if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').get('diag') === '1') {
+          let capabilitiesTimer: ReturnType<typeof setTimeout>;
+          const capabilities = Promise.race([
+            collectDecoderCapabilities(navigator),
+            new Promise<Record<string, unknown>>(resolve => { capabilitiesTimer = setTimeout(() => resolve({}), 1500); }),
+          ]).catch(() => ({})).finally(() => clearTimeout(capabilitiesTimer));
           let collecting = false;
           const sampleIce = async () => {
             if (collecting || closed || control.readyState !== 'open' || control.bufferedAmount >= 1024) return;
             collecting = true;
             try {
               const report = await conn.getStats();
-              const payload = serializeBrowserIce(report);
+              const payload = serializeBrowserIce(report, await capabilities);
               if (payload && !closed && control.readyState === 'open' && control.bufferedAmount < 1024)
                 control.send(payload);
             } catch { /* diagnóstico não interfere na sessão */ }

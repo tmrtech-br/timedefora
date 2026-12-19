@@ -1,5 +1,6 @@
 """Instrumentação local, sem consulta adicional, SQL, DSN ou identificadores pessoais."""
 from contextlib import contextmanager
+from contextvars import ContextVar
 import logging
 import os
 import threading
@@ -10,6 +11,12 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 from ..config import settings
 
 log = logging.getLogger('locaplay.db_pool')
+
+# Quantas conexões do pool o contexto atual (thread/tarefa) já segura. Pedir outra com a primeira em mãos,
+# com o pool pequeno (max_size) e muitas threads, é a receita de espera circular: cada thread segura uma
+# conexão e espera outra até o timeout do pool.
+held_connections: ContextVar[int] = ContextVar('db_held_connections', default=0)
+_nested_warned: set[str] = set()
 
 
 class ObservedConnectionPool(ConnectionPool):
@@ -42,12 +49,28 @@ class ObservedConnectionPool(ConnectionPool):
     def connection(self, timeout=None):
         started = time.monotonic()
         entered = False
+        if held_connections.get():
+            self._warn_nested()
         try:
             with super().connection(timeout=timeout) as conn:
                 entered = True
                 self._observe(started, False)
-                yield conn
+                token = held_connections.set(held_connections.get() + 1)
+                try:
+                    yield conn
+                finally:
+                    held_connections.reset(token)
         except PoolTimeout:
             if not entered:
                 self._observe(started, True)
             raise
+
+    def _warn_nested(self):
+        """Registra (uma vez por local) o checkout aninhado; só o local do código, sem SQL nem dados."""
+        from .db import _caller_site
+        site = _caller_site()
+        if site in _nested_warned or len(_nested_warned) >= 64:
+            return
+        _nested_warned.add(site)
+        log.warning('Conexão pedida com outra já em uso no mesmo fluxo (risco de espera circular no pool %s, '
+                    'max_size=%s): %s', self.name, self.max_size, site)

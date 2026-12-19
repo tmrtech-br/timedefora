@@ -15,7 +15,15 @@ test('Card 388: SonyLoginForm mantém campo URL de retorno compacto e preserva v
 
   // Componente compartilhado entre admin e portal do proprietário
   assert.match(adminSrc, /import SonyLoginForm from '@\/components\/SonyLoginForm';/);
-  assert.match(ownerSrc, /import SonyLoginForm from '@\/components\/SonyLoginForm';/);
+  // Cards 386/387: o proprietário usa o assistente compartilhado, que mantém o mesmo campo compacto e seguro
+  const wizardSrc = fs.readFileSync(path.join(__dirname, '../src/components/PsnLinkWizard.tsx'), 'utf8');
+  const wizardCss = fs.readFileSync(path.join(__dirname, '../src/components/PsnLinkWizard.module.css'), 'utf8');
+  assert.match(ownerSrc, /<PsnLinkWizard scope="owner"/);
+  assert.match(wizardSrc, /<textarea[\s\S]*?rows=\{1\}/);
+  assert.match(wizardSrc, /maxLength=\{8192\}/);
+  assert.match(wizardSrc, /autoComplete="off"/);
+  assert.match(wizardCss, /min-height:\s*42px/);
+  assert.doesNotMatch(wizardSrc, /console\.(log|info|warn|error|debug)/);
 
   // Rótulo e campo compacto (rows={1} e minHeight reduzido com rolagem vertical)
   assert.match(formSrc, /<Field label="URL completa de retorno da Sony">/);

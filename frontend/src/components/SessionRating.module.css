@@ -3,6 +3,7 @@
   justify-items: center;
   gap: 10px;
   width: min(440px, 100%);
+  min-width: 0;
   margin: 6px auto 14px;
   padding: 16px;
   border: 1px solid var(--line2);
@@ -50,4 +51,11 @@
 }
 @media (max-width: 560px) {
   .starSlot { width: 52px; height: 48px; }
+}
+/* 5 estrelas de 52px + respiro não cabiam no cartão de 360px (Android): 44px ainda é o alvo de toque mínimo. */
+@media (max-width: 400px) {
+  .form, .done { padding: 14px 10px; }
+  .starRow { gap: 0; }
+  .starSlot { width: 44px; height: 48px; }
+  .stars p { font-size: 12.5px; }
 }

@@ -305,6 +305,54 @@ def test_hub_1080p_uses_local_nvenc_experiment_and_negotiated_main(monkeypatch,m
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('quality_enabled', [False, True])
+def test_passthrough_two_main_payloads_installs_one_codec_patch(monkeypatch, quality_enabled):
+    from consoleagent.webrtc import WebRtcHub
+    from consoleagent import h264_negotiation, perf_diagnostics
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+
+    quality_patch = Mock(wraps=h264_negotiation.enable_quality_for_connection)
+    legacy_patch = Mock(wraps=h264_negotiation.enable_main_for_connection)
+    monkeypatch.setattr(h264_negotiation, 'enable_quality_for_connection', quality_patch)
+    monkeypatch.setattr(h264_negotiation, 'enable_main_for_connection', legacy_patch)
+    monkeypatch.setattr(perf_diagnostics, 'start_performance', lambda *a, **kw: None)
+
+    async def noop(*args):
+        pass
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
+
+    async def run():
+        peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        hub = WebRtcHub(audio=False, experimental_h264_passthrough=True)
+        buffer = EncodedH264Buffer()
+        link = NS(running=True, video_fps=30, video_max_width=1280,
+                  video_frame=lambda: av.VideoFrame(1280, 720, 'yuv420p'),
+                  video_quality_experiment=QualityExperiment(enabled=quality_enabled, mode='passthrough'))
+        link.encoded_video_track = lambda fallback: buffer.make_track(lambda: None, fallback)
+        try:
+            peer.addTransceiver('video', direction='recvonly')
+            offer = SessionDescription.parse((await peer.createOffer()).sdp)
+            first, second = main_codec(), main_codec()
+            second.payloadType = 111
+            offer.media[0].rtp.codecs = [first, second]
+            offer.media[0].fmt = [110, 111]
+            answer, _ = await hub.answer('offline', 'offline',
+                dict(type='offer', sdp=str(offer), max_kbps=10000), link)
+            media = SessionDescription.parse(answer['sdp']).media[0]
+            assert media.port != 0
+            assert media.rtp.codecs[0].payloadType in (110, 111)
+            assert media.rtp.codecs[0].parameters['profile-level-id'] == '4d4028'
+            assert quality_patch.call_count == int(quality_enabled)
+            assert legacy_patch.call_count == int(not quality_enabled)
+        finally:
+            await hub.close('offline')
+            for entry in hub._closing.get('offline', ()):
+                await entry['closing_task']
+            await peer.close()
+    asyncio.run(run())
+
+
 def test_gpu_sampler_reports_only_numbers_and_handles_failure(monkeypatch):
     import subprocess
     from consoleagent.video_quality import sample_gpu

@@ -271,6 +271,8 @@ def test_db_tx_logs_pool_wait_and_failure(monkeypatch, caplog):
             yield FakeConn()
 
     ticks = iter([10.0, 10.25])
+    # Os relógios simulados cobrem só a espera do pool; o vigia de transação lenta (card 401) tem teste próprio.
+    monkeypatch.setattr(db.settings, 'db_tx_slow_log_seconds', 0)
     monkeypatch.setattr(db, 'get_pool', lambda: FakePool())
     monkeypatch.setattr(db.time, 'monotonic', lambda: next(ticks))
 

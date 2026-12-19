@@ -638,7 +638,7 @@ async def n12_control(track, sender, context):
                     bad_seconds=config.bad_seconds, good_seconds=config.good_seconds,
                     cooldown_seconds=config.cooldown_seconds, max_sample_gap=config.max_sample_gap)
     session_started = time.monotonic()
-    estimator_limits = replace(limits, bad_seconds=max(20.0, limits.bad_seconds))
+    estimator_limits = replace(limits, bad_seconds=max(config.estimador_sustentado_seconds, limits.bad_seconds))
     state = State(mode='nvenc' if track.fallback else 'passthrough',
                   last_change=session_started if track.fallback else None)
     gpu, gpu_at = None, 0.0
@@ -690,7 +690,7 @@ async def n12_control(track, sender, context):
                                 gpu.get('nvenc_pct') if isinstance(gpu, dict) else None)
                 proposed, reason = decide(state, sample, limits)
                 if config.n12_estimador_teto:
-                    if now - session_started < 10.0:
+                    if now - session_started < config.estimador_inicio_seconds:
                         estimator_bad = None
                     if estimator_state.mode != state.mode or estimator_state.last_change != state.last_change:
                         estimator_state = replace(estimator_state, mode=state.mode,
@@ -807,11 +807,21 @@ class WebRtcHub:
         n12 = getattr(link, 'n12_auto_video', None)
         host_sample = None
         if getattr(n12, 'enabled', False) is True:
-            from .n12_policy import offer_has_h264
+            from .n12_policy import offer_has_h264, offer_has_supported_h264
             if not offer_has_h264(offer.get('sdp')):
-                log.warning('event=n12.decisao modo=recusado motivo=codec_incompativel')
-                raise N12CodecUnavailable('A oferta não contém H.264 compatível com a conexão.')
-            host_sample = await n12_host_sample()
+                if getattr(n12, 'enabled_explicit', False):
+                    log.warning('event=n12.decisao modo=recusado motivo=codec_incompativel')
+                    raise N12CodecUnavailable('A oferta não contém H.264 compatível com a conexão.')
+                log.info('event=n12.decisao modo=legado motivo=codec_incompativel')
+                n12 = None
+            elif not offer_has_supported_h264(offer.get('sdp')):
+                if getattr(n12, 'enabled_explicit', False):
+                    log.warning('event=n12.decisao modo=recusado motivo=perfil_h264_nao_suportado')
+                    raise N12CodecUnavailable('A oferta não contém perfil H.264 suportado.')
+                log.info('event=n12.decisao modo=legado motivo=perfil_h264_nao_suportado')
+                n12 = None
+            else:
+                host_sample = await n12_host_sample()
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())
         async with lock:
             n12_context = None

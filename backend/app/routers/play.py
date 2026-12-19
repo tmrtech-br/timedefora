@@ -312,6 +312,21 @@ def simulated_notify(pid: uuid.UUID, body: SimOutcomeIn, p: Principal = Depends(
     return {'status': payments.simulate_provider_notification(pid, body.outcome, p), 'simulated': True}
 
 
+def _record_mp_webhook(event_key, payload, valid, topic, data_id, ts):
+    """Acesso ao banco em thread: tx() síncrono dentro de handler async congela o event loop."""
+    with tx() as conn:
+        return payments.record_webhook(conn, 'mercadopago', event_key, payload, valid, topic, data_id, ts)
+
+
+def _mark_webhook_event(event_id, outcome: str, error: str | None = None) -> None:
+    with tx() as conn:
+        if outcome == 'failed':
+            conn.execute("update webhook_events set processing_status='failed', error=%s where id=%s", (error, event_id))
+        else:
+            conn.execute("update webhook_events set processing_status='ignored', processed_at=%s where id=%s",
+                         (timeutil.now(), event_id))
+
+
 @router.post('/webhooks/mercadopago')
 async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_request_id: str = Header(default='')):
     try:
@@ -337,20 +352,17 @@ async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_
         # compartilhado (BUG-0043); notificações válidas não podem ser bloqueadas.
         await run_in_threadpool(security.rate_limit, f'mp-webhook:{client_ip(request)}', 60, 60)
         raise
-    with tx() as conn:
-        ev = payments.record_webhook(conn, 'mercadopago', f"{x_request_id or ''}:{data_id}:{payload.get('action', '')}",
-                                     payload, valid, topic, data_id, ts)
+    ev = await run_in_threadpool(_record_mp_webhook, f"{x_request_id or ''}:{data_id}:{payload.get('action', '')}",
+                                 payload, valid, topic, data_id, ts)
     if ev is None:
         return {'status': 'duplicate'}
     if topic != 'payment' or not data_id:
-        with tx() as conn:
-            conn.execute("update webhook_events set processing_status='ignored', processed_at=%s where id=%s", (timeutil.now(), ev['id']))
+        await run_in_threadpool(_mark_webhook_event, ev['id'], 'ignored')
         return {'status': 'ignored'}
     try:
         status = await run_in_threadpool(payments.process_mp_notification, data_id, ev['id'])
     except AppError as e:
-        with tx() as conn:
-            conn.execute("update webhook_events set processing_status='failed', error=%s where id=%s", (e.message, ev['id']))
+        await run_in_threadpool(_mark_webhook_event, ev['id'], 'failed', e.message)
         raise AppError(503, 'retry_later', 'Falha temporária; o Mercado Pago reenviará a notificação.')
     return {'status': status}
 

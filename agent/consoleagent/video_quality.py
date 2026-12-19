@@ -109,7 +109,7 @@ def _select_console_flag(cfg, console_id, body, option):
 
 
 def resolve_console_flag(cfg, console_id, body, option, *, with_source=False):
-    """UUID > identificador > nome único; ausência preserva o legado desligado.
+    """UUID > identificador > nome único; N12 é ligado na ausência.
 
     Inteiros são opt-in; qualidade usa seu parser e as demais flags são bools
     estritos. with_source mantém chave/origem da telemetria de qualidade.
@@ -119,8 +119,12 @@ def resolve_console_flag(cfg, console_id, body, option, *, with_source=False):
     if option == 'video_quality_experiment':
         result = QualityExperiment.from_local(raw)
     elif option == 'n12_auto_video':
-        from .config import N12Config
-        result = N12Config.from_local(raw)
+        from .config import ConfigError, N12Config
+        try:
+            result = N12Config.from_local(raw)
+        except ConfigError:
+            logging.getLogger(__name__).warning('n12_auto_video invalido; N12 desativado')
+            result = N12Config(enabled=False)
     elif option in integer_ranges:
         result = 0
         if source not in ('nome_ambiguo', 'unicidade_nao_confirmada') and key is not None and option in cfg.consoles[key]:

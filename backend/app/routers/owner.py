@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_flow, psapp_inventory
+from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_flow, psapp_inventory, psn_link_gates, profile_policy
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -137,13 +137,28 @@ def enrolled_owner(request: Request, p: Principal = Depends(invited_owner)) -> P
 @router.get('/psn-accounts')
 def accounts(p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
-        return jsonable(all_(conn, '''
+        rows = all_(conn, '''
             select a.id, a.label, a.online_id, a.status, a.last_check_at, a.agent_id, (a.sony_tested_at is not null) sony_tested,
                    coalesce(l.state,'incomplete') app_link_status,
-                   coalesce(l.cleanup_pending,false) app_link_cleanup_pending from psn_accounts a
+                   coalesce(l.cleanup_pending,false) app_link_cleanup_pending,
+                   ''' + psn_link_gates.recorded_sql('a', 'l') + ''' from psn_accounts a
             left join psapp_links l on l.psn_account_id=a.id
             where a.owner_user_id=%s order by a.label
-        ''', (p.user_id,)))
+        ''', (p.user_id,))
+        return jsonable(psn_link_gates.finish_rows(conn, rows))
+
+
+class Ps5QueryIn(BaseModel):
+    console_id: UUID | None = None
+
+
+@router.post('/psn-accounts/{account_id}/ps5-query')
+def query_ps5(account_id: UUID, body: Ps5QueryIn, p: Principal = Depends(enrolled_owner)):
+    """Etapa final do vínculo PSN: o servidor recusa a consulta fora de ordem (Sony testada e PlayStation App)."""
+    if body.console_id is not None:
+        with tx() as conn:
+            owned_console(conn, body.console_id, p.user_id)
+    return psn_accounts.query_ps5_devices(account_id, p.user_id, body.console_id)
 
 
 @router.get('/psn-accounts/{account_id}/app-link/notice')
@@ -862,8 +877,11 @@ def _setup_issues(conn, console_id, *, require_psn_login: bool = True) -> dict[s
             gates = step2_state(conn, console_id)
             if not gates['psapp_linked']:
                 missing['psapp'] = 'Vincule o PlayStation App à conta PSN.'
-            elif not gates['ps5_queried']:
+            elif not gates['ps5_selected']:
+                # PRs 485/492: o envio exige o console escolhido (não basta ter consultado).
                 missing['ps5'] = 'Consulte o PS5 e escolha o console.'
+            if not gates['profile_filled'] and _profile_required(conn, console_id):
+                missing['profile'] = 'Preencha o Perfil do console com a conta PSN escolhida.'
     if not one(conn, 'select 1 from owner_console_rates where console_id=%s', (console_id,)) and not (c['owner_pending'] or {}).get('rate'):
         missing['rate'] = 'Defina a tarifa e a duração das sessões.'
     if not one(conn, """select 1 from console_game_assignments a join games g on g.id=a.game_id
@@ -875,6 +893,19 @@ def _setup_issues(conn, console_id, *, require_psn_login: bool = True) -> dict[s
 
 def _psapp_active(conn, account_id) -> bool:
     return bool(one(conn, "select 1 from psapp_links where psn_account_id=%s and state='active' and not cleanup_pending", (account_id,)))
+
+
+def _profile_filled(conn, console_id, acc_id) -> bool:
+    """Perfil do console (card 387): proposta vigente (ainda não recusada) para a conta escolhida."""
+    return bool(acc_id and one(conn, """select 1 from console_profiles cp join consoles c on c.physical_device_id=cp.physical_device_id
+                     where c.id=%s and cp.is_current and cp.profile_kind='padrao' and cp.psn_account_id=%s
+                       and cp.state not in ('recusado','retirado')""", (console_id, acc_id)))
+
+
+def _profile_required(conn, console_id) -> bool:
+    """Política do perfil (card 387): só exige perfil no envio quando o aparelho tem a exigência ligada e vigente."""
+    d = one(conn, '''select d.* from physical_console_devices d join consoles c on c.physical_device_id=d.id where c.id=%s''', (console_id,))
+    return bool(d and profile_policy.requirement_enforced(d, timeutil.now()))
 
 
 def step2_state(conn, console_id) -> dict:
@@ -890,12 +921,20 @@ def step2_state(conn, console_id) -> dict:
     tested = bool(sony and one(conn, 'select 1 from psn_accounts where id=%s and sony_tested_at is not null', (acc_id,)))
     if psapp_inventory.get_settings(conn).get('psapp_link_enabled') is True and c['platform_code'] == 'PS5':
         app = bool(acc_id and _psapp_active(conn, acc_id))
-        queried = bool(c['ps5_selection_id'] or c['owner_ps5_selection_id'] or ((c['owner_pending'] or {}).get('connection') or {}).get('ps5_selection_id'))
+        # Consulta PS5 do vínculo (card 387) ou console já escolhido numa consulta anterior.
+        selected = bool(c['ps5_selection_id'] or c['owner_ps5_selection_id'] or ((c['owner_pending'] or {}).get('connection') or {}).get('ps5_selection_id'))
+        # Assistente: consulta válida OU console já escolhido. O envio exige a escolha (ps5_selected), não só a consulta.
+        queried = selected or bool(acc_id and psn_link_gates.ps5_query_ok(conn, acc_id))
     else:
-        app, queried = True, True      # recurso desligado / PS4: não aplicável
+        app, queried, selected = True, True, True      # recurso desligado / PS4: não aplicável
+    profile = _profile_filled(conn, console_id, acc_id)
+    profile_required = _profile_required(conn, console_id)     # mesma política do envio (_setup_issues)
     state = {'account_selected': bool(acc_id), 'sony_linked': sony, 'sony_tested': tested,
              'psapp_linked': app and tested, 'ps5_queried': queried and app and tested}
-    return {**state, 'can_continue': all(state.values())}
+    if profile_required:
+        state['profile_filled'] = profile
+    return {**state, 'profile_filled': profile, 'profile_required': profile_required,
+            'ps5_selected': selected and app and tested, 'can_continue': all(state.values())}
 
 
 def _is_connection_validated(conn, console_id) -> bool:

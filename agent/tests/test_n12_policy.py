@@ -84,12 +84,19 @@ def test_source_level_asymmetry_and_profile(source, asymmetry, expected):
     assert source_compatible(offer, buf) is expected
 
 
-def test_n12_console_config_is_off_by_default_and_validated():
+def test_n12_console_config_is_on_by_default_and_validated():
     import pytest
     from consoleagent.config import AgentConfig, ConfigError, N12Config
     from consoleagent.video_quality import resolve_console_flag
     cfg = AgentConfig(api_url='https://example.com', agent_token='x', api_to_agent_token='y')
+    default = resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video')
+    assert default.enabled and not default.n12_estimador_teto and not default.n12_relay_cap
+    cfg.consoles['c1'] = {}
+    assert resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video').enabled
+    cfg.consoles['c1'] = {'n12_auto_video': {'enabled': False}}
     assert not resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video').enabled
+    cfg.consoles['c1'] = {'n12_auto_video': {'cpu_limit': 65}}
+    assert resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video').enabled
     cfg.consoles['c1'] = {'n12_auto_video': {'enabled': True, 'cpu_limit': 65}}
     assert resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video') == N12Config(enabled=True, cpu_limit=65)
     for raw in ({'enabled': 1}, {'bad_seconds': 9}, {'cooldown_seconds': 1}, {'cpu_limit': float('nan')}, {'other': 1}):
@@ -122,12 +129,12 @@ async def test_no_h264_rejects_only_new_connection_when_enabled(monkeypatch):
     monkeypatch.setattr(hub, '_answer', answer)
     offer = {'sdp': ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
                      'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n'), 'type': 'offer'}
-    link = SimpleNamespace(n12_auto_video=N12Config(enabled=True))
+    link = SimpleNamespace(n12_auto_video=N12Config.from_local({'enabled': True}))
     with pytest.raises(N12CodecUnavailable) as error:
         await hub.answer('c1', 'new', offer, link)
     assert error.value.code == 'n12_codec_incompativel'
     assert hub.peers['c1'] is previous and not called
-    link.n12_auto_video = N12Config()
+    link.n12_auto_video = N12Config(enabled=False)
     assert await hub.answer('c1', 'new', offer, link) == ({}, 'ok')
     assert called
 
@@ -194,7 +201,8 @@ async def test_capacity_refusal_preserves_existing_peer_even_for_same_session(mo
         return 10, {'nvenc_pct': 10}, 0
     monkeypatch.setattr(webrtc, 'n12_host_sample', sample)
     offer = {'sdp': ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
-                     'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'), 'type': 'offer'}
+                     'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'
+                     'a=fmtp:96 packetization-mode=1;profile-level-id=42e01f\r\n'), 'type': 'offer'}
     with pytest.raises(webrtc.N12HostCapacity):
         await hub.answer('c1', 'same', offer, SimpleNamespace(n12_auto_video=N12Config(enabled=True)))
     assert hub.peers['c1'] is previous
@@ -504,7 +512,8 @@ async def test_answer_failure_releases_preallocated_slot(monkeypatch):
     hub = webrtc.WebRtcHub()
     monkeypatch.setattr(hub, '_answer', failure)
     offer = {'sdp': ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
-                     'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'), 'type': 'offer'}
+                     'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'
+                     'a=fmtp:96 packetization-mode=1;profile-level-id=42e01f\r\n'), 'type': 'offer'}
     with pytest.raises(RuntimeError, match='falha sintética'):
         await hub.answer('c1', 's1', offer, SimpleNamespace(n12_auto_video=N12Config(enabled=True)))
     assert slots.used() == 0
@@ -526,7 +535,8 @@ async def test_host_sampling_occurs_before_negotiation_lock(monkeypatch):
         return 10, {'nvenc_pct': 10}, 0
     monkeypatch.setattr(webrtc, 'n12_host_sample', sample)
     offer = {'sdp': ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
-                     'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'), 'type': 'offer'}
+                     'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'
+                     'a=fmtp:96 packetization-mode=1;profile-level-id=42e01f\r\n'), 'type': 'offer'}
     task = asyncio.create_task(hub.answer('c1', 's1', offer, SimpleNamespace(n12_auto_video=N12Config(enabled=True))))
     try:
         await asyncio.wait_for(sampled.wait(), 1)
@@ -779,7 +789,9 @@ async def test_late_encoder_factory_receives_selected_relay_ceiling(monkeypatch)
     (True, 1_000_000, 10, 0, True),
     (False, 1_000_000, 10, 0, False),
     pytest.param(True, 9_000_000, 10, 0, False, id='pc-direto-banda-boa'),
+    pytest.param(False, 9_000_000, 10, 0, False, id='pc-direto-flag-desligada'),
     pytest.param(True, 12_000_000, 10, 0, False, id='iphone-safari-direto-banda-boa'),
+    pytest.param(False, 12_000_000, 10, 0, False, id='iphone-safari-flag-desligada'),
     (True, 1_000_000, 90, 0, False),
     (True, 1_000_000, 10, 4, False),
 ])
@@ -1008,3 +1020,317 @@ async def test_estimador_30s_e_mantem_nvenc_apesar_de_remb_recuperado(monkeypatc
     await webrtc.n12_control(track, SimpleNamespace(_RTCRtpSender__rtt=0.01), context)
     assert events == [(130.0, 'n12_rede')]
     assert context['metrics']['estimador_baixo'] == 1
+
+@pytest.mark.parametrize('name,valid,invalid', [
+    ('estimador_inicio_seconds', (0, 3600, 5.5), (-1, 3601, True, float('nan'), '10', None)),
+    ('estimador_sustentado_seconds', (10, 3600, 15.5), (0, 9.9, 3601, False, float('inf'), '20', None)),
+])
+def test_estimador_tempos_configuracao(name, valid, invalid):
+    from consoleagent.config import ConfigError, N12Config
+    for value in valid:
+        assert getattr(N12Config.from_local({name: value}), name) == value
+    for value in invalid:
+        with pytest.raises(ConfigError):
+            N12Config.from_local({name: value})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled,start,sustained,bad_seconds,relay,expected_at,reason', [
+    (True, 10, 20, 10, False, 130, 'estimador_baixo'),
+    (True, 5, 15, 10, False, 120, 'estimador_baixo'),
+    (True, 5, 15, 25, False, 130, 'estimador_baixo'),
+    (False, 5, 15, 10, False, 111, 'rede_ruim'),
+    (True, 10, 20, 10, True, 110, 'relay_teto'),
+    (True, 10, 20, 10, 'late', 130, 'estimador_baixo'),
+])
+async def test_estimador_tempos_bitrate_e_relay(monkeypatch, enabled, start, sustained, bad_seconds, relay, expected_at, reason):
+    import threading
+    from collections import Counter, deque
+    from types import SimpleNamespace
+    import consoleagent.webrtc as webrtc
+    import consoleagent.n12_slots as registry
+    import consoleagent.media_telemetry as telemetry
+    from consoleagent.config import N12Config
+    clock = [100.0]
+    events = []
+    class Track:
+        readyState = 'live'; fallback = False; recoverable = True
+        n12_recovery_ready = False; last_change = None; n8_remb_enabled = False
+        _state_lock = threading.RLock(); bandwidth_samples = deque()
+        def use_fallback(self, cause):
+            self.fallback = True; self.last_change = clock[0]; events.append(clock[0])
+    track = Track()
+    encoder = SimpleNamespace(max_bitrate=8_000_000, session_ceiling=8_000_000, target_bitrate=6_000_000)
+    config = N12Config.from_local({'enabled': True, 'n12_estimador_teto': enabled,
+        'estimador_inicio_seconds': start, 'estimador_sustentado_seconds': sustained,
+        'bad_seconds': bad_seconds, 'n12_relay_cap': bool(relay)})
+    context = {'config': config, 'fps': 30, 'compatible': True, 'metrics': Counter(), 'encoders': [encoder]}
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
+    monkeypatch.setattr(telemetry, 'ice_route', lambda transport: 'turn' if relay is True or (relay == 'late' and 131 <= clock[0] < 135) else 'direct')
+    async def gpu(fn, *args): return {'nvenc_pct': 10}
+    async def sleep(seconds):
+        clock[0] += seconds
+        track.bandwidth_samples.clear()
+        track.bandwidth_samples.append((clock[0], 8_400_000, 1_000_000))
+        track.n12_remb = (clock[0], 1_000_000)
+        track.n12_loss = (clock[0], 0)
+        if clock[0] <= expected_at: assert not track.fallback
+        if clock[0] == expected_at + (8 if relay == 'late' else 2): track.readyState = 'ended'
+    monkeypatch.setattr(webrtc.asyncio, 'to_thread', gpu)
+    monkeypatch.setattr(webrtc.asyncio, 'sleep', sleep)
+    sender = SimpleNamespace(_RTCRtpSender__rtt=0.01, transport=SimpleNamespace(transport=object()))
+    await webrtc.n12_control(track, sender, context)
+    assert events == [expected_at]
+    assert context['metrics'][reason] == 1
+    if relay:
+        assert encoder.session_ceiling == 4_500_000
+    if relay == 'late':
+        assert context['relay_cap_kbps'] == 4500
+        assert not track.n12_recovery_ready
+
+
+@pytest.mark.parametrize('field,value', [
+    ('estimador_inicio_seconds', None),
+    ('estimador_sustentado_seconds', '20'),
+    ('bad_seconds', 9),
+])
+def test_n12_config_invalida_resolucao_preserva_sessao(field, value, caplog):
+    from consoleagent.config import AgentConfig, N12Config
+    from consoleagent.video_quality import resolve_console_flag
+    cfg = AgentConfig(api_url='https://example.com', agent_token='x', api_to_agent_token='y',
+                      consoles={'c1': {'n12_auto_video': {'enabled': True, field: value}}})
+    result = resolve_console_flag(cfg, 'c1', {}, 'n12_auto_video')
+    assert result == N12Config(enabled=False)
+    assert not result.enabled
+    assert 'n12_auto_video invalido' in caplog.text
+
+
+def test_n12_config_invalida_nao_impede_criar_runtime():
+    from fastapi.testclient import TestClient
+    from consoleagent.config import AgentConfig
+    from consoleagent.server import create_app
+    cfg = AgentConfig(api_url='http://127.0.0.1:8000', agent_token='x', api_to_agent_token='token',
+                      consoles={'c1': {'n12_auto_video': {'enabled': True, 'estimador_inicio_seconds': None}}})
+    app = create_app(cfg)
+    response = TestClient(app).post('/v1/consoles/c1/connect', json={'poll_only': True},
+                                    headers={'Authorization': 'Bearer token'})
+    assert response.status_code == 200
+    assert response.json()['state'] == 'stopped'
+    assert app.state.runtimes['c1'].link.n12_auto_video is None
+
+
+@pytest.mark.parametrize('local,expected', [
+    (None, True),
+    ({}, True),
+    ({'n12_auto_video': {'enabled': False}}, False),
+    ({'n12_auto_video': {'enabled': True, 'bad_seconds': 1}}, False),
+])
+def test_n12_padrao_aplicado_ao_runtime_ps5(local, expected, monkeypatch):
+    from fastapi.testclient import TestClient
+    from consoleagent.config import AgentConfig
+    from consoleagent.server import create_app
+    import consoleagent.server as server
+    monkeypatch.setattr(server, 'target_from', lambda *args: None)
+    cfg = AgentConfig(api_url='http://127.0.0.1:8000', agent_token='x', api_to_agent_token='token',
+                      consoles={} if local is None else {'c1': local}, ps5_psn_native_enabled=True)
+    app = create_app(cfg)
+    body = {'poll_only': True, 'method': 'remote_play_native',
+            'target': {'route': 'internet_psn', 'platform_code': 'PS5',
+                       'ps5_association': {'test': True}, 'psn_account_id': 'test'}}
+    response = TestClient(app).post('/v1/consoles/c1/connect', json=body,
+                                    headers={'Authorization': 'Bearer token'})
+    assert response.status_code == 200
+    n12 = app.state.runtimes['c1'].link.n12_auto_video
+    assert (n12 is not None and n12.enabled) is expected
+    if n12 is not None:
+        assert not n12.n12_estimador_teto and not n12.n12_relay_cap
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('config', [None, {}, {'cpu_limit': 65}, {'enabled': False}])
+async def test_oferta_vp8_usa_legado_quando_n12_padrao_ou_desligado(monkeypatch, config):
+    from types import SimpleNamespace
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from aiortc.sdp import SessionDescription
+    from consoleagent.config import N12Config
+    from consoleagent.webrtc import WebRtcHub
+    async def noop(*args): pass
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
+    link = SimpleNamespace(running=True, video_fps=30, video_frame=lambda: None,
+                           n12_auto_video=N12Config.from_local(config))
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    hub = WebRtcHub(ice_servers=[], audio=False)
+    try:
+        peer.addTransceiver('video', direction='recvonly')
+        offer = SessionDescription.parse((await peer.createOffer()).sdp)
+        offer.media[0].rtp.codecs = [codec for codec in offer.media[0].rtp.codecs
+                                     if codec.mimeType.lower() == 'video/vp8']
+        offer.media[0].fmt = [codec.payloadType for codec in offer.media[0].rtp.codecs]
+        answer, _ = await hub.answer('c1', 's1', {'type': 'offer', 'sdp': str(offer)}, link)
+        assert SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0].mimeType.lower() == 'video/vp8'
+        assert 'n12_slot' not in hub.peers['c1']
+    finally:
+        await hub.close('c1')
+        for entry in hub._closing.get('c1', ()): await entry['closing_task']
+        await peer.close()
+
+
+@pytest.mark.parametrize('fps', [30, 60])
+def test_admissao_primeira_sessao_com_capacidade(fps):
+    from consoleagent.config import N12Config
+    from consoleagent.n12_policy import initial_admission
+    from consoleagent.n12_slots import NvencSlots
+    state, _, slot = initial_admission(compatible=None, fps=fps, cpu_percent=20, nvenc_percent=10,
+                                      slots=NvencSlots(), config=N12Config(), now=1)
+    assert state.mode == 'nvenc' and slot is not None
+    slot.release()
+
+
+def test_padrao_ligado_nao_altera_runtime_com_sessao_ativa(monkeypatch):
+    from fastapi.testclient import TestClient
+    from consoleagent.config import AgentConfig
+    import consoleagent.server as server
+    monkeypatch.setattr(server, 'target_from', lambda *args: None)
+    cfg = AgentConfig(api_url='http://127.0.0.1:8000', agent_token='x', api_to_agent_token='token',
+                      consoles={'c1': {'n12_auto_video': {'enabled': False}}}, ps5_psn_native_enabled=True)
+    app = server.create_app(cfg)
+    body = {'poll_only': True, 'method': 'remote_play_native',
+            'target': {'route': 'internet_psn', 'platform_code': 'PS5',
+                       'ps5_association': {'test': True}, 'psn_account_id': 'test'}}
+    client = TestClient(app)
+    headers = {'Authorization': 'Bearer token'}
+    assert client.post('/v1/consoles/c1/connect', json=body, headers=headers).status_code == 200
+    runtime = app.state.runtimes['c1']
+    link = runtime.link
+    assert link.n12_auto_video is None
+    runtime.session_id = 'sessao-ativa'
+    cfg.consoles['c1'].pop('n12_auto_video')
+    assert client.post('/v1/consoles/c1/connect', json=body, headers=headers).status_code == 200
+    assert app.state.runtimes['c1'] is runtime and runtime.link is link
+    assert runtime.session_id == 'sessao-ativa' and link.n12_auto_video is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('profiles', [('640c1f',), ('f4001f',), ('zzzzzz',)])
+async def test_n12_recusa_apenas_perfis_h264_nao_suportados_sem_tocar_peer(monkeypatch, profiles):
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from consoleagent.config import N12Config
+    from consoleagent.webrtc import WebRtcHub, N12CodecUnavailable
+    from test_f14_mobile import offer_for
+    from types import SimpleNamespace
+    async def noop(*args): pass
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    hub = WebRtcHub(audio=False)
+    previous = {'session_id': 'old'}
+    hub.peers['c1'] = previous
+    try:
+        sdp = await offer_for(peer, profiles)
+        with pytest.raises(N12CodecUnavailable):
+            await hub.answer('c1', 'new', {'type': 'offer', 'sdp': sdp},
+                             SimpleNamespace(n12_auto_video=N12Config.from_local({'enabled': True})))
+        assert hub.peers['c1'] is previous
+    finally:
+        await peer.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('client,profiles,expected,mode', [
+    ('pc', ('42001f', '42e01f', '4d001f', 'f4001f', '64001f'), '4d0028', 'passthrough'),
+    ('iphone', ('640c1f', '42e01f'), '42e01f', 'fallback'),
+    ('android', ('42001f',), '42001f', 'fallback'),
+    ('firefox', ('42e01f',), '42e01f', 'fallback'),
+])
+async def test_n12_perfis_observados_clientes(monkeypatch, client, profiles, expected, mode):
+    import av
+    from types import SimpleNamespace
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from aiortc.sdp import SessionDescription
+    from consoleagent import perf_diagnostics, webrtc
+    from consoleagent.config import N12Config
+    import consoleagent.n12_slots as registry
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    from test_f14_mobile import offer_for
+    async def noop(*args): pass
+    async def host(): return 20, {'nvenc_pct': 10}, webrtc.time.monotonic()
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
+    monkeypatch.setattr(perf_diagnostics, 'start_performance', lambda *a, **kw: None)
+    monkeypatch.setattr(webrtc, 'n12_host_sample', host)
+    monkeypatch.setattr(registry, 'NVENC_SLOTS', registry.NvencSlots())
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    hub = webrtc.WebRtcHub(audio=False)
+    buffer = EncodedH264Buffer()
+    buffer._parameters[7] = b'\x00\x00\x00\x01\x67\x4d\x00\x28'
+    receiver = SimpleNamespace(encoded=buffer, _session=SimpleNamespace(codec='h264'))
+    frame = av.VideoFrame(1280, 720, 'yuv420p')
+    link = SimpleNamespace(running=True, video_fps=30, video_max_width=1280,
+                           video_frame=lambda: frame, receiver=receiver, n12_auto_video=N12Config())
+    link.encoded_video_track = lambda fallback: buffer.make_track(lambda: None, fallback)
+    try:
+        sdp = await offer_for(peer, profiles)
+        answer, _ = await hub.answer('c1', 's1', {'type': 'offer', 'sdp': sdp, 'max_kbps': 10000}, link)
+        codec = SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0]
+        entry = hub.peers['c1']
+        assert codec.parameters['profile-level-id'] == expected
+        assert entry['video'].fallback is (mode == 'fallback')
+        if mode == 'fallback':
+            assert entry['n12_metrics']['perfil_incompativel'] == 1
+            assert entry['n12_slot'] is not None
+    finally:
+        await hub.close('c1')
+        for entry in hub._closing.get('c1', ()): await entry['closing_task']
+        await peer.close()
+
+
+def test_n12_oferta_descarta_perfil_invalido_e_packetization_incompativel():
+    from consoleagent.n12_policy import offer_has_supported_h264
+    header = ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
+              'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n')
+    assert not offer_has_supported_h264(header + 'a=fmtp:96 packetization-mode=0;profile-level-id=42e01f\r\n')
+    assert not offer_has_supported_h264(header + 'a=fmtp:96 packetization-mode=1;profile-level-id=640c1f\r\n')
+    assert offer_has_supported_h264(header + 'a=fmtp:96 packetization-mode=1;profile-level-id=42001f\r\n')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('profile,mode', [('640c1f', '1'), ('42e01f', '0')])
+@pytest.mark.parametrize('explicit', [False, True])
+async def test_n12_oferta_vp8_e_h264_nao_suportado(monkeypatch, profile, mode, explicit):
+    from types import SimpleNamespace
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from aiortc.sdp import SessionDescription
+    from consoleagent.config import N12Config
+    from consoleagent.webrtc import WebRtcHub, N12CodecUnavailable
+    from test_h264_main import main_codec
+    async def noop(*args): pass
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    hub = WebRtcHub(ice_servers=[], audio=False)
+    config = N12Config.from_local({'enabled': True} if explicit else None)
+    link = SimpleNamespace(running=True, video_fps=30, video_frame=lambda: None, n12_auto_video=config)
+    try:
+        peer.addTransceiver('video', direction='recvonly')
+        offer = SessionDescription.parse((await peer.createOffer()).sdp)
+        vp8 = next(c for c in offer.media[0].rtp.codecs if c.mimeType.lower() == 'video/vp8')
+        h264 = main_codec(profile, mode=mode)
+        offer.media[0].rtp.codecs = [vp8, h264]
+        offer.media[0].fmt = [vp8.payloadType, h264.payloadType]
+        payload = {'type': 'offer', 'sdp': str(offer)}
+        if explicit:
+            previous = {'session_id': 'old'}
+            hub.peers['c1'] = previous
+            with pytest.raises(N12CodecUnavailable):
+                await hub.answer('c1', 'new', payload, link)
+            assert hub.peers['c1'] is previous
+            del hub.peers['c1']
+        else:
+            answer, _ = await hub.answer('c1', 'new', payload, link)
+            assert SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0].mimeType.lower() == 'video/vp8'
+            assert 'n12_slot' not in hub.peers['c1']
+    finally:
+        await hub.close('c1')
+        for entry in hub._closing.get('c1', ()): await entry['closing_task']
+        await peer.close()

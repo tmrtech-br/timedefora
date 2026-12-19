@@ -45,18 +45,48 @@ export function summarizeBrowserIce(report: RTCStatsReport): Record<string, unkn
     candidateCounts, pairs: pairs.slice(0, 64), pairs_truncated: pairs.length > 64,
   };
   for (const [item, keys] of [[pair, ['currentRoundTripTime', 'availableIncomingBitrate']],
-    [video, ['jitterBufferDelay', 'jitterBufferEmittedCount', 'framesDecoded', 'framesDropped', 'totalDecodeTime', 'freezeCount']]] as const) {
+    [video, ['jitterBufferDelay', 'jitterBufferEmittedCount', 'framesDecoded', 'framesDropped', 'totalDecodeTime', 'freezeCount', 'totalFreezesDuration', 'pauseCount', 'totalPausesDuration', 'framesReceived', 'framesPerSecond', 'totalInterFrameDelay', 'totalSquaredInterFrameDelay', 'jitterBufferTargetDelay', 'jitterBufferMinimumDelay', 'keyFramesDecoded', 'qpSum', 'frameWidth', 'frameHeight']]] as const) {
     for (const key of keys) {
       const value: unknown = item?.[key];
       if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1e15) result[key] = value;
+    }
+  }
+  const videoFields = video as (RTCStats & { powerEfficientDecoder?: unknown; decoderImplementation?: unknown }) | undefined;
+  if (typeof videoFields?.powerEfficientDecoder === 'boolean') result.powerEfficientDecoder = videoFields.powerEfficientDecoder;
+  // Decoder implementation is browser-provided; accept only known implementation labels.
+  if (typeof videoFields?.decoderImplementation === 'string' && /^(ExternalDecoder|FFmpeg|libvpx|Dav1d|MediaCodec|VideoToolbox|D3D11|GpuVideoDecoder|MojoVideoDecoder)$/i.test(videoFields.decoderImplementation)) result.decoderImplementation = videoFields.decoderImplementation;
+  return result;
+}
+
+
+/** Informações opt-in limitadas; rejeições e APIs ausentes não interrompem a sessão. */
+export async function collectDecoderCapabilities(nav: Navigator): Promise<Record<string, unknown>> {
+  const result: Record<string, unknown> = {};
+  const n = nav as Navigator & { deviceMemory?: number; userAgentData?: { platform?: string; getHighEntropyValues?: (hints: string[]) => Promise<{ model?: string }> } };
+  if (Number.isInteger(n.hardwareConcurrency) && n.hardwareConcurrency >= 1 && n.hardwareConcurrency <= 1024) result.hardwareConcurrency = n.hardwareConcurrency;
+  if (typeof n.deviceMemory === 'number' && Number.isFinite(n.deviceMemory) && n.deviceMemory >= 0.25 && n.deviceMemory <= 8) result.deviceMemory = n.deviceMemory;
+  const ua = n.userAgentData;
+  if (ua && ['Android', 'iOS', 'Windows', 'macOS', 'Linux', 'Chrome OS'].includes(ua.platform ?? '')) result.platform = ua.platform;
+  if (ua?.getHighEntropyValues) {
+    try {
+      const { model } = await ua.getHighEntropyValues(['model']);
+      if (typeof model === 'string' && model.length <= 32 && !/[\r\n]/.test(model) && /^[A-Za-z][A-Za-z0-9_-]*(?: [A-Za-z0-9][A-Za-z0-9_-]*)?$/.test(model) && !/[A-Za-z0-9]{12}/.test(model) && !/(?:^| )[a-f0-9]{8,}(?: |$)/i.test(model)) result.model = model;
+    } catch { /* indisponível */ }
+  }
+  if (nav.mediaCapabilities?.decodingInfo) {
+    for (const codec of ['avc1.42001f', 'avc1.4d4028']) {
+      try {
+        const info = await nav.mediaCapabilities.decodingInfo({ type: 'file', video: { contentType: `video/mp4; codecs="${codec}"`, width: 1280, height: 720, bitrate: 4500000, framerate: 60 } });
+        result[codec] = { supported: info.supported === true, smooth: info.smooth === true, powerEfficient: info.powerEfficient === true };
+      } catch { /* indisponível */ }
     }
   }
   return result;
 }
 
 /** Limita bytes no canal de controle, inclusive o prefixo e texto UTF-8. */
-export function serializeBrowserIce(report: RTCStatsReport): string | null {
-  const summary = summarizeBrowserIce(report);
+export function serializeBrowserIce(report: RTCStatsReport, device: Record<string, unknown> = {}): string | null {
+  const summary = { ...summarizeBrowserIce(report), ...device };
   const pairs = summary.pairs as Record<string, unknown>[];
   const encoder = new TextEncoder();
   let payload = 'ice-diag:' + JSON.stringify(summary);

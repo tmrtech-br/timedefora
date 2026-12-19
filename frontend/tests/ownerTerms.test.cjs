@@ -139,6 +139,7 @@ test('perfil preserva o erro de termos e oferece reaceite após POST negado', as
     '@/lib/hooks': { useApi: () => ({ data: { profile, version: 1 } }) },
     '@/lib/consoleProfile': load('lib/consoleProfile.ts'), '@/components/consoleProfile.module.css': { default: {} },
     './OwnerActionRecovery': recovery,
+    './ProfileTutorial': { default: () => null, ProfileLocked: () => null },
   }).default;
   const props = { console: { id: 'console', agent_id: 'agent' }, accounts: [{ id: 'account', status: 'linked', agent_id: 'agent' }] };
   let tree = harness.render(Component, props);

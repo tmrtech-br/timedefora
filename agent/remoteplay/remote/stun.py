@@ -90,10 +90,10 @@ def parse_binding_response(packet: bytes, txid: bytes) -> tuple[str, int]:
     raise ValueError('Resposta STUN sem endereço mapeado.')
 
 
-# O mesmo socket recebe a mídia do PS4 depois do furo. Fila curta e descarte do pacote MAIS ANTIGO: se a
-# decodificação atrasar, o vídeo perde um pedaço e volta ao tempo real, em vez de acumular segundos de atraso
-# (com fila grande a imagem do agente congelava enquanto o console seguia respondendo).
-PEER_QUEUE_SIZE = 128
+# A fila de 128 descartou datagramas em medições de imagem; 4096 reduz esses descartes.
+# Se o consumidor atrasar, uma fila cheia pode acumular aproximadamente 1,5 a 4,5 s
+# de dados a 30 a 10 Mbps antes de descartar o datagrama mais antigo.
+PEER_QUEUE_SIZE = 4096
 
 
 def resolve_peer_queue_size(value):

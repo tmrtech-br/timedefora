@@ -1,0 +1,85 @@
+.wizard { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+/* ------------------------------------------------------------ progresso */
+.progress { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--steps, 3), minmax(0, 1fr)); gap: 8px; counter-reset: etapa; }
+.tab {
+  display: flex; align-items: center; gap: 10px; min-width: 0; width: 100%; padding: 10px 12px; text-align: left;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--bg2); color: var(--muted);
+  transition: border-color .18s cubic-bezier(.16, 1, .3, 1), background-color .18s cubic-bezier(.16, 1, .3, 1), color .18s;
+}
+.tab:hover:not(:disabled) { border-color: var(--line2); color: var(--text); }
+.tab:disabled { opacity: 1; cursor: not-allowed; background: #121019; color: #8f89aa; }
+.tab:disabled .num { border-style: dashed; }
+.num {
+  flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%;
+  border: 1px solid var(--line2); background: var(--panel); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.tabText { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.tabTitle { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.tabState { font-size: 11.5px; color: inherit; }
+.tab[aria-current='step'] { box-shadow: 0 0 0 1px rgba(199, 178, 255, .55); }
+.current { border-color: rgba(199, 178, 255, .6); background: rgba(112, 69, 194, .2); color: var(--text); }
+.current .num { background: var(--purple2); border-color: var(--purple); color: #fff; }
+.done { border-color: rgba(47, 224, 124, .45); color: #b4f5d1; }
+.done .num { background: rgba(47, 224, 124, .2); border-color: rgba(47, 224, 124, .6); color: #8ff0b9; }
+.warn { border-color: rgba(255, 191, 60, .55); color: #ffe0a0; }
+.warn .num { background: rgba(255, 191, 60, .2); border-color: rgba(255, 191, 60, .6); color: #ffd98a; }
+.counter { display: none; margin: 0; font-size: 12px; color: var(--muted); }
+
+/* ------------------------------------------------------------ painel da etapa */
+.panel { display: flex; flex-direction: column; gap: 14px; padding: 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel2); min-width: 0; }
+.panelHead { display: flex; align-items: flex-start; gap: 12px; }
+.panelIcon { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; background: rgba(112, 69, 194, .28); border: 1px solid rgba(199, 178, 255, .4); color: #e4d6ff; }
+.panelTitle { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25; text-wrap: balance; }
+.lead { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); max-width: 68ch; }
+
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; counter-reset: sub; }
+.steps > li { counter-increment: sub; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 4px 10px; align-items: start; font-size: 13.5px; line-height: 1.5; }
+.steps > li::before {
+  content: counter(sub); width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%;
+  border: 1px solid var(--line2); background: var(--panel); font-size: 12px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.steps > li.doneItem::before { content: '✓'; background: rgba(47, 224, 124, .2); border-color: rgba(47, 224, 124, .55); color: #8ff0b9; }
+.stepBody { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.stepBody b { font-weight: 600; }
+.hint { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); max-width: 68ch; }
+.hint code, .stepBody code { font-size: 12px; padding: 1px 5px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); overflow-wrap: anywhere; }
+
+.urlBox { width: 100%; min-height: 42px; max-height: 120px; padding: 9px 12px; overflow-y: auto; resize: vertical; font-size: 13px; line-height: 1.4; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.actions .btn { min-height: 40px; }
+
+/* ------------------------------------------------------------ retorno (sucesso / erro) */
+.feedback { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.feedback > svg { flex: none; margin-top: 2px; }
+.feedback p { margin: 0; }
+.ok { border-color: rgba(47, 224, 124, .5); background: rgba(47, 224, 124, .1); color: #c6f8dd; }
+.ok > svg { color: #8ff0b9; }
+.fail { border-color: rgba(255, 75, 92, .55); background: rgba(255, 75, 92, .1); color: #ffd3d8; }
+.fail > svg { color: #ff8a97; }
+.info { border-color: rgba(199, 178, 255, .4); background: rgba(112, 69, 194, .14); }
+.info > svg { color: #cdb6ff; }
+.locked { border-style: dashed; color: var(--muted); background: transparent; }
+
+.devices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.device { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg2); }
+.deviceName { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-weight: 600; font-size: 13.5px; }
+.deviceMsg { font-size: 12.5px; color: #ffe0a0; line-height: 1.45; }
+
+.complete { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(47, 224, 124, .55); background: rgba(47, 224, 124, .12); color: #c6f8dd; font-weight: 600; font-size: 14px; }
+.manage { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+
+.spin { animation: psnspin 1s linear infinite; }
+@keyframes psnspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } .tab { transition: none; } }
+
+@media (max-width: 640px) {
+  .progress { grid-template-columns: repeat(var(--steps, 3), minmax(0, 1fr)); gap: 6px; }
+  .counter { display: block; }
+  .tab { flex-direction: column; align-items: flex-start; gap: 6px; padding: 9px 10px; }
+  .tabState { display: none; }
+  .tabTitle { font-size: 12.5px; }
+  .panel { padding: 14px 12px; }
+  .actions .btn { flex: 1 1 100%; justify-content: center; }
+  .panelIcon { width: 34px; height: 34px; border-radius: 10px; }
+}

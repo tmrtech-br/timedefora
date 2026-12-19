@@ -44,6 +44,11 @@ _MESSAGES = {
 }
 
 
+def selection_message(code):
+    """Mensagem pública (pt-BR) de um código de diagnóstico da seleção; None se não houver código."""
+    return _MESSAGES.get(code) if code else None
+
+
 def _error(code):
     return conflict(code, _MESSAGES[code])
 
