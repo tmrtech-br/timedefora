@@ -233,6 +233,7 @@ def publishers(inventory):
 
     ns.update(tx=transaction, one=lambda conn, sql, params=(): conn.execute(sql, params).fetchone(),
               _console_view=view, audit_event=lambda *a, **kw: None,
+              catalog_service=SimpleNamespace(invalidate_after_commit=lambda conn: None),
               agent_capacity=SimpleNamespace(for_console=lambda *a: None, snapshot=lambda *a: None,
                                              validate=lambda *a, **kw: None),
               psycopg=SimpleNamespace(errors=SimpleNamespace(CheckViolation=type('CheckViolation', (Exception,), {}))))
