@@ -133,5 +133,49 @@ Rollback: remover flags novas (timeouts voltam a 30s, 503/métrica desligados) e
 restaurar limites anteriores apenas após reavaliar orçamento. Reverter código
 não requer alteração de schema. Qualquer reinício/publicação cabe ao coordenador.
 
+## Transações presas em "idle in transaction" (card 401)
+
+Incidente de 18/12/2026: três conexões ficaram 11-12 min em `idle in transaction`
+(`ClientRead`) segurando locks; o pool (max_size=6) esgotou e o site respondeu 503/500.
+A thread dona da conexão parou no meio do handler e nada no banco limitava isso.
+
+- `tx()` aplica por transação (`set_config(..., true)` = `SET LOCAL`, no mesmo SELECT
+  da barreira, sem ida extra ao banco e compatível com pooler em modo transação):
+  `idle_in_transaction_session_timeout` (`DB_TX_IDLE_TIMEOUT_MS`, padrão 60000) e
+  `lock_timeout` (`DB_TX_LOCK_TIMEOUT_MS`, padrão 15000). `0` desliga. Jobs legitimamente
+  longos usam `tx(idle_timeout_ms=..., lock_timeout_ms=...)`. 
+  O limite por transação vale depois do primeiro SELECT; a janela entre o `BEGIN` e esse
+  SELECT é coberta pela migration 109, que fixa `idle_in_transaction_session_timeout=5min`
+  na role das migrations (novas sessões; ver `migrations/109_*.md`, rollback incluso).
+  `lock_timeout` não é fixado na role porque migrations esperam locks legitimamente.
+  O `ALTER ROLE` é cluster-wide (todos os bancos da role). Erros dele viram `NOTICE`.
+- **A espera pela barreira advisory (`pg_advisory_xact_lock[_shared](1052026)`, primeiro statement de
+  `tx()`) NÃO é limitada por `lock_timeout`**: o limite só vale a partir do statement seguinte da mesma
+  transação. A exclusão de conta (`exclusive_lifecycle`) segue esperando as transações compartilhadas
+  terminarem; o que as encerra por ociosidade é o timeout de ociosidade, não o `lock_timeout`.
+- `lock_timeout` de 15 s: todas as esperas de lock do app são de linha/advisory curtas (reserva, console,
+  `operational_leases`/680205, `account_deletion`/8162026); nenhuma segura o lock por >15 s (o `statement_timeout`
+  do pooler já cortava antes). Estourado, vira 503 `retry_later` (handler global).
+- `owner_payouts.dispatch` chama o provedor em loop dentro de uma transação: o worker usa
+  `tx(idle_timeout_ms=0)` para não perder o registro de um envio já feito (reenvio = pagamento duplicado).
+  Qualquer nova transação com chamada externa deve fazer o mesmo ou, melhor, sair da transação antes.
+- Erros `LockNotAvailable`, `IdleInTransactionSessionTimeout`, `QueryCanceled` e `OperationalError`
+  viram `503 {code: retry_later}` com `Retry-After: 1` no handler global (`main.py: db_busy_error`).
+- `DB_TX_SLOW_LOG_SECONDS` (padrão 20, `0` desliga): transação aberta além do limite gera
+  um log único com `handler=módulo:função:linha`, rota (modelo, ex. `POST /sessions/{sid}/end`),
+  `request_id` e nome da thread. Sem SQL, IP, usuário ou URL real.
+- Checkout aninhado (pedir 2ª conexão com uma em mãos, risco de espera circular com pool
+  pequeno) é registrado uma vez por local no logger `app.core.db_pool`. Quando aparecer,
+  mover a segunda consulta para fora da transação ou reutilizar `conn`.
+- `load_principal`, `mp_webhook` e `upload_avatar` deixaram de usar o pool direto no event
+  loop (`run_in_threadpool`); antes, pool cheio congelava o servidor inteiro por até
+  `DB_POOL_TIMEOUT`.
+- `THREADPOOL_MAX_THREADS` (padrão 0 = padrão do anyio, 40): opcional; só ligar depois de
+  medir, pois também limita rotas sem banco.
+
+Quando o servidor encerra a sessão por timeout, a próxima instrução da thread falha com
+`psycopg.errors.IdleInTransactionSessionTimeout` (500 pontual), a conexão é descartada e o
+pool recria outra. Teste: `backend/unit_tests/test_tx_idle_leak_postgres.py`.
+
 Referências: [psycopg pool](https://www.psycopg.org/psycopg3/docs/api/pool.html),
 [Supabase conexões](https://supabase.com/docs/guides/database/connecting-to-postgres).

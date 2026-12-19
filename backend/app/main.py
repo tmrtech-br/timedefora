@@ -10,12 +10,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from psycopg import DataError
+from psycopg import DataError, OperationalError
 from psycopg_pool import PoolTimeout
-from psycopg.errors import CheckViolation, ExclusionViolation
+from psycopg.errors import (CheckViolation, ExclusionViolation, IdleInTransactionSessionTimeout, LockNotAvailable,
+                            QueryCanceled)
 
 from .config import settings
-from .core.context import actor_id_var, actor_ip_var, request_id_var
+from .core.context import actor_id_var, actor_ip_var, bind_route_context, request_id_var, route_var
 from .core.db import audit_event, close_pool, get_pool, is_invalid_text_db_error, tx
 from .core.db_egress import EgressMiddleware, flush as flush_egress_metrics
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal, require_role
@@ -71,6 +72,9 @@ async def lifespan(app: FastAPI):
                 'origem e CIDR explícitos em AGENT_ENDPOINT_ALLOWLIST no ambiente do backend; '
                 'confirme a configuração antes do rollout. Consulte backend/docs/CONF05_ROLLOUT.md.')
     get_pool()
+    if settings.threadpool_max_threads:
+        import anyio.to_thread
+        anyio.to_thread.current_default_thread_limiter().total_tokens = settings.threadpool_max_threads
     worker = None
     if settings.run_worker:
         from .worker import WorkerThread
@@ -98,7 +102,7 @@ def _harden_public_health() -> bool:
 
 
 app = FastAPI(title='LocaPlay API', version='1.0.0', lifespan=lifespan,
-              dependencies=[Depends(validate_json_text)],
+              dependencies=[Depends(bind_route_context), Depends(validate_json_text)],
               docs_url=None if _harden_public_endpoints() else '/docs',
               openapi_url=None if _harden_public_endpoints() else '/openapi.json', redoc_url=None)
 # Teto global do corpo HTTP (SEC: BUG-0109/achado 2). Registrado primeiro = mais interno: o 413 passa pelo CORS e
@@ -139,6 +143,7 @@ async def security_middleware(request: Request, call_next):
     request_id_var.set(rid[:64])
     actor_ip_var.set(client_ip(request))
     actor_id_var.set(None)
+    route_var.set(None)
     request.state.principal = None
     path = request.url.path
     is_net_ping = request.method == 'GET' and path == '/net/ping'
@@ -152,7 +157,8 @@ async def security_middleware(request: Request, call_next):
             if not header or not cookie or not consteq(header, cookie):
                 return JSONResponse({'detail': 'Falha na verificação CSRF. Recarregue a página.', 'code': 'csrf'}, status_code=403)
     if token and not is_net_ping:
-        p = load_principal(token)
+        # Acesso síncrono ao pool: no event loop congelaria o servidor inteiro enquanto espera conexão.
+        p = await run_in_threadpool(load_principal, token)
         request.state.principal = p
         if p:
             actor_id_var.set(p.user_id)
@@ -281,6 +287,27 @@ async def db_data_error(request: Request, exc: DataError):
     route = getattr(request.scope.get('route'), 'path', None) or '<unmatched>'
     log.warning('Falha de codificação: type=%s route=%s', type(exc).__name__, route)
     return _invalid_text_response()
+
+
+@app.exception_handler(LockNotAvailable)
+@app.exception_handler(IdleInTransactionSessionTimeout)
+@app.exception_handler(QueryCanceled)
+@app.exception_handler(OperationalError)
+async def db_busy_error(request: Request, exc: Exception):
+    """lock_timeout, timeout de ociosidade, statement_timeout ou sessão encerrada pelo servidor: o pedido pode
+    ser repetido (a transação já foi desfeita). Mesmo contrato do webhook do Mercado Pago. Nunca expõe str(exc)."""
+    route = getattr(request.scope.get('route'), 'path', None) or '<unmatched>'
+    log.warning('Banco indisponível/ocupado: type=%s sqlstate=%s route=%s request_id=%s', type(exc).__name__,
+                getattr(exc, 'sqlstate', None), route, request_id_var.get())
+    response = JSONResponse({'detail': 'Banco temporariamente ocupado. Tente novamente em instantes.',
+                             'code': 'retry_later'}, status_code=503,
+                            headers={'Retry-After': '1', 'Cache-Control': 'no-store'})
+    origin = request.headers.get('origin')
+    if origin in settings.cors_origins:
+        response.headers['Access-Control-Allow-Origin'] = origin
+        response.headers['Access-Control-Allow-Credentials'] = 'true'
+        response.headers['Vary'] = 'Origin'
+    return response
 
 
 @app.exception_handler(CheckViolation)
