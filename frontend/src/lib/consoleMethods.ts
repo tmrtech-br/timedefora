@@ -27,3 +27,29 @@ export function canStaffPublishGames(me: { roles: string[]; permission_overrides
     && overrides['menu:jogos'] !== false
     && overrides['action:PATCH:/admin/games/{gid}'] !== false;
 }
+
+type DetectedGame = { title: string; game_status?: string | null; title_id?: string | null; detected_at?: string | null };
+
+/** Títulos de jogos já detectados no console que ainda não foram publicados no catálogo. */
+export function unpublishedDetectedTitles(games: DetectedGame[] | undefined | null): string[] {
+  return (games ?? []).filter((g) => g.title_id && g.detected_at && g.game_status !== 'published').map((g) => g.title);
+}
+
+/** Algum jogo detectado e não publicado ainda sem aprovação do reconhecimento (o botão Publicar fica oculto até aprovar). */
+export function unpublishedAwaitingApproval(games: (DetectedGame & { detection_approved_at?: string | null })[] | undefined | null): boolean {
+  return (games ?? []).some((g) => g.title_id && g.detected_at && g.game_status !== 'published' && !g.detection_approved_at);
+}
+
+export function unpublishedGameNotice(titles: string[], canPublish: boolean, awaitingApproval = false): string | null {
+  if (!titles.length) return null;
+  const list = titles.join(', ');
+  const action = !canPublish ? 'Peça a um administrador para publicar'
+    : awaitingApproval ? 'Aprove o reconhecimento na aba Detectar jogo no console para poder publicar'
+    : 'Use o botão Publicar na aba Detectar jogo no console';
+  return titles.length === 1
+    ? `O jogo ${list} foi detectado, mas ainda não foi publicado e não aparece para os jogadores. ${action}.`
+    : `Jogos detectados e ainda não publicados: ${list}. Eles não aparecem para os jogadores. ${action}.`;
+}
+
+/** Chave de dedupe do toast: um aviso ativo por console. */
+export const unpublishedToastKey = (consoleId: string) => `unpublished:${consoleId}`;
