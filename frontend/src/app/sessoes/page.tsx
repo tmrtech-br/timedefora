@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
 import styles from '../pagamentos/payments.module.css';
 import table from '@/components/ResponsiveTable.module.css';
+import detailsStyles from './sessoes.module.css';
 import StatusPanel from '@/components/StatusPanel';
 import ReservationDetails from '@/components/ReservationDetails';
 import RecoveryPanel from '@/components/RecoveryPanel';
@@ -40,11 +41,11 @@ type ReservationRoom = Reservation & {
 function DetailsModal({ id, onClose }: { id: string; onClose: () => void }) {
   const { data: r, error, reload } = useApi<ReservationRoom>(`/reservations/${id}/waiting-room`, 2500);
   return <ModalShell title="Detalhes da reserva" allowEscape compact onClose={onClose}>
-    {error && <><ErrorBox error={error} onRetry={reload} /><div className="row"><Link className="btn" href={`/sessoes/${id}`}>Abrir sala de espera</Link><Link className="btn" href="/suporte">Abrir suporte</Link></div></>}
+    {error && <><ErrorBox error={error} onRetry={reload} /><div className="row"><Link className="btn" href="/suporte">Abrir suporte</Link></div></>}
     {!r && !error && <Skeleton h={200} />}
-    {r && <div className="stack">
+    {r && <div className={`stack ${detailsStyles.content}`}>
       <p>{r.game.title} · {r.console_name} · reserva {r.code}</p>
-      <StatusPill status={r.status} map={RESERVATION_STATUS} />
+      <div><StatusPill status={r.status} map={RESERVATION_STATUS} /></div>
       {r.preparation?.message && <Alert inline kind="warn">{r.preparation.message}</Alert>}
       {(r.resolution_notes || r.cancel_reason) && <StatusPanel kind="warn" title={r.status === 'needs_resolution' ? 'Em análise pela equipe' : 'Motivo do encerramento'}><p>{r.resolution_notes || r.cancel_reason}</p></StatusPanel>}
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
@@ -52,7 +53,7 @@ function DetailsModal({ id, onClose }: { id: string; onClose: () => void }) {
       {r.cancellation_request && <StatusPanel kind="info" title={`Solicitação de cancelamento: ${CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}`}>
         {r.cancellation_request.decision_notes && <p>{r.cancellation_request.decision_notes}</p>}
       </StatusPanel>}
-      <div className="row"><Link className="btn" href={`/sessoes/${r.id}`}>Abrir sala de espera</Link><Link className="btn" href="/suporte">Abrir suporte</Link>
+      <div className="row"><Link className="btn" href="/suporte">Abrir suporte</Link>
         <Link className="btn primary" href={`/jogos/${r.game.slug}`}>{r.status === 'completed' ? 'Jogar de novo' : 'Reservar de novo'}</Link></div>
     </div>}
   </ModalShell>;
