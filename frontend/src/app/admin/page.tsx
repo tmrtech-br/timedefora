@@ -5,6 +5,7 @@ import {
   TrendingUp, Users, Wallet, Wrench,
 } from 'lucide-react';
 import { exportExcel } from '@/components/admin/exportReport';
+import { TurnBudgetCard } from '@/components/admin/TurnBudgetCard';
 import { ExportButtons } from '@/components/admin/AdminHeader';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { BarList, compact, Donut, Gauge, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from '@/components/admin/charts';
@@ -193,6 +194,7 @@ export default function Overview() {
               <span className="viz-chip"><Wrench size={14} aria-hidden />Manutenção <b>{number.format(k.consoles_maintenance)}</b></span>
             </div>
           </VizCard>}
+          {isCurrentPeriod && <TurnBudgetCard />}
           <VizCard index={6} className={isCurrentPeriod ? 'viz-span-7' : 'viz-span-12'} title="Alertas e incidentes abertos"
             subtitle={alerts?.length ? `${alerts.length} no período` : undefined} icon={CircleAlert}>
             {alerts?.length ? <ul className="viz-alerts">{alerts.map((a, i) => <li key={a.id} style={{ '--i': i } as React.CSSProperties}>

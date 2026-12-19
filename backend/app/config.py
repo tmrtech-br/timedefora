@@ -142,6 +142,8 @@ class Settings:
     turn_enabled: bool = field(default_factory=lambda: _bool('TURN_ENABLED', False))
     cloudflare_turn_key_id: str = field(default_factory=lambda: os.getenv('CLOUDFLARE_TURN_KEY_ID', '').strip(), repr=False)
     cloudflare_turn_api_token: str = field(default_factory=lambda: os.getenv('CLOUDFLARE_TURN_API_TOKEN', '').strip(), repr=False)
+    cloudflare_account_id: str = field(default_factory=lambda: os.getenv('CLOUDFLARE_ACCOUNT_ID', '').strip(), repr=False)
+    cloudflare_analytics_api_token: str = field(default_factory=lambda: os.getenv('CLOUDFLARE_ANALYTICS_API_TOKEN', '').strip(), repr=False)
     turn_credential_ttl_s: int = field(default_factory=lambda: max(60, min(3600, int(os.getenv('TURN_CREDENTIAL_TTL_S') or '300'))))
     turn_monthly_limit_gb: int = field(default_factory=lambda: max(0, int(os.getenv('TURN_MONTHLY_LIMIT_GB') or '800')))
     turn_cred_rate_per_min: int = field(default_factory=lambda: max(1, int(os.getenv('TURN_CRED_RATE_PER_MIN') or '30')))

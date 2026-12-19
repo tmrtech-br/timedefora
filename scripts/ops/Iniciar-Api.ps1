@@ -81,6 +81,15 @@ if ((Test-Path -LiteralPath $turnIdPath) -and (Test-Path -LiteralPath $turnToken
     $env:TURN_ENABLED = 'true'
     Remove-Variable turnToken
 }
+# Card 422: chave SO DE LEITURA das estatisticas (uso real do rele). Sem os dois arquivos, vale o calculo por reserva.
+$cfAccountPath = Join-Path $PSScriptRoot 'cloudflare-account-id.txt'
+$cfAnalyticsPath = Join-Path $PSScriptRoot 'turn-analytics-token.dpapi'
+if ((Test-Path -LiteralPath $cfAccountPath) -and (Test-Path -LiteralPath $cfAnalyticsPath)) {
+    $cfAnalytics = (Get-Content -LiteralPath $cfAnalyticsPath -Raw).Trim() | ConvertTo-SecureString
+    $env:CLOUDFLARE_ACCOUNT_ID = (Get-Content -LiteralPath $cfAccountPath -Raw).Trim()
+    $env:CLOUDFLARE_ANALYTICS_API_TOKEN = [System.Net.NetworkCredential]::new('', $cfAnalytics).Password
+    Remove-Variable cfAnalytics
+}
 # BUG-0043: segredo que assina o IP do jogador entre o site (Vercel) e a API; mesmo valor da Vercel.
 $ipSecretPath = Join-Path $PSScriptRoot 'client-ip-secret.dpapi'
 if (Test-Path -LiteralPath $ipSecretPath) {

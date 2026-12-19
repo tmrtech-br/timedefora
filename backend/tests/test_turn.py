@@ -107,6 +107,7 @@ def test_usage_idempotent_and_token_required(world, freeze, cloud):
     api, _, sid = active(world, freeze)
     path = f'/sessions/{sid}/turn-usage'
     body = {'via_relay': True, 'bytes': 123}
+    assert config(api, sid).status_code == 200
     report = str(uuid.uuid4())
     assert api.post(path, json=body).status_code in (401, 403)
     assert api.post(path, json=body, headers={'X-Input-Token': 'bad', 'X-Turn-Report-ID': report}).status_code in (401, 403)
@@ -114,7 +115,8 @@ def test_usage_idempotent_and_token_required(world, freeze, cloud):
     assert api.post(path, json=body, headers=headers).status_code == 200
     assert api.post(path, json=body, headers=headers).status_code == 200
     with tx() as conn:
-        assert one(conn, "select bytes from turn_usage where month='2026-12-01'")['bytes'] == 123
+        assert one(conn, 'select reported_bytes from turn_session_usage where session_id=%s', (sid,))['reported_bytes'] == 123
+        assert one(conn, "select bytes from turn_usage where month='2026-12-01'")['bytes'] == 3_500_000_000
     assert api.post(path, json={'via_relay': False, 'bytes': -1}, headers=headers).status_code == 422
 
 
@@ -190,3 +192,31 @@ def test_ttl_environment_is_bounded(monkeypatch, value, expected):
     from app.config import Settings
     monkeypatch.setenv('TURN_CREDENTIAL_TTL_S', value)
     assert Settings().turn_credential_ttl_s == expected
+
+
+def test_browser_report_cannot_exhaust_the_month(world, freeze, cloud):
+    api, _, sid = active(world, freeze)
+    assert config(api, sid).status_code == 200
+    with tx() as conn:
+        before = one(conn, "select bytes from turn_usage where month='2026-12-01'")['bytes']
+    headers = {'X-Input-Token': api.input_token, 'X-Turn-Report-ID': str(uuid.uuid4())}
+    response = api.post(f'/sessions/{sid}/turn-usage', json={'via_relay': True, 'bytes': 10**12}, headers=headers)
+    assert response.status_code == 200
+    with tx() as conn:
+        assert one(conn, "select bytes from turn_usage where month='2026-12-01'")['bytes'] == before
+        # O número informado continua guardado, só para consulta, limitado à reserva.
+        row = one(conn, 'select reported_bytes, reserved_bytes from turn_session_usage where session_id=%s', (sid,))
+        assert row['reported_bytes'] == row['reserved_bytes']
+    assert 'turn_ticket' in config(api, sid).json()
+
+
+def test_accumulated_report_never_passes_the_session_reservation(world, freeze, cloud):
+    api, _, sid = active(world, freeze)
+    assert config(api, sid).status_code == 200
+    with tx() as conn:
+        reserved = one(conn, 'select reserved_bytes from turn_session_usage where session_id=%s', (sid,))['reserved_bytes']
+        for _ in range(3):
+            turn.report_usage(conn, sid, uuid.uuid4(), True, reserved - 1)
+        row = one(conn, 'select reported_bytes, reserved_bytes from turn_session_usage where session_id=%s', (sid,))
+        assert row['reported_bytes'] == row['reserved_bytes'] == reserved
+        assert one(conn, "select bytes from turn_usage where month='2026-12-01'")['bytes'] == reserved
