@@ -132,6 +132,7 @@ class Settings:
     run_worker: bool = field(default_factory=lambda: _bool('RUN_WORKER', True))
     psn_chiaki_import_enabled: bool = field(default_factory=lambda: _bool('PSN_CHIAKI_IMPORT_ENABLED', False))
     worker_interval_seconds: int = field(default_factory=lambda: int(os.getenv('WORKER_INTERVAL_SECONDS', '15')))
+    audit_retention_enabled: bool = field(default_factory=lambda: _bool('AUDIT_RETENTION_ENABLED', False))
     # Permite vender jogos is_demo sem licença comercial (somente desenvolvimento)
     allow_demo_sales: bool = field(default_factory=lambda: _bool('ALLOW_DEMO_SALES', True))
     require_admin_mfa: bool = field(default_factory=lambda: _bool('REQUIRE_ADMIN_MFA', True))

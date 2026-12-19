@@ -1,0 +1,105 @@
+"""Card 421: estes testes exigem exclusivamente o PostgreSQL descartável do CI."""
+import pytest
+import psycopg
+
+from app.core.db import get_pool
+
+
+def test_heartbeat_is_ignored_but_status_and_other_changes_are_audited():
+    with get_pool().connection() as c, c.transaction():
+        c.execute('''create temporary table game_sessions (id int, status text,
+                     console_observed_at timestamptz, agent_video_observed_at timestamptz,
+                     important text, updated_at timestamptz)''')
+        c.execute('''create temporary table console_agents (id int, status text,
+                     last_heartbeat_at timestamptz, agent_version text, updated_at timestamptz)''')
+        for name in ('game_sessions', 'console_agents'):
+            c.execute(f'''create trigger audit_test after insert or update or delete on pg_temp.{name}
+                          for each row execute function public.audit_row_change()''')
+        c.execute("insert into pg_temp.game_sessions (id,status) values (900001,'ready')")
+        c.execute("insert into pg_temp.console_agents (id,status) values (900002,'online')")
+        c.execute('update pg_temp.game_sessions set console_observed_at=now(), agent_video_observed_at=now()')
+        c.execute('update pg_temp.console_agents set last_heartbeat_at=now()')
+        assert c.execute("select count(*) as n from audit_logs where record_id in ('900001','900002') and action='UPDATE'").fetchone()['n'] == 0
+        c.execute("update pg_temp.game_sessions set console_observed_at=now(), status='active'")
+        c.execute("update pg_temp.console_agents set last_heartbeat_at=now(), agent_version='v2'")
+        rows = c.execute("select table_name, changed_fields from audit_logs where record_id in ('900001','900002') and action='UPDATE' order by table_name").fetchall()
+        assert [r['table_name'] for r in rows] == ['console_agents', 'game_sessions']
+        assert 'agent_version' in rows[0]['changed_fields']
+        assert 'status' in rows[1]['changed_fields']
+        c.execute('drop table pg_temp.game_sessions, pg_temp.console_agents')
+
+
+def test_retention_policies_disabled_by_default_and_immutable():
+    with get_pool().connection() as c:
+        assert c.execute('select enabled from audit_retention_config').fetchone()['enabled'] is False
+        for table, action, fields, days in [
+            ('payments', 'UPDATE', None, 90), ('webhook_events', 'INSERT', None, 90),
+            ('refunds', 'DELETE', None, 90), ('owner_payouts', 'UPDATE', None, 90),
+            ('reservations', 'UPDATE', None, 7), ('users', 'UPDATE', None, 7),
+            ('global_settings', 'UPDATE', None, 7), ('consoles', 'UPDATE', None, 7),
+            ('game_sessions', 'UPDATE', ['status'], 7), ('console_agents', 'agent.deleted', None, 7),
+            ('auth_sessions', 'UPDATE', None, 3), ('notifications', 'INSERT', None, 3),
+        ]:
+            assert c.execute('select audit_retention_days(%s,%s,%s) as days', (table, action, fields)).fetchone()['days'] == days
+        c.execute("insert into audit_logs(source,action,table_name,occurred_at) values ('app','test','auth_sessions',statement_timestamp()-interval '100 days')")
+        assert c.execute('select audit_retention_batch() as n').fetchone()['n'] == 0
+        with pytest.raises(psycopg.errors.RaiseException):
+            with c.transaction():
+                c.execute("delete from audit_logs where action='test'")
+        with pytest.raises(psycopg.errors.RaiseException):
+            with c.transaction():
+                c.execute("update audit_logs set action='tampered' where action='test'")
+
+
+def test_retention_batches_boundaries_and_direct_delete_blocked():
+    with get_pool().connection() as c:
+        try:
+            c.execute("""insert into audit_logs(source,action,table_name,occurred_at)
+                select 'app','card421', 'auth_sessions', statement_timestamp()-interval '4 days'
+                from generate_series(1,501)""")
+            c.execute("""insert into audit_logs(source,action,table_name,occurred_at) values
+                ('app','card421','payments',statement_timestamp()-interval '89 days'),
+                ('app','card421','payments',statement_timestamp()-interval '91 days'),
+                ('app','card421','users',statement_timestamp()-interval '6 days'),
+                ('app','card421','users',statement_timestamp()-interval '8 days'),
+                ('app','card421','notifications',statement_timestamp()-interval '2 days')""")
+            c.execute('update audit_retention_config set enabled=true')
+            assert c.execute('select audit_retention_batch() as n').fetchone()['n'] == 500
+            assert c.execute('select audit_retention_batch() as n').fetchone()['n'] == 3
+            assert c.execute("select count(*) as n from audit_logs where action='card421'").fetchone()['n'] == 3
+            assert c.execute('select count(*) as n from audit_retention_authorized').fetchone()['n'] == 0
+            with pytest.raises(psycopg.errors.RaiseException):
+                with c.transaction():
+                    c.execute("delete from audit_logs where action='card421'")
+        finally:
+            c.execute('update audit_retention_config set enabled=false')
+
+
+def test_application_role_cannot_forge_authorization_or_delete():
+    with get_pool().connection() as c:
+        c.execute('create role card421_untrusted nologin')
+        try:
+            c.execute('grant usage on schema public to card421_untrusted')
+            c.execute('grant select, delete on audit_logs to card421_untrusted')
+            c.execute("insert into audit_logs(source,action,table_name,occurred_at) values ('app','card421role','auth_sessions',statement_timestamp()-interval '99 days')")
+            c.execute('set role card421_untrusted')
+            try:
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    with c.transaction():
+                        c.execute('insert into public.audit_retention_authorized values (pg_backend_pid(),txid_current(),1)')
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    with c.transaction():
+                        c.execute('update public.audit_retention_config set enabled=true')
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    with c.transaction():
+                        c.execute('select public.audit_retention_batch()')
+                c.execute("select set_config('app.audit_retention', 'true', false)")
+                with pytest.raises(psycopg.errors.RaiseException):
+                    with c.transaction():
+                        c.execute("delete from audit_logs where action='card421role'")
+            finally:
+                c.execute('reset role')
+        finally:
+            c.execute('revoke all on audit_logs from card421_untrusted')
+            c.execute('revoke all on schema public from card421_untrusted')
+            c.execute('drop role card421_untrusted')
