@@ -24,6 +24,7 @@ import type { Reservation } from '@/lib/types';
 
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
   spectator?: SpectatorState;
+  can_request_cancellation?: boolean; refund_min_minutes?: number; within_withdrawal_window?: boolean;
   console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean };
   recovery?: { minutes: number; refund_cents: number } | null };
 
@@ -39,6 +40,7 @@ function Room() {
   const [audioOk, setAudioOk] = useState(false);
   const [err, setErr] = useState('');
   const [reason, setReason] = useState('');
+  const [requestKind, setRequestKind] = useState<'cancellation' | 'withdrawal'>('cancellation');
   const [msg, setMsg] = useState('');
   const [joining, setJoining] = useState(false);
   const [savingBroadcast, setSavingBroadcast] = useState(false);
@@ -60,6 +62,74 @@ function Room() {
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!r) return <Skeleton h={300} />;
+  async function cancel() {
+    if (cancelling) return;
+    const isWithdrawal = requestKind === 'withdrawal';
+    const accepted = await confirm({
+      title: isWithdrawal ? 'Solicitar direito de arrependimento (CDC)?' : 'Solicitar cancelamento?',
+      message: <>
+        {isWithdrawal
+          ? <>Seu pedido de arrependimento (art. 49 do CDC) referente à reserva <b>{r?.code}</b> será registrado para análise sem exigência de justificativa.</>
+          : <>A equipe receberá seu pedido de cancelamento referente à reserva <b>{r?.code}</b>.</>}
+      </>,
+      confirm: isWithdrawal ? 'Registrar arrependimento' : 'Solicitar cancelamento',
+      danger: true,
+    });
+    if (!accepted) return;
+    setCancelling(true);
+    setCancelError('');
+    try {
+      const res = await post<{ message: string }>(`/reservations/${id}/cancel`, { reason: reason.trim(), request_kind: requestKind });
+      setMsg(res.message);
+      reload();
+    } catch (e) {
+      setCancelError(e instanceof ApiError ? e.message : 'Não foi possível registrar a solicitação.');
+    } finally {
+      setCancelling(false);
+    }
+  }
+  const canRequest = Boolean(r.can_request_cancellation ?? (r.status === 'confirmed' && !r.cancellation_request));
+  const cancelSection = (canRequest || !!r.cancellation_request || !!msg) ? (
+    <div className="waiting-cancel-footer">
+      {canRequest && (
+        <div className="stack">
+          <div className="row" role="radiogroup" aria-label="Tipo de solicitação">
+            <button type="button" className={`btn sm ${requestKind === 'cancellation' ? 'primary' : ''}`} role="radio"
+              aria-checked={requestKind === 'cancellation'} onClick={() => setRequestKind('cancellation')}>
+              Cancelar reserva
+            </button>
+            <button type="button" className={`btn sm ${requestKind === 'withdrawal' ? 'primary' : ''}`} role="radio"
+              aria-checked={requestKind === 'withdrawal'} onClick={() => setRequestKind('withdrawal')}>
+              Direito de arrependimento (art. 49 CDC)
+            </button>
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>
+            {requestKind === 'withdrawal'
+              ? 'O direito de arrependimento (art. 49 do CDC, em até 7 dias) não exige justificativa nem é negado automaticamente por proximidade ou início da sessão.'
+              : `Com pelo menos ${r.refund_min_minutes ?? 120} minutos de antecedência, o reembolso integral é automático. Abaixo disso ou após o início, a equipe analisa preservando os direitos legais aplicáveis.`}
+          </p>
+          <Field
+            label={requestKind === 'withdrawal' ? 'Observação (opcional)' : 'Motivo do cancelamento'}
+            hint={requestKind === 'withdrawal' ? 'Opcional para o direito de arrependimento.' : 'Informe pelo menos três caracteres.'}
+          >
+            <input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          {cancelError && <Alert inline kind="error">{cancelError}</Alert>}
+          <button className="btn danger" disabled={cancelling || (requestKind === 'cancellation' && reason.trim().length < 3)} onClick={cancel}>
+            {cancelling ? 'Enviando…' : requestKind === 'withdrawal' ? 'Registrar arrependimento (CDC)' : 'Solicitar cancelamento'}
+          </button>
+        </div>
+      )}
+      {r.cancellation_request && (
+        <p>
+          {r.cancellation_request.request_kind === 'withdrawal' ? 'Pedido de arrependimento (CDC)' : 'Solicitação de cancelamento'}:{' '}
+          <b>{CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}</b>{' '}
+          {r.cancellation_request.decision_notes}
+        </p>
+      )}
+      {msg && <Alert inline kind="ok">{msg}</Alert>}
+    </div>
+  ) : null;
   if (ended && !endedWhileOpen) return <div className="stack">
     <PageHeader title="Detalhes da reserva" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
     {r.preparation?.message && <Alert inline kind="warn">{r.preparation.message}</Alert>}
@@ -67,9 +137,11 @@ function Room() {
       <p>{r.resolution_notes || r.cancel_reason}</p>
     </StatusPanel>}
     <ReservationDetails reservation={r} />
-    {r.cancellation_request && <StatusPanel kind="info" title={`Solicitação de cancelamento: ${CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}`}>
+    {r.cancellation_request && <StatusPanel kind="info" title={`${r.cancellation_request.request_kind === 'withdrawal' ? 'Pedido de arrependimento (CDC)' : 'Solicitação de cancelamento'}: ${CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}`}>
       {r.cancellation_request.decision_notes && <p>{r.cancellation_request.decision_notes}</p>}
     </StatusPanel>}
+    {canRequest && <section className="card small">{cancelSection}</section>}
+    {confirmation}
     <div className="row"><Link className="btn" href="/sessoes">Voltar para sessões</Link><Link className="btn" href="/sessoes/historico">Histórico de sessões</Link>
       <Link className="btn primary" href={`/jogos/${r.game.slug}`}>{r.status === 'completed' ? 'Jogar de novo' : 'Reservar de novo'}</Link></div>
   </div>;
@@ -111,27 +183,6 @@ function Room() {
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro ao entrar.'); reload(); }
     finally { setJoining(false); }
   }
-  async function cancel() {
-    if (cancelling) return;
-    const accepted = await confirm({
-      title: 'Solicitar cancelamento?',
-      message: <>A equipe receberá seu pedido referente à reserva <b>{r?.code}</b>.</>,
-      confirm: 'Solicitar cancelamento',
-      danger: true,
-    });
-    if (!accepted) return;
-    setCancelling(true);
-    setCancelError('');
-    try {
-      const res = await post<{ message: string }>(`/reservations/${id}/cancel`, { reason: reason.trim() });
-      setMsg(res.message);
-      reload();
-    } catch (e) {
-      setCancelError(e instanceof ApiError ? e.message : 'Não foi possível solicitar o cancelamento.');
-    } finally {
-      setCancelling(false);
-    }
-  }
   async function testAudio() {
     let ctx: AudioContext | null = null;
     try {
@@ -162,8 +213,6 @@ function Room() {
   const policyLines = r.allocation_policy
     ? r.allocation_policy.replace(/([.!?])\s+/g, '$1\n').split(/\n+/).map((s) => s.trim()).filter(Boolean)
     : [];
-  const canCancelForm = r.status === 'confirmed' && !prepExpired && !r.cancellation_request;
-  const showCancelFooter = canCancelForm || !!r.cancellation_request || !!msg;
   return (
     <div className="stack">
       <PageHeader title="Sala de espera" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
@@ -241,21 +290,7 @@ function Room() {
               {r.discount_cents > 0 && <><dt>Desconto</dt><dd>-{moneyWithCents(r.discount_cents)}</dd></>}
             </dl>
           </div>
-          {showCancelFooter && (
-            <div className="waiting-cancel-footer">
-              {canCancelForm && (
-                <div className="stack">
-                  <Field label="Solicitar cancelamento (motivo)" hint="Informe pelo menos três caracteres."><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
-                  {cancelError && <Alert inline kind="error">{cancelError}</Alert>}
-                  <button className="btn danger" disabled={cancelling || reason.trim().length < 3} onClick={cancel}>
-                    {cancelling ? 'Enviando…' : 'Solicitar cancelamento'}
-                  </button>
-                </div>
-              )}
-              {r.cancellation_request && <p>Solicitação de cancelamento: <b>{CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}</b> {r.cancellation_request.decision_notes}</p>}
-              {msg && <Alert inline kind="ok">{msg}</Alert>}
-            </div>
-          )}
+          {!prepExpired && cancelSection}
           {confirmation}
         </section>
         <section className="card small waiting-card-policy">

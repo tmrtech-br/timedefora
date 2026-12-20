@@ -2718,7 +2718,9 @@ def webhooks(p: Principal = Depends(ADMIN)):
 @router.get('/cancellation-requests')
 def cancel_requests(p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        return jsonable(all_(conn, '''select cr.*, r.code, r.starts_at, u.username from cancellation_requests cr
+        return jsonable(all_(conn, '''select cr.*, r.code, r.starts_at, r.status reservation_status,
+                                             r.created_at reservation_created_at, r.total_cents, u.username
+                                      from cancellation_requests cr
                                       join reservations r on r.id=cr.reservation_id join users u on u.id=cr.user_id
                                       order by (cr.status='requested') desc, cr.created_at desc limit 200'''))
 

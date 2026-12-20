@@ -21,6 +21,6 @@ export type Reservation = {
   game: { title: string; slug: string; cover_url: string | null }; console_name: string;
   queue: { position: number; status: string } | null; session: { id: string; status: string } | null;
   payment: { id: string; status: string; method: string; checkout_url: string | null; provider: string } | null;
-  cancellation_request: { status: string; decision_notes: string | null } | null;
+  cancellation_request: { status: string; decision_notes: string | null; request_kind?: 'cancellation' | 'withdrawal' } | null;
   public_queue?: QueueItem[];
 };

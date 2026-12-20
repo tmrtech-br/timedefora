@@ -83,7 +83,7 @@ def _reservation_view(conn, r: dict) -> dict:
     q = one(conn, 'select position, status from queue_entries where reservation_id=%s', (r['id'],))
     s = one(conn, 'select id, status from game_sessions where reservation_id=%s', (r['id'],))
     pay = one(conn, "select id, status, method, checkout_url, provider from payments where reservation_id=%s order by created_at desc limit 1", (r['id'],))
-    cr = one(conn, "select status, decision_notes from cancellation_requests where reservation_id=%s order by created_at desc limit 1", (r['id'],))
+    cr = one(conn, "select status, decision_notes, request_kind from cancellation_requests where reservation_id=%s order by created_at desc limit 1", (r['id'],))
     return _build_reservation_view(r, g, c['name'], q, s, pay, cr, timeutil.now().isoformat())
 
 
@@ -139,10 +139,10 @@ def my_reservations(p: Principal = Depends(current_user), scope: str = 'all'):
             )
         }
         cancellations_map = {
-            row['reservation_id']: {'status': row['status'], 'decision_notes': row['decision_notes']}
+            row['reservation_id']: {'status': row['status'], 'decision_notes': row['decision_notes'], 'request_kind': row['request_kind']}
             for row in all_(
                 conn,
-                """select distinct on (reservation_id) reservation_id, status, decision_notes
+                """select distinct on (reservation_id) reservation_id, status, decision_notes, request_kind
                    from cancellation_requests where reservation_id = any(%s) order by reservation_id, created_at desc""",
                 (res_ids,),
             )
@@ -223,40 +223,62 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
 
 
 class CancelIn(BaseModel):
-    reason: str = Field(min_length=3, max_length=500)
+    reason: str = Field(default='', max_length=500)
+    request_kind: Literal['cancellation', 'withdrawal'] = 'cancellation'
 
 
 @router.post('/reservations/{rid}/cancel')
 def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Principal = Depends(current_user)):
+    reason = (body.reason or '').strip()
+    if body.request_kind == 'withdrawal':
+        reason = reason or 'Exercício do direito de arrependimento (art. 49 do CDC).'
+    elif len(reason) < 3:
+        raise unprocessable('validation_error', 'Informe o motivo com pelo menos 3 caracteres.',
+                            fields={'reason': 'Informe pelo menos 3 caracteres.'})
     with tx() as conn:
         r = one(conn, 'select * from reservations where id=%s for update', (rid,))
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
         if r['status'] == 'pending_payment':
-            scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
+            scheduling.release_reservation(conn, r, 'cancelled', reason, p.user_id)
             background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
             return {'status': 'cancelled', 'message': 'Reserva provisória cancelada.'}
-        if r['status'] != 'confirmed':
-            raise conflict('not_cancellable', 'Esta reserva não pode ser cancelada pelo site. Abra um chamado no suporte.')
+        if r['status'] in ('cancelled', 'expired', 'refunded'):
+            raise conflict('not_cancellable', 'Esta reserva já foi cancelada, expirada ou reembolsada.')
         st = get_settings(conn)
-        minutes_before = (r['starts_at'] - timeutil.now()).total_seconds() / 60
         pay = one(conn, "select * from payments where reservation_id=%s and status='approved' order by created_at desc limit 1", (r['id'],))
-        if minutes_before >= int(st['cancel_full_refund_min_minutes_before']):
-            scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
-            insert(conn, 'cancellation_requests', {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': body.reason,
-                                                   'status': 'approved', 'decided_at': timeutil.now(),
-                                                   'decision_notes': 'Aprovado automaticamente pela política (antecedência).',
-                                                   'refund_cents': pay['amount_cents'] if pay else 0})
-            if pay:
-                payments.create_refund(conn, pay['id'], pay['amount_cents'], 'Cancelamento dentro da política', None)
-            notifications.notify(conn, p.user_id, 'reservation_cancelled', {'codigo': r['code']}, dedupe=f"cancel:{r['id']}", link='/pagamentos')
-            background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
-            return {'status': 'cancelled', 'message': 'Reserva cancelada e reembolso solicitado.'}
+        if r['status'] == 'confirmed':
+            minutes_before = (r['starts_at'] - timeutil.now()).total_seconds() / 60
+            if minutes_before >= int(st['cancel_full_refund_min_minutes_before']):
+                scheduling.release_reservation(conn, r, 'cancelled', reason, p.user_id)
+                insert(conn, 'cancellation_requests', {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': reason,
+                                                       'request_kind': body.request_kind,
+                                                       'status': 'approved', 'decided_at': timeutil.now(),
+                                                       'decision_notes': 'Aprovado automaticamente pela política comercial (antecedência).',
+                                                       'refund_cents': pay['amount_cents'] if pay else 0})
+                if pay:
+                    payments.create_refund(conn, pay['id'], pay['amount_cents'],
+                                           'Direito de arrependimento / cancelamento dentro da política', None)
+                notifications.notify(conn, p.user_id, 'reservation_cancelled', {'codigo': r['code']}, dedupe=f"cancel:{r['id']}", link='/pagamentos')
+                background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
+                return {'status': 'cancelled', 'request_kind': body.request_kind,
+                        'message': 'Reserva cancelada e reembolso integral solicitado.'}
+        elif r['status'] not in ('active', 'completed', 'no_show', 'needs_resolution') or not pay:
+            raise conflict('not_cancellable', 'Esta reserva não possui cobrança elegível para cancelamento pelo site. Abra um chamado no suporte.')
+        # Abaixo de 120 minutos, ou com sessão já iniciada/concluída/ausência: nunca negar automaticamente;
+        # registrar pedido pelo mesmo canal da contratação para análise individual preservando o art. 49 do CDC.
         if one(conn, "select 1 from cancellation_requests where reservation_id=%s and status='requested'", (r['id'],)):
             raise conflict('already_requested', 'Já existe uma solicitação em análise.')
-        insert(conn, 'cancellation_requests', {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': body.reason})
-        audit_event(conn, 'reservation.cancellation_requested', 'reservations', r['id'], reason=body.reason)
-        return {'status': 'requested', 'message': 'Solicitação registrada. A equipe analisará conforme a política e a legislação aplicável.'}
+        insert(conn, 'cancellation_requests', {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': reason,
+                                               'request_kind': body.request_kind})
+        audit_event(conn, 'reservation.cancellation_requested', 'reservations', r['id'], reason=reason,
+                    details={'request_kind': body.request_kind, 'reservation_status': r['status']})
+        msg = (
+            'Pedido de arrependimento registrado. A equipe analisará respeitando o art. 49 do CDC e responderá de forma fundamentada.'
+            if body.request_kind == 'withdrawal'
+            else 'Solicitação registrada. A equipe analisará conforme a política e a legislação aplicável, incluindo o direito de arrependimento quando cabível.'
+        )
+        return {'status': 'requested', 'request_kind': body.request_kind, 'message': msg}
 
 
 class NetworkTestIn(BaseModel):
@@ -498,6 +520,16 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                 pass
         v['allocation_policy'] = ('O intervalo contratado é exclusivo. Atrasos do jogador não estendem o término; '
                                   'é possível reconectar até o fim do período. Falhas da plataforma são compensadas.')
+        has_approved_payment = bool(v.get('payment') and v['payment'].get('status') == 'approved')
+        has_active_req = bool(v.get('cancellation_request') and v['cancellation_request'].get('status') in ('requested', 'approved'))
+        v['refund_min_minutes'] = int(get_settings(conn)['cancel_full_refund_min_minutes_before'])
+        v['within_withdrawal_window'] = (n - r['created_at']) <= timedelta(days=7)
+        v['can_request_cancellation'] = (
+            not has_active_req and (
+                r['status'] == 'confirmed'
+                or (r['status'] in ('active', 'completed', 'no_show', 'needs_resolution') and has_approved_payment)
+            )
+        )
     return v
 
 
