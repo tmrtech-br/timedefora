@@ -2733,6 +2733,7 @@ class DecideIn(BaseModel):
 
 @router.post('/cancellation-requests/{crid}/decide')
 def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Principal = Depends(ADMIN)):
+    ended_session_id = None
     with tx() as conn:
         cr = one(conn, "select * from cancellation_requests where id=%s and status='requested' for update", (crid,))
         if not cr:
@@ -2741,14 +2742,25 @@ def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Prin
                      ('approved' if body.approve else 'denied', p.user_id, timeutil.now(), body.notes, body.refund_cents, crid))
         r = one(conn, 'select * from reservations where id=%s for update', (cr['reservation_id'],))
         if body.approve:
-            if r['status'] in ('confirmed', 'pending_payment'):
+            active_session = one(
+                conn,
+                "select * from game_sessions where reservation_id=%s and status in ('ready','active') order by created_at desc limit 1",
+                (r['id'],),
+            )
+            if active_session:
+                sessions.end_session(conn, active_session, 'admin')
+                ended_session_id = active_session['id']
+            if r['status'] in ('confirmed', 'pending_payment') or (r['status'] == 'active' and not active_session):
                 scheduling.release_reservation(conn, r, 'cancelled', cr['reason'], p.user_id)
             pay = one(conn, "select * from payments where reservation_id=%s and status='approved'", (r['id'],))
             if pay and (body.refund_cents is None or body.refund_cents > 0):
                 payments.create_refund(conn, pay['id'], body.refund_cents or pay['amount_cents'], body.notes, p.user_id)
+        owner_settlements.refresh(conn, r['id'])
         notifications.notify(conn, str(cr['user_id']), 'cancellation_decided',
                              {'codigo': r['code'], 'decisao': 'aprovada' if body.approve else 'negada', 'observacao': body.notes},
                              dedupe=f'cancel_decided:{crid}', link='/sessoes')
+    if ended_session_id:
+        background.add_task(sessions.dispatch_agent_cleanup, ended_session_id)
     if body.approve:
         background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
     return {'ok': True}

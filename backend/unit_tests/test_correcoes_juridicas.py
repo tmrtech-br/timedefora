@@ -177,6 +177,7 @@ def test_cancel_never_auto_denies_short_notice_or_started_session(monkeypatch, r
     rid = uuid4()
     inserted = []
     audited = []
+    refreshed = []
     reservation = {
         'id': rid,
         'user_id': uid,
@@ -200,6 +201,7 @@ def test_cancel_never_auto_denies_short_notice_or_started_session(monkeypatch, r
     monkeypatch.setattr(play, 'get_settings', lambda conn: {**DEFAULTS, 'cancel_full_refund_min_minutes_before': 120})
     monkeypatch.setattr(play, 'insert', lambda conn, table, data: inserted.append((table, data)) or data)
     monkeypatch.setattr(play, 'audit_event', lambda *a, **k: audited.append((a, k)))
+    monkeypatch.setattr(play.owner_settlements, 'refresh', lambda conn, r_id: refreshed.append(r_id))
     monkeypatch.setattr(timeutil, 'now', lambda: now)
 
     # Arrependimento (art. 49 CDC) aceita motivo vazio (sem exigência de justificativa)
@@ -210,6 +212,7 @@ def test_cancel_never_auto_denies_short_notice_or_started_session(monkeypatch, r
     assert inserted[0][0] == 'cancellation_requests'
     assert inserted[0][1]['request_kind'] == 'withdrawal'
     assert 'art. 49' in inserted[0][1]['reason']
+    assert refreshed == [rid]
 
 
 def test_cancel_voluntary_still_requires_reason():

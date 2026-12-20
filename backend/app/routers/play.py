@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import console_power, direct_test, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, support, support_attachments, video_diag_store
+from ..services import console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
@@ -281,6 +281,7 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
         if has_req_kind:
             req_row['request_kind'] = body.request_kind
         insert(conn, 'cancellation_requests', req_row)
+        owner_settlements.refresh(conn, r['id'])
         audit_event(conn, 'reservation.cancellation_requested', 'reservations', r['id'], reason=reason,
                     details={'request_kind': body.request_kind, 'reservation_status': r['status']})
         msg = (

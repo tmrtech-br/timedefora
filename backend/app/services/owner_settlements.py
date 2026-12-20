@@ -42,6 +42,14 @@ def refresh(conn, reservation_id) -> None:
         select resolved_at, owner_fault, owner_approved_cents from service_incidents
         where reservation_id=%s
     ''', (reservation_id,))
+    pending_cancel = bool(conn.execute('''
+        select 1 from cancellation_requests
+        where reservation_id=%s and status='requested' limit 1
+    ''', (reservation_id,)).fetchall())
+    pending_refund = bool(conn.execute('''
+        select 1 from refunds
+        where reservation_id=%s and status in ('requested', 'processing') limit 1
+    ''', (reservation_id,)).fetchall())
     payment = one(conn, '''
         select 1 from payments where reservation_id=%s and status='approved'
     ''', (reservation_id,))
@@ -54,6 +62,8 @@ def refresh(conn, reservation_id) -> None:
     if any(i['resolved_at'] and i['owner_fault'] == 'renter' for i in incidents):
         status, amount = 'cancelled', 0
     elif any(i['resolved_at'] is None or i['owner_fault'] is None for i in incidents):
+        status = 'held'
+    elif pending_cancel or pending_refund:
         status = 'held'
     elif console_approvals and (payment or refunded > 0):
         # A decisão administrativa é um teto: o estorno também reduz o aprovado.
