@@ -1269,9 +1269,9 @@ def agent_ps5_disconnect_screen(body: Ps5DisconnectScreenIn, authorization: str 
         if not outage:
             raise AppError(403, 'screen_event_invalid', 'Evento de desconexão indisponível.')
         cfg = one(conn, 'select * from ai_provider_config where id=1')
-    # Cota persistente e atômica: três chamadas por evento, sessenta por dia UTC.
+    # Cota persistente e atômica: quatro chamadas por evento, sessenta por dia UTC.
     # Erros do provedor também consomem cota; nenhuma resposta é registrada.
-    security.rate_limit(f"ps5-screen-event:{outage['id']}", 3, 86400)
+    security.rate_limit(f"ps5-screen-event:{outage['id']}", 4, 86400)
     day = timeutil.now().strftime('%Y-%m-%d')
     security.rate_limit(f'ps5-screen-day:{day}', 60, 86400)
     return ps5_screen_ai.classify(cfg, body.image_base64)

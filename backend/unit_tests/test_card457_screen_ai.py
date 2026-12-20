@@ -70,7 +70,7 @@ def test_agent_endpoint_requires_recorded_outage_and_enforces_budget(monkeypatch
     assert error.value.status == 401 and not calls
     result = play.agent_ps5_disconnect_screen(body, authorization='Bearer agent-token')
     assert result['screen'] == 'game'
-    assert calls[0] == ('ps5-screen-event:34', 3, 86400)
+    assert calls[0] == ('ps5-screen-event:34', 4, 86400)
     assert calls[1][0].startswith('ps5-screen-day:') and calls[1][1:] == (60, 86400)
     calls.clear()
     body.agent_sequence = 13
