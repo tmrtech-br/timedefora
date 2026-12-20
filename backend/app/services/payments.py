@@ -12,6 +12,7 @@ chamada ao provedor, que ocorre sem transação nem locks locais. Uma reversão
 posterior à revalidação é tratada na conclusão, que adquire reserva,
 pagamento e estorno antes de chamar _finish_refund.
 """
+import logging
 import time
 from functools import wraps
 
@@ -27,6 +28,7 @@ from .payment_providers import get_provider
 from .settings_store import get_settings
 
 FINAL = {'approved', 'rejected', 'cancelled', 'expired', 'refunded', 'charged_back'}
+log = logging.getLogger(__name__)
 ALLOWED = {
     'created': {'pending', 'approved', 'rejected', 'cancelled', 'expired'},
     'pending': {'approved', 'rejected', 'cancelled', 'expired'},
@@ -278,12 +280,16 @@ def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user, *, 
 
 def refund_after_commit(conn, refund):
     def dispatch():
-        _dispatch_refund(refund['id'])
-        with tx() as result_conn:
-            result = result_conn.execute('select status, error, provider_refund_id, completed_at from refunds where id=%s',
-                                         (refund['id'],)).fetchone()
-        if result:
-            refund.update(result)
+        try:
+            _dispatch_refund(refund['id'])
+            with tx() as result_conn:
+                result = result_conn.execute('select status, error, provider_refund_id, completed_at from refunds where id=%s',
+                                             (refund['id'],)).fetchone()
+            if result:
+                refund.update(result)
+        except Exception:
+            log.error('Falha pós-commit no estorno id=%s; verificar retomada pelo worker', refund['id'])
+            raise
 
     after_commit(conn, dispatch)
     return refund

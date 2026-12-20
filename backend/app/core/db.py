@@ -237,8 +237,13 @@ def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
             wait_ms = (time.monotonic() - wait_start) * 1000
             log.warning('Falha ao obter conexão do pool após %.1f ms (max_size=%s)', wait_ms, pool.max_size)
         raise
-    for action in actions:
-        action()
+    for index, action in enumerate(actions, 1):
+        try:
+            action()
+        except Exception as exc:
+            # A transação já foi confirmada. Não registrar mensagens ou traceback,
+            # que podem conter dados privados, nem impedir as demais ações.
+            log.error('Falha em ação pós-commit: posição=%s tipo=%s', index, type(exc).__name__)
 
 
 def after_commit(conn: psycopg.Connection, action: Callable[[], None]) -> None:
