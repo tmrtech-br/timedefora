@@ -337,6 +337,31 @@ def test_webhook_em_manutencao_atrasada_nao_confirma_reserva(world, freeze, mp, 
         assert one(conn, 'select id from game_sessions where reservation_id=%s', (rid,)) is None
 
 
+def test_estorno_retomado_apos_falha_no_callback(world, monkeypatch, caplog):
+    from app.services import payments
+
+    player = login(make_user())
+    rid = reserve(player, world, 30, 'scheduled', at(2, 9)).json()['id']
+    assert pay(player, rid).status_code == 200
+    original = payments._dispatch_refund
+
+    def fail(refund_id):
+        raise RuntimeError('segredo de teste')
+
+    monkeypatch.setattr(payments, '_dispatch_refund', fail)
+    with tx() as conn:
+        p = one(conn, 'select id, amount_cents from payments where reservation_id=%s', (rid,))
+        result = payments.create_refund(conn, p['id'], p['amount_cents'], 'Estorno de teste', None)
+    assert result['status'] == 'requested'
+    assert str(result['id']) in caplog.text
+    assert 'segredo de teste' not in caplog.text
+    monkeypatch.setattr(payments, '_dispatch_refund', original)
+    assert payments.dispatch_refunds(p['id']) == 1
+    assert payments.dispatch_refunds(p['id']) == 0
+    with tx() as conn:
+        assert one(conn, 'select status from refunds where id=%s', (result['id'],))['status'] == 'completed'
+
+
 def test_estorno_com_resposta_perdida_reutiliza_a_mesma_chave(world, monkeypatch):
     from app.core.errors import AppError
     from app.services import payments
