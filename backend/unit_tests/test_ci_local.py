@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
+import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -123,6 +126,43 @@ class SessionGuardTests(unittest.TestCase):
         self.assertEqual(res.status, 'idle')
         self.assertTrue(res.prod_running)
 
+    def test_active_when_nvenc_or_streaming_or_log_or_udp_active(self):
+        base_proc = {
+            'available': True, 'streaming_processes': [], 'agent_pids': [123],
+            'consoleagent_udp_sockets': 0, 'cmdline_readable': True, 'udp_inspected': True,
+        }
+        cases = [
+            (
+                {'available': True, 'nvenc_sessions': 1, 'nvenc_util_pct': 20.0},
+                dict(base_proc),
+                {'available': True, 'active_log_sessions': 0, 'recent_video_metrics': False},
+            ),
+            (
+                {'available': True, 'nvenc_sessions': 0, 'nvenc_util_pct': 0.0},
+                {**base_proc, 'streaming_processes': [{'pid': 9, 'name': 'chiaki.exe'}]},
+                {'available': True, 'active_log_sessions': 0, 'recent_video_metrics': False},
+            ),
+            (
+                {'available': True, 'nvenc_sessions': 0, 'nvenc_util_pct': 0.0},
+                {**base_proc, 'consoleagent_udp_sockets': 2},
+                {'available': True, 'active_log_sessions': 0, 'recent_video_metrics': False},
+            ),
+            (
+                {'available': True, 'nvenc_sessions': 0, 'nvenc_util_pct': 0.0},
+                dict(base_proc),
+                {'available': True, 'active_log_sessions': 1, 'active_consoles': ['c1'], 'recent_video_metrics': False},
+            ),
+        ]
+        for gpu, proc, logs in cases:
+            res = ci_local.check_active_game_session(
+                http_probe=lambda url: True,
+                nvidia_probe=lambda g=gpu: g,
+                proc_probe=lambda p=proc: p,
+                log_probe=lambda l=logs: l,
+            )
+            self.assertEqual(res.status, 'active')
+            self.assertTrue(res.reasons)
+
     def test_real_agent_log_events_open_and_close_sessions(self):
         # Eventos reais emitidos por runtime.py e server.py
         active_tail = (
@@ -147,6 +187,39 @@ class SessionGuardTests(unittest.TestCase):
         )
         consoles3, _ = ci_local._parse_agent_log_events(refused_tail)
         self.assertEqual(consoles3, {'c1'})
+
+    def test_agent_log_scan_reads_entire_file_past_500_lines_and_rotated_backups(self):
+        """Ressalva B: sessao aberta antes de >500 linhas, >6h ou em arquivo rotacionado (.1/.2) nao pode sumir."""
+        with tempfile.TemporaryDirectory() as tmp:
+            log_dir = Path(tmp)
+            filler = '2026-12-20 12:10:00 INFO heartbeat ok\n' * 800
+            rot2 = log_dir / 'agent-20261220-100000.log.2'
+            rot1 = log_dir / 'agent-20261220-100000.log.1'
+            cur = log_dir / 'agent-20261220-100000.log'
+            rot2.write_text(
+                '2026-12-20 10:01:00 INFO event=session.started console_id=c_rot slug=jogo reservation=r1 session=s1 result=active\n'
+                + filler,
+                encoding='utf-8',
+            )
+            rot1.write_text(filler, encoding='utf-8')
+            cur.write_text(filler, encoding='utf-8')
+            # Simula log sem escrita ha mais de 7 horas (nao pode declarar ocioso por idade)
+            old_ts = time.time() - 7 * 3600
+            for p in (rot2, rot1, cur):
+                os.utime(p, (old_ts, old_ts))
+
+            res = ci_local._probe_agent_logs_readonly(log_dir)
+            self.assertTrue(res['available'])
+            self.assertEqual(res['active_log_sessions'], 1)
+            self.assertEqual(res['active_consoles'], ['c_rot'])
+            self.assertEqual(res['log_files_scanned'], [rot2.name, rot1.name, cur.name])
+
+            # Ao fechar a sessao no log atual, volta a 0
+            with cur.open('a', encoding='utf-8') as fh:
+                fh.write('2026-12-20 18:00:00 INFO event=stop.finished console_id=c_rot slug=jogo reservation=r1 session=s1 result=ok\n')
+            res2 = ci_local._probe_agent_logs_readonly(log_dir)
+            self.assertEqual(res2['active_log_sessions'], 0)
+            self.assertEqual(res2['active_consoles'], [])
 
     def test_fail_closed_unknown_when_cmdline_udp_or_logs_unavailable_with_agent_up(self):
         # 1) Agente responde em 8765, mas CommandLine/PID nao foi lido (nao pode dar idle!)
@@ -208,7 +281,7 @@ class SessionGuardTests(unittest.TestCase):
         self.assertIsNone(out.returncode)
         self.assertEqual(tracker._procs, [])
 
-    def test_enforce_refuses_active_before_start_and_requires_confirmation_when_unknown(self):
+    def test_enforce_refuses_active_before_start_and_pauses_between_stages(self):
         ok, _, st = ci_local.enforce_session_guard(
             stage_label='inicio', before_start=True, confirm_unverified=False, allow_pause=False,
             checker=lambda: ci_local.SessionCheckResult('active', ['session.started']),
@@ -216,20 +289,55 @@ class SessionGuardTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(st, 'active')
 
+        states = iter([
+            ci_local.SessionCheckResult('active', ['NVENC ativo']),
+            ci_local.SessionCheckResult('idle', []),
+        ])
+        sleeps = []
+        ok_pause, _, st_pause = ci_local.enforce_session_guard(
+            stage_label='integracao',
+            before_start=False,
+            confirm_unverified=False,
+            allow_pause=True,
+            pause_poll_seconds=1,
+            pause_timeout_seconds=10,
+            checker=lambda: next(states),
+            sleep_fn=sleeps.append,
+        )
+        self.assertTrue(ok_pause)
+        self.assertEqual(st_pause, 'idle')
+        self.assertEqual(sleeps, [1])
+
+    def test_enforce_requires_explicit_confirmation_when_unknown(self):
         unknown = lambda: ci_local.SessionCheckResult('unknown', ['sem log'])
-        ok2, _, st2 = ci_local.enforce_session_guard(
+        # Nao interativo sem flag: recusa
+        ok, _, st = ci_local.enforce_session_guard(
             stage_label='inicio', before_start=True, confirm_unverified=False, allow_pause=False,
             checker=unknown, is_tty=False,
         )
+        self.assertFalse(ok)
+        self.assertEqual(st, 'unknown')
+        # Interativo com resposta diferente de CONFIRMAR: recusa
+        ok2, _, st2 = ci_local.enforce_session_guard(
+            stage_label='inicio', before_start=True, confirm_unverified=False, allow_pause=False,
+            checker=unknown, is_tty=True, input_fn=lambda _: 'sim',
+        )
         self.assertFalse(ok2)
         self.assertEqual(st2, 'unknown')
-
+        # Interativo digitando CONFIRMAR: aceita
         ok3, confirmed, _ = ci_local.enforce_session_guard(
             stage_label='inicio', before_start=True, confirm_unverified=False, allow_pause=False,
             checker=unknown, is_tty=True, input_fn=lambda _: 'CONFIRMAR',
         )
         self.assertTrue(ok3)
         self.assertTrue(confirmed)
+        # Flag explicita: aceita
+        ok4, confirmed4, _ = ci_local.enforce_session_guard(
+            stage_label='inicio', before_start=True, confirm_unverified=True, allow_pause=False,
+            checker=unknown, is_tty=False,
+        )
+        self.assertTrue(ok4)
+        self.assertTrue(confirmed4)
 
 
 class PostgresVersionShaAndCliTests(unittest.TestCase):
@@ -279,6 +387,36 @@ class PostgresVersionShaAndCliTests(unittest.TestCase):
         self.assertIn('pycryptodomex', filtered)
         self.assertNotIn('vgamepad', filtered)
         self.assertNotIn('pycaw', filtered)
+
+    def test_sanitize_pip_freeze_strips_urls(self):
+        raw = 'pycryptodomex==3.23.0\nsecret-pkg @ https://user:pass@example.com/pkg.whl\npytest==8.3.4\n'
+        self.assertEqual(ci_local.sanitize_pip_freeze(raw), 'pycryptodomex==3.23.0\npytest==8.3.4\n')
+
+    def test_summary_never_marks_not_covered_as_passed_and_returns_expected_codes(self):
+        results_ok = [
+            ci_local.StageResult('unit', 'Unitarios', ci_local.STATUS_PASS, 10.0, tests_total=50, tests_failed=0, tests_skipped=2),
+            ci_local.StageResult('fec_jerasure', 'FEC libJerasure', ci_local.STATUS_NOT_COVERED, 0.0, detail='Linux only'),
+        ]
+        buf = io.StringIO()
+        with patch('sys.stdout', buf):
+            code_ok = ci_local.print_summary(results_ok, 10.0, 55495)
+        self.assertEqual(code_ok, ci_local.EXIT_OK)
+        out_text = buf.getvalue()
+        self.assertIn('NAO COBERTA', out_text)
+        self.assertIn('Passou: 1 | Falhou: 0 | Nao coberta: 1', out_text)
+
+        results_fail = [
+            *results_ok,
+            ci_local.StageResult('frontend_build', 'Frontend build', ci_local.STATUS_FAIL, 5.0),
+        ]
+        self.assertEqual(ci_local.print_summary(results_fail, 15.0, 55495), ci_local.EXIT_TEST_FAILED)
+
+        # Falha real seguida de cancelamento por sessao ativa ainda sai como EXIT_TEST_FAILED (1)
+        results_fail_and_cancel = [
+            ci_local.StageResult('unit', 'Unitarios', ci_local.STATUS_FAIL, 10.0),
+            ci_local.StageResult('integration_1', 'Integracao', ci_local.STATUS_CANCELLED, 0.0, detail='sessao ativa'),
+        ]
+        self.assertEqual(ci_local.print_summary(results_fail_and_cancel, 10.0, 55495), ci_local.EXIT_TEST_FAILED)
 
     def test_summary_distinguishes_ctrl_c_from_active_session_and_unverified(self):
         self.assertEqual(

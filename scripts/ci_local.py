@@ -490,10 +490,11 @@ def _probe_processes_readonly(runner=subprocess.run) -> dict:
         return {'available': False, 'reason': f'inspecao Windows falhou: {exc}'}
 
 
-def _parse_agent_log_events(tail: str) -> tuple[set[str], bool]:
-    """Interpreta eventos reais do ConsoleAgent (telemetry.event) no trecho de log.
+def _parse_agent_log_lines(lines) -> tuple[set[str], bool]:
+    """Interpreta eventos reais do ConsoleAgent (telemetry.event) varrendo todas as linhas.
 
-    Retorna (consoles_ativos, tem_video_metrics).
+    Retorna (consoles_ativos, tem_video_metrics). Sem corte de janela de linhas para nao
+    perder session.started antigo em sessoes longas.
     """
     active_consoles: set[str] = set()
     has_video_metrics = False
@@ -501,7 +502,7 @@ def _parse_agent_log_events(tail: str) -> tuple[set[str], bool]:
     console_re = re.compile(r'\bconsole_id=([^\s]+)')
     result_re = re.compile(r'\bresult=([^\s]+)')
 
-    for line in tail.splitlines()[-500:]:
+    for line in lines:
         if '"video_metrics"' in line or 'video_metrics' in line:
             has_video_metrics = True
         m_ev = event_re.search(line)
@@ -532,8 +533,28 @@ def _parse_agent_log_events(tail: str) -> tuple[set[str], bool]:
     return active_consoles, has_video_metrics
 
 
-def _probe_agent_logs_readonly(log_dir: Path | None = None, fresh_seconds: int = 21600) -> dict:
-    """Leitura somente leitura da cauda do log mais recente do ConsoleAgent (sem segredos)."""
+def _parse_agent_log_events(tail: str) -> tuple[set[str], bool]:
+    """Atalho em memoria para interpretar texto completo de log do ConsoleAgent."""
+    return _parse_agent_log_lines(tail.splitlines())
+
+
+def _rotated_log_chain(latest: Path) -> list[Path]:
+    """Retorna a cadeia cronologica do log atual incluindo backups rotacionados (.N .. .1, atual)."""
+    rotated: list[tuple[int, Path]] = []
+    prefix = latest.name + '.'
+    for sibling in latest.parent.glob(latest.name + '.*'):
+        if not sibling.is_file():
+            continue
+        suffix = sibling.name[len(prefix):]
+        if suffix.isdigit():
+            rotated.append((int(suffix), sibling))
+    # Maior numero = rotacao mais antiga -> ler do mais antigo para o mais recente
+    rotated.sort(key=lambda pair: pair[0], reverse=True)
+    return [p for _, p in rotated] + [latest]
+
+
+def _probe_agent_logs_readonly(log_dir: Path | None = None) -> dict:
+    """Leitura somente leitura do log inteiro mais recente do ConsoleAgent (e rotacionados)."""
     if log_dir is None:
         base = os.environ.get('LOCALAPPDATA', '')
         log_dir = Path(base) / 'Timedefora' / 'logs' if base else None
@@ -544,8 +565,6 @@ def _probe_agent_logs_readonly(log_dir: Path | None = None, fresh_seconds: int =
             p for p in log_dir.glob('agent-*.log')
             if not p.name.endswith(('.out.log', '.err.log')) and p.is_file()
         ]
-        # Preferir o log nao vazio mais recente; se o mais recente acabou de abrir (0 bytes),
-        # o agente acabou de reiniciar sem sessoes abertas nele.
         ordered = sorted(candidates, key=lambda p: p.stat().st_mtime, reverse=True)
     except OSError as exc:
         return {'available': False, 'active_log_sessions': 0, 'reason': f'erro ao listar logs: {exc}'}
@@ -556,35 +575,23 @@ def _probe_agent_logs_readonly(log_dir: Path | None = None, fresh_seconds: int =
     try:
         st = latest.stat()
         age = time.time() - st.st_mtime
-        if st.st_size == 0:
-            return {
-                'available': True,
-                'log_file': latest.name,
-                'log_age_s': round(age, 1),
-                'active_log_sessions': 0,
-                'active_consoles': [],
-                'recent_video_metrics': False,
-            }
-        if age > fresh_seconds:
-            return {
-                'available': True,
-                'log_file': latest.name,
-                'log_age_s': round(age, 1),
-                'active_log_sessions': 0,
-                'active_consoles': [],
-                'recent_video_metrics': False,
-            }
-        with latest.open('rb') as fh:
-            fh.seek(max(0, st.st_size - 262144))
-            tail = fh.read().decode('utf-8', errors='replace')
+        chain = _rotated_log_chain(latest)
+
+        def _iter_chain_lines():
+            for log_path in chain:
+                with log_path.open('r', encoding='utf-8', errors='replace') as fh:
+                    for line in fh:
+                        yield line
+
+        active_consoles, has_vm = _parse_agent_log_lines(_iter_chain_lines())
     except OSError as exc:
         return {'available': False, 'active_log_sessions': 0, 'reason': f'erro ao ler log: {exc}'}
 
-    active_consoles, has_vm = _parse_agent_log_events(tail)
     recent_video_metrics = bool(has_vm and age <= 30)
     return {
         'available': True,
         'log_file': latest.name,
+        'log_files_scanned': [p.name for p in chain],
         'log_age_s': round(age, 1),
         'active_log_sessions': len(active_consoles),
         'active_consoles': sorted(active_consoles),
@@ -1594,6 +1601,10 @@ def print_summary(results: list[StageResult], total_elapsed_s: float, pg_port: i
         print('  RESULTADO FINAL: INTERROMPIDO PELO USUARIO')
         print('=' * 78)
         return EXIT_INTERRUPTED
+    if failed:
+        print('  RESULTADO FINAL: FALHOU')
+        print('=' * 78)
+        return EXIT_TEST_FAILED
     if cancelled:
         unverified = any('verificacao indisponivel' in r.detail.lower() for r in cancelled)
         if unverified:
@@ -1603,10 +1614,6 @@ def print_summary(results: list[StageResult], total_elapsed_s: float, pg_port: i
         print('  RESULTADO FINAL: INTERROMPIDO (sessao de jogo ativa)')
         print('=' * 78)
         return EXIT_ACTIVE_SESSION
-    if failed:
-        print('  RESULTADO FINAL: FALHOU')
-        print('=' * 78)
-        return EXIT_TEST_FAILED
     if not_covered:
         print('  RESULTADO FINAL: PASSOU (com etapa(s) NAO COBERTA(s) no Windows — validar no CI Linux)')
     else:
