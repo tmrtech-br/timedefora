@@ -22,6 +22,7 @@ body {
 }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .45; }
+[hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -74,7 +75,7 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .nums dd { margin: 0; }
 .nums dt { font-weight: 400; }
 .nums b { display: block; color: var(--text); font-size: 13.5px; font-variant-numeric: tabular-nums; font-weight: 600; }
-.actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* consoles */
 .consoles-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 0 0 6px; }
@@ -226,6 +227,8 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 .chk { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .chk input { accent-color: var(--purple); width: 16px; height: 16px; }
 .aviso-box { padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(255, 191, 60, .5); background: rgba(255, 191, 60, .07); color: #ffe0a0; font-size: 13.5px; }
+.aviso-box.ok { border-color: rgba(47, 224, 124, .45); background: rgba(47, 224, 124, .08); color: #b9f7d3; }
+.aviso-box.erro { border-color: rgba(255, 75, 92, .5); background: rgba(255, 75, 92, .09); color: #ffc2c8; }
 .grupo h3 { margin: 14px 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
 #inst-itens { max-height: 520px; overflow-y: auto; padding-right: 6px; scrollbar-width: thin; scrollbar-color: var(--dim) transparent; }
 /* vista do console: seletor e título à esquerda, quadro da tela à direita, métricas abaixo em largura total */
@@ -267,20 +270,36 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-height: 740px) and (min-width: 901px) { .content { grid-template-rows: max-content; align-content: start; } #vista-geral { height: auto; grid-template-rows: auto auto auto clamp(180px, 30vh, 240px); } }
 @media (max-width: 900px) { .app { height: auto; min-height: 100vh; grid-template-rows: auto; } .shell { grid-template-columns: 1fr; } .side { position: static; max-height: none; } .content { overflow: visible; } #vista-geral { height: auto; grid-template-rows: auto; } .logs { height: clamp(240px, 42vh, 380px); } .crow { grid-template-columns: 9px minmax(0, 1fr) auto; } .crow .met { display: none; } .services { grid-template-columns: 1fr; } .pcrow { grid-template-columns: 1fr; } .heads { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .app { padding: 12px 10px 16px; } }
-/* ---- menus Testes e Backup (cards 451 e 452) ---- */
+/* ---- menus Testes e Backup (cards 451, 452 e 461) ---- */
 .sub-note { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
 .tgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; min-width: 0; }
 .f-lbl { display: block; margin: 8px 0 4px; color: var(--muted); font-size: 12.5px; }
 .f-in { width: 100%; background: #0e0b1e; border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; color: var(--text); font: inherit; font-size: 13.5px; }
+select.f-in { height: 38px; padding: 0 10px; cursor: pointer; }
+select.f-in option { background: #141127; color: var(--text); }
 .f-in:focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; }
+.wt-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wt-row select.f-in { flex: 1 1 280px; min-width: 0; }
+.wt-row .btn { height: 38px; flex: none; }
+.wt-meta { margin: 2px 0 0; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+.tst-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
+.tst-actions .btn { height: 34px; padding: 0 13px; font-size: 13px; }
+.tst-actions .spacer { margin-left: auto; }
+.git-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.git-field { display: flex; flex-direction: column; min-width: 0; }
+.git-field .f-lbl { margin: 0 0 4px; }
+.git-auto-note { margin: 2px 0 0; font-size: 12px; color: var(--dim); }
+.act-note { margin: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, .025); font-size: 12.5px; color: var(--muted); line-height: 1.45; }
 .bak-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
 .bak-tabs button[aria-selected='true'] { background: rgba(177, 60, 255, .24); border-color: rgba(177, 60, 255, .55); font-weight: 600; }
 .bak-tab[hidden] { display: none; }
 .tlog { max-height: 260px; min-height: 120px; }
 .plano-box { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line2); background: #0f0c20; display: grid; gap: 8px; }
-.res-msg { margin: 6px 0 0; font-size: 13px; color: var(--muted); white-space: pre-line; }
+.res-msg { margin: 4px 0 0; font-size: 13px; color: var(--muted); white-space: pre-line; min-height: 0; }
+.res-msg:empty { display: none; }
 .res-msg.ok { color: #a5f5c6; } .res-msg.erro { color: #ffb3ba; } .res-msg.aviso { color: #ffe0a0; }
 .git-files { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: #0a0816; border: 1px solid var(--line); max-height: 140px; overflow: auto; font: 12px/1.45 'Cascadia Mono', Consolas, monospace; color: var(--muted); white-space: pre-wrap; }
+@media (max-width: 900px) { .git-form-grid { grid-template-columns: 1fr; } .tst-actions .spacer { display: none; } }
 </style>
 </head>
 <body>
@@ -298,6 +317,10 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
   <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></symbol>
   <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
   <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="6" cy="18" r="2"/><path d="M6 8v8M18 10a6 6 0 0 1-6 6H6"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></symbol>
+  <symbol id="i-pr" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v10M18 16V9a3 3 0 0 0-3-3h-3"/><path d="M14 4l-2 2 2 2"/></symbol>
 </svg>
 
 <main class="app">
@@ -442,22 +465,30 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
         <section class="block" aria-labelledby="h-tst-exec">
           <h2 id="h-tst-exec">Execução local <span class="tag" id="tst-tag"></span></h2>
           <label class="f-lbl" for="tst-worktree">Worktree de desenvolvimento (nunca produção)</label>
-          <input id="tst-worktree" class="f-in" type="text" placeholder="Ex.: E:\LocadoraOnline\_worktrees\minha-branch" spellcheck="false">
+          <div class="wt-row">
+            <select id="tst-worktree" class="f-in" aria-describedby="tst-worktree-path">
+              <option value="">Carregando worktrees…</option>
+            </select>
+            <button class="btn" id="btn-tst-wt-refresh" type="button"><svg class="i"><use href="#i-restart"/></svg><span>Atualizar lista</span></button>
+          </div>
+          <p class="wt-meta" id="tst-worktree-path">Escolha um worktree existente (git worktree list). A pasta de produção nunca é listada.</p>
           <dl class="heads">
             <div><dt>Estado</dt><dd id="tst-estado">Aguardando</dd></div>
             <div><dt>Etapa</dt><dd id="tst-etapa">—</dd></div>
             <div><dt>Tempo decorrido</dt><dd id="tst-tempo">00:00</dd></div>
             <div><dt>Resultado</dt><dd id="tst-resultado">—</dd></div>
           </dl>
-          <p class="dd" id="tst-msg" style="margin:4px 0 0">Pausar solicita uma pausa segura entre etapas.</p>
+          <p class="dd" id="tst-msg" style="margin:2px 0 0">Pausar solicita uma pausa segura entre etapas.</p>
           <ul class="passos" id="tst-etapas" aria-label="Etapas dos testes locais"></ul>
-          <div class="actions">
-            <button class="btn primary" id="btn-tst-iniciar" type="button"><svg class="i"><use href="#i-play"/></svg>Iniciar teste</button>
-            <button class="btn" id="btn-tst-pausar" type="button" disabled><svg class="i"><use href="#i-pause"/></svg>Pausar</button>
-            <button class="btn" id="btn-tst-retomar" type="button" hidden>Retomar</button>
-            <button class="btn danger" id="btn-tst-parar" type="button" disabled><svg class="i"><use href="#i-stop"/></svg>Parar</button>
-            <button class="btn sm" id="btn-tst-guarda" type="button">Verificar sessão</button>
+          <div class="actions tst-actions">
+            <button class="btn primary" id="btn-tst-iniciar" type="button"><svg class="i"><use href="#i-play"/></svg><span>Iniciar teste</span></button>
+            <button class="btn primary" id="btn-tst-retomar" type="button" hidden disabled><svg class="i"><use href="#i-play"/></svg><span>Retomar</span></button>
+            <button class="btn" id="btn-tst-pausar" type="button" disabled><svg class="i"><use href="#i-pause"/></svg><span>Pausar</span></button>
+            <button class="btn danger" id="btn-tst-parar" type="button" disabled><svg class="i"><use href="#i-stop"/></svg><span>Parar</span></button>
+            <span class="spacer" aria-hidden="true"></span>
+            <button class="btn" id="btn-tst-guarda" type="button"><svg class="i"><use href="#i-shield"/></svg><span>Verificar sessão</span></button>
           </div>
+          <p id="tst-acao-msg" class="res-msg" role="status" aria-live="polite"></p>
         </section>
         <div class="tgrid">
           <section class="block" aria-labelledby="h-tst-log">
@@ -465,35 +496,46 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
             <pre class="logview tlog" id="tst-log" tabindex="0" aria-label="Linhas do teste local">Nenhuma execução iniciada.</pre>
             <div id="tst-hist" class="dd" style="font-size:12px"></div>
           </section>
-          <section class="block" aria-labelledby="h-actions">
-            <h2 id="h-actions">GitHub Actions</h2>
+          <section class="block" id="card-actions" aria-labelledby="h-actions">
+            <h2 id="h-actions">GitHub Actions <span class="tag" id="act-tag"></span></h2>
             <strong id="act-rotulo">Minutos restantes: indisponível</strong>
-            <p class="dd" id="act-detalhe" style="margin:0">Depende do acesso à cobrança e do plano da conta.</p>
-            <div class="actions"><button class="btn sm" id="btn-act-ver" type="button">Atualizar</button></div>
+            <p class="dd" id="act-detalhe" style="margin:0">Depende do acesso à cobrança e do plano da conta. Enquanto o repositório for público, o GitHub Actions é gratuito.</p>
+            <p class="act-note" id="act-ajuda">Para consultar em repositórios privados, use o login já autenticado no GitHub CLI (gh) com acesso à cobrança (Billing) ou confira em GitHub → Settings → Billing.</p>
+            <div class="actions tst-actions"><button class="btn" id="btn-act-ver" type="button"><svg class="i"><use href="#i-restart"/></svg><span>Atualizar</span></button></div>
           </section>
         </div>
         <section class="block" aria-labelledby="h-git">
           <h2 id="h-git">Enviar alterações <span class="tag" id="git-tag"></span></h2>
           <p class="dd" style="margin:0">Revise branch, arquivos e testes. Correções comuns seguem em blocos de 3 a 6; urgente pode ir sozinho.</p>
           <div id="git-info" class="plano-box">
-            <p class="dd" style="margin:0">Clique em “Atualizar estado Git” para conferir destino, branch e arquivos.</p>
+            <p class="dd" style="margin:0">Escolha um worktree acima ou clique em “Atualizar estado Git” para conferir destino, branch e arquivos.</p>
           </div>
-          <label class="f-lbl" for="git-branch-in">Nova branch (nunca main)</label>
-          <input id="git-branch-in" class="f-in" type="text" placeholder="Ex.: fase4/googleai-451" spellcheck="false">
-          <label class="f-lbl" for="git-pr-titulo">Título do Pull Request</label>
-          <input id="git-pr-titulo" class="f-in" type="text" placeholder="Ex.: Bloco cards 451/452: testes e backup no painel">
-          <label class="f-lbl" for="git-pr-desc">Resumo do PR (opcional)</label>
-          <input id="git-pr-desc" class="f-in" type="text" placeholder="Resumo das alterações validadas">
-          <label class="chk" style="margin-top:6px"><input type="checkbox" id="git-urgente">PR urgente (somente com motivo sucinto e confirmação explícita)</label>
+          <div class="git-form-grid">
+            <div class="git-field">
+              <label class="f-lbl" for="git-branch-in">Nova branch (nunca main)</label>
+              <input id="git-branch-in" class="f-in" type="text" placeholder="Ex.: fase1/googleai-461" spellcheck="false">
+            </div>
+            <div class="git-field">
+              <label class="f-lbl" for="git-pr-titulo">Título do Pull Request</label>
+              <input id="git-pr-titulo" class="f-in" type="text" placeholder="Ex.: Bloco cards 451/452: testes e backup no painel">
+            </div>
+          </div>
+          <div class="git-field">
+            <label class="f-lbl" for="git-pr-desc">Resumo do PR (opcional)</label>
+            <input id="git-pr-desc" class="f-in" type="text" placeholder="Resumo das alterações validadas">
+          </div>
+          <p class="git-auto-note" id="git-auto-note">Ao escolher o worktree, branch, título e resumo são preenchidos automaticamente e podem ser editados. Nada vai ao GitHub sem o seu clique.</p>
+          <label class="chk" style="margin-top:4px"><input type="checkbox" id="git-urgente">PR urgente (somente com motivo sucinto e confirmação explícita)</label>
           <div id="git-urgente-box" hidden>
             <label class="f-lbl" for="git-urgente-motivo">Motivo urgente (sem detalhes exploráveis)</label>
             <input id="git-urgente-motivo" class="f-in" type="text" placeholder="Ex.: Produção indisponível">
           </div>
-          <div class="actions" style="margin-top:8px">
-            <button class="btn sm" id="btn-git-ver" type="button">Atualizar estado Git</button>
-            <button class="btn" id="btn-git-branch" type="button">Criar branch</button>
-            <button class="btn" id="btn-git-push" type="button">Enviar ao GitHub</button>
-            <button class="btn primary" id="btn-git-pr" type="button">Abrir PR</button>
+          <div class="actions tst-actions" style="margin-top:4px">
+            <button class="btn" id="btn-git-branch" type="button"><svg class="i"><use href="#i-branch"/></svg><span>Criar branch</span></button>
+            <button class="btn" id="btn-git-push" type="button"><svg class="i"><use href="#i-upload"/></svg><span>Enviar ao GitHub</span></button>
+            <button class="btn primary" id="btn-git-pr" type="button"><svg class="i"><use href="#i-pr"/></svg><span>Abrir PR</span></button>
+            <span class="spacer" aria-hidden="true"></span>
+            <button class="btn" id="btn-git-ver" type="button"><svg class="i"><use href="#i-restart"/></svg><span>Atualizar estado Git</span></button>
           </div>
           <p id="git-msg" class="res-msg" role="status" aria-live="polite"></p>
         </section>
@@ -726,7 +768,7 @@ function irPara(v, nome) {
   if (v === 'agentes') carregarAgentes();
   if (v === 'instalacao' && !instCarregado) verificarInstalacao();
   if (v === 'instalacao') requestAnimationFrame(ajustarListaInst);
-  if (v === 'testes') { carregarTestes(false); carregarGit(); carregarActions(); }
+  if (v === 'testes') abrirVistaTestes();
   if (v === 'backup') carregarHistoricoBackup();
   if (v === 'consoles' && escolhido) $('#combo-in').value = escolhido;
   if (estado) { pintarMenu(consolesDe(estado)); pintarVistaConsole(); }
@@ -1157,19 +1199,29 @@ $('#btn-resumo').addEventListener('click', async () => {
 });
 $('#btn-pasta').addEventListener('click', () => api('/api/abrir-pasta', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => toast('Não foi possível abrir a pasta.', 'erro')));
 
-/* ---- Testes locais, Git/PR e Backup (cards 451 e 452) ---- */
+/* ---- Testes locais, Git/PR e Backup (cards 451, 452 e 461) ---- */
 async function postSeguro(path, payload) {
   const r = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Painel-Request': '1' },
     body: JSON.stringify(payload || {}),
   });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  return r.json();
+  let data = null;
+  try { data = await r.json(); } catch { data = null; }
+  if (!r.ok) {
+    const detalhe = (data && (data.erro || data.mensagem)) || ('HTTP ' + r.status);
+    throw new Error(detalhe);
+  }
+  return data || {};
 }
 function fmtMMSS(seg) {
   const s = Math.max(0, Math.floor(Number(seg) || 0));
   return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+function fmtHoraLocal(iso) {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  return Number.isNaN(dt.getTime()) ? '' : dt.toLocaleTimeString('pt-BR');
 }
 const EST_TST = {
   aguardando: 'Aguardando', rodando: 'Rodando', pausando: 'Pausando…', pausado: 'Pausado',
@@ -1179,10 +1231,110 @@ const EST_TST = {
   supervisao_perdida: 'Supervisão perdida', erro: 'Erro',
 };
 const EST_ETAPA = { pendente: 'Na fila', rodando: 'Rodando…', passou: 'Passou', falhou: 'Falhou', interrompido: 'Interrompida', cancelado: 'Cancelada' };
-let tstTimer = null, bakPlanoOk = false, bakPlanoId = '';
+let tstTimer = null, tstBusy = false, tstWorktrees = [], bakPlanoOk = false, bakPlanoId = '';
 
+function setTstAcaoMsg(texto, nivel) {
+  const el = $('#tst-acao-msg');
+  el.textContent = texto || '';
+  el.className = 'res-msg' + (nivel ? ' ' + nivel : '');
+}
+function worktreeSelecionado() {
+  return ($('#tst-worktree').value || '').trim();
+}
+function atualizarMetaWorktree() {
+  const sel = worktreeSelecionado();
+  const meta = $('#tst-worktree-path');
+  if (!sel) {
+    meta.textContent = tstWorktrees.length
+      ? 'Escolha um worktree existente acima (git worktree list). A pasta de produção nunca é listada.'
+      : 'Nenhum worktree de desenvolvimento disponível. Crie um worktree fora da pasta de produção e clique em Atualizar lista.';
+    return;
+  }
+  const item = tstWorktrees.find((w) => w.caminho === sel);
+  meta.textContent = item
+    ? 'Pasta: ' + item.caminho + (item.branch ? ' · branch atual: ' + item.branch : (item.detached ? ' · HEAD destacado' : ''))
+    : 'Pasta: ' + sel;
+}
+function preencherSelectWorktrees(lista, preferido) {
+  const select = $('#tst-worktree');
+  const anterior = select.value;
+  const seguros = (lista || []).filter((w) => w && w.caminho && !/[\\/]locaplay([\\/]|$)/i.test(String(w.caminho)));
+  tstWorktrees = seguros;
+  select.textContent = '';
+  const ph = document.createElement('option');
+  ph.value = '';
+  ph.textContent = seguros.length ? 'Selecione um worktree de desenvolvimento…' : 'Nenhum worktree de desenvolvimento encontrado';
+  select.appendChild(ph);
+  for (const w of seguros) {
+    const opt = document.createElement('option');
+    opt.value = w.caminho;
+    const br = w.branch ? w.branch : (w.detached ? 'HEAD destacado' : 'sem branch');
+    opt.textContent = w.nome + ' — ' + br;
+    opt.title = w.caminho;
+    select.appendChild(opt);
+  }
+  const alvo = [anterior, preferido].find((v) => v && seguros.some((w) => w.caminho === v)) || '';
+  select.value = alvo;
+  atualizarMetaWorktree();
+  return alvo;
+}
+async function carregarWorktrees(preferido, opts = {}) {
+  const btn = $('#btn-tst-wt-refresh');
+  const span = btn.querySelector('span');
+  btn.disabled = true;
+  if (span) span.textContent = 'Atualizando…';
+  try {
+    const d = await api('/api/worktrees');
+    if (!d.ok) {
+      preencherSelectWorktrees([], '');
+      $('#tst-worktree-path').textContent = d.mensagem || 'Não foi possível listar os worktrees.';
+      if (opts.explicito) setTstAcaoMsg(d.mensagem || 'Não foi possível listar os worktrees.', 'erro');
+      return '';
+    }
+    const escolhidoWt = preencherSelectWorktrees(d.worktrees || [], preferido);
+    if (opts.explicito) {
+      const n = tstWorktrees.length;
+      setTstAcaoMsg(n ? n + ' worktree(s) de desenvolvimento listado(s).' : 'Nenhum worktree de desenvolvimento encontrado.', n ? 'ok' : 'aviso');
+    }
+    return escolhidoWt;
+  } catch (e) {
+    preencherSelectWorktrees([], '');
+    $('#tst-worktree-path').textContent = 'Erro ao consultar worktrees: ' + (e && e.message ? e.message : 'sem resposta.');
+    if (opts.explicito) setTstAcaoMsg('Erro ao listar worktrees: ' + (e && e.message ? e.message : 'sem resposta.'), 'erro');
+    return '';
+  } finally {
+    btn.disabled = false;
+    if (span) span.textContent = 'Atualizar lista';
+  }
+}
+async function abrirVistaTestes() {
+  const snap = await carregarTestes(false);
+  const preferido = (snap && snap.worktree) || '';
+  const escolhidoWt = await carregarWorktrees(preferido);
+  if (escolhidoWt) {
+    carregarGit({ preencher: true });
+    carregarActions();
+  } else {
+    carregarGit({ preencher: false });
+    carregarActions();
+  }
+}
+function textoGuarda(g) {
+  const hora = fmtHoraLocal(g.verificado_em);
+  const motivos = (g.reasons || []).filter(Boolean).join('; ');
+  if (g.status === 'idle') {
+    return 'Sessão verificada' + (hora ? ' às ' + hora : '') + ': nenhuma sessão ativa detectada. Liberado para iniciar testes.';
+  }
+  if (g.status === 'active') {
+    return 'Sessão ativa detectada' + (hora ? ' às ' + hora : '') + (motivos ? ': ' + motivos : '') + '. Início de testes bloqueado.';
+  }
+  return 'Verificação indisponível' + (hora ? ' às ' + hora : '') + (motivos ? ': ' + motivos : '') + '. Início bloqueado preventivamente.';
+}
 function pintarTestes(d) {
-  if (!$('#tst-worktree').value && d.worktree) $('#tst-worktree').value = d.worktree;
+  if (d.worktree && !worktreeSelecionado() && tstWorktrees.some((w) => w.caminho === d.worktree)) {
+    $('#tst-worktree').value = d.worktree;
+    atualizarMetaWorktree();
+  }
   $('#tst-estado').textContent = EST_TST[d.estado] || d.estado || 'Aguardando';
   $('#tst-etapa').textContent = d.etapa_atual || '—';
   $('#tst-tempo').textContent = fmtMMSS(d.tempo_decorrido_s);
@@ -1190,15 +1342,28 @@ function pintarTestes(d) {
   $('#tst-msg').textContent = d.mensagem || 'Pausar solicita uma pausa segura entre etapas.';
   $('#nav-tst').textContent = (d.estado === 'rodando' || d.estado === 'pausando') ? '●' : '';
   const g = d.guarda || {};
-  $('#tst-tag').textContent = g.status === 'idle' ? 'Sem sessão ativa' : (g.status === 'active' ? 'Sessão ativa' : 'Verificação pendente/indisponível');
+  const hora = fmtHoraLocal(g.verificado_em);
+  $('#tst-tag').textContent = g.status === 'idle'
+    ? ('Sem sessão ativa' + (hora ? ' · ' + hora : ''))
+    : (g.status === 'active' ? ('Sessão ativa' + (hora ? ' · ' + hora : '')) : 'Verificação pendente/indisponível');
   $('#tst-tag').className = 'tag ' + (g.status === 'idle' ? 'on' : 'alerta');
-  const motivos = (g.reasons || []).length ? ' (' + g.reasons.join('; ') + ')' : '';
-  $('#tst-aviso').textContent = 'A execução só começa quando a ausência de sessão for verificada. Uma verificação indisponível bloqueia o início.' + (g.status && g.status !== 'idle' ? ' Estado atual: ' + g.status + motivos + '.' : '');
-  $('#btn-tst-iniciar').disabled = !d.pode_iniciar;
-  $('#btn-tst-pausar').disabled = !d.pode_pausar;
-  $('#btn-tst-retomar').hidden = !d.pode_retomar;
-  $('#btn-tst-retomar').disabled = !d.pode_retomar;
-  $('#btn-tst-parar').disabled = !d.pode_parar;
+  const aviso = $('#tst-aviso');
+  const motivos = (g.reasons || []).filter(Boolean).join('; ');
+  aviso.className = 'aviso-box' + (g.status === 'idle' ? ' ok' : (g.status === 'active' ? ' erro' : ''));
+  aviso.textContent = 'A execução só começa quando a ausência de sessão for verificada. Uma verificação indisponível bloqueia o início.'
+    + (g.status === 'idle'
+      ? (' Última verificação' + (hora ? ' (' + hora + ')' : '') + ': sem sessão ativa.')
+      : (g.status === 'active'
+        ? (' Sessão ativa' + (hora ? ' (' + hora + ')' : '') + (motivos ? ': ' + motivos : '') + '.')
+        : (motivos ? (' Situação atual: ' + motivos + '.') : '')));
+  if (!tstBusy) {
+    $('#btn-tst-iniciar').disabled = !d.pode_iniciar;
+    $('#btn-tst-iniciar').classList.toggle('primary', !d.pode_retomar);
+    $('#btn-tst-pausar').disabled = !d.pode_pausar;
+    $('#btn-tst-retomar').hidden = !d.pode_retomar;
+    $('#btn-tst-retomar').disabled = !d.pode_retomar;
+    $('#btn-tst-parar').disabled = !d.pode_parar;
+  }
   const clsMap = { passou: 'ok', falhou: 'falhou', rodando: 'rodando', interrompido: 'atencao', cancelado: 'atencao' };
   $('#tst-etapas').innerHTML = (d.etapas || []).map((e) =>
     '<li class="' + (clsMap[e.estado] || '') + '"><span class="est">' + esc(EST_ETAPA[e.estado] || e.estado) + '</span><span>' + esc(e.nome) +
@@ -1220,44 +1385,211 @@ function pintarTestes(d) {
   if (d.estado === 'rodando' || d.estado === 'pausando') tstTimer = setTimeout(() => carregarTestes(false), 1500);
 }
 async function carregarTestes(verificar) {
+  const btnGuarda = $('#btn-tst-guarda');
+  const spanGuarda = btnGuarda ? btnGuarda.querySelector('span') : null;
+  if (verificar) {
+    btnGuarda.disabled = true;
+    if (spanGuarda) spanGuarda.textContent = 'Verificando…';
+    setTstAcaoMsg('Verificando se há sessão de jogo ativa neste computador…', '');
+  }
   try {
-    const wt = $('#tst-worktree').value.trim();
+    const wt = worktreeSelecionado();
     const qs = (verificar ? '?verificar=1' : '?verificar=0') + (wt ? '&worktree=' + encodeURIComponent(wt) : '');
-    pintarTestes(await api('/api/testes' + qs));
-  } catch { /* aguarda próxima consulta */ }
+    const d = await api('/api/testes' + qs);
+    pintarTestes(d);
+    if (verificar) {
+      const g = d.verificacao || d.guarda || {};
+      const resumo = textoGuarda(g) + (d.worktree_erro ? ' Aviso do worktree: ' + d.worktree_erro : '');
+      const nivel = g.status === 'idle' ? (d.worktree_erro ? 'aviso' : 'ok') : (g.status === 'active' ? 'erro' : 'aviso');
+      setTstAcaoMsg(resumo, nivel);
+      toast(resumo, nivel === 'ok' ? 'ok' : 'erro');
+    }
+    return d;
+  } catch (e) {
+    if (verificar) {
+      const msg = 'Erro ao verificar sessão: ' + (e && e.message ? e.message : 'sem resposta do painel.');
+      setTstAcaoMsg(msg, 'erro');
+      toast(msg, 'erro');
+    }
+    return null;
+  } finally {
+    if (verificar) {
+      btnGuarda.disabled = false;
+      if (spanGuarda) spanGuarda.textContent = 'Verificar sessão';
+    }
+  }
 }
+$('#btn-tst-wt-refresh').addEventListener('click', async () => {
+  const escolhidoWt = await carregarWorktrees('', { explicito: true });
+  if (escolhidoWt) { carregarGit({ preencher: false }); carregarActions(); }
+});
+$('#tst-worktree').addEventListener('change', () => {
+  atualizarMetaWorktree();
+  setTstAcaoMsg('', '');
+  ['#git-branch-in', '#git-pr-titulo', '#git-pr-desc'].forEach((sel) => { $(sel).dataset.editado = ''; });
+  if (worktreeSelecionado()) {
+    carregarGit({ preencher: true });
+    carregarActions();
+  } else {
+    $('#git-branch-in').value = '';
+    $('#git-pr-titulo').value = '';
+    $('#git-pr-desc').value = '';
+    $('#git-tag').textContent = '';
+    $('#git-tag').className = 'tag';
+    $('#git-info').innerHTML = '<p class="dd" style="margin:0">Escolha um worktree acima para conferir destino, branch e arquivos.</p>';
+    carregarActions();
+  }
+});
 $('#btn-tst-guarda').addEventListener('click', () => carregarTestes(true));
 $('#btn-tst-iniciar').addEventListener('click', async () => {
+  if (tstBusy) return;
+  const wt = worktreeSelecionado();
+  if (!wt) {
+    const msg = 'Selecione um worktree de desenvolvimento na lista antes de iniciar os testes.';
+    setTstAcaoMsg(msg, 'erro');
+    toast(msg, 'erro');
+    $('#tst-worktree').focus();
+    return;
+  }
+  const btn = $('#btn-tst-iniciar'), span = btn.querySelector('span');
+  tstBusy = true; btn.disabled = true;
+  if (span) span.textContent = 'Iniciando…';
+  setTstAcaoMsg('Verificando sessão e iniciando testes locais…', '');
   try {
-    const r = await postSeguro('/api/testes/iniciar', { worktree: $('#tst-worktree').value.trim() });
-    toast(r.mensagem || (r.ok ? 'Testes iniciados.' : 'Bloqueado.'), r.ok ? 'ok' : 'erro');
-    carregarTestes(false);
-  } catch { toast('Não foi possível iniciar os testes.', 'erro'); }
+    const r = await postSeguro('/api/testes/iniciar', { worktree: wt });
+    const msg = r.mensagem || (r.ok ? 'Execução local iniciada.' : 'Não foi possível iniciar os testes.');
+    setTstAcaoMsg(msg, r.ok ? 'ok' : 'erro');
+    toast(msg, r.ok ? 'ok' : 'erro');
+  } catch (e) {
+    const msg = 'Erro ao iniciar os testes: ' + (e && e.message ? e.message : 'sem resposta do painel.');
+    setTstAcaoMsg(msg, 'erro');
+    toast(msg, 'erro');
+  } finally {
+    tstBusy = false;
+    if (span) span.textContent = 'Iniciar teste';
+    await carregarTestes(false);
+  }
 });
 $('#btn-tst-pausar').addEventListener('click', async () => {
-  try { const r = await postSeguro('/api/testes/pausar', {}); toast(r.mensagem, r.ok ? 'ok' : 'erro'); carregarTestes(false); }
-  catch { toast('Não foi possível solicitar pausa.', 'erro'); }
+  if (tstBusy) return;
+  const btn = $('#btn-tst-pausar'), span = btn.querySelector('span');
+  tstBusy = true; btn.disabled = true;
+  if (span) span.textContent = 'Pausando…';
+  try {
+    const r = await postSeguro('/api/testes/pausar', {});
+    setTstAcaoMsg(r.mensagem || '', r.ok ? 'aviso' : 'erro');
+    toast(r.mensagem || 'Pausa solicitada.', r.ok ? 'ok' : 'erro');
+  } catch (e) {
+    const msg = 'Não foi possível solicitar pausa: ' + (e && e.message ? e.message : 'sem resposta.');
+    setTstAcaoMsg(msg, 'erro');
+    toast(msg, 'erro');
+  } finally {
+    tstBusy = false;
+    if (span) span.textContent = 'Pausar';
+    await carregarTestes(false);
+  }
 });
 $('#btn-tst-retomar').addEventListener('click', async () => {
-  try { const r = await postSeguro('/api/testes/retomar', {}); toast(r.mensagem, r.ok ? 'ok' : 'erro'); carregarTestes(false); }
-  catch { toast('Não foi possível retomar os testes.', 'erro'); }
+  if (tstBusy) return;
+  const btn = $('#btn-tst-retomar'), span = btn.querySelector('span');
+  tstBusy = true; btn.disabled = true;
+  if (span) span.textContent = 'Retomando…';
+  setTstAcaoMsg('Revalidando sessão e retomando execução…', '');
+  try {
+    const r = await postSeguro('/api/testes/retomar', {});
+    const msg = r.mensagem || (r.ok ? 'Execução retomada.' : 'Não foi possível retomar os testes.');
+    setTstAcaoMsg(msg, r.ok ? 'ok' : 'erro');
+    toast(msg, r.ok ? 'ok' : 'erro');
+  } catch (e) {
+    const msg = 'Erro ao retomar os testes: ' + (e && e.message ? e.message : 'sem resposta do painel.');
+    setTstAcaoMsg(msg, 'erro');
+    toast(msg, 'erro');
+  } finally {
+    tstBusy = false;
+    if (span) span.textContent = 'Retomar';
+    await carregarTestes(false);
+  }
 });
 $('#btn-tst-parar').addEventListener('click', async () => {
+  if (tstBusy) return;
   if (!(await confirmar('Parar testes locais?', 'Encerra somente a árvore de processos iniciada por esta execução de testes.', 'Parar'))) return;
-  try { const r = await postSeguro('/api/testes/parar', {}); toast(r.mensagem, r.ok ? 'ok' : 'erro'); carregarTestes(false); }
-  catch { toast('Não foi possível parar os testes.', 'erro'); }
+  const btn = $('#btn-tst-parar'), span = btn.querySelector('span');
+  tstBusy = true; btn.disabled = true;
+  if (span) span.textContent = 'Parando…';
+  try {
+    const r = await postSeguro('/api/testes/parar', {});
+    setTstAcaoMsg(r.mensagem || '', r.ok ? 'aviso' : 'erro');
+    toast(r.mensagem || 'Cancelamento solicitado.', r.ok ? 'ok' : 'erro');
+  } catch (e) {
+    const msg = 'Não foi possível parar os testes: ' + (e && e.message ? e.message : 'sem resposta.');
+    setTstAcaoMsg(msg, 'erro');
+    toast(msg, 'erro');
+  } finally {
+    tstBusy = false;
+    if (span) span.textContent = 'Parar';
+    await carregarTestes(false);
+  }
 });
 
 /* ---- Git, PR e Actions ---- */
+['#git-branch-in', '#git-pr-titulo', '#git-pr-desc'].forEach((sel) => {
+  $(sel).addEventListener('input', () => { $(sel).dataset.editado = '1'; });
+});
 async function carregarActions() {
+  const btn = $('#btn-act-ver'), span = btn ? btn.querySelector('span') : null;
+  if (btn) btn.disabled = true;
+  if (span) span.textContent = 'Atualizando…';
   try {
-    const wt = $('#tst-worktree').value.trim();
+    const wt = worktreeSelecionado();
     const d = await api('/api/actions' + (wt ? '?worktree=' + encodeURIComponent(wt) : ''));
-    $('#act-rotulo').textContent = d.rotulo || 'Minutos restantes: indisponível';
-    $('#act-detalhe').textContent = d.detalhe || 'Depende do acesso à cobrança e do plano da conta.';
-  } catch { $('#act-rotulo').textContent = 'Minutos restantes: indisponível'; }
+    const tag = $('#act-tag'), rot = $('#act-rotulo'), det = $('#act-detalhe'), ajuda = $('#act-ajuda');
+    if (d.disponivel) {
+      tag.textContent = 'Disponível'; tag.className = 'tag on';
+      rot.hidden = false;
+      rot.textContent = d.rotulo || 'Minutos disponíveis';
+      det.textContent = d.detalhe || '';
+      ajuda.hidden = true;
+    } else if (d.publico || d.nao_aplicavel) {
+      tag.textContent = 'Público · grátis'; tag.className = 'tag on';
+      rot.hidden = false;
+      rot.textContent = d.rotulo || 'Repositório público: Actions gratuito';
+      det.textContent = d.detalhe || 'Enquanto o repositório for público, o GitHub Actions padrão é gratuito.';
+      ajuda.hidden = true;
+    } else {
+      tag.textContent = 'Indisponível'; tag.className = 'tag alerta';
+      rot.hidden = false;
+      rot.textContent = d.rotulo || 'Minutos restantes: indisponível';
+      det.textContent = d.detalhe || 'Depende do acesso à cobrança e do plano da conta. Enquanto o repositório for público, o GitHub Actions é gratuito.';
+      ajuda.textContent = d.como_obter || 'Para consultar em repositórios privados, use o login já autenticado no GitHub CLI (gh) com acesso à cobrança (Billing) ou confira em GitHub → Settings → Billing.';
+      ajuda.hidden = false;
+    }
+  } catch {
+    $('#act-tag').textContent = 'Indisponível'; $('#act-tag').className = 'tag alerta';
+    $('#act-rotulo').textContent = 'Minutos restantes: indisponível';
+    $('#act-detalhe').textContent = 'Depende do acesso à cobrança e do plano da conta. Enquanto o repositório for público, o GitHub Actions é gratuito.';
+    $('#act-ajuda').hidden = false;
+  } finally {
+    if (btn) btn.disabled = false;
+    if (span) span.textContent = 'Atualizar';
+  }
 }
-function pintarGit(d) {
+function aplicarSugestaoGit(sug, forcar) {
+  if (!sug) return;
+  const pares = [
+    ['#git-branch-in', sug.branch || ''],
+    ['#git-pr-titulo', sug.titulo || ''],
+    ['#git-pr-desc', sug.resumo || ''],
+  ];
+  for (const [sel, val] of pares) {
+    const el = $(sel);
+    if (!el || !val) continue;
+    if (forcar || (!el.value.trim() && el.dataset.editado !== '1')) {
+      el.value = val;
+      el.dataset.editado = '';
+    }
+  }
+}
+function pintarGit(d, opts = {}) {
   const box = $('#git-info'), tag = $('#git-tag');
   if (!d.ok) {
     tag.textContent = 'Indisponível'; tag.className = 'tag alerta';
@@ -1275,48 +1607,75 @@ function pintarGit(d) {
     (d.gh_autenticado ? esc(d.gh_conta || 'autenticado') : 'não autenticado') + ' · <strong>Teste local:</strong> ' +
     (d.teste_local_aprovado ? 'Aprovado' : 'Pendente') + '</div>' +
     '<div class="git-files">' + esc(alt.length ? 'Alterações locais:\n' + alt.join('\n') : (brFiles.length ? 'Arquivos na branch:\n' + brFiles.join('\n') : 'Árvore limpa, sem arquivos pendentes.')) + '</div>';
+  if (d.sugestao) aplicarSugestaoGit(d.sugestao, !!opts.preencher);
 }
-async function carregarGit() {
+async function carregarGit(opts = {}) {
+  const wt = worktreeSelecionado();
+  if (!wt) {
+    $('#git-tag').textContent = '';
+    $('#git-tag').className = 'tag';
+    $('#git-info').innerHTML = '<p class="dd" style="margin:0">Escolha um worktree acima para conferir destino, branch e arquivos.</p>';
+    return;
+  }
+  const btn = $('#btn-git-ver'), span = btn ? btn.querySelector('span') : null;
+  if (btn) btn.disabled = true;
+  if (span) span.textContent = 'Atualizando…';
   try {
-    const wt = $('#tst-worktree').value.trim();
-    pintarGit(await api('/api/git' + (wt ? '?worktree=' + encodeURIComponent(wt) : '')));
-  } catch { /* ignora */ }
+    const d = await api('/api/git?worktree=' + encodeURIComponent(wt));
+    pintarGit(d, opts);
+  } catch (e) {
+    $('#git-tag').textContent = 'Indisponível'; $('#git-tag').className = 'tag alerta';
+    $('#git-info').innerHTML = '<p class="dd" style="margin:0">Não foi possível consultar o estado Git agora.</p>';
+  } finally {
+    if (btn) btn.disabled = false;
+    if (span) span.textContent = 'Atualizar estado Git';
+  }
 }
 $('#btn-act-ver').addEventListener('click', carregarActions);
-$('#btn-git-ver').addEventListener('click', carregarGit);
+$('#btn-git-ver').addEventListener('click', () => carregarGit({ preencher: false }));
 $('#git-urgente').addEventListener('change', () => { $('#git-urgente-box').hidden = !$('#git-urgente').checked; });
 $('#btn-git-branch').addEventListener('click', async () => {
+  const wt = worktreeSelecionado();
   const branch = $('#git-branch-in').value.trim();
-  const msg = $('#git-msg'); msg.textContent = 'Criando branch…'; msg.className = 'res-msg';
+  const msg = $('#git-msg');
+  if (!wt) { msg.textContent = 'Selecione um worktree de desenvolvimento antes de criar a branch.'; msg.className = 'res-msg erro'; return; }
+  msg.textContent = 'Criando branch…'; msg.className = 'res-msg';
   try {
-    const r = await postSeguro('/api/git/branch', { worktree: $('#tst-worktree').value.trim(), branch });
+    const r = await postSeguro('/api/git/branch', { worktree: wt, branch });
     msg.textContent = r.mensagem || ''; msg.className = 'res-msg ' + (r.ok ? 'ok' : 'erro');
-    if (r.estado) pintarGit(r.estado); else carregarGit();
-  } catch { msg.textContent = 'Não foi possível criar a branch.'; msg.className = 'res-msg erro'; }
+    if (r.estado) pintarGit(r.estado, { preencher: false }); else carregarGit({ preencher: false });
+    if (r.ok) carregarWorktrees(wt);
+  } catch (e) { msg.textContent = 'Não foi possível criar a branch: ' + (e && e.message ? e.message : 'sem resposta.'); msg.className = 'res-msg erro'; }
 });
 $('#btn-git-push').addEventListener('click', async () => {
+  const wt = worktreeSelecionado();
+  const msg = $('#git-msg');
+  if (!wt) { msg.textContent = 'Selecione um worktree de desenvolvimento antes de enviar ao GitHub.'; msg.className = 'res-msg erro'; return; }
   if (!(await confirmar('Enviar branch ao GitHub?', 'Envia a branch atual ao remoto sem force-push. Nunca envia diretamente para a main.', 'Enviar'))) return;
-  const msg = $('#git-msg'); msg.textContent = 'Enviando ao GitHub…'; msg.className = 'res-msg';
+  msg.textContent = 'Enviando ao GitHub…'; msg.className = 'res-msg';
   try {
-    const r = await postSeguro('/api/git/push', { worktree: $('#tst-worktree').value.trim() });
+    const r = await postSeguro('/api/git/push', { worktree: wt });
     msg.textContent = r.mensagem || ''; msg.className = 'res-msg ' + (r.ok ? 'ok' : 'erro');
-    if (r.estado) pintarGit(r.estado); else carregarGit();
-  } catch { msg.textContent = 'Não foi possível enviar ao GitHub.'; msg.className = 'res-msg erro'; }
+    if (r.estado) pintarGit(r.estado, { preencher: false }); else carregarGit({ preencher: false });
+  } catch (e) { msg.textContent = 'Não foi possível enviar ao GitHub: ' + (e && e.message ? e.message : 'sem resposta.'); msg.className = 'res-msg erro'; }
 });
 $('#btn-git-pr').addEventListener('click', async () => {
+  const wt = worktreeSelecionado();
+  const msg = $('#git-msg');
+  if (!wt) { msg.textContent = 'Selecione um worktree de desenvolvimento antes de abrir o PR.'; msg.className = 'res-msg erro'; return; }
   const urgente = $('#git-urgente').checked;
   const motivo = $('#git-urgente-motivo').value.trim();
   const titulo = $('#git-pr-titulo').value.trim();
   let confirmarUrgente = false;
   if (urgente) {
-    if (!motivo) { $('#git-msg').textContent = 'Informe o motivo sucinto para PR urgente.'; $('#git-msg').className = 'res-msg erro'; return; }
+    if (!motivo) { msg.textContent = 'Informe o motivo sucinto para PR urgente.'; msg.className = 'res-msg erro'; return; }
     confirmarUrgente = await confirmar('Confirmar PR URGENTE?', 'Abrir PR com prefixo [URGENTE] sem aguardar bloco comum. Motivo: ' + motivo, 'Confirmar urgente');
     if (!confirmarUrgente) return;
   }
-  const msg = $('#git-msg'); msg.textContent = 'Abrindo Pull Request…'; msg.className = 'res-msg';
+  msg.textContent = 'Abrindo Pull Request…'; msg.className = 'res-msg';
   try {
     const r = await postSeguro('/api/git/pr', {
-      worktree: $('#tst-worktree').value.trim(),
+      worktree: wt,
       titulo,
       descricao: $('#git-pr-desc').value.trim(),
       urgente,
@@ -1324,8 +1683,8 @@ $('#btn-git-pr').addEventListener('click', async () => {
       motivo_urgente: motivo,
     });
     msg.textContent = r.mensagem || ''; msg.className = 'res-msg ' + (r.ok ? 'ok' : 'erro');
-    carregarGit();
-  } catch { msg.textContent = 'Não foi possível abrir o PR.'; msg.className = 'res-msg erro'; }
+    carregarGit({ preencher: false });
+  } catch (e) { msg.textContent = 'Não foi possível abrir o PR: ' + (e && e.message ? e.message : 'sem resposta.'); msg.className = 'res-msg erro'; }
 });
 
 /* ---- Backup e restauração (card 452) ---- */
