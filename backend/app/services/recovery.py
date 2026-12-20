@@ -33,7 +33,7 @@ def _root(conn, r: dict) -> dict:
 
 def _paid(conn, r: dict) -> dict | None:
     root = _root(conn, r)
-    return conn.execute("select * from payments where reservation_id=%s and status='approved' order by approved_at desc limit 1",
+    return conn.execute("select * from payments where reservation_id=%s and status='approved' and not is_duplicate order by approved_at desc limit 1",
                         (root['id'],)).fetchone()
 
 

@@ -251,7 +251,7 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
         if r['status'] in ('cancelled', 'expired', 'refunded'):
             raise conflict('not_cancellable', 'Esta reserva já foi cancelada, expirada ou reembolsada.')
         st = get_settings(conn)
-        pay = one(conn, "select * from payments where reservation_id=%s and status='approved' order by created_at desc limit 1", (r['id'],))
+        pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate order by created_at desc limit 1", (r['id'],))
         has_req_kind = legal.has_column(conn, 'cancellation_requests', 'request_kind')
         if r['status'] == 'confirmed':
             minutes_before = (r['starts_at'] - timeutil.now()).total_seconds() / 60
@@ -263,10 +263,11 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
                            'refund_cents': pay['amount_cents'] if pay else 0}
                 if has_req_kind:
                     req_row['request_kind'] = body.request_kind
-                insert(conn, 'cancellation_requests', req_row)
+                cancellation = insert(conn, 'cancellation_requests', req_row)
                 if pay:
                     payments.create_refund(conn, pay['id'], pay['amount_cents'],
-                                           'Direito de arrependimento / cancelamento dentro da política', None)
+                                           'Direito de arrependimento / cancelamento dentro da política', None,
+                                           cancellation_request_id=cancellation['id'])
                 notifications.notify(conn, p.user_id, 'reservation_cancelled', {'codigo': r['code']}, dedupe=f"cancel:{r['id']}", link='/pagamentos')
                 background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
                 return {'status': 'cancelled', 'request_kind': body.request_kind,

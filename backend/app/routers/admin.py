@@ -79,7 +79,7 @@ def _resolve_affected(conn, affected: list[dict], resolution: str | None, reason
         if s:
             sessions.end_session(conn, s, 'admin')
         scheduling.release_reservation(conn, full, 'cancelled', f'Alteração operacional: {reason}', actor)
-        pay = one(conn, "select * from payments where reservation_id=%s and status='approved'", (r['id'],))
+        pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (r['id'],))
         if pay:
             payments.create_refund(conn, pay['id'], pay['amount_cents'], f'Alteração operacional: {reason}', actor)
         notifications.notify(conn, str(r['user_id']), 'schedule_changed', {'codigo': r['code'], 'motivo': reason},
@@ -2349,7 +2349,7 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTask
                          (body.reason, p.user_id, timeutil.now(), rid))
         else:
             scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
-        pay = one(conn, "select * from payments where reservation_id=%s and status='approved'", (rid,))
+        pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (rid,))
         if pay and body.refund:
             payments.create_refund(conn, pay['id'], pay['amount_cents'], body.reason, p.user_id)
         notifications.notify(conn, str(r['user_id']), 'reservation_cancelled', {'codigo': r['code']}, dedupe=f'admin_cancel:{rid}', link='/sessoes')
@@ -2624,7 +2624,7 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
         if refund and refund['status'] != 'completed':
             payments.refund_after_commit(conn, refund)
         if refund is None and compensation == 'refund' and i['reservation_id']:
-            pay = one(conn, "select * from payments where reservation_id=%s and status='approved'", (i['reservation_id'],))
+            pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (i['reservation_id'],))
             if pay:
                 amount = body.refund_cents or pay['amount_cents']
                 if owned and body.owner_fault == 'renter':
@@ -2683,12 +2683,13 @@ class RefundIn(BaseModel):
     amount_cents: int = Field(gt=0)
     reason: str = Field(min_length=5, max_length=500)
     intent_id: uuid.UUID | None = None
+    cancellation_request_id: uuid.UUID | None = None
 
 
 @router.post('/payments/{pid}/refund')
 def admin_refund(pid: uuid.UUID, body: RefundIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        refund = payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id, intent_id=body.intent_id)
+        refund = payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id, intent_id=body.intent_id, cancellation_request_id=body.cancellation_request_id)
     return jsonable(refund)
 
 
@@ -2753,9 +2754,9 @@ def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Prin
                 ended_session_id = active_session['id']
             if r['status'] in ('confirmed', 'pending_payment') or (r['status'] == 'active' and not active_session):
                 scheduling.release_reservation(conn, r, 'cancelled', cr['reason'], p.user_id)
-            pay = one(conn, "select * from payments where reservation_id=%s and status='approved'", (r['id'],))
+            pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (r['id'],))
             if pay and (body.refund_cents is None or body.refund_cents > 0):
-                payments.create_refund(conn, pay['id'], body.refund_cents or pay['amount_cents'], body.notes, p.user_id)
+                payments.create_refund(conn, pay['id'], body.refund_cents or pay['amount_cents'], body.notes, p.user_id, cancellation_request_id=crid)
         owner_settlements.refresh(conn, r['id'])
         notifications.notify(conn, str(cr['user_id']), 'cancellation_decided',
                              {'codigo': r['code'], 'decisao': 'aprovada' if body.approve else 'negada', 'observacao': body.notes},
