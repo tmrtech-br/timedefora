@@ -91,12 +91,12 @@ function Payments() {
   const destination = useApi<Destination>('/owner/payout-destination');
   const payouts = useApi<Payout[]>('/owner/payouts', 60000);
   const features = useFeatures();
-  const sla = features?.owner_payout_sla_text || 'processado manualmente pela equipe conforme o prazo operacional informado no portal';
+  const sla = features?.owner_payout_sla_text || 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe';
   const formatShare = (bps?: number) => bps == null ? '—' : `${(bps / 100).toLocaleString('pt-BR')}%`;
   return <section className="stack" id="recebimento">
     <div className="card stack">
       <h2 style={{ margin: 0 }}>Onde receber</h2>
-      <p className="small muted" style={{ margin: 0 }}>Sua parte de cada sessão concluída sem problemas é apurada conforme o percentual vigente registrado na data da venda e o repasse é {sla}. Sem chave Pix ou conta cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização.</p>
+      <p className="small muted" style={{ margin: 0 }}>Sua parte de cada sessão concluída sem problemas é apurada conforme o percentual vigente registrado na data da venda e o repasse é realizado {sla}. Sem chave Pix ou conta cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização.</p>
       {destination.data && <Alert inline kind="ok">Atual: {destination.data.kind === 'pix' ? 'Pix' : 'Conta bancária'} · {destination.data.masked} (desde {dateTime(destination.data.updated_at)})</Alert>}
       <PayoutForm onSaved={destination.reload} />
     </div>

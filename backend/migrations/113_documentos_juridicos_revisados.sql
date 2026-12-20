@@ -41,7 +41,7 @@ O nome de usuário pode aparecer na fila. Não inclua dados pessoais, conteúdo 
 
 ## 3. Reserva e fila
 Antes do pagamento, a Plataforma informa jogo, console, duração, preço total, horário e fuso (horário de Brasília). A reserva fica pendente por até {tempo_pagamento} minutos para confirmação do pagamento. Se a confirmação chegar após a expiração e não houver disponibilidade, a Plataforma solicitará a devolução integral, sem impor nova reserva.
-No horário marcado, vale o intervalo confirmado. Na fila, o horário inicial é estimado e pode mudar conforme a disponibilidade. A Plataforma informará mudanças relevantes e solicitará confirmação do usuário para antecipação ou alteração do intervalo. Se não houver concordância com uma alteração proposta pela operação, o usuário poderá manter o intervalo original quando viável ou solicitar reembolso integral. O início e o término efetivos ficam visíveis na área de sessões.
+No horário marcado, vale o intervalo confirmado, que não é movido pela fila. Na fila, o horário inicial é estimado e pode ser antecipado (quando um horário anterior é liberado) ou ajustado (quando uma sessão anterior atrasa), com aviso por notificação. Caso o usuário não possa ou não concorde em jogar após uma alteração relevante de horário, poderá solicitar cancelamento ou devolução pela área de sessões ou pelo suporte. O início e o término efetivos ficam visíveis na área de sessões.
 O acesso é exclusivo durante o intervalo confirmado. O atraso imputável ao usuário não amplia automaticamente o término. É possível reconectar até o fim do intervalo. Falhas de disponibilidade serão tratadas conforme a Política de Agendamento, Cancelamento e Reembolso.
 
 ## 4. Pagamento
@@ -119,9 +119,10 @@ values (
   $conn_v2$
 Estes requisitos integram a contratação realizada na plataforma Time de Fora, operada por {empresa}{empresa_documento}{empresa_endereco}, e devem ser lidos em conjunto com a Política de Agendamento, Cancelamento e Reembolso. Contato: {canal_suporte} e {email_suporte}.
 
-## 1. Requisitos de conexão
-Para melhor experiência, recomendamos download de {min_download_mbps} Mbps ou mais, latência de até {max_rtt_ms} ms e variação de até {max_jitter_ms} ms no teste da plataforma. Esses valores são referências e não garantem desempenho. A rota de rede, o dispositivo, o servidor e o console também influenciam a sessão.
-O teste é opcional. Resultados elevados, inconclusivos ou ausentes não impedem a contratação e não retiram direitos de cancelamento, arrependimento ou atendimento. A origem de falhas será analisada com os elementos disponíveis.
+## 1. Requisitos de conexão e teste de conexão direta
+Para melhor experiência, recomendamos download de {min_download_mbps} Mbps ou mais, latência de até {max_rtt_ms} ms e variação de até {max_jitter_ms} ms no teste de velocidade/latência da plataforma. Esses valores são referências e não garantem desempenho. A rota de rede, o dispositivo, o servidor e o console também influenciam a sessão.
+O teste de velocidade e latência é opcional e apenas indicativo: resultados elevados, inconclusivos ou ausentes não impedem a contratação nem retiram direitos de cancelamento, arrependimento ou atendimento.
+Quando o limite mensal de retransmissão (relé/TURN) estiver esgotado para o período, o checkout poderá exigir a confirmação prévia do teste de conexão direta com o console antes de liberar o pagamento. Se a conexão direta não for confirmada nessa situação, o pagamento não é liberado e nenhuma cobrança é feita. Quando a venda ocorrer mediante conexão direta confirmada e o vídeo não chegar ao jogador na sessão, o caso será tratado como falha da operação com devolução integral.
 
 ## 2. Pagamento e reembolso
 O pagamento por Pix ocorre pelo intermediador identificado no checkout (Mercado Pago). A reserva fica provisória por até {tempo_pagamento} minutos e depende da confirmação da transação. Consulte o preço, a duração e o horário antes de pagar.
@@ -151,7 +152,7 @@ O Proprietário deve manter energia, conexão estável, console e jogos aptos à
 Durante o preparo informado e as sessões confirmadas, o Proprietário e terceiros no local não devem utilizar o console, trocar perfis ou interromper a conexão. Para uso pessoal, devem pausar ou bloquear horários futuros com antecedência. O bloqueio não cancela reservas confirmadas. Em emergência, devem avisar imediatamente o suporte.
 
 ## 3. Remuneração
-A proposta comercial vigente prevê {parcela_proprietario} ao Proprietário e {parcela_plataforma} à Plataforma sobre a base da venda, conforme o percentual vigente registrado na data da venda. A base e o valor estimado são exibidos no portal. Descontos financiados pela Plataforma não devem reduzir a participação calculada sobre o preço cadastrado pelo Proprietário, salvo adesão expressa à promoção. Cancelamentos e devoluções serão discriminados por venda. Alterações de percentual serão comunicadas com pelo menos 30 dias de antecedência e não alcançarão vendas anteriores.
+A proposta comercial vigente prevê {parcela_proprietario} ao Proprietário e {parcela_plataforma} à Plataforma sobre a base da venda, conforme o percentual vigente registrado na data da venda. A base e o valor estimado são exibidos no portal. [VALIDAR REGRA DE CUPONS COM O SISTEMA ANTES DA PUBLICAÇÃO: definir se cupons financiados pela Plataforma incidem sobre o preço cheio cadastrado ou sobre o valor líquido pago pelo jogador.] Cancelamentos e devoluções serão discriminados por venda. Alterações de percentual serão comunicadas operacionalmente com pelo menos 30 dias de antecedência antes da atualização do parâmetro e não alcançarão vendas anteriores.
 
 ## 4. Repasse
 O repasse é processado manualmente pela equipe da Plataforma para chave Pix ou conta bancária válida de titularidade do Proprietário. Não há garantia de transferência automática nem de envio em 10 minutos. Prazo operacional informado: {prazo_repasse_operacional}.
@@ -217,7 +218,8 @@ Fornecedores como OpenAI, Google, Vercel, Supabase, Cloudflare e Resend podem tr
 
 ## 6. Retenção e eliminação
 Conservamos dados apenas pelo tempo necessário às finalidades informadas e às obrigações legais:
-- Registros de acesso a aplicações (Marco Civil da Internet): mínimo de 6 meses;
+- Registros de acesso a aplicações (sessões de autenticação e conexões de jogo) sujeitos ao Marco Civil da Internet: mínimo de 6 meses [VALIDAR POLÍTICA DE EXPIRAÇÃO E PRESERVAÇÃO DE IP EM CASO DE EXCLUSÃO DE CONTA ANTES DA PUBLICAÇÃO];
+- Registros operacionais de auditoria (`audit_logs`): seguem classes de retenção próprias (3, 7 ou 90 dias, conforme a natureza do evento, quando a rotina de retenção estiver ativa);
 - Conversas com o assistente de IA no banco da Plataforma: até {retencao_ia_dias} dias (sem prejuízo da política de retenção própria do provedor de IA);
 - Anexos de chamados de suporte: até {retencao_anexos_dias} dias após o fechamento do chamado;
 - Documentos financeiros, fiscais, reservas, pagamentos, repasses e aceites contratuais: pelos prazos legais aplicáveis (em regra, até 5 anos para fins fiscais e prazos prescricionais aplicáveis ao exercício regular de direitos);

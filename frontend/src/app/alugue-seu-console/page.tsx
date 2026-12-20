@@ -149,7 +149,7 @@ export default function RentYourConsole() {
             <div><dt>Plataforma</dt><dd>{share === null ? '…' : pct(100 - share)}</dd></div>
           </dl>
           <p className="small muted">A parte da plataforma cobre taxas de pagamento, servidores, transmissão, atendimento aos jogadores e divulgação.
-            O repasse é {features?.owner_payout_sla_text || 'processado manualmente pela equipe conforme o prazo operacional informado no portal'}.
+            O repasse é realizado {features?.owner_payout_sla_text || 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe'}.
             Sem chave Pix ou conta cadastrada não há envio: os valores ficam identificados e disponíveis para regularização.</p>
         </div>
       </section>

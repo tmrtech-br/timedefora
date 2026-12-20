@@ -176,7 +176,7 @@ def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str
         '{parcela_proprietario}': _pct(share),
         '{parcela_plataforma}': _pct(10000 - share),
         '{prazo_repasse}': f'{minutes} minutos',
-        '{prazo_repasse_operacional}': str(st.get('owner_payout_sla_text') or 'processado manualmente pela equipe conforme o prazo operacional informado no portal').strip(),
+        '{prazo_repasse_operacional}': str(st.get('owner_payout_sla_text') or 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe').strip(),
         '{antecedencia_reembolso}': str(st.get('cancel_full_refund_min_minutes_before')),
         '{tempo_pagamento}': str(st.get('hold_minutes')),
         '{min_download_mbps}': str(st.get('min_download_mbps')),

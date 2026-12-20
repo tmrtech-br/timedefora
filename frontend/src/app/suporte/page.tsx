@@ -17,7 +17,7 @@ type SupportTicket = { id: string; subject: string; category: string; status: st
 const INITIAL_FORM = { subject: '', category: 'geral', message: '', read_owner_terms: false };
 
 const FAQ = [
-  { icon: ListOrdered, title: 'Como funciona a fila?', answer: 'Ao comprar em modo fila, você recebe um horário estimado, que pode mudar conforme a disponibilidade. Alterações relevantes são avisadas para confirmação, com opção de reembolso integral se não houver concordância.' },
+  { icon: ListOrdered, title: 'Como funciona a fila?', answer: 'Ao comprar em modo fila, você recebe um horário estimado, que pode ser antecipado ou ajustado conforme o andamento das sessões anteriores, com aviso por notificação. Horários marcados não mudam pela fila. Se não puder jogar após uma alteração de horário, solicite cancelamento na página da reserva em Sessões ou abra um chamado no Suporte.' },
   { icon: Timer, title: 'Como funciona o cancelamento e o arrependimento?', answer: 'Na página da reserva em Sessões, cancelamentos com pelo menos 120 minutos de antecedência têm reembolso integral automático. Abaixo disso ou após o início, você também pode solicitar cancelamento ou exercer o direito de arrependimento (art. 49 do CDC, até 7 dias, sem exigência de justificativa) na própria reserva ou aqui no Suporte.' },
   { icon: Timer, title: 'Cheguei atrasado. Ganho mais tempo?', answer: 'Seu intervalo termina no horário contratado. Você pode reconectar e jogar até o fim da reserva.' },
   { icon: Wrench, title: 'Deu problema no console. E agora?', answer: 'Abra um chamado na categoria Sessão de jogo e descreva o que aconteceu. Em caso de falha atribuível à operação, você pode escolher entre extensão (quando disponível), remarcação ou devolução do valor correspondente.' },

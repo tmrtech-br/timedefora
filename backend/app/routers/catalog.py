@@ -228,7 +228,7 @@ def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MI
         return {'available': True, 'console_name': sl.console_name, 'starts_at': sl.start.isoformat(), 'ends_at': sl.end.isoformat(),
                 'window_ends_at': sl.window_end.isoformat(), 'price_cents': pkg['price_cents'], 'mode': mode,
                 'timezone': str(timeutil.TZ),
-                'estimate_notice': 'Início estimado: pode mudar conforme a fila; alterações relevantes serão avisadas com opção de confirmação ou reembolso integral.'
+                'estimate_notice': 'Início estimado: no modo fila, o horário pode ser antecipado ou ajustado conforme as sessões anteriores, com aviso por notificação. Se não puder jogar no novo horário, solicite cancelamento em Sessões ou fale com o Suporte.'
                 if mode == 'queue' else 'Horário fixo reservado após a confirmação do pagamento.'}
 
 

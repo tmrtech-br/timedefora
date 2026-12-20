@@ -87,7 +87,7 @@ DEFAULTS = {
     'instagram_handle': 'timedeforaof',       # Instagram do rodapé (sem @; vazio oculta)
     # ---- Proprietários
     'owner_sale_email_enabled': True,         # e-mail ao proprietário a cada venda concluída e repasse enviado
-    'owner_payout_sla_text': 'processado manualmente pela equipe conforme o prazo operacional informado no portal',
+    'owner_payout_sla_text': 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe',
 }
 
 # Parâmetros expostos ao público (para a interface esconder o que estiver desligado).

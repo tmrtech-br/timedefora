@@ -137,7 +137,7 @@ function Checkout() {
               <dt><Tag size={18} aria-hidden />Preço</dt><dd>{moneyWithCents(r.price_cents)}</dd>
               {r.discount_cents > 0 && <><dt><Tag size={18} aria-hidden />Desconto</dt><dd>− {moneyWithCents(r.discount_cents)}</dd></>}
             </dl>
-            {r.mode === 'queue' && <p className="small muted">O início é estimado e pode mudar conforme a fila. Alterações relevantes serão avisadas com opção de confirmação ou reembolso integral.</p>}
+            {r.mode === 'queue' && <p className="small muted">No modo fila, o início é estimado e pode ser antecipado ou ajustado conforme as sessões anteriores, com aviso por notificação. Caso não possa jogar no novo horário, solicite cancelamento em Sessões ou fale com o Suporte.</p>}
           </div>
         </section>
         <div className={styles.side}>
