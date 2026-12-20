@@ -242,10 +242,16 @@ def sections(body: str) -> list[str]:
     return [line[3:].strip() for line in body.splitlines() if line.startswith('## ')]
 
 
+def adult_confirmed(conn, user_id: str) -> bool:
+    """True se o titular declarou ter 18 anos ou mais (cadastro, Google ou confirmação prévia à compra)."""
+    row = conn.execute('select adult_confirmed_at from users where id=%s and deleted_at is null', (user_id,)).fetchone()
+    return bool(row and row.get('adult_confirmed_at') is not None)
+
+
 def terms_pending(conn, user_id: str) -> bool:
-    """True somente se a conta for Google sem senha e não tiver aceite das versões vigentes de termos e privacidade."""
+    """True somente se a conta for Google sem senha e não tiver aceite das versões vigentes de termos/privacidade ou declaração 18+."""
     google_only = conn.execute(
-        """select 1 from users u
+        """select u.adult_confirmed_at from users u
            join linked_accounts l on l.user_id=u.id
            where u.id=%s and u.password_hash is null and u.deleted_at is null
              and l.provider='google' and l.unlinked_at is null
@@ -254,6 +260,8 @@ def terms_pending(conn, user_id: str) -> bool:
     ).fetchone()
     if not google_only:
         return False
+    if google_only.get('adult_confirmed_at') is None:
+        return True
     missing = conn.execute(
         """select 1 from policy_documents pd
            where pd.kind in ('terms', 'privacy') and pd.is_current

@@ -64,7 +64,7 @@ def test_cadastro_desligado():
     _set(adm, 'signup_enabled', False)
     r = Api().post('/auth/register', json={'full_name': 'Fulano de Tal', 'username': 'fulano', 'email': 'f@teste.com',
                                            'password': 'SenhaForte123', 'password_confirm': 'SenhaForte123',
-                                           'accept_terms': True, 'accept_privacy': True})
+                                           'accept_terms': True, 'accept_privacy': True, 'confirm_adult': True})
     assert r.status_code == 409 and r.json()['code'] == 'feature_disabled'
 
 

@@ -14,6 +14,7 @@ export default function AceiteTermosPage() {
   const { me, loading, refresh, logout } = useAuth();
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [acceptPrivacy, setAcceptPrivacy] = useState(false);
+  const [confirmAdult, setConfirmAdult] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -30,13 +31,13 @@ export default function AceiteTermosPage() {
     e.preventDefault();
     if (busy) return;
     setError('');
-    if (!acceptTerms || !acceptPrivacy) {
-      setError('Aceite os Termos de Uso e a Política de Privacidade para continuar.');
+    if (!acceptTerms || !acceptPrivacy || !confirmAdult) {
+      setError('Aceite os Termos de Uso, a Política de Privacidade e confirme ter 18 anos ou mais para continuar.');
       return;
     }
     setBusy(true);
     try {
-      await post('/me/accept-terms', { accept_terms: acceptTerms, accept_privacy: acceptPrivacy });
+      await post('/me/accept-terms', { accept_terms: acceptTerms, accept_privacy: acceptPrivacy, confirm_adult: confirmAdult });
       await refresh();
       router.push('/');
     } catch (err) {
@@ -56,9 +57,25 @@ export default function AceiteTermosPage() {
         <div className={styles.consents}>
           <label className={settingsStyles.switchRow}>
             <span>
+              Declaro ter <b>18 anos ou mais</b> (a contratação é exclusiva para maiores de 18 anos).
+            </span>
+            <input
+              className={`switch ${settingsStyles.toggle}`}
+              type="checkbox"
+              role="switch"
+              checked={confirmAdult}
+              onChange={(e) => setConfirmAdult(e.target.checked)}
+            />
+          </label>
+          <label className={settingsStyles.switchRow}>
+            <span>
               Li e aceito os{' '}
               <Link className="link-purple" href="/termos" target="_blank" rel="noopener noreferrer">
                 termos de uso
+              </Link>{' '}
+              e a{' '}
+              <Link className="link-purple" href="/politica-cancelamento" target="_blank" rel="noopener noreferrer">
+                política de cancelamento e reembolso
               </Link>
               .
             </span>
@@ -87,7 +104,7 @@ export default function AceiteTermosPage() {
             />
           </label>
         </div>
-        <button className="btn primary block" disabled={busy || !acceptTerms || !acceptPrivacy}>
+        <button className="btn primary block" disabled={busy || !acceptTerms || !acceptPrivacy || !confirmAdult}>
           {busy ? 'Salvando…' : 'Continuar'}
         </button>
       </form>

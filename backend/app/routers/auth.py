@@ -23,6 +23,7 @@ class RegisterIn(BaseModel):
     password_confirm: str = Field(max_length=128)
     accept_terms: bool = False
     accept_privacy: bool = False
+    confirm_adult: bool = False
     marketing_opt_in: bool = False
     owner_interest: bool = False
 

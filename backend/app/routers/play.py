@@ -97,6 +97,8 @@ def create_reservation(body: ReservationIn, request: Request, background: Backgr
             raise AppError(403, 'booking_blocked', 'Novas reservas estão pausadas na sua conta. Fale com o suporte.')
         if legal.terms_pending(conn, p.user_id):   # AUD-0012: conta Google sem aceite dos termos
             raise AppError(403, 'terms_required', 'Aceite os Termos de Uso e a Política de Privacidade para continuar.')
+        if not legal.adult_confirmed(conn, p.user_id):
+            raise AppError(403, 'adult_confirmation_required', 'A contratação é exclusiva para maiores de 18 anos. Confirme sua maioridade na conta antes de reservar.')
         r = scheduling.create_reservation(p, body.game_id, body.minutes, body.mode, body.start_at, body.coupon_code,
                                           body.accept_policy, body.console_id, client_ip(request), conn, target_date=body.date)
         out = _reservation_view(conn, r)

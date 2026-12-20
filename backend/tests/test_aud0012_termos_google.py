@@ -36,13 +36,14 @@ def test_usuario_google_sem_senha_termos_pendentes_e_aceite(world, freeze):
     assert blocked.json()['code'] == 'terms_required'
     assert blocked.json()['detail'] == 'Aceite os Termos de Uso e a Política de Privacidade para continuar.'
 
-    # Validação: ambos accept_terms e accept_privacy precisam ser True.
-    assert api.post('/me/accept-terms', json={'accept_terms': True, 'accept_privacy': False}).status_code == 422
-    assert api.post('/me/accept-terms', json={'accept_terms': False, 'accept_privacy': True}).status_code == 422
+    # Validação: accept_terms, accept_privacy e confirm_adult precisam ser True.
+    assert api.post('/me/accept-terms', json={'accept_terms': True, 'accept_privacy': False, 'confirm_adult': True}).status_code == 422
+    assert api.post('/me/accept-terms', json={'accept_terms': False, 'accept_privacy': True, 'confirm_adult': True}).status_code == 422
+    assert api.post('/me/accept-terms', json={'accept_terms': True, 'accept_privacy': True, 'confirm_adult': False}).status_code == 422
     assert api.post('/me/accept-terms', json={}).status_code == 422
 
     # Aceite completo libera a conta e grava policy_acceptances com context='signup'.
-    ok = api.post('/me/accept-terms', json={'accept_terms': True, 'accept_privacy': True})
+    ok = api.post('/me/accept-terms', json={'accept_terms': True, 'accept_privacy': True, 'confirm_adult': True})
     assert ok.status_code == 200, ok.text
     assert ok.json()['terms_pending'] is False
     assert api.get('/me').json()['terms_pending'] is False
@@ -62,7 +63,7 @@ def test_usuario_google_sem_senha_termos_pendentes_e_aceite(world, freeze):
     assert all(r['ip'] for r in rows)
 
     # Idempotente: chamar novamente retorna 200 sem duplicar registros.
-    again = api.post('/me/accept-terms', json={'accept_terms': True, 'accept_privacy': True})
+    again = api.post('/me/accept-terms', json={'accept_terms': True, 'accept_privacy': True, 'confirm_adult': True})
     assert again.status_code == 200
     with tx() as conn:
         count = conn.execute('select count(*) n from policy_acceptances where user_id=%s', (user['id'],)).fetchone()['n']

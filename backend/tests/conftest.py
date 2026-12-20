@@ -172,6 +172,7 @@ def make_user(username='jogador1', email=None, password='SenhaForte123', roles=(
         u = insert(conn, 'users', {'full_name': f'Pessoa {username}', 'username': username, 'email': email,
                                    'password_hash': security.hash_password(password),
                                    'status': 'active' if verified else 'pending_verification',
+                                   'adult_confirmed_at': timeutil.now(),
                                    'email_verified_at': timeutil.now() if verified else None})
         for r in roles:
             conn.execute('insert into role_assignments(user_id, role_id) select %s, id from roles where code=%s', (u['id'], r))

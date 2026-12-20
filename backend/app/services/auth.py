@@ -84,6 +84,8 @@ def register(data: dict, ip: str, ua: str) -> tuple[dict, str]:
     if probs: errors['password'] = ' '.join(probs)
     if not data.get('accept_terms') or not data.get('accept_privacy'):
         errors['accept_terms'] = 'É necessário aceitar os termos de uso e a política de privacidade.'
+    if not data.get('confirm_adult'):
+        errors['confirm_adult'] = 'A contratação é exclusiva para maiores de 18 anos. Confirme sua maioridade.'
     if errors:
         raise unprocessable('validation_error', 'Verifique os campos do formulário.', fields=errors)
     security.rate_limit(f'register:{ip}', 10, 3600)
@@ -95,8 +97,10 @@ def register(data: dict, ip: str, ua: str) -> tuple[dict, str]:
         if conn.execute('select 1 from users where lower(email)=%s and deleted_at is null', (email,)).fetchone():
             # Mensagem genérica para não confirmar existência de contas por e-mail
             raise conflict('email_unavailable', 'Não foi possível cadastrar com este e-mail. Tente entrar ou recuperar a senha.')
+        now = timeutil.now()
         user = insert(conn, 'users', {'full_name': full_name, 'username': username, 'email': email,
                                       'password_hash': pw_hash, 'status': 'pending_verification',
+                                      'adult_confirmed_at': now,
                                       'marketing_opt_in': bool(data.get('marketing_opt_in'))})
         conn.execute("insert into role_assignments(user_id, role_id) select %s, id from roles where code='client'", (user['id'],))
         conn.execute('insert into notification_preferences(user_id, email_marketing) values (%s,%s)',
@@ -104,7 +108,7 @@ def register(data: dict, ip: str, ua: str) -> tuple[dict, str]:
         for kind in ('terms', 'privacy', 'cancellation'):   # MEL-0126: a tela de cadastro pede os três
             doc = conn.execute('select id, version, title, body from policy_documents where kind=%s and is_current', (kind,)).fetchone()
             if doc:
-                legal.record_acceptance(conn, user['id'], doc, 'signup', ip)
+                legal.record_acceptance(conn, user['id'], doc, 'signup', ip, extra={'adult_confirmed': True})
         _issue_code(conn, str(user['id']), email)
         token = create_session(conn, str(user['id']), ip, ua)
     notifications.process_deliveries(limit=5)
