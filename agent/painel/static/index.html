@@ -1179,7 +1179,7 @@ const EST_TST = {
   supervisao_perdida: 'Supervisão perdida', erro: 'Erro',
 };
 const EST_ETAPA = { pendente: 'Na fila', rodando: 'Rodando…', passou: 'Passou', falhou: 'Falhou', interrompido: 'Interrompida', cancelado: 'Cancelada' };
-let tstTimer = null, bakPlanoOk = false;
+let tstTimer = null, bakPlanoOk = false, bakPlanoId = '';
 
 function pintarTestes(d) {
   if (!$('#tst-worktree').value && d.worktree) $('#tst-worktree').value = d.worktree;
@@ -1379,17 +1379,29 @@ $('#btn-bak-verificar').addEventListener('click', async () => {
   } catch { out.textContent = 'Não foi possível verificar o backup.'; out.className = 'res-msg erro'; }
   finally { pwdEl.value = ''; btn.disabled = false; }
 });
+function invalidarPlanoRestaurar() {
+  bakPlanoOk = false;
+  bakPlanoId = '';
+  $('#bak-plano').hidden = true;
+  $('#bak-confirma-restaurar').checked = false;
+  $('#bak-confirma-segredos').checked = false;
+  atualizarBotoesRestaurar();
+}
 function atualizarBotoesRestaurar() {
   const srv = $('#bak-confirma-servicos').checked;
   $('#bak-confirma-api').disabled = !srv;
   if (!srv) $('#bak-confirma-api').checked = false;
-  $('#btn-bak-restaurar').disabled = !(bakPlanoOk && $('#bak-confirma-restaurar').checked);
+  $('#btn-bak-restaurar').disabled = !(bakPlanoOk && bakPlanoId && $('#bak-confirma-restaurar').checked);
 }
+['#bak-modo-restaurar', '#bak-raiz-restaurar', '#bak-arquivo-restaurar', '#bak-senha-restaurar'].forEach((sel) => {
+  $(sel).addEventListener('input', invalidarPlanoRestaurar);
+  $(sel).addEventListener('change', invalidarPlanoRestaurar);
+});
 $('#bak-confirma-restaurar').addEventListener('change', atualizarBotoesRestaurar);
 $('#bak-confirma-servicos').addEventListener('change', atualizarBotoesRestaurar);
 $('#btn-bak-conferir').addEventListener('click', async () => {
   const btn = $('#btn-bak-conferir'), out = $('#bak-restaurar-res');
-  btn.disabled = true; bakPlanoOk = false; $('#bak-plano').hidden = true; $('#bak-confirma-restaurar').checked = false;
+  btn.disabled = true; invalidarPlanoRestaurar();
   out.textContent = 'Conferindo integridade e plano de restauração…'; out.className = 'res-msg';
   try {
     const r = await postSeguro('/api/backup/conferir', {
@@ -1398,8 +1410,9 @@ $('#btn-bak-conferir').addEventListener('click', async () => {
       arquivo: $('#bak-arquivo-restaurar').value.trim(),
       senha: $('#bak-senha-restaurar').value,
     });
-    if (!r.ok) { out.textContent = r.mensagem || 'Não foi possível conferir.'; out.className = 'res-msg erro'; return; }
+    if (!r.ok || !r.plano_id) { out.textContent = r.mensagem || 'Não foi possível conferir.'; out.className = 'res-msg erro'; return; }
     const c = r.contagem || {};
+    bakPlanoId = r.plano_id;
     bakPlanoOk = true;
     $('#bak-plano-texto').innerHTML =
       '<strong>Plano conferido:</strong> ' + (c.novos || 0) + ' novo(s) · ' + (c.substituidos || 0) + ' a substituir · ' +
@@ -1416,9 +1429,10 @@ $('#btn-bak-conferir').addEventListener('click', async () => {
   finally { btn.disabled = false; }
 });
 $('#btn-bak-restaurar').addEventListener('click', async () => {
-  if (!bakPlanoOk || !$('#bak-confirma-restaurar').checked) return;
+  if (!bakPlanoOk || !bakPlanoId || !$('#bak-confirma-restaurar').checked) return;
   if (!(await confirmar('Executar restauração?', 'Arquivos existentes serão substituídos conforme o plano conferido. A restauração é bloqueada se houver sessão de jogo ativa.', 'Restaurar'))) return;
   const btn = $('#btn-bak-restaurar'), out = $('#bak-restaurar-res'), pwdEl = $('#bak-senha-restaurar');
+  const planoId = bakPlanoId;
   btn.disabled = true; out.textContent = 'Restaurando backup…'; out.className = 'res-msg';
   try {
     const r = await postSeguro('/api/backup/restaurar', {
@@ -1427,6 +1441,7 @@ $('#btn-bak-restaurar').addEventListener('click', async () => {
       arquivo: $('#bak-arquivo-restaurar').value.trim(),
       senha: pwdEl.value,
       confirmado: true,
+      plano_id: planoId,
       sobrescrever_segredos: $('#bak-confirma-segredos').checked,
       confirmar_iniciar_servicos: $('#bak-confirma-servicos').checked,
       confirmar_consultar_api: $('#bak-confirma-api').checked,
@@ -1439,7 +1454,7 @@ $('#btn-bak-restaurar').addEventListener('click', async () => {
     out.className = 'res-msg ' + (r.ok ? (r.parcial ? 'aviso' : 'ok') : 'erro');
     carregarHistoricoBackup();
   } catch { out.textContent = 'Não foi possível restaurar o backup.'; out.className = 'res-msg erro'; }
-  finally { pwdEl.value = ''; bakPlanoOk = false; $('#bak-confirma-restaurar').checked = false; atualizarBotoesRestaurar(); }
+  finally { pwdEl.value = ''; invalidarPlanoRestaurar(); }
 });
 
 montarServicos();

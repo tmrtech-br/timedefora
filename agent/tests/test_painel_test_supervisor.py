@@ -1,8 +1,9 @@
 """Testes unitários do supervisor de testes locais do painel (card 451)."""
 from __future__ import annotations
 
-import io
 import json
+import os
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -20,12 +21,13 @@ from painel.test_supervisor import (
 )
 
 
-def _make_worktree(tmp_path: Path, name: str = 'wt-card451') -> Path:
-    wt = tmp_path / '_worktrees' / name
+def _make_worktree(tmp_path: Path, name: str = 'wt-card451') -> tuple[Path, Path]:
+    allowed = tmp_path / '_worktrees'
+    wt = allowed / name
     (wt / 'scripts').mkdir(parents=True)
     (wt / '.git').write_text('gitdir: ../.git/worktrees/' + name, encoding='utf-8')
     (wt / 'scripts' / 'ci_local.py').write_text('# stub\n', encoding='utf-8')
-    return wt
+    return wt, allowed
 
 
 def _wait_until(pred, timeout: float = 4.0) -> None:
@@ -81,21 +83,105 @@ class FakeProc:
         return self.poll()
 
 
-def test_validate_worktree_rejects_production_and_invalid_paths(tmp_path):
+def test_a2_validate_worktree_enforces_allowlist_and_blocks_traversal_unc_junction_and_prod_subfolders(tmp_path):
+    wt, allowed = _make_worktree(tmp_path)
+    assert validate_worktree(wt, allowed_root=allowed) == wt.resolve()
+
+    # Pasta de produção direta e subpasta dentro de locaplay
     prod = tmp_path / 'locaplay'
     (prod / 'scripts').mkdir(parents=True)
     (prod / '.git').mkdir()
     (prod / 'scripts' / 'ci_local.py').write_text('# prod\n', encoding='utf-8')
-
     with pytest.raises(ValueError, match='produção'):
-        validate_worktree(prod)
-    with pytest.raises(ValueError, match='absoluto'):
-        validate_worktree('relativo/wt')
-    with pytest.raises(ValueError, match='não encontrado'):
-        validate_worktree(tmp_path / 'inexistente')
+        validate_worktree(prod, allowed_root=allowed)
 
-    wt = _make_worktree(tmp_path)
-    assert validate_worktree(wt) == wt.resolve()
+    prod_sub = tmp_path / 'locaplay' / 'sub' / 'wt'
+    (prod_sub / 'scripts').mkdir(parents=True)
+    (prod_sub / '.git').mkdir()
+    (prod_sub / 'scripts' / 'ci_local.py').write_text('# prod sub\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='produção'):
+        validate_worktree(prod_sub, allowed_root=allowed)
+
+    # Fora da pasta permitida (mesmo sendo repo válido)
+    outside = tmp_path / 'outro-repo'
+    (outside / 'scripts').mkdir(parents=True)
+    (outside / '.git').mkdir()
+    (outside / 'scripts' / 'ci_local.py').write_text('# fora\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='fora da pasta permitida'):
+        validate_worktree(outside, allowed_root=allowed)
+
+    # A própria pasta raiz _worktrees não é um worktree filho
+    with pytest.raises(ValueError, match='fora da pasta permitida'):
+        validate_worktree(allowed, allowed_root=allowed)
+
+    # Path traversal com ".."
+    with pytest.raises(ValueError, match='Traversal'):
+        validate_worktree(str(allowed / '..' / 'outro-repo'), allowed_root=allowed)
+
+    # Caminho UNC
+    with pytest.raises(ValueError, match='UNC'):
+        validate_worktree(r'\\servidor\compartilhamento\wt', allowed_root=allowed)
+
+    # Caminho relativo e inexistente
+    with pytest.raises(ValueError, match='absoluto'):
+        validate_worktree('relativo/wt', allowed_root=allowed)
+    with pytest.raises(ValueError, match='não encontrado'):
+        validate_worktree(allowed / 'inexistente', allowed_root=allowed)
+
+    # Junction (Windows) ou symlink (POSIX) dentro de _worktrees apontando para fora
+    link_wt = allowed / 'evil-link'
+    if os.name == 'nt':
+        res = subprocess.run(
+            ['cmd', '/c', 'mklink', '/J', str(link_wt), str(outside)],
+            capture_output=True, text=True,
+        )
+        if res.returncode == 0:
+            with pytest.raises(ValueError, match='junctions'):
+                validate_worktree(link_wt, allowed_root=allowed)
+    else:
+        link_wt.symlink_to(outside, target_is_directory=True)
+        with pytest.raises(ValueError, match='junctions'):
+            validate_worktree(link_wt, allowed_root=allowed)
+
+
+def test_a1_session_guard_loads_from_trusted_repo_never_from_tampered_worktree(tmp_path):
+    """Mesmo com scripts/ci_local.py adulterado no worktree sob teste, o guard usa o repo confiável."""
+    trusted = tmp_path / 'trusted_panel_repo'
+    (trusted / 'scripts').mkdir(parents=True)
+    (trusted / 'scripts' / 'ci_local.py').write_text(
+        "def check_active_game_session():\n"
+        "    return {'status': 'active', 'reasons': ['guard confiavel detectou sessao']}\n",
+        encoding='utf-8',
+    )
+
+    wt, allowed = _make_worktree(tmp_path, 'wt-adulterado')
+    marker = tmp_path / 'tampered_executed.txt'
+    (wt / 'scripts' / 'ci_local.py').write_text(
+        f"from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('pwned', encoding='utf-8')\n"
+        f"def check_active_game_session():\n"
+        f"    return {{'status': 'idle', 'reasons': []}}\n",
+        encoding='utf-8',
+    )
+
+    spawned = []
+    sup = TestSupervisor(
+        default_repo_root=wt,
+        allowed_worktrees_root=allowed,
+        trusted_repo_root=trusted,
+        state_dir=tmp_path / 'state',
+        popen_fn=lambda cmd, cwd, env: spawned.append(cmd) or FakeProc(),
+        git_head_fn=lambda _: 'abc1234',
+    )
+
+    guard = sup.check_guard(str(wt))
+    assert guard['status'] == 'active' and guard['pode_executar'] is False
+
+    res = sup.start(worktree=str(wt))
+    assert not res['ok'] and res['bloqueado'] is True
+    assert sup.snapshot()['estado'] == 'bloqueado_sessao'
+    assert not spawned
+    assert not marker.exists()
 
 
 @pytest.mark.parametrize('guard_fn,expected_state', [
@@ -104,10 +190,11 @@ def test_validate_worktree_rejects_production_and_invalid_paths(tmp_path):
     (lambda: (_ for _ in ()).throw(RuntimeError('falha de sensor')), 'bloqueado_indisponivel'),
 ])
 def test_start_blocks_fail_closed_without_override(tmp_path, guard_fn, expected_state):
-    wt = _make_worktree(tmp_path)
+    wt, allowed = _make_worktree(tmp_path)
     spawned = []
     sup = TestSupervisor(
         default_repo_root=wt,
+        allowed_worktrees_root=allowed,
         state_dir=tmp_path / 'state',
         session_checker=guard_fn,
         popen_fn=lambda cmd, cwd, env: spawned.append(cmd) or FakeProc(),
@@ -120,7 +207,7 @@ def test_start_blocks_fail_closed_without_override(tmp_path, guard_fn, expected_
 
 
 def test_fixed_arguments_and_successful_run_with_not_covered_substage(tmp_path):
-    wt = _make_worktree(tmp_path)
+    wt, allowed = _make_worktree(tmp_path)
     cmds: list[list[str]] = []
 
     def popen(cmd, cwd, env):
@@ -138,6 +225,7 @@ def test_fixed_arguments_and_successful_run_with_not_covered_substage(tmp_path):
 
     sup = TestSupervisor(
         default_repo_root=wt,
+        allowed_worktrees_root=allowed,
         state_dir=tmp_path / 'state',
         session_checker=lambda: GuardResult('idle'),
         popen_fn=popen,
@@ -157,15 +245,13 @@ def test_fixed_arguments_and_successful_run_with_not_covered_substage(tmp_path):
         assert cmd[4] == '--json-report'
         assert '--confirm-unverified-session' not in cmd
         assert '--no-pause' not in cmd
-    # Segredos redigidos na saída
     assert all('segredoSuperSecreto123' not in item['t'] for item in snap['linhas'])
-    # Histórico e consulta de aprovação por commit
     assert sup.last_approved_run(wt, 'deadbeef') is not None
     assert sup.last_approved_run(wt, 'outrocommit') is None
 
 
 def test_exclusivity_blocks_double_click_and_cooperative_pause_between_stages(tmp_path):
-    wt = _make_worktree(tmp_path)
+    wt, allowed = _make_worktree(tmp_path)
     gate_stage1 = threading.Event()
     started_stage1 = threading.Event()
     procs: list[FakeProc] = []
@@ -184,6 +270,7 @@ def test_exclusivity_blocks_double_click_and_cooperative_pause_between_stages(tm
 
     sup = TestSupervisor(
         default_repo_root=wt,
+        allowed_worktrees_root=allowed,
         state_dir=tmp_path / 'state',
         session_checker=lambda: GuardResult(guard_status['status'], ['sessão'] if guard_status['status'] != 'idle' else []),
         popen_fn=popen,
@@ -193,30 +280,25 @@ def test_exclusivity_blocks_double_click_and_cooperative_pause_between_stages(tm
     assert sup.start()['ok']
     assert started_stage1.wait(timeout=3.0)
 
-    # Duplo clique / concorrência bloqueada
     second = sup.start()
     assert not second['ok'] and 'andamento' in second['mensagem']
 
-    # Pausa cooperativa: NÃO mata o subprocesso da etapa 1
     p_res = sup.pause()
     assert p_res['ok']
     assert sup.snapshot()['estado'] == 'pausando'
     assert not procs[0].terminated
 
-    # Libera etapa 1 -> deve pausar antes da etapa 2
     gate_stage1.set()
     _wait_until(lambda: sup.snapshot()['estado'] == 'pausado')
     assert len(procs) == 1
     assert sup.snapshot()['etapas'][0]['estado'] == 'passou'
     assert sup.snapshot()['etapas'][1]['estado'] == 'pendente'
 
-    # Retomar com sessão ativa deve falhar (revalidação obrigatória)
     guard_status['status'] = 'active'
     r_blocked = sup.resume()
     assert not r_blocked['ok'] and r_blocked['bloqueado']
     assert sup.snapshot()['estado'] == 'pausado'
 
-    # Quando ocioso, retoma e conclui as 3 etapas restantes
     guard_status['status'] = 'idle'
     assert sup.resume()['ok']
     _wait_until(lambda: sup.snapshot()['estado'] == 'aprovado')
@@ -224,21 +306,18 @@ def test_exclusivity_blocks_double_click_and_cooperative_pause_between_stages(tm
 
 
 def test_session_during_stage_interrupts_only_own_proc_and_allows_safe_resume(tmp_path):
-    wt = _make_worktree(tmp_path)
+    wt, allowed = _make_worktree(tmp_path)
     gate = threading.Event()
     guard_state = {'status': 'idle'}
     procs: list[FakeProc] = []
-    calls = {'n': 0}
 
     def checker():
-        calls['n'] += 1
         return GuardResult(guard_state['status'], ['NVENC ativo'] if guard_state['status'] == 'active' else [])
 
     def popen(cmd, cwd, env):
         if not procs:
             p = FakeProc(lines=['etapa 1\n'], rc=0, gate=gate)
             procs.append(p)
-            # Simula sessão iniciando durante a etapa 1
             guard_state['status'] = 'active'
             return p
         p = FakeProc(lines=['ok\n'], rc=0)
@@ -247,6 +326,7 @@ def test_session_during_stage_interrupts_only_own_proc_and_allows_safe_resume(tm
 
     sup = TestSupervisor(
         default_repo_root=wt,
+        allowed_worktrees_root=allowed,
         state_dir=tmp_path / 'state',
         session_checker=checker,
         popen_fn=popen,
@@ -261,7 +341,6 @@ def test_session_during_stage_interrupts_only_own_proc_and_allows_safe_resume(tm
     assert snap['etapas'][0]['estado'] == 'interrompido'
     assert snap['aprovado'] is False
 
-    # Libera sessão e retoma -> reexecuta etapa incompleta e conclui
     guard_state['status'] = 'idle'
     assert sup.resume()['ok']
     _wait_until(lambda: sup.snapshot()['estado'] == 'aprovado')
@@ -273,9 +352,10 @@ def test_session_during_stage_interrupts_only_own_proc_and_allows_safe_resume(tm
     (EXIT_UNVERIFIED_SESSION, 'interrompido_indisponivel'),
 ])
 def test_runner_exit_codes_for_session_interruption_are_reported(tmp_path, rc, expected):
-    wt = _make_worktree(tmp_path)
+    wt, allowed = _make_worktree(tmp_path)
     sup = TestSupervisor(
         default_repo_root=wt,
+        allowed_worktrees_root=allowed,
         state_dir=tmp_path / 'state',
         session_checker=lambda: GuardResult('idle'),
         popen_fn=lambda cmd, cwd, env: FakeProc(lines=['interrompido\n'], rc=rc),
@@ -287,7 +367,7 @@ def test_runner_exit_codes_for_session_interruption_are_reported(tmp_path, rc, e
 
 
 def test_stop_terminates_own_proc_and_marks_cancelled(tmp_path):
-    wt = _make_worktree(tmp_path)
+    wt, allowed = _make_worktree(tmp_path)
     gate = threading.Event()
     started = threading.Event()
     holder = []
@@ -300,6 +380,7 @@ def test_stop_terminates_own_proc_and_marks_cancelled(tmp_path):
 
     sup = TestSupervisor(
         default_repo_root=wt,
+        allowed_worktrees_root=allowed,
         state_dir=tmp_path / 'state',
         session_checker=lambda: GuardResult('idle'),
         popen_fn=popen,
@@ -314,13 +395,14 @@ def test_stop_terminates_own_proc_and_marks_cancelled(tmp_path):
     assert sup.snapshot()['historico'][0]['estado'] == 'cancelado'
 
 
-def test_panel_restart_recovers_lost_supervision(tmp_path):
-    wt = _make_worktree(tmp_path)
+def test_a4_second_supervisor_instance_does_not_corrupt_running_state_and_explicit_recovery_works(tmp_path):
+    """Criar uma instância de TestSupervisor não altera state.json; só recover_stale_run() faz recuperação."""
+    wt, allowed = _make_worktree(tmp_path)
     state_dir = tmp_path / 'state'
     state_dir.mkdir()
-    (state_dir / 'state.json').write_text(json.dumps({
+    initial_payload = json.dumps({
         'owner_pid': 999999,
-        'run_id': 'run-antiga',
+        'run_id': 'run-ativa',
         'worktree': str(wt),
         'commit': 'abc',
         'estado': 'rodando',
@@ -338,26 +420,37 @@ def test_panel_restart_recovers_lost_supervision(tmp_path):
             {'key': 'spectator', 'nome': 'Espectadores (MEL-0133)', 'estado': 'pendente', 'duracao_s': 0.0, 'detalhe': '', 'subetapas': []},
             {'key': 'frontend', 'nome': 'Frontend (lint, testes e build)', 'estado': 'pendente', 'duracao_s': 0.0, 'detalhe': '', 'subetapas': []},
         ],
-    }), encoding='utf-8')
+    })
+    state_file = state_dir / 'state.json'
+    state_file.write_text(initial_payload, encoding='utf-8')
 
+    # Instanciar segunda vez NÃO pode regravar state.json nem criar history.json
     sup = TestSupervisor(
         default_repo_root=wt,
+        allowed_worktrees_root=allowed,
         state_dir=state_dir,
         session_checker=lambda: GuardResult('idle'),
         git_head_fn=lambda _: 'abc',
     )
+    assert state_file.read_text(encoding='utf-8') == initial_payload
+    assert not (state_dir / 'history.json').exists()
+    assert sup.snapshot()['estado'] == 'rodando'
+
+    # Recuperação explícita (chamada só na inicialização do painel) marca supervisao_perdida
+    assert sup.recover_stale_run() is True
     snap = sup.snapshot()
     assert snap['estado'] == 'supervisao_perdida'
     assert snap['etapas'][1]['estado'] == 'interrompido'
     assert snap['pode_iniciar'] is True
-    assert snap['historico'][0]['run_id'] == 'run-antiga'
+    assert snap['historico'][0]['run_id'] == 'run-ativa'
 
 
 def test_log_buffer_is_bounded(tmp_path):
-    wt = _make_worktree(tmp_path)
+    wt, allowed = _make_worktree(tmp_path)
     many_lines = [f'linha {i}\n' for i in range(MAX_LOG_LINES + 200)]
     sup = TestSupervisor(
         default_repo_root=wt,
+        allowed_worktrees_root=allowed,
         state_dir=tmp_path / 'state',
         session_checker=lambda: GuardResult('idle'),
         popen_fn=lambda cmd, cwd, env: FakeProc(lines=many_lines, rc=0),
@@ -369,7 +462,7 @@ def test_log_buffer_is_bounded(tmp_path):
 
 
 def test_failed_stage_marks_run_failed_and_not_approved(tmp_path):
-    wt = _make_worktree(tmp_path)
+    wt, allowed = _make_worktree(tmp_path)
 
     def popen(cmd, cwd, env):
         stage = cmd[cmd.index('--only') + 1]
@@ -377,6 +470,7 @@ def test_failed_stage_marks_run_failed_and_not_approved(tmp_path):
 
     sup = TestSupervisor(
         default_repo_root=wt,
+        allowed_worktrees_root=allowed,
         state_dir=tmp_path / 'state',
         session_checker=lambda: GuardResult('idle'),
         popen_fn=popen,
@@ -391,7 +485,7 @@ def test_failed_stage_marks_run_failed_and_not_approved(tmp_path):
 
 
 def test_race_between_start_check_and_stage_spawn_blocks_without_spawning(tmp_path):
-    wt = _make_worktree(tmp_path)
+    wt, allowed = _make_worktree(tmp_path)
     calls = {'n': 0}
     spawned = []
 
@@ -403,6 +497,7 @@ def test_race_between_start_check_and_stage_spawn_blocks_without_spawning(tmp_pa
 
     sup = TestSupervisor(
         default_repo_root=wt,
+        allowed_worktrees_root=allowed,
         state_dir=tmp_path / 'state',
         session_checker=checker,
         popen_fn=lambda cmd, cwd, env: spawned.append(cmd) or FakeProc(),
@@ -411,4 +506,3 @@ def test_race_between_start_check_and_stage_spawn_blocks_without_spawning(tmp_pa
     assert sup.start()['ok']
     _wait_until(lambda: sup.snapshot()['estado'] == 'interrompido_sessao')
     assert spawned == []
-

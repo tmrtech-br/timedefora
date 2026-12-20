@@ -12,6 +12,8 @@ Regras de segurança:
 """
 from __future__ import annotations
 
+import ctypes
+import hashlib
 import importlib.util
 import json
 import os
@@ -55,6 +57,11 @@ STAGES: tuple[tuple[str, str], ...] = (
 
 ACTIVE_STATES = frozenset({'rodando', 'pausando'})
 RESUMABLE_STATES = frozenset({'pausado', 'interrompido_sessao', 'interrompido_indisponivel'})
+_TRUSTED_REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_WORKTREES_ROOT = Path(os.environ.get('TDF_WORKTREES_ROOT') or r'E:\LocadoraOnline\_worktrees')
+
+_TRUSTED_CHECKER_LOCK = threading.Lock()
+_TRUSTED_CHECKER_CACHE: dict[tuple[str, int], Callable[[], object]] = {}
 
 
 @dataclass
@@ -77,16 +84,64 @@ def _canonical_path_str(path: Path | str) -> str:
     return norm.casefold()
 
 
-def validate_worktree(repo_root: Path | str) -> Path:
-    """Valida que o diretório é um worktree isolado válido e nunca a pasta de produção."""
+def _is_link_or_junction(path: Path) -> bool:
+    """Detecta symlink ou junction/reparse point do Windows."""
+    try:
+        if path.is_symlink():
+            return True
+        st = path.lstat()
+        return bool(getattr(st, 'st_file_attributes', 0) & 0x400)
+    except OSError:
+        return False
+
+
+def _is_remote_or_unc(text: str) -> bool:
+    if text.startswith(('\\\\', '//')):
+        return True
+    if WIN:
+        drive = os.path.splitdrive(text)[0]
+        if drive:
+            try:
+                return ctypes.windll.kernel32.GetDriveTypeW(drive + '\\') == 4
+            except Exception:
+                return False
+    return False
+
+
+def validate_worktree(repo_root: Path | str, *, allowed_root: Path | str | None = None) -> Path:
+    """Valida que o diretório está dentro da pasta permitida de worktrees (sem traversal, UNC, junction ou produção)."""
     text = str(repo_root or '').strip()
     if not text:
         raise ValueError('Informe o diretório do worktree de desenvolvimento.')
+    if _is_remote_or_unc(text):
+        raise ValueError('Caminhos de rede (UNC ou unidade mapeada) não são permitidos como worktree.')
     candidate = Path(text)
     if not candidate.is_absolute():
         raise ValueError('O caminho do worktree deve ser absoluto.')
-    if candidate.is_symlink():
-        raise ValueError('Links simbólicos não são aceitos como worktree.')
+    if '..' in candidate.parts:
+        raise ValueError('Traversal de diretório ("..") não é permitido no caminho do worktree.')
+    if any(part.casefold() == 'locaplay' for part in candidate.parts):
+        raise ValueError('Execução recusada em caminho de produção (locaplay). Use um worktree isolado.')
+
+    base_root = Path(allowed_root) if allowed_root is not None else DEFAULT_WORKTREES_ROOT
+    if _is_link_or_junction(base_root):
+        raise ValueError('A pasta raiz de worktrees não pode ser link simbólico ou junction.')
+    try:
+        allowed_resolved = base_root.resolve(strict=True)
+    except OSError:
+        raise ValueError('Pasta permitida de worktrees indisponível.') from None
+    if not allowed_resolved.is_dir():
+        raise ValueError('Pasta permitida de worktrees inválida.')
+
+    # Recusa symlinks e junctions em qualquer componente do caminho informado antes de resolver
+    cur = candidate
+    for _ in range(len(candidate.parts)):
+        if _is_link_or_junction(cur):
+            raise ValueError('Links simbólicos e junctions não são aceitos no caminho do worktree.')
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+
     try:
         resolved = candidate.resolve(strict=True)
     except OSError:
@@ -94,15 +149,17 @@ def validate_worktree(repo_root: Path | str) -> Path:
     if not resolved.is_dir():
         raise ValueError('O caminho do worktree deve ser uma pasta.')
 
-    canon = _canonical_path_str(resolved)
-    prod_canon = _canonical_path_str(r'E:\LocadoraOnline\locaplay')
-    if canon == prod_canon or canon.endswith('/locaplay'):
-        raise ValueError('Execução recusada na pasta de produção (locaplay). Use um worktree isolado.')
+    if any(part.casefold() == 'locaplay' for part in resolved.parts):
+        raise ValueError('Execução recusada em caminho de produção (locaplay). Use um worktree isolado.')
+    if resolved == allowed_resolved or not resolved.is_relative_to(allowed_resolved):
+        raise ValueError(f'Worktree fora da pasta permitida ({allowed_resolved}).')
 
-    if not (resolved / '.git').exists():
+    git_entry = resolved / '.git'
+    if not git_entry.exists() or _is_link_or_junction(git_entry):
         raise ValueError('A pasta informada não é um repositório ou worktree Git válido.')
-    script = resolved / 'scripts' / 'ci_local.py'
-    if not script.is_file() or script.is_symlink():
+    scripts_dir = resolved / 'scripts'
+    script = scripts_dir / 'ci_local.py'
+    if _is_link_or_junction(scripts_dir) or not script.is_file() or _is_link_or_junction(script):
         raise ValueError('scripts/ci_local.py não encontrado no worktree informado.')
     return resolved
 
@@ -112,15 +169,36 @@ def default_state_dir() -> Path:
     return base / 'TimedeforaTest' / 'painel-supervisor'
 
 
-def _load_ci_local_checker(repo_root: Path):
-    """Carrega check_active_game_session de scripts/ci_local.py sem importar produção."""
-    script = repo_root / 'scripts' / 'ci_local.py'
-    spec = importlib.util.spec_from_file_location('_painel_ci_local_guard', script)
-    if spec is None or spec.loader is None:
-        raise RuntimeError('Não foi possível carregar o verificador de sessão.')
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.check_active_game_session
+def load_trusted_session_checker(trusted_repo_root: Path | None = None):
+    """Carrega check_active_game_session apenas do repositório confiável do painel, nunca do worktree sob teste."""
+    base = (trusted_repo_root or _TRUSTED_REPO_ROOT).resolve(strict=True)
+    scripts_dir = base / 'scripts'
+    script = scripts_dir / 'ci_local.py'
+    if _is_link_or_junction(scripts_dir) or not script.is_file() or _is_link_or_junction(script):
+        raise RuntimeError('Verificador confiável de sessão (scripts/ci_local.py) indisponível.')
+    key = (str(script), script.stat().st_mtime_ns)
+    with _TRUSTED_CHECKER_LOCK:
+        cached = _TRUSTED_CHECKER_CACHE.get(key)
+        if cached is not None:
+            return cached
+        mod_id = hashlib.sha256(str(script).encode('utf-8')).hexdigest()[:12]
+        spec = importlib.util.spec_from_file_location(f'_painel_trusted_guard_{mod_id}', script)
+        if spec is None or spec.loader is None:
+            raise RuntimeError('Não foi possível carregar o verificador confiável de sessão.')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        fn = mod.check_active_game_session
+        _TRUSTED_CHECKER_CACHE[key] = fn
+        return fn
+
+
+def check_trusted_game_session(trusted_repo_root: Path | None = None) -> GuardResult:
+    """Consulta somente leitura de sessão ativa usando exclusivamente o repositório confiável (sem estado em disco)."""
+    try:
+        checker = load_trusted_session_checker(trusted_repo_root)
+        return _normalize_guard(checker())
+    except Exception:
+        return GuardResult(status='unknown', reasons=['Falha ao consultar sinais de sessão ativa.'])
 
 
 def _normalize_guard(raw) -> GuardResult:
@@ -229,6 +307,8 @@ class TestSupervisor:
         self,
         *,
         default_repo_root: Path | None = None,
+        allowed_worktrees_root: Path | None = None,
+        trusted_repo_root: Path | None = None,
         state_dir: Path | None = None,
         session_checker: Callable[[], object] | None = None,
         popen_fn: Callable[[list[str], Path, dict[str, str]], object] | None = None,
@@ -237,7 +317,9 @@ class TestSupervisor:
         during_poll_seconds: float = 2.0,
         git_head_fn: Callable[[Path], str] = _git_head,
     ):
-        self.default_repo_root = default_repo_root or Path(__file__).resolve().parents[2]
+        self.default_repo_root = default_repo_root or _TRUSTED_REPO_ROOT
+        self.allowed_worktrees_root = Path(allowed_worktrees_root) if allowed_worktrees_root is not None else DEFAULT_WORKTREES_ROOT
+        self.trusted_repo_root = Path(trusted_repo_root) if trusted_repo_root is not None else _TRUSTED_REPO_ROOT
         self.state_dir = Path(state_dir) if state_dir is not None else default_state_dir()
         self._session_checker = session_checker
         self._popen_fn = popen_fn or _default_popen
@@ -357,8 +439,11 @@ class TestSupervisor:
         if isinstance(data.get('guarda'), dict):
             self._guard_info = data['guarda']
 
-        # Se o painel foi reiniciado enquanto uma execução constava ativa, a supervisão foi perdida.
-        if self._state in ACTIVE_STATES:
+    def recover_stale_run(self) -> bool:
+        """Marca execução órfã como supervisão perdida; chamado explicitamente apenas na inicialização do painel."""
+        with self._lock:
+            if self._state not in ACTIVE_STATES or (self._worker is not None and self._worker.is_alive()):
+                return False
             self._state = 'supervisao_perdida'
             self._result = 'Supervisão perdida'
             self._approved = False
@@ -370,6 +455,7 @@ class TestSupervisor:
                     st['detalhe'] = 'Supervisão perdida após reinício do painel.'
             self._append_history_locked()
             self._persist_locked()
+            return True
 
     def _append_history_locked(self) -> None:
         if not self._run_id:
@@ -395,13 +481,16 @@ class TestSupervisor:
 
     # ---- guarda de sessão (fail-closed, sem override) --------------------------------------------
 
-    def _run_session_check(self, repo_root: Path | None = None) -> GuardResult:
+    def _validate_wt(self, target: Path | str) -> Path:
+        return validate_worktree(target, allowed_root=self.allowed_worktrees_root)
+
+    def _run_session_check(self) -> GuardResult:
         try:
-            checker = self._session_checker
-            if checker is None:
-                root = repo_root or validate_worktree(self.default_repo_root)
-                checker = _load_ci_local_checker(root)
-            res = _normalize_guard(checker())
+            if self._session_checker is not None:
+                res = _normalize_guard(self._session_checker())
+            else:
+                # Carrega exclusivamente do repositório confiável do painel, nunca do worktree sob teste.
+                res = check_trusted_game_session(self.trusted_repo_root)
         except Exception:
             res = GuardResult(status='unknown', reasons=['Falha ao consultar sinais de sessão ativa.'])
         now_iso = datetime.now(timezone.utc).isoformat(timespec='seconds')
@@ -415,13 +504,12 @@ class TestSupervisor:
         return res
 
     def check_guard(self, worktree: str | None = None) -> dict:
-        root: Path | None = None
         if worktree:
             try:
-                root = validate_worktree(worktree)
+                self._validate_wt(worktree)
             except ValueError as exc:
                 return {'status': 'unknown', 'reasons': [str(exc)], 'pode_executar': False}
-        res = self._run_session_check(root)
+        res = self._run_session_check()
         return {
             'status': res.status,
             'reasons': list(res.reasons),
@@ -453,15 +541,24 @@ class TestSupervisor:
 
     # ---- comandos públicos -----------------------------------------------------------------------
 
+    def _join_finishing_worker(self) -> None:
+        """Aguarda brevemente o término do finally da thread anterior quando o estado já deixou de estar ativo."""
+        with self._lock:
+            worker = self._worker if self._state not in ACTIVE_STATES else None
+        if worker is not None and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=2.0)
+
     def start(self, *, worktree: str | None = None) -> dict:
         target_input = worktree if worktree is not None else str(self.default_repo_root)
         try:
-            resolved = validate_worktree(target_input)
+            resolved = self._validate_wt(target_input)
         except ValueError as exc:
             return {'ok': False, 'mensagem': str(exc)}
 
-        # Verificação fail-closed antes de reservar o estado
-        guard = self._run_session_check(resolved)
+        self._join_finishing_worker()
+
+        # Verificação fail-closed antes de reservar o estado (usando guard confiável)
+        guard = self._run_session_check()
         if guard.status != 'idle':
             motivo = '; '.join(guard.reasons) or 'Verificação de sessão indisponível.'
             with self._lock:
@@ -523,6 +620,7 @@ class TestSupervisor:
             return {'ok': True, 'mensagem': self._message}
 
     def resume(self) -> dict:
+        self._join_finishing_worker()
         with self._lock:
             if self._state in ACTIVE_STATES or (self._worker is not None and self._worker.is_alive()):
                 return {'ok': False, 'mensagem': 'A execução já está em andamento.'}
@@ -535,12 +633,12 @@ class TestSupervisor:
             return {'ok': False, 'mensagem': 'Todas as etapas já foram concluídas.'}
 
         try:
-            resolved = validate_worktree(worktree_str)
+            resolved = self._validate_wt(worktree_str)
         except ValueError as exc:
             return {'ok': False, 'mensagem': str(exc)}
 
         # Revalidar guarda de sessão antes de qualquer retomada (fail-closed)
-        guard = self._run_session_check(resolved)
+        guard = self._run_session_check()
         if guard.status != 'idle':
             motivo = '; '.join(guard.reasons) or 'Verificação de sessão indisponível.'
             msg = (
@@ -648,7 +746,7 @@ class TestSupervisor:
                     stage_key, stage_name = STAGES[idx]
 
                 # Checagem fail-closed antes de cada etapa (também protege contra corrida antes de spawn)
-                guard = self._run_session_check(repo_root)
+                guard = self._run_session_check()
                 if guard.status != 'idle':
                     self._handle_guard_interruption(idx, guard)
                     return
@@ -769,7 +867,7 @@ class TestSupervisor:
                     break
                 if self._clock() >= next_guard_at:
                     next_guard_at = self._clock() + self._during_poll_seconds
-                    guard = self._run_session_check(repo_root)
+                    guard = self._run_session_check()
                     if guard.status != 'idle':
                         interrupted_guard = guard
                         terminate_own_process_tree(proc, ctime)

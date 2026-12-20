@@ -11,9 +11,12 @@ Regras de segurança:
 """
 from __future__ import annotations
 
+import hashlib
 import inspect
 import os
+import secrets
 import sys
+import time
 from pathlib import Path
 from threading import Lock
 from typing import Callable
@@ -21,6 +24,8 @@ from typing import Callable
 from . import logs
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_PLAN_TTL_S = 300.0
+MAX_PLANS = 16
 
 
 def _ensure_installer_importable() -> None:
@@ -103,6 +108,8 @@ class BackupService:
         in_test_mode: bool | None = None,
         default_root: Path | None = None,
         installer_hooks=None,
+        plan_ttl_s: float = DEFAULT_PLAN_TTL_S,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self._lock = Lock()
         self._status_lock = Lock()
@@ -116,6 +123,9 @@ class BackupService:
         self._in_test_mode = in_test_mode
         self._default_root = default_root or Path(r'E:\LocadoraOnline')
         self._installer_hooks = installer_hooks
+        self._plan_ttl_s = max(1.0, float(plan_ttl_s))
+        self._clock = clock
+        self._plans: dict[str, dict] = {}
         self._last_status: dict = {
             'rodando': False,
             'operacao': '',
@@ -174,8 +184,8 @@ class BackupService:
     def _check_session_idle(self) -> tuple[bool, str]:
         if self._session_checker is None:
             try:
-                from .test_supervisor import TestSupervisor
-                res = TestSupervisor().check_guard()
+                from .test_supervisor import check_trusted_game_session
+                res = check_trusted_game_session()
                 status, reasons = _normalize_session_guard(res)
             except Exception:
                 return False, 'Não foi possível verificar se há sessão de jogo ativa (bloqueio preventivo).'
@@ -190,6 +200,59 @@ class BackupService:
         if status == 'active':
             return False, f'Operação bloqueada: há sessão de jogo ativa ({detail}).'
         return False, f'Operação bloqueada: verificação de sessão indisponível ({detail}).'
+
+    @staticmethod
+    def _plan_fingerprint(backup: str, resolved_root: str, scope: str) -> str:
+        """Assinatura determinística do alvo conferido (sem armazenar senha)."""
+        b_path = Path(backup)
+        r_path = Path(resolved_root)
+        try:
+            b_canon = str(b_path.resolve()).casefold()
+        except OSError:
+            b_canon = os.path.abspath(backup).casefold()
+        try:
+            r_canon = str(r_path.resolve()).casefold()
+        except OSError:
+            r_canon = os.path.abspath(resolved_root).casefold()
+        try:
+            st = b_path.stat()
+            stat_sig = f'{st.st_mtime_ns}:{st.st_size}:{int(b_path.is_file())}'
+        except OSError:
+            stat_sig = 'missing'
+        payload = f'{b_canon}|{r_canon}|{scope}|{stat_sig}'.encode('utf-8')
+        return hashlib.sha256(payload).hexdigest()
+
+    def _issue_plan(self, backup: str, resolved_root: str, scope: str) -> str:
+        now = self._clock()
+        fp = self._plan_fingerprint(backup, resolved_root, scope)
+        plan_id = secrets.token_urlsafe(24)
+        with self._status_lock:
+            expired = [pid for pid, item in self._plans.items() if now > item['expires_at']]
+            for pid in expired:
+                self._plans.pop(pid, None)
+            while len(self._plans) >= MAX_PLANS:
+                oldest = next(iter(self._plans))
+                self._plans.pop(oldest, None)
+            self._plans[plan_id] = {'fingerprint': fp, 'expires_at': now + self._plan_ttl_s}
+        return plan_id
+
+    def _consume_plan(self, plan_id: str, backup: str, resolved_root: str, scope: str) -> tuple[bool, str]:
+        pid = str(plan_id or '').strip()
+        if not pid:
+            return False, 'Plano de restauração ausente. Execute "Conferir restauração" antes de restaurar.'
+        now = self._clock()
+        fp = self._plan_fingerprint(backup, resolved_root, scope)
+        with self._status_lock:
+            entry = self._plans.get(pid)
+            if entry is None:
+                return False, 'Plano de restauração inválido ou já utilizado. Execute "Conferir restauração" novamente.'
+            if now > entry['expires_at']:
+                self._plans.pop(pid, None)
+                return False, 'O plano de restauração expirou. Execute "Conferir restauração" novamente.'
+            if entry['fingerprint'] != fp:
+                return False, 'Os parâmetros ou o arquivo de backup mudaram após a conferência. Execute "Conferir restauração" novamente.'
+            self._plans.pop(pid, None)
+        return True, ''
 
     def _build_hooks(self, hooks_factory, *, allow_service_start: bool):
         base = self._installer_hooks
@@ -378,8 +441,11 @@ class BackupService:
                     f'{len(newer_secrets)} segredo(s) (.dpapi) mais novos ou sem data confiável serão preservados, '
                     'salvo confirmação explícita para sobrescrever.'
                 )
+            plan_id = self._issue_plan(backup, resolved_root, scope)
             res = {
                 'ok': True,
+                'plano_id': plan_id,
+                'plano_expira_em_s': int(self._plan_ttl_s),
                 'mensagem': 'Plano de restauração conferido. Nenhum arquivo foi gravado.',
                 'modo_arquivo': str(header.get('mode') or scope),
                 'criado_em': str(header.get('created') or ''),
@@ -466,6 +532,7 @@ class BackupService:
         scope: str = 'sistema',
         *,
         confirmed: bool = False,
+        plan_id: str = '',
         overwrite_newer_secrets: bool = False,
         confirm_start_services: bool = False,
         confirm_check_api: bool = False,
@@ -484,6 +551,11 @@ class BackupService:
         idle_ok, idle_msg = self._check_session_idle()
         if not idle_ok:
             return {'ok': False, 'bloqueado': True, 'mensagem': idle_msg}
+
+        # Valida e consome o plano conferido (uso único, com TTL e assinatura do arquivo/raiz/modo)
+        plan_ok, plan_msg = self._consume_plan(plan_id, backup, resolved_root, scope)
+        if not plan_ok:
+            return {'ok': False, 'mensagem': plan_msg}
 
         if not self._lock.acquire(blocking=False):
             return {'ok': False, 'mensagem': 'Já existe uma operação de backup em andamento.'}

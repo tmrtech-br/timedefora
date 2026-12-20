@@ -48,12 +48,14 @@ def test_validate_branch_and_sanitize_url():
 
 
 def test_production_path_is_blocked_on_all_operations(tmp_path):
+    allowed = tmp_path / '_worktrees'
+    allowed.mkdir()
     prod = tmp_path / 'locaplay'
     (prod / 'scripts').mkdir(parents=True)
     (prod / '.git').mkdir()
     (prod / 'scripts' / 'ci_local.py').write_text('# prod\n', encoding='utf-8')
 
-    svc = GitFlowService(default_worktree=prod)
+    svc = GitFlowService(default_worktree=prod, allowed_worktrees_root=allowed)
     assert not svc.inspect()['ok']
     assert not svc.create_branch(str(prod), 'fase4/googleai-451')['ok']
     assert not svc.push_branch(str(prod))['ok']
@@ -62,6 +64,7 @@ def test_production_path_is_blocked_on_all_operations(tmp_path):
 
 def test_real_disposable_repo_create_branch_and_push_without_force(tmp_path):
     wt, remote = _init_disposable_repo(tmp_path)
+    allowed = tmp_path / '_worktrees'
     recorded_cmds: list[list[str]] = []
     gh_logged_in = {'ok': False}
 
@@ -73,7 +76,7 @@ def test_real_disposable_repo_create_branch_and_push_without_force(tmp_path):
             return CmdResult(1, '', 'unexpected gh call')
         return _default_run_cmd(args, cwd, timeout)
 
-    svc = GitFlowService(default_worktree=wt, run_cmd=runner)
+    svc = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, run_cmd=runner)
 
     # 1) Criar branch local funciona SEM login gh e recusa main ou branch duplicada
     assert not svc.create_branch(str(wt), 'main')['ok']
@@ -109,13 +112,14 @@ def test_real_disposable_repo_create_branch_and_push_without_force(tmp_path):
 
 def test_push_and_pr_blocked_on_main(tmp_path):
     wt, _ = _init_disposable_repo(tmp_path)
+    allowed = tmp_path / '_worktrees'
 
     def runner(args: list[str], cwd: Path, timeout: int = 30) -> CmdResult:
         if args[0] == 'gh':
             return CmdResult(0, 'Logged in to github.com account devuser', '')
         return _default_run_cmd(args, cwd, timeout)
 
-    svc = GitFlowService(default_worktree=wt, run_cmd=runner)
+    svc = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, run_cmd=runner)
     r_push = svc.push_branch(str(wt))
     assert not r_push['ok'] and 'main' in r_push['mensagem']
     r_pr = svc.open_pr(str(wt), title='Alteracao', urgent=True, confirm_urgent=True, urgent_reason='motivo')
@@ -124,6 +128,7 @@ def test_push_and_pr_blocked_on_main(tmp_path):
 
 def test_open_pr_gate_requires_local_test_or_confirmed_urgent_and_never_labels_or_merges(tmp_path):
     wt, _ = _init_disposable_repo(tmp_path)
+    allowed = tmp_path / '_worktrees'
     subprocess.run(['git', '-C', str(wt), 'checkout', '-b', 'fase4/googleai-451'], check=True, capture_output=True)
     head = subprocess.run(['git', '-C', str(wt), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
     gh_calls: list[list[str]] = []
@@ -139,7 +144,7 @@ def test_open_pr_gate_requires_local_test_or_confirmed_urgent_and_never_labels_o
 
     # Sem teste local aprovado -> bloqueado
     sup = FakeSupervisor(approved_commit=None)
-    svc = GitFlowService(default_worktree=wt, supervisor=sup, run_cmd=runner)
+    svc = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, supervisor=sup, run_cmd=runner)
     blocked = svc.open_pr(str(wt), title='Card 451: painel de testes')
     assert not blocked['ok'] and blocked.get('bloqueado') is True
 
@@ -173,6 +178,7 @@ def test_open_pr_gate_requires_local_test_or_confirmed_urgent_and_never_labels_o
 
 def test_actions_status_defaults_to_unavailable_and_parses_reliable_billing(tmp_path):
     wt, _ = _init_disposable_repo(tmp_path)
+    allowed = tmp_path / '_worktrees'
 
     # 1) Erro de permissão / cobrança -> indisponível
     def runner_403(args, cwd, timeout=30):
@@ -182,7 +188,7 @@ def test_actions_status_defaults_to_unavailable_and_parses_reliable_billing(tmp_
             return CmdResult(1, '', 'HTTP 403')
         return _default_run_cmd(args, cwd, timeout)
 
-    s1 = GitFlowService(default_worktree=wt, run_cmd=runner_403).actions_status(str(wt))
+    s1 = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, run_cmd=runner_403).actions_status(str(wt))
     assert s1['ok'] and s1['disponivel'] is False and 'indisponível' in s1['rotulo']
 
     # 2) Resposta confiável com franquia e uso -> estimativa
@@ -193,5 +199,5 @@ def test_actions_status_defaults_to_unavailable_and_parses_reliable_billing(tmp_
             return CmdResult(0, json.dumps({'included_minutes': 2000, 'total_minutes_used': 350}), '')
         return _default_run_cmd(args, cwd, timeout)
 
-    s2 = GitFlowService(default_worktree=wt, run_cmd=runner_ok).actions_status(str(wt))
+    s2 = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, run_cmd=runner_ok).actions_status(str(wt))
     assert s2['ok'] and s2['disponivel'] is True and s2['minutos_restantes'] == 1650

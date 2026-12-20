@@ -52,7 +52,9 @@ class PainelServer(ThreadingHTTPServer):
         with self._svc_lock:
             if self._test_supervisor is None:
                 from .test_supervisor import TestSupervisor
-                self._test_supervisor = TestSupervisor()
+                sup = TestSupervisor()
+                sup.recover_stale_run()
+                self._test_supervisor = sup
             return self._test_supervisor
 
     def get_git_flow(self):
@@ -63,6 +65,7 @@ class PainelServer(ThreadingHTTPServer):
                 if sup is None:
                     from .test_supervisor import TestSupervisor
                     sup = TestSupervisor()
+                    sup.recover_stale_run()
                     self._test_supervisor = sup
                 self._git_flow = GitFlowService(supervisor=sup)
             return self._git_flow
@@ -71,7 +74,11 @@ class PainelServer(ThreadingHTTPServer):
         with self._svc_lock:
             if self._backup_service is None:
                 from .backup_service import BackupService
-                self._backup_service = BackupService()
+                from .test_supervisor import check_trusted_game_session
+                checker = (self._test_supervisor.check_guard
+                           if self._test_supervisor is not None
+                           else check_trusted_game_session)
+                self._backup_service = BackupService(session_checker=checker)
             return self._backup_service
 
 
@@ -335,6 +342,7 @@ class Handler(BaseHTTPRequestHandler):
                         str(body.get('arquivo', '')), str(body.get('raiz', '')),
                         pwd_str, str(body.get('modo', 'sistema')),
                         confirmed=bool(body.get('confirmado')),
+                        plan_id=str(body.get('plano_id', '')),
                         overwrite_newer_secrets=bool(body.get('sobrescrever_segredos')),
                         confirm_start_services=bool(body.get('confirmar_iniciar_servicos')),
                         confirm_check_api=bool(body.get('confirmar_consultar_api')),

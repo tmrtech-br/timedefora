@@ -175,12 +175,21 @@ def test_restore_requires_explicit_confirmation_and_idle_session(tmp_path):
 def test_restore_never_starts_services_in_test_mode_and_clears_password(tmp_path):
     seen_settings = []
     start_calls = []
+    bak_file = tmp_path / 'backup.tdfbackup'
+    bak_file.write_bytes(b'fake-pack')
 
     class FakeInstaller:
         def __init__(self, config, hooks=None):
             seen_settings.append((config, hooks))
             self.s = config
             self.hooks = hooks
+            self.header = {'mode': config.scope, 'created': '2026-12-20T12:00:00-03:00', 'partial': False}
+            self.packed = False
+            self.newer_files = []
+            self.newer_secrets = []
+
+        def preflight(self):
+            return None
 
         def steps(self):
             def _step():
@@ -200,18 +209,21 @@ def test_restore_never_starts_services_in_test_mode_and_clears_password(tmp_path
         history_dir=tmp_path / 'hist',
         in_test_mode=True,
     )
+    pv = svc.preview_restore(str(bak_file), str(tmp_path / 'root'), 'SenhaUltraSecreta987!', 'sistema')
+    assert pv['ok'] is True and pv['plano_id']
     res = svc.restore(
-        str(tmp_path / 'backup.tdfbackup'),
+        str(bak_file),
         str(tmp_path / 'root'),
         'SenhaUltraSecreta987!',
         'sistema',
         confirmed=True,
+        plan_id=pv['plano_id'],
         confirm_start_services=True,
         confirm_check_api=True,
     )
     assert res['ok'] is True
     assert start_calls == []
-    assert seen_settings[0][0].password == ''
+    assert seen_settings[-1][0].password == ''
     assert 'SenhaUltraSecreta987!' not in json.dumps(res)
     assert 'SenhaUltraSecreta987!' not in json.dumps(svc.status())
     assert 'SenhaUltraSecreta987!' not in json.dumps(svc.history())
@@ -220,11 +232,20 @@ def test_restore_never_starts_services_in_test_mode_and_clears_password(tmp_path
 def test_restore_starts_services_only_with_explicit_confirmation_and_idle_outside_tests(tmp_path):
     events = []
     session_state = {'status': 'idle'}
+    bak_file = tmp_path / 'a.tdfbackup'
+    bak_file.write_bytes(b'fake-pack')
 
     class FakeInstaller:
         def __init__(self, config, hooks=None):
             self.s = config
             self.hooks = hooks
+            self.header = {'mode': config.scope, 'created': '2026-12-20T12:00:00-03:00', 'partial': False}
+            self.packed = False
+            self.newer_files = []
+            self.newer_secrets = []
+
+        def preflight(self):
+            return None
 
         def steps(self):
             def _start():
@@ -243,15 +264,122 @@ def test_restore_starts_services_only_with_explicit_confirmation_and_idle_outsid
     )
 
     # Sem confirm_start_services -> não inicia
-    r1 = svc.restore('C:/bak/a.tdfbackup', str(tmp_path), 'SenhaLongaSegura123!', 'sistema', confirmed=True)
+    pv1 = svc.preview_restore(str(bak_file), str(tmp_path), 'SenhaLongaSegura123!', 'sistema')
+    r1 = svc.restore(str(bak_file), str(tmp_path), 'SenhaLongaSegura123!', 'sistema', confirmed=True, plan_id=pv1['plano_id'])
     assert r1['ok'] and events == []
 
     # Com confirm_start_services + confirm_check_api + idle -> inicia
+    pv2 = svc.preview_restore(str(bak_file), str(tmp_path), 'SenhaLongaSegura123!', 'sistema')
     r2 = svc.restore(
-        'C:/bak/a.tdfbackup', str(tmp_path), 'SenhaLongaSegura123!', 'sistema',
-        confirmed=True, confirm_start_services=True, confirm_check_api=True,
+        str(bak_file), str(tmp_path), 'SenhaLongaSegura123!', 'sistema',
+        confirmed=True, plan_id=pv2['plano_id'], confirm_start_services=True, confirm_check_api=True,
     )
     assert r2['ok'] and events == ['start', 'api']
+
+
+def test_a3_restore_binds_confirmation_to_single_use_non_expired_plan_id(tmp_path):
+    """A3: restaurar exige plano_id válido do conferir, para os mesmos alvo/arquivo, não expirado e de uso único."""
+    bak1 = tmp_path / 'bak1.tdfbackup'
+    bak2 = tmp_path / 'bak2.tdfbackup'
+    bak1.write_bytes(b'conteudo-1')
+    bak2.write_bytes(b'conteudo-2')
+    now = {'t': 100.0}
+
+    class FakeInstaller:
+        def __init__(self, config, hooks=None):
+            self.s = config
+            self.header = {'mode': config.scope, 'created': '2026-12-20T12:00:00-03:00', 'partial': False}
+            self.packed = False
+            self.newer_files = []
+            self.newer_secrets = []
+
+        def preflight(self):
+            return None
+
+        def steps(self):
+            return [('Restaurar', lambda: None)]
+
+    svc = BackupService(
+        FakeInstaller,
+        lambda **kw: SimpleNamespace(**kw, warnings=[], preserved_newer=[], missing=[], report=''),
+        session_checker=lambda: {'status': 'idle', 'reasons': []},
+        history_dir=tmp_path / 'hist',
+        plan_ttl_s=60.0,
+        clock=lambda: now['t'],
+    )
+
+    # 1) Sem plano_id -> recusa
+    r_no_plan = svc.restore(str(bak1), str(tmp_path / 'r1'), 'SenhaLongaSegura123!', 'sistema', confirmed=True)
+    assert not r_no_plan['ok'] and 'plano' in r_no_plan['mensagem'].lower()
+
+    # 2) Plano conferido para bak1/r1/sistema não serve para outro arquivo, outra raiz ou outro modo
+    pv = svc.preview_restore(str(bak1), str(tmp_path / 'r1'), 'SenhaLongaSegura123!', 'sistema')
+    assert pv['ok'] and pv['plano_id']
+    pid = pv['plano_id']
+    assert not svc.restore(str(bak2), str(tmp_path / 'r1'), 'SenhaLongaSegura123!', 'sistema', confirmed=True, plan_id=pid)['ok']
+    assert not svc.restore(str(bak1), str(tmp_path / 'r2'), 'SenhaLongaSegura123!', 'sistema', confirmed=True, plan_id=pid)['ok']
+    assert not svc.restore(str(bak1), str(tmp_path / 'r1'), 'SenhaLongaSegura123!', 'full', confirmed=True, plan_id=pid)['ok']
+
+    # 3) Se o arquivo mudar em disco após o conferir, o plano é recusado
+    bak1.write_bytes(b'conteudo-adulterado-maior')
+    assert not svc.restore(str(bak1), str(tmp_path / 'r1'), 'SenhaLongaSegura123!', 'sistema', confirmed=True, plan_id=pid)['ok']
+
+    # 4) Plano expirado é recusado
+    pv_exp = svc.preview_restore(str(bak1), str(tmp_path / 'r1'), 'SenhaLongaSegura123!', 'sistema')
+    now['t'] += 61.0
+    r_exp = svc.restore(str(bak1), str(tmp_path / 'r1'), 'SenhaLongaSegura123!', 'sistema', confirmed=True, plan_id=pv_exp['plano_id'])
+    assert not r_exp['ok'] and 'expirou' in r_exp['mensagem'].lower()
+
+    # 5) Plano válido funciona uma vez e falha ao ser reutilizado
+    pv_ok = svc.preview_restore(str(bak1), str(tmp_path / 'r1'), 'SenhaLongaSegura123!', 'sistema')
+    r_ok = svc.restore(str(bak1), str(tmp_path / 'r1'), 'SenhaLongaSegura123!', 'sistema', confirmed=True, plan_id=pv_ok['plano_id'])
+    assert r_ok['ok'] is True
+    r_reuse = svc.restore(str(bak1), str(tmp_path / 'r1'), 'SenhaLongaSegura123!', 'sistema', confirmed=True, plan_id=pv_ok['plano_id'])
+    assert not r_reuse['ok']
+
+
+def test_a4_backup_service_default_guard_does_not_instantiate_supervisor_or_corrupt_state(tmp_path, monkeypatch):
+    """A4: BackupService sem session_checker não instancia TestSupervisor nem altera state.json."""
+    from painel import test_supervisor
+
+    state_dir = tmp_path / 'sup-state'
+    state_dir.mkdir()
+    state_file = state_dir / 'state.json'
+    original = json.dumps({'estado': 'rodando', 'run_id': 'run-em-curso'})
+    state_file.write_text(original, encoding='utf-8')
+
+    def _forbid_supervisor(*args, **kwargs):
+        raise AssertionError('BackupService não deve instanciar TestSupervisor')
+
+    monkeypatch.setattr(test_supervisor.TestSupervisor, '__init__', _forbid_supervisor)
+    monkeypatch.setattr(test_supervisor, 'check_trusted_game_session', lambda: test_supervisor.GuardResult('idle'))
+
+    bak = tmp_path / 'bak.tdfbackup'
+    bak.write_bytes(b'ok')
+
+    class FakeInstaller:
+        def __init__(self, config, hooks=None):
+            self.s = config
+            self.header = {'mode': 'sistema', 'created': '2026-12-20T12:00:00-03:00', 'partial': False}
+            self.packed = False
+            self.newer_files = []
+            self.newer_secrets = []
+
+        def preflight(self):
+            return None
+
+        def steps(self):
+            return [('Restaurar', lambda: None)]
+
+    svc = BackupService(
+        FakeInstaller,
+        lambda **kw: SimpleNamespace(**kw, warnings=[], preserved_newer=[], missing=[], report=''),
+        history_dir=tmp_path / 'hist',
+    )
+    pv = svc.preview_restore(str(bak), str(tmp_path / 'r'), 'SenhaLongaSegura123!', 'sistema')
+    res = svc.restore(str(bak), str(tmp_path / 'r'), 'SenhaLongaSegura123!', 'sistema', confirmed=True, plan_id=pv['plano_id'])
+    assert res['ok'] is True
+    assert state_file.read_text(encoding='utf-8') == original
 
 
 def _create_test_pack(pack_path: Path, password: str, scope: str = 'sistema') -> None:

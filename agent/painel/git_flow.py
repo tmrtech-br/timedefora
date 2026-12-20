@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import logs
-from .test_supervisor import NO_WINDOW, validate_worktree
+from .test_supervisor import DEFAULT_WORKTREES_ROOT, NO_WINDOW, validate_worktree
 
 FORBIDDEN_BRANCHES = frozenset({'main', 'master', 'head', 'origin/main', 'origin/master'})
 BRANCH_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._/\-]{1,80}$')
@@ -78,16 +78,18 @@ class GitFlowService:
         self,
         *,
         default_worktree: Path | None = None,
+        allowed_worktrees_root: Path | None = None,
         supervisor=None,
         run_cmd: Callable[[list[str], Path, int], CmdResult] = _default_run_cmd,
     ):
         self.default_worktree = default_worktree or Path(__file__).resolve().parents[2]
+        self.allowed_worktrees_root = Path(allowed_worktrees_root) if allowed_worktrees_root is not None else DEFAULT_WORKTREES_ROOT
         self._supervisor = supervisor
         self._run_cmd = run_cmd
 
     def _resolve_wt(self, worktree: str | None) -> Path:
         target = worktree if worktree is not None and str(worktree).strip() else str(self.default_worktree)
-        return validate_worktree(target)
+        return validate_worktree(target, allowed_root=self.allowed_worktrees_root)
 
     def _git(self, wt: Path, *args: str, timeout: int = 20) -> CmdResult:
         return self._run_cmd(['git', '-C', str(wt), *args], wt, timeout)

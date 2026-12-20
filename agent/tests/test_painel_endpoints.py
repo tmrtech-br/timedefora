@@ -35,13 +35,15 @@ def _csrf_headers(srv: server.PainelServer, token: str = 'tok-csrf') -> dict[str
 
 @pytest.fixture()
 def painel_srv(tmp_path):
-    wt = tmp_path / '_worktrees' / 'wt-srv'
+    allowed = tmp_path / '_worktrees'
+    wt = allowed / 'wt-srv'
     (wt / 'scripts').mkdir(parents=True)
     (wt / '.git').write_text('gitdir: ../.git/worktrees/wt-srv', encoding='utf-8')
     (wt / 'scripts' / 'ci_local.py').write_text('# stub\n', encoding='utf-8')
 
     sup = TestSupervisor(
         default_repo_root=wt,
+        allowed_worktrees_root=allowed,
         state_dir=tmp_path / 'sup-state',
         session_checker=lambda: GuardResult('active', ['NVENC ativo']),
         git_head_fn=lambda _: 'abc123456789',
@@ -65,7 +67,7 @@ def painel_srv(tmp_path):
             return CmdResult(1, '', 'HTTP 403')
         return CmdResult(1, '', 'nao simulado')
 
-    gf = GitFlowService(default_worktree=wt, supervisor=sup, run_cmd=fake_cmd)
+    gf = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, supervisor=sup, run_cmd=fake_cmd)
 
     class FakeInstaller:
         def __init__(self, config, hooks=None):
@@ -167,23 +169,47 @@ def test_endpoints_functional_flow_and_no_password_echo(painel_srv, tmp_path):
     adata = json.loads(abody)
     assert adata['ok'] and adata['disponivel'] is False
 
-    # Backup verificar e restaurar exigindo confirmação, sem vazar senha
+    # Backup verificar e restaurar exigindo plano_id conferido e confirmação, sem vazar senha
     pwd = 'SenhaSecretoDoRequest123!'
+    bak = tmp_path / 'a.tdfbackup'
+    bak.write_bytes(b'pack')
     st_v, vbody = _request(
         painel_srv, '/api/backup/verificar', hdr,
-        json.dumps({'arquivo': str(tmp_path / 'a.tdfbackup'), 'raiz': str(tmp_path), 'senha': pwd, 'modo': 'sistema'}).encode(),
+        json.dumps({'arquivo': str(bak), 'raiz': str(tmp_path), 'senha': pwd, 'modo': 'sistema'}).encode(),
     )
     vdata = json.loads(vbody)
     assert st_v == 200 and vdata['ok'] is True
     assert pwd not in vbody.decode('utf-8')
 
-    st_r, rbody = _request(
+    # Restaurar sem plano_id é recusado mesmo com confirmado=True
+    st_r0, rbody0 = _request(
         painel_srv, '/api/backup/restaurar', hdr,
-        json.dumps({'arquivo': str(tmp_path / 'a.tdfbackup'), 'raiz': str(tmp_path), 'senha': pwd, 'modo': 'sistema', 'confirmado': False}).encode(),
+        json.dumps({'arquivo': str(bak), 'raiz': str(tmp_path), 'senha': pwd, 'modo': 'sistema', 'confirmado': True}).encode(),
     )
-    rdata = json.loads(rbody)
-    assert st_r == 200 and rdata['ok'] is False
-    assert pwd not in rbody.decode('utf-8')
+    rdata0 = json.loads(rbody0)
+    assert st_r0 == 200 and rdata0['ok'] is False
+    assert pwd not in rbody0.decode('utf-8')
+
+    # Conferir gera plano_id; restaurar com plano_id passa uma vez e recusa reutilização
+    st_c, cbody = _request(
+        painel_srv, '/api/backup/conferir', hdr,
+        json.dumps({'arquivo': str(bak), 'raiz': str(tmp_path), 'senha': pwd, 'modo': 'sistema'}).encode(),
+    )
+    cdata = json.loads(cbody)
+    assert st_c == 200 and cdata['ok'] is True and cdata['plano_id']
+    st_r1, rbody1 = _request(
+        painel_srv, '/api/backup/restaurar', hdr,
+        json.dumps({'arquivo': str(bak), 'raiz': str(tmp_path), 'senha': pwd, 'modo': 'sistema',
+                    'confirmado': True, 'plano_id': cdata['plano_id']}).encode(),
+    )
+    assert st_r1 == 200 and json.loads(rbody1)['ok'] is True
+    st_r2, rbody2 = _request(
+        painel_srv, '/api/backup/restaurar', hdr,
+        json.dumps({'arquivo': str(bak), 'raiz': str(tmp_path), 'senha': pwd, 'modo': 'sistema',
+                    'confirmado': True, 'plano_id': cdata['plano_id']}).encode(),
+    )
+    assert st_r2 == 200 and json.loads(rbody2)['ok'] is False
+    assert pwd not in rbody1.decode('utf-8')
 
 
 def test_index_html_matches_approved_prototype_v2_and_security_rules():
@@ -198,13 +224,15 @@ def test_index_html_matches_approved_prototype_v2_and_security_rules():
     assert 'Minutos restantes: indisponível' in html
     assert 'Correções comuns seguem em blocos de 3 a 6; urgente pode ir sozinho.' in html
     assert 'Criar branch' in html and 'Enviar ao GitHub' in html and 'Abrir PR' in html
-    # Vista Backup: 4 abas, aviso nuvem/Orca, confirmação de restauração e nota do EXE independente
+    # Vista Backup: 4 abas, aviso nuvem/Orca, confirmação de restauração vinculada ao plano_id e nota do EXE independente
     assert 'id="vista-backup"' in html
     assert 'O banco de dados na nuvem não está incluído. O modo Full exige que o Orca esteja fechado.' in html
     for tab in ('criar', 'restaurar', 'verificar', 'historico'):
         assert f'data-btab="{tab}"' in html
         assert f'id="btab-{tab}"' in html
     assert 'Conferir restauração' in html
+    assert 'invalidarPlanoRestaurar' in html
+    assert 'plano_id: planoId' in html
     assert 'Recuperação em outro PC' in html
     assert 'O aplicativo independente Backup e Restauração continua disponível' in html
     # Segurança na interface: cabeçalho CSRF e nenhum atalho de bypass de sessão
