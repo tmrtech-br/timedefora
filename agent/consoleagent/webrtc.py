@@ -769,12 +769,14 @@ class WebRtcHub:
                  video_fps_adaptive_enabled: bool = False,
                  performance_diagnostics_enabled: bool = False, performance_diagnostics_dir=None,
                  perf_summary_enabled: bool = False, perf_summary_interval_s: float = 10.0,
-                 resource_budget=None, resource_cleanup_timeout=30.0):
+                 resource_budget=None, resource_cleanup_timeout=30.0, video_h264_fallback_limit=2):
         if (type(resource_cleanup_timeout) not in (int, float)
                 or not math.isfinite(resource_cleanup_timeout) or resource_cleanup_timeout <= 0):
             raise ValueError('Timeout de cleanup de orçamento inválido.')
         self.resource_cleanup_timeout = resource_cleanup_timeout
         self.resource_budget = resource_budget  # Opt-in; política calibrada/injetada pelo host.
+        from .video_encoder import FallbackSlots
+        self.fallback_slots = FallbackSlots(video_h264_fallback_limit)
         self.performance_diagnostics_enabled = performance_diagnostics_enabled
         self.performance_diagnostics_dir = performance_diagnostics_dir
         self.perf_summary_enabled = perf_summary_enabled
@@ -1211,6 +1213,9 @@ class WebRtcHub:
                 log.warning('event=h264.mobile_capacity motivo=encoder_incompativel tipo=%s acao=padrao_720p30',
                             type(error).__name__)
                 encoder = encoder_for(codec, max_kbps, **options)
+            from .video_encoder import HardwareH264
+            if isinstance(encoder, HardwareH264):
+                encoder.fallback_slots = self.fallback_slots
             if n12_context is not None:
                 entry['n12_encoders'].append(encoder)
                 if n12_context.get('relay_cap_kbps') is not None:
@@ -1464,6 +1469,8 @@ class WebRtcHub:
                     pass
 
         self._closing.setdefault(console_id, []).append(e)
+        if len(self._closing[console_id]) > 1:
+            log.warning('WebRTC: fechamentos pendentes acumulados quantidade=%s', len(self._closing[console_id]))
         e['closing_task'] = self._close_peer(console_id, e)
 
     def _close_peer(self, console_id, entry):
@@ -1475,7 +1482,8 @@ class WebRtcHub:
             peer_task = entry.get('peer_close_task')
             disposal = entry.get('transport_disposal')
             if disposal is None:
-                if peer_task is None or peer_task.done():
+                if peer_task is None or (peer_task.done() and
+                                         (peer_task.cancelled() or peer_task.exception() is not None)):
                     peer_task = entry['peer_close_task'] = asyncio.create_task(entry['pc'].close())
                     peer_task.add_done_callback(consume)
                 try:
@@ -1536,19 +1544,25 @@ class WebRtcHub:
         async def dispose():
             pc = entry['pc']
             transports = set()
+            senders = {}
             for transceiver in pc.getTransceivers():
                 transports.update((transceiver.sender.transport, transceiver.receiver.transport))
+                senders[id(transceiver.sender)] = transceiver.sender
             if pc.sctp is not None:
                 transports.add(pc.sctp.transport)
             if not transports:
                 raise RuntimeError('Sem transportes WebRTC para comprovar descarte.')
             # ICE deve fechar mesmo se o shutdown DTLS ficar preso no envio.
             results = await asyncio.gather(
+                *(sender.stop() for sender in senders.values() if callable(getattr(sender, 'stop', None))),
                 *(transport.stop() for transport in transports),
                 *(ice.stop() for ice in {transport.transport for transport in transports}),
                 return_exceptions=True)
             if any(isinstance(result, BaseException) for result in results):
                 raise RuntimeError('Falha ao descartar transportes WebRTC.')
+            # Remover somente as referências extras após sender.stop(); uma
+            # codificação ainda em thread conserva o encoder até terminar.
+            entry.get('n12_encoders', []).clear()
             pc.remove_all_listeners()
 
         def consume(task):
@@ -1570,6 +1584,7 @@ class WebRtcHub:
                 except Exception:
                     log.exception('event=n12.cleanup motivo=encoder_nao_encerrado recursos_preservados=true')
                     return
+                entry.get('n12_encoders', []).clear()
                 n12_slot = entry.get('n12_slot')
                 if n12_slot is not None:
                     n12_slot.release()
