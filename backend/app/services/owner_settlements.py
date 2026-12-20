@@ -57,7 +57,8 @@ def refresh(conn, reservation_id) -> None:
     # O estorno reduz a base na mesma proporção do que foi devolvido ao jogador.
     kept, whole = (max(0, total - refunded), total) if total else (1, 1)
     amount = (base * share * kept + 5000 * whole) // (10000 * whole)
-    free = not total and base > 0                   # cupom integral: não há pagamento a esperar
+    if not total and base > 0:
+        payment = True                              # cupom integral: não há pagamento a esperar
     console_approvals = [i['owner_approved_cents'] for i in incidents
                          if i['resolved_at'] and i['owner_fault'] == 'console'
                          and i['owner_approved_cents'] is not None]
@@ -65,7 +66,7 @@ def refresh(conn, reservation_id) -> None:
         status, amount = 'cancelled', 0
     elif any(i['resolved_at'] is None or i['owner_fault'] is None for i in incidents):
         status = 'held'
-    elif console_approvals and (payment or free or refunded > 0):
+    elif console_approvals and (payment or refunded > 0):
         # A decisão administrativa é um teto: o estorno também reduz o aprovado.
         # O teto não libera repasse sem pagamento aprovado ou estorno concluído.
         # No estorno integral, o pagamento já pode estar marcado como refunded.
@@ -75,7 +76,7 @@ def refresh(conn, reservation_id) -> None:
         status, amount = 'cancelled', 0
     elif not incidents and session['end_reason'] in ('failure', 'admin', 'no_show'):
         status = 'held'
-    elif not payment and not free:
+    elif not payment:
         status = 'held'
     else:
         status = 'eligible'
