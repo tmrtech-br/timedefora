@@ -48,3 +48,12 @@ test('queda após vídeo mantém Reconectando ao console com contagem e Reabrind
   assert.equal(retrying.title, 'Reconectando ao console…');
   assert.match(retrying.body, /tentativa 3 de 8/);
 });
+
+
+test('screen recovery keeps the player informed until confirmation', () => {
+  const { screenRecoveryText } = context.exports;
+  assert.match(screenRecoveryText('checking'), /controle continua pausado/i);
+  assert.match(screenRecoveryText('reopening'), /reabrindo/i);
+  assert.match(screenRecoveryText('failed'), /suporte/i);
+  assert.equal(screenRecoveryText('confirmed'), null);
+});

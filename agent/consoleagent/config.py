@@ -122,6 +122,8 @@ class AgentConfig:
     stream_audio: bool = True                  # áudio da saída de som do PC (biblioteca soundcard)
     screen_guard_enabled: bool = False         # protótipo F3; QA simulado, opt-in local
     console_error_guard_enabled: bool = False  # BUG-0042: OCR local e pausa por evidência
+    ps5_recovery_ai_enabled: bool = False
+    ps5_controller_disconnect_trigger_enabled: bool = False
     ps5_disconnect_events_enabled: bool = False
     ps5_disconnect_capture_enabled: bool = False
     ps5_reconnect_reopen_enabled: bool = False
@@ -165,9 +167,13 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     if cfg.ps5_congestion_feedback:
         raise ConfigError('ps5_congestion_feedback deve ser configurado por console em consoles.')
     cfg.api_url = cfg.api_url.rstrip('/')
-    for name in ('ps5_disconnect_events_enabled', 'ps5_disconnect_capture_enabled', 'ps5_reconnect_reopen_enabled'):
+    for name in ('ps5_recovery_ai_enabled', 'ps5_controller_disconnect_trigger_enabled', 'ps5_disconnect_events_enabled', 'ps5_disconnect_capture_enabled', 'ps5_reconnect_reopen_enabled'):
         if type(getattr(cfg, name)) is not bool:
             raise ConfigError(f'{name} deve ser booleano.')
+    if cfg.ps5_recovery_ai_enabled and not cfg.ps5_disconnect_events_enabled:
+        raise ConfigError('ps5_recovery_ai_enabled exige ps5_disconnect_events_enabled.')
+    if cfg.ps5_controller_disconnect_trigger_enabled:
+        raise ConfigError('Gatilho isolado de controle ainda não está disponível.')
     if cfg.ps5_disconnect_capture_enabled and not cfg.ps5_disconnect_events_enabled:
         raise ConfigError('ps5_disconnect_capture_enabled exige ps5_disconnect_events_enabled.')
     if type(cfg.exit_reopen_enabled) is not bool:

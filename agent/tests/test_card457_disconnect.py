@@ -116,6 +116,8 @@ def test_poll_delivers_one_event_per_remote_play_loss(tmp_path):
     rt = ConsoleRuntime.__new__(ConsoleRuntime)
     rt._lock = threading.RLock()
     rt.session_id = 's'
+    rt.cfg = SimpleNamespace(ps5_recovery_ai_enabled=False)
+    rt._screen_recovery = None
     rt._disconnect_observer = DisconnectObserver(True, False, root=tmp_path)
     rt.d = SimpleNamespace(link=SimpleNamespace(frame=lambda: None))
     state = {'streaming': True}

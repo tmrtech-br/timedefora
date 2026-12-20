@@ -68,3 +68,11 @@ export function videoOverlayText(opts: {
     body: `A imagem caiu por um instante e já estamos trazendo de volta. Seu tempo e o controle continuam garantidos. (tentativa ${opts.attempt ?? 1} de ${opts.maxAttempts ?? 8})`,
   };
 }
+
+/** Aviso ao jogador enquanto a tela não foi confirmada após a queda. */
+export function screenRecoveryText(state?: string | null): string | null {
+  if (!state || state === 'confirmed') return null;
+  if (state === 'failed') return 'Não conseguimos confirmar que o jogo voltou. O controle continua pausado; fale com o suporte.';
+  if (state === 'reopening') return 'Estamos reabrindo seu jogo. O controle continua pausado até confirmarmos a imagem.';
+  return 'Estamos conferindo a tela do console. O controle continua pausado até confirmarmos o jogo.';
+}

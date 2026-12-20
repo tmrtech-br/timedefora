@@ -24,7 +24,7 @@ import { useAuth } from '@/lib/auth';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
 import { sessionSecondsLeft, sessionTimeWarning } from '@/lib/sessionClock';
-import { connectionBannerText } from '@/lib/consoleConnectionText';
+import { connectionBannerText, screenRecoveryText } from '@/lib/consoleConnectionText';
 import { installInputSafety, isPlayerButtonBlocked } from '@/lib/input-state';
 import { useFeatures } from '@/lib/features';
 import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keymap';
@@ -39,7 +39,7 @@ type State = { id: string; status: string; game: string; slug?: string; console:
   remaining_seconds: number; input_device: string; simulated: boolean; metrics: StreamMetrics | null; end_reason: string | null;
   profile_guard_enabled?: boolean; profile_generation?: number; profile_state?: string | null; profile_unavailable_since?: string | null;
   console_connection?: { state: string; since: string | null; deadline: string | null; video_generation: number;
-    uncredited_seconds: number; recovery_available: boolean; reopening_game?: boolean; had_video?: boolean };
+    uncredited_seconds: number; recovery_available: boolean; reopening_game?: boolean; had_video?: boolean; screen_recovery?: string | null };
   continued_by?: { reservation_id: string; session_id: string } | null; connection_id?: string | null };
 // Botões do controle (índices do "standard mapping") que nunca são enviados ao console.
 const BLOCKED_PAD: Record<number, string> = { 16: 'PS', 17: 'Touchpad' };
@@ -448,6 +448,7 @@ function Player() {
   const hadVideo = Boolean(s.console_connection?.had_video);
   const showReconnectBanner = reconnecting && hadVideo;
   const banner = connectionBannerText({ hadVideo, reopeningGame: s.console_connection?.reopening_game, reconnectSeconds: reconnectLeft });
+  const screenRecoveryMessage = screenRecoveryText(s.console_connection?.screen_recovery);
   const recoveryAvailable = s.console_connection?.recovery_available ?? s.end_reason === 'failure';
   const warn = ended || reconnecting ? '' : sessionTimeWarning(left);
 
@@ -468,6 +469,7 @@ function Player() {
       {profilePaused && <Alert kind="warn"><span role="status">Aguardando nova confirmação do perfil cadastrado. Imagem e controle permanecem bloqueados. O tempo de espera está sendo registrado.</span></Alert>}
       {s.status === 'active' && profileRestoreFailed && <Alert kind="warn">Perfil reconfirmado. <button className="btn sm" disabled={reclaiming} onClick={playHere}>Retomar imagem e controle</button></Alert>}
       {showReconnectBanner && <Alert kind="warn"><span role="status"><b>{banner.title}</b>. {banner.body}</span></Alert>}
+      {!ended && screenRecoveryMessage && <Alert kind="warn"><span role="status">{screenRecoveryMessage}</span></Alert>}
       {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
         Parte do tempo perdido não coube nesta sessão. Ao encerrar, você poderá remarcar ou pedir o estorno proporcional na sua reserva.</Alert>}
       {takenOver && <Alert kind="warn" dismissible={false}><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
