@@ -83,3 +83,50 @@ python -m unittest discover -s scripts/ops/tests -v
 O harness chama apenas o helper com inicialização e API simuladas, diretórios
 temporários, mutex exclusivo por teste e porta dinâmica diferente de 8000.
 Não executa os launchers reais, Uvicorn, banco, migrações ou consoles.
+
+# Reinício sem administrador
+
+A tarefa do boot "Time de Fora - Iniciar" sobe a API e o ConsoleAgent em outra
+sessão do Windows, e a sessão do usuário recebe "Acesso negado" ao encerrá-los.
+`Vigia-Reinicio.ps1`, iniciado pelo `Iniciar-Tudo.ps1` dentro da própria tarefa,
+faz o reinício a pedido.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Timedefora\Pedir-Reinicio.ps1" -Alvo api     # ou agente
+```
+
+Saída 0: reiniciado e respondendo; 1: recusado ou falhou; 2: vigia parado.
+**Reiniciar derruba as sessões em andamento**; o script não confere isso.
+
+- Pedido: arquivo vazio `api.pedido` ou `agente.pedido` em
+  `%LOCALAPPDATA%\Timedefora\pedidos-reinicio` (acesso só do próprio usuário).
+  Qualquer outro nome ou arquivo com conteúdo é descartado; o conteúdo não é
+  lido. Pedido com mais de 2 minutos, ou anterior ao vigia, é descartado.
+- Um reinício por pedido, sem nova tentativa automática, e no mínimo 60 s entre
+  reinícios do mesmo alvo.
+- API: encerra o vigia `Iniciar-Api.ps1` e o processo dele (PIDs conferidos) e
+  sobe um novo, que relê configuração e consulta as migrações. O agente é
+  identificado pela porta/PID anotado e pela linha de comando. Painel e túnel
+  não são tocados. Processos abertos pelo agente (chiaki-ng) não são encerrados.
+- Porta do agente ocupada por processo desconhecido, ou outro processo de agente
+  além do atual: o pedido é recusado sem encerrar nada. Registro:
+  `logs\reinicio.log`.
+
+## Instalação
+
+1. Fazer backup de `Iniciar-Tudo.ps1` em `%LOCALAPPDATA%\Timedefora`.
+2. Copiar para lá **somente** `Iniciar-Tudo.ps1`, `Servicos.ps1`,
+   `Vigia-Reinicio.ps1` e `Pedir-Reinicio.ps1`.
+3. **Não copiar `Iniciar-Api.ps1`.** O instalado tem ajustes que o repositório
+   não tem (limites do pool do banco, `TURN_CREDENTIAL_TTL_S` e subida pelo
+   `uvicorn_egress.py`). Este pacote não precisa mudá-lo, nem ao
+   `Api-Supervisor.ps1`. Antes de copiar o `Iniciar-Tudo.ps1`, comparar com o
+   instalado, que pode ter mudado.
+4. Reiniciar o computador numa janela sem sessões. Os processos atuais são da
+   tarefa antiga e só assim o vigia sobe com permissão sobre eles. Não rodar o
+   `Iniciar-Tudo.ps1` à mão: o vigia ficaria na sessão errada.
+5. Conferir `logs\reinicio.log` (`vigia de reinicio ativo`).
+
+Rollback: restaurar o `Iniciar-Tudo.ps1` do backup, apagar os três arquivos
+novos e reiniciar o computador.
+
