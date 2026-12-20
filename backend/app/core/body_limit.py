@@ -51,6 +51,8 @@ def _rule(methods: str, regex: str, limit: int | None, reason: str) -> BodyLimit
 # --- com o teto próprio e o motivo. Os valores de arquivo/imagem são conferidos por testes     ---
 # --- contra as constantes dos serviços (backend/tests/test_body_limit.py).                      ---
 BODY_LIMIT_EXCEPTIONS: tuple[BodyLimitRule, ...] = (
+    _rule('POST', r'^/agents/ps5-disconnect-screen$', 300 * KIB,
+          'Análise pontual: imagem em base64 e campos de identificação do evento.'),
     # routers/me.py `upload_avatar`: arquivo de até 2 MiB (multipart).
     _rule('POST', r'^/me/avatar$', 2 * MIB + MULTIPART_OVERHEAD,
           'Upload do avatar do perfil: arquivo de até 2 MiB + multipart.'),

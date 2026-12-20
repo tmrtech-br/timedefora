@@ -1237,6 +1237,47 @@ def agent_active_players(request: Request, authorization: str = Header(default='
     return {'players': {str(r['console_id']): r['username'] for r in rows}}
 
 
+class Ps5DisconnectScreenIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    session_id: uuid.UUID
+    agent_sequence: int = Field(ge=0, le=(1 << 63) - 1, strict=True)
+    image_base64: str = Field(min_length=1, max_length=280000, repr=False)
+
+
+@router.post('/agents/ps5-disconnect-screen')
+def agent_ps5_disconnect_screen(body: Ps5DisconnectScreenIn, authorization: str = Header(default='')):
+    """Somente agente responsável e queda recente; imagem nunca é persistida."""
+    from ..services import ps5_screen_ai
+    if not authorization.startswith('Bearer ') or not authorization[7:].strip():
+        raise AppError(401, 'auth_required', 'Token do agente ausente.')
+    token = authorization[7:].strip()
+    with tx() as conn:
+        agent = one(conn, 'select id from console_agents where credential_hash=%s', (security.sha256(token),))
+        if not agent:
+            raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
+        if get_settings(conn).get('ps5_disconnect_ai_enabled') is not True:
+            raise AppError(503, 'screen_ai_disabled', 'Classificação de tela indisponível.')
+        outage = one(conn, """select o.id from session_console_outages o
+            join game_sessions s on s.id=o.session_id
+            join console_connection_configs c on c.console_id=s.console_id
+            join consoles d on d.id=s.console_id join platforms p on p.id=d.platform_id
+            where s.id=%s and c.agent_id=%s and s.status='active' and p.code='PS5'
+              and o.agent_sequence=%s and o.started_at >= now() - interval '10 minutes'
+              and o.started_at <= now() and o.id=(select z.id from session_console_outages z
+                  where z.session_id=s.id order by z.started_at desc,z.id desc limit 1)""",
+            (body.session_id, agent['id'], body.agent_sequence))
+        if not outage:
+            raise AppError(403, 'screen_event_invalid', 'Evento de desconexão indisponível.')
+        cfg = one(conn, 'select * from ai_provider_config where id=1')
+    image = ps5_screen_ai.prepare(cfg, body.image_base64)
+    # Cota persistente e atômica: quatro chamadas por evento, sessenta por dia UTC.
+    # Erros do provedor também consomem cota; nenhuma resposta é registrada.
+    security.rate_limit(f"ps5-screen-event:{outage['id']}", 4, 86400)
+    day = timeutil.now().strftime('%Y-%m-%d')
+    security.rate_limit(f'ps5-screen-day:{day}', 60, 86400)
+    return ps5_screen_ai.classify_prepared(cfg, image)
+
+
 class HeartbeatIn(BaseModel):
     agent_version: str | None = None
     consoles: list[dict] = []
