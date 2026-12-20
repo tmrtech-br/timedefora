@@ -177,10 +177,19 @@ def login(email: str, password: str, ip: str, ua: str) -> tuple[dict, str, bool]
         raise AppError(429, 'account_locked', 'Conta temporariamente bloqueada por tentativas inválidas. Tente mais tarde.')
     ok = security.verify_password(user['password_hash'], password)
     with tx(actor_id=str(user['id'])) as conn:
+        current = conn.execute('select * from users where id=%s and deleted_at is null for update', (user['id'],)).fetchone()
+        if not current:
+            raise generic
+        if current['locked_until'] and current['locked_until'] > timeutil.now():
+            raise AppError(429, 'account_locked', 'Conta temporariamente bloqueada por tentativas inválidas. Tente mais tarde.')
+        if current['password_hash'] != user['password_hash']:
+            ok = security.verify_password(current['password_hash'], password)
+        user = current
         if not ok:
-            fails = user['failed_login_count'] + 1
-            conn.execute('update users set failed_login_count=%s, locked_until=%s where id=%s',
-                         (fails if fails < MAX_FAILED_LOGINS else 0, n + LOCK_TIME if fails >= MAX_FAILED_LOGINS else None, user['id']))
+            conn.execute('''update users set
+                failed_login_count=case when failed_login_count + 1 >= %s then 0 else failed_login_count + 1 end,
+                locked_until=case when failed_login_count + 1 >= %s then %s else null end
+                where id=%s''', (MAX_FAILED_LOGINS, MAX_FAILED_LOGINS, n + LOCK_TIME, user['id']))
         elif user['status'] in ('suspended', 'deleted'):
             pass
         else:
