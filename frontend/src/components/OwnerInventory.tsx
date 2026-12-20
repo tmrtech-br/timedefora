@@ -8,6 +8,7 @@ import { ApiError, post, put } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
+import { useFeatures } from '@/lib/features';
 import { DataTable, DropdownActions, useAction } from '@/components/admin/common';
 import OwnerDashboard from '@/components/owner/OwnerDashboard';
 import OwnerConsoles from '@/components/owner/OwnerConsoles';
@@ -17,7 +18,7 @@ import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
 
 type Destination = { kind: 'pix' | 'bank'; masked: string; updated_at: string };
-type Payout = { id: string; amount_cents: number; status: string; destination_masked: string | null; paid_at: string | null; proof_url: string | null; game: string };
+type Payout = { id: string; amount_cents: number; status: string; destination_masked: string | null; paid_at: string | null; proof_url: string | null; owner_share_bps?: number; base_cents?: number; game: string };
 const PAYOUT_LABEL: Record<string, string> = { scheduled: 'Agendado', waiting_destination: 'Cadastre seu Pix/conta', awaiting_manual: 'Em pagamento',
   processing: 'Enviando', paid: 'Pago', failed: 'Em análise pela equipe', cancelled: 'Cancelado' };
 
@@ -89,17 +90,19 @@ export default function OwnerInventory() {
 function Payments() {
   const destination = useApi<Destination>('/owner/payout-destination');
   const payouts = useApi<Payout[]>('/owner/payouts', 60000);
+  const features = useFeatures();
+  const sla = features?.owner_payout_sla_text || 'processado manualmente pela equipe conforme o prazo operacional informado no portal';
+  const formatShare = (bps?: number) => bps == null ? '—' : `${(bps / 100).toLocaleString('pt-BR')}%`;
   return <section className="stack" id="recebimento">
     <div className="card stack">
       <h2 style={{ margin: 0 }}>Onde receber</h2>
-      <p className="small muted" style={{ margin: 0 }}>Sua parte de cada sessão concluída sem problemas é enviada para este destino a partir de 10 minutos após o fim
-        da sessão. Pix ou transferência por Pix para a sua conta, sem custo.</p>
+      <p className="small muted" style={{ margin: 0 }}>Sua parte de cada sessão concluída sem problemas é apurada conforme o percentual vigente registrado na data da venda e o repasse é {sla}. Sem chave Pix ou conta cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização.</p>
       {destination.data && <Alert inline kind="ok">Atual: {destination.data.kind === 'pix' ? 'Pix' : 'Conta bancária'} · {destination.data.masked} (desde {dateTime(destination.data.updated_at)})</Alert>}
       <PayoutForm onSaved={destination.reload} />
     </div>
     <div className="card stack"><h2 style={{ margin: 0 }}>Meus repasses</h2>
       <DataTable limit={10} rows={payouts.data} error={payouts.error?.message} empty="Nenhum repasse ainda."
-        cols={[['Valor', (r) => money(r.amount_cents)], ['Sessão', (r) => r.game], ['Destino', (r) => r.destination_masked ?? '—'],
+        cols={[['Valor', (r) => money(r.amount_cents)], ['Percentual', (r) => formatShare(r.owner_share_bps)], ['Sessão', (r) => r.game], ['Destino', (r) => r.destination_masked ?? '—'],
           ['Situação', (r) => PAYOUT_LABEL[r.status] ?? r.status], ['Pago em', (r) => (r.paid_at ? dateTime(r.paid_at) : '—')],
           ['', (r) => (r.proof_url ? <DropdownActions label={`Ações do repasse de ${r.game}`} actions={[{ id: 'proof', label: 'Comprovante', href: r.proof_url, target: '_blank', rel: 'noopener noreferrer' }]} /> : null)]]} /></div>
   </section>;

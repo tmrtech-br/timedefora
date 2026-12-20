@@ -18,15 +18,15 @@ const STEPS = [
   { icon: ShieldCheck, title: 'Aceite os termos', text: 'Leia cada cláusula, marque o aceite e confirme com a sua senha. O portal do proprietário é liberado.' },
   { icon: Plug, title: 'Cadastre o console', text: 'Informe o console, conecte a conta PSN, escolha os jogos, o preço e os horários livres.' },
   { icon: BadgeCheck, title: 'Aprovação e teste', text: 'A equipe confere tudo e faz um teste de conexão. Depois de aprovado, você publica.' },
-  { icon: Wallet, title: 'Receba por sessão', text: 'A cada sessão concluída, sua parte cai por Pix na conta que você cadastrou, e chega um e-mail com os detalhes.' },
+  { icon: Wallet, title: 'Receba por sessão', text: 'A cada sessão concluída, sua parte é apurada conforme o percentual vigente e paga manualmente pela equipe via Pix para a conta cadastrada, com acompanhamento no portal.' },
 ];
 
 const BENEFITS = [
   { icon: PiggyBank, title: 'Renda extra sem esforço', text: 'O console que ficaria desligado passa a gerar dinheiro nas horas em que você não joga.' },
   { icon: CalendarClock, title: 'Você manda na agenda', text: 'Escolha dias, horários e jogos. Precisa jogar? Pause a disponibilidade pelo portal.' },
-  { icon: Zap, title: 'Pix automático', text: 'Repasse agendado logo após cada sessão concluída, direto na sua chave Pix ou conta.' },
+  { icon: Zap, title: 'Repasse por Pix', text: 'Apuração automática do seu percentual em cada sessão concluída e pagamento manual pela equipe para a chave Pix ou conta cadastrada.' },
   { icon: Headphones, title: 'Nós cuidamos dos clientes', text: 'Vendas, cobranças, reembolsos e suporte aos jogadores ficam com a timedefora.' },
-  { icon: Lock, title: 'Sua conta protegida', text: 'O jogador nunca vê e-mail, senha ou pagamentos da conta. Telas sensíveis são bloqueadas.' },
+  { icon: Lock, title: 'Sua conta protegida', text: 'O jogador nunca vê e-mail, senha ou pagamentos da conta. Telas sensíveis podem ser ocultadas conforme os controles disponíveis.' },
   { icon: Sparkles, title: 'Painel completo', text: 'Acompanhe sessões, ganhos, repasses e o status do console em tempo real.' },
 ];
 
@@ -34,7 +34,7 @@ const NEEDS = [
   { icon: Gamepad2, text: 'PlayStation 4 ou PlayStation 5 próprio, com os jogos que deseja oferecer' },
   { icon: Wifi, text: 'Internet estável (de preferência cabo), com teste de velocidade feito pelo portal' },
   { icon: Plug, text: 'Console ligado ou em repouso com “Permanecer conectado” nos horários disponíveis' },
-  { icon: UserRoundCheck, text: 'Conta PSN ativa. Recomendamos uma conta dedicada ao aluguel' },
+  { icon: UserRoundCheck, text: 'Ser maior de 18 anos e manter conta PSN ativa (recomendamos conta dedicada ao aluguel)' },
   { icon: Wallet, text: 'Chave Pix ou conta bancária em seu nome para receber os repasses' },
 ];
 
@@ -101,7 +101,7 @@ export default function RentYourConsole() {
           <ul className="rent-hero-proof">
             <li><CircleCheckBig size={16} aria-hidden />Sem mensalidade</li>
             <li><CircleCheckBig size={16} aria-hidden />Você define os horários</li>
-            <li><CircleCheckBig size={16} aria-hidden />Pix a cada sessão</li>
+            <li><CircleCheckBig size={16} aria-hidden />Repasse por Pix</li>
           </ul>
         </div>
         <div className="rent-hero-art"><ConsoleRentArt /></div>
@@ -149,7 +149,8 @@ export default function RentYourConsole() {
             <div><dt>Plataforma</dt><dd>{share === null ? '…' : pct(100 - share)}</dd></div>
           </dl>
           <p className="small muted">A parte da plataforma cobre taxas de pagamento, servidores, transmissão, atendimento aos jogadores e divulgação.
-            Sem chave Pix ou conta cadastrada não há envio. Os valores ficam guardados até você cadastrar.</p>
+            O repasse é {features?.owner_payout_sla_text || 'processado manualmente pela equipe conforme o prazo operacional informado no portal'}.
+            Sem chave Pix ou conta cadastrada não há envio: os valores ficam identificados e disponíveis para regularização.</p>
         </div>
       </section>
 
@@ -170,8 +171,7 @@ export default function RentYourConsole() {
       <section className="rent-risk" id="risco-psn">
         <ShieldAlert size={26} aria-hidden />
         <div><h2>Transparência: o risco da conta PSN</h2>
-          <p>Os termos da PlayStation Network são da Sony e proíbem uso comercial e compartilhamento de acesso. Por isso a Sony pode suspender ou banir a conta
-            (e até o console) usados no aluguel. Recomendamos uma conta dedicada, sem cartão salvo. Tudo isso está nos{' '}
+          <p>Não temos vínculo nem autorização comercial da Sony ou das editoras dos jogos. Os Termos de Serviço da PlayStation Network são da Sony e proíbem uso comercial e compartilhamento de acesso, o que pode resultar em advertência, suspensão ou banimento permanente da conta, dos jogos, das assinaturas e do próprio console. Uma conta dedicada reduz impactos, mas não elimina esse risco. Leia atentamente os{' '}
             <Link className="link-purple" href="/proprietario">termos do proprietário</Link>, que você aceita cláusula por cláusula antes de começar.</p></div>
       </section>
     </div>

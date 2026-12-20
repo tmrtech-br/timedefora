@@ -9,8 +9,8 @@ export const metadata = { title: 'Como funciona' };
 const STEPS = [
   { icon: Search, color: 'purple', title: 'Escolha o jogo', tag: 'Catálogo',
     text: 'Veja no catálogo os jogos, consoles, janelas de disponibilidade, fila atual e transmissão ao vivo.' },
-  { icon: CreditCard, color: 'pink', title: 'Compre o tempo', tag: 'Pix ou cartão',
-    text: 'Escolha um pacote (ex.: 10 ou 30 minutos). Entre na fila (início estimado) ou reserve um horário fixo. A reserva fica provisória até o pagamento ser confirmado pelo servidor.' },
+  { icon: CreditCard, color: 'pink', title: 'Compre o tempo', tag: 'Pix',
+    text: 'Escolha um pacote (ex.: 10 ou 30 minutos). Entre na fila (início estimado) ou reserve um horário fixo. A reserva fica provisória até o pagamento por Pix ser confirmado pelo servidor.' },
   { icon: Hourglass, color: 'cyan', title: 'Aguarde sua vez', tag: 'Tempo real',
     text: 'Acompanhe sua posição em tempo real. Avisamos no site e por e-mail cerca de 5 minutos antes e quando o console estiver pronto.' },
   { icon: Gamepad2, color: 'green', title: 'Jogue no navegador', tag: 'Controle exclusivo',
@@ -23,13 +23,13 @@ const OWNER_STEPS = [
   { icon: ShieldCheck, title: 'Adesão', text: 'Demonstre interesse, leia e aceite cada cláusula dos termos do proprietário e confirme com a sua senha.' },
   { icon: Plug, title: 'Cadastro do console', text: 'Conecte o PS4 ou PS5 e a conta PSN, escolha os jogos, o preço e os horários em que o console fica livre.' },
   { icon: BadgeCheck, title: 'Aprovação', text: 'A equipe confere o cadastro, vincula o agente e testa a conexão. Aprovado, você publica para aluguel.' },
-  { icon: Wallet, title: 'Ganhos por sessão', text: 'A cada sessão concluída, sua parte é enviada por Pix e você recebe um e-mail com o valor e os dados da sessão.' },
+  { icon: Wallet, title: 'Ganhos por sessão', text: 'A cada sessão concluída, sua parte é calculada pelo percentual vigente e repassada manualmente pela equipe via Pix para a conta cadastrada, com acompanhamento no portal.' },
 ];
 
 const OWNER_BENEFITS = [
   { icon: PiggyBank, text: 'Renda extra com o console que ficaria parado' },
   { icon: CalendarClock, text: 'Você escolhe dias, horários, jogos e preço' },
-  { icon: Zap, text: 'Repasse automático por Pix após cada sessão' },
+  { icon: Zap, text: 'Repasse por Pix pela equipe, com acompanhamento no portal' },
   { icon: Headphones, text: 'Vendas, cobranças, reembolsos e suporte com a timedefora' },
 ];
 
@@ -40,9 +40,9 @@ const DEVICES = [
 ];
 
 const RULES = [
-  { icon: Users, text: 'Um jogador controla cada console por vez; espectadores assistem pela transmissão pública, sem controle.' },
-  { icon: Wrench, text: 'Atrasos do jogador não estendem o término. Falhas da plataforma são compensadas.' },
-  { icon: ShieldCheck, text: <>Veja a <Link className="link-purple" href="/politica-cancelamento">política de cancelamento e reembolso</Link>.</> },
+  { icon: Users, text: 'A contratação é exclusiva para maiores de 18 anos. Um jogador controla cada console por vez; transmissões públicas externas, quando ativas, não concedem controle.' },
+  { icon: Wrench, text: 'Atrasos do jogador não estendem o término. Falhas atribuíveis à operação são compensadas conforme a política de reembolso e o Código de Defesa do Consumidor.' },
+  { icon: ShieldCheck, text: <>Veja os <Link className="link-purple" href="/termos">Termos de Uso</Link>, a <Link className="link-purple" href="/politica-cancelamento">Política de Cancelamento e Reembolso</Link> e a <Link className="link-purple" href="/privacidade">Política de Privacidade</Link>.</> },
 ];
 
 export default function Page() {

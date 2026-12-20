@@ -12,6 +12,7 @@ export type Features = {
   public_streams_enabled: boolean; support_tickets_enabled: boolean; support_attachments_enabled?: boolean; share_button_enabled: boolean; card_payments_enabled?: boolean; disabled_platforms: string[];
   game_image_rights_enabled?: boolean; catalog_ratings_enabled?: boolean; instagram_handle?: string; owner_share_bps?: number; support_hours_text?: string;
   min_download_mbps?: number; max_rtt_ms?: number; max_jitter_ms?: number; max_packet_loss_pct?: number;
+  payout_provider?: string; owner_payout_sla_text?: string;
 };
 
 export type FeaturesState = {
