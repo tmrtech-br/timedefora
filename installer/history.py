@@ -20,10 +20,10 @@ def load(base=None):
         return []
 
 
-def add(operation, scope, path, ok, base=None):
+def add(operation, scope, path, ok, base=None, partial=False):
     base = base or folder()
     entry = {'when': time.strftime('%d/%m/%Y %H:%M'), 'operation': operation, 'scope': scope,
-             'path': str(path), 'ok': bool(ok)}
+             'path': str(path), 'ok': bool(ok), 'partial': bool(partial)}
     try:
         base.mkdir(parents=True, exist_ok=True)
         temp = base / 'historico.json.tmp'

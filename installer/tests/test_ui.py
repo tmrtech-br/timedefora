@@ -18,6 +18,7 @@ def window(tmp_path, monkeypatch):
     application = QApplication.instance() or QApplication([])
     application.setStyleSheet(ui.STYLE)
     monkeypatch.setattr(engine.Runner, 'run', Mock(return_value=True))
+    monkeypatch.setattr(engine.Installer, 'inventory', Mock(return_value=([], 0, 0)))   # não varrer o PC real
     result = ui.Window(history_folder=tmp_path / 'historico')
     yield result
     for task in (result.measure_task, result.task, result.operation):

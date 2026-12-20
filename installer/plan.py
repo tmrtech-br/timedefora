@@ -26,6 +26,7 @@ class Item:
     skip_files: tuple = ()
     only: tuple = ()          # se preenchido, só estes nomes no primeiro nível
     late: bool = False        # restaurar depois de clonar o código
+    optional: bool = False    # pode legitimamente não existir: não torna o backup parcial
 
     def root(self, settings):
         return getattr(settings, self.base) / self.path
@@ -43,7 +44,9 @@ ITEMS = (
     Item('ssh', 'Chaves SSH', 'sistema', 'user', '.ssh'),
     Item('config', 'Configurações de ferramentas (.config)', 'sistema', 'user', '.config',
          skip_dirs=('Cache', 'cache', 'orca', 'node_modules')),
-    Item('cloudflared', 'Túnel Cloudflare', 'sistema', 'user', '.cloudflared', skip_files=TRANSIENT),
+    # O túnel usa token (.dpapi); a pasta só existe em instalações com túnel local.
+    Item('cloudflared', 'Túnel Cloudflare', 'sistema', 'user', '.cloudflared', skip_files=TRANSIENT,
+         optional=True),
     Item('git', 'Configuração do Git', 'sistema', 'user', only=('.gitconfig',)),
     Item('orca-roaming', 'Orca: bots, memórias e perfis', 'full', 'roaming', 'orca',
          skip_dirs=ORCA_CACHE, skip_files=TRANSIENT),
@@ -58,7 +61,8 @@ ITEMS = (
     *(Item(f'raiz/{name}', f'Equipe: {name}', 'full', 'root', name,
            skip_dirs=('locks', 'node_modules', '.venv', '__pycache__'), skip_files=('*.tmp', '*.partial'))
       for name in TEAM_FOLDERS),
-    Item('raiz-arquivos', 'Equipe: scripts avulsos', 'full', 'root', only=('limpar-para-backup.ps1',)),
+    Item('raiz-arquivos', 'Equipe: scripts avulsos', 'full', 'root', only=('limpar-para-backup.ps1',),
+         optional=True),
 )
 
 
@@ -126,6 +130,16 @@ def collect(settings):
             else:
                 entries.append(Entry(item, name, path, path.stat().st_size))
     return entries, links
+
+
+def missing(scope, entries):
+    """Partes esperadas no modo que não renderam nenhum arquivo."""
+    found = {entry.item.key for entry in entries}
+    result = [f'{item.label}: nada encontrado' for item in items_for(scope)
+              if not item.optional and item.key not in found]
+    if not any(entry.name.startswith('tdf/media/') for entry in entries):
+        result.append('Avatares e mídia: nada encontrado')
+    return result
 
 
 def summary(entries):

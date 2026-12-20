@@ -1,9 +1,6 @@
 param([Parameter(Mandatory)][string]$Program)
-# Entrada UDP/TCP do interpretador do agente (perfil Publico incluso): sem isso o video nao conecta.
+# Somente entrada UDP (midia WebRTC) e somente em rede Privada. O HTTP do agente fica em 127.0.0.1.
 $ErrorActionPreference = 'Stop'
 if (!(Test-Path -LiteralPath $Program -PathType Leaf)) { throw 'Interpretador ausente.' }
-foreach ($protocol in 'UDP', 'TCP') {
-    $name = "Time de Fora - Python ($protocol)"
-    Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-    New-NetFirewallRule -DisplayName $name -Direction Inbound -Action Allow -Protocol $protocol -Program $Program -Profile Private, Public | Out-Null
-}
+Get-NetFirewallRule -DisplayName 'Time de Fora - Python*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName 'Time de Fora - Python (UDP)' -Direction Inbound -Action Allow -Protocol UDP -Program $Program -Profile Private | Out-Null

@@ -38,7 +38,11 @@ As capturas em `screenshots/` são da interface real com dados fictícios, sem i
 - Os `.dpapi` (inclusive PSN e credencial do PS4) são abertos em memória e recifrados para o usuário novo.
 - A restauração confere o arquivo inteiro (senha, integridade, modo) antes de gravar, preserva arquivos
   mais novos e exige confirmação para substituir existentes. Sistema nunca grava dados do Orca.
-- Somente destino local (rede é recusada). **O banco (Supabase) não entra.**
+- Somente destino local (rede é recusada). **O banco (Supabase) não entra**, e os dois painéis avisam.
+- Parte esperada ausente, atalho ou arquivo só na nuvem ignorado: o backup sai marcado como
+  **parcial**, com a lista no resultado, no histórico, na restauração e no relatório.
+- O bundle do código é montado no `%TEMP%` local; no disco de destino só existe conteúdo cifrado.
+- Firewall: somente entrada UDP, rede Privada, para o `python.exe` do agente.
 - Ao final, `relatorio-restauracao.txt` em `Timedefora` lista API, agente, versões dos venvs, tarefas,
   firewall, PSN, certificado COMODO e mídia, mais o que é manual (`gh auth login`, logins do Orca/AGY).
 - Pastas do formato antigo (`Salvar-Tudo.ps1`, com `MANIFESTO.sha256`) continuam restauráveis.

@@ -21,13 +21,14 @@ from installer.vault import DpapiKeyError, VaultError, dpapi, protect_secret, un
 REPO = 'https://github.com/tmrtech-br/timedefora.git'
 ESSENTIAL = ('db-password.dpapi', 'api-app-secret.dpapi', 'deletion-hmac-key.dpapi', 'tunnel-token.dpapi')
 REQUIRED = ('tdf/Iniciar-Tudo.ps1', 'tdf/Iniciar-Api.ps1', 'tdf/Api-Supervisor.ps1', 'agent/config.json')
-NOT_INCLUDED = ('O banco de dados (Supabase, remoto) não faz parte deste backup. '
-                'Arquivos guardados na nuvem também não.')
+NOT_INCLUDED = ('O banco de dados (Supabase, na nuvem) não entra neste backup. '
+                'Arquivos guardados só na nuvem também não.')
 AGY_NOTE = ('O cofre do Antigravity e sessões presas ao Windows antigo não abrem após formatar: '
             'faça novo login no Orca e no AGY.')
 COMODO = 'agent/remoteplay/psn/certs/comodo_rsa_dv_secure_server_ca.pem'
 MANUAL = ('Executar "gh auth login" e instalar Orca, Claude Code, Codex e AGY quando ausentes.\n'
           'Refazer logins: GitHub CLI, Orca, Claude, Codex e Gemini.\n'
+          'Deixar a rede do Windows como Privada: a regra de firewall não vale em rede Pública.\n'
           'Reconectar integrações e conferir túnel/DNS.\n'
           'Instalar drivers de GPU, captura e controle; conferir ViGEmBus, chiaki-ng e PS Remote Play.\n'
           'Refazer o login Sony das contas PSN que o painel pedir.\n'
@@ -100,6 +101,7 @@ class Settings:
     result: Path = None             # arquivo criado ao salvar
     report: str = ''                # conferência pós-restauração
     progress: object = field(default=None, repr=False)   # recebe 0..100 durante a cópia
+    missing: list = field(default_factory=list)   # partes fora do backup: resultado parcial
 
     @property
     def tdf(self):
@@ -129,6 +131,14 @@ REMOTE_PLAY_TOOLS = (('StreetPea.chiaki-ng', lambda: program('chiaki-ng/chiaki.e
                      ('ViGEm.ViGEmBus', vigembus))
 
 
+def header_list(names):
+    """Cabeçalho tem tamanho limitado; a lista completa vai dentro da parte cifrada."""
+    short = [name[:200] for name in names[:100]]
+    if len(names) > 100:
+        short.append(f'e mais {len(names) - 100} item(ns)')
+    return short
+
+
 class Installer:
     def __init__(self, settings):
         self.s = settings
@@ -138,6 +148,10 @@ class Installer:
     def warn(self, text):
         if text not in self.s.warnings:
             self.s.warnings.append(text)
+
+    def absent(self, text):
+        if text not in self.s.missing:
+            self.s.missing.append(text)
 
     @property
     def packed(self):
@@ -531,7 +545,7 @@ class Installer:
                 pass
         if not system.firewall_present():
             self.warn('Regra de firewall ausente: aceite o pedido de administrador ou libere o python.exe '
-                      'do agente (UDP e TCP, entrada).')
+                      'do agente (somente entrada UDP, rede Privada).')
 
     def check_system(self):
         """Conferência final: relata o que ficou pendente, sem falhar a restauração."""
@@ -559,6 +573,8 @@ class Installer:
             ok = False
         checks.append(('Cofre PSN', ok, '' if ok else 'refaça o login Sony no painel'))
         checks.append(('Mídia e avatares', (s.tdf / 'media').is_dir(), ''))
+        absent = self.meta.get('meta', {}).get('missing', [])
+        checks.append(('Backup de origem completo', not absent, '; '.join(absent)))
         manual = MANUAL + ('\n' + AGY_NOTE if s.scope == 'full' else '')
         s.report = system.report_text(checks, manual)
         try:
@@ -610,7 +626,7 @@ class Installer:
             try:
                 plain = dpapi(bytes.fromhex(text.decode('ascii')) if is_hex else raw, False)
             except DpapiKeyError:
-                self.warn(f'{relative.as_posix()} não abre neste usuário do Windows e ficou fora do backup.')
+                self.absent(f'{relative.as_posix()}: não abre neste usuário do Windows')
                 continue
             found[relative.as_posix()] = {'format': 'hex' if is_hex else 'bin',
                                           'data': base64.b64encode(plain).decode('ascii')}
@@ -628,7 +644,7 @@ class Installer:
         for which in ('agent', 'api'):
             python = self.s.tdf / f'{which}-venv/Scripts/python.exe'
             if not python.is_file():
-                self.warn(f'Venv {which} ausente: o backup não traz o lock de versões dele.')
+                self.absent(f'Versões do venv {which}: ambiente ausente')
                 continue
             lock = system.freeze(python)
             if not lock:
@@ -640,26 +656,30 @@ class Installer:
         s = self.s
         if s.scope == 'full':
             no_orca()
+        s.missing.clear()       # cada tentativa recalcula
         entries, links = plan.collect(s)
+        for text in plan.missing(s.scope, entries):
+            self.absent(text)
+        for name in links:
+            self.absent(f'{name}: atalho ou arquivo somente na nuvem, não incluído')
         names = {entry.name for entry in entries}
         missing = [name for name in REQUIRED if name not in names]
         if missing:
             raise StageError('Instalação incompleta, faltam: ' + ', '.join(missing))
-        if links:
-            self.warn(f'{len(links)} atalho(s)/junction(s) não foram seguidos nem incluídos.')
         secrets = {'dpapi': self.dpapi_secrets()}
         secrets['psn'], unreadable = psn.export(s.repo)
         for filename in unreadable:
-            self.warn(f'{filename} não abre neste usuário do Windows e ficou fora do backup: '
-                      'refaça o login Sony antes de salvar.')
+            self.absent(f'{filename}: não abre neste usuário do Windows, refaça o login Sony')
         if not secrets['psn'] and not unreadable:
-            self.warn('Nenhum login PSN encontrado no agente; o backup não os contém.')
+            self.absent('Logins PSN: nada encontrado')
         locks = self.locks()
         try:
             env = system.read_user_env()
         except OSError:
             env = {}
-            self.warn('Não foi possível ler as variáveis de ambiente do usuário.')
+            self.absent('Variáveis de ambiente: não foi possível ler')
+        if not (s.repo / '.git').exists():
+            self.absent('Código do locaplay: repositório sem Git, será preciso clonar do GitHub')
         total = sum(entry.size for entry in entries)
         s.backup.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(s.backup).free < total + 100 * 1024 * 1024:
@@ -667,15 +687,16 @@ class Installer:
         stamp = time.strftime('%Y%m%d-%H%M%S')
         target = s.backup / f'TimeDeFora-{s.scope}-{stamp}{pack.SUFFIX}'
         header = {'mode': s.scope, 'created': time.strftime('%Y-%m-%dT%H:%M:%S'),
-                  'files': len(entries), 'bytes': total}
-        meta = {'user': str(s.user), 'root': str(s.root), 'env': env, 'tasks': system.task_names()}
+                  'files': len(entries), 'bytes': total,
+                  'partial': bool(s.missing), 'missing': header_list(s.missing)}
+        meta = {'user': str(s.user), 'root': str(s.root), 'env': env, 'tasks': system.task_names(),
+                'missing': list(s.missing)}
         try:
-            with tempfile.TemporaryDirectory(dir=s.backup) as work:
+            # %TEMP% local: nada em claro toca o disco de destino.
+            with tempfile.TemporaryDirectory() as work:
                 bundle = Path(work, 'locaplay.bundle')      # só código versionado, sem segredos
                 if (s.repo / '.git').exists():
                     command(['git', '-C', s.repo, 'bundle', 'create', bundle, '--all'])
-                else:
-                    self.warn('Repositório locaplay sem Git: o código precisará ser clonado do GitHub.')
                 with pack.PackWriter(target, s.password, header) as writer:
                     writer.add_bytes('_meta/meta.json', json.dumps(meta, ensure_ascii=False).encode('utf-8'))
                     writer.add_bytes('_meta/segredos.json', json.dumps(secrets, ensure_ascii=False).encode('utf-8'))
@@ -692,6 +713,8 @@ class Installer:
             raise StageError('Falha ao gravar o backup. Confira o disco de destino e o espaço.') from None
         s.result = target
         self.carry_application()
+        if s.missing:
+            self.warn(f'Backup PARCIAL: {len(s.missing)} parte(s) ficaram fora.')
         self.warn(NOT_INCLUDED)
         if s.scope == 'full':
             self.warn(AGY_NOTE)

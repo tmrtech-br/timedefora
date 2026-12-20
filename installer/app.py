@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, 
     QScrollArea, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from installer import history, pack
-from installer.engine import Installer, Runner, Settings, StageError
+from installer.engine import NOT_INCLUDED, Installer, Runner, Settings, StageError
 from installer.files import BackupError
 from installer.vault import VaultError
 
@@ -239,6 +239,7 @@ class Window(QMainWindow):
         box.addWidget(label('Sem essa senha o backup não abre. Guarde fora deste PC.', 'muted'))
         self.included = label('', 'muted')
         box.addWidget(self.included)
+        box.addWidget(label(f'Atenção: {NOT_INCLUDED}', 'error'))
         box.addStretch()
         self.create_button = button('', self.create, True)
         box.addWidget(self.create_button)
@@ -257,6 +258,7 @@ class Window(QMainWindow):
         self.restore_password = self.password_field(box, 'Senha usada ao criar o backup')
         box.addWidget(label('O arquivo é conferido antes de qualquer gravação, e você confirma '
                             'antes de substituir algo.', 'muted'))
+        box.addWidget(label(f'Atenção: {NOT_INCLUDED}', 'error'))
         box.addStretch()
         self.restore_button = button('', self.restore, True)
         box.addWidget(self.restore_button)
@@ -366,7 +368,7 @@ class Window(QMainWindow):
         try:
             header = pack.read_header(path)
             self.source_info.setText(f'Backup {SCOPE_NAMES[header["mode"]]} de {header["created"][:10]}, '
-                                     f'{size_text(header["bytes"])}.')
+                                     f'{size_text(header["bytes"])}.' + self.partial_text(header.get('missing')))
         except (BackupError, KeyError, TypeError) as exc:
             self.source_info.setText(str(exc) if isinstance(exc, BackupError) else 'Backup ilegível.')
             return
@@ -374,10 +376,17 @@ class Window(QMainWindow):
             self.restore_scope.system.setChecked(True)
             self.restore_scope.full.setEnabled(False)
 
+    @staticmethod
+    def partial_text(missing):
+        if not missing:
+            return ''
+        more = f' e mais {len(missing) - 3}' if len(missing) > 3 else ''
+        return f'\nBackup PARCIAL, faltam: {"; ".join(str(item) for item in missing[:3])}{more}.'
+
     def refresh_history(self):
         self.history_list.clear()
         for item in history.load(self.history_folder):
-            result = 'concluído' if item.get('ok') else 'falhou'
+            result = 'falhou' if not item.get('ok') else 'PARCIAL' if item.get('partial') else 'concluído'
             self.history_list.addItem(f'{item.get("when")}   {item.get("operation")} '
                                       f'{SCOPE_NAMES.get(item.get("scope"), "")}, {result}\n{item.get("path")}')
         if not self.history_list.count():
@@ -442,7 +451,8 @@ class Window(QMainWindow):
             detail = 'Arquivos existentes podem ser substituídos; os mais recentes são mantidos.'
         orca = ('\nOs dados do Orca não serão alterados.' if installer.s.scope == 'sistema'
                 else '\nOs dados do Orca também serão restaurados; feche o Orca.')
-        if not self.ask('Confirmar restauração', f'{detail}{orca}\n\nRestaurar agora?'):
+        partial = self.partial_text(installer.meta.get('meta', {}).get('missing'))
+        if not self.ask('Confirmar restauração', f'{detail}{orca}{partial}\n\n{NOT_INCLUDED}\n\nRestaurar agora?'):
             return
         installer.s.confirmed = True
         self.restore_password.clear()
@@ -508,10 +518,16 @@ class Window(QMainWindow):
             self.log.append(f'Backup criado em {settings.result}' if self.kind == 'Backup'
                             else settings.report or 'Restauração concluída.')
             settings.password = ''
+        partial = success and self.kind == 'Backup' and bool(settings.missing)
+        if partial:
+            self.status.setText(f'Backup PARCIAL: {len(settings.missing)} parte(s) ficaram fora. Veja o registro.')
+            for text in settings.missing:
+                self.log.append(f'Fora do backup: {text}')
+                history.log(f'Fora do backup: {text}', self.history_folder)
         self.retry.setVisible(not success)
         self.panel_link.setVisible(success and self.kind != 'Backup')
         path = settings.result if self.kind == 'Backup' and settings.result else settings.backup
-        history.add(self.kind, settings.scope, path, success, self.history_folder)
+        history.add(self.kind, settings.scope, path, success, self.history_folder, partial)
         self.refresh_history()
 
     def closeEvent(self, event):

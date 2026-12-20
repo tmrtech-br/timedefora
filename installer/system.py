@@ -65,10 +65,11 @@ def task_names():
 
 
 def firewall_present():
+    """Só vale a regra estreita: uma única, UDP, perfil Privado."""
     output = capture(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
-                      f"(Get-NetFirewallRule -DisplayName '{FIREWALL_RULE}*' -ErrorAction SilentlyContinue "
-                      "| Where-Object Enabled -eq 'True' | Measure-Object).Count"])
-    return (output or '').strip() not in ('', '0', '1')
+                      f"Get-NetFirewallRule -DisplayName '{FIREWALL_RULE}*' -ErrorAction SilentlyContinue "
+                      "| Where-Object Enabled -eq 'True' | ForEach-Object { \"$($_.DisplayName)|$($_.Profile)\" }"])
+    return (output or '').split('\n')[:-1] == [f'{FIREWALL_RULE} (UDP)|Private']
 
 
 def base_python(venv_python):

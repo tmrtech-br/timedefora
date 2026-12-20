@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QFontDatabase
 from installer import history
 from installer.app import STYLE, Window
+from installer.engine import Installer
 
 
 def main():
@@ -15,6 +16,7 @@ def main():
     for name in ('segoeui.ttf', 'segoeuib.ttf', 'seguisym.ttf', 'SegUIVar.ttf'):
         QFontDatabase.addApplicationFont(str(fonts / name))
     app.setStyleSheet(STYLE)
+    Installer.inventory = lambda self: ([], 0, 0)    # captura não lê o PC real
     output = Path(__file__).with_name('screenshots')
     output.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as temporary:
