@@ -45,6 +45,7 @@ function buildWaitingRoom(opts: {
 }
 
 async function mockRoom(page: Page, payload: ReturnType<typeof buildWaitingRoom>) {
+  await page.route('**/api/maintenance', (route) => route.fulfill({ json: { state: 'off' } }));
   await page.route('**/api/me/session', (route) =>
     route.fulfill({
       status: 200,
@@ -79,7 +80,7 @@ async function mockRoom(page: Page, payload: ReturnType<typeof buildWaitingRoom>
 }
 
 test.describe('Sala de espera - aviso de nova tentativa automática (BUG-0089)', () => {
-  test('mostra contagem regressiva quando retry_at < deadline_at', async ({ page }) => {
+  test('mostra mensagem e horário da pausa quando retry_at < deadline_at', async ({ page }) => {
     const payload = buildWaitingRoom({
       serverTime: '2026-12-05T10:00:00.000Z',
       retryAt: '2026-12-05T10:00:15.000Z',
@@ -89,8 +90,8 @@ test.describe('Sala de espera - aviso de nova tentativa automática (BUG-0089)',
     await page.goto(`/sessoes/${RESERVATION_ID}`);
 
     const status = page.getByRole('status');
-    await expect(status).toContainText(/Nova tentativa automática em \d+ s/);
-    const button = page.getByRole('button', { name: /Nova tentativa automática em \d+ s/ });
+    await expect(status).toHaveText(payload.preparation.message);
+    const button = page.getByRole('button', { name: 'Pausa de segurança até 07:00' });
     await expect(button).toBeDisabled();
   });
 
@@ -103,7 +104,7 @@ test.describe('Sala de espera - aviso de nova tentativa automática (BUG-0089)',
     await mockRoom(page, payload);
     await page.goto(`/sessoes/${RESERVATION_ID}`);
 
-    await expect(page.getByRole('status')).toHaveText('Tentando novamente...');
+    await expect(page.getByRole('status')).toHaveText(payload.preparation.message);
     await expect(page.getByRole('button', { name: 'Tentando novamente...' })).toBeDisabled();
   });
 
@@ -116,8 +117,9 @@ test.describe('Sala de espera - aviso de nova tentativa automática (BUG-0089)',
     await mockRoom(page, payload);
     await page.goto(`/sessoes/${RESERVATION_ID}`);
 
-    await expect(page.getByRole('status')).toHaveText('Preparação pausada');
-    await expect(page.getByRole('button', { name: 'Preparação pausada' })).toBeDisabled();
+    await expect(page.getByRole('status')).toHaveText(payload.preparation.message);
+    await expect(page.getByRole('button', { name: 'Pausa de segurança até 07:01' })).toBeDisabled();
+    await expect(page.getByText(/Nova tentativa automática/)).toHaveCount(0);
   });
 
   test('não promete nova tentativa quando retry_at está ausente', async ({ page }) => {
@@ -128,7 +130,7 @@ test.describe('Sala de espera - aviso de nova tentativa automática (BUG-0089)',
     await mockRoom(page, payload);
     await page.goto(`/sessoes/${RESERVATION_ID}`);
 
-    await expect(page.getByRole('status')).toHaveText('Preparação pausada');
+    await expect(page.getByRole('status')).toHaveText(payload.preparation.message);
     await expect(page.getByRole('button', { name: 'Preparação pausada' })).toBeDisabled();
   });
 });

@@ -349,6 +349,13 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   .topbar .account .user-chip > span:not(.avatar) { display: none; }
 }
 
+/* Mantém os alvos de toque de 44px visíveis no cabeçalho de telas de 320px. */
+@media (max-width: 340px) and (hover: none) and (pointer: coarse) {
+  .topbar .logo { gap: 3px; }
+  .topbar .logo-icon { width: 22px; height: 22px; }
+  .topbar .logo-text { font-size: 16px; }
+}
+
 /* ---------- MEL-0125: titulos perto da borda e subtitulo junto do titulo ---------- */
 .content.pad { padding-top: 12px; }
 .page-header { margin-bottom: 14px; }
