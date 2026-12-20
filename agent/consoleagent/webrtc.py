@@ -1482,24 +1482,22 @@ class WebRtcHub:
             peer_task = entry.get('peer_close_task')
             disposal = entry.get('transport_disposal')
             if disposal is None:
-                if peer_task is None:
+                if peer_task is None or (peer_task.done() and
+                                         (peer_task.cancelled() or peer_task.exception() is not None)):
                     peer_task = entry['peer_close_task'] = asyncio.create_task(entry['pc'].close())
                     peer_task.add_done_callback(consume)
-                elif peer_task.done() and (peer_task.cancelled() or peer_task.exception() is not None):
-                    peer_failed()
-                    raise RuntimeError('Fechamento WebRTC falhou; recursos preservados.')
                 try:
                     # Nunca interromper close no meio: aiortc mantém um Future
                     # compartilhado que uma repetição cancelada pode envenenar.
                     await asyncio.wait_for(asyncio.shield(peer_task), 5)
                     return
                 except asyncio.TimeoutError:
-                    if peer_failed():
+                    if peer_failed(terminal=False):
                         raise
                     disposal = entry['transport_disposal'] = asyncio.create_task(dispose())
                     disposal.add_done_callback(consume)
                 except (Exception, asyncio.CancelledError):
-                    peer_failed()
+                    peer_failed(terminal=False)
                     if peer_task.cancelled() and not asyncio.current_task().cancelling():
                         raise RuntimeError('Fechamento WebRTC cancelado internamente.') from None
                     raise
@@ -1546,19 +1544,25 @@ class WebRtcHub:
         async def dispose():
             pc = entry['pc']
             transports = set()
+            senders = {}
             for transceiver in pc.getTransceivers():
                 transports.update((transceiver.sender.transport, transceiver.receiver.transport))
+                senders[id(transceiver.sender)] = transceiver.sender
             if pc.sctp is not None:
                 transports.add(pc.sctp.transport)
             if not transports:
                 raise RuntimeError('Sem transportes WebRTC para comprovar descarte.')
             # ICE deve fechar mesmo se o shutdown DTLS ficar preso no envio.
             results = await asyncio.gather(
+                *(sender.stop() for sender in senders.values() if callable(getattr(sender, 'stop', None))),
                 *(transport.stop() for transport in transports),
                 *(ice.stop() for ice in {transport.transport for transport in transports}),
                 return_exceptions=True)
             if any(isinstance(result, BaseException) for result in results):
                 raise RuntimeError('Falha ao descartar transportes WebRTC.')
+            # Remover somente as referências extras após sender.stop(); uma
+            # codificação ainda em thread conserva o encoder até terminar.
+            entry.get('n12_encoders', []).clear()
             pc.remove_all_listeners()
 
         def consume(task):
@@ -1580,6 +1584,7 @@ class WebRtcHub:
                 except Exception:
                     log.exception('event=n12.cleanup motivo=encoder_nao_encerrado recursos_preservados=true')
                     return
+                entry.get('n12_encoders', []).clear()
                 n12_slot = entry.get('n12_slot')
                 if n12_slot is not None:
                     n12_slot.release()
