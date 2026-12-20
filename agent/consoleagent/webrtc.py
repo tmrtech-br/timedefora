@@ -55,6 +55,11 @@ def _private_turn_transport(fn):
     return wrapped
 
 
+def acknowledge_fallback_capacity(entry):
+    if entry.get('capacity_notice_sent'):
+        entry['capacity_ack'].set()
+
+
 async def notify_fallback_capacity(entry, current, close, *, timeout=8, interval=0.25):
     """Repete o aviso no canal não confiável até o ACK ou o prazo de limpeza."""
     import json
@@ -68,6 +73,7 @@ async def notify_fallback_capacity(entry, current, close, *, timeout=8, interval
         if channel is not None and channel.readyState == 'open':
             try:
                 channel.send(json.dumps({'reason': 'capacidade_esgotada'}))
+                entry['capacity_notice_sent'] = True
             except Exception:
                 log.info('Aviso de capacidade não enviado: canal indisponível.')
         try:
@@ -1110,7 +1116,7 @@ class WebRtcHub:
                     if self.peers.get(console_id) is not entry:
                         return
                     if payload == 'capacity-ack':
-                        entry['capacity_ack'].set()
+                        acknowledge_fallback_capacity(entry)
                         return
                     if isinstance(payload, str) and payload.startswith('ice-diag:'):
                         ice_diag.browser(payload)

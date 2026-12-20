@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from consoleagent.video_encoder import FallbackSlots, HardwareH264, PresetH264, FallbackCapacityError
-from consoleagent.webrtc import notify_fallback_capacity
+from consoleagent.webrtc import notify_fallback_capacity, acknowledge_fallback_capacity
 
 
 def test_encoder_reports_only_exhausted_fallback_from_worker(monkeypatch):
@@ -71,3 +71,19 @@ def test_other_encoder_errors_do_not_report_capacity(monkeypatch):
         encoder._open(None, 1000)
     assert notices == []
     assert encoder.fallback_slots.used == 0
+
+
+@pytest.mark.asyncio
+async def test_early_ack_is_ignored_until_notice_is_sent():
+    entry = {'capacity_ack': asyncio.Event()}
+    close = AsyncMock()
+    acknowledge_fallback_capacity(entry)
+    assert not entry['capacity_ack'].is_set()
+    sent = []
+    entry['control_channel'] = SimpleNamespace(readyState='open', send=sent.append)
+    task = asyncio.create_task(notify_fallback_capacity(entry, lambda: True, close, timeout=1, interval=0.01))
+    await asyncio.sleep(0.03)
+    assert sent and not close.await_count
+    acknowledge_fallback_capacity(entry)
+    await task
+    close.assert_awaited_once()

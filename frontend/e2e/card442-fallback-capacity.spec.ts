@@ -6,7 +6,7 @@ test('avisa capacidade esgotada e permite nova tentativa', async ({ page }) => {
     sessionStorage.setItem('lp_input_capacity', 'fake-token');
     let attempts = 0;
     Object.defineProperty(window, 'RTCPeerConnection', { value: class {
-      iceGatheringState = 'complete'; connectionState = 'connected'; localDescription = { sdp: 'v=0' };
+      iceGatheringState = 'complete'; iceConnectionState = 'connected'; connectionState = 'connected'; localDescription = { sdp: 'v=0' };
       onconnectionstatechange?: () => void;
       channel = { readyState: 'open', bufferedAmount: 0, onmessage: null as null | ((e: {data: string}) => void),
         addEventListener() {}, removeEventListener() {}, send() {} };
@@ -16,7 +16,8 @@ test('avisa capacidade esgotada e permite nova tentativa', async ({ page }) => {
       async setLocalDescription() {}
       async setRemoteDescription() {
         attempts++;
-        if (attempts === 1) setTimeout(() => this.channel.onmessage?.({ data: JSON.stringify({ reason: 'capacidade_esgotada' }) }), 50);
+        if (attempts === 1) setTimeout(() => { this.connectionState = 'failed'; this.onconnectionstatechange?.(); }, 50);
+        if (attempts === 2) setTimeout(() => this.channel.onmessage?.({ data: JSON.stringify({ reason: 'capacidade_esgotada' }) }), 50);
       }
       async getStats() { return new Map(); }
       close() {}
@@ -35,9 +36,11 @@ test('avisa capacidade esgotada e permite nova tentativa', async ({ page }) => {
     await route.fulfill({ json });
   });
   await page.goto('/jogar/capacity');
-  await expect(page.getByText('Console ocupado. Tente novamente em alguns minutos.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/ICE connected; DTLS/)).toBeVisible();
+  await expect(page.getByText('Console ocupado. Tente novamente em alguns minutos.', { exact: true })).toBeVisible({ timeout: 12000 });
+  await expect(page.locator('.cv-overlay')).not.toContainText(/ICE |DTLS|candidatos|RTP/);
   await page.getByRole('button', { name: 'Tentar de novo' }).click();
-  await expect.poll(() => offers).toBe(2);
+  await expect.poll(() => offers).toBe(3);
   await expect(page.getByText('Console ocupado. Tente novamente em alguns minutos.', { exact: true })).toHaveCount(0);
 });
 
