@@ -10,7 +10,7 @@ import PolicyConsent from '@/components/PolicyConsent';
 import Stars from '@/components/Stars';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 import PublicStreamCard from '@/components/PublicStreamCard';
-import { Alert, ErrorBox, Field, Skeleton } from '@/components/ui';
+import { Alert, ErrorBox, Field, Skeleton, Switch } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { ApiError, del, get, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -311,10 +311,12 @@ export default function GamePage() {
           <div className="stack" style={{ marginTop: 12 }}>
             {features?.coupons_enabled !== false && <Field label="Cupom (opcional)"><input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} maxLength={30} /></Field>}
             {me && me.adult_confirmed === false && (
-              <label className="check">
-                <input type="checkbox" checked={confirmAdult} onChange={(e) => setConfirmAdult(e.target.checked)} />
-                <span>Declaro ter <b>18 anos ou mais</b> (a contratação é exclusiva para maiores de 18 anos).</span>
-              </label>
+              <Switch
+                className={styles.adultConsent}
+                checked={confirmAdult}
+                onChange={setConfirmAdult}
+                label={<>Declaro ter <b>18 anos ou mais</b> (a contratação é exclusiva para maiores de 18 anos).</>}
+              />
             )}
             {err && <Alert kind="error">{err}</Alert>}
             <button className="btn primary block" disabled={busy || !quote?.available || (me?.adult_confirmed === false && !confirmAdult)} onClick={async () => {
