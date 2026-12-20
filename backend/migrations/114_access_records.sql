@@ -103,6 +103,7 @@ where coalesce(h.ip, '') <> '' and h.occurred_at >= statement_timestamp() - inte
 
 -- Acesso restrito: remove inclusive grants herdados de ALTER DEFAULT PRIVILEGES.
 revoke all on public.access_records from public;
+revoke all on sequence public.access_records_id_seq from public;
 revoke execute on function public.access_record_login(), public.access_record_stream(),
   public.access_record_activity(), public.access_records_purge() from public;
 do $$
@@ -115,6 +116,14 @@ begin
     group by x.grantee
   loop
     execute format('revoke all on table public.access_records from %s', r.role_name);
+  end loop;
+  for r in
+    select x.grantee::regrole as role_name from pg_class c
+    cross join lateral aclexplode(c.relacl) x
+    where c.oid = 'public.access_records_id_seq'::regclass and x.grantee <> 0 and x.grantee <> c.relowner
+    group by x.grantee
+  loop
+    execute format('revoke all on sequence public.access_records_id_seq from %s', r.role_name);
   end loop;
   for r in
     select p.oid::regprocedure as fn, x.grantee::regrole as role_name from pg_proc p

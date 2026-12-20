@@ -93,6 +93,12 @@ def test_access_records_are_restricted():
         with c.transaction(force_rollback=True):
             c.execute('create role card426_untrusted nologin')
             c.execute('grant usage on schema public to card426_untrusted')
+            # Simula privilégios padrão herdados; a migration precisa removê-los.
+            c.execute('grant all on public.access_records to card426_untrusted')
+            c.execute('grant all on sequence public.access_records_id_seq to card426_untrusted')
+            c.execute(MIGRATION.read_text(encoding='utf-8'), prepare=False)
+            assert not c.execute("""select has_sequence_privilege('card426_untrusted',
+                'public.access_records_id_seq', 'usage,select,update') as ok""").fetchone()['ok']
             c.execute('set local role card426_untrusted')
             for sql in ('select * from public.access_records', 'select public.access_records_purge()'):
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):

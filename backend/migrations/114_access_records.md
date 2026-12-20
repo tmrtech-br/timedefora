@@ -13,6 +13,10 @@ minuto). Faz uma carga inicial do que ainda existe dentro do prazo.
   registro aponta apenas para o identificador interno da conta.
 - O worker chama `access_records_purge()` a cada ciclo (até 5000 linhas).
 
+## Pendência para o owner decidir
+
+A exportação de dados do titular (`GET /me/export`) não inclui `access_records`.
+
 ## Passos do owner
 
 1. Aplicar a migration 114 (com autorização), de preferência em horário calmo:
