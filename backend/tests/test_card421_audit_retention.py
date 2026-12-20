@@ -1,4 +1,6 @@
 """Card 421: estes testes exigem exclusivamente o PostgreSQL descartável do CI."""
+import re
+
 import pytest
 import psycopg
 
@@ -145,6 +147,26 @@ def test_application_role_cannot_forge_authorization_or_delete():
             c.execute('drop role card421_untrusted')
 
 
+def _index_condition_has_class(condition: str, days: int) -> bool:
+    # EXPLAIN pode renderizar parâmetros tipados como '3'::smallint.
+    return bool(re.search(
+        rf"\baudit_retention_days\s*\([^()]*\)\s*=\s*(?:'{days}'::(?:smallint|integer|bigint)|{days})(?![\w.':])",
+        condition,
+    ))
+
+
+@pytest.mark.parametrize(('condition', 'days', 'expected'), [
+    ("(audit_retention_days(table_name, action, changed_fields) = '3'::smallint)", 3, True),
+    ("(audit_retention_days(table_name, action, changed_fields) = '90'::integer)", 90, True),
+    ('(audit_retention_days(table_name, action, changed_fields) = 7)', 7, True),
+    ("(audit_retention_days(table_name, action, changed_fields) = '30'::smallint)", 3, False),
+    ('(audit_retention_days(table_name, action, changed_fields) = 30)', 3, False),
+    ('(audit_retention_days(table_name, action, changed_fields) = 7 AND other = 3)', 3, False),
+])
+def test_index_condition_identifies_exact_retention_class(condition, days, expected):
+    assert _index_condition_has_class(condition, days) is expected
+
+
 def test_retention_requires_index_and_indexes_expired_classes():
     with get_pool().connection() as c:
         c.execute('drop index if exists public.audit_logs_retention_idx')
@@ -177,7 +199,7 @@ def test_retention_requires_index_and_indexes_expired_classes():
                                and node.get('Index Name') == 'audit_logs_retention_idx']
                     assert len(matches) == 1, plan
                     condition = matches[0].get('Index Cond', '')
-                    assert 'audit_retention_days' in condition and f'= {days}' in condition, condition
+                    assert _index_condition_has_class(condition, days), condition
                     assert 'occurred_at' in condition, condition
             assert c.execute('select audit_retention_batch() as n').fetchone()['n'] == 1
             assert c.execute("select count(*) as n from audit_logs where action='card421retained'").fetchone()['n'] == 3000
