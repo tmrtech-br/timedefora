@@ -6,7 +6,7 @@ Este documento é um plano; nenhuma mudança de visibilidade, configuração ou 
 
 - [x] O ruleset ativo da branch padrão exige os checks `CI` e `Aprovação`; a opção de exigir branch atualizada está desativada (`strict_required_status_checks_policy=false`). Confirme novamente antes de qualquer mudança.
 - [x] O CI atual roda em pull requests e em push para `main`. O PR #553 foi encerrado sem merge porque a main ficaria sem teste.
-- [x] `availability.yml` agendava execuções duas vezes por hora na main consultada e também permite execução manual. Esta proposta altera a frequência para cada três horas. Uma execução observada em 20/12 teve job de cinco segundos; isso não mede cobrança histórica.
+- [x] `availability.yml` agenda execuções duas vezes por hora e também permite execução manual. O owner decidiu manter essa frequência até a avaliação de monitor Cloudflare em card próprio. Uma execução observada em 20/12 teve job de cinco segundos; isso não mede cobrança histórica.
 
 ## Antes da mudança: depende do owner
 
@@ -27,9 +27,9 @@ A franquia de 3.000 minutos e os 62 minutos por pacote são premissas fornecidas
 | --- | ---: | ---: |
 | CI para P pacotes | 62 × P | 62 × P; push completo preservado |
 | CI semanal | 0 | 4,33 × C, custo C da suíte completa em minutos |
-| Disponibilidade | cerca de 1.440 | cerca de 240 |
-| Total estimado | 62 × P + 1.440 | 62 × P + 4,33 × C + 240 |
+| Disponibilidade | cerca de 1.440 | cerca de 1.440 |
+| Total estimado | 62 × P + 1.440 | 62 × P + 4,33 × C + 1.440 |
 
-A disponibilidade assume 30 dias, 48 execuções diárias antes e 8 depois, um job Linux com menos de um minuto e arredondamento por job; falhas, execuções manuais e atrasos do agendamento alteram o valor. A amostra observada é insuficiente para confirmar o custo real; conferir faturamento por job após privatização. Os valores de CI são aproximações: medir PR e push separadamente, incluir reexecuções, armazenamento e outros workflows. A execução semanal e manual e a frequência reduzida são propostas neste conjunto de commits. O CI completo no push permanece: ainda não foi demonstrada uma prova segura de que a árvore aprovada no merge ref do PR é a árvore do commit mesclado. O owner pode considerar exigir branch atualizada no ruleset antes de revisitar a alteração; isso não elimina por si só a diferença entre a árvore testada e a do commit final.
+A disponibilidade assume 30 dias, 48 execuções diárias antes e depois, um job Linux com menos de um minuto e arredondamento por job; falhas, execuções manuais e atrasos do agendamento alteram o valor. A amostra observada é insuficiente para confirmar o custo real; conferir faturamento por job após privatização. Os valores de CI são aproximações: medir PR e push separadamente, incluir reexecuções, armazenamento e outros workflows. A execução semanal e manual é proposta neste conjunto de commits. O CI completo no push permanece: ainda não foi demonstrada uma prova segura de que a árvore aprovada no merge ref do PR é a árvore do commit mesclado. O owner pode considerar exigir branch atualizada no ruleset antes de revisitar a alteração; isso não elimina por si só a diferença entre a árvore testada e a do commit final.
 
-A redução de frequência pode atrasar a detecção em até três horas ou mais, pois agendamentos podem atrasar ou ser descartados; ela exige avaliação do owner antes do merge. Como alternativa, [UptimeRobot Free](https://uptimerobot.com/free-uptime-monitoring/) informa verificações HTTP a cada cinco minutos e alertas por e-mail, sem minutos do Actions; conferir equivalência dos endpoints, validações e alertas atuais, limites e privacidade antes de adotar. Nenhuma conta ou monitor externo foi criado.
+Agendamentos do GitHub podem atrasar ou ser descartados. O owner decidiu avaliar monitor Cloudflare em card próprio. Como outra alternativa, [UptimeRobot Free](https://uptimerobot.com/free-uptime-monitoring/) informa verificações HTTP a cada cinco minutos e alertas por e-mail, sem minutos do Actions; conferir equivalência dos endpoints, validações e alertas atuais, limites e privacidade antes de adotar. Nenhuma conta ou monitor externo foi criado.
