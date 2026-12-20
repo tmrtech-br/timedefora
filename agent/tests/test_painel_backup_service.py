@@ -67,7 +67,14 @@ def test_backup_parcial_e_operacao_concorrente():
 
 def test_exe_standalone_steps_unchanged_by_default(tmp_path):
     """O executável independente continua com exatamente as mesmas etapas padrão."""
-    s = Settings(backup=tmp_path / 'b.tdfbackup', root=tmp_path / 'root', password='SenhaLongaSegura123!')
+    s = Settings(
+        backup=tmp_path / 'b.tdfbackup',
+        root=tmp_path / 'root',
+        password='SenhaLongaSegura123!',
+        user=tmp_path / 'user',
+        local=tmp_path / 'local',
+        roaming=tmp_path / 'roaming',
+    )
     assert s.allow_elevation is True
     assert s.start_services is True
     assert s.check_api is True
@@ -125,6 +132,9 @@ def test_engine_can_start_services_hook_blocks_even_when_confirmed(tmp_path):
         backup=tmp_path / 'b.tdfbackup',
         root=tmp_path / 'root',
         password='SenhaLongaSegura123!',
+        user=tmp_path / 'user',
+        local=tmp_path / 'local',
+        roaming=tmp_path / 'roaming',
         start_services=True,
         check_api=True,
     )
