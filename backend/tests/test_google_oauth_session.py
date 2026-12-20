@@ -16,7 +16,7 @@ def test_google_link_requires_initiating_session(monkeypatch, condition):
     monkeypatch.setattr(google_oauth.settings, 'google_client_secret', 'test')
     user = make_user('google_link_session')
     api = login(user)
-    token = api.cookies.get('lp_session')
+    token = api.c.cookies.get('lp_session')
     with tx() as conn:
         session = conn.execute('select id from auth_sessions where token_hash=%s', (security.sha256(token),)).fetchone()['id']
     url = google_oauth.start('link', str(user['id']), str(session))
@@ -29,7 +29,7 @@ def test_google_link_requires_initiating_session(monkeypatch, condition):
         elif condition == 'other_session':
             other = make_user('google_link_other')
             other_api = login(other)
-            other_token = other_api.cookies.get('lp_session')
+            other_token = other_api.c.cookies.get('lp_session')
             other_id = conn.execute('select id from auth_sessions where token_hash=%s', (security.sha256(other_token),)).fetchone()['id']
             conn.execute('update oauth_states set session_id=%s where state_hash=%s', (other_id, security.sha256(state)))
         elif condition == 'legacy':
@@ -51,3 +51,41 @@ def test_google_link_requires_initiating_session(monkeypatch, condition):
     with tx() as conn:
         count = conn.execute("select count(*) n from linked_accounts where user_id=%s and provider='google'", (user['id'],)).fetchone()['n']
     assert count == (1 if condition == 'active' else 0)
+
+@pytest.mark.parametrize('migration_applied', [False, True])
+def test_google_start_compatible_with_migration(monkeypatch, migration_applied):
+    from contextlib import contextmanager
+
+    monkeypatch.setattr(google_oauth.settings, 'google_client_id', 'test')
+    monkeypatch.setattr(google_oauth.settings, 'google_client_secret', 'test')
+    inserted = []
+
+    class Connection:
+        def execute(self, query):
+            assert 'pg_attribute' in query
+            return self
+
+        def fetchone(self):
+            return {'exists': 1} if migration_applied else None
+
+    @contextmanager
+    def fake_tx(**kwargs):
+        yield Connection()
+
+    def fake_insert(conn, table, values):
+        assert table == 'oauth_states'
+        assert migration_applied or 'session_id' not in values
+        inserted.append(values)
+
+    monkeypatch.setattr(google_oauth, 'tx', fake_tx)
+    monkeypatch.setattr(google_oauth, 'insert', fake_insert)
+    assert 'state=' in google_oauth.start('login', None)
+    assert 'session_id' not in inserted[-1]
+    if migration_applied:
+        assert 'state=' in google_oauth.start('link', 'user', 'session')
+        assert inserted[-1]['session_id'] == 'session'
+    else:
+        with pytest.raises(AppError) as exc:
+            google_oauth.start('link', 'user', 'session')
+        assert exc.value.code == 'google_link_unavailable'
+        assert len(inserted) == 1
