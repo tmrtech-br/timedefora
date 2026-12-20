@@ -594,7 +594,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     game_sellable(conn, game)
     n = timeutil.now()
     # Serializa os limites por jogador antes das travas de reservas e consoles.
-    conn.execute('select id from users where id=%s for update', (user.user_id,))
+    conn.execute('select id from users where id=%s for no key update', (user.user_id,))
     # Reserva provisória abandonada do MESMO jogo (o jogador voltou e reservou de novo): libera o horário antigo para
     # não empilhar holds na fila. Não toca em reservas com pagamento em andamento (Pix gerado, cartão em análise).
     abandoned = conn.execute(

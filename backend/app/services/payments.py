@@ -130,6 +130,10 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
                  provider_payment_id: str | None = None, amount_cents: int | None = None, method: str | None = None,
                  approved_at=None) -> str:
     maintenance.lock(conn, shared=True)
+    if new_status == 'charged_back':
+        # Mesma ordem da criação: usuário antes da reserva e dos consoles.
+        conn.execute('select u.id from users u join payments p on p.user_id=u.id '
+                     'where p.id=%s for no key update of u', (payment_id,)).fetchone()
     if not _lock_payment_reservation(conn, payment_id):
         raise not_found('Pagamento não encontrado.')
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
