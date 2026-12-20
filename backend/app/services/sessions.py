@@ -5,6 +5,7 @@
 - O fim do tempo é aplicado pelo SERVIDOR (worker) mesmo sem navegador aberto; comandos após o fim são recusados.
 """
 import logging
+import time
 from datetime import timedelta
 
 from psycopg.types.json import Jsonb
@@ -323,16 +324,33 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
         agent_offer['ice_servers'] = ice_servers
     if offer.get('device_family') in ('ios', 'android', 'desktop'):
         agent_offer['device_family'] = offer['device_family']
+    def attempt(number):
+        started = time.monotonic()
+        outcome = 'exception'
+        try:
+            result = adapter.webrtc_offer(ref, str(session_id), agent_offer, max_kbps)
+            answer = (result.data or {}).get('answer') or {}
+            outcome = 'ok' if result.ok and answer.get('type') == 'answer' and answer.get('sdp') else 'agent_rejected'
+            if outcome == 'agent_rejected' and result.state in ('connecting', 'degraded', 'error'):
+                outcome = 'agent_' + result.state
+            return result
+        except AdapterError as exc:
+            outcome = exc.code if exc.code in ('input_revoked', 'not_implemented', 'agent_unreachable',
+                                                'agent_unavailable', 'agent_error') else 'adapter_error'
+            raise
+        finally:
+            log.info('event=webrtc.offer_attempt session=%s attempt=%s result=%s duration_ms=%d',
+                     str(session_id)[:8], number, outcome, int((time.monotonic() - started) * 1000))
     try:
         try:
-            res = adapter.webrtc_offer(ref, str(session_id), agent_offer, max_kbps)
+            res = attempt(1)
         except AdapterError as e:
             if e.code != 'input_revoked' or profile_guard.enabled(ref):
                 raise
             # O agente perdeu a associação com a sessão (reinício, queda da conexão com o console…). O token acabou
             # de ser validado — a API é a autoridade —, então revalida, reativa no agente e tenta uma vez mais.
             _reactivate_agent(session_id, token, adapter, ref, recovery=True)
-            res = adapter.webrtc_offer(ref, str(session_id), agent_offer, max_kbps)
+            res = attempt(2)
     except AdapterError as e:
         status = 501 if e.code == 'not_implemented' else 503
         raise AppError(status, 'video_unavailable', e.message)

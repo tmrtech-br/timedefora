@@ -291,6 +291,7 @@ class TrustedPolicy(unittest.IsolatedAsyncioTestCase):
                 return result
             conn = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchone=lambda: {'console_down_since': None}))
             ns = dict(tx=lambda: nullcontext(conn), _token_session=lambda *args, **kwargs: {'console_id': 'console'},
+                      time=__import__('time'), log=Mock(),
                       profile_guard=SimpleNamespace(bind_session=lambda ref, s: ref), console_ref=lambda *args: ref,
                       get_settings=lambda conn: {'share_button_enabled': enabled},
                       security=SimpleNamespace(rate_limit=Mock()), AdapterError=AdapterError,
