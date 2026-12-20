@@ -243,6 +243,7 @@ class ConsoleRuntime:
         self._exit_reopening = False
         self._exit_check_at = 0.0
         self._exit_failed = False
+        self._disconnect_observer = None
         self._console_error_at = 0.0
         self._console_error_outages = []
         self._console_error_sequence = (1 << 62) | (uuid.uuid4().int & ((1 << 61) - 1))
@@ -612,6 +613,7 @@ class ConsoleRuntime:
             self._poll_console_error()
             self._poll_screen()
             self._poll_exit_watch(session_id)
+            self._poll_ps5_disconnect(session_id)
             with self._lock:
                 if self.session_id != session_id or stop.is_set():
                     return
@@ -630,6 +632,51 @@ class ConsoleRuntime:
                     continue
                 self._retry_at = time.monotonic() + self.RECONNECT_INTERVAL
                 self.start_job(self._target, 'connect', wait=0)
+
+    def _poll_ps5_disconnect(self, session_id):
+        with self._lock:
+            if self.session_id != session_id or self._disconnect_observer is None:
+                return
+            state = self.stream_status()
+            change = self._disconnect_observer.observe(state['streaming'], self.link.frame)
+            if change:
+                self._job_event('ps5_remote_play.' + change, result=change)
+
+    def _reopen_ps5_on_request(self, session_id, target, title_id, request_id):
+        """Ponto interno para uma decisão futura; nenhuma chamada automática nesta etapa."""
+        from .presence_app import AppPresence
+        from .presence import Presence, normalize_title
+        from .standard_flow import _app_read
+        with self._lock:
+            if (getattr(self.cfg, 'ps5_reconnect_reopen_enabled', False) is not True
+                    or not self._cloud_enabled(target) or not session_id or not title_id
+                    or not isinstance(request_id, str) or not request_id.isalnum() or len(request_id) > 64
+                    or self._exit_reopening or self._exit_target != target or self._exit_title_id != title_id
+                    or self.session_id != session_id or self.session_retired(session_id)):
+                return False
+            self._exit_reopening = True
+        try:
+            app = AppPresence(target.psn_account_id)
+            def authorized():
+                with self._lock:
+                    return (self.session_id == session_id and not self.session_retired(session_id)
+                            and self._exit_target == target and self._exit_title_id == title_id
+                            and self._cloud_enabled(target)
+                            and getattr(self.cfg, 'ps5_reconnect_reopen_enabled', False) is True)
+            result = self._cloud_launcher(target, app).open(
+                title_id, reservation_id=f'reconnect-{request_id}', authorized=authorized,
+                observe=lambda: _app_read(app))
+            confirmed = (isinstance(result, Presence) and result.online is True
+                         and result.title_id == normalize_title(title_id) and authorized())
+            self._job_event('ps5_reconnect_reopen.finished', result='confirmed' if confirmed else 'inconclusive')
+            return confirmed
+        except Exception as error:
+            log.warning('event=ps5_reconnect_reopen.failed reason=%s', type(error).__name__)
+            self._job_event('ps5_reconnect_reopen.finished', result='failed')
+            return False
+        finally:
+            with self._lock:
+                self._exit_reopening = False
 
     # ------------------------------------------------------------ jobs
     def _job_event(self, action, j=None, result=''):
@@ -1992,6 +2039,14 @@ class ConsoleRuntime:
                 elif self._outages and self._outages[-1]['end'] is None:
                     self._down_since = self._outages[-1]['start']
                     self._recovery_at = time.monotonic()
+            if self.session_id != session_id:
+                self._disconnect_observer = None
+                if (self._target is not None and self._target.platform == 'PS5'
+                        and getattr(self.cfg, 'ps5_disconnect_events_enabled', False) is True):
+                    from .ps5_disconnect import DisconnectObserver
+                    self._disconnect_observer = DisconnectObserver(
+                        True, getattr(self.cfg, 'ps5_disconnect_capture_enabled', False))
+                    self._disconnect_observer.observe(True, lambda: f)
             self.session_id = session_id
             if self._monitor_thread is None or not self._monitor_thread.is_alive() or self._monitor_stop.is_set():
                 self._monitor_stop = threading.Event()
@@ -2114,6 +2169,9 @@ class ConsoleRuntime:
             if self.job and self.job.activation_session and (session_id is None or self.job.activation_session == session_id) and self.job.state == 'running':
                 self.job.cancelled.set()
             self.session_id = None
+            if self._disconnect_observer is not None:
+                self._disconnect_observer.last = None
+            self._disconnect_observer = None
             self._exit_watch = None
             self._exit_target, self._exit_title_id, self._exit_failed = None, '', False
             self._console_error = None
