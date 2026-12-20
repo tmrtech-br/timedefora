@@ -81,6 +81,8 @@ def _main() -> int:
     ap.add_argument('--host', help='endereço do console (IP na rede local; para chiaki pela internet: IP público/DDNS)')
     args = ap.parse_args()
     configure_logging()
+    from .ps5_disconnect import cleanup_old_captures
+    cleanup_old_captures()
     set_window_title()
 
     if args.discover:
@@ -121,9 +123,11 @@ def _main() -> int:
 
     from .heartbeat import Heartbeat
     from .server import create_app
+    from .ps5_disconnect import start_cleanup_worker
 
     agent_log = logging.getLogger('consoleagent')
     agent_log.info('Iniciando Time de Fora - Agente do console (v%s)... Não feche esta janela.', VERSION)
+    cleanup_stop = start_cleanup_worker()
     hb = Heartbeat(cfg)
     hb.start()
     agent_log.info('ConsoleAgent %s em http://%s:%s · API %s · chiaki-ng %s', VERSION, cfg.listen_host, cfg.listen_port,
@@ -134,6 +138,7 @@ def _main() -> int:
         agent_log.error('%s', format_error(str(e)), exc_info=True)
         return 1
     finally:
+        cleanup_stop.set()
         hb.stop()
     return 0
 
