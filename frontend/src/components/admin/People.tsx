@@ -475,21 +475,107 @@ export function Audit() {
   );
 }
 
+const POLICY_KIND_PT: Record<string, string> = {
+  terms: 'Termos de uso',
+  privacy: 'Privacidade',
+  cancellation: 'Cancelamento / Conexão',
+  owner_terms: 'Termos do proprietário',
+};
+
 export function Settings() {
   const pol = useApi<R[]>('/admin/policies');
-  const [p, setP] = useState({ kind: 'cancellation', version: '', title: '', body: '' });
-  const { run, msg } = useAction();
+  const [p, setP] = useState({ kind: 'cancellation', version: '', title: '', body: '', publish: false, requires_legal_review: true });
+  const [editing, setEditing] = useState<{ id: string; kind: string; version: string; title: string; body: string; requires_legal_review: boolean } | null>(null);
+  const { run, msg, busy } = useAction();
+  const [confirmPub, pubDialog] = useConfirm();
+  const isConnVersion = (v: unknown) => String(v || '').startsWith('MEL-0015-');
   return (
     <div className="stack">
-      <AdminHeader eyebrow="Sistema" title="Políticas" subtitle="Termos de uso, privacidade e cancelamento. Cada publicação cria uma nova versão e fica na auditoria." />
+      <AdminHeader eyebrow="Sistema" title="Políticas" subtitle="Termos de uso, privacidade, cancelamento e proprietários. Rascunhos em revisão podem ser editados e só podem ser publicados após revisão jurídica e preenchimento do fornecedor nos Parâmetros." />
       {msg}
-      <Alert inline kind="info"><span>Os ajustes do sistema (funções, regras de agenda, lembretes, avisos e textos) ficam em <a className="link-purple" href="/admin/parametros">Parâmetros</a>.</span></Alert>
-      <section className="card stack compact-policy-card"><h2>Publicar nova versão</h2>
-        <div className="grid3"><Field label="Tipo"><select value={p.kind} onChange={(e) => setP({ ...p, kind: e.target.value })}><option value="terms">Termos</option><option value="privacy">Privacidade</option><option value="cancellation">Cancelamento</option></select></Field>
-          <Field label="Versão"><input maxLength={20} value={p.version} onChange={(e) => setP({ ...p, version: e.target.value })} /></Field><Field label="Título"><input maxLength={200} value={p.title} onChange={(e) => setP({ ...p, title: e.target.value })} /></Field></div>
+      {pubDialog}
+      <Alert inline kind="info"><span>Os dados do fornecedor, e-mails monitorados e a ativação dos requisitos de conexão (<code>MEL-0015-*</code>) ficam em <a className="link-purple" href="/admin/parametros">Parâmetros</a>.</span></Alert>
+      <section className="card stack compact-policy-card"><h2>Nova versão ou rascunho</h2>
+        <div className="grid3">
+          <Field label="Tipo"><select value={p.kind} onChange={(e) => setP({ ...p, kind: e.target.value })}><option value="terms">Termos de uso</option><option value="privacy">Privacidade</option><option value="cancellation">Cancelamento / Conexão</option><option value="owner_terms">Termos do proprietário</option></select></Field>
+          <Field label="Versão"><input maxLength={60} value={p.version} onChange={(e) => setP({ ...p, version: e.target.value })} /></Field>
+          <Field label="Título"><input maxLength={200} value={p.title} onChange={(e) => setP({ ...p, title: e.target.value })} /></Field>
+        </div>
         <Field label="Texto"><textarea maxLength={50000} style={{ minHeight: 108 }} value={p.body} onChange={(e) => setP({ ...p, body: e.target.value })} /></Field>
-        <button className="btn primary" onClick={() => run(async () => { await post('/admin/policies', p); pol.reload(); }, 'Nova versão publicada.')}>Publicar nova versão</button>
-        <DataTable limit={5} rows={pol.data} error={pol.error?.message} cols={[['Tipo', (r) => String(r.kind)], ['Versão', (r) => String(r.version)], ['Atual', (r) => (r.is_current ? 'sim' : 'não')], ['Publicada', (r) => dateTime(r.published_at as string)]]} /></section>
+        <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
+          <Switch checked={p.requires_legal_review} onChange={(v) => setP({ ...p, requires_legal_review: v, publish: v ? false : p.publish })} label="Pendente de revisão jurídica" />
+          <Switch checked={p.publish} disabled={p.requires_legal_review || isConnVersion(p.version)} onChange={(v) => setP({ ...p, publish: v })} label="Publicar imediatamente como vigente" />
+        </div>
+        <div className="row">
+          <button className="btn primary" disabled={busy} onClick={() => run(async () => { await post('/admin/policies', p); setP({ ...p, version: '', title: '', body: '' }); pol.reload(); }, p.publish ? 'Nova versão publicada.' : 'Rascunho salvo.')}>
+            {p.publish ? 'Publicar nova versão' : 'Salvar rascunho'}
+          </button>
+        </div>
+        <DataTable limit={15} rows={pol.data} error={pol.error?.message} cols={[
+          ['Tipo', (r) => POLICY_KIND_PT[String(r.kind)] || String(r.kind)],
+          ['Versão', (r) => String(r.version)],
+          ['Situação', (r) => {
+            if (r.is_current) return 'Vigente';
+            if (r.published_at) return 'Histórica';
+            const markers = Array.isArray(r.unresolved_markers) ? r.unresolved_markers.length : 0;
+            if (r.requires_legal_review) return markers ? `Rascunho (${markers} lacuna(s))` : 'Aguardando revisão jurídica';
+            return isConnVersion(r.version) ? 'Aprovado (ativar em Parâmetros)' : 'Pronto para publicar';
+          }],
+          ['Publicada', (r) => (r.published_at ? dateTime(r.published_at as string) : 'Não publicada')],
+          ['Ações', (r) => {
+            const canEdit = !r.is_current && !r.published_at && !r.has_acceptances;
+            const canPublish = !r.is_current && !r.requires_legal_review && !isConnVersion(r.version) && !(Array.isArray(r.unresolved_markers) && r.unresolved_markers.length > 0);
+            return (
+              <div className="row" style={{ gap: 6 }}>
+                {canEdit && (
+                  <button className="btn sm" onClick={() => setEditing({
+                    id: String(r.id),
+                    kind: String(r.kind),
+                    version: String(r.version),
+                    title: String(r.title || ''),
+                    body: String(r.body || ''),
+                    requires_legal_review: Boolean(r.requires_legal_review),
+                  })}>Editar rascunho</button>
+                )}
+                {canPublish && (
+                  <button className="btn sm primary" disabled={busy} onClick={async () => {
+                    if (!await confirmPub({
+                      title: `Publicar ${String(r.version)} como versão vigente?`,
+                      message: 'A versão anterior do mesmo tipo deixará de ser vigente e novos aceites passarão a usar este texto.',
+                      confirm: 'Publicar',
+                    })) return;
+                    await run(async () => { await post(`/admin/policies/${String(r.id)}/publish`, {}); pol.reload(); }, 'Versão publicada como vigente.');
+                  }}>Publicar</button>
+                )}
+              </div>
+            );
+          }],
+        ]} />
+      </section>
+      {editing && (
+        <Modal title={`Editar rascunho — ${editing.version}`} onClose={() => setEditing(null)}>
+          <div className="stack">
+            <p className="small muted" style={{ margin: 0 }}>
+              Tipo: <strong>{POLICY_KIND_PT[editing.kind] || editing.kind}</strong>. Remova todas as lacunas <code>[PREENCHER...]</code>, <code>[COMPLETAR...]</code>, <code>[VALIDAR...]</code> e <code>MINUTA</code> antes de desmarcar a revisão jurídica.
+            </p>
+            <Field label="Título"><input maxLength={200} value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} /></Field>
+            <Field label="Texto"><textarea maxLength={50000} style={{ minHeight: 240 }} value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} /></Field>
+            <Switch checked={editing.requires_legal_review} onChange={(v) => setEditing({ ...editing, requires_legal_review: v })} label="Ainda exige revisão jurídica (bloqueia publicação/ativação)" />
+            <div className="row">
+              <button className="btn primary" disabled={busy} onClick={() => run(async () => {
+                await put(`/admin/policies/${editing.id}`, {
+                  title: editing.title,
+                  body: editing.body,
+                  requires_legal_review: editing.requires_legal_review,
+                });
+                setEditing(null);
+                pol.reload();
+              }, 'Rascunho atualizado.')}>Salvar alterações</button>
+              <button className="btn" onClick={() => setEditing(null)}>Cancelar</button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

@@ -6,7 +6,8 @@ from conftest import Api, last_email, login, make_user
 
 def registration(password):
     return dict(full_name='Pessoa Teste', username='boundary', email='boundary@example.test',
-                password=password, password_confirm=password, accept_terms=True, accept_privacy=True)
+                password=password, password_confirm=password, accept_terms=True, accept_privacy=True,
+                confirm_adult=True)
 
 
 @pytest.mark.parametrize('size', [64, 127, 128])

@@ -1,26 +1,123 @@
-"""Documentos legais: troca os marcadores do texto pelos Parâmetros atuais (empresa, percentuais e prazos)."""
-from .owner_payouts import PAYOUT_DELAY
-from .settings_store import get_settings
+"""Documentos legais: renderização dinâmica de Parâmetros, validação do fornecedor e preservação histórica dos aceites."""
 from hashlib import sha256
 import json
+import re
 from psycopg.types.json import Jsonb
 from ..core import timeutil
 from ..core.db import insert, one
 from ..core.errors import conflict
+from .owner_payouts import PAYOUT_DELAY
+from .settings_store import get_settings
 
 CONNECTION_POLICY_VERSION = 'MEL-0015-v1-minuta'
+REVISED_CONNECTION_POLICY_VERSION = 'MEL-0015-v2'
+UNRESOLVED_MARKERS = ('[PREENCHER', '[COMPLETAR', '[VALIDAR', 'MINUTA')
+_EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+_NOREPLY_RE = re.compile(r'^(?:nao[-_.]?responda|no[-_.]?reply|noreply)(?:\+.*)?@', re.I)
+
+
+def unresolved_markers(text: str | None) -> list[str]:
+    """Identifica lacunas ou marcações de minuta que impedem publicação/ativação."""
+    upper = str(text or '').upper()
+    return [m for m in UNRESOLVED_MARKERS if m in upper]
+
+
+def is_connection_policy_version(version: str | None) -> bool:
+    return str(version or '').strip().startswith('MEL-0015-')
+
+
+def policy_activation_blockers(st: dict, doc: dict, *, require_connection_version: bool = False) -> list[str]:
+    """Bloqueios objetivos para publicar ou ativar uma versão de documento jurídico."""
+    reasons: list[str] = []
+    if require_connection_version and not is_connection_policy_version(doc.get('version')):
+        reasons.append('Use uma versão específica de requisitos de conexão (prefixo MEL-0015-).')
+    if doc.get('requires_legal_review') is True:
+        reasons.append('A versão ainda exige revisão jurídica (requires_legal_review=true).')
+    markers = unresolved_markers(doc.get('title')) + unresolved_markers(doc.get('body'))
+    if markers:
+        uniq = ', '.join(dict.fromkeys(markers))
+        reasons.append(f'O texto ainda contém lacunas ou marcação de minuta não resolvidas ({uniq}).')
+    readiness = supplier_readiness(st)
+    if not readiness['ready']:
+        reasons.append('Dados obrigatórios do fornecedor incompletos nos Parâmetros: ' + ', '.join(readiness['missing']) + '.')
+    return reasons
+
+
+def document_kind(raw: str | None) -> str | None:
+    """Identifica CPF (11 dígitos) ou CNPJ (14 dígitos), recusando sequências repetidas ou tamanhos inválidos."""
+    digits = re.sub(r'\D', '', str(raw or '').strip())
+    if not digits or len(set(digits)) == 1:
+        return None
+    if len(digits) == 11:
+        return 'CPF'
+    if len(digits) == 14:
+        return 'CNPJ'
+    return None
+
+
+def is_noreply_email(email: str | None) -> bool:
+    return bool(_NOREPLY_RE.match(str(email or '').strip()))
+
+
+def validate_monitored_email(email: str | None) -> str | None:
+    """Retorna mensagem de erro se o e-mail for inválido ou do tipo nao-responda@."""
+    cleaned = str(email or '').strip()
+    if not cleaned:
+        return None
+    if not _EMAIL_RE.match(cleaned) or len(cleaned) > 200:
+        return 'Informe um e-mail válido.'
+    if is_noreply_email(cleaned):
+        return 'Use um e-mail efetivamente monitorado (não utilize nao-responda@ ou noreply@).'
+    return None
+
+
+def validate_company_document(raw: str | None) -> str | None:
+    cleaned = str(raw or '').strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 200 or document_kind(cleaned) is None:
+        return 'Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.'
+    return None
+
+
+def supplier_readiness(st: dict) -> dict:
+    """Verifica se os dados obrigatórios do fornecedor e canal monitorado estão preenchidos nos Parâmetros."""
+    missing = []
+    name = str(st.get('company_legal_name') or '').strip()
+    if len(name) < 3 or name.lower() in ('timedefora', 'time de fora'):
+        missing.append('company_legal_name')
+    if document_kind(st.get('company_document')) is None:
+        missing.append('company_document')
+    if len(str(st.get('company_address') or '').strip()) < 5:
+        missing.append('company_address')
+    email = str(st.get('support_email') or '').strip()
+    if not email or validate_monitored_email(email) is not None:
+        missing.append('support_email')
+    return {'ready': not missing, 'missing': missing}
+
+
+def _connection_policy_version(st: dict) -> str:
+    return str(st.get('checkout_connection_policy_version') or CONNECTION_POLICY_VERSION).strip() or CONNECTION_POLICY_VERSION
 
 
 def checkout_connection_policy(conn):
     st = get_settings(conn)
     if st.get('checkout_connection_consent_enabled') is not True:
         return None
-    doc = one(conn, "select id, version, title, body from policy_documents where kind='cancellation' and version=%s",
-              (CONNECTION_POLICY_VERSION,))
+    target_version = _connection_policy_version(st)
+    if not is_connection_policy_version(target_version):
+        raise conflict('connection_policy_unavailable', 'Versão configurada de requisitos de conexão é inválida.')
+    doc = one(conn, "select id, version, title, body, requires_legal_review from policy_documents where kind='cancellation' and version=%s",
+              (target_version,))
     if not doc:
         raise conflict('connection_policy_unavailable', 'Consentimento indisponível. Contate o suporte.')
+    # Defesa em profundidade: impede exibir versão nova ainda em revisão jurídica, com lacunas ou com fornecedor incompleto.
+    if doc['version'] != CONNECTION_POLICY_VERSION:
+        blockers = policy_activation_blockers(st, doc, require_connection_version=True)
+        if blockers:
+            raise conflict('connection_policy_unavailable', ' '.join(blockers))
     requirements = {key: st[key] for key in ('min_download_mbps', 'max_rtt_ms', 'max_jitter_ms')}
-    body = doc['body']
+    body = render_from_settings(st, doc['body'])
     for key, value in requirements.items():
         body = body.replace('{' + key + '}', str(value))
     # Vincula o aceite ao texto e aos parâmetros efetivamente exibidos.
@@ -74,23 +171,66 @@ def _pct(bps: int) -> str:
     return (f'{value:.0f}' if value == int(value) else f'{value:.2f}'.replace('.', ',')) + '%'
 
 
-def variables(conn) -> dict[str, str]:
-    st = get_settings(conn)
+def _ai_retention_days(conn) -> int:
+    from .ai_config import DEFAULT_RETENTION_DAYS
+    if conn is None or not hasattr(conn, 'execute'):
+        return DEFAULT_RETENTION_DAYS
+    try:
+        row = conn.execute('select retention_days from ai_provider_config where id=1').fetchone()
+        if row and row.get('retention_days'):
+            return int(row['retention_days'])
+    except Exception:
+        pass
+    return DEFAULT_RETENTION_DAYS
+
+
+def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str, str]:
     share = int(st.get('owner_share_bps') or 0)
     doc = str(st.get('company_document') or '').strip()
+    kind = document_kind(doc)
     address = str(st.get('company_address') or '').strip()
     minutes = int(PAYOUT_DELAY.total_seconds() // 60)
+    support_email = str(st.get('support_email') or '').strip()
+    privacy_email = str(st.get('privacy_email') or '').strip() or support_email
+    dpo_contact = str(st.get('dpo_contact') or '').strip() or privacy_email
+    support_fallback = 'o Suporte do site (timedefora.com.br/suporte)'
+    if doc:
+        doc_label = f', inscrito no CPF {doc}' if kind == 'CPF' else (
+            f', inscrita no CNPJ {doc}' if kind == 'CNPJ' else f', inscrita no CNPJ/CPF {doc}'
+        )
+    else:
+        doc_label = ''
     return {
         '{empresa}': str(st.get('company_legal_name') or 'timedefora').strip(),
-        '{empresa_documento}': f', inscrita no CNPJ/CPF {doc}' if doc else '',
+        '{empresa_documento}': doc_label,
         '{empresa_endereco}': f', com sede em {address}' if address else '',
-        '{email_suporte}': str(st.get('support_email') or '').strip() or 'o Suporte do site (timedefora.com.br/suporte)',
+        '{canal_suporte}': 'Suporte do site (timedefora.com.br/suporte)',
+        '{email_suporte}': support_email or support_fallback,
+        '{email_privacidade}': privacy_email or support_fallback,
+        '{encarregado_lgpd}': dpo_contact or support_fallback,
         '{parcela_proprietario}': _pct(share),
         '{parcela_plataforma}': _pct(10000 - share),
         '{prazo_repasse}': f'{minutes} minutos',
+        '{prazo_repasse_operacional}': str(st.get('owner_payout_sla_text') or 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe').strip(),
         '{antecedencia_reembolso}': str(st.get('cancel_full_refund_min_minutes_before')),
         '{tempo_pagamento}': str(st.get('hold_minutes')),
+        '{min_download_mbps}': str(st.get('min_download_mbps')),
+        '{max_rtt_ms}': str(st.get('max_rtt_ms')),
+        '{max_jitter_ms}': str(st.get('max_jitter_ms')),
+        '{retencao_ia_dias}': str(ai_retention_days),
+        '{retencao_anexos_dias}': str(st.get('support_attachment_retention_days', 5)),
     }
+
+
+def variables(conn) -> dict[str, str]:
+    st = get_settings(conn)
+    return variables_from_settings(st, ai_retention_days=_ai_retention_days(conn))
+
+
+def render_from_settings(st: dict, text: str, *, ai_retention_days: int = 5) -> str:
+    for key, value in variables_from_settings(st, ai_retention_days=ai_retention_days).items():
+        text = text.replace(key, value)
+    return text.strip()
 
 
 def render(conn, text: str) -> str:
@@ -99,15 +239,77 @@ def render(conn, text: str) -> str:
     return text.strip()
 
 
+def document_hash(doc_id, version: str, title: str, body: str) -> str:
+    payload = json.dumps([str(doc_id), version, title or '', body], ensure_ascii=False)
+    return sha256(payload.encode('utf-8')).hexdigest()
+
+
+def snapshot_details(conn, doc: dict, *, accepted_at=None, extra: dict | None = None) -> dict:
+    """Congela o texto renderizado e o hash do documento no momento do aceite."""
+    body = render(conn, doc['body'])
+    now = accepted_at or timeutil.now()
+    return {
+        'title': doc['title'],
+        'version': doc['version'],
+        'body': body,
+        'text_hash': document_hash(doc['id'], doc['version'], doc.get('title', ''), body),
+        'accepted_at': now.isoformat(),
+        **(extra or {}),
+    }
+
+
+def record_acceptance(conn, user_id, doc: dict, context: str, ip: str | None,
+                      *, reservation_id=None, extra: dict | None = None) -> dict:
+    """Registra aceite preservando o texto efetivamente exibido e seu hash (imutável após mudança de parâmetros)."""
+    details = snapshot_details(conn, doc, extra=extra)
+    return insert(conn, 'policy_acceptances', {
+        'user_id': user_id,
+        'policy_id': doc['id'],
+        'context': context,
+        'reservation_id': reservation_id,
+        'ip': ip,
+        'details': Jsonb(details),
+    })
+
+
 def sections(body: str) -> list[str]:
     """Títulos das cláusulas ("## ...") — no termo do proprietário, cada uma exige aceite."""
     return [line[3:].strip() for line in body.splitlines() if line.startswith('## ')]
 
 
+def has_column(conn, table: str, column: str) -> bool:
+    """Compatibilidade durante deploy: verifica coluna opcional da migração 113 sem erro 500."""
+    if conn is None or not hasattr(conn, 'execute'):
+        return True
+    row = conn.execute(
+        """select 1 from information_schema.columns
+           where table_schema='public' and table_name=%s and column_name=%s limit 1""",
+        (table, column),
+    ).fetchone()
+    return row is not None
+
+
+def adult_confirmed(conn, user_id: str) -> bool:
+    """True se o titular declarou ter 18 anos ou mais (ou se a coluna da migração 113 ainda não foi aplicada)."""
+    row = conn.execute(
+        """select to_jsonb(u) ? 'adult_confirmed_at' as has_col,
+                  to_jsonb(u)->>'adult_confirmed_at' as adult_confirmed_at
+           from users u where u.id=%s and u.deleted_at is null""",
+        (user_id,),
+    ).fetchone()
+    if not row:
+        return False
+    if not row.get('has_col', True):
+        return True
+    return row.get('adult_confirmed_at') is not None
+
+
 def terms_pending(conn, user_id: str) -> bool:
-    """True somente se a conta for Google sem senha e não tiver aceite das versões vigentes de termos e privacidade."""
+    """True somente se a conta for Google sem senha e não tiver aceite das versões vigentes de termos/privacidade ou declaração 18+."""
     google_only = conn.execute(
-        """select 1 from users u
+        """select to_jsonb(u) ? 'adult_confirmed_at' as has_adult_col,
+                  to_jsonb(u)->>'adult_confirmed_at' as adult_confirmed_at
+           from users u
            join linked_accounts l on l.user_id=u.id
            where u.id=%s and u.password_hash is null and u.deleted_at is null
              and l.provider='google' and l.unlinked_at is null
@@ -116,6 +318,8 @@ def terms_pending(conn, user_id: str) -> bool:
     ).fetchone()
     if not google_only:
         return False
+    if google_only.get('has_adult_col', True) and google_only.get('adult_confirmed_at') is None:
+        return True
     missing = conn.execute(
         """select 1 from policy_documents pd
            where pd.kind in ('terms', 'privacy') and pd.is_current
@@ -129,16 +333,14 @@ def terms_pending(conn, user_id: str) -> bool:
     return missing is not None
 
 
-def accept_current_terms(conn, user_id: str, ip: str | None, context: str = 'signup') -> None:
-    """Grava aceite idempotente das versões vigentes de termos e privacidade."""
+def accept_current_terms(conn, user_id: str, ip: str | None, context: str = 'signup',
+                         *, extra: dict | None = None) -> None:
+    """Grava aceite idempotente das versões vigentes de termos e privacidade, congelando texto e hash."""
     for kind in ('terms', 'privacy'):
-        conn.execute(
-            """insert into policy_acceptances(user_id, policy_id, context, ip)
-               select %s, pd.id, %s, %s from policy_documents pd
-               where pd.kind=%s and pd.is_current
-                 and not exists (
-                     select 1 from policy_acceptances pa
-                     where pa.user_id=%s and pa.policy_id=pd.id
-                 )""",
-            (user_id, context, ip, kind, user_id),
-        )
+        doc = one(conn, 'select id, version, title, body from policy_documents where kind=%s and is_current', (kind,))
+        if not doc:
+            continue
+        exists = one(conn, 'select 1 from policy_acceptances where user_id=%s and policy_id=%s limit 1',
+                     (user_id, doc['id']))
+        if not exists:
+            record_acceptance(conn, user_id, doc, context, ip, extra=extra)

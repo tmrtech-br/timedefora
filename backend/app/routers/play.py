@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import console_power, direct_test, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, spectators, support, support_attachments, video_diag_store
+from ..services import console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
@@ -83,7 +83,9 @@ def _reservation_view(conn, r: dict) -> dict:
     q = one(conn, 'select position, status from queue_entries where reservation_id=%s', (r['id'],))
     s = one(conn, 'select id, status from game_sessions where reservation_id=%s', (r['id'],))
     pay = one(conn, "select id, status, method, checkout_url, provider from payments where reservation_id=%s order by created_at desc limit 1", (r['id'],))
-    cr = one(conn, "select status, decision_notes from cancellation_requests where reservation_id=%s order by created_at desc limit 1", (r['id'],))
+    cr = one(conn, """select cr.status, cr.decision_notes,
+                             coalesce(to_jsonb(cr)->>'request_kind', 'cancellation') as request_kind
+                      from cancellation_requests cr where cr.reservation_id=%s order by cr.created_at desc limit 1""", (r['id'],))
     return _build_reservation_view(r, g, c['name'], q, s, pay, cr, timeutil.now().isoformat())
 
 
@@ -97,6 +99,8 @@ def create_reservation(body: ReservationIn, request: Request, background: Backgr
             raise AppError(403, 'booking_blocked', 'Novas reservas estão pausadas na sua conta. Fale com o suporte.')
         if legal.terms_pending(conn, p.user_id):   # AUD-0012: conta Google sem aceite dos termos
             raise AppError(403, 'terms_required', 'Aceite os Termos de Uso e a Política de Privacidade para continuar.')
+        if not legal.adult_confirmed(conn, p.user_id):
+            raise AppError(403, 'adult_confirmation_required', 'A contratação é exclusiva para maiores de 18 anos. Confirme sua maioridade na conta antes de reservar.')
         r = scheduling.create_reservation(p, body.game_id, body.minutes, body.mode, body.start_at, body.coupon_code,
                                           body.accept_policy, body.console_id, client_ip(request), conn, target_date=body.date)
         out = _reservation_view(conn, r)
@@ -139,11 +143,12 @@ def my_reservations(p: Principal = Depends(current_user), scope: str = 'all'):
             )
         }
         cancellations_map = {
-            row['reservation_id']: {'status': row['status'], 'decision_notes': row['decision_notes']}
+            row['reservation_id']: {'status': row['status'], 'decision_notes': row['decision_notes'], 'request_kind': row['request_kind']}
             for row in all_(
                 conn,
-                """select distinct on (reservation_id) reservation_id, status, decision_notes
-                   from cancellation_requests where reservation_id = any(%s) order by reservation_id, created_at desc""",
+                """select distinct on (cr.reservation_id) cr.reservation_id, cr.status, cr.decision_notes,
+                          coalesce(to_jsonb(cr)->>'request_kind', 'cancellation') as request_kind
+                   from cancellation_requests cr where cr.reservation_id = any(%s) order by cr.reservation_id, cr.created_at desc""",
                 (res_ids,),
             )
         }
@@ -199,16 +204,23 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
         v = _reservation_view(conn, r)
         v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id)
         cp = one(conn, '''
-            select d.title, d.body, d.version from policy_documents d
+            select d.title, d.body, d.version, a.details from policy_documents d
             join policy_acceptances a on a.policy_id=d.id
             where a.reservation_id=%s and a.user_id=%s and d.kind='cancellation'
-              and d.version<>%s
+              and a.connection_evidence is null
+              and d.version not in (%s, %s)
             order by a.accepted_at desc limit 1
-        ''', (rid, r['user_id'], legal.CONNECTION_POLICY_VERSION))
-        if not cp:
-            cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
+        ''', (rid, r['user_id'], legal.CONNECTION_POLICY_VERSION, legal.REVISED_CONNECTION_POLICY_VERSION))
         if cp:
-            cp = {**cp, 'body': legal.render(conn, cp['body'])}
+            snap = cp.get('details') if isinstance(cp.get('details'), dict) else {}
+            if isinstance(snap.get('body'), str) and snap['body']:
+                cp = {'title': snap.get('title') or cp['title'], 'body': snap['body'], 'version': snap.get('version') or cp['version']}
+            else:
+                cp = {'title': cp['title'], 'body': legal.render(conn, cp['body']), 'version': cp['version']}
+        else:
+            cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
+            if cp:
+                cp = {**cp, 'body': legal.render(conn, cp['body'])}
         v['cancellation_policy'] = jsonable(cp)
         v['connection_policy'] = jsonable(legal.checkout_connection_policy(conn))
         v['refund_min_minutes'] = int(get_settings(conn)['cancel_full_refund_min_minutes_before'])
@@ -216,40 +228,68 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
 
 
 class CancelIn(BaseModel):
-    reason: str = Field(min_length=3, max_length=500)
+    reason: str = Field(default='', max_length=500)
+    request_kind: Literal['cancellation', 'withdrawal'] = 'cancellation'
 
 
 @router.post('/reservations/{rid}/cancel')
 def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Principal = Depends(current_user)):
+    reason = (body.reason or '').strip()
+    if body.request_kind == 'withdrawal':
+        reason = reason or 'Exercício do direito de arrependimento (art. 49 do CDC).'
+    elif len(reason) < 3:
+        raise unprocessable('validation_error', 'Informe o motivo com pelo menos 3 caracteres.',
+                            fields={'reason': 'Informe pelo menos 3 caracteres.'})
     with tx() as conn:
         r = one(conn, 'select * from reservations where id=%s for update', (rid,))
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
         if r['status'] == 'pending_payment':
-            scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
+            scheduling.release_reservation(conn, r, 'cancelled', reason, p.user_id)
             background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
             return {'status': 'cancelled', 'message': 'Reserva provisória cancelada.'}
-        if r['status'] != 'confirmed':
-            raise conflict('not_cancellable', 'Esta reserva não pode ser cancelada pelo site. Abra um chamado no suporte.')
+        if r['status'] in ('cancelled', 'expired', 'refunded'):
+            raise conflict('not_cancellable', 'Esta reserva já foi cancelada, expirada ou reembolsada.')
         st = get_settings(conn)
-        minutes_before = (r['starts_at'] - timeutil.now()).total_seconds() / 60
         pay = one(conn, "select * from payments where reservation_id=%s and status='approved' order by created_at desc limit 1", (r['id'],))
-        if minutes_before >= int(st['cancel_full_refund_min_minutes_before']):
-            scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
-            insert(conn, 'cancellation_requests', {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': body.reason,
-                                                   'status': 'approved', 'decided_at': timeutil.now(),
-                                                   'decision_notes': 'Aprovado automaticamente pela política (antecedência).',
-                                                   'refund_cents': pay['amount_cents'] if pay else 0})
-            if pay:
-                payments.create_refund(conn, pay['id'], pay['amount_cents'], 'Cancelamento dentro da política', None)
-            notifications.notify(conn, p.user_id, 'reservation_cancelled', {'codigo': r['code']}, dedupe=f"cancel:{r['id']}", link='/pagamentos')
-            background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
-            return {'status': 'cancelled', 'message': 'Reserva cancelada e reembolso solicitado.'}
+        has_req_kind = legal.has_column(conn, 'cancellation_requests', 'request_kind')
+        if r['status'] == 'confirmed':
+            minutes_before = (r['starts_at'] - timeutil.now()).total_seconds() / 60
+            if minutes_before >= int(st['cancel_full_refund_min_minutes_before']):
+                scheduling.release_reservation(conn, r, 'cancelled', reason, p.user_id)
+                req_row = {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': reason,
+                           'status': 'approved', 'decided_at': timeutil.now(),
+                           'decision_notes': 'Aprovado automaticamente pela política comercial (antecedência).',
+                           'refund_cents': pay['amount_cents'] if pay else 0}
+                if has_req_kind:
+                    req_row['request_kind'] = body.request_kind
+                insert(conn, 'cancellation_requests', req_row)
+                if pay:
+                    payments.create_refund(conn, pay['id'], pay['amount_cents'],
+                                           'Direito de arrependimento / cancelamento dentro da política', None)
+                notifications.notify(conn, p.user_id, 'reservation_cancelled', {'codigo': r['code']}, dedupe=f"cancel:{r['id']}", link='/pagamentos')
+                background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
+                return {'status': 'cancelled', 'request_kind': body.request_kind,
+                        'message': 'Reserva cancelada e reembolso integral solicitado.'}
+        elif r['status'] not in ('active', 'completed', 'no_show', 'needs_resolution') or not pay:
+            raise conflict('not_cancellable', 'Esta reserva não possui cobrança elegível para cancelamento pelo site. Abra um chamado no suporte.')
+        # Abaixo de 120 minutos, ou com sessão já iniciada/concluída/ausência: nunca negar automaticamente;
+        # registrar pedido pelo mesmo canal da contratação para análise individual preservando o art. 49 do CDC.
         if one(conn, "select 1 from cancellation_requests where reservation_id=%s and status='requested'", (r['id'],)):
             raise conflict('already_requested', 'Já existe uma solicitação em análise.')
-        insert(conn, 'cancellation_requests', {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': body.reason})
-        audit_event(conn, 'reservation.cancellation_requested', 'reservations', r['id'], reason=body.reason)
-        return {'status': 'requested', 'message': 'Solicitação registrada. A equipe analisará conforme a política e a legislação aplicável.'}
+        req_row = {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': reason}
+        if has_req_kind:
+            req_row['request_kind'] = body.request_kind
+        insert(conn, 'cancellation_requests', req_row)
+        owner_settlements.refresh(conn, r['id'])
+        audit_event(conn, 'reservation.cancellation_requested', 'reservations', r['id'], reason=reason,
+                    details={'request_kind': body.request_kind, 'reservation_status': r['status']})
+        msg = (
+            'Pedido de arrependimento registrado. A equipe analisará respeitando o art. 49 do CDC e responderá de forma fundamentada.'
+            if body.request_kind == 'withdrawal'
+            else 'Solicitação registrada. A equipe analisará conforme a política e a legislação aplicável, incluindo o direito de arrependimento quando cabível.'
+        )
+        return {'status': 'requested', 'request_kind': body.request_kind, 'message': msg}
 
 
 class NetworkTestIn(BaseModel):
@@ -478,7 +518,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                            'platform_code': ref.platform_code,
                            'configured': ('spectator_broadcast_allowed' in r and
                                           ref.platform_code == 'PS5' and
-                                          get_settings(conn)['spectator_mode_enabled'] is True)}
+                                          settings_store.get_settings(conn).get('spectator_mode_enabled') is True)}
         if spectators.REVIEW_APPROVED and not v['can_join'] and v['spectator']['configured']:
             from ..services.spectator_authority import eligible
             try:
@@ -491,6 +531,17 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                 pass
         v['allocation_policy'] = ('O intervalo contratado é exclusivo. Atrasos do jogador não estendem o término; '
                                   'é possível reconectar até o fim do período. Falhas da plataforma são compensadas.')
+        has_approved_payment = bool(v.get('payment') and v['payment'].get('status') == 'approved')
+        has_active_req = bool(v.get('cancellation_request') and v['cancellation_request'].get('status') in ('requested', 'approved'))
+        st_room = settings_store.get_settings(conn) if hasattr(conn, 'execute') else settings_store.DEFAULTS
+        v['refund_min_minutes'] = int(st_room.get('cancel_full_refund_min_minutes_before', 120))
+        v['within_withdrawal_window'] = bool(r.get('created_at') is not None and (n - r['created_at']) <= timedelta(days=7))
+        v['can_request_cancellation'] = (
+            not has_active_req and (
+                r['status'] == 'confirmed'
+                or (r['status'] in ('active', 'completed', 'no_show', 'needs_resolution') and has_approved_payment)
+            )
+        )
     return v
 
 
@@ -506,6 +557,8 @@ def spectator_preference_info(rid: uuid.UUID, response: Response, p: Principal =
         r = one(conn, 'select * from reservations where id=%s', (rid,))
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
+        if settings_store.get_settings(conn).get('spectator_mode_enabled') is not True:
+            raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable')
         policy = spectators.consent_policy(conn)
         return {**policy, 'broadcast_allowed': bool(r.get('spectator_broadcast_allowed') and
             spectators.has_current_consent(conn, rid, p.user_id, policy['consent_version']))}
@@ -519,6 +572,8 @@ def spectator_preference(rid: uuid.UUID, body: SpectatorPreferenceIn,
         r = one(conn, 'select * from reservations where id=%s for update', (rid,))
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
+        if settings_store.get_settings(conn).get('spectator_mode_enabled') is not True:
+            raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable')
         policy = spectators.consent_policy(conn)
         if (body.allowed and not policy['requires_screen_guard'] and
                 body.consent_version != policy['consent_version']):

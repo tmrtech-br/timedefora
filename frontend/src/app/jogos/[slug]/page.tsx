@@ -36,7 +36,7 @@ type Quote = { available: boolean; error?: boolean; message?: string; console_na
 export default function GamePage() {
   const { slug } = useParams<{ slug: string }>();
   const router = useRouter();
-  const { me } = useAuth();
+  const { me, refresh: refreshAuth } = useAuth();
   const [queueDate, setQueueDate] = useState('');
   const { data: g, error, reload } = useApi<Detail>(
     queueDate ? `/catalog/games/${slug}?date=${queueDate}` : `/catalog/games/${slug}`,
@@ -65,6 +65,7 @@ export default function GamePage() {
   const [fav, setFav] = useState(false);
   const [favBusy, setFavBusy] = useState(false);
   const [failedArt, setFailedArt] = useState<string[]>([]);
+  const [confirmAdult, setConfirmAdult] = useState(false);
   useEffect(() => { if (g) setFav(g.is_favorite); }, [g]);
   const now = useServerClock(g?.availability.server_time);
   const currentMinute = Math.ceil(now() / 60000) * 60000;
@@ -309,10 +310,29 @@ export default function GamePage() {
             : <p role="status" className="small muted">{quote.message}</p>)}
           <div className="stack" style={{ marginTop: 12 }}>
             {features?.coupons_enabled !== false && <Field label="Cupom (opcional)"><input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} maxLength={30} /></Field>}
+            {me && me.adult_confirmed === false && (
+              <label className="check">
+                <input type="checkbox" checked={confirmAdult} onChange={(e) => setConfirmAdult(e.target.checked)} />
+                <span>Declaro ter <b>18 anos ou mais</b> (a contratação é exclusiva para maiores de 18 anos).</span>
+              </label>
+            )}
             {err && <Alert kind="error">{err}</Alert>}
-            <button className="btn primary block" disabled={busy || !quote?.available} onClick={() => {
+            <button className="btn primary block" disabled={busy || !quote?.available || (me?.adult_confirmed === false && !confirmAdult)} onClick={async () => {
               if (!me) return router.push(`/entrar?proximo=/jogos/${slug}%23reservar`);
               if (!me.email_verified) return router.push('/verificar-email');
+              if (me.adult_confirmed === false) {
+                if (!confirmAdult) { setErr('Confirme ter 18 anos ou mais para continuar.'); return; }
+                setBusy(true); setErr('');
+                try {
+                  await post('/me/confirm-adult', { confirm_adult: true });
+                  await refreshAuth();
+                } catch (e) {
+                  setErr(e instanceof ApiError ? e.message : 'Não foi possível confirmar a maioridade.');
+                  setBusy(false);
+                  return;
+                }
+                setBusy(false);
+              }
               if (g.cancellation_accepted) void reserve();
               else if (g.cancellation_policy) setShowPolicy(true);
               else setErr('A política de agendamento está indisponível.');

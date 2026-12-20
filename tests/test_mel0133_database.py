@@ -73,6 +73,7 @@ class Database(unittest.TestCase):
             c.execute('''insert into game_sessions(id,reservation_id,user_id,console_id,status,contract_starts_at,
                 contract_ends_at,console_video_generation) values(%s,%s,%s,%s,'active',clock_timestamp()-interval '10 minutes',
                 clock_timestamp()+interval '10 minutes',1)''', (self.session,self.playing,self.player,self.console))
+            c.execute("insert into global_settings values ('spectator_mode_enabled','true')")
             c.execute('insert into global_settings values (\'spectator_console_ids\',%s)', (Jsonb([str(self.console)]),))
             c.execute("insert into global_settings values ('screen_guard_enabled','true')")
             c.execute('update game_sessions set agent_video_generation=1,agent_video_observed_at=clock_timestamp()')
@@ -387,7 +388,7 @@ class Database(unittest.TestCase):
             ('update reservations set status=\'cancelled\' where id=%s',(self.queue,)),
             ('update users set status=\'suspended\' where id=%s',(self.viewer,)),
             ('insert into console_preparations values (%s,%s,\'pending\')',(self.queue,self.console)),
-            ('insert into global_settings values (\'spectator_mode_enabled\',\'false\')',()),
+            ("update global_settings set value='false' where key='spectator_mode_enabled'",()),
         ]
         for sql,args in changes:
             with self.subTest(sql=sql):

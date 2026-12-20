@@ -22,7 +22,7 @@ from ..core.booking_duration import MINIMUM_BOOKING_MINUTES, validate_booking_mi
 from ..core import timeutil
 from ..core.db import audit_event, insert
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from . import agent_capacity, game_offerings, maintenance, notifications, owner_terms, psapp_flow
+from . import agent_capacity, game_offerings, legal, maintenance, notifications, owner_terms, psapp_flow
 from .settings_store import disabled_platforms, get_settings
 
 OCCUPYING = ('pending_payment', 'confirmed', 'active')
@@ -654,9 +654,9 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     if coupon:
         insert(conn, 'coupon_redemptions', {'coupon_id': coupon['id'], 'user_id': user.user_id, 'reservation_id': r['id'],
                                             'discount_cents': discount})
-    conn.execute("""insert into policy_acceptances(user_id, policy_id, context, reservation_id, ip)
-                    select %s, id, 'checkout', %s, %s from policy_documents where kind='cancellation' and is_current""",
-                 (user.user_id, r['id'], ip))
+    cancel_doc = conn.execute("select id, version, title, body from policy_documents where kind='cancellation' and is_current").fetchone()
+    if cancel_doc:
+        legal.record_acceptance(conn, user.user_id, cancel_doc, 'checkout', ip, reservation_id=r['id'])
     audit_event(conn, 'reservation.hold_created', 'reservations', r['id'],
                 details={'mode': mode, 'minutes': minutes, 'console': chosen.console_code})
     return r

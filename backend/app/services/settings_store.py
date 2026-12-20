@@ -10,10 +10,12 @@ import time
 DEFAULTS = {
     'psapp_link_enabled': False,               # MEL-0074: ativação explícita após QA
     'ai_ticket_draft_enabled': False,          # MEL-0086 fase 3: botão de rascunho de resposta nos chamados
+    'ai_send_ticket_attachments_enabled': False,  # LGPD: não enviar anexos/comprovantes de chamados à IA por padrão
     'ai_incident_analysis_enabled': False,     # MEL-0122: botão "Analisar com a IA" nos incidentes
     'ai_console_review_enabled': False,        # MEL-0086 fase 4: pré-análise de console (IA só recomenda)
     'ai_auto_reply_enabled': False,            # MEL-0086 fase 5: resposta automática a dúvidas simples (geral/sessão/conta)
     'checkout_connection_consent_enabled': False,  # MEL-0015: minuta; ativação somente após revisão do dono
+    'checkout_connection_policy_version': 'MEL-0015-v1-minuta',  # trocar para 'MEL-0015-v2' após aprovação jurídica
     'owner_terms_v21_enabled': False,         # MEL-0039: candidata privada; ativação explícita após revisão
     'owner_terms_v21_starts_at': '',          # ISO 8601 com fuso, pelo menos 30 dias após o aviso
     'owner_terms_v21_notice_at': '',          # preenchido pelo servidor ao habilitar/reagendar
@@ -57,7 +59,7 @@ DEFAULTS = {
     'keyboard_mouse_enabled': True,           # jogar com teclado e mouse (controle sempre permitido)
     'controls_menu_enabled': True,            # personalizar o mapeamento pelo menu do jogador
     'public_streams_enabled': True,           # botão/links "Assistir ao vivo"
-    'spectator_mode_enabled': True,          # preferência do owner; gate de privacidade continua fechado
+    'spectator_mode_enabled': False,          # desabilitado por padrão; exige revisão de direitos de transmissão e privacidade antes de ativar
     'spectator_console_ids': [],             # allowlist por console; vazio = nenhum
     'spectator_requires_screen_guard': True, # desligar pode expor telas sensíveis do jogo à fila
     'spectator_max_per_console': 1,          # padrão 1; aceita de 1 a 50 (acima de 10 sem capacidade validada)
@@ -76,13 +78,16 @@ DEFAULTS = {
     # ---- Catálogo: média de avaliações nos cards e na página do jogo.
     'catalog_ratings_enabled': True,
     # ---- Empresa e contato (usados nos termos, na política de privacidade e no rodapé).
-    'company_legal_name': 'timedefora',       # razão social exibida nos termos
-    'company_document': '',                   # CNPJ (ou CPF) da operadora
-    'company_address': '',                    # endereço da sede
-    'support_email': '',                      # e-mail do suporte: recebe os interesses em alugar console
+    'company_legal_name': 'timedefora',       # razão social ou nome civil exibido nos termos
+    'company_document': '',                   # CNPJ ou CPF da operadora (obrigatório antes da operação)
+    'company_address': '',                    # endereço completo da sede/fornecedor
+    'support_email': '',                      # e-mail monitorado do suporte (nunca nao-responda@)
+    'privacy_email': '',                      # canal de privacidade/LGPD (se vazio, usa support_email)
+    'dpo_contact': '',                        # identificação e contato do encarregado/DPO (LGPD)
     'instagram_handle': 'timedeforaof',       # Instagram do rodapé (sem @; vazio oculta)
     # ---- Proprietários
     'owner_sale_email_enabled': True,         # e-mail ao proprietário a cada venda concluída e repasse enviado
+    'owner_payout_sla_text': 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe',
 }
 
 # Parâmetros expostos ao público (para a interface esconder o que estiver desligado).
@@ -90,7 +95,7 @@ PUBLIC_FLAGS = ('sales_paused', 'sales_paused_reason', 'signup_enabled', 'google
                 'scheduled_mode_enabled', 'coupons_enabled', 'keyboard_mouse_enabled', 'controls_menu_enabled', 'public_streams_enabled',
                 'spectator_mode_enabled', 'support_tickets_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms',
                 'game_image_rights_enabled', 'catalog_ratings_enabled', 'instagram_handle', 'owner_share_bps', 'support_hours_text',
-                'min_download_mbps', 'max_rtt_ms', 'max_jitter_ms', 'max_packet_loss_pct')
+                'min_download_mbps', 'max_rtt_ms', 'max_jitter_ms', 'max_packet_loss_pct', 'payout_provider', 'owner_payout_sla_text')
 
 
 def disabled_platforms(conn) -> list[str]:

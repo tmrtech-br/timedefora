@@ -9,7 +9,7 @@ from app.core.db import get_pool, insert, one, tx
 from conftest import Api, admin_api, at, last_email, login, make_user, pay, reserve
 
 GOOD = {'full_name': 'Maria Silva', 'username': 'mariasilva', 'email': 'maria@teste.com', 'password': 'Jogar2026agora',
-        'password_confirm': 'Jogar2026agora', 'accept_terms': True, 'accept_privacy': True}
+        'password_confirm': 'Jogar2026agora', 'accept_terms': True, 'accept_privacy': True, 'confirm_adult': True}
 
 
 def code_from_mail(to):

@@ -108,7 +108,7 @@ export default function AiAssistant() {
     {open && <section className={styles.panel} style={{ left: panelLeft, top: panelTop }} role="dialog" aria-label="Assistente de dúvidas">
       <div className={styles.head}><b className={styles.title}><img src="/assets/ai-bot.gif" alt="" width={28} height={27} draggable={false} />Assistente</b><button type="button" className="icon-btn" aria-label="Fechar" onClick={() => setOpen(false)}><X size={16} /></button></div>
       <div className={styles.log} ref={log} aria-live="polite">
-        {msgs.length === 0 && <p className={styles.hint}>Tire dúvidas sobre reservas, pagamentos e como jogar. Eu só informo: para estorno, cancelamento ou alterações, abra um chamado de suporte. Dica: arraste o botão para onde preferir.</p>}
+        {msgs.length === 0 && <p className={styles.hint}>Você está falando com um assistente de IA. Evite enviar senhas, documentos ou comprovantes completos. Eu só informo: para atendimento humano, cancelamento, arrependimento ou estorno, use a página da reserva em Sessões ou abra um chamado em Suporte. Dica: arraste o botão para onde preferir.</p>}
         {msgs.map((m, i) => <div key={i} className={`${styles.msg} ${m.role === 'user' ? styles.user : styles.bot}`}>{m.content}</div>)}
         {busy && <p className={styles.hint}>Pensando…</p>}
         {error && <p className={styles.hint} role="alert">{error}</p>}

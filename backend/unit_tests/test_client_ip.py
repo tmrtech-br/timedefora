@@ -101,7 +101,7 @@ def test_signed_ip_used_by_all_ip_rate_limits(monkeypatch):
         password = 'QwEr!9087-AsDf'
         calls = [
             lambda: auth_router.login(auth_router.LoginIn(email='fixture@example.com', password=password), req, Response()),
-            lambda: auth_router.register(auth_router.RegisterIn(full_name='Fixture User', username='fixture_player', email='fixture@example.com', password=password, password_confirm=password, accept_terms=True, accept_privacy=True), req, Response()),
+            lambda: auth_router.register(auth_router.RegisterIn(full_name='Fixture User', username='fixture_player', email='fixture@example.com', password=password, password_confirm=password, accept_terms=True, accept_privacy=True, confirm_adult=True), req, Response()),
             lambda: auth_router.forgot(auth_router.ForgotIn(email='fixture@example.com'), req),
             lambda: auth_router.reset(auth_router.ResetIn(token='fixture', password=password, password_confirm=password), req),
             lambda: catalog.net_download(req, kb=64),

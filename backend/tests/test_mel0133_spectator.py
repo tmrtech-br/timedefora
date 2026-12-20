@@ -13,6 +13,8 @@ import pytest
 def test_card347_console_lifecycle_prunes_permission_and_prompts_for_new_identity(world, deleted_by):
     from conftest import admin_api
     api, _ = admin_api('card347_superadmin')
+    assert api.put('/admin/settings/spectator_mode_enabled',
+                   json={'value': True, 'reason': 'Card 347: habilitar modo espectador no teste'}).status_code == 200
     body = {'code': 'PS5-CARD347', 'name': 'Console espectador', 'platform_code': 'PS5'}
     created = api.post('/admin/consoles', json=body)
     assert created.status_code == 201, created.text
@@ -108,6 +110,7 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatc
     assert snapshot.status_code==200,snapshot.text
     assert snapshot.json()['spectator_broadcast_allowed'] is True
     with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('spectator_mode_enabled','true') on conflict(key) do update set value=excluded.value")
         conn.execute("insert into global_settings(key,value) values ('spectator_console_ids',%s)",
                      (Jsonb([str(world['console']['id'])]),))
         conn.execute("insert into global_settings(key,value) values('screen_guard_enabled','false')")

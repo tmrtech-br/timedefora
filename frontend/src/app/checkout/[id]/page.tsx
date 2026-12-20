@@ -137,7 +137,7 @@ function Checkout() {
               <dt><Tag size={18} aria-hidden />Preço</dt><dd>{moneyWithCents(r.price_cents)}</dd>
               {r.discount_cents > 0 && <><dt><Tag size={18} aria-hidden />Desconto</dt><dd>− {moneyWithCents(r.discount_cents)}</dd></>}
             </dl>
-            {r.mode === 'queue' && <p className="small muted">O início é estimado: pode ser antecipado se a fila andar, nunca atrasado após a confirmação. O tempo conta a partir do início reservado.</p>}
+            {r.mode === 'queue' && <p className="small muted">No modo fila, o início é estimado e pode ser antecipado ou ajustado conforme as sessões anteriores, com aviso por notificação. Caso não possa jogar no novo horário, solicite cancelamento em Sessões ou fale com o Suporte.</p>}
           </div>
         </section>
         <div className={styles.side}>
@@ -186,14 +186,14 @@ function Checkout() {
             )}
             {waiting && (
               <p className={`small muted ${styles.accept}`}>
-                {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso é integral. Depois disso, a equipe analisa o caso.<br /></>}
-                Ao pagar, você aceita a <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>
-                {r.connection_policy && <> e os <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>requisitos de conexão e pagamento</button></>}.
+                {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso integral é automático. Abaixo disso ou após o início, a equipe analisa respeitando o direito de arrependimento previsto em lei (art. 49 do CDC).<br /></>}
+                Ao pagar, você declara ciência da <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>
+                {r.connection_policy && <> e dos <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>requisitos de conexão e pagamento</button></>}.
               </p>
             )}
             {waiting && <button type="button" className={styles.cancel} disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</button>}
           </section>
-          <p className={`small dim ${styles.note}`}><ShieldCheck size={14} aria-hidden />O pagamento é feito pelo Mercado Pago. A timedefora não guarda os dados do seu cartão. Fechar esta página não cancela um pagamento em andamento.</p>
+          <p className={`small dim ${styles.note}`}><ShieldCheck size={14} aria-hidden />O pagamento {cardEnabled ? 'é processado' : 'por Pix é processado'} pelo Mercado Pago.{cardEnabled ? ' A timedefora não guarda os dados do seu cartão.' : ''} Fechar esta página não cancela um pagamento em andamento.</p>
         </div>
       </div>
       {testWindow}

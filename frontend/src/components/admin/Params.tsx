@@ -9,7 +9,7 @@ import { invalidateFeatures } from '@/lib/features';
 import { useApi } from '@/lib/hooks';
 import { useAction } from './common';
 
-type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[]; psapp_unlinked_ps5?: number; psapp_unlinked_reservations?: number };
+type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[]; psapp_unlinked_ps5?: number; psapp_unlinked_reservations?: number; supplier_readiness?: { ready: boolean; missing: string[] } };
 type Platform = { code: string; name: string; family: string };
 
 /** Parâmetros liga/desliga: cada um é aplicado no servidor (a interface apenas esconde o que estiver desligado). */
@@ -27,6 +27,7 @@ const TOGGLES: { key: string; title: string; desc: string; invert?: boolean }[] 
   { key: 'card_payments_enabled', title: 'Pagamento com cartão', desc: 'Desligado (padrão): o cliente paga só com Pix (estorno sem custo). Ligado: mostra "Pagar com cartão" no checkout; estornos de cartão seguem regras e verificações adicionais.' },
   { key: 'psapp_link_enabled', title: 'Vínculo do PlayStation App', desc: 'Ligado: PS5 só recebe reservas com o PlayStation App vinculado, e a tela de contas PSN mostra o passo a passo. Desligado (padrão): a exigência e o passo a passo ficam ocultos.' },
   { key: 'ai_incident_analysis_enabled', title: 'Análise de incidentes pela IA', desc: 'Ligado: a equipe vê "Analisar com a IA" nos incidentes. A IA só recomenda e não recebe nome, e-mail nem senhas. Precisa do Assistente de IA ativo e com chave.' },
+  { key: 'ai_send_ticket_attachments_enabled', title: 'Enviar anexos de chamados para a IA', desc: 'Desligado (padrão recomendado pela LGPD): a IA analisa apenas o texto do chamado, sem enviar imagens ou comprovantes ao provedor externo.' },
   { key: 'share_button_enabled', title: 'Botão Share do controle', desc: 'Desligado (recomendado): o cliente não abre o menu de compartilhar/transmitir nem publica capturas pela conta do console.' },
 ];
 
@@ -65,14 +66,24 @@ const ADVANCED: Advanced[] = [
   { key: 'payout_provider', kind: 'select', title: 'Envio do repasse aos proprietários',
     desc: 'Como o valor dos proprietários é pago. "Manual": a equipe faz a transferência e marca o repasse como pago em Repasses a proprietários.',
     options: [['manual', 'Manual (equipe paga e marca como pago)'], ['sandbox', 'Sandbox — Pix simulado, confirma na hora (ambiente de testes)']] },
-  { key: 'company_legal_name', kind: 'line', title: 'Razão social da empresa',
-    desc: 'Nome jurídico da operadora da plataforma, exibido nos Termos de Uso, na Política de Privacidade e nos termos do proprietário.', example: 'Ex.: Time de Fora Tecnologia Ltda.' },
-  { key: 'company_document', kind: 'line', optional: true, title: 'CNPJ (ou CPF) da empresa',
-    desc: 'Documento da operadora exibido nos termos. Deixe vazio enquanto não houver CNPJ.', example: 'Ex.: 12.345.678/0001-90' },
-  { key: 'company_address', kind: 'line', optional: true, title: 'Endereço da sede',
-    desc: 'Endereço da operadora exibido nos termos (foro e identificação). Pode ficar vazio.', example: 'Ex.: Fortaleza/CE' },
-  { key: 'support_email', kind: 'line', optional: true, title: 'E-mail do suporte',
-    desc: 'Recebe os avisos de usuários interessados em alugar o console e de novas adesões, e aparece nos termos como contato e encarregado (LGPD). A equipe também é avisada no sino e por e-mail.', example: 'Ex.: suporte@timedefora.com.br' },
+  { key: 'owner_payout_sla_text', kind: 'text', title: 'Prazo operacional de repasse aos proprietários',
+    desc: 'Texto exibido nos Termos do Proprietário e no portal informando como e em que prazo real o repasse manual é pago.',
+    example: 'Ex.: em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe' },
+  { key: 'checkout_connection_policy_version', kind: 'line', title: 'Versão ativa dos requisitos de conexão no checkout',
+    desc: 'Identificador em policy_documents exibido no checkout quando o aceite de conexão está ligado. Após validação jurídica, altere de MEL-0015-v1-minuta para MEL-0015-v2 sem apagar aceites antigos.',
+    example: 'Ex.: MEL-0015-v2' },
+  { key: 'company_legal_name', kind: 'line', title: 'Nome civil ou razão social do fornecedor',
+    desc: 'Identificação legal da operadora carregada automaticamente em todos os termos e na Política de Privacidade (obrigatória antes da publicação comercial).', example: 'Ex.: Razão Social Ltda. ou Nome Civil Completo' },
+  { key: 'company_document', kind: 'line', optional: true, title: 'CNPJ ou CPF do fornecedor',
+    desc: 'CPF (11 dígitos) ou CNPJ (14 dígitos) da operadora carregado automaticamente nos documentos legais.', example: 'Ex.: 12.345.678/0001-90' },
+  { key: 'company_address', kind: 'line', optional: true, title: 'Endereço completo do fornecedor',
+    desc: 'Endereço completo da operadora carregado automaticamente nos termos e na Política de Privacidade (Decreto 7.962/2013).', example: 'Ex.: Rua Exemplo, 100, Bairro, Fortaleza/CE, CEP 60000-000' },
+  { key: 'support_email', kind: 'line', optional: true, title: 'E-mail monitorado do suporte',
+    desc: 'Canal efetivamente monitorado exibido nos termos, cancelamento e atendimento (não use nao-responda@). Alterações refletem nos documentos vigentes sem alterar aceites antigos.', example: 'Ex.: suporte@timedefora.com.br' },
+  { key: 'privacy_email', kind: 'line', optional: true, title: 'E-mail de privacidade (LGPD)',
+    desc: 'Canal monitorado para solicitações de titulares na Política de Privacidade. Se vazio, usa o e-mail do suporte (não use nao-responda@).', example: 'Ex.: privacidade@timedefora.com.br' },
+  { key: 'dpo_contact', kind: 'line', optional: true, title: 'Encarregado de dados (DPO)',
+    desc: 'Identificação e contato do encarregado pelo tratamento de dados pessoais exibidos na Política de Privacidade.', example: 'Ex.: Nome do Encarregado — privacidade@timedefora.com.br' },
   { key: 'instagram_handle', kind: 'line', optional: true, title: 'Instagram no rodapé',
     desc: 'Perfil exibido no rodapé do site, sem o @. Deixe vazio para ocultar.', example: 'Ex.: timedeforaof' },
 ];
@@ -218,6 +229,11 @@ export default function Params() {
       <AdminHeader eyebrow="Sistema" title="Parâmetros do sistema" subtitle="Ligue e desligue funções. Cada alteração vale na hora, é aplicada no servidor e fica registrada na auditoria." />
       {!pending && msg}
       {s.error && <Alert inline kind="error">{safeErrorMessage(s.error)}</Alert>}
+      {s.data.supplier_readiness && !s.data.supplier_readiness.ready && (
+        <Alert inline kind="warn">
+          Identificação legal incompleta nos Parâmetros (Avançado): preencha {s.data.supplier_readiness.missing.join(', ')} antes de publicar os documentos revisados.
+        </Alert>
+      )}
 
       <section className="card params-filters" aria-label="Filtrar parâmetros">
         <label className="field">Pesquisar<input placeholder="Nome ou descrição" value={q} onChange={(e) => setQ(e.target.value.slice(0, 60))} /></label>

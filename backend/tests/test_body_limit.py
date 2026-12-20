@@ -19,7 +19,8 @@ JSON_HEADERS = {'content-type': 'application/json'}
 
 def registration(**extra):
     return dict(full_name='Pessoa Teste', username='limite_corpo', email='limite@example.test',
-                password='Abcdef123!', password_confirm='Abcdef123!', accept_terms=True, accept_privacy=True, **extra)
+                password='Abcdef123!', password_confirm='Abcdef123!', accept_terms=True, accept_privacy=True,
+                confirm_adult=True, **extra)
 
 
 def noise_png(side: int = 160) -> bytes:

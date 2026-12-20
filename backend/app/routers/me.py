@@ -38,6 +38,7 @@ def _profile(conn, user_id: str) -> dict:
                'created_at', 'last_login_at', 'marketing_opt_in', 'owner_interest_at')
     out.update({'email_verified': u['email_verified_at'] is not None, 'roles': roles,
                 'mfa_enabled': bool(mfa and mfa['confirmed_at']), 'has_password': u['password_hash'] is not None,
+                'adult_confirmed': True if 'adult_confirmed_at' not in u else u['adult_confirmed_at'] is not None,
                 'terms_pending': legal.terms_pending(conn, user_id)})
     return out
 
@@ -74,6 +75,7 @@ def permissions(p: Principal = Depends(current_user)):
 class AcceptTermsIn(BaseModel):
     accept_terms: bool = False
     accept_privacy: bool = False
+    confirm_adult: bool = False
 
 
 @router.post('/accept-terms')
@@ -83,11 +85,33 @@ def accept_terms(body: AcceptTermsIn, request: Request, p: Principal = Depends(c
         errors['accept_terms'] = 'É necessário aceitar os termos de uso.'
     if body.accept_privacy is not True:
         errors['accept_privacy'] = 'É necessário aceitar a política de privacidade.'
+    if body.confirm_adult is not True:
+        errors['confirm_adult'] = 'A contratação é exclusiva para maiores de 18 anos. Confirme sua maioridade.'
     if errors:
-        raise unprocessable('validation_error', 'Aceite os Termos de Uso e a Política de Privacidade para continuar.', fields=errors)
-    with tx() as conn:
-        legal.accept_current_terms(conn, p.user_id, client_ip(request), context='signup')
-    return {'ok': True, 'terms_pending': False}
+        raise unprocessable('validation_error', 'Aceite os Termos de Uso, a Política de Privacidade e confirme ter 18 anos ou mais para continuar.', fields=errors)
+    with tx(actor_id=p.user_id) as conn:
+        now = timeutil.now()
+        if legal.has_column(conn, 'users', 'adult_confirmed_at'):
+            conn.execute('update users set adult_confirmed_at=coalesce(adult_confirmed_at, %s) where id=%s', (now, p.user_id))
+        legal.accept_current_terms(conn, p.user_id, client_ip(request), context='signup', extra={'adult_confirmed': True})
+        audit_event(conn, 'user.adult_confirmed', 'users', p.user_id, details={'source': 'accept_terms'})
+    return {'ok': True, 'terms_pending': False, 'adult_confirmed': True}
+
+
+class ConfirmAdultIn(BaseModel):
+    confirm_adult: bool = False
+
+
+@router.post('/confirm-adult')
+def confirm_adult(body: ConfirmAdultIn, p: Principal = Depends(current_user)):
+    if body.confirm_adult is not True:
+        raise unprocessable('validation_error', 'A contratação é exclusiva para maiores de 18 anos.',
+                            fields={'confirm_adult': 'Confirme que você tem 18 anos ou mais.'})
+    with tx(actor_id=p.user_id) as conn:
+        if legal.has_column(conn, 'users', 'adult_confirmed_at'):
+            conn.execute('update users set adult_confirmed_at=coalesce(adult_confirmed_at, %s) where id=%s', (timeutil.now(), p.user_id))
+        audit_event(conn, 'user.adult_confirmed', 'users', p.user_id, details={'source': 'confirm_adult'})
+    return {'ok': True, 'adult_confirmed': True}
 
 
 class ProfileIn(BaseModel):
@@ -519,7 +543,9 @@ def export(p: Principal = Depends(current_user)):
             'avaliacoes': all_(conn, 'select rating, comment, created_at from session_feedback where user_id=%s', (p.user_id,)),
             'favoritos': all_(conn, 'select g.title from favorites f join games g on g.id=f.game_id where f.user_id=%s', (p.user_id,)),
             'contas_vinculadas': all_(conn, 'select provider, link_type, public_url, linked_at from linked_accounts where user_id=%s', (p.user_id,)),
-            'aceites': all_(conn, '''select d.kind, d.version, a.accepted_at, a.context from policy_acceptances a
+            'aceites': all_(conn, '''select d.kind, d.version, a.accepted_at, a.context,
+                                            a.details->>'text_hash' text_hash
+                                     from policy_acceptances a
                                      join policy_documents d on d.id=a.policy_id where a.user_id=%s''', (p.user_id,)),
             'chamados': all_(conn, 'select subject, status, created_at from support_tickets where user_id=%s', (p.user_id,)),
             'anexos_suporte': all_(conn, 'select id, ticket_id, mime_type, size_bytes, sha256, created_at, purged_at from support_attachments where user_id=%s order by created_at', (p.user_id,)),

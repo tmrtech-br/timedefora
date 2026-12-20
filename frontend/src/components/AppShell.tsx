@@ -140,7 +140,7 @@ export function Footer() {
         <span className="slogan">A locadora voltou. Agora na sua casa.</span>
         <div className="footer-items">
           <div className="footer-item pix"><Zap aria-hidden /><div><b>Pix</b><small>Pagamento instantâneo</small></div></div>
-          <div className="footer-item"><CreditCard aria-hidden /><div><b>Cartão</b><small>Crédito e débito</small></div></div>
+          {features?.card_payments_enabled === true && <div className="footer-item"><CreditCard aria-hidden /><div><b>Cartão</b><small>Crédito e débito</small></div></div>}
           <div className="footer-item"><ShieldCheck aria-hidden /><div><b>Segurança</b><small>Seus dados protegidos</small></div></div>
           <div className="footer-item"><Headphones aria-hidden /><div><b>Suporte</b><small>Atendimento por chamado</small></div></div>
           <div className="footer-item footer-devices">

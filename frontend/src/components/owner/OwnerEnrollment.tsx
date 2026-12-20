@@ -22,17 +22,19 @@ export default function OwnerEnrollment(props: EnrollmentProps) {
 }
 
 function OwnerEnrollmentForm({ terms, onDone, onDecline, reaccept = false, onAccepted }: EnrollmentProps) {
-  const { refresh } = useAuth();
+  const { me, refresh } = useAuth();
   const { intro, sections } = policySections(terms.body);
   const [accepted, setAccepted] = useState<boolean[]>(() => sections.map(() => false));
   const [rentalOnlyAck, setRentalOnlyAck] = useState(false);
+  const [adultAck, setAdultAck] = useState(false);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const needsAdult = me?.adult_confirmed === false;
   const total = sections.length;
   const done = accepted.filter(Boolean).length;
   const allClauses = done === total && total > 0;
-  const all = allClauses && rentalOnlyAck;
+  const all = allClauses && rentalOnlyAck && (!needsAdult || adultAck);
   const remaining = total - done;
   const confirmHint = all
     ? 'Digite a senha da sua conta para registrar o aceite eletrônico (data, hora e IP ficam guardados).'
@@ -40,12 +42,17 @@ function OwnerEnrollmentForm({ terms, onDone, onDecline, reaccept = false, onAcc
       ? `Aceite as ${remaining} cláusula(s) restante(s) e confirme o aviso de uso exclusivo para aluguel para continuar.`
       : !allClauses
         ? `Aceite as ${remaining} cláusula(s) restante(s) para continuar.`
-        : 'Confirme o aviso de uso exclusivo para aluguel para continuar.';
+        : !rentalOnlyAck
+          ? 'Confirme o aviso de uso exclusivo para aluguel para continuar.'
+          : 'Confirme ter 18 anos ou mais para continuar.';
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!all || !password || busy) return;
     setBusy(true); setError('');
     try {
+      if (needsAdult) {
+        await post('/me/confirm-adult', { confirm_adult: true });
+      }
       await post(reaccept ? '/owner/terms/accept' : '/owner/self-enroll', { policy_version_id: terms.id, text_hash: terms.text_hash,
         accepted_sections: accepted.map((_, i) => i), password, ...(reaccept ? { accepted: true } : {}) });
       setPassword('');
@@ -90,6 +97,12 @@ function OwnerEnrollmentForm({ terms, onDone, onDecline, reaccept = false, onAcc
       <Switch className="enroll-accept" checked={rentalOnlyAck} onChange={setRentalOnlyAck}
         label={OWNER_RENTAL_ONLY_NOTICE} />
     </div>
+    {needsAdult && (
+      <div className={`enroll-item${adultAck ? ' ok' : ''}`}>
+        <Switch className="enroll-accept" checked={adultAck} onChange={setAdultAck}
+          label="Declaro ter 18 anos ou mais (a participação no programa de proprietários é exclusiva para maiores de 18 anos)." />
+      </div>
+    )}
     <section className={`enroll-confirm${all ? ' ready' : ''}`}>
       <div className="enroll-confirm-head"><span>{all ? <KeyRound size={20} aria-hidden /> : <LockKeyhole size={20} aria-hidden />}</span>
         <div><h3>Confirme que é você</h3>

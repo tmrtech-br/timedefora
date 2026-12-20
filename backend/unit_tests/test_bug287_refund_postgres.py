@@ -21,6 +21,7 @@ def financial(postgres, monkeypatch):
             add column end_reason text;
         create table service_incidents (reservation_id uuid, resolved_at timestamptz,
             owner_fault text, owner_approved_cents integer);
+        create table cancellation_requests (reservation_id uuid, status text);
         create table owner_settlements (id uuid primary key default gen_random_uuid(),
             session_id uuid, reservation_id uuid unique, owner_user_id uuid,
             base_cents integer, owner_share_bps integer, owner_cents integer,
@@ -270,3 +271,26 @@ def test_refund_nowait_retries_completion_or_resumes_later(financial, monkeypatc
     assert f.monitor.execute('select amount_cents from owner_payouts').fetchone()['amount_cents'] == 1000
     assert payments._dispatch_refund(refund_id) is False
     assert len(calls) == (2 if persistent else 1)
+
+
+def test_approved_cancellation_holds_settlement_until_refund_finishes_or_fails(financial, monkeypatch):
+    f = financial
+    refund_id = uuid4()
+    f.monitor.execute("update payments set provider='simulated'")
+    f.monitor.execute("insert into cancellation_requests (reservation_id, status) values (%s, 'approved')", (f.rid,))
+    f.monitor.execute('''insert into refunds (id,payment_id,status,amount_cents,reason)
+        values (%s,%s,'requested',2000,'Card 424')''', (refund_id, f.pid))
+    with f.transaction() as conn:
+        owner_settlements.refresh(conn, f.rid)
+    assert f.monitor.execute('select status from owner_settlements').fetchone()['status'] == 'held'
+    assert f.monitor.execute('select status from owner_payouts').fetchone()['status'] == 'cancelled'
+
+    monkeypatch.setattr(payments, 'tx', f.transaction)
+    monkeypatch.setattr(
+        payments,
+        'get_provider',
+        lambda *a: SimpleNamespace(refund=lambda *args: (_ for _ in ()).throw(AppError(502, 'mp_refund_error', 'Recusado'))),
+    )
+    assert payments._dispatch_refund(refund_id) is False
+    assert f.monitor.execute('select status from refunds where id=%s', (refund_id,)).fetchone()['status'] == 'failed'
+    assert f.monitor.execute('select status from owner_settlements').fetchone()['status'] == 'eligible'

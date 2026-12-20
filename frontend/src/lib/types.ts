@@ -8,6 +8,7 @@ export type GameCard = {
 export type Me = {
   id: string; full_name: string; username: string; email: string; status: string; avatar_url: string | null;
   email_verified: boolean; roles: string[]; mfa_enabled: boolean; mfa_verified: boolean; has_password: boolean;
+  adult_confirmed?: boolean;
   terms_pending?: boolean;
   maintenance_access?: boolean; admin_mfa_required?: boolean;
   permission_overrides?: Record<string, boolean>;
@@ -21,6 +22,6 @@ export type Reservation = {
   game: { title: string; slug: string; cover_url: string | null }; console_name: string;
   queue: { position: number; status: string } | null; session: { id: string; status: string } | null;
   payment: { id: string; status: string; method: string; checkout_url: string | null; provider: string } | null;
-  cancellation_request: { status: string; decision_notes: string | null } | null;
+  cancellation_request: { status: string; decision_notes: string | null; request_kind?: 'cancellation' | 'withdrawal' } | null;
   public_queue?: QueueItem[];
 };

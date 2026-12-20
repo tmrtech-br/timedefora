@@ -249,7 +249,7 @@ def test_cadastro_com_interesse(world):
     csrf = c.cookies.get('lp_csrf') or ''
     r = c.post('/auth/register', json={'full_name': 'Dono Novo', 'username': 'dono_novo', 'email': 'dono_novo@teste.com',
                                       'password': 'SenhaForte123!x', 'password_confirm': 'SenhaForte123!x', 'accept_terms': True,
-                                      'accept_privacy': True, 'owner_interest': True}, headers={'X-CSRF-Token': csrf})
+                                      'accept_privacy': True, 'confirm_adult': True, 'owner_interest': True}, headers={'X-CSRF-Token': csrf})
     assert r.status_code in (200, 201), r.text
     with tx() as conn:
         assert conn.execute("select owner_interest_source s from users where username='dono_novo'").fetchone()['s'] == 'signup'
