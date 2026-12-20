@@ -99,7 +99,6 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const probe = useRef<Probe>({ stamp: 0, sentAt: 0, receivedAt: 0, rtt: null });
   const [phase, setPhase] = useState<Phase>('connecting');
   const [error, setError] = useState('');
-  const [iceDiagnostic, setIceDiagnostic] = useState('');
   const [fpsWarning, setFpsWarning] = useState('');
   const [attempt, setAttempt] = useState(0);
   // A previous peer's live state cannot reveal retained pixels on a new render.
@@ -148,6 +147,18 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     let firstFrameTimer: ReturnType<typeof setTimeout> | null = null;
     let attemptFailed = false;
     let hasFrame = false;
+    const attemptNumber = auto.current + 1;
+    const startedAt = performance.now();
+    let answerAt: number | null = null;
+    let iceAt: number | null = null;
+    const timing = (etapa: string, motivo?: string) => {
+      const now = performance.now();
+      console.debug('[vídeo tempos]', { tentativa: attemptNumber, etapa,
+        tempo_ms: Math.max(0, Math.round(now - startedAt)),
+        desde_resposta_ms: answerAt === null ? null : Math.max(0, Math.round(now - answerAt)),
+        desde_ice_ms: iceAt === null ? null : Math.max(0, Math.round(now - iceAt)),
+        ...(motivo ? { motivo } : {}) });
+    };
     let usageTimer: ReturnType<typeof setInterval> | null = null;
     let iceDiagTimer: ReturnType<typeof setInterval> | null = null;
     let usageBytes = 0, directBytes = 0, lastUsageBytes = 0, selectedRelay = false;
@@ -188,9 +199,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         }
       } finally { sampling = false; }
     };
-    const failAttempt = (reason: string, terminal = false) => {
+    const failAttempt = (reason: string, cause: string, terminal = false, includeDiagnostic = true) => {
       if (closed || attemptFailed) return;
       attemptFailed = true;
+      timing('falha', cause);
       setVisibleMedia(null);
       if (video.current) {
         const stream = video.current.srcObject as MediaStream | null;
@@ -202,9 +214,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       const conn = pc.current;
       const finish = (summary: string) => {
         if (closed) return;
-        console.debug('[vídeo ICE]', summary);
-        setIceDiagnostic(summary + (selectedRelay || summary.includes('par relay/') || summary.includes('/relay ')
-          ? '; via relay' : ''));
+        if (includeDiagnostic) {
+          console.debug('[vídeo ICE]', summary + (selectedRelay || summary.includes('par relay/') || summary.includes('/relay ')
+            ? '; via relay' : ''));
+        }
         if (conn && usageTimer) void sampleUsage(conn, true);
         if (usageTimer) clearInterval(usageTimer);
         if (iceDiagTimer) clearInterval(iceDiagTimer);
@@ -213,6 +226,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         if (terminal) { setPhase('failed'); setError(reason); }
         else retryLater(reason);
       };
+      if (!includeDiagnostic) { finish(''); return; }
       const diagnostic = collectIceDiagnostic(conn, abort.signal);
       if (typeof diagnostic === 'string') finish(diagnostic);
       else void diagnostic.then(finish);
@@ -223,6 +237,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       if (closed || attemptFailed) return;
       if (!hasFrame) {
         hasFrame = true;
+        timing('primeiro_quadro');
         if (firstFrameTimer) clearTimeout(firstFrameTimer);
         auto.current = 0;
         setVisibleMedia(mediaIdentity);
@@ -241,7 +256,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     if (paused) { setPhase('retrying'); return; }
     if (auto.current >= MAX_AUTO) { setPhase('failed'); return; }
     const abort = new AbortController();
-    firstFrameTimer = setTimeout(() => failAttempt('A resposta do servidor demorou demais para chegar (35 segundos).'), SIGNALING_MS);
+    firstFrameTimer = setTimeout(() => failAttempt('A resposta do servidor demorou demais para chegar (35 segundos).', 'timeout_sinalizacao'), SIGNALING_MS);
     const element = video.current;
     const legacyFrame = () => {
       if (element && typeof element.requestVideoFrameCallback !== 'function'
@@ -250,7 +265,6 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     element?.addEventListener?.('loadeddata', legacyFrame);
     (async () => {
       setPhase(auto.current ? 'retrying' : 'connecting'); setError(''); setFpsWarning('');
-      if (!auto.current) setIceDiagnostic('');
       try {
         const cfg = await call('webrtc-config', { signal: abort.signal });
         if (closed || attemptFailed) return;
@@ -281,14 +295,19 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           iceDiagTimer = setInterval(() => { void sampleIce(); }, 10000);
         }
         const controlLost = () => {
-          if (!closed && conn === pcRef.current) failAttempt('A conexão dos controles caiu.');
+          if (!closed && conn === pcRef.current) failAttempt('A conexão dos controles caiu.', 'controle_caiu');
         };
         control.addEventListener('close', controlLost);
         control.addEventListener('error', controlLost);
         control.onmessage = (event) => {
           if (closed || conn !== pcRef.current) return;
           try {
-            const { pong } = JSON.parse(event.data);
+            const { pong, reason } = JSON.parse(event.data);
+            if (reason === 'capacidade_esgotada') {
+              try { control.send('capacity-ack'); } catch { /* O agente também encerra após o prazo. */ }
+              failAttempt('Console ocupado. Tente novamente em alguns minutos.', 'capacidade_esgotada', true, false);
+              return;
+            }
             const sample = probe.current;
             if (pong !== sample.stamp) return;
             sample.receivedAt = performance.now();
@@ -323,7 +342,14 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         };
         conn.onconnectionstatechange = () => {
           if (closed || attemptFailed) return;
-          if (conn.connectionState === 'failed') failAttempt('A conexão de vídeo caiu (rede bloqueada ou instável).');
+          if (conn.connectionState === 'failed') failAttempt('A conexão de vídeo caiu (rede bloqueada ou instável).', 'conexao_falhou');
+        };
+        conn.oniceconnectionstatechange = () => {
+          if (closed || attemptFailed || iceAt !== null) return;
+          if (conn.iceConnectionState === 'connected' || conn.iceConnectionState === 'completed') {
+            iceAt = performance.now();
+            timing('ice');
+          }
         };
         await conn.setLocalDescription(await conn.createOffer());
         // Espera a coleta de candidatos (máx. 3 s): a troca é feita numa única ida e volta.
@@ -347,15 +373,17 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           : res.answer;
         await conn.setRemoteDescription(answer);
         if (closed || attemptFailed) return;
+        answerAt = performance.now();
+        timing('sinalizacao');
         // O prazo do primeiro quadro só começa agora: antes disso o ICE nem tinha iniciado.
         if (firstFrameTimer) clearTimeout(firstFrameTimer);
         firstFrameTimer = hasFrame ? null
-          : setTimeout(() => failAttempt('Não recebemos o primeiro quadro de vídeo a tempo (20 segundos).'), FIRST_FRAME_MS);
+          : setTimeout(() => failAttempt('Não recebemos o primeiro quadro de vídeo a tempo (20 segundos).', 'timeout_primeiro_quadro'), FIRST_FRAME_MS);
       } catch (e) {
         if (closed || attemptFailed) return;
         const err = e as Error & { status?: number; code?: string };
-        if (err.status === 403) { failAttempt('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.', true); return; }
-        failAttempt('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.');
+        if (err.status === 403) { failAttempt('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.', 'acesso_encerrado', true); return; }
+        failAttempt('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.', 'erro_sinalizacao');
       }
     })();
     return () => {
@@ -507,11 +535,9 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
             : phase === 'retrying' ? (() => {
               const t = videoOverlayText({ mode: 'retrying', hadVideo, attempt: auto.current, maxAttempts: MAX_AUTO });
               return <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{t.title}</p>
-                <p className="small">{t.body}</p>
-                {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}</>;
+                <p className="small">{t.body}</p></>;
             })()
             : <><p className="cv-title">Não foi possível mostrar a imagem agora</p><p className="small">{error}</p>
-              {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}
               <button className="btn sm cv-retry" onClick={() => { auto.current = 0; setAttempt((x) => x + 1); }}><RefreshCw size={14} aria-hidden />Tentar de novo</button></>}
         </div>)}
       {!paused && phase === 'live' && (
