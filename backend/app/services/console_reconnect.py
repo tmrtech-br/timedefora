@@ -43,6 +43,18 @@ def lock_session(conn, session_id, *, skip_locked=False):
     return conn.execute('select * from game_sessions where id=%s' + suffix, (session_id,)).fetchone()
 
 
+def control_epoch(conn, session_id, *, server=False) -> int | None:
+    """Geração de controle (card 428): cresce a cada entrada. O agente recusa reativar uma já revogada.
+
+    `server=True` é a autoridade do próprio servidor (recuperação de perfil e encerramento), uma acima da
+    entrada atual: a saída voluntária (que revoga a geração da entrada) não barra a recuperação, e o
+    encerramento, no mesmo nível, barra qualquer recuperação atrasada.
+    """
+    row = conn.execute('select count(*) n from session_input_tokens where session_id=%s', (session_id,)).fetchone()
+    n = (row or {}).get('n')   # sem geração o agente não cerca
+    return None if n is None else n + server
+
+
 def next_occupant(conn, s):
     r = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
     nxt = conn.execute("""select min(starts_at) starts_at from reservations where console_id in (select public.physical_console_ids(%s)) and id<>%s
@@ -549,6 +561,7 @@ def poll_console_sessions(n, stop_event=None):
             if get_adapter(s['adapter_method']).simulated:
                 continue
             ref = profile_guard.bind_session(console_ref(conn, s['console_id']), s)
+            ref.settings['control_epoch'] = control_epoch(conn, s['id'], server=True)
             if s['profile_guard_enabled'] and s['console_down_since'] and n < failure_boundary(conn, s):
                 game = conn.execute('select g.* from games g join reservations r on r.game_id=g.id where r.id=%s',
                                     (s['reservation_id'],)).fetchone()

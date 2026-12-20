@@ -267,6 +267,7 @@ class ConsoleRuntime:
         self.video_generation = 0
         self._input_connection = None
         self._retired_sessions: dict[str, None] = {}
+        self._revoked_epochs: dict[str, int] = {}   # última geração de controle revogada por sessão
         self._outages: list[dict] = []
         self._outage_sequence = uuid.uuid4().int & ((1 << 62) - 1)
         self._outages_session = None
@@ -1907,8 +1908,12 @@ class ConsoleRuntime:
             return True
 
     # ------------------------------------------------------------ sessão do jogador
-    def start_stream(self, target: Target, session_id: str, *, require_media: bool = False) -> tuple[bool, str]:
+    def start_stream(self, target: Target, session_id: str, *, require_media: bool = False,
+                     control_epoch: int | None = None) -> tuple[bool, str]:
         with self._lock:
+            # Card 428: pedido atrasado não ressuscita um controle que a API já revogou.
+            if type(control_epoch) is int and control_epoch <= self._revoked_epochs.get(session_id, 0):
+                return False, 'Controle revogado: faça uma nova entrada na sessão.'
             if identity.enabled(target) and getattr(self, '_paired_identity', None) != self._connection_identity(target):
                 return False, 'Conclua o pareamento protegido para esta conta e aparelho de QA.'
             if self.session_retired(session_id):
@@ -2062,8 +2067,12 @@ class ConsoleRuntime:
         with self._lock:
             return session_id in self._retired_sessions
 
-    def revoke(self, session_id: str | None = None) -> None:
+    def revoke(self, session_id: str | None = None, *, control_epoch: int | None = None) -> None:
         with self._lock:
+            if session_id and type(control_epoch) is int:
+                self._revoked_epochs[session_id] = max(control_epoch, self._revoked_epochs.pop(session_id, 0))
+                if len(self._revoked_epochs) > 2048:
+                    self._revoked_epochs.pop(next(iter(self._revoked_epochs)))
             if session_id and self.session_id and session_id != self.session_id:
                 return                                                   # pedido de outra sessão: não afeta a atual
             if self.cfg.screen_guard_enabled:

@@ -20,7 +20,7 @@ from . import agent_audit, console_power, direct_test, notifications, owner_sett
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
 from .console_reconnect import (player_video_deadline, apply_console_status, resolve_console_outages, lock_session,
-                                close_on_end, used_seconds, incident)
+                                close_on_end, used_seconds, incident, control_epoch)
 
 log = logging.getLogger('locaplay.sessions')
 
@@ -199,6 +199,7 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         _event(conn, s['id'], 'joined', {'input_device': input_device})
         ref = profile_guard.bind_session(console_ref(conn, r['console_id']), s)
         ref.settings['require_media'] = s['first_connected_at'] is None
+        ref.settings['control_epoch'] = control_epoch(conn, s['id'])
     from .console_reconnect import wake_status_worker
     wake_status_worker()  # acompanhamento de consoles em intervalo ocioso volta ao ritmo normal
     adapter = get_adapter(ref.method)
@@ -266,6 +267,24 @@ def _token_session(conn, session_id, token: str, *, recovery=False) -> dict:
     return t
 
 
+def _reactivate_agent(session_id, token: str, adapter, ref, *, recovery=False) -> None:
+    """Reativa no agente somente se o token ainda vale, sob o lock que toda revogação disputa (card 428).
+
+    Quem não obtém o lock falha na hora (409 transitório), sem enfileirar conexões do pool atrás da chamada.
+
+    A chamada ao agente fica dentro do lock de propósito: a revogação só confirma depois dela e, por isso, o
+    corte no agente chega por último. `no key update` não bloqueia as chaves estrangeiras da sessão. O tempo
+    da chamada é limitado pelo timeout do adaptador; resposta atrasada é recusada pela geração de controle.
+    """
+    with tx() as conn:
+        if not conn.execute('select id from game_sessions where id=%s for no key update skip locked',
+                            (session_id,)).fetchone():
+            raise conflict('console_reconnecting', 'Controle pausado durante a reconexão.')
+        _token_session(conn, session_id, token, recovery=recovery)
+        ref.settings['control_epoch'] = control_epoch(conn, session_id)
+        adapter.start_stream(ref, str(session_id))
+
+
 def video_ready(session_id, token: str, generation: int) -> dict:
     from . import console_reconnect
     security.rate_limit(f'video-ready:{session_id}', 20, 60)
@@ -311,8 +330,8 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
             if e.code != 'input_revoked' or profile_guard.enabled(ref):
                 raise
             # O agente perdeu a associação com a sessão (reinício, queda da conexão com o console…). O token acabou
-            # de ser validado aqui — a API é a autoridade —, então reativa a sessão no agente e tenta uma vez mais.
-            adapter.start_stream(ref, str(session_id))
+            # de ser validado — a API é a autoridade —, então revalida, reativa no agente e tenta uma vez mais.
+            _reactivate_agent(session_id, token, adapter, ref, recovery=True)
             res = adapter.webrtc_offer(ref, str(session_id), agent_offer, max_kbps)
     except AdapterError as e:
         status = 501 if e.code == 'not_implemented' else 503
@@ -347,8 +366,8 @@ def send_input(session_id, token: str, command: dict) -> dict:
         except AdapterError as e:
             if e.code != 'input_revoked' or profile_guard.enabled(ref):
                 raise
-            # Token válido aqui (autoridade é a API): o agente só perdeu a associação — reativa e reenvia uma vez.
-            adapter.start_stream(ref, str(session_id))
+            # O agente só perdeu a associação: revalida o token (autoridade é a API), reativa e reenvia uma vez.
+            _reactivate_agent(session_id, token, adapter, ref)
             res = adapter.send_input(ref, str(session_id), command)
     except AdapterError as e:
         status = 400 if e.code in ('invalid_command', 'blocked_command') else 403
@@ -480,6 +499,7 @@ def _cleanup_agent(session_id):
         if not s:
             return
         ref = console_ref(conn, s['console_id'])
+        ref.settings['control_epoch'] = control_epoch(conn, session_id, server=True)
         agent_audit.record(conn, 'agent.stop.requested', 'game_sessions', session_id,
                            console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
         successor = console_power._busy(conn, s['console_id'], session_id)
@@ -549,7 +569,7 @@ def user_end(user, session_id) -> None:
 
 def disconnect(user, session_id) -> None:
     with tx() as conn:
-        s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
+        s = conn.execute('select * from game_sessions where id=%s for update', (session_id,)).fetchone()
         if not s or str(s['user_id']) != user.user_id:
             raise not_found('Sessão não encontrada.')
         conn.execute("update session_connections set disconnected_at=%s, disconnect_reason='user_left' where session_id=%s and disconnected_at is null",
@@ -558,6 +578,7 @@ def disconnect(user, session_id) -> None:
                      (timeutil.now(), session_id))
         _event(conn, session_id, 'disconnected')
         ref = console_ref(conn, s['console_id'])
+        ref.settings['control_epoch'] = control_epoch(conn, session_id)
     try:
         get_adapter(ref.method).revoke_input(ref, str(session_id))   # agente corta controle e vídeo desta sessão
     except AdapterError:
