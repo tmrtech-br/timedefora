@@ -1,15 +1,21 @@
 """Card 428: a reativação no agente não pode ressuscitar um controle revogado (interleavings)."""
 import threading
+from concurrent.futures import Future
+from datetime import timedelta
 
 import pytest
 
 from app import worker
-from app.core.db import one, tx
+from app.core import security, timeutil
+from app.core.db import insert, one, tx
 from app.core.errors import AppError
-from app.gamebridge.contract import AdapterError
+from app.gamebridge.contract import AdapterError, AdapterResult
 from app.gamebridge.simulated import SimulatedAdapter
-from app.services import sessions
+from app.services import console_reconnect as reconnect, sessions
 from conftest import at, login, make_user, pay, reserve
+from test_console_profiles import owned  # noqa: F401
+from test_profile_guard_f3b import guarded, check  # noqa: F401
+from test_profile_recovery_f4 import playing  # noqa: F401
 
 OFFER = {'type': 'offer', 'sdp': 'v=0'}
 PRESS = {'type': 'button', 'name': 'cross', 'pressed': True}
@@ -53,7 +59,6 @@ def agent_lost_session(monkeypatch, kind, before_reactivation=lambda: None):
             raise AdapterError('input_revoked', 'agente sem a sessão')
         log.append('retry')
         if kind == 'video':
-            from app.gamebridge.contract import AdapterResult
             return AdapterResult(ok=True, simulated=True, data={'answer': {'type': 'answer', 'sdp': 'v=0'}})
         return SimulatedAdapter._r(adapter, 'ok', accepted=True)
 
@@ -170,4 +175,108 @@ def test_geracao_de_controle_acompanha_cada_entrada_e_revogacao(world, freeze, m
     sessions.disconnect(user, sid)
     rejoin(api, r)
     sessions.user_end(user, sid)
-    assert seen == [('start_stream', 1), ('revoke_input', 1), ('start_stream', 2), ('revoke_input', 2)]
+    # o encerramento revoga um nível acima da entrada atual (cerca também a recuperação do worker)
+    assert seen == [('start_stream', 1), ('revoke_input', 1), ('start_stream', 2), ('revoke_input', 3)]
+
+
+def test_quem_nao_obtem_o_lock_falha_na_hora_sem_chamar_o_agente(world, freeze, monkeypatch):
+    _, _, sid, token = joined(world, freeze)
+    log = agent_lost_session(monkeypatch, 'input')
+    with tx() as holder:
+        holder.execute('select id from game_sessions where id=%s for update', (sid,))
+        with pytest.raises(AppError) as error:
+            sessions.send_input(sid, token, PRESS)
+    assert error.value.code == 'console_reconnecting'
+    assert log.count('start') == 0
+
+
+# --- Worker de recuperação de perfil: sair, queda e recuperação -------------------------------------------------
+
+class _FencedAgent:
+    """Reproduz a cerca do ConsoleAgent (`start_stream`/`revoke`) e um preparo seguro que confirma o perfil."""
+    simulated = False
+    timeout = 1.0
+
+    def __init__(self, sid, proof):
+        self.sid, self.proof, self.revoked, self.active, self.ref = sid, proof, 0, False, None
+
+    def _ok(self, data=None):
+        return AdapterResult(ok=True, simulated=False, data=data or {})
+
+    def get_stream_status(self, ref, session_id):
+        confirmed = self.proof['status'] == 'confirmado'
+        return self._ok({'session_id': session_id, 'session_active': True, 'streaming': self.active,
+                         'screen_state': 'confirmada' if confirmed else 'interrompida',
+                         'video_generation': self.proof['generation'], 'profile_check': self.proof})
+
+    def prepare_console(self, ref, game):
+        self.proof = {**self.proof, 'status': 'confirmado', 'generation': self.proof['generation'] + 1,
+                      'at': timeutil.now().isoformat()}
+        return self._ok({'profile_check': self.proof})
+
+    def start_stream(self, ref, session_id):
+        self.ref = ref
+        epoch = ref.settings.get('control_epoch')
+        self.active = epoch is None or epoch > self.revoked
+        return self._ok()
+
+    def revoke_input(self, ref, session_id):
+        self.revoked, self.active = max(self.revoked, ref.settings.get('control_epoch') or 0), False
+        return self._ok()
+
+    def stop_stream(self, ref, session_id, standby=False, keep_connected=False):
+        return self._ok()
+
+
+class _NowPool:
+    def submit(self, function, *args):
+        future = Future()
+        future.set_result(function(*args))
+        return future
+
+
+@pytest.fixture
+def outage(playing, freeze, monkeypatch):
+    sid = playing['session']['id']
+    with tx() as conn:
+        s = one(conn, 'select * from game_sessions where id=%s', (sid,))
+        insert(conn, 'session_input_tokens', {'session_id': sid, 'user_id': s['user_id'],
+               'reservation_id': s['reservation_id'], 'console_id': s['console_id'],
+               'token_hash': security.sha256('card428'), 'expires_at': s['contract_ends_at']})
+    n = freeze(timeutil.now() + timedelta(minutes=5))
+    agent = _FencedAgent(str(sid), check(playing, generation=8, status='divergente', at=n.isoformat()))
+    monkeypatch.setattr(reconnect, 'get_adapter', lambda method: agent)
+    monkeypatch.setattr(sessions, 'get_adapter', lambda method: agent)
+    monkeypatch.setattr(reconnect, '_pool', _NowPool())
+    user = _Caller(str(s['user_id']))
+
+    def poll():
+        with tx() as conn:
+            conn.execute('update game_sessions set console_status_checked_at=null where id=%s', (sid,))
+        reconnect.poll_console_sessions(timeutil.now())
+
+    def drop():
+        reconnect.apply_console_status(sid, agent.get_stream_status(None, str(sid)).data, n)
+        freeze(n + timedelta(seconds=30))
+
+    return agent, user, sid, drop, poll
+
+
+def test_sair_queda_e_recuperacao_reativa_o_agente(outage):
+    agent, user, sid, drop, poll = outage
+    sessions.disconnect(user, sid)
+    assert agent.revoked == 1
+    drop()
+    poll()
+    assert agent.active, 'a saída voluntária não pode barrar a recuperação automática do perfil'
+
+
+def test_recuperacao_atrasada_nao_reativa_sessao_encerrada(outage):
+    agent, user, sid, drop, poll = outage
+    drop()
+    poll()
+    assert agent.active
+    sessions.user_end(user, sid)
+    assert not agent.active
+    agent.start_stream(agent.ref, str(sid))   # pedido do worker que chegou depois do encerramento
+    assert not agent.active

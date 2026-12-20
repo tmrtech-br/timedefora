@@ -270,12 +270,16 @@ def _token_session(conn, session_id, token: str, *, recovery=False) -> dict:
 def _reactivate_agent(session_id, token: str, adapter, ref, *, recovery=False) -> None:
     """Reativa no agente somente se o token ainda vale, sob o lock que toda revogação disputa (card 428).
 
+    Quem não obtém o lock falha na hora (409 transitório), sem enfileirar conexões do pool atrás da chamada.
+
     A chamada ao agente fica dentro do lock de propósito: a revogação só confirma depois dela e, por isso, o
     corte no agente chega por último. `no key update` não bloqueia as chaves estrangeiras da sessão. O tempo
     da chamada é limitado pelo timeout do adaptador; resposta atrasada é recusada pela geração de controle.
     """
     with tx() as conn:
-        conn.execute('select id from game_sessions where id=%s for no key update', (session_id,))
+        if not conn.execute('select id from game_sessions where id=%s for no key update skip locked',
+                            (session_id,)).fetchone():
+            raise conflict('console_reconnecting', 'Controle pausado durante a reconexão.')
         _token_session(conn, session_id, token, recovery=recovery)
         ref.settings['control_epoch'] = control_epoch(conn, session_id)
         adapter.start_stream(ref, str(session_id))
@@ -495,7 +499,7 @@ def _cleanup_agent(session_id):
         if not s:
             return
         ref = console_ref(conn, s['console_id'])
-        ref.settings['control_epoch'] = control_epoch(conn, session_id)
+        ref.settings['control_epoch'] = control_epoch(conn, session_id, server=True)
         agent_audit.record(conn, 'agent.stop.requested', 'game_sessions', session_id,
                            console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
         successor = console_power._busy(conn, s['console_id'], session_id)
