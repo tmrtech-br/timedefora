@@ -370,6 +370,12 @@ def tick() -> dict:
     cleanup = _step(out, 'account_deletion_cleanup', process_cleanup)
     if 'account_deletion_cleanup_error' not in out:
         out['account_deletion_cleanup'] = cleanup
+    def _purge_access_records():
+        with tx() as conn:
+            return conn.execute('select public.access_records_purge() as count').fetchone()['count']
+    access_purged = _step(out, 'access_records_purge', _purge_access_records)
+    if 'access_records_purge_error' not in out:
+        out['access_records_purged'] = access_purged
     if settings.audit_retention_enabled:
         def _audit_retention():
             # Uma transação curta por ciclo; nenhuma varredura de lotes na mesma transação.
