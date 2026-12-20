@@ -35,6 +35,8 @@ MANUAL = ('Executar "gh auth login" e instalar Orca, Claude Code, Codex e AGY qu
           'se o registro não estava no backup) e PS Remote Play.\n'
           'Refazer o login Sony das contas PSN que o painel pedir.\n'
           'Validar consoles e acesso externo com o responsável.\n'
+          'Para recriar o ambiente de teste local em PC novo: executar scripts/ci-local.ps1 -SetupOnly '
+          'em um worktree (baixa PostgreSQL 16 portátil e recria o venv Python 3.12).\n'
           'Guardar duas cópias do backup e a senha fora do computador.')
 
 
@@ -118,6 +120,10 @@ class Settings:
     @property
     def tdf(self):
         return self.local / 'Timedefora'
+
+    @property
+    def test_env(self):
+        return self.local / 'TimedeforaTest'
 
     @property
     def repo(self):
@@ -223,7 +229,7 @@ class Installer:
             raise StageError('O backup é somente local: escolha um disco deste PC ou uma unidade externa.')
         if len(s.password) < 12:
             raise StageError('Use uma senha de pelo menos 12 caracteres.')
-        for path in (s.backup, s.root, s.user, s.tdf, s.roaming):
+        for path in (s.backup, s.root, s.user, s.tdf, s.test_env, s.roaming):
             reject_links(path)
         # Impede cópia recursiva sobre a própria origem e sobre diretórios de perfil.
         for origin in (s.root, s.user):
@@ -273,7 +279,7 @@ class Installer:
             self.meta = {name: json.loads(meta[f'{name}.json']) for name in ('meta', 'segredos')}
         except (KeyError, ValueError):
             raise BackupError('Backup incompleto: faltam informações internas.') from None
-        for name in ('freeze-agent', 'freeze-api'):
+        for name in ('freeze-agent', 'freeze-api', 'freeze-test'):
             self.meta[name] = meta.get(f'{name}.txt', b'').decode('utf-8')
         if not set(ESSENTIAL).issubset(self.meta['segredos']['dpapi']):
             raise StageError('Backup sem todos os segredos essenciais. Gere um backup completo.')
@@ -527,8 +533,17 @@ class Installer:
     def paths(self):
         s = self.s
         old = self.origin()
+        mapping = [(old[0], str(s.user)), (old[1], str(s.root))]
         # Somente arquivos restaurados; não reescreve repositório nem produção.
-        remap_tree(s.tdf, [(old[0], str(s.user)), (old[1], str(s.root))])
+        remap_tree(s.tdf, mapping)
+        if s.test_env.is_dir():
+            remap_tree(s.test_env, mapping, skip_dirs=plan.TEST_ENV_SKIP_DIRS)
+        freeze_test = self.meta.get('freeze-test', '')
+        if freeze_test:
+            s.test_env.mkdir(parents=True, exist_ok=True)
+            lock_target = s.test_env / 'freeze-test.txt'
+            if not lock_target.is_file():
+                lock_target.write_text(freeze_test, encoding='utf-8')
 
     def repo_files(self):
         """config.json, perfis e .env entram depois do clone (o clone exige pasta vazia)."""
@@ -543,8 +558,8 @@ class Installer:
 
     def tools(self):
         packages = [('Git.Git', 'git'), ('GitHub.cli', 'gh'), ('Python.Python.3.11', None),
-                    ('Python.Python.3.14', None), ('OpenJS.NodeJS.LTS', 'node'),
-                    ('Cloudflare.cloudflared', 'cloudflared')]
+                    ('Python.Python.3.12', None), ('Python.Python.3.14', None),
+                    ('OpenJS.NodeJS.LTS', 'node'), ('Cloudflare.cloudflared', 'cloudflared')]
         for package, executable in packages:
             if executable and shutil.which(executable):
                 continue
@@ -717,6 +732,12 @@ class Installer:
             ok = False
         checks.append(('Cofre PSN', ok, '' if ok else 'refaça o login Sony no painel'))
         checks.append(('Mídia e avatares', (s.tdf / 'media').is_dir(), ''))
+        has_test_backup = any(name.startswith('tdf-test/') for name in self.entries) or bool(self.meta.get('freeze-test'))
+        if has_test_backup:
+            test_ok = (s.test_env / 'config.json').is_file() and (s.test_env / 'deps-manifest.json').is_file()
+            checks.append(('Ambiente de teste local (config e dependências)', test_ok,
+                           'rode scripts/ci-local.ps1 -SetupOnly em um worktree para recriar venv e PostgreSQL 16 portátil'
+                           if test_ok else 'execute scripts/ci-local.ps1 -SetupOnly em um worktree'))
         if self.meta.get('segredos', {}).get('chiaki'):
             if self.chiaki_status == 'failed':
                 checks.append(('Registro do chiaki-ng', False,
@@ -809,6 +830,11 @@ class Installer:
             if not lock:
                 raise StageError(f'Não foi possível registrar as versões do venv {which}.')
             result[which] = lock
+        test_python = self.s.test_env / 'venv/Scripts/python.exe'
+        if test_python.is_file():
+            test_lock = system.freeze(test_python)
+            if test_lock:
+                result['test'] = test_lock
         return result
 
     def save(self):

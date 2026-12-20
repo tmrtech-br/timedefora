@@ -171,7 +171,9 @@ def test_executor_wait_is_measured(tmp_path):
     asyncio.run(run())
 
 
-def test_receiver_adapter_depth_age_overflow_and_restore(tmp_path):
+def test_receiver_adapter_depth_age_overflow_and_restore(tmp_path, monkeypatch):
+    from consoleagent import perf_diagnostics
+    monkeypatch.setattr(perf_diagnostics.time, 'monotonic', time.perf_counter)
     perf = PerformanceDiagnostics(tmp_path, 'ps4')
     queue = deque(maxlen=2)
     adapted = TimedQueue(queue, perf)
@@ -248,7 +250,9 @@ def test_control_callback_is_not_console_send(tmp_path):
     assert perf._window_snapshot()['control_internal_n'] == 0
 
 
-def test_real_controller_async_state_and_event_send(tmp_path):
+def test_real_controller_async_state_and_event_send(tmp_path, monkeypatch):
+    from consoleagent import perf_diagnostics
+    monkeypatch.setattr(perf_diagnostics.time, 'monotonic', time.perf_counter)
     from pyremoteplay.controller import Controller
     from remoteplay.media.webrtc_control import ControlChannel
     from consoleagent.links import DirectPad
@@ -295,7 +299,9 @@ def test_executor_qsize_unavailable_is_counted(tmp_path):
     assert row.get('executor_queue_n') is None
 
 
-def test_receiver_existing_stream_callback_records_source(tmp_path):
+def test_receiver_existing_stream_callback_records_source(tmp_path, monkeypatch):
+    from consoleagent import perf_diagnostics
+    monkeypatch.setattr(perf_diagnostics.time, 'monotonic', time.perf_counter)
     from consoleagent.links import _make_receiver
     class Base:
         def handle_video_data(self, buf):
@@ -348,7 +354,9 @@ def test_observed_encoder_thread_cpu_and_disabled_no_thread_clock(tmp_path, monk
     assert metric.performance._encoder_threads == 3
 
 
-def test_network_stats_use_only_numeric_counters(tmp_path):
+def test_network_stats_use_only_numeric_counters(tmp_path, monkeypatch):
+    from consoleagent import perf_diagnostics
+    monkeypatch.setattr(perf_diagnostics.time, 'monotonic', time.perf_counter)
     async def run():
         perf = PerformanceDiagnostics(tmp_path, 'ps5')
         transport = SimpleNamespace(type='transport', bytesReceived=100, bytesSent=200,

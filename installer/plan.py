@@ -9,6 +9,11 @@ from installer.files import reject_links
 SCOPES = ('sistema', 'full')
 TRANSIENT = ('*.log', '*.lock', '*.tmp', '*.partial')
 SECRET_FILES = ('*.dpapi', '*.dpapi.tmp', '*.dpapi.ilegivel-*', '*.tdfbackup')
+TEST_ENV_SKIP_DIRS = (
+    'venv', '.venv', '*-venv', 'python', 'pgsql', 'pgdata', 'pgdata-*', '.pgdata*',
+    'runs', 'tmp', 'temp', 'logs', 'node_modules', '__pycache__', '.pytest_cache', '_download',
+)
+TEST_ENV_SKIP_FILES = TRANSIENT + SECRET_FILES + ('*.sqlite', '*.db', '*.zip', '*.msi', '*.exe')
 ORCA_CACHE = ('Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache',
               'ShaderCache', 'GrShaderCache', 'Crashpad', 'logs')
 TEAM_FOLDERS = ('_orchestrator', 'planos', 'prompts', 'regressivo', 'bancada', 'diagnosticos',
@@ -36,6 +41,8 @@ ITEMS = (
     Item('tdf', 'Sistema local, avatares e configurações', 'sistema', 'tdf',
          skip_dirs=('agent-venv', 'api-venv', 'logs', '__pycache__', 'supervisor-state', 'diag'),
          skip_files=TRANSIENT + SECRET_FILES),
+    Item('tdf-test', 'Ambiente de teste local (scripts, config e dependências)', 'sistema', 'test_env',
+         skip_dirs=TEST_ENV_SKIP_DIRS, skip_files=TEST_ENV_SKIP_FILES, optional=True),
     Item('agent', 'Configuração do agente (consoles)', 'sistema', 'repo', 'agent',
          only=('config.json',), late=True),
     Item('agent-data', 'Dados do agente (perfis de Remote Play)', 'sistema', 'repo', 'agent/data',
@@ -59,7 +66,8 @@ ITEMS = (
     Item('gemini', 'Perfil AGY/Gemini', 'full', 'user', '.gemini',
          skip_dirs=('cache', 'tmp'), skip_files=TRANSIENT),
     *(Item(f'raiz/{name}', f'Equipe: {name}', 'full', 'root', name,
-           skip_dirs=('locks', 'node_modules', '.venv', '__pycache__'), skip_files=('*.tmp', '*.partial'))
+           skip_dirs=('locks', 'node_modules', '.venv', 'venv', '*-venv', 'pgdata', 'pgdata-*', '.pgdata*', '__pycache__'),
+           skip_files=('*.tmp', '*.partial'))
       for name in TEAM_FOLDERS),
     Item('raiz-arquivos', 'Equipe: scripts avulsos', 'full', 'root', only=('limpar-para-backup.ps1',),
          optional=True),

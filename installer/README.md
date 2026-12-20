@@ -30,7 +30,7 @@ As capturas em `screenshots/` são da interface real com dados fictícios, sem i
 
 | Modo | Entra |
 |---|---|
-| **Sistema** (padrão) | `%LOCALAPPDATA%\Timedefora` (com mídia e avatares; sem venvs e logs), `agent/config.json`, `agent/data`, `backend/.env`, `.ssh`, `.config`, `.cloudflared`, `.gitconfig`, bundle do código, versões dos venvs |
+| **Sistema** (padrão) | `%LOCALAPPDATA%\Timedefora` (com mídia e avatares; sem venvs e logs), `%LOCALAPPDATA%\TimedeforaTest` (ambiente de teste local: scripts, configuração e lista de dependências/versões; sem banco descartável, venvs, `pgsql` ou `node_modules`), `agent/config.json`, `agent/data`, `backend/.env`, `.ssh`, `.config`, `.cloudflared`, `.gitconfig`, bundle do código, versões dos venvs |
 | **Full** | Sistema + Orca (`AppData\Roaming\orca`, `.orca`), perfis Claude/Codex/AGY e pastas da equipe na raiz. Exige o Orca fechado |
 
 - Um arquivo `TimeDeFora-<modo>-<data>.tdfbackup`, **inteiro cifrado** (AES-256-GCM, PBKDF2-SHA256
