@@ -64,11 +64,18 @@ def parse_answer(answer):
         return fallback
 
 
-def classify(cfg, encoded):
+def prepare(cfg, encoded):
     if (not cfg or cfg.get('enabled') is not True or cfg.get('provider') != 'anthropic'
             or cfg.get('model') != MODEL or cfg.get('endpoint') or not cfg.get('api_key_enc')):
         raise AppError(503, 'screen_ai_unavailable', 'Classificação de tela indisponível.')
-    image = _image(encoded)
+    return _image(encoded)
+
+
+def classify(cfg, encoded):
+    return classify_prepared(cfg, prepare(cfg, encoded))
+
+
+def classify_prepared(cfg, image):
     try:
         response = endpoint_http.request('POST', 'https://api.anthropic.com/v1/messages', timeout=12,
             headers={'x-api-key': security.decrypt(cfg['api_key_enc']), 'anthropic-version': '2023-06-01'},

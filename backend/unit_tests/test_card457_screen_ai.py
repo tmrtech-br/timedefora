@@ -63,7 +63,8 @@ def test_agent_endpoint_requires_recorded_outage_and_enforces_budget(monkeypatch
     monkeypatch.setattr(play, 'one', row)
     monkeypatch.setattr(play, 'get_settings', lambda conn: {'ps5_disconnect_ai_enabled': True})
     monkeypatch.setattr(play.security, 'rate_limit', lambda *args: calls.append(args))
-    monkeypatch.setattr(ps5_screen_ai, 'classify', lambda cfg, image: {'screen': 'game', 'confidence': 'high'})
+    monkeypatch.setattr(ps5_screen_ai, 'prepare', lambda cfg, image: image)
+    monkeypatch.setattr(ps5_screen_ai, 'classify_prepared', lambda cfg, image: {'screen': 'game', 'confidence': 'high'})
     body = play.Ps5DisconnectScreenIn(session_id=uuid4(), agent_sequence=12, image_base64=sample())
     with pytest.raises(AppError) as error:
         play.agent_ps5_disconnect_screen(body, authorization='')
@@ -121,8 +122,70 @@ def test_budget_rejection_never_calls_provider(monkeypatch):
     def over_budget(*args):
         raise AppError(429, 'rate_limited', 'limite')
     monkeypatch.setattr(play.security, 'rate_limit', over_budget)
-    monkeypatch.setattr(ps5_screen_ai, 'classify', lambda *a: pytest.fail('external call'))
+    monkeypatch.setattr(ps5_screen_ai, 'prepare', lambda cfg, image: image)
+    monkeypatch.setattr(ps5_screen_ai, 'classify_prepared', lambda *a: pytest.fail('external call'))
     body = play.Ps5DisconnectScreenIn(session_id=uuid4(), agent_sequence=12, image_base64=sample())
     with pytest.raises(AppError) as error:
         play.agent_ps5_disconnect_screen(body, authorization='Bearer agent-token')
     assert error.value.status == 429
+
+
+def test_screen_endpoint_large_body_reaches_route_through_real_middleware(monkeypatch):
+    from contextlib import nullcontext
+    from uuid import uuid4
+    from fastapi.testclient import TestClient
+    from app import main
+    from app.routers import play
+    monkeypatch.setattr(main, '_maintenance_status', lambda: None)
+    monkeypatch.setattr(play, 'tx', lambda: nullcontext(object()))
+    monkeypatch.setattr(play, 'get_settings', lambda conn: {'ps5_disconnect_ai_enabled': True})
+    def row(conn, sql, args=None):
+        if 'console_agents' in sql:
+            return {'id': 'agent'}
+        if 'session_console_outages' in sql:
+            return {'id': 34}
+        return {'enabled': True, 'provider': 'anthropic', 'model': 'claude-haiku-5-5',
+                'api_key_enc': 'sealed', 'endpoint': ''}
+    monkeypatch.setattr(play, 'one', row)
+    monkeypatch.setattr(play.security, 'rate_limit', lambda *args: None)
+    client = TestClient(main.app)
+    response = client.post('/agents/ps5-disconnect-screen', headers={'Authorization': 'Bearer test'},
+        json={'session_id': str(uuid4()), 'agent_sequence': 1, 'image_base64': 'a' * 100000})
+    assert response.status_code == 422 and response.json()['code'] == 'invalid_screen_image'
+
+
+def test_invalid_configuration_or_image_does_not_consume_budget(monkeypatch):
+    from contextlib import nullcontext
+    from uuid import uuid4
+    from app.routers import play
+    monkeypatch.setattr(play, 'tx', lambda: nullcontext(object()))
+    monkeypatch.setattr(play, 'get_settings', lambda conn: {'ps5_disconnect_ai_enabled': True})
+    cfg = {'enabled': True, 'provider': 'anthropic', 'model': 'bad', 'api_key_enc': 'sealed', 'endpoint': ''}
+    def row(conn, sql, args=None):
+        if 'console_agents' in sql:
+            return {'id': 'agent'}
+        if 'session_console_outages' in sql:
+            return {'id': 34}
+        return cfg
+    monkeypatch.setattr(play, 'one', row)
+    calls = []
+    monkeypatch.setattr(play.security, 'rate_limit', lambda *args: calls.append(args))
+    body = play.Ps5DisconnectScreenIn(session_id=uuid4(), agent_sequence=1, image_base64='bad')
+    with pytest.raises(AppError) as error:
+        play.agent_ps5_disconnect_screen(body, authorization='Bearer agent-token')
+    assert error.value.code == 'screen_ai_unavailable' and not calls
+    cfg['model'] = 'claude-haiku-5-5'
+    with pytest.raises(AppError) as error:
+        play.agent_ps5_disconnect_screen(body, authorization='Bearer agent-token')
+    assert error.value.code == 'invalid_screen_image' and not calls
+
+
+def test_screen_endpoint_keeps_own_body_limit_and_other_routes_global(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    monkeypatch.setattr(main, '_maintenance_status', lambda: None)
+    client = TestClient(main.app)
+    body = b'x' * (300 * 1024 + 1)
+    for path in ('/agents/ps5-disconnect-screen', '/auth/login'):
+        response = client.post(path, content=body, headers={'content-type': 'application/json'})
+        assert response.status_code == 413 and response.json()['code'] == 'payload_too_large'
