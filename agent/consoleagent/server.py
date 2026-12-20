@@ -188,6 +188,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         os.environ['CONTROL_TRACE_SECONDS'] = str(cfg.control_trace_seconds)
     hub = WebRtcHub(
         cfg.ice_servers, int(cfg.video_max_width), bool(cfg.stream_audio), int(cfg.video_max_kbps),
+        android_disable_n12_auto_video=cfg.android_disable_n12_auto_video,
         experimental_h264_passthrough=cfg.experimental_h264_passthrough,
         video_h264_passthrough_tolerant_enabled=cfg.video_h264_passthrough_tolerant_enabled,
         video_h264_passthrough_low_seconds=cfg.video_h264_passthrough_low_seconds,

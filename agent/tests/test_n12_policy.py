@@ -1334,3 +1334,30 @@ async def test_n12_oferta_vp8_e_h264_nao_suportado(monkeypatch, profile, mode, e
         await hub.close('c1')
         for entry in hub._closing.get('c1', ()): await entry['closing_task']
         await peer.close()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('family,enabled,bypass', [
+    ('android', True, True), ('android', False, False),
+    ('ios', True, False), ('desktop', True, False), (None, True, False),
+])
+async def test_android_n12_override_is_per_offer(monkeypatch, family, enabled, bypass, caplog):
+    from types import SimpleNamespace
+    from consoleagent.config import N12Config
+    import consoleagent.webrtc as webrtc
+    hub = webrtc.WebRtcHub(android_disable_n12_auto_video=enabled)
+    link = SimpleNamespace(n12_auto_video=N12Config.from_local({'enabled': True}))
+    async def legacy(*args, **kwargs):
+        assert 'n12_context' not in kwargs
+        return {}, 'peer'
+    monkeypatch.setattr(hub, '_answer', legacy)
+    offer = {'type': 'offer', 'sdp': '', 'device_family': family}
+    if bypass:
+        with caplog.at_level('INFO'):
+            assert await hub.answer('c1', 's1', offer, link) == ({}, 'peer')
+        assert 'motivo=cliente_android' in caplog.text
+        assert link.n12_auto_video.enabled
+        with pytest.raises(webrtc.N12CodecUnavailable):
+            await hub.answer('c1', 's2', {**offer, 'device_family': 'ios'}, link)
+    else:
+        with pytest.raises(webrtc.N12CodecUnavailable):
+            await hub.answer('c1', 's1', offer, link)
