@@ -1,4 +1,5 @@
 """Ajustes do Windows e conferência pós-restauração: versões, tarefas, firewall, ambiente."""
+import base64
 import os
 import re
 import subprocess
@@ -7,6 +8,9 @@ import urllib.request
 TASK_PREFIX = 'Time de Fora'
 MAIN_TASK = 'Time de Fora - Iniciar'
 FIREWALL_RULE = 'Time de Fora - Python'
+CHIAKI_REG_KEY = r'Software\Chiaki'
+ALLOWED_REG_TYPES = frozenset({0, 1, 2, 3, 4, 7, 11})
+MAX_REG_DEPTH = 16
 # Variáveis que o Windows recria sozinho: restaurar o valor antigo quebraria o perfil novo.
 SKIP_ENV = {'path', 'temp', 'tmp', 'onedrive', 'onedriveconsumer'}
 
@@ -116,6 +120,127 @@ def merge_env(saved, current, extra_paths=(), exists=os.path.isdir):
     return changes
 
 
+def _encode_reg_value(value, kind):
+    kind = int(kind)
+    if kind == 3 and value is None:
+        value = b''
+    if isinstance(value, (bytes, bytearray)):
+        return {'type': kind, 'b64': base64.b64encode(bytes(value)).decode('ascii')}
+    return {'type': kind, 'value': value}
+
+
+def _decode_reg_value(entry):
+    kind = entry['type']
+    if 'b64' in entry:
+        return base64.b64decode(entry['b64'], validate=True), kind
+    return entry.get('value'), kind
+
+
+def _validate_registry_tree(tree, depth=0):
+    if not isinstance(tree, dict) or depth > MAX_REG_DEPTH:
+        raise ValueError('Estrutura de registro inválida.')
+    values = tree.get('values', {})
+    subkeys = tree.get('subkeys', {})
+    if not isinstance(values, dict) or not isinstance(subkeys, dict):
+        raise ValueError('Estrutura de registro inválida.')
+    for name, entry in values.items():
+        if not isinstance(name, str) or '\x00' in name or not isinstance(entry, dict):
+            raise ValueError('Valor de registro inválido.')
+        kind = entry.get('type')
+        if isinstance(kind, bool) or not isinstance(kind, int) or kind not in ALLOWED_REG_TYPES:
+            raise ValueError('Tipo de registro inválido.')
+        if kind in (0, 3):
+            if 'b64' in entry:
+                if not isinstance(entry['b64'], str):
+                    raise ValueError('Valor binário de registro inválido.')
+                base64.b64decode(entry['b64'], validate=True)
+            elif entry.get('value') is not None:
+                raise ValueError('Valor binário de registro inválido.')
+        elif kind in (1, 2):
+            if not isinstance(entry.get('value'), str):
+                raise ValueError('Texto de registro inválido.')
+        elif kind in (4, 11):
+            val = entry.get('value')
+            limit = 0xFFFFFFFF if kind == 4 else 0xFFFFFFFFFFFFFFFF
+            if isinstance(val, bool) or not isinstance(val, int) or val < 0 or val > limit:
+                raise ValueError('Inteiro de registro inválido.')
+        elif kind == 7:
+            val = entry.get('value')
+            if not isinstance(val, list) or not all(isinstance(item, str) for item in val):
+                raise ValueError('Lista de registro inválida.')
+    for child, subtree in subkeys.items():
+        if not isinstance(child, str) or not child or any(ch in child for ch in ('\\', '/', '\x00')):
+            raise ValueError('Nome de subchave de registro inválido.')
+        _validate_registry_tree(subtree, depth + 1)
+
+
+def read_registry_tree(subkey, root=None, reg=None, _depth=0):
+    """Lê recursivamente uma chave do registro em formato serializável em JSON; None se não existir."""
+    if reg is None:
+        import winreg as reg
+    if root is None:
+        root = reg.HKEY_CURRENT_USER
+    if _depth > MAX_REG_DEPTH:
+        return {'values': {}, 'subkeys': {}}
+    try:
+        key = reg.OpenKey(root, subkey)
+    except FileNotFoundError:
+        return None
+    with key:
+        subkey_count, value_count, _ = reg.QueryInfoKey(key)
+        values = {}
+        for index in range(value_count):
+            name, value, kind = reg.EnumValue(key, index)
+            if kind in ALLOWED_REG_TYPES:
+                values[name] = _encode_reg_value(value, kind)
+        subkeys = {}
+        for index in range(subkey_count):
+            child = reg.EnumKey(key, index)
+            subtree = read_registry_tree(f'{subkey}\\{child}', root, reg, _depth + 1)
+            if subtree is not None:
+                subkeys[child] = subtree
+    return {'values': values, 'subkeys': subkeys}
+
+
+def write_registry_tree(subkey, tree, root=None, reg=None, overwrite=False, _depth=0):
+    """Restaura uma árvore do registro. Por padrão preserva valores já existentes neste PC."""
+    if _depth == 0:
+        _validate_registry_tree(tree)
+    if reg is None:
+        import winreg as reg
+    if root is None:
+        root = reg.HKEY_CURRENT_USER
+    with reg.CreateKeyEx(root, subkey, 0, reg.KEY_READ | reg.KEY_SET_VALUE) as key:
+        for name, entry in tree.get('values', {}).items():
+            if not overwrite:
+                try:
+                    reg.QueryValueEx(key, name)
+                    continue
+                except FileNotFoundError:
+                    pass
+            value, kind = _decode_reg_value(entry)
+            reg.SetValueEx(key, name, 0, kind, value)
+    for child, subtree in tree.get('subkeys', {}).items():
+        write_registry_tree(f'{subkey}\\{child}', subtree, root, reg, overwrite, _depth + 1)
+
+
+def read_chiaki_reg():
+    return read_registry_tree(CHIAKI_REG_KEY)
+
+
+def write_chiaki_reg(tree, overwrite=False):
+    write_registry_tree(CHIAKI_REG_KEY, tree, overwrite=overwrite)
+
+
+def chiaki_present():
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CHIAKI_REG_KEY):
+            return True
+    except OSError:
+        return False
+
+
 def responds(url):
     try:
         with urllib.request.urlopen(url, timeout=3) as response:
@@ -124,8 +249,11 @@ def responds(url):
         return False
 
 
-def report_text(checks, manual):
+def report_text(checks, manual, preserved_newer=()):
     lines = ['Conferência da restauração', '']
     lines += [f'[{"OK" if ok else "PENDENTE"}] {name}' + (f' — {detail}' if detail else '')
               for name, ok, detail in checks]
+    if preserved_newer:
+        lines += ['', f'Arquivos mais novos que o backup (mantidos neste PC: {len(preserved_newer)}):']
+        lines += [f'- {name}' for name in preserved_newer]
     return '\n'.join(lines) + '\n\nFazer à mão:\n' + manual + '\n'

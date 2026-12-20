@@ -30,6 +30,9 @@ def isolated(monkeypatch):
     monkeypatch.setattr(system, 'task_names', Mock(return_value=['Time de Fora - Iniciar']))
     monkeypatch.setattr(system, 'read_user_env', Mock(return_value={'TDF_X': ['1', 1]}))
     monkeypatch.setattr(system, 'write_user_env', Mock())
+    monkeypatch.setattr(system, 'read_chiaki_reg', Mock(return_value=None))
+    monkeypatch.setattr(system, 'write_chiaki_reg', Mock())
+    monkeypatch.setattr(system, 'chiaki_present', Mock(return_value=False))
 
 
 def put(path, content='publico'):
@@ -241,6 +244,7 @@ def test_no_space_and_read_failure_leave_no_file(tmp_path, monkeypatch):
     monkeypatch.setattr(system, 'freeze', Mock(return_value='a==1\n'))
     monkeypatch.setattr(system, 'task_names', Mock(return_value=[]))
     monkeypatch.setattr(system, 'read_user_env', Mock(return_value={}))
+    monkeypatch.setattr(system, 'read_chiaki_reg', Mock(return_value=None))
     original = pack.PackWriter.add_file
 
     def fail(writer, name, path):

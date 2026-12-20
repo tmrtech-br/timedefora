@@ -1,5 +1,6 @@
 """Etapas explícitas; falhas interrompem dependentes e podem ser repetidas."""
 from dataclasses import dataclass, field
+from datetime import datetime
 from fnmatch import fnmatch
 from pathlib import Path
 import base64
@@ -30,7 +31,8 @@ MANUAL = ('Executar "gh auth login" e instalar Orca, Claude Code, Codex e AGY qu
           'Refazer logins: GitHub CLI, Orca, Claude, Codex e Gemini.\n'
           'Deixar a rede do Windows como Privada: a regra de firewall não vale em rede Pública.\n'
           'Reconectar integrações e conferir túnel/DNS.\n'
-          'Instalar drivers de GPU, captura e controle; conferir ViGEmBus, chiaki-ng e PS Remote Play.\n'
+          'Instalar drivers de GPU, captura e controle; conferir ViGEmBus, chiaki-ng (refazer pareamento '
+          'se o registro não estava no backup) e PS Remote Play.\n'
           'Refazer o login Sony das contas PSN que o painel pedir.\n'
           'Validar consoles e acesso externo com o responsável.\n'
           'Guardar duas cópias do backup e a senha fora do computador.')
@@ -80,10 +82,18 @@ def restore_file(source, target):
     reject_links(target)
     if not target.exists() or source.stat().st_mtime_ns >= target.stat().st_mtime_ns:
         shutil.copy2(source, target)
+        return True
+    return False
 
 
 def no_orca():
-    ps("if (Get-Process -Name 'Orca*' -ErrorAction SilentlyContinue) { exit 9 }")
+    try:
+        ps("if (Get-Process -Name 'Orca*' -ErrorAction SilentlyContinue) { exit 9 }")
+    except StageError as exc:
+        if '(código 9)' in str(exc):
+            raise StageError('O Orca está aberto. Feche o Orca completamente antes de criar ou restaurar '
+                             'um backup Full.') from None
+        raise
 
 
 @dataclass
@@ -98,10 +108,12 @@ class Settings:
     warnings: list = field(default_factory=list)   # avisos sem segredos, mostrados no resumo
     scope: str = 'sistema'          # 'sistema' ou 'full' (Sistema + Orca)
     confirmed: bool = False         # o usuário aceitou substituir arquivos existentes
+    overwrite_newer_secrets: bool = False   # confirmação explícita para sobrescrever .dpapi mais novos
     result: Path = None             # arquivo criado ao salvar
     report: str = ''                # conferência pós-restauração
     progress: object = field(default=None, repr=False)   # recebe 0..100 durante a cópia
     missing: list = field(default_factory=list)   # partes fora do backup: resultado parcial
+    preserved_newer: list = field(default_factory=list)  # arquivos mais novos no PC mantidos na restauração
 
     @property
     def tdf(self):
@@ -142,8 +154,11 @@ def header_list(names):
 class Installer:
     def __init__(self, settings):
         self.s = settings
+        self.header = {}
         self.meta = {}
         self.entries = {}
+        self.newer_files = []
+        self.newer_secrets = []
 
     def warn(self, text):
         if text not in self.s.warnings:
@@ -152,6 +167,28 @@ class Installer:
     def absent(self, text):
         if text not in self.s.missing:
             self.s.missing.append(text)
+
+    def note_preserved_newer(self, name):
+        if name not in self.s.preserved_newer:
+            self.s.preserved_newer.append(name)
+
+    def backup_timestamp(self):
+        created = self.header.get('created')
+        if isinstance(created, str):
+            try:
+                return datetime.fromisoformat(created).timestamp()
+            except ValueError:
+                pass
+        try:
+            return self.s.backup.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    def secret_mtime(self, secret):
+        mtime = secret.get('mtime') if isinstance(secret, dict) else None
+        if isinstance(mtime, (int, float)) and not isinstance(mtime, bool):
+            return float(mtime)
+        return self.backup_timestamp()
 
     @property
     def packed(self):
@@ -215,6 +252,7 @@ class Installer:
         """Confere o backup inteiro (senha, integridade, modo) sem gravar nada."""
         s = self.s
         header, self.entries, meta = pack.verify(s.backup, s.password)
+        self.header = header
         if s.scope == 'full' and header['mode'] != 'full':
             raise StageError('Este é um backup Sistema: não há Orca para restaurar. Escolha o modo Sistema.')
         try:
@@ -249,8 +287,10 @@ class Installer:
     def preview(self):
         """Para a confirmação: quantos arquivos serão criados, substituídos e preservados."""
         self.load()
-        counts = {'novos': 0, 'substituidos': 0, 'preservados': 0}
+        counts = {'novos': 0, 'substituidos': 0, 'preservados': 0, 'segredos_mais_novos': 0}
         needed = {}
+        self.newer_files = []
+        self.newer_secrets = []
         for name, item, target in self.targets():
             size, mtime = self.entries[name]
             if not target.exists():
@@ -261,20 +301,53 @@ class Installer:
                     continue
                 if current.st_mtime > mtime + 2:
                     counts['preservados'] += 1
+                    self.newer_files.append(name)
                     continue
                 counts['substituidos'] += 1
             anchor = item.root(self.s).anchor
             needed[anchor] = needed.get(anchor, 0) + size
-        counts['substituidos'] += sum((self.s.tdf / name).is_file() for name in self.meta['segredos']['dpapi'])
+        for relative, secret in self.meta['segredos']['dpapi'].items():
+            path = safe_file(self.s.tdf, relative)
+            if path.suffix != '.dpapi':
+                raise BackupError('Caminho inseguro no backup.')
+            if not path.is_file():
+                counts['novos'] += 1
+            elif path.stat().st_mtime > self.secret_mtime(secret) + 2:
+                counts['preservados'] += 1
+                counts['segredos_mais_novos'] += 1
+                self.newer_secrets.append(f'tdf/{relative}')
+            else:
+                counts['substituidos'] += 1
         return counts, needed
+
+    def preview_folder(self):
+        """Inspeção leve de pasta antiga para avisar sobre .dpapi mais novos antes da confirmação."""
+        self.newer_files = []
+        self.newer_secrets = []
+        vault_path = self.s.backup / 'segredos.tdfvault'
+        if not vault_path.is_file():
+            return None
+        try:
+            values = unseal(vault_path.read_bytes(), self.s.password)
+            vault_mtime = vault_path.stat().st_mtime
+        except (VaultError, OSError):
+            return None
+        for name in values:
+            if name in psn.FILES:
+                continue
+            path = safe_file(self.s.tdf, name)
+            if path.is_file() and path.stat().st_mtime > vault_mtime + 2:
+                self.newer_secrets.append(f'tdf/{name}')
+        return None
 
     def check_pack(self):
         counts, needed = self.preview()
         for anchor, size in needed.items():
             if shutil.disk_usage(anchor).free < size + 200 * 1024 * 1024:
                 raise StageError(f'Espaço insuficiente em {anchor} para restaurar.')
-        if counts['substituidos'] and not self.s.confirmed:
-            raise StageError(f'{counts["substituidos"]} arquivo(s) existentes serão substituídos. '
+        to_replace = counts['substituidos'] + (counts['segredos_mais_novos'] if self.s.overwrite_newer_secrets else 0)
+        if to_replace and not self.s.confirmed:
+            raise StageError(f'{to_replace} arquivo(s) existentes serão substituídos. '
                              'Confirme a substituição antes de restaurar.')
 
     def extract(self, late):
@@ -301,6 +374,7 @@ class Installer:
                     current = target.stat()
                     # Mais novo no PC é preservado.
                     if current.st_mtime > info.mtime + 2:
+                        self.note_preserved_newer(info.name)
                         return
                     os.chmod(target, current.st_mode | stat.S_IWRITE)
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -317,31 +391,53 @@ class Installer:
 
         pack.walk(s.backup, s.password, visit)
 
+    def _legacy_newer(self, source, dest, label_prefix, excluded=()):
+        if not source.is_dir() or not dest.is_dir():
+            return
+        skip = {name.lower() for name in excluded}
+        for item in sorted(source.rglob('*')):
+            if not item.is_file():
+                continue
+            rel = item.relative_to(source)
+            if any(part.lower() in skip for part in rel.parts[:-1]):
+                continue
+            target = dest / rel
+            if target.is_file() and target.stat().st_mtime_ns > item.stat().st_mtime_ns:
+                self.note_preserved_newer(f'{label_prefix}/{rel.as_posix()}')
+
     def restore(self):
         s = self.s
         if s.scope == 'full':
             no_orca()
+        s.preserved_newer.clear()
         if self.packed:
             self.load()       # revalidar em cada tentativa
             self.extract(late=False)
             return
         # Revalidar em cada tentativa; nenhuma marca persistente de sucesso é confiável.
         verify_manifest(s.backup)
-        destinations = [('Timedefora', s.tdf)]
-        destinations += [(f'git-ssh/{name}', s.user / name) for name in ('.ssh', '.config')]
+        config_excluded = () if s.scope == 'full' else ('orca',)
+        destinations = [('Timedefora', s.tdf, ()),
+                        ('git-ssh/.ssh', s.user / '.ssh', ()),
+                        ('git-ssh/.config', s.user / '.config', config_excluded)]
         if s.scope == 'full':
-            destinations += [('LocadoraOnline', s.root), ('orca-roaming', s.roaming / 'orca'),
-                             ('dot-orca', s.user / '.orca')]
-            destinations += [(f'ias/{name}', s.user / name) for name in ('.claude', '.codex', '.gemini')]
-        for sub, dest in destinations:
-            copy_tree(s.backup / sub, dest, preserve_newer=True)
+            destinations += [('LocadoraOnline', s.root, ()), ('orca-roaming', s.roaming / 'orca', ()),
+                             ('dot-orca', s.user / '.orca', ())]
+            destinations += [(f'ias/{name}', s.user / name, ()) for name in ('.claude', '.codex', '.gemini')]
+        for sub, dest, excluded in destinations:
+            src = s.backup / sub
+            self._legacy_newer(src, dest, sub, excluded)
+            if excluded:
+                copy_tree(src, dest, excluded=excluded, preserve_newer=True)
+            else:
+                copy_tree(src, dest, preserve_newer=True)
         if s.scope == 'full':
             for p in (s.backup / 'ias').glob('.claude.json*'):
-                if p.is_file():
-                    restore_file(p, s.user / p.name)
+                if p.is_file() and not restore_file(p, s.user / p.name):
+                    self.note_preserved_newer(f'ias/{p.name}')
         config = s.backup / 'git-ssh/.gitconfig'
-        if config.is_file():
-            restore_file(config, s.user / '.gitconfig')
+        if config.is_file() and not restore_file(config, s.user / '.gitconfig'):
+            self.note_preserved_newer('git-ssh/.gitconfig')
 
     def secrets(self):
         s = self.s
@@ -353,22 +449,43 @@ class Installer:
                 if path.suffix != '.dpapi':
                     raise BackupError('Caminho inseguro no backup.')
                 reject_links(path)
+                mtime = self.secret_mtime(secret)
+                if path.is_file() and path.stat().st_mtime > mtime + 2:
+                    if not s.overwrite_newer_secrets:
+                        self.note_preserved_newer(f'tdf/{relative}')
+                        continue
+                    if not s.confirmed:
+                        raise StageError('Existem segredos (.dpapi) mais novos neste PC. '
+                                         'Confirme explicitamente antes de sobrescrever.')
                 protected = dpapi(base64.b64decode(secret['data']))
                 path.parent.mkdir(parents=True, exist_ok=True)
                 temp = path.with_suffix('.dpapi.tmp')
                 temp.write_bytes(protected.hex().encode('ascii') if secret['format'] == 'hex' else protected)
+                if mtime > 0:
+                    os.utime(temp, (mtime, mtime))
                 temp.replace(path)
             return
-        values = unseal((s.backup / 'segredos.tdfvault').read_bytes(), s.password)
+        vault_path = s.backup / 'segredos.tdfvault'
+        values = unseal(vault_path.read_bytes(), s.password)
         if not set(ESSENTIAL).issubset(values):
             raise StageError('Cofre sem todos os segredos essenciais. Refaça o backup completo.')
+        vault_mtime = vault_path.stat().st_mtime
         s.tdf.mkdir(parents=True, exist_ok=True)
         for name, value in values.items():
             if name in psn.FILES:       # contas do agente: recriadas depois do clone
                 continue
-            path = s.tdf / name
+            path = safe_file(s.tdf, name)
+            reject_links(path)
+            if path.is_file() and path.stat().st_mtime > vault_mtime + 2:
+                if not s.overwrite_newer_secrets:
+                    self.note_preserved_newer(f'tdf/{name}')
+                    continue
+                if not s.confirmed:
+                    raise StageError('Existem segredos (.dpapi) mais novos neste PC. '
+                                     'Confirme explicitamente antes de sobrescrever.')
             temp = path.with_suffix('.dpapi.tmp')
             temp.write_text(protect_secret(value), encoding='ascii')
+            os.utime(temp, (vault_mtime, vault_mtime))
             temp.replace(path)
 
     def psn_logins(self):
@@ -519,6 +636,13 @@ class Installer:
                 system.write_user_env(name, value, kind)
         except OSError:
             self.warn('Não foi possível restaurar variáveis de ambiente e PATH: confira manualmente.')
+        chiaki = self.meta.get('segredos', {}).get('chiaki')
+        if chiaki:
+            try:
+                system.write_chiaki_reg(chiaki)
+            except (OSError, ValueError):
+                self.warn(r'Não foi possível restaurar o registro do chiaki-ng (HKCU\Software\Chiaki): '
+                          'refaça o pareamento no chiaki-ng se usar essa rota.')
         repo = s.repo.as_posix()
         known = system.capture(['git', 'config', '--global', '--get-all', 'safe.directory']) or ''
         if repo not in known.splitlines():
@@ -573,10 +697,17 @@ class Installer:
             ok = False
         checks.append(('Cofre PSN', ok, '' if ok else 'refaça o login Sony no painel'))
         checks.append(('Mídia e avatares', (s.tdf / 'media').is_dir(), ''))
+        if self.meta.get('segredos', {}).get('chiaki'):
+            chiaki_ok = system.chiaki_present()
+            checks.append(('Registro do chiaki-ng', chiaki_ok,
+                           '' if chiaki_ok else 'refaça o pareamento no chiaki-ng se usar essa rota'))
         absent = self.meta.get('meta', {}).get('missing', [])
         checks.append(('Backup de origem completo', not absent, '; '.join(absent)))
+        preserved = sorted(s.preserved_newer)
+        if preserved:
+            self.warn(f'{len(preserved)} arquivo(s) mais novos que o backup foram mantidos; veja a lista no relatório.')
         manual = MANUAL + ('\n' + AGY_NOTE if s.scope == 'full' else '')
-        s.report = system.report_text(checks, manual)
+        s.report = system.report_text(checks, manual, preserved)
         try:
             (s.tdf / 'relatorio-restauracao.txt').write_text(s.report, encoding='utf-8-sig')
         except OSError:
@@ -629,7 +760,8 @@ class Installer:
                 self.absent(f'{relative.as_posix()}: não abre neste usuário do Windows')
                 continue
             found[relative.as_posix()] = {'format': 'hex' if is_hex else 'bin',
-                                          'data': base64.b64encode(plain).decode('ascii')}
+                                          'data': base64.b64encode(plain).decode('ascii'),
+                                          'mtime': path.stat().st_mtime}
         if not set(ESSENTIAL).issubset(found):
             raise StageError('Faltam segredos essenciais (.dpapi): o backup ficaria incompleto.')
         return found
@@ -672,6 +804,12 @@ class Installer:
             self.absent(f'{filename}: não abre neste usuário do Windows, refaça o login Sony')
         if not secrets['psn'] and not unreadable:
             self.absent('Logins PSN: nada encontrado')
+        try:
+            chiaki = system.read_chiaki_reg()
+            if chiaki:
+                secrets['chiaki'] = chiaki
+        except OSError:
+            self.absent('Registro do chiaki-ng: não foi possível ler')
         locks = self.locks()
         try:
             env = system.read_user_env()

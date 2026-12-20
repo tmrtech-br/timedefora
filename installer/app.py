@@ -433,7 +433,7 @@ class Window(QMainWindow):
         installer = Installer(settings)
         self.status.setText('Conferindo o backup…')
         self.set_busy(True)
-        self.task = Task(installer.preview if installer.packed else lambda: None, self)
+        self.task = Task(installer.preview if installer.packed else installer.preview_folder, self)
         self.task.done.connect(lambda result, error: self.previewed(installer, result, error))
         self.task.start()
 
@@ -449,11 +449,29 @@ class Window(QMainWindow):
                       f'{counts["preservados"]} mais recentes neste PC serão mantidos.')
         else:
             detail = 'Arquivos existentes podem ser substituídos; os mais recentes são mantidos.'
+        newer_secrets = list(installer.newer_secrets)
+        secrets_note = ''
+        if newer_secrets:
+            listed = ', '.join(newer_secrets[:5])
+            more = f' e mais {len(newer_secrets) - 5}' if len(newer_secrets) > 5 else ''
+            secrets_note = (f'\nSegredos (.dpapi) mais novos neste PC ({len(newer_secrets)}): {listed}{more}. '
+                            'Por padrão eles serão mantidos.')
         orca = ('\nOs dados do Orca não serão alterados.' if installer.s.scope == 'sistema'
                 else '\nOs dados do Orca também serão restaurados; feche o Orca.')
         partial = self.partial_text(installer.meta.get('meta', {}).get('missing'))
-        if not self.ask('Confirmar restauração', f'{detail}{orca}{partial}\n\n{NOT_INCLUDED}\n\nRestaurar agora?'):
+        if not self.ask('Confirmar restauração',
+                        f'{detail}{secrets_note}{orca}{partial}\n\n{NOT_INCLUDED}\n\nRestaurar agora?'):
             return
+        if newer_secrets:
+            items = '\n'.join(f'- {name}' for name in newer_secrets[:10])
+            more = f'\n- e mais {len(newer_secrets) - 10}' if len(newer_secrets) > 10 else ''
+            overwrite_msg = (
+                'Os segredos (.dpapi) abaixo neste PC são mais novos que os do backup:\n'
+                f'{items}{more}\n\n'
+                'Sobrescrever esses segredos mais novos pelos do backup?\n'
+                'Escolha "Não" para manter os segredos mais novos deste PC (recomendado).'
+            )
+            installer.s.overwrite_newer_secrets = self.ask('Sobrescrever segredos mais novos?', overwrite_msg)
         installer.s.confirmed = True
         self.restore_password.clear()
         self.begin('Restauração', installer)
