@@ -32,6 +32,7 @@ import { toast } from '@/components/Toaster';
 import type { InputCommand, StreamMetrics } from '@/lib/gamebridge';
 import { currentTuning, lockPointer } from '@/lib/tuning';
 import { computeVideoDiagnostic, isVideoDiagEnabled, type VideoDiagnostic } from '@/lib/video-diagnostics';
+import { canAutoRestoreProfile, requiresExplicitEntry, shouldAutoJoinOnLoad } from '@/lib/playerEntry';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   spectator_broadcast_allowed: boolean; platform_code?: string;
@@ -159,9 +160,29 @@ function Player() {
   useEffect(() => { try { setMyConnection(sessionStorage.getItem(`lp_conn_${sessionId}`)); } catch { setMyConnection(null); } }, [sessionId]);
   const takenOver = displaced || (!!s && s.status === 'active' && !!myConnection && !!s.connection_id && s.connection_id !== myConnection);
   activeConnection.current = !takenOver && s?.status === 'active' && s.connection_id === myConnection ? myConnection : null;
+  const playerConnecting = s?.console_connection?.state === 'player_connecting';
+  const reconnecting = s?.console_connection?.state === 'reconnecting' || playerConnecting;
+  const profilePaused = s?.profile_state === 'interrompida';
+  const manualEntryRequired = requiresExplicitEntry({
+    profileGuardEnabled: s?.profile_guard_enabled,
+    token,
+    sessionStatus: s?.status,
+    reservationId: s?.reservation_id,
+  });
   useEffect(() => {
-    if (!tabChecked || !s || s.status !== 'active' || !s.reservation_id || entryAttempt.current) return;
-    if (token && !duplicateTab) return;
+    if (!shouldAutoJoinOnLoad({
+      tabChecked,
+      sessionStatus: s?.status,
+      reservationId: s?.reservation_id,
+      profileGuardEnabled: s?.profile_guard_enabled,
+      profilePaused,
+      token,
+      myConnection,
+      sessionConnectionId: s?.connection_id,
+      duplicateTab,
+      takenOver,
+      entryAttempted: entryAttempt.current,
+    }) || !s?.reservation_id) return;
     entryAttempt.current = true;
     setEntryFailed(false);
     post<{ session_id: string; input_token: string; connection_id: string }>(`/reservations/${s.reservation_id}/join`,
@@ -173,10 +194,7 @@ function Player() {
         void reload();
       })
       .catch(() => { setToken(null); setEntryFailed(true); });
-  }, [tabChecked, s, token, duplicateTab, reload]);
-  const playerConnecting = s?.console_connection?.state === 'player_connecting';
-  const reconnecting = s?.console_connection?.state === 'reconnecting' || playerConnecting;
-  const profilePaused = s?.profile_state === 'interrompida';
+  }, [tabChecked, s, token, myConnection, duplicateTab, takenOver, profilePaused, reload]);
   const [restoringProfile, setRestoringProfile] = useState(false);
   const [profileRestoreFailed, setProfileRestoreFailed] = useState(false);
   const inputAllowed = tabChecked && !duplicateTab && !!token && s?.status === 'active' && !reconnecting && !profilePaused && !restoringProfile && !profileRestoreFailed && !takenOver;
@@ -209,7 +227,16 @@ function Player() {
   const previousProfileGeneration = useRef<number | undefined>(undefined);
   const profileRestorePending = useRef(false);
   useEffect(() => {
-    if (!tabChecked || duplicateTab || !token || !s?.profile_guard_enabled || s.status !== 'active' || takenOver) return;
+    if (!canAutoRestoreProfile({
+      tabChecked,
+      duplicateTab,
+      token,
+      myConnection,
+      sessionConnectionId: s?.connection_id,
+      profileGuardEnabled: s?.profile_guard_enabled,
+      sessionStatus: s?.status,
+      takenOver,
+    }) || !s) return;
     if ((reconnecting && !playerConnecting) || profilePaused) { profileOutage.current = true; return; }
     const changed = previousProfileGeneration.current !== undefined && previousProfileGeneration.current !== s.profile_generation;
     previousProfileGeneration.current = s.profile_generation;
@@ -225,7 +252,7 @@ function Player() {
       })
       .catch(() => setProfileRestoreFailed(true))
       .finally(() => { profileRestorePending.current = false; setRestoringProfile(false); });
-  }, [s?.profile_guard_enabled, s?.profile_generation, s?.status, s?.reservation_id, s?.input_device, reconnecting, playerConnecting, profilePaused, takenOver, reload, tabChecked, duplicateTab, token]);
+  }, [s?.profile_guard_enabled, s?.profile_generation, s?.status, s?.reservation_id, s?.input_device, s?.connection_id, reconnecting, playerConnecting, profilePaused, takenOver, reload, tabChecked, duplicateTab, token, myConnection]);
   // Celular/tablet: controle na tela (liga sozinho em telas de toque) e "tela cheia" própria (o iPhone não deixa um
   // <div> entrar em tela cheia de verdade).
   const [touchMode, setTouchMode] = useState(false);
@@ -505,8 +532,8 @@ function Player() {
                     diagVideo={diagVideo} reportVideoDiag={diagVideo && isStaff} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
-                  {!token && <p role="status">{entryFailed ? 'Não foi possível abrir o jogo nesta tela. ' : 'Preparando o jogo nesta tela. '}{s.status === 'active' && s.reservation_id
-                    ? <button className="btn sm" disabled={reclaiming} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button>
+                  {!token && <p role="status">{entryFailed ? 'Não foi possível abrir o jogo nesta tela. ' : manualEntryRequired ? 'Confirme para entrar no jogo nesta tela. ' : 'Preparando o jogo nesta tela. '}{s.status === 'active' && s.reservation_id
+                    ? <button className="btn sm" disabled={reclaiming || profilePaused} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button>
                     : <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button>}</p>}</div>}
               {touchMode && !s.simulated && (
                 <TouchGamepad
