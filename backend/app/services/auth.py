@@ -13,7 +13,7 @@ from ..core.deps import STAFF_ROLES
 from ..core.errors import AppError, bad_request, conflict, unprocessable
 from ..core.usernames import username_problem
 from ..core.text_validation import validate_text
-from . import notifications, deletion_email
+from . import legal, notifications, deletion_email
 
 CODE_TTL = timedelta(minutes=10)
 RESEND_COOLDOWN = timedelta(seconds=60)
@@ -102,9 +102,9 @@ def register(data: dict, ip: str, ua: str) -> tuple[dict, str]:
         conn.execute('insert into notification_preferences(user_id, email_marketing) values (%s,%s)',
                      (user['id'], bool(data.get('marketing_opt_in'))))
         for kind in ('terms', 'privacy', 'cancellation'):   # MEL-0126: a tela de cadastro pede os três
-            conn.execute("""insert into policy_acceptances(user_id, policy_id, context, ip)
-                            select %s, id, 'signup', %s from policy_documents where kind=%s and is_current""",
-                         (user['id'], ip, kind))
+            doc = conn.execute('select id, version, title, body from policy_documents where kind=%s and is_current', (kind,)).fetchone()
+            if doc:
+                legal.record_acceptance(conn, user['id'], doc, 'signup', ip)
         _issue_code(conn, str(user['id']), email)
         token = create_session(conn, str(user['id']), ip, ua)
     notifications.process_deliveries(limit=5)

@@ -14,6 +14,7 @@ DEFAULTS = {
     'ai_console_review_enabled': False,        # MEL-0086 fase 4: pré-análise de console (IA só recomenda)
     'ai_auto_reply_enabled': False,            # MEL-0086 fase 5: resposta automática a dúvidas simples (geral/sessão/conta)
     'checkout_connection_consent_enabled': False,  # MEL-0015: minuta; ativação somente após revisão do dono
+    'checkout_connection_policy_version': 'MEL-0015-v1-minuta',  # trocar para 'MEL-0015-v2' após aprovação jurídica
     'owner_terms_v21_enabled': False,         # MEL-0039: candidata privada; ativação explícita após revisão
     'owner_terms_v21_starts_at': '',          # ISO 8601 com fuso, pelo menos 30 dias após o aviso
     'owner_terms_v21_notice_at': '',          # preenchido pelo servidor ao habilitar/reagendar
@@ -76,13 +77,16 @@ DEFAULTS = {
     # ---- Catálogo: média de avaliações nos cards e na página do jogo.
     'catalog_ratings_enabled': True,
     # ---- Empresa e contato (usados nos termos, na política de privacidade e no rodapé).
-    'company_legal_name': 'timedefora',       # razão social exibida nos termos
-    'company_document': '',                   # CNPJ (ou CPF) da operadora
-    'company_address': '',                    # endereço da sede
-    'support_email': '',                      # e-mail do suporte: recebe os interesses em alugar console
+    'company_legal_name': 'timedefora',       # razão social ou nome civil exibido nos termos
+    'company_document': '',                   # CNPJ ou CPF da operadora (obrigatório antes da operação)
+    'company_address': '',                    # endereço completo da sede/fornecedor
+    'support_email': '',                      # e-mail monitorado do suporte (nunca nao-responda@)
+    'privacy_email': '',                      # canal de privacidade/LGPD (se vazio, usa support_email)
+    'dpo_contact': '',                        # identificação e contato do encarregado/DPO (LGPD)
     'instagram_handle': 'timedeforaof',       # Instagram do rodapé (sem @; vazio oculta)
     # ---- Proprietários
     'owner_sale_email_enabled': True,         # e-mail ao proprietário a cada venda concluída e repasse enviado
+    'owner_payout_sla_text': 'processado manualmente pela equipe conforme o prazo operacional informado no portal',
 }
 
 # Parâmetros expostos ao público (para a interface esconder o que estiver desligado).
@@ -90,7 +94,7 @@ PUBLIC_FLAGS = ('sales_paused', 'sales_paused_reason', 'signup_enabled', 'google
                 'scheduled_mode_enabled', 'coupons_enabled', 'keyboard_mouse_enabled', 'controls_menu_enabled', 'public_streams_enabled',
                 'spectator_mode_enabled', 'support_tickets_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms',
                 'game_image_rights_enabled', 'catalog_ratings_enabled', 'instagram_handle', 'owner_share_bps', 'support_hours_text',
-                'min_download_mbps', 'max_rtt_ms', 'max_jitter_ms', 'max_packet_loss_pct')
+                'min_download_mbps', 'max_rtt_ms', 'max_jitter_ms', 'max_packet_loss_pct', 'payout_provider', 'owner_payout_sla_text')
 
 
 def disabled_platforms(conn) -> list[str]:

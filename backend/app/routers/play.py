@@ -199,16 +199,23 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
         v = _reservation_view(conn, r)
         v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id)
         cp = one(conn, '''
-            select d.title, d.body, d.version from policy_documents d
+            select d.title, d.body, d.version, a.details from policy_documents d
             join policy_acceptances a on a.policy_id=d.id
             where a.reservation_id=%s and a.user_id=%s and d.kind='cancellation'
-              and d.version<>%s
+              and a.connection_evidence is null
+              and d.version not in (%s, %s)
             order by a.accepted_at desc limit 1
-        ''', (rid, r['user_id'], legal.CONNECTION_POLICY_VERSION))
-        if not cp:
-            cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
+        ''', (rid, r['user_id'], legal.CONNECTION_POLICY_VERSION, legal.REVISED_CONNECTION_POLICY_VERSION))
         if cp:
-            cp = {**cp, 'body': legal.render(conn, cp['body'])}
+            snap = cp.get('details') if isinstance(cp.get('details'), dict) else {}
+            if isinstance(snap.get('body'), str) and snap['body']:
+                cp = {'title': snap.get('title') or cp['title'], 'body': snap['body'], 'version': snap.get('version') or cp['version']}
+            else:
+                cp = {'title': cp['title'], 'body': legal.render(conn, cp['body']), 'version': cp['version']}
+        else:
+            cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
+            if cp:
+                cp = {**cp, 'body': legal.render(conn, cp['body'])}
         v['cancellation_policy'] = jsonable(cp)
         v['connection_policy'] = jsonable(legal.checkout_connection_policy(conn))
         v['refund_min_minutes'] = int(get_settings(conn)['cancel_full_refund_min_minutes_before'])

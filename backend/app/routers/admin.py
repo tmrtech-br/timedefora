@@ -24,7 +24,7 @@ from ..core.errors import AppError, bad_request, conflict, forbidden, not_found,
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
+from ..services import legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings, invalidate_settings_snapshots, without_settings_snapshot
@@ -3297,7 +3297,8 @@ def get_all_settings(p: Principal = Depends(ADMIN)):
         spectator = spectator_metrics(conn)
     return {'values': current, 'defaults': DEFAULTS, 'critical': sorted(CRITICAL_SETTINGS),
             'spectator': spectator, 'psapp_unlinked_ps5': unlinked,
-            'psapp_unlinked_reservations': doomed}
+            'psapp_unlinked_reservations': doomed,
+            'supplier_readiness': legal.supplier_readiness(current)}
 
 
 class SettingIn(BaseModel):
@@ -3362,12 +3363,32 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         body.value = str(body.value).strip().lstrip('@')
         if body.value and not re.match(r'^[A-Za-z0-9._]{1,30}$', body.value):
             raise unprocessable('validation_error', 'Instagram: use só letras, números, ponto e sublinhado (até 30), sem @.')
-    if key == 'support_email' and body.value and not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', str(body.value).strip()):
-        raise unprocessable('validation_error', 'Informe um e-mail válido para o suporte.')
-    if key in ('company_legal_name', 'company_document', 'company_address', 'support_email') and len(str(body.value)) > 200:
+    if key in ('support_email', 'privacy_email'):
+        body.value = str(body.value).strip()
+        if err := legal.validate_monitored_email(body.value):
+            raise unprocessable('validation_error', err)
+    if key == 'company_document':
+        body.value = str(body.value).strip()
+        if err := legal.validate_company_document(body.value):
+            raise unprocessable('validation_error', err)
+    if key in ('company_legal_name', 'company_document', 'company_address', 'support_email', 'privacy_email', 'dpo_contact') and len(str(body.value)) > 200:
         raise unprocessable('validation_error', 'Use no máximo 200 caracteres.')
-    if key == 'company_legal_name' and len(str(body.value).strip()) < 2:
-        raise unprocessable('validation_error', 'Informe a razão social.')
+    if key == 'company_legal_name':
+        body.value = str(body.value).strip()
+        if len(body.value) < 3:
+            raise unprocessable('validation_error', 'Informe o nome civil completo ou a razão social.')
+    if key == 'company_address':
+        body.value = str(body.value).strip()
+        if body.value and len(body.value) < 5:
+            raise unprocessable('validation_error', 'Informe o endereço completo do fornecedor.')
+    if key == 'owner_payout_sla_text':
+        body.value = str(body.value).strip()
+        if not 5 <= len(body.value) <= 240:
+            raise unprocessable('validation_error', 'Informe o prazo operacional de repasse (5 a 240 caracteres).')
+    if key == 'checkout_connection_policy_version':
+        body.value = str(body.value).strip()
+        if not 1 <= len(body.value) <= 60:
+            raise unprocessable('validation_error', 'Informe a versão dos requisitos de conexão.')
     if key == 'owner_share_bps':
         if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin'):
             raise forbidden()
@@ -3377,6 +3398,9 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         from ..services import owner_terms
         owner_terms.lock(conn, exclusive=True)
         owner_terms.validate_setting(conn, key, body.value)
+        if key == 'checkout_connection_policy_version':
+            if not one(conn, "select 1 from policy_documents where kind='cancellation' and version=%s", (body.value,)):
+                raise unprocessable('validation_error', 'Versão dos requisitos de conexão não encontrada.')
         if key == 'spectator_console_ids' and body.value:
             consoles = conn.execute('''select c.id from consoles c join platforms p on p.id=c.platform_id
                 where c.id=any(%s::uuid[]) and p.code='PS5' and c.deleted_at is null for share of c''', (body.value,)).fetchall()

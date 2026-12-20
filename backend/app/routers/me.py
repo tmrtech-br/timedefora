@@ -519,7 +519,9 @@ def export(p: Principal = Depends(current_user)):
             'avaliacoes': all_(conn, 'select rating, comment, created_at from session_feedback where user_id=%s', (p.user_id,)),
             'favoritos': all_(conn, 'select g.title from favorites f join games g on g.id=f.game_id where f.user_id=%s', (p.user_id,)),
             'contas_vinculadas': all_(conn, 'select provider, link_type, public_url, linked_at from linked_accounts where user_id=%s', (p.user_id,)),
-            'aceites': all_(conn, '''select d.kind, d.version, a.accepted_at, a.context from policy_acceptances a
+            'aceites': all_(conn, '''select d.kind, d.version, a.accepted_at, a.context,
+                                            a.details->>'text_hash' text_hash
+                                     from policy_acceptances a
                                      join policy_documents d on d.id=a.policy_id where a.user_id=%s''', (p.user_id,)),
             'chamados': all_(conn, 'select subject, status, created_at from support_tickets where user_id=%s', (p.user_id,)),
             'anexos_suporte': all_(conn, 'select id, ticket_id, mime_type, size_bytes, sha256, created_at, purged_at from support_attachments where user_id=%s order by created_at', (p.user_id,)),
