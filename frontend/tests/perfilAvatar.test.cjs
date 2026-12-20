@@ -73,6 +73,7 @@ function createPerfilHarness({ fetchImpl, initialAvatarUrl = '/api/media/avatars
     marketing_opt_in: false,
     created_at: '2026-01-01T00:00:00Z',
   };
+  let nextAvatarUrl = '/api/media/avatars/novo.png';
   let refreshCount = 0;
   let stateIdx = 0;
   let refIdx = 0;
@@ -128,7 +129,7 @@ function createPerfilHarness({ fetchImpl, initialAvatarUrl = '/api/media/avatars
         me,
         refresh: async () => {
           refreshCount += 1;
-          me = { ...me, avatar_url: '/api/media/avatars/novo.png' };
+          me = { ...me, avatar_url: nextAvatarUrl };
         },
       }),
     },
@@ -176,6 +177,7 @@ function createPerfilHarness({ fetchImpl, initialAvatarUrl = '/api/media/avatars
     const alerts = findAll(tree, (n) => n.type === 'Alert');
     const fileInputs = findAll(tree, (n) => n.type === 'input' && n.props?.type === 'file');
     const avatarButtons = findAll(tree, (n) => n.type === 'button' && n.props?.['aria-label'] === 'Trocar avatar');
+    const removeButtons = findAll(tree, (n) => n.type === 'button' && (n.props?.children === 'Remover foto' || n.props?.children === 'Removendo…'));
     const avatarImgs = avatarButtons.length ? findAll(avatarButtons[0], (n) => n.type === 'img') : [];
     const avatarFallbacks = avatarButtons.length ? findAll(avatarButtons[0], (n) => n.type === 'span' && n.props?.['data-avatar-fallback'] === 'true') : [];
     return {
@@ -183,6 +185,7 @@ function createPerfilHarness({ fetchImpl, initialAvatarUrl = '/api/media/avatars
       alert: alerts[0] || null,
       fileInput: fileInputs[0] || null,
       avatarButton: avatarButtons[0] || null,
+      removeButton: removeButtons[0] || null,
       avatarImg: avatarImgs[0] || null,
       avatarSrc: avatarImgs[0]?.props?.src ?? null,
       avatarFallback: avatarFallbacks[0] || null,
@@ -202,6 +205,14 @@ function createPerfilHarness({ fetchImpl, initialAvatarUrl = '/api/media/avatars
   return {
     render,
     pickFile,
+    setNextAvatarUrl: (url) => { nextAvatarUrl = url; },
+    clickRemove: async () => {
+      const view = render();
+      assert(view.removeButton, 'Botão Remover foto deve existir');
+      view.removeButton.props.onClick();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return render();
+    },
     getMe: () => me,
     getRefreshCount: () => refreshCount,
   };
@@ -545,4 +556,44 @@ test('Perfil: 503 avatar_storage_unavailable preserva avatar anterior e erro na 
   assert.equal(rOk.view.alert?.props?.kind, 'ok');
   assert.equal(rOk.view.avatarSrc, '/api/media/avatars/novo.png');
   assert.equal(rOk.view.avatarFallback, null);
+});
+
+test('Perfil: Remover foto envia DELETE /me/avatar, atualiza fallback e trata erro preservando avatar', async () => {
+  let shouldFail = true;
+  const calls = [];
+  const harness = createPerfilHarness({
+    initialAvatarUrl: '/api/media/avatars/google-importado.jpg',
+    fetchImpl: async (url, init) => {
+      calls.push({ url, method: init?.method });
+      if (shouldFail) {
+        return Response.json({ detail: 'Falha temporária.' }, { status: 503 });
+      }
+      return Response.json({ avatar_url: null }, { status: 200 });
+    },
+  });
+
+  const initial = harness.render();
+  assert(initial.removeButton, 'Botão Remover foto deve aparecer quando há avatar');
+  assert.equal(initial.avatarSrc, '/api/media/avatars/google-importado.jpg');
+
+  // Falha preserva avatar e exibe erro
+  const afterFail = await harness.clickRemove();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, '/api/me/avatar');
+  assert.equal(calls[0].method, 'DELETE');
+  assert.equal(afterFail.alert?.props?.kind, 'error');
+  assert.equal(afterFail.avatarSrc, '/api/media/avatars/google-importado.jpg');
+  assert.equal(harness.getRefreshCount(), 0);
+
+  // Sucesso remove foto, esconde botão e mostra inicial de fallback
+  shouldFail = false;
+  harness.setNextAvatarUrl(null);
+  const afterOk = await harness.clickRemove();
+  assert.equal(calls.length, 2);
+  assert.equal(afterOk.alert?.props?.kind, 'ok');
+  assert.equal(afterOk.alert?.props?.children, 'Foto de perfil removida.');
+  assert.equal(afterOk.avatarSrc, null);
+  assert.equal(afterOk.avatarFallback?.props?.children, 'J');
+  assert.equal(afterOk.removeButton, null);
+  assert.equal(harness.getRefreshCount(), 1);
 });

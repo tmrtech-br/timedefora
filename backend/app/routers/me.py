@@ -1,15 +1,11 @@
 """Perfil do jogador: dados, segurança, sessões, MFA, contas vinculadas, preferências, favoritos,
 estatísticas, notificações, LGPD (exportação e solicitações)."""
 import logging
-import os
 import re
 import uuid
 from datetime import date
-from io import BytesIO
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
-from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -20,13 +16,13 @@ from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, client_ip, current_user, optional_user
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.usernames import username_problem
-from ..services import auth, legal, owners, account_deletion
+from ..services import auth, avatars, legal, owners, account_deletion
 from ..services.settings_store import require_enabled
 from .common import clear_session_cookies, jsonable, pick
 
 router = APIRouter(prefix='/me', tags=['perfil'])
 log = logging.getLogger('locaplay.me')
-MEDIA_DIR = Path(os.getenv('MEDIA_DIR', Path(__file__).resolve().parents[2] / 'media'))
+MEDIA_DIR = avatars.MEDIA_DIR
 
 
 def _profile(conn, user_id: str) -> dict:
@@ -139,61 +135,29 @@ def update_me(body: ProfileIn, p: Principal = Depends(current_user)):
         return _profile(conn, p.user_id)
 
 
-_MAGIC = {b'\x89PNG\r\n\x1a\n': 'png', b'\xff\xd8\xff': 'jpg', b'RIFF': 'webp'}
-_PIL_FORMAT = {'png': 'PNG', 'jpg': 'JPEG', 'webp': 'WEBP'}
-_AVATAR_MAX_DIM = 4096
-_AVATAR_MAX_PIXELS = 16_000_000
-_AVATAR_OUTPUT_SIZE = (1024, 1024)
-
-
-def _clean_avatar(data: bytes, ext: str) -> bytes:
-    if ext not in _PIL_FORMAT:
-        raise bad_request('invalid_image', 'Envie uma imagem PNG, JPEG ou WebP.')
-    try:
-        with Image.open(BytesIO(data)) as src:
-            width, height = src.size
-            if width > _AVATAR_MAX_DIM or height > _AVATAR_MAX_DIM or width * height > _AVATAR_MAX_PIXELS:
-                raise bad_request('image_too_large', 'Imagem muito grande. Use até 4096x4096 pixels.')
-            img = ImageOps.exif_transpose(src)
-            img.load()
-            img.thumbnail(_AVATAR_OUTPUT_SIZE)
-            if ext == 'jpg' and img.mode not in ('RGB', 'L'):
-                img = img.convert('RGB')
-            elif ext == 'webp' and img.mode == 'P':
-                img = img.convert('RGBA')
-            img.info.pop('exif', None)
-            out = BytesIO()
-            img.save(out, format=_PIL_FORMAT[ext])
-            return out.getvalue()
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
-        raise bad_request('invalid_image', 'Envie uma imagem PNG, JPEG ou WebP.')
+_clean_avatar = avatars.clean_avatar
 
 
 @router.post('/avatar')
 async def upload_avatar(file: UploadFile = File(...), p: Principal = Depends(current_user)):
-    data = await file.read(2 * 1024 * 1024 + 1)
-    if len(data) > 2 * 1024 * 1024:
+    data = await file.read(avatars.AVATAR_MAX_BYTES + 1)
+    if len(data) > avatars.AVATAR_MAX_BYTES:
         raise bad_request('file_too_large', 'A imagem deve ter no máximo 2 MB.')
-    ext = next((e for m, e in _MAGIC.items() if data.startswith(m)), None)
-    if ext == 'webp' and data[8:12] != b'WEBP':
-        ext = None
+    ext = avatars.detect_avatar_ext(data)
     if not ext:
         raise bad_request('invalid_image', 'Envie uma imagem PNG, JPEG ou WebP.')
     clean_data = await run_in_threadpool(_clean_avatar, data, ext)
-    avatars_dir = (MEDIA_DIR / 'avatars').resolve()
-    name = f'{uuid.uuid4()}.{ext}'
-    target_path = avatars_dir / name
     try:
-        avatars_dir.mkdir(parents=True, exist_ok=True)
-        target_path.write_bytes(clean_data)
+        avatar_url, target_path = avatars.save_avatar_bytes(clean_data, ext, media_dir=MEDIA_DIR)
     except OSError:
         log.warning('Armazenamento de avatares indisponível ao gravar upload (user_id=%s).', p.user_id)
         raise AppError(503, 'avatar_storage_unavailable',
                        'Não foi possível salvar a foto de perfil no momento. Tente novamente em instantes.')
+
     def _store_avatar_url() -> str | None:
         with tx() as conn:
             row = one(conn, 'select avatar_url from users where id=%s', (p.user_id,))
-            conn.execute('update users set avatar_url=%s where id=%s', (f'/api/media/avatars/{name}', p.user_id))
+            conn.execute('update users set avatar_url=%s where id=%s', (avatar_url, p.user_id))
             return row['avatar_url'] if row else None
 
     try:
@@ -205,15 +169,21 @@ async def upload_avatar(file: UploadFile = File(...), p: Principal = Depends(cur
         except OSError:
             pass
         raise
-    prefix = '/api/media/avatars/'
-    if old_url and old_url.startswith(prefix):
-        old_path = (avatars_dir / old_url[len(prefix):]).resolve()
-        if old_path != avatars_dir and old_path.is_relative_to(avatars_dir) and old_path.is_file():
-            try:
-                old_path.unlink(missing_ok=True)
-            except OSError:
-                log.warning('Não foi possível remover avatar antigo após substituição (user_id=%s).', p.user_id)
-    return {'avatar_url': f'/api/media/avatars/{name}'}
+    avatars.delete_local_avatar(old_url, media_dir=MEDIA_DIR, user_id=p.user_id)
+    return {'avatar_url': avatar_url}
+
+
+@router.delete('/avatar')
+def delete_avatar(p: Principal = Depends(current_user)):
+    with tx() as conn:
+        row = one(conn, 'select avatar_url from users where id=%s', (p.user_id,))
+        if avatars.has_google_avatar_opt_out_column(conn):
+            conn.execute('update users set avatar_url=null, avatar_google_opt_out=true where id=%s', (p.user_id,))
+        else:
+            conn.execute('update users set avatar_url=null where id=%s', (p.user_id,))
+        old_url = row['avatar_url'] if row else None
+    avatars.delete_local_avatar(old_url, media_dir=MEDIA_DIR, user_id=p.user_id)
+    return {'avatar_url': None}
 
 
 class PasswordIn(BaseModel):
