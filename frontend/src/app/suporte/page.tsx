@@ -17,9 +17,10 @@ type SupportTicket = { id: string; subject: string; category: string; status: st
 const INITIAL_FORM = { subject: '', category: 'geral', message: '', read_owner_terms: false };
 
 const FAQ = [
-  { icon: ListOrdered, title: 'Como funciona a fila?', answer: 'Ao comprar em modo fila, você recebe um horário estimado. Se alguém antes de você cancelar ou terminar mais cedo, sua vez pode ser antecipada. Avisamos por notificação. Depois da confirmação, o horário nunca é adiado.' },
+  { icon: ListOrdered, title: 'Como funciona a fila?', answer: 'Ao comprar em modo fila, você recebe um horário estimado, que pode mudar conforme a disponibilidade. Alterações relevantes são avisadas para confirmação, com opção de reembolso integral se não houver concordância.' },
+  { icon: Timer, title: 'Como funciona o cancelamento e o arrependimento?', answer: 'Na página da reserva em Sessões, cancelamentos com pelo menos 120 minutos de antecedência têm reembolso integral automático. Abaixo disso ou após o início, você também pode solicitar cancelamento ou exercer o direito de arrependimento (art. 49 do CDC, até 7 dias, sem exigência de justificativa) na própria reserva ou aqui no Suporte.' },
   { icon: Timer, title: 'Cheguei atrasado. Ganho mais tempo?', answer: 'Seu intervalo termina no horário contratado. Você pode reconectar e jogar até o fim da reserva.' },
-  { icon: Wrench, title: 'Deu problema no console. E agora?', answer: 'Abra um chamado na categoria Sessão de jogo e descreva o que aconteceu. Em caso de falha da plataforma, a equipe pode oferecer extensão, quando houver disponibilidade, remarcação ou reembolso.' },
+  { icon: Wrench, title: 'Deu problema no console. E agora?', answer: 'Abra um chamado na categoria Sessão de jogo e descreva o que aconteceu. Em caso de falha atribuível à operação, você pode escolher entre extensão (quando disponível), remarcação ou devolução do valor correspondente.' },
   { icon: Gamepad2, title: 'Posso usar controle?', answer: 'Sim. Use um controle USB ou Bluetooth compatível com seu navegador. Você pode testá-lo na sala de espera. No celular, a compatibilidade é limitada.' },
 ];
 
@@ -111,7 +112,7 @@ export default function Suporte() {
                   {Object.entries(TICKET_CATEGORY).map(([value, label]) => <option key={value} value={value}>{value === 'sessao' ? 'Sessão de jogo' : label}</option>)}
                 </select></Field>
                 {form.category === 'aluguel' && <OwnerTermsCheck checked={form.read_owner_terms} onChange={(read_owner_terms) => setForm((current) => ({ ...current, read_owner_terms }))} />}
-                <Field label="Mensagem" required><textarea value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="Conte os detalhes para a equipe" rows={4} maxLength={5000} /></Field>
+                <Field label="Mensagem" required hint="Evite incluir senhas, documentos pessoais ou comprovantes completos além do necessário para a análise."><textarea value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="Conte os detalhes para a equipe" rows={4} maxLength={5000} /></Field>
                 <button className="btn primary" type="submit" disabled={sending || form.subject.trim().length < 3 || form.message.trim().length < 3 || termsMissing}><Send size={15} aria-hidden /> {sending ? 'Enviando…' : 'Enviar chamado'}</button>
               </form>
             )}

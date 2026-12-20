@@ -10,6 +10,7 @@ import time
 DEFAULTS = {
     'psapp_link_enabled': False,               # MEL-0074: ativação explícita após QA
     'ai_ticket_draft_enabled': False,          # MEL-0086 fase 3: botão de rascunho de resposta nos chamados
+    'ai_send_ticket_attachments_enabled': False,  # LGPD: não enviar anexos/comprovantes de chamados à IA por padrão
     'ai_incident_analysis_enabled': False,     # MEL-0122: botão "Analisar com a IA" nos incidentes
     'ai_console_review_enabled': False,        # MEL-0086 fase 4: pré-análise de console (IA só recomenda)
     'ai_auto_reply_enabled': False,            # MEL-0086 fase 5: resposta automática a dúvidas simples (geral/sessão/conta)
