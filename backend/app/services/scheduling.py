@@ -644,8 +644,10 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
                         (user.user_id, n)).fetchone()['n']
     if pend >= int(st['max_pending_holds_per_user']):
         raise conflict('too_many_holds', 'Você já tem reservas aguardando pagamento. Conclua ou cancele antes de criar outra.')
-    fut = conn.execute("select count(*) n from reservations where user_id=%s and status in ('confirmed','active') and ends_at > %s",
-                       (user.user_id, n)).fetchone()['n']
+    fut = conn.execute("""select count(*) n from reservations where user_id=%s
+                          and ((status in ('confirmed','active') and ends_at > %s)
+                               or (status='pending_payment' and hold_expires_at > %s))""",
+                       (user.user_id, n, n)).fetchone()['n']
     if fut >= int(st['max_future_reservations_per_user']):
         raise conflict('too_many_reservations', 'Limite de reservas futuras atingido.')
     if not st['booking_rate_cents_per_minute'] and minutes not in {offer['minutes'] for offer in offered_minutes(conn, game)}:
