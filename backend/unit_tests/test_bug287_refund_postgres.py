@@ -16,12 +16,12 @@ from test_payment_lock_order_postgres import postgres, wait_for_lock, surface_de
 def financial(postgres, monkeypatch):
     monitor, transaction = postgres
     monitor.execute('''
-        alter table refunds add column created_at timestamptz default now();
+        alter table refunds add column created_at timestamptz default now(), add column cancellation_request_id uuid;
         alter table game_sessions add column id uuid, add column ended_at timestamptz,
             add column end_reason text;
         create table service_incidents (reservation_id uuid, resolved_at timestamptz,
             owner_fault text, owner_approved_cents integer);
-        create table cancellation_requests (reservation_id uuid, status text);
+        create table cancellation_requests (id uuid, reservation_id uuid, status text, refund_cents integer);
         create table owner_settlements (id uuid primary key default gen_random_uuid(),
             session_id uuid, reservation_id uuid unique, owner_user_id uuid,
             base_cents integer, owner_share_bps integer, owner_cents integer,
@@ -273,7 +273,7 @@ def test_refund_nowait_retries_completion_or_resumes_later(financial, monkeypatc
     assert len(calls) == (2 if persistent else 1)
 
 
-def test_approved_cancellation_holds_settlement_until_refund_finishes_or_fails(financial, monkeypatch):
+def test_approved_cancellation_holds_settlement_after_refund_fails(financial, monkeypatch):
     f = financial
     refund_id = uuid4()
     f.monitor.execute("update payments set provider='simulated'")
@@ -293,4 +293,4 @@ def test_approved_cancellation_holds_settlement_until_refund_finishes_or_fails(f
     )
     assert payments._dispatch_refund(refund_id) is False
     assert f.monitor.execute('select status from refunds where id=%s', (refund_id,)).fetchone()['status'] == 'failed'
-    assert f.monitor.execute('select status from owner_settlements').fetchone()['status'] == 'eligible'
+    assert f.monitor.execute('select status from owner_settlements').fetchone()['status'] == 'held'

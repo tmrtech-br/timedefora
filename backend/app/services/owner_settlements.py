@@ -51,13 +51,29 @@ def refresh(conn, reservation_id) -> None:
     pending_cancel = bool(conn.execute('''
         select 1 from cancellation_requests cr
         where cr.reservation_id=%s and (
-            cr.status='requested'
-            or (cr.status='approved' and exists (
-                select 1 from refunds rf join payments p on p.id=rf.payment_id
-                where p.reservation_id=%s and not p.is_duplicate and rf.status in ('requested', 'processing')
+            cr.status='requested' or (cr.status='approved' and (
+                exists (select 1 from refunds rf join payments p on p.id=rf.payment_id
+                    where p.reservation_id=cr.reservation_id and not p.is_duplicate
+                      and rf.status in ('requested', 'processing'))
+                or (coalesce(cr.refund_cents, (select max(p.amount_cents) from payments p
+                    where p.reservation_id=cr.reservation_id and not p.is_duplicate), 1) > 0
+                and not exists (
+                    select 1 from refunds rf join payments p on p.id=rf.payment_id
+                    where p.reservation_id=cr.reservation_id and not p.is_duplicate
+                      and rf.status='completed' and rf.cancellation_request_id=cr.id
+                      and rf.amount_cents >= coalesce(cr.refund_cents, p.amount_cents)
+                )
+                and not exists (
+                    select 1 from payments p where p.reservation_id=cr.reservation_id
+                      and not p.is_duplicate and p.amount_cents <= (
+                          select coalesce(sum(rf.amount_cents),0) from refunds rf
+                          where rf.payment_id=p.id and rf.status='completed'
+                      )
+                )
+                )
             ))
         ) limit 1
-    ''', (reservation_id, reservation_id)).fetchall())
+    ''', (reservation_id,)).fetchall())
     payment = one(conn, '''
         select 1 from payments where reservation_id=%s and not is_duplicate and status='approved'
     ''', (reservation_id,))

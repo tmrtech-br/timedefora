@@ -410,7 +410,8 @@ def test_settlement_held_while_cancel_or_approved_refund_pending(monkeypatch):
             if 'from cancellation_requests' in query:
                 if scenario == 'approved_with_pending_refund':
                     assert "cr.status='approved'" in query
-                    assert "rf.status in ('requested', 'processing')" in query
+                    assert "rf.cancellation_request_id=cr.id" in query
+                    assert "rf.status='completed'" in query
                 return SimpleNamespace(fetchall=lambda: [{'?column?': 1}])
             return SimpleNamespace(fetchall=lambda: [])
 
@@ -500,7 +501,7 @@ def test_admin_decide_ends_active_session_on_approve_and_refreshes_settlement(mo
     monkeypatch.setattr(admin, 'tx', lambda: nullcontext(fake_conn))
     monkeypatch.setattr(admin, 'one', fake_one)
     monkeypatch.setattr(admin.sessions, 'end_session', lambda conn, s, reason: ended.append((s['id'], reason)))
-    monkeypatch.setattr(admin.payments, 'create_refund', lambda conn, pay_id, cents, notes, by: refunded.append((pay_id, cents)))
+    monkeypatch.setattr(admin.payments, 'create_refund', lambda conn, pay_id, cents, notes, by, **kw: refunded.append((pay_id, cents)))
     monkeypatch.setattr(admin.owner_settlements, 'refresh', lambda conn, r_id: refreshed.append(r_id))
     monkeypatch.setattr(admin.notifications, 'notify', lambda *a, **k: None)
 

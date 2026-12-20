@@ -2683,12 +2683,13 @@ class RefundIn(BaseModel):
     amount_cents: int = Field(gt=0)
     reason: str = Field(min_length=5, max_length=500)
     intent_id: uuid.UUID | None = None
+    cancellation_request_id: uuid.UUID | None = None
 
 
 @router.post('/payments/{pid}/refund')
 def admin_refund(pid: uuid.UUID, body: RefundIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        refund = payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id, intent_id=body.intent_id)
+        refund = payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id, intent_id=body.intent_id, cancellation_request_id=body.cancellation_request_id)
     return jsonable(refund)
 
 
@@ -2755,7 +2756,7 @@ def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Prin
                 scheduling.release_reservation(conn, r, 'cancelled', cr['reason'], p.user_id)
             pay = one(conn, "select * from payments where reservation_id=%s and status='approved'", (r['id'],))
             if pay and (body.refund_cents is None or body.refund_cents > 0):
-                payments.create_refund(conn, pay['id'], body.refund_cents or pay['amount_cents'], body.notes, p.user_id)
+                payments.create_refund(conn, pay['id'], body.refund_cents or pay['amount_cents'], body.notes, p.user_id, cancellation_request_id=crid)
         owner_settlements.refresh(conn, r['id'])
         notifications.notify(conn, str(cr['user_id']), 'cancellation_decided',
                              {'codigo': r['code'], 'decisao': 'aprovada' if body.approve else 'negada', 'observacao': body.notes},
