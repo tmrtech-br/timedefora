@@ -160,13 +160,25 @@ def test_retention_requires_index_and_indexes_expired_classes():
             c.execute("""insert into audit_logs(source,action,table_name,occurred_at)
                 values ('app','card421expired','auth_sessions',statement_timestamp()-interval '4 days')""")
             with c.transaction():
+                # Prova que o índice pode atender aos dois predicados sem depender
+                # da escolha de custo entre ordenação por índice e bitmap scan.
                 c.execute('set local enable_seqscan=off')
-                plan = c.execute("""explain select id from audit_logs
-                    where audit_retention_days(table_name,action,changed_fields)=3
-                      and occurred_at < statement_timestamp()-interval '3 days'
-                    order by occurred_at,id limit 500 for update skip locked""").fetchall()
-                assert 'audit_logs_retention_idx' in str(plan)
-                assert 'Index Cond' in str(plan)
+                c.execute('set local enable_indexscan=off')
+                c.execute('set local enable_indexonlyscan=off')
+                for days in (3, 7, 90):
+                    plan = c.execute("""explain (format json) select id from audit_logs
+                        where audit_retention_days(table_name,action,changed_fields)=%s
+                          and occurred_at < statement_timestamp()-make_interval(days => %s)
+                        order by occurred_at,id limit 500 for update skip locked""", (days, days)).fetchone()['QUERY PLAN'][0]['Plan']
+                    nodes = [plan]
+                    for node in nodes:
+                        nodes.extend(node.get('Plans', []))
+                    matches = [node for node in nodes if node.get('Node Type') == 'Bitmap Index Scan'
+                               and node.get('Index Name') == 'audit_logs_retention_idx']
+                    assert len(matches) == 1, plan
+                    condition = matches[0].get('Index Cond', '')
+                    assert 'audit_retention_days' in condition and f'= {days}' in condition, condition
+                    assert 'occurred_at' in condition, condition
             assert c.execute('select audit_retention_batch() as n').fetchone()['n'] == 1
             assert c.execute("select count(*) as n from audit_logs where action='card421retained'").fetchone()['n'] == 3000
             assert c.execute("select count(*) as n from audit_logs where action='card421expired'").fetchone()['n'] == 0
