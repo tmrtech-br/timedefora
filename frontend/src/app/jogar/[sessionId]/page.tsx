@@ -2,6 +2,7 @@
 
 import { observeMobileFullscreen, observeMobileViewport } from '@/lib/mobileFullscreen';
 import Link from 'next/link';
+import { withDiagnosticQuery } from '@/lib/diagnostic-query';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarPlus, Gamepad2, Headphones, Keyboard, ListOrdered, Maximize, Menu, Power, Unplug, X } from 'lucide-react';
@@ -65,11 +66,12 @@ function Player() {
   const axes = useRef<Record<string, number>>({});
   const [vstats, setVstats] = useState<VideoStats | null>(null);
   const [diagVideo, setDiagVideo] = useState(false);
+  const [diagnosticSearch, setDiagnosticSearch] = useState('');
   const [videoDiag, setVideoDiag] = useState<VideoDiagnostic | null>(null);
   const { me } = useAuth();
   const isStaff = Boolean(me?.roles?.some((r) => r === 'operator' || r === 'admin' || r === 'superadmin'));
   useEffect(() => {
-    try { setDiagVideo(isVideoDiagEnabled(window.location.search)); } catch { setDiagVideo(false); }
+    try { setDiagVideo(isVideoDiagEnabled(window.location.search)); setDiagnosticSearch(window.location.search); } catch { setDiagVideo(false); }
   }, []);
   const [side, setSide] = useState<'support' | 'controls' | null>(null);
   const [unread, setUnread] = useState(0);
@@ -106,7 +108,7 @@ function Player() {
       { input_device: s?.input_device === 'keyboard_mouse' ? 'keyboard_mouse' : 'gamepad' })
       .then((j) => {
         try { sessionStorage.setItem(`lp_input_${j.session_id}`, j.input_token); sessionStorage.setItem(`lp_conn_${j.session_id}`, j.connection_id); } catch { /* armazenamento indisponível */ }
-        router.replace(`/jogar/${j.session_id}`);
+        router.replace(withDiagnosticQuery(`/jogar/${j.session_id}`, window.location.search));
         continuationInFlight.current = false;
       })
       .catch(() => {
@@ -412,7 +414,7 @@ function Player() {
           {(continuationFailed || continuing) && <div className="row" style={{ justifyContent: 'center' }}>
             <button ref={retryContinuationButton} type="button" className="btn primary" disabled={continuing}
               onClick={continueReservation}>{continuing ? 'Tentando…' : 'Tentar de novo'}</button>
-            <Link className="btn" href={`/sessoes/${nextReservation}`}>Abrir sala de espera</Link>
+            <Link className="btn" href={withDiagnosticQuery(`/sessoes/${nextReservation}`, diagnosticSearch)}>Abrir sala de espera</Link>
           </div>}
         </section>
       ) : ended ? (

@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { withDiagnosticQuery } from '@/lib/diagnostic-query';
 import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -179,7 +180,7 @@ function Room() {
     try {
       const j = await post<{ session_id: string; input_token: string; connection_id: string }>(`/reservations/${id}/join`, { input_device: device });
       try { sessionStorage.setItem(`lp_input_${j.session_id}`, j.input_token); sessionStorage.setItem(`lp_conn_${j.session_id}`, j.connection_id); } catch { /* armazenamento indisponível */ }
-      router.push(`/jogar/${j.session_id}`);
+      router.push(withDiagnosticQuery(`/jogar/${j.session_id}`, window.location.search));
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro ao entrar.'); reload(); }
     finally { setJoining(false); }
   }
