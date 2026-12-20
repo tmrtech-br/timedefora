@@ -783,6 +783,29 @@ class TurnUsageIn(BaseModel):
     bytes: int = Field(ge=0, le=10**12, strict=True)
 
 
+class ReconnectEventIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    event: Literal['falha', 'peer', 'recarga']
+    cause: Literal['controle_caiu', 'capacidade_esgotada', 'conexao_falhou', 'timeout_sinalizacao',
+                   'timeout_primeiro_quadro', 'acesso_encerrado', 'erro_sinalizacao', 'play_here',
+                   'chunk', 'page_error', 'manual_ou_desconhecida', 'inicial', 'dependencias']
+    attempt: int | None = Field(default=None, ge=0, le=1000, strict=True)
+    duration_ms: int | None = Field(default=None, ge=0, le=86400000, strict=True)
+    changes: int | None = Field(default=None, ge=0, le=15, strict=True)
+
+
+@router.post('/sessions/{sid}/reconnect-event')
+def session_reconnect_event(sid: uuid.UUID, body: ReconnectEventIn, x_input_token: str = Header(default='')):
+    """Registra somente códigos limitados, sem identificadores ou conteúdo do navegador."""
+    with tx() as conn:
+        sessions._token_session(conn, sid, x_input_token, recovery=True)
+    security.rate_limit(f'reconnect-event:{sid}', 60, 60)
+    logging.getLogger('locaplay.reconnect').info(
+        'event=browser.reconnect etapa=%s causa=%s tentativa=%s duracao_ms=%s alteracoes=%s',
+        body.event, body.cause, body.attempt, body.duration_ms, body.changes)
+    return {'ok': True}
+
+
 _CODEC_RE = re.compile(r'^[A-Za-z0-9_./-]{2,32}$')
 _PROFILE_RE = re.compile(r'^[0-9a-fA-F]{6}$')
 _DECODER_RE = re.compile(r'^[A-Za-z0-9 _.:/+()-]{1,64}$')

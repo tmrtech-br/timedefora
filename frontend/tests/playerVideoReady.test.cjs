@@ -45,6 +45,7 @@ async function mount({ legacy = false, paused = false } = {}) {
       if (name === 'react/jsx-runtime') return { jsx: () => null, jsxs: () => null };
       if (name === '@/lib/consoleConnectionText') return { videoOverlayText: () => ({ title: 'Aguarde', body: 'Recuperando' }) };
       if (name === '@/lib/api') return { csrfToken: () => 'csrf' };
+      if (name === '@/lib/reconnect-diagnostics') return { recordReconnectEvent() {} };
       if (name === '@/lib/webrtc-controls') return { registerWebRtcControls: () => () => {} };
       if (name === '@/lib/tuning') return { currentTuning: () => ({}), applyJitterTarget() {} };
       return {};
