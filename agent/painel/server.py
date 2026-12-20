@@ -5,9 +5,11 @@ import hmac
 import json
 import os
 import secrets
+import socket
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -18,6 +20,8 @@ STATIC = Path(__file__).with_name('static')
 ASSETS = Path(__file__).with_name('assets')
 COOKIE = 'painel'
 MAX_BODY = 4096
+REJECT_DRAIN_LIMIT = 65536
+REJECT_DRAIN_SECONDS = 0.2
 _verify_lock = threading.Lock()
 
 
@@ -73,6 +77,32 @@ class Handler(BaseHTTPRequestHandler):
 
     def _deny(self):
         self._send(403, 'Acesso negado.'.encode('utf-8'), 'text/plain; charset=utf-8')
+
+    def _drain_rejected_body(self):
+        """Consome apenas bytes limitados antes de recusar; nunca espera corpo arbitrário."""
+        try:
+            length = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            return
+        remaining = min(max(length, 0), REJECT_DRAIN_LIMIT)
+        if not remaining:
+            return
+        deadline = time.monotonic() + REJECT_DRAIN_SECONDS
+        previous = self.connection.gettimeout()
+        try:
+            while remaining:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    break
+                self.connection.settimeout(timeout)
+                chunk = self.rfile.read1(min(remaining, 8192))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, socket.timeout):
+            pass
+        finally:
+            self.connection.settimeout(previous)
 
     # -- rotas ---------------------------------------------------------------------------------------
     def do_GET(self):
@@ -149,13 +179,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not (self._host_ok() and self._origin_ok() and self._cookie_ok()):
+            self._drain_rejected_body()
             return self._deny()
         try:
             length = int(self.headers.get('Content-Length') or 0)
         except ValueError:
             length = 0
         if length > MAX_BODY:
+            self._drain_rejected_body()
             return self._json(413, {'erro': 'Pedido grande demais.'})
+        if length < 0:
+            return self._json(400, {'erro': 'Pedido inválido.'})
         try:
             body = json.loads(self.rfile.read(length) or b'{}')
         except ValueError:

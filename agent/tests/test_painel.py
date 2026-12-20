@@ -243,6 +243,17 @@ def test_oversized_post_refused(painel):
     assert status in (400, 413, 403)
 
 
+def test_rejected_post_drains_small_body_without_executing_action(painel, monkeypatch):
+    called = []
+    monkeypatch.setattr(services, 'run_action', lambda *args: called.append(args))
+    body = b'{"servico":"api","acao":"iniciar"}'
+    status, _, _ = _get(painel, '/api/acao', {'Cookie': 'painel=tok-de-teste',
+                          'Origin': 'http://evil.example'}, body)
+    assert status == 403 and not called
+    status, _, _ = _get(painel, '/api/acao', {'Cookie': 'painel=tok-de-teste'}, b'x' * 5000)
+    assert status == 413 and not called
+
+
 # --- consoles e recursos ---------------------------------------------------------------------------------------
 
 def test_session_state_per_console_and_linked(tmp_path, monkeypatch):
