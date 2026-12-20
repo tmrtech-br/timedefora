@@ -309,7 +309,7 @@ def create_account(body: OwnerAccountIn, p: Principal = Depends(enrolled_owner))
                              (row['id'], console['id']))
     except psycopg.errors.UniqueViolation:
         raise conflict('label_taken', 'Já existe uma conta PSN com esse rótulo neste agente.')
-    return jsonable(row)
+    return psn_accounts._public_account(row)
 
 
 class AccountConsoleIn(BaseModel):
