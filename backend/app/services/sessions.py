@@ -16,7 +16,7 @@ from ..core.errors import AppError, conflict, forbidden, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..gamebridge.contract import validate_command
 from .. import turn
-from . import agent_audit, console_power, notifications, owner_settlements, preparation, scheduling, profile_guard
+from . import agent_audit, console_power, direct_test, notifications, owner_settlements, preparation, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
 from .console_reconnect import (player_video_deadline, apply_console_status, resolve_console_outages, lock_session,
@@ -78,6 +78,9 @@ def prepare_session(conn, r: dict) -> dict:
         'profile_guard_enabled': proof is not None, 'profile_version': proof['profile_version'] if proof else None,
         'profile_generation': proof['generation'] if proof else None,
         'profile_proof_at': proof['at'] if proof else None})
+    if r.get('direct_only_sale'):
+        conn.execute('update game_sessions set direct_only_sale=true where id=%s', (s['id'],))
+        s = {**s, 'direct_only_sale': True}
     conn.execute("update reservations set status='active' where id=%s", (r['id'],))
     _event(conn, s['id'], 'console_released')
     return s
@@ -116,13 +119,22 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         raise AppError(422, 'validation_error', 'Escolha teclado e mouse ou controle.')
     n = timeutil.now()
     with tx() as conn:
-        r0 = conn.execute('''select r.user_id, r.console_id, r.starts_at, r.ends_at, r.status, p.status p_status from reservations r
+        r0 = conn.execute('''select r.user_id, r.console_id, r.starts_at, r.ends_at, r.status, p.status p_status,
+                             (to_jsonb(r)->>'direct_only_sale')::boolean direct from reservations r
                              left join console_preparations p on p.reservation_id=r.id where r.id=%s''', (reservation_id,)).fetchone()
         if r0 and str(r0['user_id']) == user.user_id:
             from .spectator_authority import revoke
             revoke(conn, user.user_id, reservation_id)
     from .spectator_transport import wake_revocations
     wake_revocations()  # Never wait for agent I/O on the player's join path.
+    # Card 422: em venda direta, guarda que o dono tentou entrar no horário pago, mesmo que a entrada falhe
+    # adiante. Transação própria para a recusa não desfazer o registro.
+    if (r0 and r0.get('direct') is True and str(r0['user_id']) == user.user_id
+            and r0['status'] in ('confirmed', 'active') and r0['starts_at'] <= n
+            and (n < r0['ends_at'] or r0['p_status'] == 'pending')):
+        with tx() as conn:
+            conn.execute('update reservations set direct_join_attempt_at=coalesce(direct_join_attempt_at,%s) where id=%s',
+                         (n, reservation_id))
     # Preparação em andamento vale mesmo após o fim original: o tempo do cliente só começa com o console pronto.
     if (r0 and str(r0['user_id']) == user.user_id and r0['status'] == 'confirmed' and r0['starts_at'] <= n
             and (n < r0['ends_at'] or r0['p_status'] == 'pending')):
@@ -263,7 +275,13 @@ def video_ready(session_id, token: str, generation: int) -> dict:
         n = timeutil.now()
         credited = False
         if s and s['status'] == 'active' and s['console_video_generation'] == generation:
+            # Pode encerrar a sessão por prazo vencido; a prova abaixo só entra depois dessa decisão.
             credited = console_reconnect.finish_player_recovery(conn, s, n, confirmed=True)
+            # Prova durável de que o vídeo desta geração chegou ao navegador (venda em modo direto).
+            conn.execute("""insert into session_events(session_id, event_type, details)
+                            select %s, 'player_video', '{}'::jsonb where not exists
+                            (select 1 from session_events where session_id=%s and event_type='player_video')""",
+                         (session_id, session_id))
     return {'credited': credited, 'server_time': n.isoformat()}
 
 
@@ -386,6 +404,11 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     s = lock_session(conn, s['id'])
     if not s or s['status'] not in ('ready', 'active'):
         return
+    # Card 422: quem passou no teste de conexão direta e não recebeu vídeo é falha nossa, com devolução.
+    direct_failed = (bool(s.get('direct_only_sale')) and reason in ('time_up', 'user_ended', 'no_show', 'failure')
+                     and direct_test.never_reached_player(conn, s))
+    if direct_failed:
+        reason, status = 'failure', 'ended'
     s = close_on_end(conn, s, n, reason)
     used = used_seconds(conn, s, n)
     changed = conn.execute("""update game_sessions set status=%s, ended_at=%s, end_reason=%s, seconds_used=%s,
@@ -402,6 +425,8 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     _event(conn, s['id'], 'ended', {'reason': reason})
     if reason == 'failure' or s['uncredited_seconds'] > 0:
         incident(conn, s)
+    if direct_failed:
+        direct_test.refund_failed_sale(conn, s['reservation_id'])
     owner_settlements.refresh(conn, s['reservation_id'])
     # Reserva concluída deixa de ocupar a agenda (status fora de OCCUPYING): o restante do intervalo fica livre.
     scheduling.recompute_queue(conn, s['console_id'])

@@ -92,6 +92,26 @@ Nunca enviar a chave por chat, e-mail ou commit. Antes de reiniciar a API com a 
 aplicar a **migration 111** (autorização do owner); reiniciar só sem sessões ativas.
 Para desligar, apagar os dois arquivos e reiniciar.
 
+## Venda só com conexão direta — card #422, parte 2
+
+Exigido no checkout apenas quando o relé está ligado e o saldo livre do mês não cobre as
+sessões confirmadas que ainda vão acontecer mais a reserva atual. O navegador abre um
+canal de dados só com STUN até o PC do agente (`/v1/direct-probe/*`, sem tocar no vídeo
+de quem está jogando); a API pergunta ao agente se recebeu o código e emite um
+comprovante de 10 min preso à reserva, ao usuário e ao IP. Agente antigo (sem
+`direct_probe_v1`) ou fora do ar: não há venda nesse modo.
+
+Venda feita assim em que o jogador tenta entrar e nenhum quadro chega ao navegador é
+falha da plataforma: estorno automático. "Tentou entrar" é a entrada registrada ou um
+pedido de entrada do próprio dono da reserva dentro do horário pago, mesmo recusado.
+Quem não fez nenhum pedido continua como ausência, sem devolução automática; isso inclui
+quem não conseguiu nem alcançar o site (o servidor não tem como distinguir: tratar pelo
+suporte). O aviso de primeiro quadro só conta se for da geração de vídeo atual. Limites: passar no teste não garante a rede no
+horário; o canal é leve e não mede qualidade.
+
+Antes de publicar a API: aplicar a **migration 112** (autorização do owner). Depois,
+atualizar e reiniciar o ConsoleAgent (sem sessões ativas) e testar em 4G e Wi-Fi.
+
 ## Espectador — card #360
 
 O grant autenticado recebe credenciais efêmeras somente após a admissão pela

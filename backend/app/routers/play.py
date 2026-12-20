@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, spectators, support, support_attachments, video_diag_store
+from ..services import console_power, direct_test, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, spectators, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
@@ -277,13 +277,39 @@ class ConnectionConsentIn(BaseModel):
 class CheckoutIn(BaseModel):
     method: str
     connection_consent: ConnectionConsentIn | None = None
+    direct_proof: str | None = Field(default=None, max_length=2048)
+
+
+class DirectTestIn(BaseModel):
+    sdp: str = Field(min_length=1, max_length=20000)
+
+
+class DirectConfirmIn(BaseModel):
+    probe: str = Field(min_length=1, max_length=2048)
+
+
+@router.get('/reservations/{rid}/direct-test')
+def direct_test_info(rid: uuid.UUID, p: Principal = Depends(verified_user)):
+    return direct_test.info(p, rid)
+
+
+@router.post('/reservations/{rid}/direct-test')
+def direct_test_start(rid: uuid.UUID, body: DirectTestIn, request: Request, p: Principal = Depends(verified_user)):
+    return direct_test.start(p, rid, body.sdp, client_ip(request))
+
+
+@router.post('/reservations/{rid}/direct-test/confirm')
+def direct_test_confirm(rid: uuid.UUID, body: DirectConfirmIn, request: Request, p: Principal = Depends(verified_user)):
+    return direct_test.confirm(p, rid, body.probe, client_ip(request))
 
 
 @router.post('/reservations/{rid}/checkout')
-def checkout(rid: uuid.UUID, body: CheckoutIn, background: BackgroundTasks, p: Principal = Depends(verified_user)):
+def checkout(rid: uuid.UUID, body: CheckoutIn, request: Request, background: BackgroundTasks,
+             p: Principal = Depends(verified_user)):
     security.rate_limit(f'checkout:{p.user_id}', 20, 600)
     result = payments.start_checkout(p, rid, body.method,
-                                     body.connection_consent.model_dump(exclude_unset=True) if body.connection_consent else None)
+                                     body.connection_consent.model_dump(exclude_unset=True) if body.connection_consent else None,
+                                     body.direct_proof, client_ip(request))
     if result.get('free'):
         background.add_task(preparation.refresh_due, rid)
     return result

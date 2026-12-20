@@ -224,6 +224,40 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             await asyncio.gather(task, return_exceptions=True)
         await spectator_hub.stop()
 
+    from .probe import DirectProbes
+    direct_probes = DirectProbes(cfg.ice_servers)
+    app.state.direct_probes = direct_probes
+
+    @app.on_event('shutdown')
+    async def stop_direct_probes():
+        await direct_probes.close_all()
+
+    @app.post('/v1/direct-probe/{action}')
+    async def direct_probe(action: str, request: Request):
+        # Card 422: teste de rede antes do pagamento. Sem console, concessão ou peer de vídeo.
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        if action not in ('offer', 'status'):
+            return _error(404, 'not_found', 'Ação desconhecida.')
+        try:
+            body = await request.json()
+            probe_id = str(UUID(body['probe_id']))
+            sdp = body['sdp'] if action == 'offer' else ''
+            if action == 'offer' and (not isinstance(sdp, str) or not 0 < len(sdp) <= 20000):
+                raise ValueError()
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return _error(422, 'invalid_probe', 'Teste inválido.')
+        if action == 'status':
+            return _result(True, 'Situação do teste.', data=direct_probes.status(probe_id))
+        try:
+            answer = await asyncio.wait_for(direct_probes.offer(probe_id, sdp), 10)
+        except OverflowError:
+            return _error(429, 'probe_busy', 'Muitos testes simultâneos.')
+        except Exception:
+            log.warning('Falha ao montar o teste de conexão direta.')
+            return _error(503, 'probe_unavailable', 'Teste de conexão indisponível.')
+        return _result(True, 'Teste preparado.', data={'sdp': answer})
+
     @app.post('/v1/spectators/{console_id}/{action}')
     async def spectator_command(console_id: str, action: str, request: Request):
         from .spectators import REVIEW_APPROVED, ExistingVideoSource, lease_seconds
@@ -375,7 +409,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1']
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         if cfg.console_error_guard_enabled:

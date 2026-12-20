@@ -8,6 +8,7 @@ import RequireAuth from '@/components/RequireAuth';
 import { policySections } from '@/components/PolicyPage';
 import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
 import StatusPanel from '@/components/StatusPanel';
+import { DirectTestNotice, useDirectTest } from '@/components/DirectTest';
 import { useConfirm } from '@/components/admin/common';
 import { Alert, ErrorBox, ModalShell, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
@@ -52,6 +53,7 @@ function Checkout() {
   const [sure, confirmation] = useConfirm();
   // Cartão só com o parâmetro ligado (Parâmetros → Pagamento com cartão); por padrão apenas Pix.
   const features = useFeatures();
+  const direct = useDirectTest(id, r?.status === 'pending_payment');
   const cardEnabled = features?.card_payments_enabled === true;
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
@@ -78,7 +80,8 @@ function Checkout() {
     setBusy(true); setErr('');
     try {
       const res = await post<{ checkout_url?: string; free?: boolean; simulated?: boolean }>(`/reservations/${id}/checkout`, {
-        method, ...(consentVersion ? { connection_consent: {
+        method, ...(direct.proof.current ? { direct_proof: direct.proof.current } : {}),
+        ...(consentVersion ? { connection_consent: {
           accepted: true, version: consentVersion,
           connection_test: netResult ? {
             status: netResult.status, download_mbps: netResult.mbps,
@@ -89,7 +92,11 @@ function Checkout() {
       if (res.free) return router.push(`/sessoes/${id}`);
       if (res.checkout_url?.startsWith('/')) router.push(res.checkout_url);
       else if (res.checkout_url) window.location.href = res.checkout_url;   // Mercado Pago (Checkout Pro)
-    } catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro ao iniciar pagamento.'); reload(); }
+    } catch (e) {
+      // O teto pode ter ficado curto (ou o comprovante vencido) depois que a tela abriu.
+      if (e instanceof ApiError && e.code === 'direct_connection_required') void direct.run();
+      setErr(e instanceof ApiError ? e.message : 'Erro ao iniciar pagamento.'); reload();
+    }
     finally { setBusy(false); }
   }
   async function cancel() {
@@ -170,10 +177,11 @@ function Checkout() {
           <section className={`card stack ${styles.total}`}>
             <div className="spread"><span>{waiting ? 'Total a pagar' : 'Total'}</span><strong className={styles.totalValue}>{moneyWithCents(r.total_cents)}</strong></div>
             {err && <Alert kind="error">{err}</Alert>}
+            {waiting && <DirectTestNotice state={direct.state} onRetry={() => void direct.run()} />}
             {waiting && (
               <div className={styles.pay}>
-                <button className="btn primary" disabled={busy} onClick={() => void pay('pix')}><QrCode aria-hidden />Pagar com Pix</button>
-                {cardEnabled && <button className="btn" disabled={busy} onClick={() => void pay('card')}><CreditCard aria-hidden />Pagar com cartão</button>}
+                <button className="btn primary" disabled={busy || direct.blocked} onClick={() => void pay('pix')}><QrCode aria-hidden />Pagar com Pix</button>
+                {cardEnabled && <button className="btn" disabled={busy || direct.blocked} onClick={() => void pay('card')}><CreditCard aria-hidden />Pagar com cartão</button>}
               </div>
             )}
             {waiting && (

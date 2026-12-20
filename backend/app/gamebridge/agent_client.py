@@ -25,13 +25,35 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
 
     def spectator_turn_supported(self, ref):
         """Fail closed for legacy agents, malformed replies and unavailable probes."""
+        return self._announces(ref, 'spectator_turn_v1')
+
+    def direct_probe_supported(self, ref):
+        return self._announces(ref, 'direct_probe_v1')
+
+    def direct_probe(self, ref, action, payload):
+        """Card 422: teste de rede antes do pagamento. Não usa concessão nem toca no vídeo do jogador."""
+        if action not in ('offer', 'status'):
+            raise AdapterError('invalid_action', 'Ação de teste inválida.')
+        self._check(ref)
+        try:
+            result = httpx.post(f'{ref.agent_endpoint.rstrip("/")}/v1/direct-probe/{action}',
+                headers={'Authorization': f'Bearer {ref.agent_token}'}, json=payload,
+                timeout=12.0 if action == 'offer' else 3.0)
+            body = result.json()
+            if result.status_code != 200 or not isinstance(body, dict) or body.get('ok') is not True:
+                raise AdapterError('probe_unavailable', 'Teste de conexão indisponível.')
+            return body.get('data') or {}
+        except (httpx.HTTPError, ValueError):
+            raise AdapterError('probe_unavailable', 'Teste de conexão indisponível.') from None
+
+    def _announces(self, ref, capability):
         try:
             self._check(ref)
             response = endpoint_http.get(ref.agent_endpoint.rstrip('/') + '/',
                 headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=2.0)
             payload = response.json() if response.status_code == 200 else None
             capabilities = payload.get('capabilities') if isinstance(payload, dict) else None
-            return isinstance(capabilities, list) and 'spectator_turn_v1' in capabilities
+            return isinstance(capabilities, list) and capability in capabilities
         except Exception:
             return False
 
