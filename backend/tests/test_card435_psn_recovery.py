@@ -158,13 +158,13 @@ def test_psn_recovery_converges_and_releases_verified_states(monkeypatch):
         audit = one(
             conn,
             "select details from audit_logs where action='psn.account_operation_recovered' "
-            "and record_id=%s order by created_at desc limit 1",
+            "and record_id=%s order by occurred_at desc, id desc limit 1",
             (aid,),
         )
         deleted_audit = one(
             conn,
             "select action from audit_logs where action in ('psn.account_deleted','owner.psn_account_deleted') "
-            "and record_id=%s order by created_at desc limit 1",
+            "and record_id=%s order by occurred_at desc, id desc limit 1",
             (aid,),
         )
     assert audit['details']['action'] == 'delete'
