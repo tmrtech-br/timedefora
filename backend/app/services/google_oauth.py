@@ -7,9 +7,11 @@ BLOQUEADO POR DEPENDÊNCIA EXTERNA até GOOGLE_CLIENT_ID/SECRET serem configurad
 """
 import base64
 import hashlib
+import logging
 import re
 import secrets
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx
@@ -19,8 +21,10 @@ from ..core import security, timeutil
 from ..core.db import insert, tx
 from ..core.errors import AppError
 from ..core.usernames import username_problem
-from . import auth, deletion_email
+from . import auth, avatars, deletion_email
 from .settings_store import get_settings
+
+log = logging.getLogger('locaplay.google_oauth')
 
 AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 TOKEN_URL = 'https://oauth2.googleapis.com/token'
@@ -86,6 +90,56 @@ def _assert_link_session(conn, st: dict, session_id: str | None, *, lock: bool) 
         raise AppError(401, 'invalid_state', 'Sessão de login expirada. Tente novamente.')
 
 
+def _can_import_google_avatar(conn, user_id: str, *, is_new_user: bool = False) -> bool:
+    if not avatars.has_google_avatar_opt_out_column(conn):
+        return False
+    if is_new_user:
+        return True
+    row = conn.execute(
+        """select avatar_url, avatar_google_opt_out from users
+           where id=%s and deleted_at is null and status not in ('deleted','suspended')""",
+        (user_id,),
+    ).fetchone()
+    if not row:
+        return False
+    return not (row.get('avatar_url') or '').strip() and not bool(row.get('avatar_google_opt_out'))
+
+
+def _unlink_quiet(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _try_import_google_avatar(user_id: str, picture_url: str) -> None:
+    """Importa a foto do Google fora da transação de login/vínculo sem nunca falhar o acesso."""
+    try:
+        saved = avatars.import_google_avatar(picture_url)
+    except Exception:  # noqa: BLE001
+        log.warning('Falha inesperada ao importar foto de perfil do Google (user_id=%s).', user_id)
+        return
+    if not saved:
+        return
+    avatar_url, target_path = saved
+    try:
+        with tx(actor_id=user_id) as conn:
+            updated = conn.execute(
+                """update users set avatar_url=%s
+                   where id=%s and deleted_at is null and status not in ('deleted','suspended')
+                     and coalesce(btrim(avatar_url), '') = ''
+                     and not avatar_google_opt_out
+                   returning id""",
+                (avatar_url, user_id),
+            ).fetchone()
+    except Exception:  # noqa: BLE001
+        _unlink_quiet(target_path)
+        log.warning('Não foi possível salvar foto importada do Google no perfil (user_id=%s).', user_id)
+        return
+    if not updated:
+        _unlink_quiet(target_path)
+
+
 def callback(code: str, state: str, ip: str, ua: str, session_id: str | None = None) -> dict:
     """Retorna {'session_token'?, 'redirect'}."""
     if not configured():
@@ -109,6 +163,9 @@ def callback(code: str, state: str, ip: str, ua: str, session_id: str | None = N
     sub, email = info.get('sub'), deletion_email.normalize(info.get('email'))
     if not sub or not email or not info.get('email_verified'):
         raise AppError(400, 'google_email_unverified', 'A conta Google precisa ter e-mail verificado.')
+    picture = avatars.validate_google_picture_url(info.get('picture'))
+    avatar_user_id: str | None = None
+    result: dict | None = None
     with tx(actor_id=str(st['user_id']) if st['user_id'] else None) as conn:
         deletion_email.assert_available(conn, email)
         if st['user_id'] and not conn.execute("""select 1 from users where id=%s and deleted_at is null
@@ -125,28 +182,39 @@ def callback(code: str, state: str, ip: str, ua: str, session_id: str | None = N
                 insert(conn, 'linked_accounts', {'user_id': st['user_id'], 'provider': 'google', 'link_type': 'oauth',
                                                  'provider_subject': sub, 'provider_email': email,
                                                  'display_name': info.get('name')})
-            return {'redirect': '/perfil?google=vinculado'}
-        if linked:
-            user_id = str(linked['user_id'])
-            u = conn.execute('select status from users where id=%s', (user_id,)).fetchone()
-            if u['status'] in ('suspended', 'deleted'):
-                return {'redirect': '/entrar?erro=conta_suspensa'}
-            redirect_to = '/'
+            uid = str(st['user_id'])
+            if picture and _can_import_google_avatar(conn, uid):
+                avatar_user_id = uid
+            result = {'redirect': '/perfil?google=vinculado'}
         else:
-            if conn.execute('select 1 from users where lower(email)=%s and deleted_at is null', (email,)).fetchone():
-                return {'redirect': '/entrar?erro=google_vincular'}
-            if not get_settings(conn).get('signup_enabled', True):
-                return {'redirect': '/entrar?erro=cadastro_desativado'}
-            u = insert(conn, 'users', {'full_name': (info.get('name') or email.split('@')[0])[:120].ljust(3, '_'),
-                                       'username': _unique_username(conn, info.get('given_name') or info.get('name') or ''),
-                                       'email': email, 'status': 'active', 'email_verified_at': timeutil.now(),
-                                       'password_hash': None})
-            user_id = str(u['id'])
-            conn.execute("insert into role_assignments(user_id, role_id) select %s, id from roles where code='client'", (user_id,))
-            conn.execute('insert into notification_preferences(user_id) values (%s)', (user_id,))
-            insert(conn, 'linked_accounts', {'user_id': user_id, 'provider': 'google', 'link_type': 'oauth',
-                                             'provider_subject': sub, 'provider_email': email, 'display_name': info.get('name')})
-            redirect_to = '/aceite-termos'
-        conn.execute('update users set last_login_at=%s where id=%s', (timeutil.now(), user_id))
-        token = auth.create_session(conn, user_id, ip, ua)
-    return {'session_token': token, 'redirect': redirect_to}
+            is_new_user = False
+            if linked:
+                user_id = str(linked['user_id'])
+                u = conn.execute('select status from users where id=%s', (user_id,)).fetchone()
+                if u['status'] in ('suspended', 'deleted'):
+                    return {'redirect': '/entrar?erro=conta_suspensa'}
+                redirect_to = '/'
+            else:
+                if conn.execute('select 1 from users where lower(email)=%s and deleted_at is null', (email,)).fetchone():
+                    return {'redirect': '/entrar?erro=google_vincular'}
+                if not get_settings(conn).get('signup_enabled', True):
+                    return {'redirect': '/entrar?erro=cadastro_desativado'}
+                u = insert(conn, 'users', {'full_name': (info.get('name') or email.split('@')[0])[:120].ljust(3, '_'),
+                                           'username': _unique_username(conn, info.get('given_name') or info.get('name') or ''),
+                                           'email': email, 'status': 'active', 'email_verified_at': timeutil.now(),
+                                           'password_hash': None})
+                user_id = str(u['id'])
+                conn.execute("insert into role_assignments(user_id, role_id) select %s, id from roles where code='client'", (user_id,))
+                conn.execute('insert into notification_preferences(user_id) values (%s)', (user_id,))
+                insert(conn, 'linked_accounts', {'user_id': user_id, 'provider': 'google', 'link_type': 'oauth',
+                                                 'provider_subject': sub, 'provider_email': email, 'display_name': info.get('name')})
+                redirect_to = '/aceite-termos'
+                is_new_user = True
+            if picture and _can_import_google_avatar(conn, user_id, is_new_user=is_new_user):
+                avatar_user_id = user_id
+            conn.execute('update users set last_login_at=%s where id=%s', (timeutil.now(), user_id))
+            token = auth.create_session(conn, user_id, ip, ua)
+            result = {'session_token': token, 'redirect': redirect_to}
+    if avatar_user_id and picture:
+        _try_import_google_avatar(avatar_user_id, picture[0])
+    return result

@@ -11,6 +11,7 @@ export const AVATAR_ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/w
 export const AVATAR_TOO_LARGE_MESSAGE = AVATAR_PAYLOAD_TOO_LARGE_MESSAGE;
 export const AVATAR_INVALID_TYPE_MESSAGE = 'Envie uma imagem PNG, JPEG ou WebP.';
 export const AVATAR_FALLBACK_ERROR_MESSAGE = 'Não foi possível atualizar o avatar. Tente novamente.';
+export const AVATAR_REMOVE_FALLBACK_ERROR_MESSAGE = 'Não foi possível remover a foto de perfil. Tente novamente.';
 
 const AVATAR_EXTENSION_RE = /\.(?:png|jpe?g|webp)$/i;
 
@@ -60,4 +61,14 @@ export async function uploadAvatarFile(file: File): Promise<{ avatar_url?: strin
   const fd = new FormData();
   fd.append('file', file);
   return api<{ avatar_url?: string }>('/me/avatar', { method: 'POST', body: fd });
+}
+
+/** Traduz falhas de remoção de avatar sem expor detalhes internos. */
+export function avatarRemoveErrorMessage(error: unknown): string {
+  return safeErrorMessage(error, AVATAR_REMOVE_FALLBACK_ERROR_MESSAGE);
+}
+
+/** Remove o avatar atual e impede reimportação automática em logins futuros com Google. */
+export async function removeAvatarFile(): Promise<{ avatar_url: null }> {
+  return api<{ avatar_url: null }>('/me/avatar', { method: 'DELETE' });
 }

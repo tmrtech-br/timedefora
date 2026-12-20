@@ -10,7 +10,7 @@ import UserAvatar from '@/components/UserAvatar';
 import { useConfirm } from '@/components/admin/common';
 import { Alert, ErrorBox, Field, Modal, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, del, patch, post } from '@/lib/api';
-import { avatarUploadErrorMessage, uploadAvatarFile, validateAvatarFile } from '@/lib/avatar';
+import { avatarRemoveErrorMessage, avatarUploadErrorMessage, removeAvatarFile, uploadAvatarFile, validateAvatarFile } from '@/lib/avatar';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents } from '@/lib/format';
@@ -33,6 +33,7 @@ function Perfil() {
   const [fields, setFields] = useState<Record<string, string>>({});
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [removingAvatar, setRemovingAvatar] = useState(false);
   const [sure, confirmation] = useConfirm();
   const avatarInput = useRef<HTMLInputElement>(null);
   const [profile, setProfile] = useState({ provider: 'twitch', public_url: '' });
@@ -62,6 +63,21 @@ function Perfil() {
       setUploadingAvatar(false);
     }
   }
+  async function removeAvatar() {
+    if (uploadingAvatar || removingAvatar) return;
+    setMsg(null);
+    setFields({});
+    setRemovingAvatar(true);
+    try {
+      await removeAvatarFile();
+      showMsg('ok', 'Foto de perfil removida.');
+      await refresh();
+    } catch (e) {
+      showMsg('error', avatarRemoveErrorMessage(e));
+    } finally {
+      setRemovingAvatar(false);
+    }
+  }
   async function removeLink(link: Link_) {
     const name = providerNames[link.provider] ?? link.provider;
     if (!await sure({ title: `Remover a conta ${name}?`, confirm: 'Remover', danger: true, compact: true,
@@ -77,14 +93,21 @@ function Perfil() {
       <div className={styles.profileCards}>
         <section className={`card stack ${styles.compact} ${styles.personal}`}>
           <h2>Dados pessoais</h2>
-          <button type="button" className={styles.avatarButton} aria-label="Trocar avatar" aria-busy={uploadingAvatar || undefined} disabled={uploadingAvatar} onClick={() => avatarInput.current?.click()}>
-            <UserAvatar src={me.avatar_url} username={me.username} fullName={me.full_name} />
-            <span className={styles.avatarOverlay}><Camera size={18} aria-hidden /> {uploadingAvatar ? 'Enviando…' : 'Trocar avatar'}</span>
-          </button>
+          <div className={styles.avatarBox}>
+            <button type="button" className={styles.avatarButton} aria-label="Trocar avatar" aria-busy={uploadingAvatar || removingAvatar || undefined} disabled={uploadingAvatar || removingAvatar} onClick={() => avatarInput.current?.click()}>
+              <UserAvatar src={me.avatar_url} username={me.username} fullName={me.full_name} />
+              <span className={styles.avatarOverlay}><Camera size={18} aria-hidden /> {uploadingAvatar ? 'Enviando…' : 'Trocar avatar'}</span>
+            </button>
+            {me.avatar_url && (
+              <button type="button" className={`btn sm ${styles.removeAvatar}`} aria-busy={removingAvatar || undefined} disabled={uploadingAvatar || removingAvatar} onClick={() => void removeAvatar()}>
+                {removingAvatar ? 'Removendo…' : 'Remover foto'}
+              </button>
+            )}
+          </div>
           <input ref={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = '';
-            if (file && !uploadingAvatar) void upload(file);
+            if (file && !uploadingAvatar && !removingAvatar) void upload(file);
           }} />
           <Field label="Nome completo (privado)" required error={fields.full_name}><input maxLength={120} value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
           <Field label="Nome de usuário público" required hint="Aparece nas filas. Use 3 a 24 letras, números, _ ou . sem palavrões ou discriminação." error={fields.username}><input maxLength={24} value={f.username} onChange={(e) => { setF({ ...f, username: e.target.value }); setFields((current) => ({ ...current, username: '' })); }} /></Field>
