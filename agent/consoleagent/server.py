@@ -217,8 +217,6 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
 
     @app.on_event('startup')
     async def start_spectator_monitor():
-        from .webrtc import _n12_cpu_sample
-        _n12_cpu_sample()  # aquece a janela antes da primeira oferta
         from .spectators import REVIEW_APPROVED
         if not REVIEW_APPROVED:
             return
@@ -245,6 +243,11 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         await spectator_hub.stop()
+
+    @app.on_event('shutdown')
+    async def stop_n12_monitor():
+        from .webrtc import stop_n12_cpu_monitor
+        await asyncio.to_thread(stop_n12_cpu_monitor)
 
     from .probe import DirectProbes
     direct_probes = DirectProbes(cfg.ice_servers)
@@ -378,6 +381,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             target = target if isinstance(target, dict) else {}
             n12 = resolve_console_flag(cfg, console_id, body, 'n12_auto_video')
             n12_active = n12.enabled and kind == 'psn' and target.get('platform_code') == 'PS5'
+            if n12_active:
+                from .webrtc import start_n12_cpu_monitor
+                start_n12_cpu_monitor()
             n8_lab = (kind == 'psn' and target.get('platform_code') == 'PS5'
                       and quality.enabled and quality.profile == 'main'
                       and resolve_console_flag(cfg, console_id, body, 'n8_passthrough_lab_enabled'))

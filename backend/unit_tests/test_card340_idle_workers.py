@@ -194,7 +194,6 @@ def test_console_status_worker_idle_backoff_and_wake(monkeypatch):
     from app.services import console_reconnect as cr
     calls = []
     monkeypatch.setattr(cr, 'poll_console_sessions', lambda n, stop: calls.append(1) or False)
-    monkeypatch.setattr(cr, 'has_recovering_session', lambda: False)
     monkeypatch.setattr(cr, 'POLL_INTERVAL', 0.05)
     monkeypatch.setattr(cr, 'IDLE_MAX_INTERVAL', 0.4)
     monkeypatch.setattr(cr, 'use_worker_settings_cache', lambda: None)
@@ -213,7 +212,6 @@ def test_console_status_worker_stays_at_base_with_active_sessions(monkeypatch):
     from app.services import console_reconnect as cr
     calls = []
     monkeypatch.setattr(cr, 'poll_console_sessions', lambda n, stop: calls.append(1) or True)
-    monkeypatch.setattr(cr, 'has_recovering_session', lambda: False)
     monkeypatch.setattr(cr, 'POLL_INTERVAL', 0.05)
     monkeypatch.setattr(cr, 'IDLE_MAX_INTERVAL', 1.0)
     monkeypatch.setattr(cr, 'use_worker_settings_cache', lambda: None)

@@ -1134,6 +1134,9 @@ def test_n12_padrao_aplicado_ao_runtime_ps5(local, expected, monkeypatch):
     from consoleagent.config import AgentConfig
     from consoleagent.server import create_app
     import consoleagent.server as server
+    import consoleagent.webrtc as webrtc
+    monitor_starts = []
+    monkeypatch.setattr(webrtc, 'start_n12_cpu_monitor', lambda: monitor_starts.append(True))
     monkeypatch.setattr(server, 'target_from', lambda *args: None)
     cfg = AgentConfig(api_url='http://127.0.0.1:8000', agent_token='x', api_to_agent_token='token',
                       consoles={} if local is None else {'c1': local}, ps5_psn_native_enabled=True)
@@ -1143,6 +1146,7 @@ def test_n12_padrao_aplicado_ao_runtime_ps5(local, expected, monkeypatch):
                        'ps5_association': {'test': True}, 'psn_account_id': 'test'}}
     response = TestClient(app).post('/v1/consoles/c1/connect', json=body,
                                     headers={'Authorization': 'Bearer token'})
+    assert bool(monitor_starts) is expected
     assert response.status_code == 200
     n12 = app.state.runtimes['c1'].link.n12_auto_video
     assert (n12 is not None and n12.enabled) is expected

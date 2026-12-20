@@ -23,6 +23,7 @@ _pending_lock = threading.Lock()
 _probe_meta = {}
 _processing = set()
 _wake = threading.Event()
+_worker_state = threading.local()
 MAX_PENDING = 4
 POLL_INTERVAL = 2.0
 RECOVERY_POLL_INTERVAL = 1.0
@@ -441,6 +442,7 @@ def resolve_console_outages(n):
                 _log_end(s, 'agent_down' if observed else 'query_failed' if failed else 'wait_ceiling',
                          s['console_observed_at'])
                 sessions.end_session(conn, s, 'failure')
+    return bool(rows)
 
 
 def failure_boundary(conn, s):
@@ -557,11 +559,6 @@ def has_active_session() -> bool:
         return conn.execute("select 1 from game_sessions where status='active' and first_connected_at is not null limit 1").fetchone() is not None
 
 
-def has_recovering_session() -> bool:
-    with tx() as conn:
-        return conn.execute("select 1 from game_sessions where status='active' and console_down_since is not null limit 1").fetchone() is not None
-
-
 @observed('worker.console_status')
 def poll_console_sessions(n, stop_event=None):
     """Sem espera de rede. Um pedido por agente; resultados prontos são aplicados no mesmo ciclo."""
@@ -621,7 +618,7 @@ def poll_console_sessions(n, stop_event=None):
             _pending[s['id']] = future
             future.add_done_callback(lambda _: _wake.set())
     _apply_completed()
-    resolve_console_outages(n)
+    _worker_state.recovering = bool(resolve_console_outages(n))
     with _pending_lock:
         if rows or _pending:
             return True
@@ -646,8 +643,9 @@ class ConsoleStatusWorker(threading.Thread):
         while not self._stopping.is_set():
             _wake.clear()  # antes de consultar: conclusão/wake durante o ciclo não se perde
             try:
+                _worker_state.recovering = False
                 busy = poll_console_sessions(timeutil.now(), self._stopping) is not False
-                recovering = busy and has_recovering_session()
+                recovering = busy and _worker_state.recovering
             except Exception:
                 busy = True
                 recovering = False
