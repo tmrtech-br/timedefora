@@ -38,7 +38,7 @@ def _profile(conn, user_id: str) -> dict:
                'created_at', 'last_login_at', 'marketing_opt_in', 'owner_interest_at')
     out.update({'email_verified': u['email_verified_at'] is not None, 'roles': roles,
                 'mfa_enabled': bool(mfa and mfa['confirmed_at']), 'has_password': u['password_hash'] is not None,
-                'adult_confirmed': u.get('adult_confirmed_at') is not None,
+                'adult_confirmed': True if 'adult_confirmed_at' not in u else u['adult_confirmed_at'] is not None,
                 'terms_pending': legal.terms_pending(conn, user_id)})
     return out
 
@@ -91,7 +91,8 @@ def accept_terms(body: AcceptTermsIn, request: Request, p: Principal = Depends(c
         raise unprocessable('validation_error', 'Aceite os Termos de Uso, a Política de Privacidade e confirme ter 18 anos ou mais para continuar.', fields=errors)
     with tx(actor_id=p.user_id) as conn:
         now = timeutil.now()
-        conn.execute('update users set adult_confirmed_at=coalesce(adult_confirmed_at, %s) where id=%s', (now, p.user_id))
+        if legal.has_column(conn, 'users', 'adult_confirmed_at'):
+            conn.execute('update users set adult_confirmed_at=coalesce(adult_confirmed_at, %s) where id=%s', (now, p.user_id))
         legal.accept_current_terms(conn, p.user_id, client_ip(request), context='signup', extra={'adult_confirmed': True})
         audit_event(conn, 'user.adult_confirmed', 'users', p.user_id, details={'source': 'accept_terms'})
     return {'ok': True, 'terms_pending': False, 'adult_confirmed': True}
@@ -107,7 +108,8 @@ def confirm_adult(body: ConfirmAdultIn, p: Principal = Depends(current_user)):
         raise unprocessable('validation_error', 'A contratação é exclusiva para maiores de 18 anos.',
                             fields={'confirm_adult': 'Confirme que você tem 18 anos ou mais.'})
     with tx(actor_id=p.user_id) as conn:
-        conn.execute('update users set adult_confirmed_at=coalesce(adult_confirmed_at, %s) where id=%s', (timeutil.now(), p.user_id))
+        if legal.has_column(conn, 'users', 'adult_confirmed_at'):
+            conn.execute('update users set adult_confirmed_at=coalesce(adult_confirmed_at, %s) where id=%s', (timeutil.now(), p.user_id))
         audit_event(conn, 'user.adult_confirmed', 'users', p.user_id, details={'source': 'confirm_adult'})
     return {'ok': True, 'adult_confirmed': True}
 

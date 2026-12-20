@@ -83,7 +83,9 @@ def _reservation_view(conn, r: dict) -> dict:
     q = one(conn, 'select position, status from queue_entries where reservation_id=%s', (r['id'],))
     s = one(conn, 'select id, status from game_sessions where reservation_id=%s', (r['id'],))
     pay = one(conn, "select id, status, method, checkout_url, provider from payments where reservation_id=%s order by created_at desc limit 1", (r['id'],))
-    cr = one(conn, "select status, decision_notes, request_kind from cancellation_requests where reservation_id=%s order by created_at desc limit 1", (r['id'],))
+    cr = one(conn, """select cr.status, cr.decision_notes,
+                             coalesce(to_jsonb(cr)->>'request_kind', 'cancellation') as request_kind
+                      from cancellation_requests cr where cr.reservation_id=%s order by cr.created_at desc limit 1""", (r['id'],))
     return _build_reservation_view(r, g, c['name'], q, s, pay, cr, timeutil.now().isoformat())
 
 
@@ -144,8 +146,9 @@ def my_reservations(p: Principal = Depends(current_user), scope: str = 'all'):
             row['reservation_id']: {'status': row['status'], 'decision_notes': row['decision_notes'], 'request_kind': row['request_kind']}
             for row in all_(
                 conn,
-                """select distinct on (reservation_id) reservation_id, status, decision_notes, request_kind
-                   from cancellation_requests where reservation_id = any(%s) order by reservation_id, created_at desc""",
+                """select distinct on (cr.reservation_id) cr.reservation_id, cr.status, cr.decision_notes,
+                          coalesce(to_jsonb(cr)->>'request_kind', 'cancellation') as request_kind
+                   from cancellation_requests cr where cr.reservation_id = any(%s) order by cr.reservation_id, cr.created_at desc""",
                 (res_ids,),
             )
         }
@@ -249,15 +252,18 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
             raise conflict('not_cancellable', 'Esta reserva já foi cancelada, expirada ou reembolsada.')
         st = get_settings(conn)
         pay = one(conn, "select * from payments where reservation_id=%s and status='approved' order by created_at desc limit 1", (r['id'],))
+        has_req_kind = legal.has_column(conn, 'cancellation_requests', 'request_kind')
         if r['status'] == 'confirmed':
             minutes_before = (r['starts_at'] - timeutil.now()).total_seconds() / 60
             if minutes_before >= int(st['cancel_full_refund_min_minutes_before']):
                 scheduling.release_reservation(conn, r, 'cancelled', reason, p.user_id)
-                insert(conn, 'cancellation_requests', {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': reason,
-                                                       'request_kind': body.request_kind,
-                                                       'status': 'approved', 'decided_at': timeutil.now(),
-                                                       'decision_notes': 'Aprovado automaticamente pela política comercial (antecedência).',
-                                                       'refund_cents': pay['amount_cents'] if pay else 0})
+                req_row = {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': reason,
+                           'status': 'approved', 'decided_at': timeutil.now(),
+                           'decision_notes': 'Aprovado automaticamente pela política comercial (antecedência).',
+                           'refund_cents': pay['amount_cents'] if pay else 0}
+                if has_req_kind:
+                    req_row['request_kind'] = body.request_kind
+                insert(conn, 'cancellation_requests', req_row)
                 if pay:
                     payments.create_refund(conn, pay['id'], pay['amount_cents'],
                                            'Direito de arrependimento / cancelamento dentro da política', None)
@@ -271,8 +277,10 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
         # registrar pedido pelo mesmo canal da contratação para análise individual preservando o art. 49 do CDC.
         if one(conn, "select 1 from cancellation_requests where reservation_id=%s and status='requested'", (r['id'],)):
             raise conflict('already_requested', 'Já existe uma solicitação em análise.')
-        insert(conn, 'cancellation_requests', {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': reason,
-                                               'request_kind': body.request_kind})
+        req_row = {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': reason}
+        if has_req_kind:
+            req_row['request_kind'] = body.request_kind
+        insert(conn, 'cancellation_requests', req_row)
         audit_event(conn, 'reservation.cancellation_requested', 'reservations', r['id'], reason=reason,
                     details={'request_kind': body.request_kind, 'reservation_status': r['status']})
         msg = (

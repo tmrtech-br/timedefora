@@ -64,8 +64,11 @@ def _accept_terms(conn, p, policy_id, accepted_sections, password, ip, text_hash
         raise forbidden('Contas da equipe não podem ser proprietárias. Use uma conta pessoal.')
     owner_terms.lock(conn)
     # Serializa duas adesões do mesmo usuário, inclusive concessão do papel e notificações.
-    user = one(conn, 'select password_hash, full_name, username, email, adult_confirmed_at from users where id=%s for update', (p.user_id,))
-    if not user or user.get('adult_confirmed_at') is None:
+    user = one(conn, """select password_hash, full_name, username, email,
+                               to_jsonb(users) ? 'adult_confirmed_at' as has_adult_col,
+                               to_jsonb(users)->>'adult_confirmed_at' as adult_confirmed_at
+                        from users where id=%s for update""", (p.user_id,))
+    if not user or (user.get('has_adult_col', True) and user.get('adult_confirmed_at') is None):
         raise forbidden('A adesão ao programa de proprietários é exclusiva para maiores de 18 anos.',
                         code='adult_confirmation_required')
     if renewal and not one(conn, '''select 1 from role_assignments ra join roles r on r.id=ra.role_id

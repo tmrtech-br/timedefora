@@ -98,10 +98,12 @@ def register(data: dict, ip: str, ua: str) -> tuple[dict, str]:
             # Mensagem genérica para não confirmar existência de contas por e-mail
             raise conflict('email_unavailable', 'Não foi possível cadastrar com este e-mail. Tente entrar ou recuperar a senha.')
         now = timeutil.now()
-        user = insert(conn, 'users', {'full_name': full_name, 'username': username, 'email': email,
-                                      'password_hash': pw_hash, 'status': 'pending_verification',
-                                      'adult_confirmed_at': now,
-                                      'marketing_opt_in': bool(data.get('marketing_opt_in'))})
+        user_row = {'full_name': full_name, 'username': username, 'email': email,
+                    'password_hash': pw_hash, 'status': 'pending_verification',
+                    'marketing_opt_in': bool(data.get('marketing_opt_in'))}
+        if legal.has_column(conn, 'users', 'adult_confirmed_at'):
+            user_row['adult_confirmed_at'] = now
+        user = insert(conn, 'users', user_row)
         conn.execute("insert into role_assignments(user_id, role_id) select %s, id from roles where code='client'", (user['id'],))
         conn.execute('insert into notification_preferences(user_id, email_marketing) values (%s,%s)',
                      (user['id'], bool(data.get('marketing_opt_in'))))

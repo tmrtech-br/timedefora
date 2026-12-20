@@ -242,16 +242,39 @@ def sections(body: str) -> list[str]:
     return [line[3:].strip() for line in body.splitlines() if line.startswith('## ')]
 
 
+def has_column(conn, table: str, column: str) -> bool:
+    """Compatibilidade durante deploy: verifica coluna opcional da migração 113 sem erro 500."""
+    if conn is None or not hasattr(conn, 'execute'):
+        return True
+    row = conn.execute(
+        """select 1 from information_schema.columns
+           where table_schema='public' and table_name=%s and column_name=%s limit 1""",
+        (table, column),
+    ).fetchone()
+    return row is not None
+
+
 def adult_confirmed(conn, user_id: str) -> bool:
-    """True se o titular declarou ter 18 anos ou mais (cadastro, Google ou confirmação prévia à compra)."""
-    row = conn.execute('select adult_confirmed_at from users where id=%s and deleted_at is null', (user_id,)).fetchone()
-    return bool(row and row.get('adult_confirmed_at') is not None)
+    """True se o titular declarou ter 18 anos ou mais (ou se a coluna da migração 113 ainda não foi aplicada)."""
+    row = conn.execute(
+        """select to_jsonb(u) ? 'adult_confirmed_at' as has_col,
+                  to_jsonb(u)->>'adult_confirmed_at' as adult_confirmed_at
+           from users u where u.id=%s and u.deleted_at is null""",
+        (user_id,),
+    ).fetchone()
+    if not row:
+        return False
+    if not row.get('has_col', True):
+        return True
+    return row.get('adult_confirmed_at') is not None
 
 
 def terms_pending(conn, user_id: str) -> bool:
     """True somente se a conta for Google sem senha e não tiver aceite das versões vigentes de termos/privacidade ou declaração 18+."""
     google_only = conn.execute(
-        """select u.adult_confirmed_at from users u
+        """select to_jsonb(u) ? 'adult_confirmed_at' as has_adult_col,
+                  to_jsonb(u)->>'adult_confirmed_at' as adult_confirmed_at
+           from users u
            join linked_accounts l on l.user_id=u.id
            where u.id=%s and u.password_hash is null and u.deleted_at is null
              and l.provider='google' and l.unlinked_at is null
@@ -260,7 +283,7 @@ def terms_pending(conn, user_id: str) -> bool:
     ).fetchone()
     if not google_only:
         return False
-    if google_only.get('adult_confirmed_at') is None:
+    if google_only.get('has_adult_col', True) and google_only.get('adult_confirmed_at') is None:
         return True
     missing = conn.execute(
         """select 1 from policy_documents pd
