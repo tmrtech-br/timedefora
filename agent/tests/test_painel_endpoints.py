@@ -51,6 +51,16 @@ def painel_srv(tmp_path):
 
     def fake_cmd(args, cwd, timeout=30):
         if args[0] == 'git':
+            if 'worktree' in args and 'list' in args:
+                porcelain = (
+                    f'worktree {(tmp_path / "locaplay").as_posix()}\n'
+                    'HEAD 0000000000000000000000000000000000000000\n'
+                    'branch refs/heads/main\n\n'
+                    f'worktree {wt.as_posix()}\n'
+                    'HEAD abc1234567890000000000000000000000000000\n'
+                    'branch refs/heads/fase4/googleai-451\n'
+                )
+                return CmdResult(0, porcelain, '')
             if 'rev-parse' in args and '--abbrev-ref' in args:
                 return CmdResult(0, 'fase4/googleai-451\n', '')
             if 'rev-parse' in args and 'HEAD' in args:
@@ -61,10 +71,16 @@ def painel_srv(tmp_path):
                 return CmdResult(0, '', '')
             if 'diff' in args:
                 return CmdResult(0, 'agent/painel/server.py\n', '')
+            if 'log' in args:
+                return CmdResult(0, 'Card 451: painel de testes\n', '')
+            if 'show-ref' in args:
+                return CmdResult(1, '', '')
         if args[0] == 'gh' and args[1:3] == ['auth', 'status']:
             return CmdResult(0, 'Logged in to github.com account devuser', '')
         if args[0] == 'gh' and args[1] == 'api':
             return CmdResult(1, '', 'HTTP 403')
+        if args[0] == 'gh' and args[1:3] == ['repo', 'view']:
+            return CmdResult(1, '', 'unavailable')
         return CmdResult(1, '', 'nao simulado')
 
     gf = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, supervisor=sup, run_cmd=fake_cmd)
@@ -103,6 +119,7 @@ def painel_srv(tmp_path):
 
 
 @pytest.mark.parametrize('path', [
+    '/api/worktrees',
     '/api/testes',
     '/api/git',
     '/api/actions',
@@ -241,4 +258,159 @@ def test_index_html_matches_approved_prototype_v2_and_security_rules():
     assert '--no-pause' not in html
     assert 'localStorage' not in html
     assert 'sessionStorage' not in html
+    # Card 461: seletor de worktree, hidden eficaz, feedback visível e botões padronizados na vista Testes
+    assert '[hidden] { display: none !important; }' in html
+    assert '<select id="tst-worktree"' in html
+    assert 'id="tst-acao-msg"' in html
+    assert 'aplicarSugestaoGit' in html
+    vista_testes_start = html.index('id="vista-testes"')
+    vista_testes_end = html.index('id="vista-backup"')
+    vista_testes_html = html[vista_testes_start:vista_testes_end]
+    assert 'btn sm' not in vista_testes_html
+    assert 'type="password"' not in vista_testes_html
+
+
+def test_card461_worktrees_verify_and_start_pause_resume_http_flow(tmp_path):
+    import time
+
+    class _FakeProc:
+        def __init__(self, *, lines=None, rc=0, gate=None):
+            self.pid = -1
+            self._rc = rc
+            self._gate = gate
+            self._done = threading.Event()
+            self.terminated = False
+            self._output = list(lines or [])
+            self.stdout = self._iter_lines()
+            if gate is None:
+                self._done.set()
+
+        def _iter_lines(self):
+            for ln in self._output:
+                yield ln
+            if self._gate is not None:
+                self._gate.wait(timeout=5.0)
+            self._done.set()
+
+        def poll(self):
+            if self.terminated:
+                return self._rc if self._rc != 0 else -15
+            if self._gate is not None and not self._gate.is_set():
+                return None
+            return self._rc if self._done.is_set() else None
+
+        def terminate(self):
+            self.terminated = True
+            if self._gate is not None:
+                self._gate.set()
+            self._done.set()
+
+        def kill(self):
+            self.terminate()
+
+        def wait(self, timeout=None):
+            self._done.wait(timeout=timeout)
+            return self.poll()
+
+    allowed = tmp_path / '_worktrees'
+    wt = allowed / 'wt-http'
+    (wt / 'scripts').mkdir(parents=True)
+    (wt / '.git').write_text('gitdir: ../.git/worktrees/wt-http', encoding='utf-8')
+    (wt / 'scripts' / 'ci_local.py').write_text('# stub\n', encoding='utf-8')
+    prod = tmp_path / 'locaplay'
+    (prod / 'scripts').mkdir(parents=True)
+    (prod / '.git').mkdir()
+    (prod / 'scripts' / 'ci_local.py').write_text('# prod\n', encoding='utf-8')
+
+    gate_stage1 = threading.Event()
+    started_stage1 = threading.Event()
+    guard_state = {'res': GuardResult('idle')}
+
+    def popen(cmd, cwd, env):
+        stage = cmd[cmd.index('--only') + 1]
+        if stage == 'unit':
+            started_stage1.set()
+            return _FakeProc(lines=['unit ok\n'], rc=0, gate=gate_stage1)
+        return _FakeProc(lines=[f'{stage} ok\n'], rc=0)
+
+    sup = TestSupervisor(
+        default_repo_root=prod,
+        allowed_worktrees_root=allowed,
+        state_dir=tmp_path / 'state',
+        session_checker=lambda: guard_state['res'],
+        popen_fn=popen,
+        during_poll_seconds=10.0,
+        git_head_fn=lambda _: 'deadbeef1234',
+    )
+
+    def fake_cmd(args, cwd, timeout=30):
+        if args[0] == 'git' and 'worktree' in args and 'list' in args:
+            out = (
+                f'worktree {prod.as_posix()}\nHEAD 111\nbranch refs/heads/main\n\n'
+                f'worktree {wt.as_posix()}\nHEAD deadbeef1234\nbranch refs/heads/orca/wt-http\n'
+            )
+            return CmdResult(0, out, '')
+        return CmdResult(1, '', 'nao simulado')
+
+    gf = GitFlowService(default_worktree=prod, allowed_worktrees_root=allowed, supervisor=sup, run_cmd=fake_cmd)
+    srv = server.PainelServer(0, token='tok-461', test_supervisor=sup, git_flow=gf)
+    t = threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
+    t.start()
+    try:
+        cookie = {'Cookie': 'painel=tok-461'}
+        hdr = _csrf_headers(srv, token='tok-461')
+
+        # 1) /api/worktrees lista apenas dev worktrees e exclui producao
+        st_wt, body_wt = _request(srv, '/api/worktrees', cookie)
+        d_wt = json.loads(body_wt)
+        assert st_wt == 200 and d_wt['ok'] is True
+        assert [w['nome'] for w in d_wt['worktrees']] == ['wt-http']
+
+        # 2) /api/testes?verificar=1 atualiza guarda mesmo quando worktree informado e producao (bug #2)
+        st_v, body_v = _request(srv, f'/api/testes?verificar=1&worktree={prod.as_posix()}', cookie)
+        d_v = json.loads(body_v)
+        assert st_v == 200
+        assert d_v['guarda']['status'] == 'idle' and d_v['guarda']['verificado_em']
+        assert d_v['verificacao']['status'] == 'idle' and d_v['verificacao']['pode_executar'] is True
+        assert 'produção' in d_v.get('worktree_erro', '').lower()
+        assert d_v['worktree'] == ''
+
+        # 3) Retomar sem execucao pausada retorna mensagem explicita
+        st_r0, body_r0 = _request(srv, '/api/testes/retomar', hdr, b'{}')
+        d_r0 = json.loads(body_r0)
+        assert st_r0 == 200 and d_r0['ok'] is False and 'pausada' in d_r0['mensagem'].lower()
+
+        # 4) Iniciar -> Pausar -> Retomar -> Aprovado via HTTP
+        st_i, body_i = _request(srv, '/api/testes/iniciar', hdr, json.dumps({'worktree': str(wt)}).encode())
+        assert st_i == 200 and json.loads(body_i)['ok'] is True
+        assert started_stage1.wait(timeout=3.0)
+
+        st_p, body_p = _request(srv, '/api/testes/pausar', hdr, b'{}')
+        assert st_p == 200 and json.loads(body_p)['ok'] is True
+        gate_stage1.set()
+
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline:
+            _, b = _request(srv, '/api/testes', cookie)
+            if json.loads(b)['estado'] == 'pausado':
+                break
+            time.sleep(0.03)
+        _, b_paused = _request(srv, '/api/testes', cookie)
+        d_paused = json.loads(b_paused)
+        assert d_paused['estado'] == 'pausado' and d_paused['pode_retomar'] is True
+
+        st_res, body_res = _request(srv, '/api/testes/retomar', hdr, b'{}')
+        assert st_res == 200 and json.loads(body_res)['ok'] is True
+
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline:
+            _, b = _request(srv, '/api/testes', cookie)
+            if json.loads(b)['estado'] == 'aprovado':
+                break
+            time.sleep(0.03)
+        _, b_done = _request(srv, '/api/testes', cookie)
+        assert json.loads(b_done)['estado'] == 'aprovado'
+    finally:
+        srv.shutdown()
+        srv.server_close()
 

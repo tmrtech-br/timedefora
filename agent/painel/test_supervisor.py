@@ -503,6 +503,17 @@ class TestSupervisor:
             }
         return res
 
+    def _safe_default_worktree(self) -> str:
+        """Retorna o worktree padrão apenas se for um worktree de desenvolvimento válido (nunca produção)."""
+        for candidate in (self._worktree, str(self.default_repo_root)):
+            if not candidate:
+                continue
+            try:
+                return str(self._validate_wt(candidate))
+            except ValueError:
+                continue
+        return ''
+
     def check_guard(self, worktree: str | None = None) -> dict:
         if worktree:
             try:
@@ -510,10 +521,13 @@ class TestSupervisor:
             except ValueError as exc:
                 return {'status': 'unknown', 'reasons': [str(exc)], 'pode_executar': False}
         res = self._run_session_check()
+        with self._lock:
+            verificado_em = str(self._guard_info.get('verificado_em') or '')
         return {
             'status': res.status,
             'reasons': list(res.reasons),
             'prod_running': res.prod_running,
+            'verificado_em': verificado_em,
             'pode_executar': res.status == 'idle',
         }
 
@@ -549,7 +563,12 @@ class TestSupervisor:
             worker.join(timeout=2.0)
 
     def start(self, *, worktree: str | None = None) -> dict:
-        target_input = worktree if worktree is not None else str(self.default_repo_root)
+        if worktree is not None and str(worktree).strip():
+            target_input = str(worktree).strip()
+        else:
+            target_input = self._safe_default_worktree()
+            if not target_input:
+                return {'ok': False, 'mensagem': 'Selecione um worktree de desenvolvimento antes de iniciar os testes.'}
         try:
             resolved = self._validate_wt(target_input)
         except ValueError as exc:
@@ -1008,7 +1027,7 @@ class TestSupervisor:
                     break
             return {
                 'run_id': self._run_id,
-                'worktree': self._worktree or str(self.default_repo_root),
+                'worktree': self._safe_default_worktree(),
                 'commit': self._commit,
                 'estado': self._state,
                 'etapa_atual': current_name if self._run_id else '—',

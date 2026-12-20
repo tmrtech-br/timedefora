@@ -201,3 +201,137 @@ def test_actions_status_defaults_to_unavailable_and_parses_reliable_billing(tmp_
 
     s2 = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, run_cmd=runner_ok).actions_status(str(wt))
     assert s2['ok'] and s2['disponivel'] is True and s2['minutos_restantes'] == 1650
+
+
+def test_card461_list_worktrees_excludes_production_prunable_bare_and_outside_paths(tmp_path):
+    allowed = tmp_path / '_worktrees'
+    prod = tmp_path / 'locaplay'
+    wt_beta = allowed / 'wt-beta'
+    wt_alpha = allowed / 'wt-alpha'
+    wt_no_script = allowed / 'wt-sem-script'
+    outside = tmp_path / 'outro'
+
+    for folder in (prod, wt_beta, wt_alpha, outside):
+        (folder / 'scripts').mkdir(parents=True)
+        (folder / '.git').write_text('gitdir: ../.git/worktrees/x\n', encoding='utf-8')
+        (folder / 'scripts' / 'ci_local.py').write_text('# stub\n', encoding='utf-8')
+    wt_no_script.mkdir(parents=True)
+    (wt_no_script / '.git').write_text('gitdir: ../.git/worktrees/y\n', encoding='utf-8')
+
+    porcelain = '\n'.join([
+        f'worktree {prod.as_posix()}',
+        'HEAD 1111111111111111111111111111111111111111',
+        'branch refs/heads/main',
+        '',
+        f'worktree {wt_beta.as_posix()}',
+        'HEAD 2222222222222222222222222222222222222222',
+        'branch refs/heads/fase1/googleai-461',
+        '',
+        f'worktree {wt_alpha.as_posix()}',
+        'HEAD 3333333333333333333333333333333333333333',
+        'detached',
+        '',
+        f'worktree {wt_no_script.as_posix()}',
+        'HEAD 4444444444444444444444444444444444444444',
+        'branch refs/heads/orca/sem-script',
+        '',
+        f'worktree {outside.as_posix()}',
+        'HEAD 5555555555555555555555555555555555555555',
+        'branch refs/heads/fora',
+        '',
+        f'worktree {(allowed / "wt-prunable").as_posix()}',
+        'HEAD 6666666666666666666666666666666666666666',
+        'branch refs/heads/orca/prunable',
+        'prunable gitdir file points to non-existent location',
+        '',
+    ])
+
+    def runner(args, cwd, timeout=30):
+        if args[0] == 'git' and 'worktree' in args and 'list' in args:
+            return CmdResult(0, porcelain, '')
+        return CmdResult(1, '', 'unexpected')
+
+    svc = GitFlowService(default_worktree=prod, allowed_worktrees_root=allowed, run_cmd=runner)
+    res = svc.list_worktrees()
+    assert res['ok'] is True
+    nomes = [w['nome'] for w in res['worktrees']]
+    assert nomes == ['wt-alpha', 'wt-beta']
+    assert all('locaplay' not in w['caminho'].lower() for w in res['worktrees'])
+    assert res['worktrees'][0]['detached'] is True
+    assert res['worktrees'][1]['branch'] == 'fase1/googleai-461'
+
+
+def test_card461_inspect_autofills_editable_suggestions_never_main_and_read_only(tmp_path):
+    wt, _ = _init_disposable_repo(tmp_path)
+    allowed = tmp_path / '_worktrees'
+    recorded: list[list[str]] = []
+
+    def runner(args, cwd, timeout=30):
+        recorded.append(list(args))
+        if args[0] == 'gh' and args[1:3] == ['auth', 'status']:
+            return CmdResult(0, 'Logged in to github.com account devuser', '')
+        return _default_run_cmd(args, cwd, timeout)
+
+    svc = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, run_cmd=runner)
+
+    # Em main: sugestao de branch nunca pode ser main e nunca faz escrita git/gh
+    info_main = svc.inspect(str(wt))
+    assert info_main['ok'] is True
+    sug_main = info_main['sugestao']
+    assert validate_new_branch_name(sug_main['branch']) == sug_main['branch']
+    assert sug_main['branch'].lower() != 'main'
+    assert sug_main['titulo'] and not sug_main['titulo'].upper().startswith('[URGENTE]')
+    assert sug_main['resumo']
+    assert all(cmd[0] != 'gh' or cmd[1:3] == ['auth', 'status'] for cmd in recorded)
+    assert all('push' not in cmd and 'checkout' not in cmd for cmd in recorded)
+
+    # Em branch de feature com commit: sugere branch nova nao existente, titulo do commit (sem [URGENTE]) e resumo redigido
+    subprocess.run(['git', '-C', str(wt), 'checkout', '-b', 'fase1/googleai-461'], check=True, capture_output=True)
+    (wt / 'painel_ui.txt').write_text('ok\n', encoding='utf-8')
+    subprocess.run(['git', '-C', str(wt), 'add', 'painel_ui.txt'], check=True)
+    subprocess.run(['git', '-C', str(wt), 'commit', '-m', '[URGENTE] Card 461: ajusta menu testes token=segredoSuper123'], check=True, capture_output=True)
+
+    info_feat = svc.inspect(str(wt))
+    sug_feat = info_feat['sugestao']
+    assert validate_new_branch_name(sug_feat['branch']) == sug_feat['branch']
+    assert sug_feat['branch'] != 'fase1/googleai-461'
+    assert not sug_feat['titulo'].upper().startswith('[URGENTE]')
+    assert 'Card 461' in sug_feat['titulo']
+    assert 'segredoSuper123' not in sug_feat['titulo']
+    assert 'segredoSuper123' not in sug_feat['resumo']
+    assert 'painel_ui.txt' in sug_feat['resumo']
+
+
+def test_card461_actions_status_explains_public_repo_free_and_billing_without_tokens(tmp_path):
+    wt, _ = _init_disposable_repo(tmp_path)
+    allowed = tmp_path / '_worktrees'
+
+    def runner_public(args, cwd, timeout=30):
+        if args[0] == 'gh' and args[1:3] == ['auth', 'status']:
+            return CmdResult(0, 'Logged in to github.com account devuser', '')
+        if args[0] == 'gh' and args[1] == 'api':
+            return CmdResult(1, '', 'HTTP 403')
+        if args[0] == 'gh' and args[1:3] == ['repo', 'view']:
+            return CmdResult(0, json.dumps({'isPrivate': False}), '')
+        return _default_run_cmd(args, cwd, timeout)
+
+    pub = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, run_cmd=runner_public).actions_status(str(wt))
+    assert pub['ok'] is True
+    assert pub['disponivel'] is False
+    assert pub['publico'] is True and pub['nao_aplicavel'] is True
+    assert 'gratuito' in pub['detalhe'].lower() and 'público' in pub['detalhe'].lower()
+
+    def runner_private_403(args, cwd, timeout=30):
+        if args[0] == 'gh' and args[1:3] == ['auth', 'status']:
+            return CmdResult(0, 'Logged in to github.com account devuser', '')
+        if args[0] == 'gh' and args[1] == 'api':
+            return CmdResult(1, '', 'HTTP 403')
+        if args[0] == 'gh' and args[1:3] == ['repo', 'view']:
+            return CmdResult(0, json.dumps({'isPrivate': True}), '')
+        return _default_run_cmd(args, cwd, timeout)
+
+    priv = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, run_cmd=runner_private_403).actions_status(str(wt))
+    assert priv['ok'] is True
+    assert priv['disponivel'] is False and priv['publico'] is False and priv['nao_aplicavel'] is False
+    assert 'cobrança' in priv['detalhe'].lower() and 'público' in priv['detalhe'].lower()
+    assert 'billing' in priv['como_obter'].lower() and 'token' not in priv['como_obter'].lower()

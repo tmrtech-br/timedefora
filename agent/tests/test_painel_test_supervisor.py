@@ -506,3 +506,55 @@ def test_race_between_start_check_and_stage_spawn_blocks_without_spawning(tmp_pa
     assert sup.start()['ok']
     _wait_until(lambda: sup.snapshot()['estado'] == 'interrompido_sessao')
     assert spawned == []
+
+
+def test_card461_snapshot_never_exposes_production_path_and_start_without_worktree_gives_clear_error(tmp_path):
+    allowed = tmp_path / '_worktrees'
+    allowed.mkdir()
+    prod = tmp_path / 'locaplay'
+    (prod / 'scripts').mkdir(parents=True)
+    (prod / '.git').mkdir()
+    (prod / 'scripts' / 'ci_local.py').write_text('# prod\n', encoding='utf-8')
+
+    sup = TestSupervisor(
+        default_repo_root=prod,
+        allowed_worktrees_root=allowed,
+        state_dir=tmp_path / 'state',
+        session_checker=lambda: GuardResult('idle'),
+        popen_fn=lambda cmd, cwd, env: FakeProc(),
+        git_head_fn=lambda _: 'abc',
+    )
+
+    assert sup.snapshot()['worktree'] == ''
+    r_empty = sup.start(worktree=None)
+    assert not r_empty['ok'] and 'worktree' in r_empty['mensagem'].lower()
+    r_prod = sup.start(worktree=str(prod))
+    assert not r_prod['ok'] and 'produção' in r_prod['mensagem'].lower()
+
+
+def test_card461_check_guard_without_worktree_updates_snapshot_with_timestamp(tmp_path):
+    allowed = tmp_path / '_worktrees'
+    allowed.mkdir()
+    prod = tmp_path / 'locaplay'
+    (prod / 'scripts').mkdir(parents=True)
+    (prod / '.git').mkdir()
+    (prod / 'scripts' / 'ci_local.py').write_text('# prod\n', encoding='utf-8')
+
+    state = {'res': GuardResult('idle')}
+    sup = TestSupervisor(
+        default_repo_root=prod,
+        allowed_worktrees_root=allowed,
+        state_dir=tmp_path / 'state',
+        session_checker=lambda: state['res'],
+    )
+
+    g1 = sup.check_guard()
+    assert g1['status'] == 'idle' and g1['pode_executar'] is True and g1['verificado_em']
+    snap1 = sup.snapshot()
+    assert snap1['guarda']['status'] == 'idle' and snap1['guarda']['verificado_em'] == g1['verificado_em']
+
+    state['res'] = GuardResult('active', ['ConsoleAgent ativo'])
+    g2 = sup.check_guard()
+    assert g2['status'] == 'active' and g2['pode_executar'] is False
+    snap2 = sup.snapshot()
+    assert snap2['guarda']['status'] == 'active' and 'ConsoleAgent ativo' in snap2['guarda']['reasons']

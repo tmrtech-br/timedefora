@@ -24,6 +24,58 @@ from .test_supervisor import DEFAULT_WORKTREES_ROOT, NO_WINDOW, validate_worktre
 FORBIDDEN_BRANCHES = frozenset({'main', 'master', 'head', 'origin/main', 'origin/master'})
 BRANCH_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._/\-]{1,80}$')
 URL_CRED_RE = re.compile(r'(https?://)[^/@\s]+@', re.I)
+CARD_NUM_RE = re.compile(r'(?:card[-_\s]*|fase\d+/[a-z]+-)(\d{2,5})\b', re.I)
+
+
+def parse_git_worktree_list(output: str) -> list[dict]:
+    """Interpreta a saída de `git worktree list --porcelain`."""
+    entries: list[dict] = []
+    current: dict | None = None
+    for raw_line in (output or '').splitlines():
+        line = raw_line.strip()
+        if not line:
+            if current and current.get('caminho'):
+                entries.append(current)
+            current = None
+            continue
+        if line.startswith('worktree '):
+            if current and current.get('caminho'):
+                entries.append(current)
+            current = {
+                'caminho': line[len('worktree '):].strip(),
+                'commit': '',
+                'branch': '',
+                'detached': False,
+                'bare': False,
+                'prunable': False,
+            }
+            continue
+        if current is None:
+            continue
+        if line.startswith('HEAD '):
+            current['commit'] = line[len('HEAD '):].strip()
+        elif line.startswith('branch '):
+            ref = line[len('branch '):].strip()
+            current['branch'] = ref[len('refs/heads/'):] if ref.startswith('refs/heads/') else ref
+        elif line == 'detached':
+            current['detached'] = True
+        elif line == 'bare':
+            current['bare'] = True
+        elif line == 'prunable' or line.startswith('prunable '):
+            current['prunable'] = True
+    if current and current.get('caminho'):
+        entries.append(current)
+    return entries
+
+
+def _slugify_branch_part(text: str) -> str:
+    cleaned = re.sub(r'[^A-Za-z0-9._\-]+', '-', (text or '').strip())
+    cleaned = re.sub(r'-{2,}', '-', cleaned).strip('.-/')
+    if not cleaned:
+        return 'alteracoes'
+    if cleaned.lower() in FORBIDDEN_BRANCHES:
+        return 'alteracoes'
+    return cleaned[:48]
 
 
 @dataclass
@@ -128,6 +180,154 @@ class GitFlowService:
                 return [logs.redact(ln.strip())[:260] for ln in res.stdout.splitlines() if ln.strip()][:200]
         return []
 
+    def _branch_commits(self, wt: Path, base: str = 'main') -> list[str]:
+        for ref in (f'origin/{base}', base):
+            res = self._git(wt, 'log', '--format=%s', '-n', '10', f'{ref}..HEAD')
+            if res.returncode == 0:
+                commits = [logs.redact(ln.strip())[:160] for ln in res.stdout.splitlines() if ln.strip()]
+                if commits:
+                    return commits
+        res = self._git(wt, 'log', '-1', '--format=%s')
+        if res.returncode == 0:
+            subj = logs.redact(res.stdout.strip())[:160]
+            return [subj] if subj else []
+        return []
+
+    def _branch_exists(self, wt: Path, branch_name: str) -> bool:
+        res = self._git(wt, 'show-ref', '--verify', f'refs/heads/{branch_name}')
+        return res.returncode == 0
+
+    def _suggest_fields(
+        self,
+        wt: Path,
+        branch_atual: str,
+        commits: list[str],
+        alterados: list[dict],
+        arquivos_branch: list[str],
+    ) -> dict[str, str]:
+        """Sugere nova branch (nunca main), título e resumo editáveis apenas via leitura local."""
+        card_match = CARD_NUM_RE.search(branch_atual) or (CARD_NUM_RE.search(commits[0]) if commits else None)
+        slug_wt = _slugify_branch_part(wt.name)
+        cur_low = (branch_atual or '').strip().lower()
+        if not cur_low or cur_low in FORBIDDEN_BRANCHES or cur_low.startswith('orca/'):
+            if card_match:
+                base_branch = f'fase1/googleai-{card_match.group(1)}'
+            else:
+                base_branch = f'trabalho/{slug_wt}'
+        else:
+            safe_cur = re.sub(r'[^A-Za-z0-9._/\-]+', '-', branch_atual.strip()).strip('.-/')
+            safe_cur = re.sub(r'/{2,}', '/', safe_cur)
+            base_branch = f'{safe_cur[:64]}-v2' if safe_cur and safe_cur.lower() not in FORBIDDEN_BRANCHES else f'trabalho/{slug_wt}'
+
+        suggested_branch = base_branch
+        try:
+            suggested_branch = validate_new_branch_name(suggested_branch)
+        except ValueError:
+            suggested_branch = f'trabalho/{slug_wt}'
+
+        if self._branch_exists(wt, suggested_branch):
+            for idx in range(2, 20):
+                cand = f'{suggested_branch[:74]}-{idx}'
+                try:
+                    cand = validate_new_branch_name(cand)
+                except ValueError:
+                    continue
+                if not self._branch_exists(wt, cand):
+                    suggested_branch = cand
+                    break
+
+        # Título editável (nunca inicia com [URGENTE] nem com '-')
+        raw_title = ''
+        if commits:
+            raw_title = re.sub(r'^\[URGENTE\]\s*', '', commits[0], flags=re.I).lstrip('-').strip()
+        if not raw_title:
+            if cur_low and cur_low not in FORBIDDEN_BRANCHES and not cur_low.startswith('orca/'):
+                raw_title = f'Alterações da branch {branch_atual}'
+            else:
+                raw_title = f'Alterações do worktree {wt.name}'
+        suggested_title = logs.redact(raw_title)[:120]
+
+        # Resumo conciso e editável (sem detalhes exploráveis)
+        all_files: list[str] = []
+        for item in alterados:
+            name = Path(str(item.get('caminho') or '')).name
+            if name and name not in all_files:
+                all_files.append(name)
+        for fpath in arquivos_branch:
+            name = Path(fpath).name
+            if name and name not in all_files:
+                all_files.append(name)
+        sample_files = ', '.join(all_files[:4]) + ('…' if len(all_files) > 4 else '')
+
+        if commits:
+            top_commits = '; '.join(commits[:2])
+            if all_files:
+                raw_summary = f'{len(commits)} commit(s) na branch ({len(all_files)} arquivo(s): {sample_files}). {top_commits}.'
+            else:
+                raw_summary = f'{len(commits)} commit(s) na branch: {top_commits}.'
+        elif all_files:
+            raw_summary = f'{len(all_files)} arquivo(s) alterado(s) em {wt.name}: {sample_files}.'
+        else:
+            raw_summary = f'Alterações preparadas no worktree {wt.name} (branch {branch_atual or "sem branch"}).'
+
+        return {
+            'branch': suggested_branch,
+            'titulo': suggested_title,
+            'resumo': logs.redact(raw_summary)[:280],
+        }
+
+    def list_worktrees(self) -> dict:
+        """Lista os worktrees Git existentes permitidos (nunca a pasta de produção locaplay)."""
+        probe_dir = self.default_worktree
+        if not probe_dir.is_dir():
+            if self.allowed_worktrees_root.is_dir():
+                probe_dir = self.allowed_worktrees_root
+            else:
+                return {
+                    'ok': False,
+                    'worktrees': [],
+                    'pasta_raiz': str(self.allowed_worktrees_root),
+                    'mensagem': 'Pasta de worktrees indisponível.',
+                }
+
+        res = self._git(probe_dir, 'worktree', 'list', '--porcelain', timeout=15)
+        if res.returncode != 0:
+            return {
+                'ok': False,
+                'worktrees': [],
+                'pasta_raiz': str(self.allowed_worktrees_root),
+                'mensagem': 'Não foi possível consultar git worktree list.',
+            }
+
+        valid: list[dict] = []
+        seen: set[str] = set()
+        for entry in parse_git_worktree_list(res.stdout):
+            if entry.get('bare') or entry.get('prunable'):
+                continue
+            raw_path = entry.get('caminho') or ''
+            try:
+                resolved = validate_worktree(raw_path, allowed_root=self.allowed_worktrees_root)
+            except ValueError:
+                continue
+            key = str(resolved).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            valid.append({
+                'caminho': str(resolved),
+                'nome': resolved.name,
+                'branch': logs.redact(entry.get('branch') or '')[:120],
+                'commit': (entry.get('commit') or '')[:12],
+                'detached': bool(entry.get('detached')),
+            })
+
+        valid.sort(key=lambda item: item['nome'].casefold())
+        return {
+            'ok': True,
+            'worktrees': valid,
+            'pasta_raiz': str(self.allowed_worktrees_root),
+        }
+
     def inspect(self, worktree: str | None = None) -> dict:
         try:
             wt = self._resolve_wt(worktree)
@@ -145,6 +345,8 @@ class GitFlowService:
         destino = sanitize_remote_url(remote_res.stdout) if remote_res.returncode == 0 else ''
         alterados = self._porcelain_files(wt)
         arquivos_branch = self._branch_files(wt, 'main')
+        commits_branch = self._branch_commits(wt, 'main')
+        sugestao = self._suggest_fields(wt, branch, commits_branch, alterados, arquivos_branch)
         gh_ok, gh_conta = self._gh_auth(wt)
 
         approved_run = None
@@ -168,6 +370,7 @@ class GitFlowService:
             'gh_conta': gh_conta,
             'teste_local_aprovado': approved_run is not None,
             'teste_local_run_id': approved_run.get('run_id', '') if approved_run else '',
+            'sugestao': sugestao,
         }
 
     def create_branch(self, worktree: str | None, branch_name: str) -> dict:
@@ -314,13 +517,33 @@ class GitFlowService:
             'mensagem': 'Pull Request aberto.' + (f' {url}' if url else ''),
         }
 
+    def _repo_visibility(self, wt: Path) -> bool | None:
+        """Consulta somente leitura se o repositório é público (True), privado (False) ou desconhecido (None)."""
+        res = self._gh(wt, 'repo', 'view', '--json', 'isPrivate', timeout=8)
+        if res.returncode != 0:
+            return None
+        try:
+            data = json.loads(res.stdout)
+        except ValueError:
+            return None
+        if isinstance(data, dict) and isinstance(data.get('isPrivate'), bool):
+            return not data['isPrivate']
+        return None
+
     def actions_status(self, worktree: str | None = None) -> dict:
-        """Consulta conservadora de minutos do GitHub Actions; retorna indisponível se não confiável."""
+        """Consulta conservadora de minutos do GitHub Actions; retorna indisponível ou explica quando não aplicável."""
+        como_obter = (
+            'Para consultar em repositórios privados, use o login já autenticado no GitHub CLI (gh) '
+            'com acesso à cobrança (Billing) do plano, ou confira em GitHub → Settings → Billing.'
+        )
         fallback = {
             'ok': True,
             'disponivel': False,
+            'publico': None,
+            'nao_aplicavel': False,
             'rotulo': 'Minutos restantes: indisponível',
-            'detalhe': 'Depende do acesso à cobrança e do plano da conta.',
+            'detalhe': 'Depende do acesso à cobrança e do plano da conta. Enquanto o repositório for público, o GitHub Actions é gratuito.',
+            'como_obter': como_obter,
             'fonte': '',
         }
         try:
@@ -334,26 +557,42 @@ class GitFlowService:
 
         # Tenta apenas leitura no endpoint de cobrança do usuário autenticado (sem pedir privilégios extras).
         res = self._gh(wt, 'api', f'users/{gh_conta}/settings/billing/actions', timeout=10)
-        if res.returncode != 0:
-            return fallback
-        try:
-            data = json.loads(res.stdout)
-        except ValueError:
-            return fallback
-        if not isinstance(data, dict):
-            return fallback
-        included = data.get('included_minutes')
-        used = data.get('total_minutes_used')
-        if not isinstance(included, (int, float)) or not isinstance(used, (int, float)) or included <= 0:
-            return fallback
-        remaining = max(0, int(included - used))
-        return {
-            'ok': True,
-            'disponivel': True,
-            'minutos_restantes': remaining,
-            'minutos_usados': int(used),
-            'minutos_incluidos': int(included),
-            'rotulo': f'Minutos restantes: ~{remaining} de {int(included)}',
-            'detalhe': f'Estimativa da conta {gh_conta} (multiplicadores de runner e ciclo variam por plano).',
-            'fonte': f'users/{gh_conta}/settings/billing/actions',
-        }
+        if res.returncode == 0:
+            try:
+                data = json.loads(res.stdout)
+            except ValueError:
+                data = None
+            if isinstance(data, dict):
+                included = data.get('included_minutes')
+                used = data.get('total_minutes_used')
+                if isinstance(included, (int, float)) and isinstance(used, (int, float)) and included > 0:
+                    remaining = max(0, int(included - used))
+                    return {
+                        'ok': True,
+                        'disponivel': True,
+                        'publico': None,
+                        'nao_aplicavel': False,
+                        'minutos_restantes': remaining,
+                        'minutos_usados': int(used),
+                        'minutos_incluidos': int(included),
+                        'rotulo': f'Minutos restantes: ~{remaining} de {int(included)}',
+                        'detalhe': f'Estimativa da conta {gh_conta} (multiplicadores de runner e ciclo variam por plano).',
+                        'como_obter': '',
+                        'fonte': f'users/{gh_conta}/settings/billing/actions',
+                    }
+
+        is_public = self._repo_visibility(wt)
+        if is_public is True:
+            return {
+                'ok': True,
+                'disponivel': False,
+                'publico': True,
+                'nao_aplicavel': True,
+                'rotulo': 'Repositório público: Actions gratuito',
+                'detalhe': 'Enquanto o repositório for público, o GitHub Actions padrão é gratuito e não consome minutos pagos.',
+                'como_obter': como_obter,
+                'fonte': 'gh repo view',
+            }
+        if is_public is False:
+            return {**fallback, 'publico': False}
+        return fallback

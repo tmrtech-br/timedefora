@@ -198,11 +198,26 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(status, body, ctype)
         if url.path == '/api/agentes':
             return self._json(200, instalacao.agentes(instalacao.default_ctx()))
+        if url.path == '/api/worktrees':
+            return self._json(200, self.server.get_git_flow().list_worktrees())
         if url.path == '/api/testes':
             sup = self.server.get_test_supervisor()
+            verificacao = None
+            worktree_erro = ''
+            wt = (query.get('worktree') or [''])[0].strip()
             if (query.get('verificar') or [''])[0] == '1':
-                sup.check_guard((query.get('worktree') or [''])[0] or None)
-            return self._json(200, sup.snapshot())
+                verificacao = sup.check_guard()
+                if wt:
+                    try:
+                        sup._validate_wt(wt)
+                    except ValueError as exc:
+                        worktree_erro = str(exc)
+            snap = sup.snapshot()
+            if verificacao is not None:
+                snap['verificacao'] = verificacao
+            if worktree_erro:
+                snap['worktree_erro'] = worktree_erro
+            return self._json(200, snap)
         if url.path == '/api/git':
             wt = (query.get('worktree') or [''])[0] or None
             return self._json(200, self.server.get_git_flow().inspect(wt))
