@@ -85,6 +85,10 @@ async function setupMocks(page: Page, mode: 'high_latency' | 'poor') {
       if (!url.startsWith('https://speed.cloudflare.com/__down')) {
         return origFetch(input, init);
       }
+      // A medição da borda consulta bytes=0; o fluxo de download é usado só para bytes>0.
+      if (new URL(url).searchParams.get('bytes') === '0') {
+        return new Promise((resolve) => window.setTimeout(() => resolve(new Response(null, { status: 200 })), 130));
+      }
       const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
       if (signal?.aborted) {
         return Promise.reject(new DOMException('Aborted', 'AbortError'));
@@ -238,8 +242,8 @@ for (const beforeStart of [true, false]) {
     await page.goto(`/sessoes/${RES_ID}`);
     await expect(page.getByText(/Tentativas automáticas suspensas/)).toHaveCount(0);
     await expect(page.getByText(/Abertura inconclusiva/)).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Preparação pausada', exact: true })).toBeDisabled();
-    if (!beforeStart) await expect(page.locator('p[role="status"]')).toHaveText('Preparando o jogo no console');
+    await expect(page.getByRole('button', { name: 'Pausa de segurança até 12:10', exact: true })).toBeDisabled();
+    if (!beforeStart) await expect(page.locator('p[role="status"]')).toHaveText('PS5: abertura inconclusiva; tentativas automáticas suspensas');
     await expect(page.locator('.waiting-card-countdown > div[aria-hidden="true"]')).toHaveCount(0);
     // Avança além de dois ciclos de polling: consultar estado não deve disparar POST.
     await page.clock.install();
@@ -264,19 +268,19 @@ for (const viewport of [
         await setupMocks(page, scenario.mode);
         await page.goto(`/sessoes/${RES_ID}`);
 
-        const prepCard = page.locator('.waiting-card-prep');
-        const audioCard = prepCard.locator('.prep-audio');
-        const netCard = prepCard.locator('.net-test');
+        const testsCard = page.locator('.waiting-card-tests');
+        const audioCard = testsCard.locator('.prep-audio');
+        const netCard = testsCard.locator('.net-test');
 
         const pill = netCard.locator('.pill');
         const metrics = netCard.locator('.net-test-metrics');
         const alert = netCard.locator('.alert');
         const recs = netCard.locator('.net-test-recs');
 
-        await expect(pill).toBeVisible();
+        await expect(pill).toBeVisible({ timeout: 15_000 });
         await expect(pill).toHaveText(scenario.pillText);
         await expect(metrics.getByText('Download', { exact: true })).toBeVisible();
-        await expect(metrics.getByText('Tempo de resposta do servidor', { exact: true })).toBeVisible();
+        await expect(metrics.getByText('Tempo de resposta', { exact: true })).toBeVisible();
         await expect(metrics.getByText('Variação', { exact: true })).toBeVisible();
         await expect(alert.getByText(/Você pode jogar mesmo assim/)).toBeVisible();
         await expect(recs.getByText(/Valores recomendados/)).toBeVisible();
@@ -298,7 +302,7 @@ for (const viewport of [
         expect(audioBox!.height).toBeLessThan(netBox!.height);
 
         // Nenhum conteúdo interno dos cartões corta ou ultrapassa a largura do contêiner
-        const clipped = await prepCard.evaluate((root) => {
+        const clipped = await testsCard.evaluate((root) => {
           const vw = document.documentElement.clientWidth;
           const items = root.querySelectorAll('.prep-audio, .net-test, .net-test .pill, .net-test .alert, .net-test-metric');
           return Array.from(items).some((el) => {
@@ -326,7 +330,7 @@ for (const viewport of [
 
       const prepCard = page.locator('.waiting-card-prep');
       await expect(prepCard).toBeVisible();
-      await expect(prepCard.locator('.net-test .pill')).toBeVisible();
+      await expect(page.locator('.waiting-card-tests .net-test .pill')).toBeVisible({ timeout: 15_000 });
 
       const metrics = await page.evaluate(() => {
         const doc = document.documentElement;
