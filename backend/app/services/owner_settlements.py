@@ -56,7 +56,7 @@ def refresh(conn, reservation_id) -> None:
                     where p.reservation_id=cr.reservation_id and not p.is_duplicate
                       and rf.status in ('requested', 'processing'))
                 or (coalesce(cr.refund_cents, (select max(p.amount_cents) from payments p
-                    where p.reservation_id=cr.reservation_id and not p.is_duplicate), 1) > 0
+                    where p.reservation_id=cr.reservation_id and not p.is_duplicate), 0) > 0
                 and not exists (
                     select 1 from refunds rf join payments p on p.id=rf.payment_id
                     where p.reservation_id=cr.reservation_id and not p.is_duplicate

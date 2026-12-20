@@ -255,7 +255,7 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
         or (r.status='completed' and not exists (
             select 1 from game_sessions s where s.reservation_id=r.id and s.end_reason='failure')) limit 1""",
                              (p['reservation_id'],)).fetchone()
-    if allocated:
+    if allocated and not p['is_duplicate']:
         raise conflict('credit_rescheduled', 'O valor está comprometido com uma reserva remarcada.')
     done = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status in ('requested','processing','completed')",
                         (payment_id,)).fetchone()['s']

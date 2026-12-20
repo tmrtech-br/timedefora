@@ -251,7 +251,7 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
         if r['status'] in ('cancelled', 'expired', 'refunded'):
             raise conflict('not_cancellable', 'Esta reserva já foi cancelada, expirada ou reembolsada.')
         st = get_settings(conn)
-        pay = one(conn, "select * from payments where reservation_id=%s and status='approved' order by created_at desc limit 1", (r['id'],))
+        pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate order by created_at desc limit 1", (r['id'],))
         has_req_kind = legal.has_column(conn, 'cancellation_requests', 'request_kind')
         if r['status'] == 'confirmed':
             minutes_before = (r['starts_at'] - timeutil.now()).total_seconds() / 60

@@ -294,3 +294,18 @@ def test_approved_cancellation_holds_settlement_after_refund_fails(financial, mo
     assert payments._dispatch_refund(refund_id) is False
     assert f.monitor.execute('select status from refunds where id=%s', (refund_id,)).fetchone()['status'] == 'failed'
     assert f.monitor.execute('select status from owner_settlements').fetchone()['status'] == 'held'
+
+
+def test_card437_migration_holds_existing_eligible_and_cancels_scheduled(financial):
+    # Executa somente a consulta de reavaliação, no esquema descartável da fixture.
+    from pathlib import Path
+    f = financial
+    f.monitor.execute("insert into cancellation_requests (id,reservation_id,status,refund_cents) values (%s,%s,'approved',500)", (uuid4(), f.rid))
+    f.monitor.execute("insert into refunds (id,payment_id,status,amount_cents) values (%s,%s,'failed',500)", (uuid4(), f.pid))
+    migration = (Path(__file__).resolve().parents[1] / 'migrations/117_refund_cancellation_request.sql').read_text(encoding='utf-8')
+    statement = migration[migration.index('with held as ('):]
+    with f.transaction() as conn:
+        conn.execute(statement)
+        conn.execute(statement)
+    assert f.monitor.execute('select status from owner_settlements').fetchone()['status'] == 'held'
+    assert f.monitor.execute('select status from owner_payouts').fetchone()['status'] == 'cancelled'
