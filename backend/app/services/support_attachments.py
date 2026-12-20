@@ -44,20 +44,46 @@ _SDP_RE = re.compile(r'(?:^|\n)\s*(?:v=0|o=-|a=ice-|m=(?:video|audio)\b)', re.IG
 # Segredos são mascarados (o restante do texto continua útil ao suporte).
 _MASK = '[oculto]'
 _MAX_SCAN_LEN = 2000
-_SECRET_NAMES = r'(?:token|secret|passwd|password|senha|pwd|api[_-]?key|apikey|credential|csrf|session[_-]?key)'
+_SECRET_NAMES = (r'(?:token|secret|passwd|password|senha|pwd|api[_-]?key|apikey|credential|csrf|session[_-]?key'
+                 r'|lp_session|npsso|passcode|pairing[_-]?code|recovery[_-]?code|private[_-]?key|hmac[_-]?keys?)')
+# Palavras de diagnóstico que podem seguir "token:" ou "senha:" sem serem o segredo.
+_STATUS_WORDS = frozenset((
+    'expirado', 'expirada', 'inválido', 'inválida', 'invalido', 'invalida', 'ausente', 'incorreto', 'incorreta',
+    'recusado', 'recusada', 'negado', 'negada', 'revogado', 'revogada', 'vazio', 'vazia', 'obrigatório',
+    'obrigatória', 'ok', 'null', 'none', 'expired', 'invalid', 'missing', 'required',
+))
+
+
+def _mask_value(match: re.Match) -> str:
+    value = match.group(2)
+    quote = value[0] if value[0] in '"\'' else ''
+    inner = value.strip('"\'')
+    if inner.strip().lower() in _STATUS_WORDS:
+        return match.group(0)
+    closing = quote if quote and len(value) > 1 and value.endswith(quote) else ''
+    return match.group(1) + quote + _MASK + closing
+
+
 _SECRET_PATTERNS = (
     # Cabeçalhos de autorização e cookie: mascara o restante da linha.
-    (re.compile(r'(?i)\b((?:proxy-)?authorization|set-cookie|cookie|x-api-key|apikey)(["\']?\s*[:=]\s*)[^\r\n]+'), r'\1\2' + _MASK),
+    (re.compile(r'(?i)\b((?:(?:proxy-)?authorization|set-cookie|cookie|x-api-key|apikey)["\']?\s*[:=]\s*)([^\r\n]+)'),
+     _mask_value),
     (re.compile(r'(?i)\b(bearer)(\s+)[A-Za-z0-9._~+/=-]{8,}'), r'\1\2' + _MASK),
     (re.compile(r'\b(Basic)(\s+)[A-Za-z0-9+/]{16,}={0,2}'), r'\1\2' + _MASK),
-    # nome=valor / "nome": "valor" (inclui parâmetros de URL).
-    (re.compile(r'(?i)(' + _SECRET_NAMES + r'[\w-]{0,20}["\']?\s*[:=]\s*["\']?)[^\s"\'&,;}]+'), r'\1' + _MASK),
+    # nome=valor / "nome": "valor com espaços" (inclui parâmetros de URL).
+    (re.compile(r'(?i)(' + _SECRET_NAMES + r'[\w-]{0,20}["\']?\s*[:=]\s*)'
+                r'("(?:\\.|[^"\\\r\n])*"?|\'(?:\\.|[^\'\\\r\n])*\'?|[^\s"\'&]*[^\s"\'&,;}.])'), _mask_value),
+    # Senha embutida em URL (esquema://usuario:senha@host).
+    (re.compile(r'(://[^\s/:@]{0,64}:)[^\s/@]+(?=@)'), r'\1' + _MASK),
     (re.compile(r'[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+'), _MASK),
     (re.compile(r'\beyJ[\w-]+\.[\w-]+\.[\w-]*'), _MASK),
-    (re.compile(r'\b(?:sk-|sk_|pk_|rk_|whsec_|gh[pousr]_|github_pat_|sbp_|sb_secret_|xox[abprs]-|AIza|AKIA|APP_USR-|TEST-\d)[\w-]{8,}'), _MASK),
+    (re.compile(r'\b(?:sk-|sk_|pk_|rk_|whsec_|gh[pousr]_|github_pat_|sbp_|sb_secret_|xox[abprs]-|AIza|AKIA|APP_USR-'
+                r'|TEST-\d|GOCSPX-|re_(?=[\w-]*[A-Z0-9]))[\w-]{8,}'), _MASK),
 )
 _LONG_TOKEN_RE = re.compile(r'[A-Za-z0-9_+=-]{32,}')
 _UUID_RE = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
+# Pedaço de código de erro ou nome: número, palavra com caixa regular ou sigla curta (PS5, H264).
+_WORD_PART_RE = re.compile(r'\d*|[A-Z]?[a-z]+|[A-Z]+|[A-Za-z]{1,4}\d{1,4}')
 
 _ALLOWED_TOP = {
     'session_id', 'reservation_id', 'console_name', 'game', 'input_device',
@@ -91,6 +117,8 @@ def _mask_long_token(match: re.Match) -> str:
     value = match.group(0)
     if _UUID_RE.fullmatch(value) or not (re.search(r'\d', value) and re.search(r'[A-Za-z]', value)):
         return value
+    if all(_WORD_PART_RE.fullmatch(part) for part in re.split(r'[-_]', value)):
+        return value
     return _MASK
 
 
@@ -100,14 +128,25 @@ def _mask_secrets(val: str) -> str:
     return _LONG_TOKEN_RE.sub(_mask_long_token, val)
 
 
+def _scan_window(val: str) -> str:
+    """Limita o texto analisado sem deixar um endereço ou segredo cortado pela metade no fim."""
+    s = val.strip()
+    if len(s) <= _MAX_SCAN_LEN:
+        return s
+    head = s[:_MAX_SCAN_LEN]
+    if not s[_MAX_SCAN_LEN].isspace():
+        head = re.sub(r'\S+$', '', head)
+    return head.rstrip()
+
+
 def _safe_str(val: Any, max_len: int = 160) -> str | None:
     if not isinstance(val, str):
         return None
-    # Mascara antes de truncar: o corte não pode deixar um segredo pela metade fora do padrão.
-    s = val.strip()[:_MAX_SCAN_LEN]
+    s = _scan_window(val)
     if not s:
         return None
-    if _IPV4_RE.search(s[:max_len]) or _contains_ipv6(s[:max_len]) or _SDP_RE.search(s[:max_len]):
+    # A checagem cobre tudo o que pode chegar à saída: o mascaramento encurta o texto antes do corte.
+    if _IPV4_RE.search(s) or _contains_ipv6(s) or _SDP_RE.search(s):
         return None
     return _mask_secrets(s)[:max_len]
 
@@ -367,14 +406,18 @@ def read_object(storage_key: str) -> bytes:
 
 
 def _is_missing_object(resp) -> bool:
-    """O Storage do Supabase pode responder 400 com statusCode 404 para objeto inexistente."""
-    if resp.status_code != 400:
+    """Só a ausência do objeto conta como apagado; bucket ou configuração errados precisam continuar falhando."""
+    if resp.status_code not in (400, 404):
         return False
     try:
         body = resp.json()
-        return str(body.get('statusCode')) == '404' or body.get('error') == 'not_found'
+        error = str(body.get('error') or body.get('code') or '')
+        message = str(body.get('message') or '')
     except (ValueError, AttributeError):
         return False
+    if 'bucket' in f'{error} {message}'.lower():
+        return False
+    return error in ('not_found', 'NoSuchKey', 'Object not found') or message == 'Object not found'
 
 
 def delete_object(storage_key: str) -> None:
@@ -385,7 +428,7 @@ def delete_object(storage_key: str) -> None:
         except httpx.HTTPError as exc:
             log.warning('Erro de rede ao apagar anexo no Supabase Storage (key=%s)', storage_key)
             raise AppError(502, 'storage_error', 'Falha ao apagar anexo.') from exc
-        if resp.status_code not in (200, 204, 404) and not _is_missing_object(resp):
+        if resp.status_code not in (200, 204) and not _is_missing_object(resp):
             log.warning('Falha ao apagar anexo no Supabase Storage (status=%s, key=%s)', resp.status_code, storage_key)
             raise AppError(502, 'storage_error', 'Falha ao apagar anexo.')
         return
