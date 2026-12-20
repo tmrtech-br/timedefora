@@ -237,6 +237,11 @@ async def slow_request_middleware(request: Request, call_next):
             origin = getattr(request.state, 'video_failure_origin', 'unknown' if status == 503 else 'none')
             log.info('event=webrtc.request status=%d origin=%s duration_ms=%d',
                      status, origin, round(elapsed * 1000))
+        route = getattr(request.scope.get('route'), 'path', None)
+        if (request.method, route) in {('GET', '/sessions/{sid}/webrtc-config'),
+                                      ('POST', '/sessions/{sid}/video-ready')}:
+            log.info('event=video.request etapa=%s status=%d duration_ms=%d',
+                     'config' if request.method == 'GET' else 'video_ready', status, round(elapsed * 1000))
         if elapsed >= SLOW_REQUEST_SECONDS:
             route = getattr(request.scope.get('route'), 'path', None) or '<unmatched>'
             log.warning('Requisição lenta: method=%s route=%s status=%d duration_ms=%d',

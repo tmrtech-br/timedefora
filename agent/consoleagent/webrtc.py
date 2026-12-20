@@ -593,18 +593,49 @@ def connection_ice_servers(offer: dict, fallback: list) -> list:
     return servers
 
 
+_n12_cpu_lock = threading.Lock()
+_n12_cpu_worker = None
+_n12_cpu_cache = (None, 0.0)
+
+
+def _n12_cpu_monitor():
+    """Mantém a janela de três segundos na mesma thread que consulta o psutil."""
+    global _n12_cpu_cache
+    import psutil
+    window = deque(maxlen=3)
+    while True:
+        try:
+            started = time.monotonic()
+            value = psutil.cpu_percent(interval=1.0)
+            # Também limita o ritmo se um provedor retornar antes do intervalo solicitado.
+            time.sleep(max(0.0, 1.0 - (time.monotonic() - started)))
+            window.append(value)
+            with _n12_cpu_lock:
+                _n12_cpu_cache = (max(window), time.monotonic()) if len(window) == 3 else (None, 0.0)
+        except Exception:
+            window.clear()
+            with _n12_cpu_lock:
+                _n12_cpu_cache = (None, 0.0)
+            time.sleep(1)
+
+
+def _n12_cpu_sample():
+    global _n12_cpu_worker
+    with _n12_cpu_lock:
+        if _n12_cpu_worker is None or not _n12_cpu_worker.is_alive():
+            _n12_cpu_worker = threading.Thread(target=_n12_cpu_monitor, name='n12-cpu', daemon=True)
+            _n12_cpu_worker.start()
+        value, sampled_at = _n12_cpu_cache
+    age = time.monotonic() - sampled_at
+    return (value, sampled_at) if value is not None and 0 <= age <= 5 else (None, time.monotonic())
+
+
 async def n12_host_sample():
     """Amostra o host fora da serialização por console."""
-    import psutil
     from .video_quality import sample_gpu
-    def sustained_cpu():
-        try:
-            return max(psutil.cpu_percent(interval=1.0) for _ in range(3))
-        except Exception:
-            return None
-    cpu, gpu = await asyncio.gather(asyncio.to_thread(sustained_cpu),
-                                    asyncio.to_thread(sample_gpu))
-    return cpu, gpu, time.monotonic()
+    cpu, sampled_at = _n12_cpu_sample()
+    gpu = await asyncio.to_thread(sample_gpu)
+    return cpu, gpu, sampled_at
 
 
 async def n12_admission(offer, link, config, *, host_sample=None):

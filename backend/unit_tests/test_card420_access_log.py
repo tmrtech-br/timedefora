@@ -24,3 +24,16 @@ def test_video_request_logs_pool_origin_and_duration(caplog):
     response = asyncio.run(main.slow_request_middleware(request, next_handler))
     assert response.status_code == 503
     assert 'status=503 origin=db_pool duration_ms=' in caplog.text
+
+
+def test_recovery_endpoint_timing_uses_route_template(caplog):
+    from app import main
+    request = SimpleNamespace(method='POST', url=SimpleNamespace(path='/sessions/private-id/video-ready'),
+                              scope={'route': SimpleNamespace(path='/sessions/{sid}/video-ready')},
+                              state=SimpleNamespace())
+    async def next_handler(_):
+        return SimpleNamespace(status_code=200)
+    caplog.set_level(logging.INFO, logger='locaplay')
+    asyncio.run(main.slow_request_middleware(request, next_handler))
+    assert 'event=video.request etapa=video_ready status=200 duration_ms=' in caplog.text
+    assert 'private-id' not in caplog.text

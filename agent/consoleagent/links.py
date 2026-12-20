@@ -35,6 +35,15 @@ log = logging.getLogger('consoleagent.links')
 DATA_DIR = Path(__file__).resolve().parent.parent / 'data'
 
 
+def _log_remoteplay_drop(session, attempt):
+    # Texto arbitrário da rede pode conter dados privados; só reconhecer valores conhecidos.
+    reasons = {'Server shutting down': 'servidor_encerrando'}
+    raw = getattr(session, 'disconnect_reason', '')
+    reason = reasons.get(raw, 'informado_nao_classificado' if raw else 'nao_informado') if isinstance(raw, str) else 'nao_informado'
+    log.info('event=remoteplay.queda tentativa=%s motivo=%s erro_presente=%s',
+             attempt, reason, bool(getattr(session, 'error', None)))
+
+
 class LinkError(Exception):
     pass
 
@@ -1056,6 +1065,7 @@ class PsnLink(DirectLink):
                             self.error = ''
                             ready.set()
                             await session.stop_event.wait()
+                            _log_remoteplay_drop(session, self._attempt)
                     return
                 with reserve_ps4_account(target.psn_account_id):
                     async with httpx.AsyncClient(follow_redirects=False) as client:
@@ -1071,6 +1081,7 @@ class PsnLink(DirectLink):
                             self.error = ''
                             ready.set()
                             await session.stop_event.wait()
+                            _log_remoteplay_drop(session, self._attempt)
             except identity.IdentityError:
                 raise
             except Exception as exc:

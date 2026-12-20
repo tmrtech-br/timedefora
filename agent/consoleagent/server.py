@@ -217,6 +217,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
 
     @app.on_event('startup')
     async def start_spectator_monitor():
+        from .webrtc import _n12_cpu_sample
+        _n12_cpu_sample()  # aquece a janela antes da primeira oferta
         from .spectators import REVIEW_APPROVED
         if not REVIEW_APPROVED:
             return

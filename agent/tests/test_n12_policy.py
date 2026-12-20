@@ -169,16 +169,17 @@ async def test_admission_rejects_high_cpu_when_nvenc_busy(monkeypatch):
     from consoleagent.n12_slots import NvencSlots
     import consoleagent.n12_slots as registry
     import consoleagent.video_quality as quality
+    import consoleagent.webrtc as webrtc
     slots = NvencSlots()
     monkeypatch.setattr(registry, 'NVENC_SLOTS', slots)
     reservations = [slots.try_acquire(30) for _ in range(4)]
-    monkeypatch.setattr(psutil, 'cpu_percent', lambda interval: 80)
+    monkeypatch.setattr(webrtc, '_n12_cpu_sample', lambda: (80, webrtc.time.monotonic()))
     monkeypatch.setattr(quality, 'sample_gpu', lambda: {'nvenc_pct': 60})
     config = N12Config(enabled=True)
     with pytest.raises(N12HostCapacity) as error:
         await n12_admission({'sdp': ''}, SimpleNamespace(receiver=None), config)
     assert error.value.code == 'n12_capacidade_host'
-    monkeypatch.setattr(psutil, 'cpu_percent', lambda interval: 40)
+    monkeypatch.setattr(webrtc, '_n12_cpu_sample', lambda: (40, webrtc.time.monotonic()))
     context = await n12_admission({'sdp': ''}, SimpleNamespace(receiver=None), config)
     assert context['mode'] == 'software'
     assert context['reason'] == 'sps_indisponivel_cpu'
@@ -290,7 +291,8 @@ async def test_webrtc_n12_admission_uses_software_with_no_sps_and_busy_nvenc(mon
     monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
     monkeypatch.setattr(perf_diagnostics, 'start_performance', lambda *a, **kw: None)
     monkeypatch.setattr(video_encoder.QualityNVENC, '_encode_frame', lambda *a: iter([b'\x65\x88']))
-    monkeypatch.setattr(psutil, 'cpu_percent', lambda interval: 20)
+    import consoleagent.webrtc as webrtc
+    monkeypatch.setattr(webrtc, '_n12_cpu_sample', lambda: (20, webrtc.time.monotonic()))
     monkeypatch.setattr(video_quality, 'sample_gpu', lambda: {'nvenc_pct': 70})
     monkeypatch.setattr(registry, 'NVENC_SLOTS', NvencSlots())
     peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
@@ -367,7 +369,8 @@ async def test_webrtc_n12_starts_passthrough_for_compatible_sps(monkeypatch, cap
     monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
     monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
     monkeypatch.setattr(perf_diagnostics, 'start_performance', lambda *a, **kw: None)
-    monkeypatch.setattr(psutil, 'cpu_percent', lambda interval: 90)
+    import consoleagent.webrtc as webrtc
+    monkeypatch.setattr(webrtc, '_n12_cpu_sample', lambda: (90, webrtc.time.monotonic()))
     monkeypatch.setattr(video_quality, 'sample_gpu', lambda: {'nvenc_pct': 90})
     peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     hub = WebRtcHub(audio=False)

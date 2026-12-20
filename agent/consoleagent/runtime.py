@@ -1054,6 +1054,9 @@ class ConsoleRuntime:
         why = ''
         for attempt in range(1, attempts + 1):
             j.step = 'conectando ao console' + (f' (tentativa {attempt} de {attempts})' if attempts > 1 else '')
+            attempt_started = time.monotonic()
+            if psn:
+                log.info('event=psn.tentativa tentativa=%d resultado=inicio', attempt)
             try:
                 self._job_event('connection.requested', j)
                 if identity.enabled(t):
@@ -1067,8 +1070,14 @@ class ConsoleRuntime:
                     link.video_fps = 60
                 link.requested_fps = t.fps
                 self._job_event('connection.finished', j, 'connected')
+                if psn:
+                    log.info('event=psn.tentativa tentativa=%d resultado=conectada duracao_ms=%d',
+                             attempt, round((time.monotonic() - attempt_started) * 1000))
             except LinkError as e:
                 self._job_event('connection.finished', j, 'failed')
+                if psn:
+                    log.info('event=psn.tentativa tentativa=%d resultado=falha duracao_ms=%d',
+                             attempt, round((time.monotonic() - attempt_started) * 1000))
                 # Pela PSN o próprio link negocia até a 1ª imagem: a falha dele também precisa de nova tentativa
                 # (console em repouso acorda durante a 1ª e quase sempre a perde).
                 if not psn or attempt >= attempts or not getattr(e, 'retryable', True):
@@ -1097,6 +1106,7 @@ class ConsoleRuntime:
                 gap = PSN_RETRY_GAP_SECONDS * attempt
                 if connect_deadline is not None and time.monotonic() + gap + 8 >= connect_deadline:
                     raise Fail('Prazo total de conexão PSN esgotado. ' + why)
+                log.info('event=psn.espera tentativa=%d duracao_ms=%d', attempt, round(gap * 1000))
                 self._sleep(gap)
                 continue
             if started:
@@ -1136,6 +1146,7 @@ class ConsoleRuntime:
                 gap = PSN_RETRY_GAP_SECONDS * attempt
                 if connect_deadline is not None and time.monotonic() + gap + 8 >= connect_deadline:
                     raise Fail('Prazo total de conexão PSN esgotado. ' + why)
+                log.info('event=psn.espera tentativa=%d duracao_ms=%d', attempt, round(gap * 1000))
                 self._sleep(gap)
         raise Fail(why)
 
