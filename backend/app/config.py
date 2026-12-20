@@ -123,6 +123,7 @@ class Settings:
     resend_api_key: str = field(default_factory=lambda: os.getenv('RESEND_API_KEY', ''))
     # Pagamentos: simulated (somente desenvolvimento) ou mercadopago (sandbox/produção)
     payment_provider: str = field(default_factory=lambda: os.getenv('PAYMENT_PROVIDER', 'simulated'))
+    mp_env: str = field(default_factory=lambda: os.getenv('MP_ENV', 'test'))
     mp_access_token: str = field(default_factory=lambda: os.getenv('MP_ACCESS_TOKEN', ''))
     mp_webhook_secret: str = field(default_factory=lambda: os.getenv('MP_WEBHOOK_SECRET', ''))
     # Google OAuth
@@ -159,6 +160,8 @@ class Settings:
         return self.env == 'production'
 
     def validate(self) -> None:
+        if self.mp_env not in ('test', 'live'):
+            raise RuntimeError('MP_ENV deve ser test ou live.')
         if len(self.secret_key) < 32:
             raise RuntimeError('APP_SECRET_KEY ausente ou curta (mínimo 32 caracteres). Veja .env.example.')
         if self.is_production:
