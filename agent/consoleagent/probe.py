@@ -4,8 +4,12 @@ Peer descartável, só com canal de dados e só com STUN. Não toca no hub de v�
 quem está jogando no console não é afetado.
 """
 import asyncio
+import logging
+
+from .dtls_compat import ensure_dtls12
 
 MAX_MESSAGE = 64
+log = logging.getLogger(__name__)
 
 
 def strip_relay_candidates(sdp: str) -> str:
@@ -24,6 +28,20 @@ def _stun_only(servers: list) -> list:
     return urls
 
 
+def _offer_summary(sdp: str) -> str:
+    """Só contagens dos candidatos do navegador: nenhum endereço vai para o log."""
+    lines = [line for line in sdp.splitlines() if line.startswith('a=candidate:')]
+    kinds = ' '.join(f'{kind}={sum(f" typ {kind}" in line for line in lines)}' for kind in ('host', 'srflx', 'relay'))
+    return f'{kinds} mdns={sum(".local " in line for line in lines)}'
+
+
+def _log_unconfirmed(entry: dict) -> None:
+    pc = entry['pc']
+    dtls = getattr(getattr(getattr(pc, 'sctp', None), 'transport', None), 'state', '?')
+    log.warning('Teste de conexão direta sem confirmação: ice=%s dtls=%s conexão=%s candidatos do navegador: %s',
+                getattr(pc, 'iceConnectionState', '?'), dtls, getattr(pc, 'connectionState', '?'), entry['offer'])
+
+
 class DirectProbes:
     def __init__(self, ice_servers: list, *, cap: int = 8, ttl: float = 30.0, peer_factory=None):
         self.ice_servers = ice_servers
@@ -37,10 +55,12 @@ class DirectProbes:
         await self.close(probe_id)
         if len(self.peers) >= self.cap:
             raise OverflowError('Muitos testes simultâneos.')
+        ensure_dtls12()  # Pode ser o primeiro peer do processo (card 341): sem isso o DTLS não fecha.
         stun = _stun_only(self.ice_servers)
         pc = (self.peer_factory or RTCPeerConnection)(
             RTCConfiguration(iceServers=[RTCIceServer(urls=stun)] if stun else []))
-        entry = self.peers[probe_id] = {'pc': pc, 'received': None, 'timer': None}
+        entry = self.peers[probe_id] = {'pc': pc, 'received': None, 'timer': None,
+                                         'offer': _offer_summary(sdp), 'answered': False}
 
         @pc.on('datachannel')
         def on_channel(channel):
@@ -58,6 +78,7 @@ class DirectProbes:
         except BaseException:
             await self.close(probe_id, entry)
             raise
+        entry['answered'] = True
         return pc.localDescription.sdp
 
     def status(self, probe_id: str) -> dict:
@@ -71,6 +92,8 @@ class DirectProbes:
         del self.peers[probe_id]
         if entry['timer']:
             entry['timer'].cancel()
+        if entry['answered'] and entry['received'] is None:
+            _log_unconfirmed(entry)
         await entry['pc'].close()
 
     async def close_all(self) -> None:
