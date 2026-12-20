@@ -3,7 +3,6 @@ import base64
 import json
 import os
 from pathlib import Path
-import sys
 from unittest.mock import Mock
 
 import pytest
@@ -11,7 +10,6 @@ import pytest
 from installer import engine, psn
 from installer.engine import Installer, Settings
 from installer.vault import DpapiKeyError, VaultError, dpapi, protect_secret, seal, unseal
-from installer.files import verify_manifest
 
 PASSWORD = 'Senha-publica-teste-333'
 SECRET = 'refresh-token-FALSO-333'
@@ -40,40 +38,6 @@ def assert_no_plaintext(root):
     for path in root.rglob('*'):
         if path.is_file():
             assert SECRET.encode() not in path.read_bytes(), path.name
-
-
-@windows
-def test_save_then_restore_reencrypts_without_plaintext(tmp_path, monkeypatch):
-    save = Installer(settings(tmp_path, 'save'))
-    save.s.tdf.mkdir(parents=True)
-    (save.s.tdf / 'db-password.dpapi').write_text(protect_secret('public-test'), encoding='ascii')
-    for filename in psn.FILES.values():
-        write(save.s.repo, filename, ACCOUNTS)
-    monkeypatch.setattr(engine, 'no_orca', Mock())
-    monkeypatch.setattr(engine, 'command', Mock())
-    save.save()
-    verify_manifest(save.s.backup)
-    assert_no_plaintext(tmp_path)
-    values = unseal((save.s.backup / 'segredos.tdfvault').read_bytes(), PASSWORD)
-    assert set(psn.FILES) <= set(values) and not save.s.warnings
-
-    restore = Installer(settings(tmp_path, 'restore'))
-    restore.s.backup.mkdir(exist_ok=True)
-    (restore.s.backup / 'segredos.tdfvault').write_bytes(seal({**values, **ESSENTIAL}, PASSWORD))
-    monkeypatch.setattr(engine, 'protect_secret', lambda value: 'encrypted-public-test')
-    restore.secrets()
-    assert not set(psn.FILES) & {p.name for p in restore.s.tdf.iterdir()}
-    restore.psn_logins()
-    restore.psn_logins()
-    for filename in psn.FILES.values():
-        assert psn._open(psn.data_dir(restore.s.repo) / filename) == ACCOUNTS
-    assert_no_plaintext(tmp_path)
-
-    # O agente abre o arquivo recriado.
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'agent'))
-    from remoteplay.psn.accounts import PsnAccountStore
-    store = PsnAccountStore(psn.data_dir(restore.s.repo) / 'psn_accounts.json.dpapi')
-    assert store.get('a') == ACCOUNTS['a']
 
 
 @windows

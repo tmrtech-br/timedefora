@@ -10,14 +10,14 @@ def self_test():
     from installer.app import Window
     from installer import engine
     from installer.vault import seal, unseal, dpapi
-    for name in ('register-startup.ps1', 'start-system.ps1'):
+    for name in ('register-startup.ps1', 'start-system.ps1', 'firewall.ps1'):
         assert Path(engine.__file__).with_name(name).is_file()
     data = {'teste.dpapi': 'dado-publico-smoke'}
     assert unseal(seal(data, 'senha-publica-smoke-331'), 'senha-publica-smoke-331') == data
     assert dpapi(dpapi(b'public-smoke-test'), False) == b'public-smoke-test'
     app = QApplication([])
     window = Window()
-    assert window.pages.count() == 4 and window.runner is None
+    assert window.create_button.text() and window.restore_button.text() and window.runner is None
     window.close()
     return 0
 

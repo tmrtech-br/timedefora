@@ -2,46 +2,50 @@
 import os
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 from pathlib import Path
+import tempfile
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QFontDatabase
+from installer import history
 from installer.app import STYLE, Window
-from installer.engine import MANUAL
+from installer.engine import Installer
 
 
 def main():
     app = QApplication([])
     fonts = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'
-    for name in ('segoeui.ttf', 'segoeuib.ttf', 'seguisym.ttf'):
+    for name in ('segoeui.ttf', 'segoeuib.ttf', 'seguisym.ttf', 'SegUIVar.ttf'):
         QFontDatabase.addApplicationFont(str(fonts / name))
     app.setStyleSheet(STYLE)
-    window = Window()
-    window.show()
+    Installer.inventory = lambda self: ([], 0, 0)    # captura não lê o PC real
     output = Path(__file__).with_name('screenshots')
     output.mkdir(exist_ok=True)
-    def capture(name):
+    with tempfile.TemporaryDirectory() as temporary:
+        fake = Path(temporary)
+        history.add('Backup', 'full', r'F:\Backup-TDF\TimeDeFora-full-exemplo.tdfbackup', True, fake)
+        window = Window(history_folder=fake)
+        window.show()
+
+        def capture(name):
+            app.processEvents()
+            window.grab().save(str(output / name))
+
+        window.destination.setText(r'E:\Backup-TDF')
+        window.included.setText('Vai incluir 1,4 GB antes de compactar.')
+        capture('janela-sistema.png')
+        window.create_scope.full.setChecked(True)
+        if window.measure_task:
+            window.measure_task.wait()
         app.processEvents()
-        window.grab().save(str(output / name))
-    capture('01-boas-vindas.png')
-    window.choose('restore')
-    window.backup.setText(r'F:\Backup-TimeDeFora')
-    capture('02-restaurar.png')
-    window.choose('save')
-    capture('03-salvar.png')
-    window.pages.setCurrentIndex(2)
-    for text in ['✓  Conferir backup e senha — OK', '✓  Restaurar arquivos — OK',
-                 '✓  Recriar segredos para este usuário — OK', '…  Ajustar caminhos — Executando',
-                 '○  Instalar ferramentas', '○  Preparar código do Time de Fora',
-                 '○  Criar ambientes e conferir painel', '○  Configurar energia',
-                 '○  Registrar início automático', '○  Iniciar sistema', '○  Aguardar API responder']:
-        window.stages.addItem(text)
-    window.log.setPlainText('Prévia de interface com dados fictícios. Nenhuma instalação foi executada.')
-    capture('04-progresso.png')
-    window.pages.setCurrentIndex(3)
-    window.summary_title.setText('Sistema preparado.')
-    window.summary_text.setText(MANUAL)
-    window.panel.setEnabled(True)
-    capture('05-resumo.png')
-    window.close()
+        window.included.setText('Vai incluir 3,8 GB antes de compactar.')
+        window.source.setText(r'F:\Backup-TDF\TimeDeFora-full-exemplo.tdfbackup')
+        window.restore_scope.full.setChecked(True)
+        window.stages.addItems(['✓  Conferir backup e senha', '✓  Restaurar arquivos',
+                                '…  Recriar segredos para este usuário', '○  Instalar ferramentas'])
+        window.bar.setRange(0, 4)
+        window.bar.setValue(2)
+        window.log.setPlainText('Prévia com dados fictícios. Nenhuma operação foi executada.')
+        capture('janela-full.png')
+        window.close()
 
 
 if __name__ == '__main__':

@@ -1,10 +1,9 @@
-# Instalador Time de Fora — card #331
+# Time de Fora — Backup e Restauração (cards #331 e #342)
 
-Assistente Windows 10/11 x64 em Python 3.11 + PySide6. Qt fornece controles nativos,
-acesso por teclado, trabalho em segundo plano e um executável independente de Python
-instalado. Paleta: fundo `#100d1c`, superfície `#20192e`, roxo `#8e42ce`, destaque
-`#c9a6ff`, texto `#f3effa`, texto secundário `#b8adc9`; tipografia Segoe UI.
-Navegação lateral acompanha a sequência e deixa a área principal para uma ação por tela.
+Aplicativo Windows 10/11 x64 independente (Python 3.11 + PySide6, um único EXE). Não depende
+da API, do agente nem do painel web. Dois painéis — **Criar backup** e **Restaurar backup** —,
+modo Sistema ou Full nos dois, andamento, registro e histórico locais
+(`%LOCALAPPDATA%\TimeDeForaBackup`, sem senhas). Ao salvar, o EXE é copiado para junto do backup.
 
 ## Gerar e abrir
 
@@ -12,7 +11,7 @@ Na raiz deste worktree, com Python 3.11 instalado e acesso à internet:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File installer/build.ps1
-installer/dist/TimeDeFora-Instalar.exe
+installer/dist/TimeDeFora-Backup.exe
 ```
 
 O build instala dependências apenas em `installer/.venv`, roda os testes e cria um único
@@ -21,60 +20,73 @@ não inclui backups, senhas, banco, código do backend nem ferramentas de tercei
 Sem assinatura digital: distribuição final e assinatura cabem ao coordenador.
 
 Para desenvolvimento: `installer/.venv/Scripts/python.exe -m installer.app`.
-Smoke do EXE: `TimeDeFora-Instalar.exe --self-test` (código de saída 0; sem instalar,
+Smoke do EXE: `TimeDeFora-Backup.exe --self-test` (código de saída 0; sem instalar,
 abrir janela ou iniciar serviços; confere Qt, recursos empacotados, cofre e DPAPI sintético).
 Para testes: `installer/.venv/Scripts/python.exe -m pytest installer/tests -q`.
 Para capturar telas: `installer/.venv/Scripts/python.exe -m installer.capture_screens`.
 As capturas em `screenshots/` são da interface real com dados fictícios, sem instalação.
 
+## Backup Sistema e Full (card #342)
+
+| Modo | Entra |
+|---|---|
+| **Sistema** (padrão) | `%LOCALAPPDATA%\Timedefora` (com mídia e avatares; sem venvs e logs), `agent/config.json`, `agent/data`, `backend/.env`, `.ssh`, `.config`, `.cloudflared`, `.gitconfig`, bundle do código, versões dos venvs |
+| **Full** | Sistema + Orca (`AppData\Roaming\orca`, `.orca`), perfis Claude/Codex/AGY e pastas da equipe na raiz. Exige o Orca fechado |
+
+- Um arquivo `TimeDeFora-<modo>-<data>.tdfbackup`, **inteiro cifrado** (AES-256-GCM, PBKDF2-SHA256
+  600 mil iterações). Só a senha abre; nada depende do Windows antigo. **Sem a senha não há recuperação.**
+- Os `.dpapi` (inclusive PSN e credencial do PS4) são abertos em memória e recifrados para o usuário novo.
+- A restauração confere o arquivo inteiro (senha, integridade, modo) antes de gravar, preserva arquivos
+  mais novos e exige confirmação para substituir existentes. Sistema nunca grava dados do Orca.
+- Somente destino local (rede é recusada). **O banco (Supabase) não entra**, e os dois painéis avisam.
+- Parte esperada ausente, atalho ou arquivo só na nuvem ignorado: o backup sai marcado como
+  **parcial**, com a lista no resultado, no histórico, na restauração e no relatório.
+- O bundle do código é montado no `%TEMP%` local; no disco de destino só existe conteúdo cifrado.
+- Firewall: somente entrada UDP, rede Privada, para o `python.exe` do agente.
+- Ao final, `relatorio-restauracao.txt` em `Timedefora` lista API, agente, versões dos venvs, tarefas,
+  firewall, PSN, certificado COMODO e mídia, mais o que é manual (`gh auth login`, logins do Orca/AGY).
+- Pastas do formato antigo (`Salvar-Tudo.ps1`, com `MANIFESTO.sha256`) continuam restauráveis.
+
 ## Usar em um PC limpo / VM
 
 1. Criar VM Windows 10/11 x64 com usuário de nome diferente da origem. Instalar o
    Instalador de Aplicativo da Microsoft Store se `winget` não estiver disponível.
-2. Copiar o EXE e uma pasta de backup íntegra para um disco separado. A pasta de backup
-   deve ficar fora da raiz escolhida e fora do perfil do usuário. Fechar Orca por completo.
+2. Levar o `TimeDeFora-Backup.exe` e o `.tdfbackup` num disco externo. O backup deve ficar fora
+   da raiz escolhida e fora do perfil do usuário.
 3. Abrir o EXE como o usuário que executará o Time de Fora. Não usar credenciais de outro
-   administrador: o DPAPI e a tarefa ficam vinculados ao usuário que abre o assistente.
-4. Escolher **Preparar um novo PC** ou **Restaurar um backup**. Ambos executam a preparação
-   completa a partir do backup. Escolher uma raiz existente na VM (`E:\LocadoraOnline`
-   é apenas o padrão), informar a pasta e a senha do cofre, conferir as substituições.
-5. Acompanhar as etapas. Winget/powercfg podem exigir elevação; erros ficam na etapa e
-   permitem repetir após corrigir permissões. O assistente não reinicia nem mata serviços.
-6. Conferir `/health` local, abrir o painel em `http://127.0.0.1:8770/`, sair e entrar no
-   Windows para validar a tarefa **Time de Fora - Iniciar**. Os serviços só são iniciados
-   quando o fluxo chega à etapa de início; testes deste repositório nunca a executam.
+   administrador: o DPAPI e a tarefa ficam vinculados ao usuário que abre o aplicativo.
+4. No painel **Restaurar backup**: escolher modo, arquivo, pasta do Time de Fora e senha; conferir
+   a confirmação com o número de arquivos novos, substituídos e preservados.
+5. Acompanhar as etapas. Winget, powercfg e o firewall podem pedir elevação; erros ficam na etapa e
+   permitem repetir. O aplicativo não reinicia nem mata serviços.
+6. Ler a conferência final, abrir o painel em `http://127.0.0.1:8770/`, sair e entrar no Windows
+   para validar a tarefa **Time de Fora - Iniciar**.
 7. Refazer logins, conectores e drivers indicados no resumo. Validar hardware somente
    com autorização do owner. Um teste em VM não comprova funcionamento em console real.
 
-Para **Salvar tudo**, escolher pasta nova e vazia em outro disco, criar e confirmar senha
-de 12 caracteres ou mais. Venvs, logs, caches e mídia são excluídos como no backup padrão
-legado. O cofre é verificado imediatamente e o manifesto é a última escrita.
-Se o salvamento falhar, **Tentar de novo** repete a cópia sem apagar a origem; se fechar
-o aplicativo, use outra pasta vazia para uma nova tentativa.
-
 ## Compatibilidade e segurança
 
-- Formato `TDFV1`: cabeçalho de 5 bytes, HMAC-SHA256 de 32 bytes sobre salt+IV+ciphertext,
+- Formato antigo (somente restauração) `TDFV1`: cabeçalho de 5 bytes, HMAC-SHA256 de 32 bytes sobre salt+IV+ciphertext,
   salt de 16, IV de 16, AES-256-CBC com PKCS7. PBKDF2-SHA256, 600000 iterações, 64 bytes
   separados em chave AES e HMAC. JSON UTF-8. Vetor público gerado pelo `Cofre.ps1` original
   e teste bidirecional real com Windows PowerShell, incluindo Unicode e DPAPI CurrentUser.
 - `.dpapi` é o hexadecimal do CryptProtectData aplicado a UTF-16LE, compatível com
   `Get-Content | ConvertTo-SecureString` no Windows PowerShell 5.1. Não usa PowerShell 7
   nem exibe valores. Senhas ficam apenas em memória e não vão para argumentos de processos.
-- A pasta completa contém SSH, sessões e configurações de contas como no Salvar-Tudo.ps1:
-  **o cofre protege os valores `.dpapi`, não cifra a pasta inteira**. Guarde-a em volume
-  protegido. Não envie backups, manifesto real nem arquivos de contas para Git/PR.
-- Manifesto obrigatório: rejeita diferenças, arquivos extras, duplicatas, caminhos que
-  escapam da pasta, symlinks e junctions. SHA-256 detecta corrupção; não autentica um backup
-  malicioso. Use somente cópias de origem confiável: scripts restaurados serão executados.
+- Pasta no formato antigo contém SSH e sessões **em claro** (o cofre só protege os `.dpapi`):
+  guarde-a em volume protegido ou gere um `.tdfbackup`, que é cifrado por inteiro.
+- Manifesto obrigatório no formato antigo: rejeita diferenças, arquivos extras, duplicatas, caminhos
+  que escapam da pasta, symlinks e junctions. Use somente cópias de origem confiável: scripts
+  restaurados serão executados.
+- Links e junctions nas pastas de origem não são seguidos; o resumo informa quantos ficaram fora.
 - O Salvar-Tudo.ps1 de referência adiciona a última linha de `salvar-tudo.log` depois de
   gerar o manifesto. Esses backups legados apresentam hash inconsistente e são recusados.
   Gere uma nova cópia íntegra na origem; o instalador não ignora nem corrige hashes sozinho.
-- A restauração usa robocopy com `/XO`, sem `/MIR` nem exclusões de destino: arquivos
+- A restauração de pasta antiga usa robocopy com `/XO`, sem `/MIR` nem exclusões de destino: arquivos
   mais novos no destino são preservados. Arquivos avulsos de perfil seguem a mesma regra
   por data de modificação; arquivos ausentes, iguais ou mais antigos podem ser copiados.
-  O modo Salvar tudo mantém a cópia padrão, sem `/XO`. As etapas posteriores continuam
-  recriando DPAPI do cofre e ajustando caminhos nas configurações. Prefira PC novo e
+  As etapas posteriores continuam
+  recriando DPAPI e ajustando caminhos nas configurações. Prefira PC novo e
   mantenha cópia do destino.
 - O ajuste de caminhos preserva BOM (ou sua ausência), UTF-16 LE/BE e quebras de linha
   originais por gravação em bytes; em JSON modifica somente os tokens de texto afetados,
@@ -89,8 +101,8 @@ o aplicativo, use outra pasta vazia para uma nova tentativa.
 ## Logins PSN e ferramentas de console (card #333)
 
 - O agente cifra `agent/data/psn_accounts.json.dpapi` e `psn_app_accounts.json.dpapi` para o
-  usuário do Windows. **Salvar tudo** decifra em memória e os grava dentro do `segredos.tdfvault`
-  (entradas `psn-agent-accounts.dpapi` e `psn-agent-app-accounts.dpapi`, formato TDFV1 inalterado).
+  usuário do Windows. **Criar backup** decifra em memória e os grava dentro do arquivo cifrado
+  (entradas `psn-agent-accounts.dpapi` e `psn-agent-app-accounts.dpapi`).
   A restauração os recifra para o usuário novo depois do clone. Login que já abre no PC prevalece;
   arquivo que não abre é renomeado para `*.ilegivel-*`, nunca apagado. Nada em claro vai para
   disco, log ou argumento de processo.
@@ -114,8 +126,5 @@ elevação, logon e hardware permanece pendente até QA independente.
 Referências de implementação: [Qt: threads e sinais](https://doc.qt.io/qtforpython-6/examples/example_widgets_thread_signals.html)
 e [PyInstaller: onefile e dados adicionais](https://www.pyinstaller.org/en/stable/usage.html).
 
-![Boas-vindas](screenshots/01-boas-vindas.png)
-![Pastas](screenshots/02-restaurar.png)
-![Salvar](screenshots/03-salvar.png)
-![Progresso](screenshots/04-progresso.png)
-![Resumo](screenshots/05-resumo.png)
+![Modo Sistema](screenshots/janela-sistema.png)
+![Modo Full](screenshots/janela-full.png)

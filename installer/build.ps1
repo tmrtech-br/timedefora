@@ -13,7 +13,7 @@ try {
         & $python -m pytest tests -q
         if ($LASTEXITCODE -ne 0) { throw 'Testes do instalador falharam.' }
     }
-    & $python -m PyInstaller --noconfirm --clean --onefile --windowed --name TimeDeFora-Instalar --paths .. --add-data 'register-startup.ps1:installer' --add-data 'start-system.ps1:installer' launch.py
+    & $python -m PyInstaller --noconfirm --clean --onefile --windowed --name TimeDeFora-Backup --paths .. --add-data 'register-startup.ps1:installer' --add-data 'start-system.ps1:installer' --add-data 'firewall.ps1:installer' launch.py
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar executavel.' }
-    Get-FileHash -Algorithm SHA256 'dist\TimeDeFora-Instalar.exe'
+    Get-FileHash -Algorithm SHA256 'dist\TimeDeFora-Backup.exe'
 } finally { Pop-Location }
