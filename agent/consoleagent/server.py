@@ -10,7 +10,7 @@ import hmac
 import weakref
 import asyncio
 import threading
-from .telemetry import event
+from .telemetry import event, stage_context as lifecycle_context
 import importlib.util
 import logging
 import json
@@ -578,30 +578,65 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                                 reservation_id=body.get('reservation_id') or (job.reservation_id if job else ''),
                                 session_id=sid)
             event('stop.requested', **stop_context)
+        stage_context = None
+        if action in ('stream/start', 'stream/stop', 'disconnect'):
+            current = existing_rt(console_id, body)
+            stage_context = dict(console_id=console_id, session_id=sid,
+                                 generation=getattr(current, 'video_generation', None))
+            stage_start = time.monotonic()
+            stage_result = 'exception'
+            event('stream.' + action.replace('/', '_') + '.started', **stage_context)
+        context_token = lifecycle_context.set(stage_context) if stage_context is not None else None
         try:
             res = await run_in_threadpool(handle, console_id, action, body)
+            if stage_context is not None:
+                stage_result = 'ok' if isinstance(res, dict) and res.get('ok') else 'refused'
         except Exception:
             if action not in ('stream/stop', 'disconnect'):
                 raise
             log.warning('Falha ao encerrar conexão remota.')
             res = _result(False, 'Não foi possível confirmar o encerramento da conexão remota.', 'error')
-        if stop_context is not None:
-            event('stop.finished', **stop_context, result='ok' if res['ok'] else 'refused')
+        finally:
+            if context_token is not None:
+                lifecycle_context.reset(context_token)
+            if stage_context is not None:
+                event('stream.' + action.replace('/', '_') + '.finished', **stage_context,
+                      result=stage_result, duration_ms=int((time.monotonic() - stage_start) * 1000))
+        close_started = time.monotonic()
+        close_result = 'skipped'
+        if stage_context is not None:
+            event('stream.video_close.started', **stage_context)
         try:
             if action in ('input/revoke', 'stream/stop') and res['ok']:
                 await hub.close(console_id, sid or None)          # vídeo acompanha o controle
+                close_result = 'ok'
             elif action == 'disconnect' and res['ok'] and peer is not None and hub.peers.get(console_id) is peer:
                 await hub.close(console_id)
+                close_result = 'ok'
         except Exception:
+            close_result = 'exception'
             res = _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
+        finally:
+            if stage_context is not None:
+                event('stream.video_close.finished', **stage_context, result=close_result,
+                      duration_ms=int((time.monotonic() - close_started) * 1000))
         if action in ('stream/stop', 'disconnect') and res['ok']:
+            confirm_started = time.monotonic()
+            confirm_result = 'ok'
+            event('stream.confirm_close.started', **stage_context)
             try:
                 current = existing_rt(console_id, body)
                 for alias, runtime in list(runtimes.items()):
                     if runtime is current:
                         await hub.confirm_closed(alias, sid or None)
             except Exception:
+                confirm_result = 'exception'
                 res = _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
+            finally:
+                event('stream.confirm_close.finished', **stage_context, result=confirm_result,
+                      duration_ms=int((time.monotonic() - confirm_started) * 1000))
+        if stop_context is not None:
+            event('stop.finished', **stop_context, result='ok' if res['ok'] else 'refused')
         return res
 
     async def _webrtc(console_id: str, sid: str, offer: dict, body: dict):

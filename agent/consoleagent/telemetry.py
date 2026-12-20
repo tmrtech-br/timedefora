@@ -2,6 +2,7 @@
 import asyncio
 import atexit
 import copy
+from contextvars import ContextVar
 import logging
 import math
 from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
@@ -13,6 +14,7 @@ import threading
 import time
 
 LOG = logging.getLogger('consoleagent.lifecycle')
+stage_context = ContextVar('lifecycle_stage_context', default=None)
 _lock = threading.RLock()
 _listener = None
 _queue_handler = None
@@ -249,10 +251,15 @@ def _label(value, limit=80):
     return re.sub(r'[^a-zA-Z0-9_-]', '', str(value or ''))[:limit] or '-'
 
 
-def event(action, *, console_id='', slug='', reservation_id='', session_id='', result=''):
+def event(action, *, console_id='', slug='', reservation_id='', session_id='', result='', generation=None, duration_ms=None):
+    extra = ''
+    if type(generation) is int and generation >= 0:
+        extra += ' generation=' + str(generation)
+    if type(duration_ms) is int and duration_ms >= 0:
+        extra += ' duration_ms=' + str(duration_ms)
     LOG.info('event=%s console_id=%s slug=%s reservation=%s session=%s result=%s',
              action, _label(console_id), _label(slug), _label(reservation_id, 8),
-             _label(session_id, 8), _label(result))
+             _label(session_id, 8), _label(result) + extra)
 
 
 def profile_observed(result, names):

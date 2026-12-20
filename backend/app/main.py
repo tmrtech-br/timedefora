@@ -1,6 +1,7 @@
 """LocaPlay API — FastAPI + PostgreSQL/Supabase."""
 import logging
 import uuid
+from uvicorn.logging import AccessFormatter
 from contextlib import asynccontextmanager
 from time import monotonic
 
@@ -32,6 +33,17 @@ from .routers.me import MEDIA_DIR
 from .services import maintenance
 
 log = logging.getLogger('locaplay')
+
+# Uvicorn configura seus handlers antes de importar a aplicação. Preserva os
+# handlers e a retenção existentes, acrescentando data e hora ao access log.
+def _configure_access_logging():
+    for handler in logging.getLogger('uvicorn.access').handlers:
+        handler.setFormatter(AccessFormatter(
+            '%(asctime)s %(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s',
+            datefmt='%Y-%m-%d %H:%M:%S', use_colors=False))
+
+
+_configure_access_logging()
 SLOW_REQUEST_SECONDS = 1.0
 CSRF_EXEMPT_PREFIXES = ('/webhooks/', '/agents/')
 
@@ -118,6 +130,7 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_cr
 
 
 def pool_unavailable_response(request: Request):
+    request.state.video_failure_origin = 'db_pool'
     response = JSONResponse({'code': 'db_pool_exhausted',
                              'detail': 'Banco temporariamente ocupado. Tente novamente em instantes.'},
                             status_code=503, headers={'Retry-After': '1', 'Cache-Control': 'no-store'})
@@ -176,6 +189,7 @@ async def security_middleware(request: Request, call_next):
     if not (superadmin or superadmin_mfa_session) and request.method != 'OPTIONS' and (request.method, path) not in MAINTENANCE_OPEN:
         current = await run_in_threadpool(_timed_maintenance_status, monotonic())
     if current and current['state'] == 'active':
+        request.state.video_failure_origin = 'maintenance'
         if request.method == 'GET' and path == '/me/session':
             response = JSONResponse({'authenticated': bool(principal)})
         else:
@@ -219,6 +233,10 @@ async def slow_request_middleware(request: Request, call_next):
         return response
     finally:
         elapsed = monotonic() - started
+        if request.method == 'POST' and request.url.path.startswith('/sessions/') and request.url.path.endswith('/webrtc'):
+            origin = getattr(request.state, 'video_failure_origin', 'unknown' if status == 503 else 'none')
+            log.info('event=webrtc.request status=%d origin=%s duration_ms=%d',
+                     status, origin, round(elapsed * 1000))
         if elapsed >= SLOW_REQUEST_SECONDS:
             route = getattr(request.scope.get('route'), 'path', None) or '<unmatched>'
             log.warning('Requisição lenta: method=%s route=%s status=%d duration_ms=%d',
@@ -233,6 +251,8 @@ def _record_capacity_rejection(path, error):
 
 @app.exception_handler(AppError)
 async def app_error(request: Request, exc: AppError):
+    if exc.status == 503:
+        request.state.video_failure_origin = exc.code if exc.code in ('video_unavailable', 'db_pool_exhausted') else 'application'
     try:
         validate_text((exc.message, exc.code, exc.extra))
     except AppError:
