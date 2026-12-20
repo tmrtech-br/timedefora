@@ -3477,7 +3477,7 @@ def policies(p: Principal = Depends(ADMIN)):
 class PolicyIn(BaseModel):
     kind: str
     version: str = Field(min_length=1, max_length=60)
-    title: str = Field(min_length=3, max_length=200)
+    title: str = Field(min_length=1, max_length=200)
     body: str = Field(min_length=20, max_length=50000)
     publish: bool = True
     requires_legal_review: bool = False

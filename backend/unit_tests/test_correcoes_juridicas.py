@@ -381,39 +381,38 @@ def test_pre_migration_113_compatibility(monkeypatch):
     assert 'request_kind' not in inserted[0]
 
 
-def test_settlement_held_while_cancel_or_refund_pending(monkeypatch):
-    for pending_table in ('cancellation_requests', 'refunds'):
-        writes = []
-        reconciled = []
+def test_settlement_held_while_cancel_pending(monkeypatch):
+    writes = []
+    reconciled = []
 
-        def fake_one(conn, query, args):
-            if 'from reservations' in query:
-                return dict(id='r', owner_user_id='o', owner_share_bps=3000, total_cents=2000)
-            if 'from game_sessions' in query:
-                return dict(id='s', ended_at=True, end_reason='time_up')
-            if 'from owner_settlements' in query and not query.lstrip().startswith('insert'):
-                return dict(id='st', status='eligible', owner_cents=600)
-            if 'sum(' in query and 'refunds' in query:
-                return dict(refunded_cents=0)
-            if 'from payments' in query:
-                return {'?column?': 1}
-            if query.lstrip().startswith('insert'):
-                writes.append(args)
-                return dict(id='st')
-            raise AssertionError(query)
+    def fake_one(conn, query, args):
+        if 'from reservations' in query:
+            return dict(id='r', owner_user_id='o', owner_share_bps=3000, total_cents=2000)
+        if 'from game_sessions' in query:
+            return dict(id='s', ended_at=True, end_reason='time_up')
+        if 'from owner_settlements' in query and not query.lstrip().startswith('insert'):
+            return dict(id='st', status='eligible', owner_cents=600)
+        if 'sum(' in query and 'refunds' in query:
+            return dict(refunded_cents=0)
+        if 'from payments' in query:
+            return {'?column?': 1}
+        if query.lstrip().startswith('insert'):
+            writes.append(args)
+            return dict(id='st')
+        raise AssertionError(query)
 
-        def fake_execute(query, args=()):
-            if f'from {pending_table}' in query:
-                return SimpleNamespace(fetchall=lambda: [{'?column?': 1}])
-            return SimpleNamespace(fetchall=lambda: [])
+    def fake_execute(query, args=()):
+        if 'from cancellation_requests' in query:
+            return SimpleNamespace(fetchall=lambda: [{'?column?': 1}])
+        return SimpleNamespace(fetchall=lambda: [])
 
-        monkeypatch.setattr(owner_settlements, 'one', fake_one)
-        monkeypatch.setattr(owner_settlements, 'all_', lambda *a: [])
-        monkeypatch.setattr(owner_settlements, 'audit_event', lambda *a, **k: None)
-        monkeypatch.setattr(owner_payouts, 'cancel_stale', lambda conn, **kw: reconciled.append(kw))
-        owner_settlements.refresh(SimpleNamespace(execute=fake_execute), 'r')
-        assert writes[-1][-1] == 'held'
-        assert reconciled == [{'settlement_id': 'st'}]
+    monkeypatch.setattr(owner_settlements, 'one', fake_one)
+    monkeypatch.setattr(owner_settlements, 'all_', lambda *a: [])
+    monkeypatch.setattr(owner_settlements, 'audit_event', lambda *a, **k: None)
+    monkeypatch.setattr(owner_payouts, 'cancel_stale', lambda conn, **kw: reconciled.append(kw))
+    owner_settlements.refresh(SimpleNamespace(execute=fake_execute), 'r')
+    assert writes[-1][-1] == 'held'
+    assert reconciled == [{'settlement_id': 'st'}]
 
 
 def test_admin_decide_ends_active_session_on_approve_and_refreshes_settlement(monkeypatch):

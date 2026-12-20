@@ -405,7 +405,7 @@ def test_register_and_access_cannot_reactivate_deleted_account(world):
     user = make_user('cannot_revive')
     request(user)
     data = {'full_name': 'New Person', 'username': 'different_name', 'email': '  ' + user['email'].upper() + ' ',
-        'password': 'NewStrongPassword123', 'password_confirm': 'NewStrongPassword123', 'accept_terms': True, 'accept_privacy': True}
+        'password': 'NewStrongPassword123', 'password_confirm': 'NewStrongPassword123', 'accept_terms': True, 'accept_privacy': True, 'confirm_adult': True}
     with pytest.raises(AppError) as exc: auth.register(data, '127.0.0.1', 'test')
     assert exc.value.code == 'email_unavailable'
     with pytest.raises(psycopg.errors.CheckViolation):

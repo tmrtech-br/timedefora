@@ -21,6 +21,7 @@ def financial(postgres, monkeypatch):
             add column end_reason text;
         create table service_incidents (reservation_id uuid, resolved_at timestamptz,
             owner_fault text, owner_approved_cents integer);
+        create table cancellation_requests (reservation_id uuid, status text);
         create table owner_settlements (id uuid primary key default gen_random_uuid(),
             session_id uuid, reservation_id uuid unique, owner_user_id uuid,
             base_cents integer, owner_share_bps integer, owner_cents integer,
