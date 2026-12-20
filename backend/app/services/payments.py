@@ -312,6 +312,8 @@ def _hold_reversed_refund(conn, p, rf, *, sent=False, pid=None, own_unsent=False
     conn.execute('''update refunds set status=%s, error=%s, attempt_until=null,
                     provider_refund_id=coalesce(%s, provider_refund_id) where id=%s''',
                  (status, reason, pid, rf['id']))
+    if status == 'failed':
+        owner_settlements.refresh(conn, p['reservation_id'])
     audit_event(conn, 'refund.payment_reversed', 'refunds', rf['id'], reason=reason,
                 details={'payment_status': p['status'], 'refund_status': status,
                          'idempotency_key': f"refund-{rf['id']}"})
@@ -354,9 +356,15 @@ def _dispatch_refund(refund_id):
         pid = provider.refund(p['provider_payment_id'] or str(p['id']), rf['amount_cents'], f"refund-{rf['id']}")
     except AppError as error:
         with tx() as conn:
-            conn.execute('''update refunds set status=%s, error=%s where id=%s and attempt_until=%s''',
-                         ('failed' if error.code == 'mp_refund_error' else 'processing',
-                          error.message, rf['id'], rf['attempt_until']))
+            if error.code == 'mp_refund_error':
+                _lock_payment_reservation(conn, p['id'])
+            updated = conn.execute(
+                '''update refunds set status=%s, error=%s where id=%s and attempt_until=%s returning id''',
+                ('failed' if error.code == 'mp_refund_error' else 'processing',
+                 error.message, rf['id'], rf['attempt_until']),
+            ).fetchone()
+            if error.code == 'mp_refund_error' and updated:
+                owner_settlements.refresh(conn, p['reservation_id'])
             if error.code == 'mp_refund_unknown':
                 # Sem coluna nova: idade do compromisso limita os replays de
                 # respostas não confirmadas, preservando linha/chave/saldo.

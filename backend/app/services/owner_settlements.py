@@ -43,9 +43,15 @@ def refresh(conn, reservation_id) -> None:
         where reservation_id=%s
     ''', (reservation_id,))
     pending_cancel = bool(conn.execute('''
-        select 1 from cancellation_requests
-        where reservation_id=%s and status='requested' limit 1
-    ''', (reservation_id,)).fetchall())
+        select 1 from cancellation_requests cr
+        where cr.reservation_id=%s and (
+            cr.status='requested'
+            or (cr.status='approved' and exists (
+                select 1 from refunds rf join payments p on p.id=rf.payment_id
+                where p.reservation_id=%s and rf.status in ('requested', 'processing')
+            ))
+        ) limit 1
+    ''', (reservation_id, reservation_id)).fetchall())
     payment = one(conn, '''
         select 1 from payments where reservation_id=%s and status='approved'
     ''', (reservation_id,))

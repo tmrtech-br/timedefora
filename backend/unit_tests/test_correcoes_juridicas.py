@@ -12,7 +12,7 @@ from app.core import timeutil
 from app.core.deps import Principal
 from app.core.errors import AppError
 from app.routers import admin, me, play
-from app.services import ai_assist, ai_chat, auth, legal, owner_payouts, owner_settlements, owners, spectator_authority
+from app.services import ai_assist, ai_chat, auth, legal, owner_payouts, owner_settlements, owners, payments, spectator_authority
 from app.services.settings_store import DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -381,38 +381,104 @@ def test_pre_migration_113_compatibility(monkeypatch):
     assert 'request_kind' not in inserted[0]
 
 
-def test_settlement_held_while_cancel_pending(monkeypatch):
-    writes = []
-    reconciled = []
+def test_settlement_held_while_cancel_or_approved_refund_pending(monkeypatch):
+    # Cobre: (a) pedido requested retém repasse; (b) pedido approved com estorno requested/processing continua retendo;
+    # (c) consulta exige vínculo com cancellation_requests (preservando BUG-287 quando não há pedido).
+    for scenario in ('requested_cancel', 'approved_with_pending_refund'):
+        writes = []
+        reconciled = []
+        executed_sql = []
 
-    def fake_one(conn, query, args):
-        if 'from reservations' in query:
-            return dict(id='r', owner_user_id='o', owner_share_bps=3000, total_cents=2000)
-        if 'from game_sessions' in query:
-            return dict(id='s', ended_at=True, end_reason='time_up')
-        if 'from owner_settlements' in query and not query.lstrip().startswith('insert'):
-            return dict(id='st', status='eligible', owner_cents=600)
-        if 'sum(' in query and 'refunds' in query:
-            return dict(refunded_cents=0)
-        if 'from payments' in query:
-            return {'?column?': 1}
-        if query.lstrip().startswith('insert'):
-            writes.append(args)
-            return dict(id='st')
-        raise AssertionError(query)
+        def fake_one(conn, query, args):
+            if 'from reservations' in query:
+                return dict(id='r', owner_user_id='o', owner_share_bps=3000, total_cents=2000)
+            if 'from game_sessions' in query:
+                return dict(id='s', ended_at=True, end_reason='time_up')
+            if 'from owner_settlements' in query and not query.lstrip().startswith('insert'):
+                return dict(id='st', status='eligible', owner_cents=600)
+            if 'sum(' in query and 'refunds' in query:
+                return dict(refunded_cents=0)
+            if 'from payments' in query:
+                return {'?column?': 1}
+            if query.lstrip().startswith('insert'):
+                writes.append(args)
+                return dict(id='st')
+            raise AssertionError(query)
 
-    def fake_execute(query, args=()):
-        if 'from cancellation_requests' in query:
-            return SimpleNamespace(fetchall=lambda: [{'?column?': 1}])
-        return SimpleNamespace(fetchall=lambda: [])
+        def fake_execute(query, args=()):
+            executed_sql.append(query)
+            if 'from cancellation_requests' in query:
+                if scenario == 'approved_with_pending_refund':
+                    assert "cr.status='approved'" in query
+                    assert "rf.status in ('requested', 'processing')" in query
+                return SimpleNamespace(fetchall=lambda: [{'?column?': 1}])
+            return SimpleNamespace(fetchall=lambda: [])
 
-    monkeypatch.setattr(owner_settlements, 'one', fake_one)
-    monkeypatch.setattr(owner_settlements, 'all_', lambda *a: [])
-    monkeypatch.setattr(owner_settlements, 'audit_event', lambda *a, **k: None)
-    monkeypatch.setattr(owner_payouts, 'cancel_stale', lambda conn, **kw: reconciled.append(kw))
-    owner_settlements.refresh(SimpleNamespace(execute=fake_execute), 'r')
-    assert writes[-1][-1] == 'held'
-    assert reconciled == [{'settlement_id': 'st'}]
+        monkeypatch.setattr(owner_settlements, 'one', fake_one)
+        monkeypatch.setattr(owner_settlements, 'all_', lambda *a: [])
+        monkeypatch.setattr(owner_settlements, 'audit_event', lambda *a, **k: None)
+        monkeypatch.setattr(owner_payouts, 'cancel_stale', lambda conn, **kw: reconciled.append(kw))
+        owner_settlements.refresh(SimpleNamespace(execute=fake_execute), 'r')
+        assert writes[-1][-1] == 'held'
+        assert reconciled == [{'settlement_id': 'st'}]
+        assert any('from cancellation_requests' in q for q in executed_sql)
+
+
+def test_failed_refund_recalculates_owner_settlement(monkeypatch):
+    # 1. _hold_reversed_refund quando marca failed recalcula owner_settlements antes de auditar
+    events = []
+
+    class FakeConn:
+        def execute(self, query, args=()):
+            if 'update refunds' in query:
+                events.append(('refund_updated', args[0]))
+                return SimpleNamespace(fetchone=lambda: {'id': 'rf-1'})
+            return SimpleNamespace(fetchone=lambda: None)
+
+    monkeypatch.setattr(payments.owner_settlements, 'refresh', lambda conn, rid: events.append(('refresh', rid)))
+    monkeypatch.setattr(payments, 'audit_event', lambda conn, action, *a, **k: events.append(('audit', action)))
+    payments._hold_reversed_refund(
+        FakeConn(),
+        {'id': 'p-1', 'reservation_id': 'r-1', 'status': 'rejected'},
+        {'id': 'rf-1', 'status': 'requested'},
+    )
+    assert events == [('refund_updated', 'failed'), ('refresh', 'r-1'), ('audit', 'refund.payment_reversed')]
+
+    # 2. _dispatch_refund em mp_refund_error marca failed e recalcula owner_settlements
+    events.clear()
+    rf_row = {'id': 'rf-2', 'payment_id': 'p-2', 'amount_cents': 1000, 'status': 'processing', 'attempt_until': 't1'}
+    pay_row = {'id': 'p-2', 'reservation_id': 'r-2', 'status': 'approved', 'provider': 'mercadopago', 'provider_payment_id': 'mp-1'}
+
+    class DispatchConn:
+        status = 'requested'
+
+        def execute(self, query, args=()):
+            if 'select payment_id from refunds' in query:
+                return SimpleNamespace(fetchone=lambda: {'payment_id': 'p-2'})
+            if 'select * from payments' in query:
+                return SimpleNamespace(fetchone=lambda: pay_row)
+            if 'select * from refunds' in query:
+                return SimpleNamespace(fetchone=lambda: {'id': 'rf-2', 'status': self.status, 'attempt_until': 't1'})
+            if "update refunds set status='processing'" in query:
+                DispatchConn.status = 'processing'
+                return SimpleNamespace(fetchone=lambda: rf_row)
+            if 'update refunds set status=%s' in query:
+                DispatchConn.status = args[0]
+                events.append(('refund_updated', args[0]))
+                return SimpleNamespace(fetchone=lambda: {'id': 'rf-2'})
+            return SimpleNamespace(fetchone=lambda: None)
+
+    monkeypatch.setattr(payments, 'tx', lambda: nullcontext(DispatchConn()))
+    monkeypatch.setattr(payments, '_lock_payment_reservation', lambda conn, pid: events.append(('lock_res', pid)) or {'id': 'r-2'})
+    monkeypatch.setattr(
+        payments,
+        'get_provider',
+        lambda name: SimpleNamespace(refund=lambda *a: (_ for _ in ()).throw(AppError(502, 'mp_refund_error', 'Recusado'))),
+    )
+    assert payments._dispatch_refund('rf-2') is False
+    assert ('refund_updated', 'failed') in events
+    assert ('refresh', 'r-2') in events
+    assert events.index(('refund_updated', 'failed')) < events.index(('refresh', 'r-2'))
 
 
 def test_admin_decide_ends_active_session_on_approve_and_refreshes_settlement(monkeypatch):
