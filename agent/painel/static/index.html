@@ -510,7 +510,7 @@ function pintarServicos(lista) {
     const hist = $('[data-k=hist]', el), h = s.historico || {};
     hist.className = 'hist' + (h.instavel ? ' alerta' : '');
     hist.textContent = !h.ultimo ? 'Sem quedas desde que o painel abriu.' : ({ queda: 'Caiu há ', volta: 'Voltou há ', reinicio: 'Reiniciou há ' }[h.ultimo.tipo] || '') + tempoLigado(h.ultimo.ha_s) + (h.recentes > 1 ? ` · ${h.recentes} em 30 min` : '') + '.';
-    const rodando = s.pids.length > 0;
+    const rodando = s.pids.length > 0 || (s.id === 'api' && s.respondendo === true);
     el.querySelector('[data-a=iniciar]').disabled = ocupado || rodando;
     el.querySelector('[data-a=reiniciar]').disabled = ocupado;
     el.querySelector('[data-a=parar]').disabled = ocupado || !rodando;

@@ -101,6 +101,7 @@ def test_snapshot_reports_stopped_api_as_error(monkeypatch):
     monkeypatch.setattr(services, 'used_services', lambda: services.SERVICES)
     monkeypatch.setattr(services, 'find_processes', lambda s: [])
     monkeypatch.setattr(services, 'api_watchers', lambda: [])
+    monkeypatch.setattr(services, '_http_ok', lambda _: (False, 'offline'))
     monkeypatch.setattr(services, 'session_state', lambda: {'ativa': False, 'medicao': None, 'ultima_medicao_s': None})
     snap = services.snapshot()
     by = {s['id']: s for s in snap['servicos']}
