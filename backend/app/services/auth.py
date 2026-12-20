@@ -208,7 +208,7 @@ def login(email: str, password: str, ip: str, ua: str) -> tuple[dict, str, bool]
                 notifications.notify(conn, str(user['id']), 'new_login', {'ip': ip, 'quando': timeutil.fmt(n)},
                                      dedupe=f'login:{user["id"]}:{ip}', template='security_alert', in_app=True)
             return user, token, mfa
-    if user['status'] == 'suspended':
+    if ok and user['status'] == 'suspended':
         raise AppError(403, 'account_suspended', 'Conta suspensa. Entre em contato com o suporte.')
     raise generic
 

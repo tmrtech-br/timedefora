@@ -304,3 +304,91 @@ def test_login_nao_cria_sessao_com_senha_anterior_ao_reset(monkeypatch):
         assert future.result(timeout=10) == 401
     with tx() as conn:
         assert one(conn, 'select count(*) n from auth_sessions where user_id=%s and revoked_at is null', (user['id'],))['n'] == 0
+
+
+def test_login_conta_suspensa_so_informa_suspensao_com_senha_correta(freeze):
+    freeze(at(1, 10))
+    normal = make_user('normal436')
+    suspended = make_user('suspensa436')
+    with tx() as conn:
+        conn.execute("update users set status='suspended', suspended_reason='Teste' where id=%s", (suspended['id'],))
+
+    api = Api()
+    wrong_missing = api.post('/auth/login', json={'email': 'naoexiste436@x.com', 'password': 'errada'})
+    wrong_normal = api.post('/auth/login', json={'email': normal['email'], 'password': 'errada'})
+    wrong_suspended = api.post('/auth/login', json={'email': suspended['email'], 'password': 'errada'})
+
+    expected_invalid = {'detail': 'E-mail ou senha incorretos.', 'code': 'invalid_credentials'}
+    for resp in (wrong_missing, wrong_normal, wrong_suspended):
+        assert resp.status_code == 401
+        assert resp.json() == expected_invalid
+        assert 'set-cookie' not in resp.headers
+
+    with tx() as conn:
+        assert one(conn, 'select failed_login_count from users where id=%s', (normal['id'],))['failed_login_count'] == 1
+        assert one(conn, 'select failed_login_count from users where id=%s', (suspended['id'],))['failed_login_count'] == 1
+        assert one(conn, 'select count(*) n from auth_sessions where user_id=%s', (suspended['id'],))['n'] == 0
+
+    right_suspended = api.post('/auth/login', json={'email': suspended['email'], 'password': suspended['password']})
+    assert right_suspended.status_code == 403
+    assert right_suspended.json() == {'detail': 'Conta suspensa. Entre em contato com o suporte.', 'code': 'account_suspended'}
+    assert 'set-cookie' not in right_suspended.headers
+    with tx() as conn:
+        row = one(conn, 'select failed_login_count, locked_until from users where id=%s', (suspended['id'],))
+        assert row['failed_login_count'] == 1 and row['locked_until'] is None
+        assert one(conn, 'select count(*) n from auth_sessions where user_id=%s', (suspended['id'],))['n'] == 0
+
+    right_normal = Api().post('/auth/login', json={'email': normal['email'], 'password': normal['password']})
+    assert right_normal.status_code == 200
+    assert 'set-cookie' in right_normal.headers
+    with tx() as conn:
+        assert one(conn, 'select failed_login_count from users where id=%s', (normal['id'],))['failed_login_count'] == 0
+
+    # Completa 8 tentativas inválidas na conta suspensa (1 anterior + 7 agora) e confirma bloqueio temporário.
+    for _ in range(7):
+        resp = api.post('/auth/login', json={'email': suspended['email'], 'password': 'errada'})
+        assert resp.status_code == 401 and resp.json() == expected_invalid
+    with tx() as conn:
+        row = one(conn, 'select failed_login_count, locked_until from users where id=%s', (suspended['id'],))
+        assert row['failed_login_count'] == 0 and row['locked_until'] is not None
+
+    locked_resp = api.post('/auth/login', json={'email': suspended['email'], 'password': suspended['password']})
+    assert locked_resp.status_code == 429 and locked_resp.json()['code'] == 'account_locked'
+
+
+def test_login_conta_suspensa_falhas_concorrentes_sao_contabilizadas(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.services import auth
+    from app.core.errors import AppError
+
+    user = make_user('suspensaconcorrente')
+    with tx() as conn:
+        conn.execute("update users set status='suspended', suspended_reason='Teste' where id=%s", (user['id'],))
+
+    barrier = Barrier(2, timeout=10)
+    verify = security.verify_password
+
+    def synchronized_verify(hashed, password):
+        result = verify(hashed, password)
+        barrier.wait()
+        return result
+
+    monkeypatch.setattr(security, 'verify_password', synchronized_verify)
+    monkeypatch.setattr(security, 'rate_limit', lambda *args: None)
+
+    def attempt():
+        try:
+            auth.login(user['email'], 'incorreta', '127.0.0.1', 'teste')
+        except AppError as error:
+            return error.status, error.code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert list(executor.map(lambda _: attempt(), range(2))) == [
+            (401, 'invalid_credentials'),
+            (401, 'invalid_credentials'),
+        ]
+    with tx() as conn:
+        row = one(conn, 'select failed_login_count from users where email=%s', (user['email'],))
+        assert row['failed_login_count'] == 2
+        assert one(conn, 'select count(*) n from auth_sessions where user_id=%s', (user['id'],))['n'] == 0
