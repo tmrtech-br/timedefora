@@ -1142,19 +1142,30 @@ class WebRtcHub:
 
         async def step(name: str, coro, limit: float):
             """Cada passo com limite: um passo travado vira erro com nome, nunca um agente mudo."""
+            started = time.monotonic()
+            outcome = 'erro'
             try:
-                return await asyncio.wait_for(coro, limit)
+                result = await asyncio.wait_for(coro, limit)
+                outcome = 'ok'
+                return result
             except asyncio.CancelledError:
+                outcome = 'cancelado'
                 task = asyncio.current_task()
                 if task is not None and task.cancelling():
                     raise                                    # o navegador desistiu da requisição: repassa o cancelamento
                 # A conexão foi fechada por fora (fim da sessão, falha) no meio da negociação: erro tratado, não 503.
                 raise RuntimeError(f'a conexão de vídeo foi encerrada durante "{name}"; tente de novo') from None
             except asyncio.TimeoutError:
+                outcome = 'timeout'
                 log.error('WebRTC console %s: tempo esgotado em "%s"', console_id[:8], name)
                 if self.peers.get(console_id) is entry:
                     await self.close(console_id)
                 raise RuntimeError(f'tempo esgotado em "{name}" ({limit:.0f}s)') from None
+            finally:
+                stage = {'ler a oferta do navegador': 'oferta', 'preparar a resposta': 'resposta',
+                         'coletar rotas de rede (STUN)': 'coleta_ice'}.get(name, 'outro')
+                log.info('event=webrtc.etapa etapa=%s resultado=%s tempo_ms=%s',
+                         stage, outcome, max(0, round((time.monotonic() - started) * 1000)))
 
         # Por padrão, codifique os quadros decodificados com o codec negociado
         # pelo navegador e deixe o encoder gerar os quadros-chave da sessão.

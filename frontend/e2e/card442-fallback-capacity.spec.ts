@@ -36,7 +36,7 @@ test('avisa capacidade esgotada e permite nova tentativa', async ({ page }) => {
     await route.fulfill({ json });
   });
   await page.goto('/jogar/capacity');
-  await expect(page.getByText(/ICE connected; DTLS/)).toBeVisible();
+  await expect.poll(() => offers).toBe(1);
   await expect(page.getByText('Console ocupado. Tente novamente em alguns minutos.', { exact: true })).toBeVisible({ timeout: 12000 });
   await expect(page.locator('.cv-overlay')).not.toContainText(/ICE |DTLS|candidatos|RTP/);
   await page.getByRole('button', { name: 'Tentar de novo' }).click();
