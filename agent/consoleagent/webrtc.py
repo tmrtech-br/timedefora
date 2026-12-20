@@ -788,6 +788,7 @@ class WebRtcHub:
 
     def __init__(self, ice_servers: list | None = None, max_width: int = 1280, audio: bool = True,
                  max_kbps: int = 6000, *, experimental_h264_passthrough: bool = False,
+                 android_disable_n12_auto_video: bool = True,
                  video_h264_passthrough_tolerant_enabled: bool = False,
                  video_h264_passthrough_low_seconds: float = 3.0,
                  n8_remb_ramp_enabled: bool = False, n8_remb_grace_seconds: float = 25.0,
@@ -815,6 +816,7 @@ class WebRtcHub:
         self.video_fps_adaptive_enabled = video_fps_adaptive_enabled
         self.ice = ice_servers or DEFAULT_ICE
         self.max_width, self.audio = max_width, audio
+        self.android_disable_n12_auto_video = android_disable_n12_auto_video
         self.experimental_h264_passthrough = experimental_h264_passthrough
         self.video_h264_passthrough_tolerant_enabled = video_h264_passthrough_tolerant_enabled
         self.video_h264_passthrough_low_seconds = video_h264_passthrough_low_seconds
@@ -839,6 +841,10 @@ class WebRtcHub:
         Agora a nova espera a anterior concluir (cada passo tem limite) e só então a substitui.
         """
         n12 = getattr(link, 'n12_auto_video', None)
+        if (self.android_disable_n12_auto_video and offer.get('device_family') == 'android'
+                and getattr(n12, 'enabled', False) is True):
+            log.info('event=n12.decisao modo=legado motivo=cliente_android')
+            n12 = None
         host_sample = None
         if getattr(n12, 'enabled', False) is True:
             from .n12_policy import offer_has_h264, offer_has_supported_h264
