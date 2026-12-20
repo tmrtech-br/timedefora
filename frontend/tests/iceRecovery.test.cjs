@@ -20,6 +20,13 @@ const report = () => new Map([
   ['transport', { type: 'transport', selectedCandidatePairId: 'pair', dtlsState: 'connected' }],
   ['rtp', { type: 'inbound-rtp', kind: 'video', bytesReceived: 1024, packetsReceived: 12, framesDecoded: 0, sdp: sensitive }],
 ]);
+test('reconexão não mostra diagnóstico técnico ao jogador', async t => {
+  const m = await mount({ stats: () => report() }); t.after(m.cleanup);
+  await m.tick(20000);
+  assert.match(m.text(), /Reconectando ao console/);
+  assert.doesNotMatch(m.text(), /ICE|DTLS|candidatos local|RTP video/);
+  assert.match(JSON.stringify(m.logs), /candidatos local srflx/);
+});
 test('diagnóstico ICE usa apenas valores permitidos, inclusive com campos adulterados', () => {
   const { summarizeIceDiagnostic } = load('lib/ice-diagnostics.ts');
   const output = summarizeIceDiagnostic(report(), 'checking');
@@ -184,7 +191,7 @@ test('TURN: ConsoleVideo envia uso periódico com token, final e diagnóstico re
   usage = m.calls.filter(c => c.url.endsWith('/turn-usage'));
   assert.equal(usage.length, 2);
   assert.deepEqual(JSON.parse(usage[1].init.body), { via_relay: true, bytes: 512 });
-  assert.match(m.text(), /via relay/);
+  assert.match(JSON.stringify(m.logs.at(-1)), /via relay/);
   assert.doesNotMatch(m.text() + JSON.stringify(m.logs), /fake-ticket|secret|Bearer|192\.0/);
 });
 
@@ -206,11 +213,11 @@ for (const delayed of [false, true]) test(`coleta ${delayed ? 'lenta' : 'em micr
   assert.equal(m.peers[0].signal.aborted, true);
   assert.equal(m.pendingTimers(1500), 0);
   assert.match(m.text(), /Reconectando ao console/);
-  assert.match(m.text(), /candidatos local srflx, remoto host; par srflx\/host udp/);
+  assert.match(JSON.stringify(m.logs.at(-1)), /candidatos local srflx, remoto host; par srflx\/host udp/);
   assert.doesNotMatch(m.text() + JSON.stringify(m.logs), /192\.0|2001:db8|candidate:|ufrag|Bearer|secret|token/);
   await m.tick(6000);
   assert.equal(m.peers.length, 2);
-  assert.match(m.text(), /par srflx\/host udp/);
+  assert.match(JSON.stringify(m.logs.at(-1)), /par srflx\/host udp/);
 });
 
 test('getStats rejeitado usa apenas ICE e fecha sem aguardar timeout', async t => {
@@ -218,7 +225,7 @@ test('getStats rejeitado usa apenas ICE e fecha sem aguardar timeout', async t =
   await m.tick(20000);
   assert.equal(m.peers[0].closed, true);
   assert.match(m.text(), /Reconectando ao console/);
-  assert.match(m.text(), /ICE checking; DTLS indisponível; candidatos local indisponível, remoto indisponível/);
+  assert.match(JSON.stringify(m.logs.at(-1)), /ICE checking; DTLS indisponível; candidatos local indisponível, remoto indisponível/);
   assert.doesNotMatch(m.text() + JSON.stringify(m.logs), /secret|Bearer/);
   await m.tick(6000); assert.equal(m.peers.length, 2);
 });
@@ -231,7 +238,7 @@ test('getStats pendente expira em 1,5 s, mantém ICE e ignora relatório tardio'
   await m.tick(1500);
   assert.equal(m.peers[0].closed, true);
   assert.match(m.text(), /Reconectando ao console/);
-  assert.match(m.text(), /ICE checking; DTLS indisponível; candidatos local indisponível, remoto indisponível/);
+  assert.match(JSON.stringify(m.logs.at(-1)), /ICE checking; DTLS indisponível; candidatos local indisponível, remoto indisponível/);
   resolveStats(report()); await m.flush();
   assert.doesNotMatch(m.text(), /srflx/);
   await m.tick(6000); assert.equal(m.peers.length, 2);
@@ -245,7 +252,7 @@ test('getStats que nunca resolve libera cada retry e esgota exatamente oito tent
     await m.tick(1500);
     assert.equal(m.peers[i].closed, true);
     assert.equal(m.pendingTimers(1500), 0);
-    assert.match(m.text(), /ICE checking; DTLS indisponível/);
+    assert.match(JSON.stringify(m.logs.at(-1)), /ICE checking; DTLS indisponível/);
     await m.tick(6000);
   }
   assert.equal(m.peers.length, 8);
@@ -256,12 +263,12 @@ test('resumo é atualizado em cada falha durante retrying', async t => {
   let failStats = false;
   const m = await mount({ stats: () => failStats ? Promise.reject(Error(sensitive)) : report() }); t.after(m.cleanup);
   await m.tick(20000); await m.tick(6000);
-  assert.match(m.text(), /par srflx\/host udp/);
+  assert.match(JSON.stringify(m.logs.at(-1)), /par srflx\/host udp/);
   failStats = true;
   m.peers[1].iceConnectionState = 'failed';
   await m.tick(20000);
   assert.match(m.text(), /Reconectando ao console/);
-  assert.match(m.text(), /ICE failed; DTLS indisponível/);
+  assert.match(JSON.stringify(m.logs.at(-1)), /ICE failed; DTLS indisponível/);
   assert.doesNotMatch(m.text(), /srflx/);
 });
 
@@ -290,7 +297,7 @@ test('connected sem imagem esgota oito tentativas, orienta e não volta automati
   assert.equal(m.peers.length, 8);
   assert.match(m.text(), /Wi-Fi/);
   assert.match(m.text(), /VPN/);
-  assert.match(m.text(), /srflx/);
+  assert.match(JSON.stringify(m.logs.at(-1)), /srflx/);
   await m.connected(); await m.tick(20000); await m.tick(6000);
   assert.equal(m.peers.length, 8);
   assert.doesNotMatch(JSON.stringify(m.logs), /candidate:|ufrag|Bearer|192\.0|2001:db8/);

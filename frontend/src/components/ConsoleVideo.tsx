@@ -99,7 +99,6 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const probe = useRef<Probe>({ stamp: 0, sentAt: 0, receivedAt: 0, rtt: null });
   const [phase, setPhase] = useState<Phase>('connecting');
   const [error, setError] = useState('');
-  const [iceDiagnostic, setIceDiagnostic] = useState('');
   const [fpsWarning, setFpsWarning] = useState('');
   const [attempt, setAttempt] = useState(0);
   // A previous peer's live state cannot reveal retained pixels on a new render.
@@ -202,8 +201,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       const conn = pc.current;
       const finish = (summary: string) => {
         if (closed) return;
-        console.debug('[vídeo ICE]', summary);
-        setIceDiagnostic(summary + (selectedRelay || summary.includes('par relay/') || summary.includes('/relay ')
+        console.debug('[vídeo ICE]', summary + (selectedRelay || summary.includes('par relay/') || summary.includes('/relay ')
           ? '; via relay' : ''));
         if (conn && usageTimer) void sampleUsage(conn, true);
         if (usageTimer) clearInterval(usageTimer);
@@ -250,7 +248,6 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     element?.addEventListener?.('loadeddata', legacyFrame);
     (async () => {
       setPhase(auto.current ? 'retrying' : 'connecting'); setError(''); setFpsWarning('');
-      if (!auto.current) setIceDiagnostic('');
       try {
         const cfg = await call('webrtc-config', { signal: abort.signal });
         if (closed || attemptFailed) return;
@@ -507,11 +504,9 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
             : phase === 'retrying' ? (() => {
               const t = videoOverlayText({ mode: 'retrying', hadVideo, attempt: auto.current, maxAttempts: MAX_AUTO });
               return <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{t.title}</p>
-                <p className="small">{t.body}</p>
-                {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}</>;
+                <p className="small">{t.body}</p></>;
             })()
             : <><p className="cv-title">Não foi possível mostrar a imagem agora</p><p className="small">{error}</p>
-              {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}
               <button className="btn sm cv-retry" onClick={() => { auto.current = 0; setAttempt((x) => x + 1); }}><RefreshCw size={14} aria-hidden />Tentar de novo</button></>}
         </div>)}
       {!paused && phase === 'live' && (
