@@ -113,6 +113,43 @@ class SafetyGuardsTests(unittest.TestCase):
 
 
 class SessionGuardTests(unittest.TestCase):
+    def test_windows_socket_owner_without_command_line(self):
+        from types import SimpleNamespace
+
+        def runner(args, **kwargs):
+            if args[-1] == 'TCP':
+                out = ' TCP 127.0.0.1:8765 0.0.0.0:0 LISTENING 42\n'
+            else:
+                out = ' UDP 0.0.0.0:55555 *:* 42\n UDP 0.0.0.0:9999 *:* 43\n'
+            return SimpleNamespace(returncode=0, stdout=out)
+
+        self.assertEqual(ci_local._windows_agent_sockets(runner),
+                         {'available': True, 'pid': 42, 'udp': 1})
+
+    def test_windows_socket_owner_ambiguous_fails_closed(self):
+        from types import SimpleNamespace
+        def runner(args, **kwargs):
+            return SimpleNamespace(returncode=0, stdout=(
+                ' TCP 127.0.0.1:8765 0.0.0.0:0 LISTENING 42\n'
+                ' TCP [::1]:8765 [::]:0 LISTENING 43\n' if args[-1] == 'TCP' else ''))
+        self.assertFalse(ci_local._windows_agent_sockets(runner)['available'])
+
+    def test_windows_socket_failure_keeps_agent_unidentified(self):
+        from types import SimpleNamespace
+        def runner(args, **kwargs):
+            return SimpleNamespace(returncode=1, stdout='')
+        self.assertFalse(ci_local._windows_agent_sockets(runner)['available'])
+
+    def test_listener_pid_requires_confirmed_agent_identity(self):
+        proc = {'available': True, 'streaming_processes': [], 'agent_pids': [42],
+                'consoleagent_udp_sockets': 0, 'cmdline_readable': False,
+                'udp_inspected': True, 'agent_pid_source': 'listener'}
+        kwargs = dict(http_probe=lambda url: True, nvidia_probe=lambda: {'available': True, 'nvenc_sessions': 0},
+                      proc_probe=lambda: proc,
+                      log_probe=lambda: {'available': True, 'active_log_sessions': 0})
+        self.assertEqual(ci_local.check_active_game_session(**kwargs, identity_probe=lambda: False).status, 'unknown')
+        self.assertEqual(ci_local.check_active_game_session(**kwargs, identity_probe=lambda: True).status, 'idle')
+
     def test_idle_when_all_probes_clean(self):
         res = ci_local.check_active_game_session(
             http_probe=lambda url: True,
@@ -188,6 +225,13 @@ class SessionGuardTests(unittest.TestCase):
         consoles3, _ = ci_local._parse_agent_log_events(refused_tail)
         self.assertEqual(consoles3, {'c1'})
 
+        # Uma resposta atrasada da sessao antiga nunca encerra a nova no verificador.
+        stale = (active_tail.replace('session=s1', 'session=s2')
+                 + 'event=stop.finished console_id=c1 session=s1 result=ok\n')
+        self.assertEqual(ci_local._parse_agent_log_events(stale)[0], {'c1'})
+        unknown_close = (active_tail + 'event=stop.finished console_id=c1 session=- result=ok\n')
+        self.assertEqual(ci_local._parse_agent_log_events(unknown_close)[0], {'c1'})
+
     def test_agent_log_scan_reads_entire_file_past_500_lines_and_rotated_backups(self):
         """Ressalva B: sessao aberta antes de >500 linhas, >6h ou em arquivo rotacionado (.1/.2) nao pode sumir."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -220,6 +264,32 @@ class SessionGuardTests(unittest.TestCase):
             res2 = ci_local._probe_agent_logs_readonly(log_dir)
             self.assertEqual(res2['active_log_sessions'], 0)
             self.assertEqual(res2['active_consoles'], [])
+
+    def test_metrics_use_line_time_not_file_modification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'agent-20261220-100000.log'
+            old = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(time.time() - 120))
+            recent = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(time.time() - 3))
+            log.write_text(f'{old} INFO video_metrics antigos\n', encoding='utf-8')
+            self.assertFalse(ci_local._probe_agent_logs_readonly(Path(tmp))['recent_video_metrics'])
+            log.write_text(f'{recent} INFO video_metrics recentes\n', encoding='utf-8')
+            self.assertTrue(ci_local._probe_agent_logs_readonly(Path(tmp))['recent_video_metrics'])
+            log.write_text('INFO video_metrics sem horario\n', encoding='utf-8')
+            self.assertTrue(ci_local._probe_agent_logs_readonly(Path(tmp))['recent_video_metrics'])
+            log.write_text('2026-99-99 99:00:00 INFO video_metrics invalido\n', encoding='utf-8')
+            self.assertTrue(ci_local._probe_agent_logs_readonly(Path(tmp))['recent_video_metrics'])
+
+    def test_time_only_metrics_require_unambiguous_current_log_date(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = time.strftime('%H:%M:%S', time.localtime(time.time() - 120))
+            today = time.strftime('%Y%m%d')
+            log = Path(tmp) / f'agent-{today}-000000.log'
+            log.write_text(f'{old} [INFO] video_metrics antigo\n', encoding='utf-8')
+            # Em virada de dia o horário parece futuro: continua fechado.
+            expected = old > time.strftime('%H:%M:%S')
+            self.assertEqual(ci_local._probe_agent_logs_readonly(Path(tmp))['recent_video_metrics'], expected)
+            log.rename(Path(tmp) / 'agent-20000101-000000.log')
+            self.assertTrue(ci_local._probe_agent_logs_readonly(Path(tmp))['recent_video_metrics'])
 
     def test_fail_closed_unknown_when_cmdline_udp_or_logs_unavailable_with_agent_up(self):
         # 1) Agente responde em 8765, mas CommandLine/PID nao foi lido (nao pode dar idle!)

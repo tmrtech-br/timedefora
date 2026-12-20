@@ -305,6 +305,17 @@ def _probe_http_alive(url: str, timeout: float = 1.5) -> bool:
         return False
 
 
+def _probe_agent_identity() -> bool:
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:8765/', timeout=1.5) as response:
+            if response.status != 200:
+                return False
+            payload = json.loads(response.read(65537))
+            return isinstance(payload, dict) and payload.get('service') == 'LocaPlay ConsoleAgent'
+    except (OSError, ValueError, urllib.error.URLError, TimeoutError):
+        return False
+
+
 def _probe_nvidia_smi(runner=subprocess.run) -> dict:
     if not shutil.which('nvidia-smi'):
         return {'available': False, 'nvenc_sessions': None, 'nvenc_util_pct': None, 'reason': 'nvidia-smi ausente'}
@@ -347,6 +358,41 @@ def _probe_nvidia_smi(runner=subprocess.run) -> dict:
         return {'available': False, 'nvenc_sessions': None, 'nvenc_util_pct': None, 'reason': f'nvidia-smi erro: {exc}'}
 
 
+def _windows_agent_sockets(runner=subprocess.run) -> dict:
+    """Identifica o dono da porta do agente e seus sockets sem ler CommandLine."""
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    try:
+        tcp = runner(['netstat', '-ano', '-p', 'TCP'], capture_output=True, text=True,
+                     encoding='utf-8', errors='replace', timeout=5, creationflags=flags)
+        udp = runner(['netstat', '-ano', '-p', 'UDP'], capture_output=True, text=True,
+                     encoding='utf-8', errors='replace', timeout=5, creationflags=flags)
+        if tcp.returncode != 0 or udp.returncode != 0:
+            return {'available': False}
+        owners = set()
+        for line in tcp.stdout.splitlines():
+            parts = line.split()
+            if (len(parts) >= 5 and parts[0].upper() == 'TCP' and parts[-1].isdigit()
+                    and parts[-2].upper() == 'LISTENING'
+                    and parts[1].rsplit(':', 1)[-1] == '8765'):
+                owners.add(int(parts[-1]))
+        if len(owners) != 1:
+            return {'available': False}
+        pid = owners.pop()
+        count = 0
+        for line in udp.stdout.splitlines():
+            parts = line.split()
+            if (len(parts) >= 4 and parts[0].upper() == 'UDP' and parts[-1].isdigit()
+                    and int(parts[-1]) == pid):
+                port = parts[1].rsplit(':', 1)[-1]
+                if not port.isdigit():
+                    return {'available': False}
+                if int(port) not in (0, 8765, 8770):
+                    count += 1
+        return {'available': True, 'pid': pid, 'udp': count}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {'available': False}
+
+
 def _probe_processes_readonly(runner=subprocess.run) -> dict:
     """Inspecao somente leitura de processos de streaming, PID e sockets UDP do ConsoleAgent."""
     try:
@@ -384,6 +430,17 @@ def _probe_processes_readonly(runner=subprocess.run) -> dict:
                     if 'python' in (proc.info.get('name') or '').lower():
                         cmdline_unreadable += 1
                     continue
+            if WIN and not agent_pids:
+                sockets = _windows_agent_sockets(runner)
+                if sockets.get('available'):
+                    agent_pids.append(sockets['pid'])
+                    agent_udp = sockets['udp']
+                    udp_failed = 0
+                    source = 'listener'
+                else:
+                    source = 'commandline'
+            else:
+                source = 'commandline'
             return {
                 'available': True,
                 'streaming_processes': streaming,
@@ -391,6 +448,7 @@ def _probe_processes_readonly(runner=subprocess.run) -> dict:
                 'consoleagent_udp_sockets': agent_udp,
                 'cmdline_readable': cmdline_unreadable == 0,
                 'udp_inspected': udp_failed == 0,
+                'agent_pid_source': source,
             }
         except Exception as exc:
             return {'available': False, 'reason': f'psutil falhou: {exc}'}
@@ -458,6 +516,12 @@ def _probe_processes_readonly(runner=subprocess.run) -> dict:
                 agent_pids.add(pid)
         agent_udp = 0
         udp_inspected = True
+        source = 'commandline'
+        if not agent_pids:
+            sockets = _windows_agent_sockets(runner)
+            if sockets.get('available'):
+                agent_pids.add(sockets['pid'])
+                source = 'listener'
         if agent_pids:
             ns = runner(
                 ['netstat', '-ano', '-p', 'UDP'],
@@ -485,26 +549,45 @@ def _probe_processes_readonly(runner=subprocess.run) -> dict:
             'consoleagent_udp_sockets': agent_udp,
             'cmdline_readable': cmdline_unreadable == 0,
             'udp_inspected': udp_inspected,
+            'agent_pid_source': source,
         }
     except Exception as exc:
         return {'available': False, 'reason': f'inspecao Windows falhou: {exc}'}
 
 
-def _parse_agent_log_lines(lines) -> tuple[set[str], bool]:
+def _parse_agent_log_lines(lines, *, time_only_date=None) -> tuple[set[str], bool]:
     """Interpreta eventos reais do ConsoleAgent (telemetry.event) varrendo todas as linhas.
 
-    Retorna (consoles_ativos, tem_video_metrics). Sem corte de janela de linhas para nao
+    Retorna (consoles_ativos, video_metrics_recente_ou_sem_horario). Sem corte de janela de linhas para nao
     perder session.started antigo em sessoes longas.
     """
-    active_consoles: set[str] = set()
+    active: dict[str, set[str]] = {}
     has_video_metrics = False
     event_re = re.compile(r'\bevent=([A-Za-z0-9_.-]+)')
     console_re = re.compile(r'\bconsole_id=([^\s]+)')
     result_re = re.compile(r'\bresult=([^\s]+)')
+    session_re = re.compile(r'\bsession=([^\s]+)')
 
     for line in lines:
         if '"video_metrics"' in line or 'video_metrics' in line:
-            has_video_metrics = True
+            timestamp = re.match(r'^\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})', line)
+            if not timestamp and time_only_date is not None:
+                clock = re.match(r'^\s*(\d{2}:\d{2}:\d{2})\s', line)
+                if clock:
+                    timestamp_parts = (time_only_date.isoformat(), clock.group(1))
+                else:
+                    timestamp_parts = None
+            else:
+                timestamp_parts = timestamp.groups() if timestamp else None
+            if not timestamp_parts:
+                has_video_metrics = True
+            else:
+                try:
+                    when = datetime.strptime(' '.join(timestamp_parts), '%Y-%m-%d %H:%M:%S').timestamp()
+                    if time.time() - when <= 30:
+                        has_video_metrics = True
+                except (ValueError, OverflowError, OSError):
+                    has_video_metrics = True
         m_ev = event_re.search(line)
         if not m_ev:
             continue
@@ -513,24 +596,41 @@ def _parse_agent_log_lines(lines) -> tuple[set[str], bool]:
         cid = (m_cid.group(1).strip() if m_cid else '') or '_global'
         m_res = result_re.search(line)
         res = (m_res.group(1).strip().lower() if m_res else '')
+        m_sid = session_re.search(line)
+        sid = m_sid.group(1) if m_sid else '-'
+
+        def opened():
+            sessions = active.setdefault(cid, set())
+            if sid != '-':
+                sessions.discard('-')
+            sessions.add(sid)
+
+        def closed():
+            sessions = active.get(cid)
+            if not sessions:
+                return
+            if sid == '-':
+                sessions.discard('-')
+            else:
+                sessions.discard(sid)
+            if not sessions:
+                active.pop(cid, None)
 
         if ev in AGENT_OPEN_EVENTS:
             if res not in ('failed', 'refused', 'cancelled'):
-                active_consoles.add(cid)
+                opened()
         elif ev == 'connection.finished':
             if res == 'connected':
-                active_consoles.add(cid)
+                opened()
             elif res in ('failed', 'cancelled', 'refused'):
-                active_consoles.discard(cid)
+                closed()
         elif ev in AGENT_CLOSE_EVENTS:
             if res != 'refused':
-                active_consoles.discard(cid)
-                if cid == '_global':
-                    active_consoles.clear()
+                closed()
         elif ev == 'job.finished' and res in ('failed', 'cancelled'):
-            active_consoles.discard(cid)
+            closed()
 
-    return active_consoles, has_video_metrics
+    return set(active), has_video_metrics
 
 
 def _parse_agent_log_events(tail: str) -> tuple[set[str], bool]:
@@ -583,11 +683,16 @@ def _probe_agent_logs_readonly(log_dir: Path | None = None) -> dict:
                     for line in fh:
                         yield line
 
-        active_consoles, has_vm = _parse_agent_log_lines(_iter_chain_lines())
+        # Logs de console usam apenas HH:MM:SS; a data no nome da rodada só é
+        # inequívoca quando coincide com hoje. Horário futuro permanece ativo.
+        today = datetime.now().date()
+        log_date = re.match(r'^agent-(\d{8})-', latest.name)
+        time_only_date = today if log_date and log_date.group(1) == today.strftime('%Y%m%d') else None
+        active_consoles, has_vm = _parse_agent_log_lines(_iter_chain_lines(), time_only_date=time_only_date)
     except OSError as exc:
         return {'available': False, 'active_log_sessions': 0, 'reason': f'erro ao ler log: {exc}'}
 
-    recent_video_metrics = bool(has_vm and age <= 30)
+    recent_video_metrics = bool(has_vm)
     return {
         'available': True,
         'log_file': latest.name,
@@ -605,6 +710,7 @@ def check_active_game_session(
     nvidia_probe=_probe_nvidia_smi,
     proc_probe=_probe_processes_readonly,
     log_probe=_probe_agent_logs_readonly,
+    identity_probe=_probe_agent_identity,
 ) -> SessionCheckResult:
     """Verifica somente por leitura se ha sessao de jogo ativa no host.
 
@@ -651,6 +757,8 @@ def check_active_game_session(
     if not procs.get('available'):
         unknown_reasons.append(f"inspecao de processos indisponivel ({procs.get('reason', 'sem detalhe')})")
     else:
+        if procs.get('agent_pid_source') == 'listener' and not identity_probe():
+            unknown_reasons.append('identidade do processo na porta do agente nao confirmada')
         if agent_up and not agent_pids:
             unknown_reasons.append('ConsoleAgent responde em 127.0.0.1:8765 mas o PID/CommandLine do processo nao foi legivel')
         if agent_pids and not procs.get('udp_inspected', False):
