@@ -1,4 +1,5 @@
 """Integridade e remapeamento de caminhos sem executar conteúdo do backup."""
+from fnmatch import fnmatch
 import hashlib
 import json
 from pathlib import Path, PureWindowsPath
@@ -94,11 +95,28 @@ def remap_text(text, mapping, json_mode=False):
     return replace(text)
 
 
-def remap_tree(root, mapping):
-    for p in inventory(root):
-        if any('venv' in part.lower() for part in p.relative_to(root).parts):
-            continue
-        remap_file(p, mapping)
+def remap_tree(root, mapping, skip_dirs=()):
+    if not skip_dirs:
+        for p in inventory(root):
+            if any('venv' in part.lower() for part in p.relative_to(root).parts):
+                continue
+            remap_file(p, mapping)
+        return
+    reject_links(root)
+    pending = [root]
+    while pending:
+        folder = pending.pop()
+        for p in sorted(folder.iterdir()):
+            if p.is_symlink() or getattr(p.lstat(), 'st_file_attributes', 0) & 1024:
+                if p.is_dir() and any(fnmatch(p.name.lower(), pat.lower()) for pat in skip_dirs):
+                    continue
+                raise BackupError('Links e junctions não são permitidos no backup.')
+            if p.is_dir():
+                if 'venv' in p.name.lower() or any(fnmatch(p.name.lower(), pat.lower()) for pat in skip_dirs):
+                    continue
+                pending.append(p)
+            elif p.is_file() and p != root / 'MANIFESTO.sha256':
+                remap_file(p, mapping)
 
 
 def remap_file(p, mapping):

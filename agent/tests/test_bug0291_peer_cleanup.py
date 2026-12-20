@@ -13,7 +13,8 @@ def deadline(monkeypatch):
     original = asyncio.wait_for
 
     async def short(awaitable, timeout):
-        return await original(awaitable, .01 if timeout == 5 else .08 if timeout == 20 else timeout)
+        # 50ms/250ms preservam a razao 1:5 acima do tick de 15.625ms do agendador do Windows.
+        return await original(awaitable, .05 if timeout == 5 else .25 if timeout == 20 else timeout)
 
     monkeypatch.setattr(asyncio, 'wait_for', short)
 

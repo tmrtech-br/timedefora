@@ -3,14 +3,17 @@
 
 Executa no mesmo PC de producao (Windows 11) com isolamento total:
 - Sobe PostgreSQL 16 descartavel em porta propria (nunca 8000, 8765, 8770, 5432, 5433) e
-  diretorio temporario; encerra apenas os processos que ele proprio iniciou.
+  diretorio temporario; verifica identidade do cluster (PID + data_directory) antes de usar
+  e encerra apenas os processos que ele proprio iniciou.
 - Nunca altera producao (E:\\LocadoraOnline\\locaplay, %LOCALAPPDATA%\\Timedefora),
-  nunca le segredos de producao (.env, .dpapi, config.json) e nunca usa banco de producao.
-- Verifica sessao de jogo ativa somente por leitura antes de iniciar e entre etapas:
-  recusa iniciar ou pausa entre etapas se houver sessao ativa; se nao conseguir verificar,
-  avisa e exige confirmacao explicita.
-- Usa venv Python 3.12 proprio em %LOCALAPPDATA%\\TimedeforaTest\\venv (versao do CI,
-  com pycryptodomex/Cryptodome) sem tocar nos venvs de producao.
+  redireciona LOCALAPPDATA/APPDATA/TEMP/TMP dos subprocessos de teste para a pasta da rodada,
+  nunca le segredos de producao e nunca usa banco de producao.
+- Verifica sessao de jogo ativa somente por leitura (eventos reais do agente, sockets UDP,
+  processos de streaming e NVENC) ANTES de iniciar, ENTRE etapas e DURANTE cada etapa:
+  falha FECHADO quando nao consegue verificar com seguranca, e interrompe imediatamente
+  somente os proprios subprocessos se uma sessao comecar no meio de uma etapa.
+- Usa venv Python 3.12 proprio em %LOCALAPPDATA%\\TimedeforaTest\\venv e PostgreSQL 16
+  (com validacao obrigatoria de versao 16 e SHA-256 do ZIP portatil).
 - Etapas exclusivas de Linux (ex.: libJerasure / FEC independente) aparecem como
   NAO COBERTA, nunca como PASSOU.
 
@@ -19,6 +22,8 @@ Somente biblioteca padrao Python (3.11+) para bootstrap; os testes rodam no venv
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import ctypes
 import ctypes.util
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -50,18 +55,22 @@ if WIN:
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CI_PYTHON_VERSION = '3.12'
 CI_NODE_MAJOR = 20
-CI_PG_MAJOR = '16'
+CI_PG_MAJOR = 16
 PORTABLE_PG_VERSION = '16.11-1'
 PORTABLE_PG_URL = (
     f'https://get.enterprisedb.com/postgresql/'
     f'postgresql-{PORTABLE_PG_VERSION}-windows-x64-binaries.zip'
 )
+# SHA-256 verificado do pacote oficial EDB postgresql-16.11-1-windows-x64-binaries.zip (324.093.756 bytes).
+PORTABLE_PG_SHA256 = '3761aee1252a2083679020b5dc79c75df2d567eea708a2cbb9f6ff5402e27101'
 
 # Portas de producao e portas padrao de banco local: nunca reutilizadas.
 FORBIDDEN_PORTS = frozenset({8000, 8765, 8770, 5432, 5433})
 DEFAULT_PG_PORT = 55495
 PG_PORT_SEARCH_START = 55495
 PG_PORT_SEARCH_END = 55999
+
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 
 # Variaveis de ambiente sensiveis removidas antes de lancar qualquer subprocesso de teste.
 SENSITIVE_ENV_PREFIXES = (
@@ -78,16 +87,31 @@ SENSITIVE_ENV_EXACT = frozenset({
 STREAMING_PROC_HINTS = ('chiaki', 'remoteplay', 'psremote', 'ffmpeg')
 AGENT_PROC_HINT = 'consoleagent'
 
+# Eventos reais emitidos por agent/consoleagent/runtime.py e server.py (telemetry.event)
+AGENT_OPEN_EVENTS = frozenset({
+    'session.started',
+    'connection.requested',
+    'prepare.requested',
+    'recognize.requested',
+})
+AGENT_CLOSE_EVENTS = frozenset({
+    'stop.finished',
+    'connection.stop_finished',
+    'standby.finished',
+})
+
 EXIT_OK = 0
 EXIT_TEST_FAILED = 1
 EXIT_ENV_ERROR = 2
 EXIT_ACTIVE_SESSION = 20
 EXIT_UNVERIFIED_SESSION = 21
+EXIT_INTERRUPTED = 130
 
 STATUS_PASS = 'PASSOU'
 STATUS_FAIL = 'FALHOU'
 STATUS_NOT_COVERED = 'NAO COBERTA'
 STATUS_CANCELLED = 'CANCELADA'
+STATUS_INTERRUPTED = 'INTERROMPIDA'
 
 
 @dataclass
@@ -96,6 +120,13 @@ class SessionCheckResult:
     reasons: list[str] = field(default_factory=list)
     prod_running: bool = False
     details: dict = field(default_factory=dict)
+
+
+@dataclass
+class RunOutcome:
+    returncode: int | None
+    interrupted_reason: str | None = None  # 'active', 'unknown', None
+    details: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -125,31 +156,42 @@ def default_test_home() -> Path:
     return Path.home() / '.local' / 'share' / 'timedefora-test'
 
 
-def _norm_path(p: Path) -> str:
-    try:
-        return str(p.resolve()).casefold()
-    except OSError:
-        return str(p).casefold()
+def _canonical_path_str(path: Path | str) -> str:
+    """Normaliza caminho de forma portatil entre Windows e Linux (sem depender de os.sep)."""
+    raw = str(path).strip()
+    is_win_abs = bool(re.match(r'^[A-Za-z]:[\\/]', raw)) or raw.startswith('\\\\')
+    if is_win_abs and not WIN:
+        norm = raw.replace('\\', '/')
+    else:
+        try:
+            norm = str(Path(raw).resolve()).replace('\\', '/')
+        except OSError:
+            norm = raw.replace('\\', '/')
+    norm = re.sub(r'/+', '/', norm).rstrip('/')
+    return norm.casefold()
 
 
-def assert_safe_paths(repo_root: Path, test_home: Path) -> None:
+def assert_safe_paths(repo_root: Path | str, test_home: Path | str) -> None:
     """Recusa executar dentro da pasta de producao ou gravar no diretorio de producao."""
-    repo_norm = _norm_path(repo_root)
-    home_norm = _norm_path(test_home)
-    prod_repo = _norm_path(Path(r'E:\LocadoraOnline\locaplay'))
-    if repo_norm == prod_repo or repo_norm.endswith(r'\locaplay'):
+    repo_norm = _canonical_path_str(repo_root)
+    home_norm = _canonical_path_str(test_home)
+    prod_repo = _canonical_path_str(r'E:\LocadoraOnline\locaplay')
+
+    if repo_norm == prod_repo or repo_norm.endswith('/locaplay'):
         raise RuntimeError(
             f'Execucao recusada em pasta de producao ({repo_root}). '
             'Use um git worktree isolado sob E:\\LocadoraOnline\\_worktrees.'
         )
-    local_app = os.environ.get('LOCALAPPDATA', '')
+
+    local_app = os.environ.get('LOCALAPPDATA', '').strip()
     if local_app:
-        prod_tdf = _norm_path(Path(local_app) / 'Timedefora')
-        if home_norm == prod_tdf or home_norm.startswith(prod_tdf + os.sep):
+        prod_tdf = _canonical_path_str(local_app.rstrip('\\/') + '/Timedefora')
+        if home_norm == prod_tdf or home_norm.startswith(prod_tdf + '/'):
             raise RuntimeError(
                 f'TDF_TEST_HOME ({test_home}) nao pode coincidir com o diretorio de producao ({prod_tdf}).'
             )
-    if home_norm == prod_repo or home_norm.startswith(prod_repo + os.sep):
+
+    if home_norm == prod_repo or home_norm.startswith(prod_repo + '/'):
         raise RuntimeError(f'TDF_TEST_HOME ({test_home}) nao pode ficar dentro da pasta de producao.')
 
 
@@ -167,22 +209,31 @@ def port_in_use(port: int) -> bool:
         return sock.connect_ex(('127.0.0.1', port)) == 0
 
 
-def choose_pg_port(preferred: int | None = None) -> int:
+def choose_pg_port(preferred: int | None = None, exclude: set[int] | None = None) -> int:
+    blocked = set(FORBIDDEN_PORTS) | (exclude or set())
     if preferred is not None:
         validate_port(preferred)
         if port_in_use(preferred):
             raise RuntimeError(f'Porta PostgreSQL {preferred} ja esta em uso.')
         return preferred
     for port in range(PG_PORT_SEARCH_START, PG_PORT_SEARCH_END + 1):
-        if port in FORBIDDEN_PORTS:
+        if port in blocked:
             continue
         if not port_in_use(port):
             return port
     raise RuntimeError('Nenhuma porta livre encontrada para o PostgreSQL descartavel.')
 
 
-def sanitized_base_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Cria ambiente limpo sem herdar segredos ou DSNs de producao."""
+def sanitized_base_env(
+    extra: dict[str, str] | None = None,
+    *,
+    run_env_dir: Path | None = None,
+) -> dict[str, str]:
+    """Cria ambiente limpo sem segredos de producao e com caminhos de escrita isolados.
+
+    Quando run_env_dir e informado, redireciona LOCALAPPDATA, APPDATA, TEMP, TMP e XDG_*
+    para dentro da pasta da rodada, impedindo gravacao em %LOCALAPPDATA%\\Timedefora\\diag.
+    """
     env: dict[str, str] = {}
     for k, v in os.environ.items():
         ku = k.upper()
@@ -191,19 +242,55 @@ def sanitized_base_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         if any(ku.startswith(prefix) for prefix in SENSITIVE_ENV_PREFIXES):
             continue
         env[k] = v
+
     env['PYTHONIOENCODING'] = 'utf-8'
     env['PYTHONUTF8'] = '1'
     env['PYTHONDONTWRITEBYTECODE'] = '1'
-    env['APP_ENV'] = 'test'
-    env['PAYMENT_PROVIDER'] = 'simulated'
-    env['EMAIL_PROVIDER'] = 'dev'
-    env['RUN_WORKER'] = 'false'
-    env['APP_SECRET_KEY'] = 'local-ci-disposable-secret-key-not-production-0000'
-    env['SUPABASE_URL'] = ''
-    env['SUPABASE_SERVICE_ROLE_KEY'] = ''
+
+    if run_env_dir is not None:
+        local_app = run_env_dir / 'localappdata'
+        roaming_app = run_env_dir / 'appdata'
+        tmp_dir = run_env_dir / 'tmp'
+        xdg_cfg = run_env_dir / 'xdg_config'
+        xdg_data = run_env_dir / 'xdg_data'
+        xdg_cache = run_env_dir / 'xdg_cache'
+        for d in (local_app, roaming_app, tmp_dir, xdg_cfg, xdg_data, xdg_cache):
+            d.mkdir(parents=True, exist_ok=True)
+        env['LOCALAPPDATA'] = str(local_app)
+        env['APPDATA'] = str(roaming_app)
+        env['TEMP'] = str(tmp_dir)
+        env['TMP'] = str(tmp_dir)
+        env['XDG_CONFIG_HOME'] = str(xdg_cfg)
+        env['XDG_DATA_HOME'] = str(xdg_data)
+        env['XDG_CACHE_HOME'] = str(xdg_cache)
+
     if extra:
         env.update(extra)
     return env
+
+
+@contextmanager
+def windows_high_res_timer():
+    """Ajusta o timer do Windows para 1ms apenas durante a execucao da etapa (restaura em finally)."""
+    if not WIN:
+        yield
+        return
+    enabled = False
+    winmm = None
+    try:
+        winmm = ctypes.WinDLL('winmm')
+        if winmm.timeBeginPeriod(1) == 0:
+            enabled = True
+    except Exception:
+        enabled = False
+    try:
+        yield
+    finally:
+        if enabled and winmm is not None:
+            try:
+                winmm.timeEndPeriod(1)
+            except Exception:
+                pass
 
 
 # ------------------------------------------------------------------ Verificacao somente leitura de sessao ativa
@@ -261,7 +348,7 @@ def _probe_nvidia_smi(runner=subprocess.run) -> dict:
 
 
 def _probe_processes_readonly(runner=subprocess.run) -> dict:
-    """Inspecao somente leitura de processos de streaming e sockets UDP do ConsoleAgent."""
+    """Inspecao somente leitura de processos de streaming, PID e sockets UDP do ConsoleAgent."""
     try:
         import psutil  # type: ignore
     except ImportError:
@@ -271,11 +358,16 @@ def _probe_processes_readonly(runner=subprocess.run) -> dict:
         streaming = []
         agent_pids = []
         agent_udp = 0
+        cmdline_unreadable = 0
+        udp_failed = 0
         try:
             for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
                 try:
                     name = (proc.info.get('name') or '').lower()
-                    cmd = ' '.join(proc.info.get('cmdline') or []).lower()
+                    cmdline_list = proc.info.get('cmdline')
+                    if cmdline_list is None and 'python' in name:
+                        cmdline_unreadable += 1
+                    cmd = ' '.join(cmdline_list or []).lower()
                     if any(h in name or h in cmd for h in STREAMING_PROC_HINTS):
                         streaming.append({'pid': proc.info['pid'], 'name': proc.info.get('name')})
                     if AGENT_PROC_HINT in cmd:
@@ -287,14 +379,18 @@ def _probe_processes_readonly(runner=subprocess.run) -> dict:
                                 if cn.raddr or (cn.laddr and cn.laddr.port not in (0, 8765, 8770))
                             )
                         except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
-                            pass
+                            udp_failed += 1
                 except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                    if 'python' in (proc.info.get('name') or '').lower():
+                        cmdline_unreadable += 1
                     continue
             return {
                 'available': True,
                 'streaming_processes': streaming,
                 'agent_pids': agent_pids,
                 'consoleagent_udp_sockets': agent_udp,
+                'cmdline_readable': cmdline_unreadable == 0,
+                'udp_inspected': udp_failed == 0,
             }
         except Exception as exc:
             return {'available': False, 'reason': f'psutil falhou: {exc}'}
@@ -321,6 +417,8 @@ def _probe_processes_readonly(runner=subprocess.run) -> dict:
                 'streaming_processes': streaming,
                 'agent_pids': agent_pids,
                 'consoleagent_udp_sockets': 0,
+                'cmdline_readable': True,
+                'udp_inspected': not agent_pids,
             }
         except Exception as exc:
             return {'available': False, 'reason': f'ps erro: {exc}'}
@@ -346,15 +444,20 @@ def _probe_processes_readonly(runner=subprocess.run) -> dict:
         items = raw if isinstance(raw, list) else [raw]
         streaming = []
         agent_pids: set[int] = set()
+        cmdline_unreadable = 0
         for item in items:
             pid = item.get('ProcessId')
             name = (item.get('Name') or '').lower()
-            cmd = (item.get('CommandLine') or '').lower()
+            cmd_raw = item.get('CommandLine')
+            if cmd_raw is None and 'python' in name:
+                cmdline_unreadable += 1
+            cmd = (cmd_raw or '').lower()
             if any(h in name or h in cmd for h in STREAMING_PROC_HINTS):
                 streaming.append({'pid': pid, 'name': item.get('Name')})
             if AGENT_PROC_HINT in cmd and isinstance(pid, int):
                 agent_pids.add(pid)
         agent_udp = 0
+        udp_inspected = True
         if agent_pids:
             ns = runner(
                 ['netstat', '-ano', '-p', 'UDP'],
@@ -365,7 +468,9 @@ def _probe_processes_readonly(runner=subprocess.run) -> dict:
                 timeout=5,
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
             )
-            if ns.returncode == 0:
+            if ns.returncode != 0:
+                udp_inspected = False
+            else:
                 for line in ns.stdout.splitlines():
                     parts = line.split()
                     if len(parts) >= 4 and parts[0].upper() == 'UDP' and parts[-1].isdigit():
@@ -378,12 +483,56 @@ def _probe_processes_readonly(runner=subprocess.run) -> dict:
             'streaming_processes': streaming,
             'agent_pids': sorted(agent_pids),
             'consoleagent_udp_sockets': agent_udp,
+            'cmdline_readable': cmdline_unreadable == 0,
+            'udp_inspected': udp_inspected,
         }
     except Exception as exc:
         return {'available': False, 'reason': f'inspecao Windows falhou: {exc}'}
 
 
-def _probe_agent_logs_readonly(log_dir: Path | None = None, fresh_seconds: int = 180) -> dict:
+def _parse_agent_log_events(tail: str) -> tuple[set[str], bool]:
+    """Interpreta eventos reais do ConsoleAgent (telemetry.event) no trecho de log.
+
+    Retorna (consoles_ativos, tem_video_metrics).
+    """
+    active_consoles: set[str] = set()
+    has_video_metrics = False
+    event_re = re.compile(r'\bevent=([A-Za-z0-9_.-]+)')
+    console_re = re.compile(r'\bconsole_id=([^\s]+)')
+    result_re = re.compile(r'\bresult=([^\s]+)')
+
+    for line in tail.splitlines()[-500:]:
+        if '"video_metrics"' in line or 'video_metrics' in line:
+            has_video_metrics = True
+        m_ev = event_re.search(line)
+        if not m_ev:
+            continue
+        ev = m_ev.group(1).lower()
+        m_cid = console_re.search(line)
+        cid = (m_cid.group(1).strip() if m_cid else '') or '_global'
+        m_res = result_re.search(line)
+        res = (m_res.group(1).strip().lower() if m_res else '')
+
+        if ev in AGENT_OPEN_EVENTS:
+            if res not in ('failed', 'refused', 'cancelled'):
+                active_consoles.add(cid)
+        elif ev == 'connection.finished':
+            if res == 'connected':
+                active_consoles.add(cid)
+            elif res in ('failed', 'cancelled', 'refused'):
+                active_consoles.discard(cid)
+        elif ev in AGENT_CLOSE_EVENTS:
+            if res != 'refused':
+                active_consoles.discard(cid)
+                if cid == '_global':
+                    active_consoles.clear()
+        elif ev == 'job.finished' and res in ('failed', 'cancelled'):
+            active_consoles.discard(cid)
+
+    return active_consoles, has_video_metrics
+
+
+def _probe_agent_logs_readonly(log_dir: Path | None = None, fresh_seconds: int = 21600) -> dict:
     """Leitura somente leitura da cauda do log mais recente do ConsoleAgent (sem segredos)."""
     if log_dir is None:
         base = os.environ.get('LOCALAPPDATA', '')
@@ -395,45 +544,51 @@ def _probe_agent_logs_readonly(log_dir: Path | None = None, fresh_seconds: int =
             p for p in log_dir.glob('agent-*.log')
             if not p.name.endswith(('.out.log', '.err.log')) and p.is_file()
         ]
-        # Preferir o log nao vazio mais recente; se todos estiverem vazios, usar o mais recente.
-        non_empty = [p for p in candidates if p.stat().st_size > 0]
-        ordered = sorted(non_empty or candidates, key=lambda p: p.stat().st_mtime, reverse=True)
+        # Preferir o log nao vazio mais recente; se o mais recente acabou de abrir (0 bytes),
+        # o agente acabou de reiniciar sem sessoes abertas nele.
+        ordered = sorted(candidates, key=lambda p: p.stat().st_mtime, reverse=True)
     except OSError as exc:
         return {'available': False, 'active_log_sessions': 0, 'reason': f'erro ao listar logs: {exc}'}
     if not ordered:
         return {'available': False, 'active_log_sessions': 0, 'reason': 'nenhum agent-*.log encontrado'}
+
     latest = ordered[0]
     try:
         st = latest.stat()
         age = time.time() - st.st_mtime
-        if age > fresh_seconds or st.st_size == 0:
-            return {'available': True, 'log_file': latest.name, 'log_age_s': round(age, 1), 'active_log_sessions': 0}
+        if st.st_size == 0:
+            return {
+                'available': True,
+                'log_file': latest.name,
+                'log_age_s': round(age, 1),
+                'active_log_sessions': 0,
+                'active_consoles': [],
+                'recent_video_metrics': False,
+            }
+        if age > fresh_seconds:
+            return {
+                'available': True,
+                'log_file': latest.name,
+                'log_age_s': round(age, 1),
+                'active_log_sessions': 0,
+                'active_consoles': [],
+                'recent_video_metrics': False,
+            }
         with latest.open('rb') as fh:
-            fh.seek(max(0, st.st_size - 65536))
+            fh.seek(max(0, st.st_size - 262144))
             tail = fh.read().decode('utf-8', errors='replace')
     except OSError as exc:
         return {'available': False, 'active_log_sessions': 0, 'reason': f'erro ao ler log: {exc}'}
 
-    active = 0
-    for line in tail.splitlines()[-300:]:
-        low = line.lower()
-        if (
-            'event=remoteplay.session_start' in low
-            or 'event=webrtc.session_start' in low
-            or 'event=stream.started' in low
-        ):
-            active += 1
-        elif (
-            'event=remoteplay.session_stop' in low
-            or 'event=connection.stop_finished' in low
-            or 'event=stop.finished' in low
-        ):
-            active = max(0, active - 1)
+    active_consoles, has_vm = _parse_agent_log_events(tail)
+    recent_video_metrics = bool(has_vm and age <= 30)
     return {
         'available': True,
         'log_file': latest.name,
         'log_age_s': round(age, 1),
-        'active_log_sessions': active,
+        'active_log_sessions': len(active_consoles),
+        'active_consoles': sorted(active_consoles),
+        'recent_video_metrics': recent_video_metrics,
     }
 
 
@@ -446,7 +601,9 @@ def check_active_game_session(
 ) -> SessionCheckResult:
     """Verifica somente por leitura se ha sessao de jogo ativa no host.
 
-    Fail-closed: se nao for possivel verificar com confianca, retorna status='unknown'.
+    Fail-closed: se nao for possivel confirmar ociosidade com confianca (ex.: CommandLine do
+    agente ilegivel, sockets UDP nao inspecionados ou logs do agente indisponiveis enquanto o
+    agente esta ativo — lembrando que passthrough usa 0 sessoes NVENC), retorna status='unknown'.
     """
     api_up = bool(http_probe('http://127.0.0.1:8000/health'))
     agent_up = bool(http_probe('http://127.0.0.1:8765/'))
@@ -454,7 +611,8 @@ def check_active_game_session(
     procs = proc_probe()
     logs = log_probe()
 
-    prod_running = api_up or agent_up or bool(procs.get('agent_pids'))
+    agent_pids = procs.get('agent_pids') or []
+    prod_running = api_up or agent_up or bool(agent_pids)
     details = {
         'api_8000_up': api_up,
         'agent_8765_up': agent_up,
@@ -472,7 +630,12 @@ def check_active_game_session(
     if procs.get('available') and int(procs.get('consoleagent_udp_sockets') or 0) >= 2:
         active_reasons.append(f"ConsoleAgent com {procs['consoleagent_udp_sockets']} sockets UDP de midia")
     if logs.get('available') and int(logs.get('active_log_sessions') or 0) > 0:
-        active_reasons.append(f"log do ConsoleAgent indica {logs['active_log_sessions']} sessao(oes) ativa(s)")
+        consoles = ', '.join(logs.get('active_consoles') or []) or 'desconhecido'
+        active_reasons.append(
+            f"log do ConsoleAgent indica {logs['active_log_sessions']} sessao(oes) aberta(s) ({consoles})"
+        )
+    if logs.get('available') and logs.get('recent_video_metrics'):
+        active_reasons.append('log do ConsoleAgent registra video_metrics recente (<=30s)')
 
     if active_reasons:
         return SessionCheckResult(status='active', reasons=active_reasons, prod_running=prod_running, details=details)
@@ -480,10 +643,18 @@ def check_active_game_session(
     unknown_reasons: list[str] = []
     if not procs.get('available'):
         unknown_reasons.append(f"inspecao de processos indisponivel ({procs.get('reason', 'sem detalhe')})")
-    if prod_running and not gpu.get('available') and not logs.get('available'):
+    else:
+        if agent_up and not agent_pids:
+            unknown_reasons.append('ConsoleAgent responde em 127.0.0.1:8765 mas o PID/CommandLine do processo nao foi legivel')
+        if agent_pids and not procs.get('udp_inspected', False):
+            unknown_reasons.append('nao foi possivel inspecionar sockets UDP do processo do ConsoleAgent')
+        if not procs.get('cmdline_readable', True) and prod_running and not agent_pids:
+            unknown_reasons.append('CommandLine de processos Python nao legivel (permissao insuficiente)')
+    if (agent_up or agent_pids) and not logs.get('available'):
         unknown_reasons.append(
-            f"producao ativa mas NVENC ({gpu.get('reason', '?')}) e logs do agente ({logs.get('reason', '?')}) indisponiveis"
+            f"ConsoleAgent ativo mas logs indisponiveis ({logs.get('reason', 'sem detalhe')}); NVENC sozinho nao detecta passthrough"
         )
+
     if unknown_reasons:
         return SessionCheckResult(status='unknown', reasons=unknown_reasons, prod_running=prod_running, details=details)
 
@@ -502,39 +673,39 @@ def enforce_session_guard(
     input_fn=input,
     is_tty: bool | None = None,
     sleep_fn=time.sleep,
-) -> tuple[bool, bool]:
-    """Aplica protecao de sessao ativa.
+) -> tuple[bool, bool, str]:
+    """Aplica protecao de sessao ativa antes ou entre etapas.
 
-    Retorna (pode_prosseguir, confirm_unverified_atualizado).
+    Retorna (pode_prosseguir, confirm_unverified_atualizado, ultimo_status).
     """
     if is_tty is None:
         is_tty = bool(sys.stdin and sys.stdin.isatty())
 
     res = checker()
     if res.status == 'idle':
-        return True, confirm_unverified
+        return True, confirm_unverified, 'idle'
 
     if res.status == 'unknown':
         reason_text = '; '.join(res.reasons)
         log(f'AVISO [{stage_label}]: nao foi possivel verificar se ha sessao de jogo ativa ({reason_text}).')
         if confirm_unverified:
             log('Prosseguindo por confirmacao explicita (--confirm-unverified-session).')
-            return True, True
+            return True, True, 'unknown'
         if is_tty:
             ans = input_fn(
                 'Digite CONFIRMAR para prosseguir sem verificacao completa de sessao ativa (qualquer outra entrada cancela): '
             ).strip()
             if ans == 'CONFIRMAR':
                 log('Confirmacao explicita recebida no terminal.')
-                return True, True
+                return True, True, 'unknown'
         log('Execucao recusada por seguranca. Passe --confirm-unverified-session apenas se tiver certeza de que nao ha jogador ativo.')
-        return False, confirm_unverified
+        return False, confirm_unverified, 'unknown'
 
     # status == 'active'
     reason_text = '; '.join(res.reasons)
     if before_start or not allow_pause:
         log(f'BLOQUEADO [{stage_label}]: sessao de jogo ativa detectada ({reason_text}). Nao iniciando testes.')
-        return False, confirm_unverified
+        return False, confirm_unverified, 'active'
 
     log(f'PAUSADO antes de [{stage_label}]: sessao de jogo ativa detectada ({reason_text}). Aguardando encerrar...')
     deadline = time.monotonic() + max(1, pause_timeout_seconds)
@@ -543,19 +714,19 @@ def enforce_session_guard(
         res = checker()
         if res.status == 'idle':
             log(f'Sessao encerrada; retomando [{stage_label}].')
-            return True, confirm_unverified
+            return True, confirm_unverified, 'idle'
         if res.status == 'unknown':
             log(f'AVISO durante pausa: verificacao ficou indisponivel ({"; ".join(res.reasons)}).')
             if confirm_unverified:
-                return True, True
-            return False, confirm_unverified
+                return True, True, 'unknown'
+            return False, confirm_unverified, 'unknown'
         log(f'Ainda ha sessao ativa ({"; ".join(res.reasons)}); aguardando...')
 
     log(f'Tempo limite de pausa ({pause_timeout_seconds}s) atingido com sessao ativa; cancelando etapas restantes.')
-    return False, confirm_unverified
+    return False, confirm_unverified, 'active'
 
 
-# ------------------------------------------------------------------ Descoberta e preparo de Python 3.12 e PostgreSQL 16
+# ------------------------------------------------------------------ Descoberta e preparo de Python 3.12, Node 20+ e PostgreSQL 16
 
 def _python_version_of(exe: Path) -> tuple[int, int, int] | None:
     if not exe.is_file():
@@ -588,12 +759,10 @@ def find_ci_python(explicit: str | None = None, config: dict | None = None) -> t
         candidates.append(Path(config['python_exe']))
 
     if WIN:
-        # Primeiro caminhos oficiais instalados no usuario/sistema (estaveis, fora de _worktrees)
         local_app = os.environ.get('LOCALAPPDATA', '')
         if local_app:
             candidates.append(Path(local_app) / 'Programs' / 'Python' / 'Python312' / 'python.exe')
         candidates.append(Path(r'C:\Program Files\Python312\python.exe'))
-        # py launcher (-3.12)
         if shutil.which('py'):
             try:
                 r = subprocess.run(
@@ -617,7 +786,7 @@ def find_ci_python(explicit: str | None = None, config: dict | None = None) -> t
 
     seen: set[str] = set()
     for cand in candidates:
-        key = _norm_path(cand)
+        key = _canonical_path_str(cand)
         if key in seen:
             continue
         seen.add(key)
@@ -655,13 +824,35 @@ def _pg_version_of(pg_bin: Path) -> str:
     return 'desconhecida'
 
 
-def download_portable_postgres(test_home: Path) -> Path:
-    """Baixa binarios portateis oficiais do PostgreSQL 16 (sem admin e sem servico Windows)."""
+def parse_pg_major(version_text: str) -> int | None:
+    m = re.search(r'(\d+)(?:\.\d+)?', version_text)
+    return int(m.group(1)) if m else None
+
+
+def verify_sha256_file(path: Path, expected_sha256: str) -> str:
+    h = hashlib.sha256()
+    with path.open('rb') as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    actual = h.hexdigest().lower()
+    if actual != expected_sha256.strip().lower():
+        raise RuntimeError(
+            f'SHA-256 divergente para {path.name}: esperado {expected_sha256.lower()}, obtido {actual}. '
+            'Download recusado por seguranca.'
+        )
+    return actual
+
+
+def download_portable_postgres(test_home: Path, expected_sha256: str = PORTABLE_PG_SHA256) -> Path:
+    """Baixa binarios portateis oficiais do PostgreSQL 16 (sem admin/servico) e confere SHA-256."""
     if not WIN:
         raise RuntimeError('Download automatico portatil suportado apenas no Windows. Instale postgresql-16 no sistema.')
     target_dir = test_home / 'pgsql'
     bin_dir = target_dir / 'bin'
-    if _is_valid_pg_bin(bin_dir):
+    if _is_valid_pg_bin(bin_dir) and parse_pg_major(_pg_version_of(bin_dir)) == CI_PG_MAJOR:
         return bin_dir
 
     dl_dir = test_home / '_download'
@@ -673,7 +864,9 @@ def download_portable_postgres(test_home: Path) -> Path:
         req = urllib.request.Request(PORTABLE_PG_URL, headers={'User-Agent': 'TimeDeFora-LocalCI/1.0'})
         with urllib.request.urlopen(req, timeout=300) as resp, zip_path.open('wb') as out:
             shutil.copyfileobj(resp, out, 1024 * 1024)
-        log('Extraindo binarios portateis do PostgreSQL...')
+        log('Conferindo integridade SHA-256 do pacote PostgreSQL 16...')
+        verify_sha256_file(zip_path, expected_sha256)
+        log('Extraindo binarios portateis do PostgreSQL 16...')
         if stage_dir.exists():
             shutil.rmtree(stage_dir)
         stage_dir.mkdir(parents=True, exist_ok=True)
@@ -687,10 +880,12 @@ def download_portable_postgres(test_home: Path) -> Path:
         extracted_pgsql = stage_dir / 'pgsql'
         if not _is_valid_pg_bin(extracted_pgsql / 'bin'):
             raise RuntimeError('Binarios do PostgreSQL nao encontrados apos extracao.')
+        if parse_pg_major(_pg_version_of(extracted_pgsql / 'bin')) != CI_PG_MAJOR:
+            raise RuntimeError(f'Pacote extraido nao corresponde ao PostgreSQL {CI_PG_MAJOR}.')
         if target_dir.exists():
             shutil.rmtree(target_dir)
         shutil.move(str(extracted_pgsql), str(target_dir))
-        log(f'PostgreSQL portatil pronto em {bin_dir}')
+        log(f'PostgreSQL {CI_PG_MAJOR} portatil pronto em {bin_dir}')
         return bin_dir
     finally:
         shutil.rmtree(dl_dir, ignore_errors=True)
@@ -702,44 +897,58 @@ def find_or_install_pg_bin(
     config: dict | None = None,
     allow_download: bool = True,
 ) -> tuple[Path, str]:
-    candidates: list[Path] = []
+    """Localiza obrigatoriamente PostgreSQL 16 (versao do CI); recusa outras versoes."""
+    explicit_sources: list[Path] = []
     if explicit:
-        candidates.append(Path(explicit))
+        explicit_sources.append(Path(explicit))
     for var in ('TDF_TEST_PG_BIN', 'PG_BIN'):
         if os.environ.get(var):
-            candidates.append(Path(os.environ[var]))
+            explicit_sources.append(Path(os.environ[var]))
+
+    for cand in explicit_sources:
+        if not _is_valid_pg_bin(cand):
+            raise RuntimeError(f'PG_BIN/TDF_TEST_PG_BIN invalido ({cand}): binarios PostgreSQL ausentes.')
+        ver = _pg_version_of(cand)
+        if parse_pg_major(ver) != CI_PG_MAJOR:
+            raise RuntimeError(
+                f'PostgreSQL {CI_PG_MAJOR} obrigatorio (CI usa postgres:{CI_PG_MAJOR}); '
+                f'caminho informado aponta para: {ver} ({cand}).'
+            )
+        return cand, ver
+
+    candidates: list[Path] = []
     if config and config.get('pg_bin'):
         candidates.append(Path(config['pg_bin']))
     candidates.append(test_home / 'pgsql' / 'bin')
 
     if WIN:
         pf = Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'PostgreSQL'
-        # Preferir PostgreSQL 16 (versao do CI), depois outras versoes instaladas
-        candidates.append(pf / CI_PG_MAJOR / 'bin')
-        if pf.is_dir():
-            candidates += sorted(pf.glob('*/bin'), reverse=True)
+        candidates.append(pf / str(CI_PG_MAJOR) / 'bin')
     else:
         for root in (Path('/usr/lib/postgresql'), Path('/usr/pgsql')):
-            if root.is_dir():
-                candidates.append(root / CI_PG_MAJOR / 'bin')
-                candidates += sorted(root.glob('*/bin'), reverse=True)
+            candidates.append(root / str(CI_PG_MAJOR) / 'bin')
 
     for tool in ('pg_ctl', 'initdb'):
         found = shutil.which(tool)
         if found:
             candidates.append(Path(found).parent)
 
+    rejected_versions: list[str] = []
     for cand in candidates:
         if _is_valid_pg_bin(cand):
-            return cand, _pg_version_of(cand)
+            ver = _pg_version_of(cand)
+            if parse_pg_major(ver) == CI_PG_MAJOR:
+                return cand, ver
+            rejected_versions.append(f'{cand} ({ver})')
 
     if allow_download and WIN:
         bin_dir = download_portable_postgres(test_home)
         return bin_dir, _pg_version_of(bin_dir)
 
+    extra = f' Versoes ignoradas (nao sao PG {CI_PG_MAJOR}): {", ".join(rejected_versions)}.' if rejected_versions else ''
     raise RuntimeError(
-        'PostgreSQL 16 nao encontrado. Execute com --setup-only para baixar os binarios portateis '
-        'ou defina TDF_TEST_PG_BIN / PG_BIN.'
+        f'PostgreSQL {CI_PG_MAJOR} nao encontrado.{extra} Execute com --setup-only para baixar os '
+        f'binarios portateis ou defina TDF_TEST_PG_BIN / PG_BIN apontando para PostgreSQL {CI_PG_MAJOR}.'
     )
 
 
@@ -805,7 +1014,6 @@ def ensure_test_venv(
     ).hexdigest()
     mark = venv_dir / '.req_hash'
 
-    # Verificar tambem se Cryptodome e pytest estao importaveis
     deps_ok = False
     if mark.is_file() and mark.read_text(encoding='utf-8').strip() == want_hash and not reinstall:
         chk = subprocess.run(
@@ -834,7 +1042,6 @@ def ensure_test_venv(
             )
         finally:
             tmp_agent_req.unlink(missing_ok=True)
-        # Validar import critico (Cryptodome + pytest + psycopg)
         subprocess.run(
             [str(venv_py), '-c', 'import pytest, psycopg, Cryptodome.Cipher.AES, psutil'],
             check=True,
@@ -864,20 +1071,25 @@ def _cmd_version(args: list[str]) -> str:
 
 
 def npm_executable() -> str:
-    if WIN:
-        found = shutil.which('npm.cmd') or shutil.which('npm')
-    else:
-        found = shutil.which('npm')
+    found = (shutil.which('npm.cmd') or shutil.which('npm')) if WIN else shutil.which('npm')
     if not found:
-        raise RuntimeError('npm nao encontrado no PATH. Instale Node.js 20+.')
+        raise RuntimeError(f'npm nao encontrado no PATH. Instale Node.js {CI_NODE_MAJOR}+.')
     return found
 
 
 def node_executable() -> str:
     found = shutil.which('node')
     if not found:
-        raise RuntimeError('node nao encontrado no PATH. Instale Node.js 20+.')
+        raise RuntimeError(f'node nao encontrado no PATH. Instale Node.js {CI_NODE_MAJOR}+.')
     return found
+
+
+def check_node_version() -> str:
+    ver = _cmd_version([node_executable(), '-v'])
+    m = re.match(r'^v?(\d+)\.', ver)
+    if not m or int(m.group(1)) < CI_NODE_MAJOR:
+        raise RuntimeError(f'Node.js {CI_NODE_MAJOR}+ obrigatorio (CI usa {CI_NODE_MAJOR}); encontrado: {ver}.')
+    return ver
 
 
 def write_test_home_metadata(
@@ -910,7 +1122,7 @@ def write_test_home_metadata(
         'schema_version': 1,
         'ci_python_version': CI_PYTHON_VERSION,
         'ci_node_major': CI_NODE_MAJOR,
-        'ci_pg_major': CI_PG_MAJOR,
+        'ci_pg_major': str(CI_PG_MAJOR),
         'preferred_pg_port': preferred_pg_port,
         'forbidden_ports': sorted(FORBIDDEN_PORTS),
         'python_exe': str(python_exe),
@@ -940,10 +1152,11 @@ def write_test_home_metadata(
             'winget_id': 'Python.Python.3.12',
         },
         'postgresql': {
-            'ci_target_major': CI_PG_MAJOR,
+            'ci_target_major': str(CI_PG_MAJOR),
             'installed_version': pg_version,
             'portable_version': PORTABLE_PG_VERSION,
             'portable_url': PORTABLE_PG_URL,
+            'portable_sha256': PORTABLE_PG_SHA256,
         },
         'node': {
             'ci_target_major': CI_NODE_MAJOR,
@@ -962,7 +1175,7 @@ def write_test_home_metadata(
             '1. Instalar Python 3.12 (sem alterar PATH de producao): winget install --id Python.Python.3.12 -e --silent --override "/quiet InstallAllUsers=0 PrependPath=0 Include_launcher=0 Include_test=0"',
             '2. Instalar Node.js 20+ (LTS) se ausente.',
             '3. Dentro de um git worktree isolado, rodar: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\ci-local.ps1 -SetupOnly',
-            '4. O comando acima baixa o PostgreSQL 16 portatil, cria o venv Python 3.12 proprio e instala dependencias de backend/agente.',
+            '4. O comando acima baixa e confere o SHA-256 do PostgreSQL 16 portatil, cria o venv Python 3.12 proprio e instala dependencias de backend/agente.',
         ],
     }
     (test_home / 'deps-manifest.json').write_text(
@@ -970,7 +1183,6 @@ def write_test_home_metadata(
         encoding='utf-8',
     )
 
-    # Script auxiliar no diretorio do ambiente de teste (tambem entra no backup e e remapeado no PC novo)
     scripts_dir = test_home / 'scripts'
     scripts_dir.mkdir(parents=True, exist_ok=True)
     helper = scripts_dir / 'Rodar-CI-Local.ps1'
@@ -1032,7 +1244,11 @@ class ProcessTracker:
 
 
 class DisposablePostgres:
-    """Cluster PostgreSQL descartavel em pasta temporaria e porta propria."""
+    """Cluster PostgreSQL 16 descartavel em pasta temporaria e porta propria.
+
+    Previne corrida de porta: verifica proc.poll(), postmaster.pid e SHOW data_directory
+    antes de aceitar conexoes ou criar bancos.
+    """
 
     def __init__(self, pg_bin: Path, run_dir: Path, port: int, tracker: ProcessTracker) -> None:
         self.pg_bin = pg_bin
@@ -1055,19 +1271,53 @@ class DisposablePostgres:
         )
         return r.returncode == 0
 
-    def start(self) -> None:
-        self.run_dir.mkdir(parents=True, exist_ok=True)
-        log(f'Inicializando cluster PostgreSQL descartavel em {self.pgdata} (porta 127.0.0.1:{self.port})...')
-        init_res = subprocess.run(
-            [self._exe('initdb'), '-D', str(self.pgdata), '-U', 'postgres', '-A', 'trust', '-E', 'UTF8', '--no-locale'],
+    def _pidfile_matches(self) -> bool:
+        if self.proc is None:
+            return False
+        pidfile = self.pgdata / 'postmaster.pid'
+        if not pidfile.is_file():
+            return False
+        try:
+            lines = pidfile.read_text(encoding='utf-8', errors='replace').splitlines()
+        except OSError:
+            return False
+        if len(lines) < 4:
+            return False
+        return lines[0].strip() == str(self.proc.pid) and lines[3].strip() == str(self.port)
+
+    def _verify_cluster_identity(self) -> bool:
+        """Confirma que o servidor na porta 127.0.0.1:self.port e exatamente o nosso self.pgdata."""
+        r = subprocess.run(
+            [
+                self._exe('psql'), '-X', '-h', '127.0.0.1', '-p', str(self.port),
+                '-U', 'postgres', '-d', 'postgres', '-Atc', 'SHOW data_directory;',
+            ],
             capture_output=True,
             text=True,
             encoding='utf-8',
             errors='replace',
+            timeout=10,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0) if WIN else 0,
         )
-        if init_res.returncode != 0:
-            raise RuntimeError(f'initdb falhou:\n{init_res.stdout}\n{init_res.stderr}')
+        if r.returncode != 0:
+            return False
+        reported = r.stdout.strip()
+        return bool(reported) and _canonical_path_str(reported) == _canonical_path_str(self.pgdata)
+
+    def start(self) -> None:
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        if not (self.pgdata / 'PG_VERSION').is_file():
+            log(f'Inicializando cluster PostgreSQL 16 descartavel em {self.pgdata} (porta 127.0.0.1:{self.port})...')
+            init_res = subprocess.run(
+                [self._exe('initdb'), '-D', str(self.pgdata), '-U', 'postgres', '-A', 'trust', '-E', 'UTF8', '--no-locale'],
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0) if WIN else 0,
+            )
+            if init_res.returncode != 0:
+                raise RuntimeError(f'initdb falhou:\n{init_res.stdout}\n{init_res.stderr}')
 
         cmd = [
             self._exe('postgres'),
@@ -1086,7 +1336,11 @@ class DisposablePostgres:
             cmd += ['-k', str(self.run_dir)]
 
         self._log_fh = self.pglog.open('w', encoding='utf-8')
-        flags = (subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, 'CREATE_NO_WINDOW', 0)) if WIN else 0
+        flags = (
+            subprocess.CREATE_NEW_PROCESS_GROUP
+            | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+            | BELOW_NORMAL_PRIORITY_CLASS
+        ) if WIN else 0
         self.proc = self.tracker.register(
             subprocess.Popen(
                 cmd,
@@ -1097,13 +1351,20 @@ class DisposablePostgres:
             )
         )
         for _ in range(60):
-            if self._ready():
-                log(f'PostgreSQL descartavel pronto (PID {self.proc.pid}, porta 127.0.0.1:{self.port}).')
-                return
+            # Conferir sempre se o nosso processo morreu ANTES de sondar a porta (evita corrida de porta).
             if self.proc.poll() is not None:
                 self._close_log()
                 txt = self.pglog.read_text(encoding='utf-8', errors='replace') if self.pglog.is_file() else ''
-                raise RuntimeError(f'PostgreSQL descartavel encerrou ao iniciar:\n{txt[-2000:]}')
+                raise RuntimeError(f'PostgreSQL descartavel encerrou ao iniciar (porta {self.port}):\n{txt[-2000:]}')
+            if self._pidfile_matches() and self._ready():
+                if not self._verify_cluster_identity():
+                    self.stop()
+                    raise RuntimeError(
+                        f'Identidade do PostgreSQL na porta {self.port} nao corresponde ao cluster descartavel '
+                        f'desta execucao ({self.pgdata}). Recusado para evitar colisao entre execucoes.'
+                    )
+                log(f'PostgreSQL 16 descartavel pronto e verificado (PID {self.proc.pid}, porta 127.0.0.1:{self.port}).')
+                return
             time.sleep(0.5)
         self.stop()
         raise RuntimeError('PostgreSQL descartavel nao respondeu em 30s.')
@@ -1111,6 +1372,8 @@ class DisposablePostgres:
     def create_database(self, dbname: str) -> str:
         if not re.fullmatch(r'[a-z0-9_]+', dbname) or 'test' not in dbname:
             raise ValueError(f'Nome de banco de teste invalido: {dbname}')
+        if self.proc is None or self.proc.poll() is not None or not self._verify_cluster_identity():
+            raise RuntimeError('Cluster PostgreSQL descartavel indisponivel ou identidade divergente.')
         res = subprocess.run(
             [
                 self._exe('psql'), '-X', '-h', '127.0.0.1', '-p', str(self.port),
@@ -1139,7 +1402,6 @@ class DisposablePostgres:
     def stop(self) -> None:
         if self.proc is not None and self.proc.poll() is None:
             log(f'Encerrando PostgreSQL descartavel (PID {self.proc.pid}, porta {self.port})...')
-            # Encerra somente o cluster em self.pgdata
             for mode in ('fast', 'immediate'):
                 with tempfile.TemporaryFile() as sink:
                     subprocess.run(
@@ -1184,16 +1446,26 @@ def parse_junit_counts(xml_path: Path) -> tuple[int, int, int] | None:
 def select_integration_shards(repo_root: Path, shard: int, total_shards: int = 3) -> list[str]:
     """Replica exatamente a divisao de blocos (shards) do .github/workflows/ci.yml."""
     files = sorted((repo_root / 'backend' / 'tests').glob('test_*.py'), key=lambda p: p.name)
-    selected = [
+    return [
         str(p.relative_to(repo_root).as_posix())
         for idx, p in enumerate(files, start=1)
         if idx % total_shards == shard % total_shards
     ]
-    return selected
 
 
-def run_tracked(cmd: list[str], cwd: Path, env: dict[str, str], tracker: ProcessTracker) -> int:
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP if WIN else 0
+def run_tracked(
+    cmd: list[str],
+    cwd: Path,
+    env: dict[str, str],
+    tracker: ProcessTracker,
+    *,
+    stage_label: str = '',
+    checker=None,
+    confirm_unverified: bool = False,
+    during_poll_seconds: float = 5.0,
+) -> RunOutcome:
+    """Executa subprocesso em prioridade reduzida monitorando sessao ativa DURANTE a etapa."""
+    flags = (subprocess.CREATE_NEW_PROCESS_GROUP | BELOW_NORMAL_PRIORITY_CLASS) if WIN else 0
     proc = tracker.register(
         subprocess.Popen(
             cmd,
@@ -1203,34 +1475,93 @@ def run_tracked(cmd: list[str], cwd: Path, env: dict[str, str], tracker: Process
             start_new_session=not WIN,
         )
     )
+    next_check = time.monotonic() + max(0.2, during_poll_seconds)
     try:
-        return proc.wait()
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                return RunOutcome(returncode=rc)
+            if checker is not None and time.monotonic() >= next_check:
+                next_check = time.monotonic() + max(0.2, during_poll_seconds)
+                res = checker()
+                if res.status == 'active':
+                    log(
+                        f'SESSAO ATIVA DURANTE [{stage_label}] ({"; ".join(res.reasons)}): '
+                        f'interrompendo somente o subprocesso de teste PID {proc.pid}.'
+                    )
+                    tracker.terminate_pid_tree(proc)
+                    return RunOutcome(returncode=None, interrupted_reason='active', details=res.reasons)
+                if res.status == 'unknown' and not confirm_unverified:
+                    log(
+                        f'VERIFICACAO INDISPONIVEL DURANTE [{stage_label}] ({"; ".join(res.reasons)}): '
+                        f'interrompendo fail-closed o subprocesso de teste PID {proc.pid}.'
+                    )
+                    tracker.terminate_pid_tree(proc)
+                    return RunOutcome(returncode=None, interrupted_reason='unknown', details=res.reasons)
+            time.sleep(0.25)
     finally:
         if proc.poll() is None:
             tracker.terminate_pid_tree(proc)
         tracker.unregister(proc)
 
 
-def ensure_frontend_deps(repo_root: Path, tracker: ProcessTracker) -> None:
+def ensure_frontend_deps(
+    repo_root: Path,
+    test_home: Path,
+    run_env_dir: Path,
+    tracker: ProcessTracker,
+    *,
+    checker=None,
+    confirm_unverified: bool = False,
+    during_poll_seconds: float = 5.0,
+) -> RunOutcome:
     frontend = repo_root / 'frontend'
     lock = frontend / 'package-lock.json'
     nm = frontend / 'node_modules'
     mark = nm / '.ci_local_lock_hash'
     want = file_sha256(lock)
     if nm.is_dir() and mark.is_file() and mark.read_text(encoding='utf-8').strip() == want:
-        return
+        return RunOutcome(returncode=0)
     log('Instalando dependencias do frontend neste worktree (npm ci)...')
-    rc = run_tracked([npm_executable(), 'ci', '--no-audit', '--no-fund'], frontend, sanitized_base_env(), tracker)
-    if rc != 0:
-        raise RuntimeError(f'npm ci falhou com codigo {rc}.')
+    npm_cache = test_home / 'npm-cache'
+    npm_cache.mkdir(parents=True, exist_ok=True)
+    env = sanitized_base_env({'npm_config_cache': str(npm_cache)}, run_env_dir=run_env_dir)
+    out = run_tracked(
+        [npm_executable(), 'ci', '--no-audit', '--no-fund'],
+        frontend,
+        env,
+        tracker,
+        stage_label='Frontend (npm ci)',
+        checker=checker,
+        confirm_unverified=confirm_unverified,
+        during_poll_seconds=during_poll_seconds,
+    )
+    if out.interrupted_reason:
+        return out
+    if out.returncode != 0:
+        raise RuntimeError(f'npm ci falhou com codigo {out.returncode}.')
     nm.mkdir(parents=True, exist_ok=True)
     mark.write_text(want, encoding='utf-8')
+    return out
 
 
 def has_libjerasure() -> bool:
     if WIN:
         return False
     return bool(ctypes.util.find_library('Jerasure') or ctypes.util.find_library('jerasure'))
+
+
+def parse_only_groups(only_arg: str) -> set[str]:
+    valid_groups = {'unit', 'integration', 'spectator', 'frontend'}
+    if not only_arg:
+        return set(valid_groups)
+    selected = {g.strip().lower() for g in only_arg.split(',') if g.strip()}
+    if not selected:
+        raise ValueError('--only informado sem nenhum grupo valido (use: unit,integration,spectator,frontend).')
+    unknown = selected - valid_groups
+    if unknown:
+        raise ValueError(f'grupo(s) invalido(s) em --only: {", ".join(sorted(unknown))}')
+    return selected
 
 
 def print_summary(results: list[StageResult], total_elapsed_s: float, pg_port: int | None) -> int:
@@ -1243,29 +1574,39 @@ def print_summary(results: list[StageResult], total_elapsed_s: float, pg_port: i
         if r.tests_total is not None:
             counts = f' ({r.tests_total} testes, {r.tests_failed} falhas, {r.tests_skipped} pulados)'
         extra = f' — {r.detail}' if r.detail else ''
-        print(f'  [{r.status:11s}] {r.name} ({r.duration_s:5.1f}s){counts}{extra}')
+        print(f'  [{r.status:12s}] {r.name} ({r.duration_s:5.1f}s){counts}{extra}')
     print('-' * 78)
     failed = [r for r in results if r.status == STATUS_FAIL]
     cancelled = [r for r in results if r.status == STATUS_CANCELLED]
+    interrupted = [r for r in results if r.status == STATUS_INTERRUPTED]
     not_covered = [r for r in results if r.status == STATUS_NOT_COVERED]
     passed = [r for r in results if r.status == STATUS_PASS]
 
     if pg_port is not None:
-        print(f'  PostgreSQL descartavel usado: 127.0.0.1:{pg_port} (encerrado e removido)')
+        print(f'  PostgreSQL 16 descartavel usado: 127.0.0.1:{pg_port} (encerrado e removido)')
     print(f'  Tempo total: {total_elapsed_s:.1f}s | Passou: {len(passed)} | Falhou: {len(failed)} | '
-          f'Nao coberta: {len(not_covered)} | Cancelada: {len(cancelled)}')
+          f'Nao coberta: {len(not_covered)} | Cancelada: {len(cancelled)} | Interrompida: {len(interrupted)}')
     if not_covered:
         print('  NAO COBERTO LOCALMENTE (validado no CI Linux / GitHub Actions):')
         for r in not_covered:
             print(f'    - {r.name}: {r.detail}')
+    if interrupted:
+        print('  RESULTADO FINAL: INTERROMPIDO PELO USUARIO')
+        print('=' * 78)
+        return EXIT_INTERRUPTED
+    if cancelled:
+        unverified = any('verificacao indisponivel' in r.detail.lower() for r in cancelled)
+        if unverified:
+            print('  RESULTADO FINAL: CANCELADO (verificacao de sessao indisponivel — fail-closed)')
+            print('=' * 78)
+            return EXIT_UNVERIFIED_SESSION
+        print('  RESULTADO FINAL: INTERROMPIDO (sessao de jogo ativa)')
+        print('=' * 78)
+        return EXIT_ACTIVE_SESSION
     if failed:
         print('  RESULTADO FINAL: FALHOU')
         print('=' * 78)
         return EXIT_TEST_FAILED
-    if cancelled:
-        print('  RESULTADO FINAL: INTERROMPIDO (sessao de jogo ativa)')
-        print('=' * 78)
-        return EXIT_ACTIVE_SESSION
     if not_covered:
         print('  RESULTADO FINAL: PASSOU (com etapa(s) NAO COBERTA(s) no Windows — validar no CI Linux)')
     else:
@@ -1283,7 +1624,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument('--only', default='',
                     help='Lista separada por virgula de grupos a rodar: unit,integration,spectator,frontend')
     ap.add_argument('--pg-port', type=int, default=None,
-                    help=f'Porta TCP para PostgreSQL descartavel (padrao: livre a partir de {DEFAULT_PG_PORT}).')
+                    help=f'Porta TCP para PostgreSQL 16 descartavel (padrao: livre a partir de {DEFAULT_PG_PORT}).')
     ap.add_argument('--pg-bin', default=None, help='Pasta bin do PostgreSQL 16.')
     ap.add_argument('--python', dest='python_exe', default=None, help='Executavel Python 3.12.')
     ap.add_argument('--test-home', default=None, help='Diretorio do ambiente de teste (padrao: %%LOCALAPPDATA%%\\TimedeforaTest).')
@@ -1293,10 +1634,36 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                     help='Em vez de pausar entre etapas se uma sessao de jogo comecar, cancela imediatamente.')
     ap.add_argument('--pause-poll-seconds', type=int, default=15, help='Intervalo de checagem durante pausa (s).')
     ap.add_argument('--pause-timeout-seconds', type=int, default=1800, help='Tempo maximo de pausa aguardando sessao (s).')
+    ap.add_argument('--during-poll-seconds', type=float, default=5.0,
+                    help='Intervalo de checagem de sessao ativa DURANTE cada etapa em execucao (s).')
     ap.add_argument('--confirm-unverified-session', action='store_true',
                     help='Confirmacao explicita quando nao e possivel verificar sessao ativa.')
     ap.add_argument('--json-report', default=None, help='Caminho opcional para gravar relatorio JSON da execucao.')
     return ap.parse_args(argv)
+
+
+def _start_disposable_pg_with_retry(
+    pg_bin: Path,
+    run_dir: Path,
+    requested_port: int | None,
+    tracker: ProcessTracker,
+) -> tuple[DisposablePostgres, int]:
+    tried: set[int] = set()
+    attempts = 1 if requested_port is not None else 3
+    last_err: Exception | None = None
+    for attempt in range(attempts):
+        port = choose_pg_port(requested_port, exclude=tried)
+        tried.add(port)
+        pg = DisposablePostgres(pg_bin, run_dir, port, tracker)
+        try:
+            pg.start()
+            return pg, port
+        except RuntimeError as exc:
+            last_err = exc
+            pg.stop()
+            if attempt + 1 < attempts:
+                log(f'Colisao/falha na porta {port}; tentando outra porta descartavel...')
+    raise RuntimeError(f'Nao foi possivel subir PostgreSQL 16 descartavel: {last_err}')
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1306,31 +1673,21 @@ def main(argv: list[str] | None = None) -> int:
     test_home = Path(args.test_home) if args.test_home else default_test_home()
     try:
         assert_safe_paths(REPO_ROOT, test_home)
-    except RuntimeError as exc:
-        log(f'ERRO DE SEGURANCA: {exc}')
-        return EXIT_ENV_ERROR
-
-    selected_groups = (
-        {g.strip().lower() for g in args.only.split(',') if g.strip()}
-        if args.only else {'unit', 'integration', 'spectator', 'frontend'}
-    )
-    valid_groups = {'unit', 'integration', 'spectator', 'frontend'}
-    unknown_groups = selected_groups - valid_groups
-    if unknown_groups:
-        log(f'ERRO: grupo(s) invalido(s) em --only: {", ".join(sorted(unknown_groups))}')
+        selected_groups = parse_only_groups(args.only)
+    except (RuntimeError, ValueError) as exc:
+        log(f'ERRO: {exc}')
         return EXIT_ENV_ERROR
 
     confirm_unverified = bool(args.confirm_unverified_session)
     if not args.setup_only:
-        ok, confirm_unverified = enforce_session_guard(
+        ok, confirm_unverified, last_status = enforce_session_guard(
             stage_label='inicio',
             before_start=True,
             confirm_unverified=confirm_unverified,
             allow_pause=False,
         )
         if not ok:
-            res = check_active_game_session()
-            return EXIT_ACTIVE_SESSION if res.status == 'active' else EXIT_UNVERIFIED_SESSION
+            return EXIT_ACTIVE_SESSION if last_status == 'active' else EXIT_UNVERIFIED_SESSION
 
     config: dict = {}
     config_path = test_home / 'config.json'
@@ -1350,7 +1707,10 @@ def main(argv: list[str] | None = None) -> int:
             config=config,
             allow_download=not args.no_download_pg,
         )
-        log(f'PostgreSQL encontrado: {pg_bin} ({pg_ver})')
+        log(f'PostgreSQL {CI_PG_MAJOR} encontrado: {pg_bin} ({pg_ver})')
+        if 'frontend' in selected_groups and not args.setup_only:
+            node_ver = check_node_version()
+            log(f'Node.js encontrado: {node_ver}')
         preferred_port = args.pg_port if args.pg_port is not None else int(config.get('preferred_pg_port', DEFAULT_PG_PORT))
         validate_port(preferred_port)
         write_test_home_metadata(
@@ -1374,6 +1734,7 @@ def main(argv: list[str] | None = None) -> int:
     needs_pg = bool(selected_groups & {'unit', 'integration', 'spectator'})
     tracker = ProcessTracker()
     run_dir = test_home / 'runs' / f'run-{time.strftime("%Y%m%d-%H%M%S")}-{os.getpid()}'
+    run_env_dir = run_dir / 'env'
     junit_dir = run_dir / 'junit'
     pg: DisposablePostgres | None = None
     pg_port: int | None = None
@@ -1387,16 +1748,22 @@ def main(argv: list[str] | None = None) -> int:
     if WIN and hasattr(signal, 'SIGBREAK'):
         signal.signal(signal.SIGBREAK, _on_signal)
 
+    def _record_interruption(key: str, name: str, elapsed: float, outcome: RunOutcome) -> None:
+        if outcome.interrupted_reason == 'unknown':
+            detail = f'verificacao indisponivel durante etapa: {"; ".join(outcome.details)}'
+        else:
+            detail = f'sessao ativa durante etapa: {"; ".join(outcome.details)}'
+        results.append(StageResult(key, name, STATUS_CANCELLED, duration_s=elapsed, detail=detail))
+
     try:
         junit_dir.mkdir(parents=True, exist_ok=True)
+        run_env_dir.mkdir(parents=True, exist_ok=True)
         if needs_pg:
-            pg_port = choose_pg_port(args.pg_port)
-            pg = DisposablePostgres(pg_bin, run_dir, pg_port, tracker)
-            pg.start()
+            pg, pg_port = _start_disposable_pg_with_retry(pg_bin, run_dir, args.pg_port, tracker)
 
-        def guard_between(label: str) -> bool:
+        def guard_between(label: str) -> tuple[bool, str]:
             nonlocal confirm_unverified
-            ok_next, confirm_unverified = enforce_session_guard(
+            ok_next, confirm_unverified, status_next = enforce_session_guard(
                 stage_label=label,
                 before_start=False,
                 confirm_unverified=confirm_unverified,
@@ -1404,12 +1771,17 @@ def main(argv: list[str] | None = None) -> int:
                 pause_poll_seconds=args.pause_poll_seconds,
                 pause_timeout_seconds=args.pause_timeout_seconds,
             )
-            return ok_next
+            return ok_next, status_next
+
+        aborted = False
 
         # 1) Testes unitarios (backend + agent + installer media)
-        if 'unit' in selected_groups:
-            if not guard_between('Testes unitarios'):
-                results.append(StageResult('unit', 'Testes unitarios', STATUS_CANCELLED, detail='sessao ativa'))
+        if 'unit' in selected_groups and not aborted:
+            ok_next, status_next = guard_between('Testes unitarios')
+            if not ok_next:
+                detail = 'verificacao indisponivel' if status_next == 'unknown' else 'sessao ativa'
+                results.append(StageResult('unit', 'Testes unitarios', STATUS_CANCELLED, detail=detail))
+                aborted = True
             else:
                 assert pg is not None
                 t0 = time.monotonic()
@@ -1419,63 +1791,88 @@ def main(argv: list[str] | None = None) -> int:
                     'PYTHONPATH': py_path,
                     'DATABASE_URL': dsn,
                     'BUG261_TEST_DATABASE_URL': dsn,
+                    'PAYMENT_PROVIDER': 'simulated',
                     'PG_BIN': str(pg_bin),
                     'PGTZ': 'America/Fortaleza',
-                })
+                }, run_env_dir=run_env_dir)
                 log('Executando: Testes unitarios (backend/unit_tests, agent/tests, installer/tests/test_media_requirements.py)...')
-                rc = run_tracked(
-                    [
-                        str(venv_py), '-m', 'pytest', '-q', '--tb=short',
-                        'backend/unit_tests', 'agent/tests', 'installer/tests/test_media_requirements.py',
-                        f'--junitxml={xml}',
-                    ],
-                    REPO_ROOT,
-                    env,
-                    tracker,
-                )
-                counts = parse_junit_counts(xml)
-                results.append(StageResult(
-                    key='unit',
-                    name='Testes unitarios (backend + agente + media)',
-                    status=STATUS_PASS if rc == 0 else STATUS_FAIL,
-                    duration_s=time.monotonic() - t0,
-                    tests_total=counts[0] if counts else None,
-                    tests_failed=counts[1] if counts else None,
-                    tests_skipped=counts[2] if counts else None,
-                ))
+                with windows_high_res_timer():
+                    out = run_tracked(
+                        [
+                            str(venv_py), '-m', 'pytest', '-q', '--tb=short',
+                            'backend/unit_tests', 'agent/tests', 'installer/tests/test_media_requirements.py',
+                            f'--junitxml={xml}',
+                        ],
+                        REPO_ROOT,
+                        env,
+                        tracker,
+                        stage_label='Testes unitarios',
+                        checker=check_active_game_session,
+                        confirm_unverified=confirm_unverified,
+                        during_poll_seconds=args.during_poll_seconds,
+                    )
+                if out.interrupted_reason:
+                    _record_interruption('unit', 'Testes unitarios (backend + agente + media)', time.monotonic() - t0, out)
+                    aborted = True
+                else:
+                    counts = parse_junit_counts(xml)
+                    results.append(StageResult(
+                        key='unit',
+                        name='Testes unitarios (backend + agente + media)',
+                        status=STATUS_PASS if out.returncode == 0 else STATUS_FAIL,
+                        duration_s=time.monotonic() - t0,
+                        tests_total=counts[0] if counts else None,
+                        tests_failed=counts[1] if counts else None,
+                        tests_skipped=counts[2] if counts else None,
+                    ))
 
             # Etapa Linux-only do job unit: libJerasure
-            if has_libjerasure():
-                t0 = time.monotonic()
-                env = sanitized_base_env({'PYTHONPATH': py_path, 'REQUIRE_JERASURE': '1'})
-                rc = run_tracked(
-                    [str(venv_py), '-m', 'pytest', '-q', '--tb=short', 'agent/tests/test_fec.py', '-k', 'jerasure'],
-                    REPO_ROOT,
-                    env,
-                    tracker,
-                )
-                results.append(StageResult(
-                    key='fec_jerasure',
-                    name='Referencia independente FEC (libJerasure)',
-                    status=STATUS_PASS if rc == 0 else STATUS_FAIL,
-                    duration_s=time.monotonic() - t0,
-                ))
-            else:
-                results.append(StageResult(
-                    key='fec_jerasure',
-                    name='Referencia independente FEC (libJerasure)',
-                    status=STATUS_NOT_COVERED,
-                    duration_s=0.0,
-                    detail='requer libjerasure-dev em Linux (test_ctypes_jerasure e test_ctypes_jerasure_stream rodam no CI Linux)',
-                ))
+            if not aborted:
+                if has_libjerasure():
+                    t0 = time.monotonic()
+                    env = sanitized_base_env(
+                        {'PYTHONPATH': py_path, 'REQUIRE_JERASURE': '1'},
+                        run_env_dir=run_env_dir,
+                    )
+                    out = run_tracked(
+                        [str(venv_py), '-m', 'pytest', '-q', '--tb=short', 'agent/tests/test_fec.py', '-k', 'jerasure'],
+                        REPO_ROOT,
+                        env,
+                        tracker,
+                        stage_label='FEC libJerasure',
+                        checker=check_active_game_session,
+                        confirm_unverified=confirm_unverified,
+                        during_poll_seconds=args.during_poll_seconds,
+                    )
+                    if out.interrupted_reason:
+                        _record_interruption('fec_jerasure', 'Referencia independente FEC (libJerasure)', time.monotonic() - t0, out)
+                        aborted = True
+                    else:
+                        results.append(StageResult(
+                            key='fec_jerasure',
+                            name='Referencia independente FEC (libJerasure)',
+                            status=STATUS_PASS if out.returncode == 0 else STATUS_FAIL,
+                            duration_s=time.monotonic() - t0,
+                        ))
+                else:
+                    results.append(StageResult(
+                        key='fec_jerasure',
+                        name='Referencia independente FEC (libJerasure)',
+                        status=STATUS_NOT_COVERED,
+                        duration_s=0.0,
+                        detail='requer libjerasure-dev em Linux (test_ctypes_jerasure e test_ctypes_jerasure_stream rodam no CI Linux)',
+                    ))
 
         # 2) Testes de integracao (3 shards como no ci.yml)
-        if 'integration' in selected_groups:
+        if 'integration' in selected_groups and not aborted:
             assert pg is not None
             for shard in (1, 2, 3):
                 label = f'Testes de integracao ({shard}/3)'
-                if not guard_between(label):
-                    results.append(StageResult(f'integration_{shard}', label, STATUS_CANCELLED, detail='sessao ativa'))
+                ok_next, status_next = guard_between(label)
+                if not ok_next:
+                    detail = 'verificacao indisponivel' if status_next == 'unknown' else 'sessao ativa'
+                    results.append(StageResult(f'integration_{shard}', label, STATUS_CANCELLED, detail=detail))
+                    aborted = True
                     break
                 t0 = time.monotonic()
                 shard_files = select_integration_shards(REPO_ROOT, shard, 3)
@@ -1485,19 +1882,27 @@ def main(argv: list[str] | None = None) -> int:
                     'PYTHONPATH': py_path,
                     'TEST_DATABASE_URL': dsn,
                     'PGTZ': 'America/Fortaleza',
-                })
+                }, run_env_dir=run_env_dir)
                 log(f'Executando: {label} ({len(shard_files)} arquivos)...')
-                rc = run_tracked(
+                out = run_tracked(
                     [str(venv_py), '-m', 'pytest', '-q', '--tb=short', *shard_files, f'--junitxml={xml}'],
                     REPO_ROOT,
                     env,
                     tracker,
+                    stage_label=label,
+                    checker=check_active_game_session,
+                    confirm_unverified=confirm_unverified,
+                    during_poll_seconds=args.during_poll_seconds,
                 )
+                if out.interrupted_reason:
+                    _record_interruption(f'integration_{shard}', label, time.monotonic() - t0, out)
+                    aborted = True
+                    break
                 counts = parse_junit_counts(xml)
                 results.append(StageResult(
                     key=f'integration_{shard}',
                     name=label,
-                    status=STATUS_PASS if rc == 0 else STATUS_FAIL,
+                    status=STATUS_PASS if out.returncode == 0 else STATUS_FAIL,
                     duration_s=time.monotonic() - t0,
                     tests_total=counts[0] if counts else None,
                     tests_failed=counts[1] if counts else None,
@@ -1505,10 +1910,13 @@ def main(argv: list[str] | None = None) -> int:
                 ))
 
         # 3) Autoridade distribuida de espectadores (MEL-0133)
-        if 'spectator' in selected_groups:
+        if 'spectator' in selected_groups and not aborted:
             label = 'Autoridade distribuida de espectadores (MEL-0133)'
-            if not guard_between(label):
-                results.append(StageResult('spectator_database', label, STATUS_CANCELLED, detail='sessao ativa'))
+            ok_next, status_next = guard_between(label)
+            if not ok_next:
+                detail = 'verificacao indisponivel' if status_next == 'unknown' else 'sessao ativa'
+                results.append(StageResult('spectator_database', label, STATUS_CANCELLED, detail=detail))
+                aborted = True
             else:
                 assert pg is not None
                 t0 = time.monotonic()
@@ -1517,68 +1925,136 @@ def main(argv: list[str] | None = None) -> int:
                     'PYTHONPATH': py_path,
                     'MEL0133_TEST_DSN': dsn,
                     'PGTZ': 'America/Fortaleza',
-                })
+                }, run_env_dir=run_env_dir)
                 log(f'Executando: {label}...')
-                rc = run_tracked(
+                out = run_tracked(
                     [str(venv_py), '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_mel0133_database.py', '-v'],
                     REPO_ROOT,
                     env,
                     tracker,
+                    stage_label=label,
+                    checker=check_active_game_session,
+                    confirm_unverified=confirm_unverified,
+                    during_poll_seconds=args.during_poll_seconds,
                 )
-                results.append(StageResult(
-                    key='spectator_database',
-                    name=label,
-                    status=STATUS_PASS if rc == 0 else STATUS_FAIL,
-                    duration_s=time.monotonic() - t0,
-                ))
+                if out.interrupted_reason:
+                    _record_interruption('spectator_database', label, time.monotonic() - t0, out)
+                    aborted = True
+                else:
+                    results.append(StageResult(
+                        key='spectator_database',
+                        name=label,
+                        status=STATUS_PASS if out.returncode == 0 else STATUS_FAIL,
+                        duration_s=time.monotonic() - t0,
+                    ))
 
         # 4) Frontend: lint, testes e build
-        if 'frontend' in selected_groups:
+        if 'frontend' in selected_groups and not aborted:
             frontend_dir = REPO_ROOT / 'frontend'
-            if not guard_between('Frontend (dependencias e lint)'):
-                results.append(StageResult('frontend_lint', 'Frontend: lint', STATUS_CANCELLED, detail='sessao ativa'))
+            npm_cache = test_home / 'npm-cache'
+            npm_cache.mkdir(parents=True, exist_ok=True)
+            fe_env = sanitized_base_env({'npm_config_cache': str(npm_cache)}, run_env_dir=run_env_dir)
+
+            ok_next, status_next = guard_between('Frontend (dependencias e lint)')
+            if not ok_next:
+                detail = 'verificacao indisponivel' if status_next == 'unknown' else 'sessao ativa'
+                results.append(StageResult('frontend_lint', 'Frontend: lint', STATUS_CANCELLED, detail=detail))
+                aborted = True
             else:
-                ensure_frontend_deps(REPO_ROOT, tracker)
+                deps_out = ensure_frontend_deps(
+                    REPO_ROOT, test_home, run_env_dir, tracker,
+                    checker=check_active_game_session,
+                    confirm_unverified=confirm_unverified,
+                    during_poll_seconds=args.during_poll_seconds,
+                )
+                if deps_out.interrupted_reason:
+                    _record_interruption('frontend_lint', 'Frontend: dependencias (npm ci)', 0.0, deps_out)
+                    aborted = True
+
+            if not aborted:
                 t0 = time.monotonic()
                 log('Executando: Frontend lint (npm run lint)...')
-                rc = run_tracked([npm_executable(), 'run', 'lint'], frontend_dir, sanitized_base_env(), tracker)
-                results.append(StageResult(
-                    key='frontend_lint',
-                    name='Frontend: lint (tsc --noEmit)',
-                    status=STATUS_PASS if rc == 0 else STATUS_FAIL,
-                    duration_s=time.monotonic() - t0,
-                ))
+                out = run_tracked(
+                    [npm_executable(), 'run', 'lint'], frontend_dir, fe_env, tracker,
+                    stage_label='Frontend lint', checker=check_active_game_session,
+                    confirm_unverified=confirm_unverified, during_poll_seconds=args.during_poll_seconds,
+                )
+                if out.interrupted_reason:
+                    _record_interruption('frontend_lint', 'Frontend: lint (tsc --noEmit)', time.monotonic() - t0, out)
+                    aborted = True
+                else:
+                    results.append(StageResult(
+                        key='frontend_lint',
+                        name='Frontend: lint (tsc --noEmit)',
+                        status=STATUS_PASS if out.returncode == 0 else STATUS_FAIL,
+                        duration_s=time.monotonic() - t0,
+                    ))
 
-                if not guard_between('Frontend (testes)'):
-                    results.append(StageResult('frontend_test', 'Frontend: testes', STATUS_CANCELLED, detail='sessao ativa'))
+            if not aborted:
+                ok_next, status_next = guard_between('Frontend (testes)')
+                if not ok_next:
+                    detail = 'verificacao indisponivel' if status_next == 'unknown' else 'sessao ativa'
+                    results.append(StageResult('frontend_test', 'Frontend: testes', STATUS_CANCELLED, detail=detail))
+                    aborted = True
                 else:
                     t0 = time.monotonic()
                     log('Executando: Frontend testes (test:features + spectator-session.test.cjs)...')
-                    rc1 = run_tracked([npm_executable(), 'run', 'test:features'], frontend_dir, sanitized_base_env(), tracker)
-                    rc2 = run_tracked([node_executable(), '--test', 'tests/spectator-session.test.cjs'], frontend_dir, sanitized_base_env(), tracker)
-                    results.append(StageResult(
-                        key='frontend_test',
-                        name='Frontend: testes (features + spectator lease)',
-                        status=STATUS_PASS if (rc1 == 0 and rc2 == 0) else STATUS_FAIL,
-                        duration_s=time.monotonic() - t0,
-                    ))
+                    out1 = run_tracked(
+                        [npm_executable(), 'run', 'test:features'], frontend_dir, fe_env, tracker,
+                        stage_label='Frontend test:features', checker=check_active_game_session,
+                        confirm_unverified=confirm_unverified, during_poll_seconds=args.during_poll_seconds,
+                    )
+                    if out1.interrupted_reason:
+                        _record_interruption('frontend_test', 'Frontend: testes (features + spectator lease)', time.monotonic() - t0, out1)
+                        aborted = True
+                    else:
+                        out2 = run_tracked(
+                            [node_executable(), '--test', 'tests/spectator-session.test.cjs'], frontend_dir, fe_env, tracker,
+                            stage_label='Frontend spectator-session', checker=check_active_game_session,
+                            confirm_unverified=confirm_unverified, during_poll_seconds=args.during_poll_seconds,
+                        )
+                        if out2.interrupted_reason:
+                            _record_interruption('frontend_test', 'Frontend: testes (features + spectator lease)', time.monotonic() - t0, out2)
+                            aborted = True
+                        else:
+                            results.append(StageResult(
+                                key='frontend_test',
+                                name='Frontend: testes (features + spectator lease)',
+                                status=STATUS_PASS if (out1.returncode == 0 and out2.returncode == 0) else STATUS_FAIL,
+                                duration_s=time.monotonic() - t0,
+                            ))
 
-                if not guard_between('Frontend (build)'):
-                    results.append(StageResult('frontend_build', 'Frontend: build', STATUS_CANCELLED, detail='sessao ativa'))
+            if not aborted:
+                ok_next, status_next = guard_between('Frontend (build)')
+                if not ok_next:
+                    detail = 'verificacao indisponivel' if status_next == 'unknown' else 'sessao ativa'
+                    results.append(StageResult('frontend_build', 'Frontend: build', STATUS_CANCELLED, detail=detail))
+                    aborted = True
                 else:
                     t0 = time.monotonic()
                     log('Executando: Frontend build (npm run build)...')
-                    rc = run_tracked([npm_executable(), 'run', 'build'], frontend_dir, sanitized_base_env(), tracker)
-                    results.append(StageResult(
-                        key='frontend_build',
-                        name='Frontend: build (next build)',
-                        status=STATUS_PASS if rc == 0 else STATUS_FAIL,
-                        duration_s=time.monotonic() - t0,
-                    ))
+                    out = run_tracked(
+                        [npm_executable(), 'run', 'build'], frontend_dir, fe_env, tracker,
+                        stage_label='Frontend build', checker=check_active_game_session,
+                        confirm_unverified=confirm_unverified, during_poll_seconds=args.during_poll_seconds,
+                    )
+                    if out.interrupted_reason:
+                        _record_interruption('frontend_build', 'Frontend: build (next build)', time.monotonic() - t0, out)
+                        aborted = True
+                    else:
+                        results.append(StageResult(
+                            key='frontend_build',
+                            name='Frontend: build (next build)',
+                            status=STATUS_PASS if out.returncode == 0 else STATUS_FAIL,
+                            duration_s=time.monotonic() - t0,
+                        ))
 
     except KeyboardInterrupt:
-        log('Interrupcao recebida; encerrando apenas os processos iniciados por este script...')
-        results.append(StageResult('interrupted', 'Execucao interrompida pelo usuario', STATUS_CANCELLED))
+        log('Interrupcao recebida (Ctrl+C); encerrando apenas os processos iniciados por este script...')
+        results.append(StageResult('interrupted', 'Execucao interrompida pelo usuario', STATUS_INTERRUPTED))
+    except Exception as exc:
+        log(f'ERRO inesperado durante execucao: {exc}')
+        results.append(StageResult('error', 'Erro interno do runner local', STATUS_FAIL, detail=str(exc)))
     finally:
         tracker.terminate_all()
         if pg is not None:

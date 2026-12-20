@@ -109,6 +109,28 @@ def test_restore_remaps_test_env_paths_and_reports_in_check_system(tmp_path, mon
     assert 'ci-local.ps1 -SetupOnly' in target.report
 
 
+def test_restore_ignores_existing_portable_pgsql_with_non_strict_json(tmp_path):
+    """Regressao PR #583: pgsql/pgAdmin 4 ja existente com tsconfig.json (comentarios) nao pode quebrar paths()."""
+    s = source(tmp_path, 'sistema')
+    add_test_env(s)
+    Installer(s).save()
+
+    target = machine(tmp_path, 'pc-existente', 'restore', 'sistema', confirmed=True)
+    target.backup = s.result
+    # Simula PostgreSQL portatil ja presente em TimedeforaTest com JSON com comentarios (como pgAdmin 4/tsconfig.json)
+    tsconfig = put(
+        target.test_env / 'pgsql/pgAdmin 4/web/tsconfig.json',
+        '{\n  // comentario estilo JSONC presente no pgAdmin 4\n  "compilerOptions": {}\n}\n',
+    )
+    restorer = Installer(target)
+    restore(restorer)
+
+    assert tsconfig.read_text(encoding='utf-8').startswith('{')
+    cfg = json.loads((target.test_env / 'config.json').read_text(encoding='utf-8'))
+    assert str(target.user) in cfg['pg_bin']
+    assert str(target.root) in cfg['default_repo_hint']
+
+
 def test_tools_includes_python_312_for_ci_test_env(tmp_path, monkeypatch):
     target = machine(tmp_path, 'pc-novo', 'restore', 'sistema')
     called = []

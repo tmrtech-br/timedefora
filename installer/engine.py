@@ -537,7 +537,7 @@ class Installer:
         # Somente arquivos restaurados; não reescreve repositório nem produção.
         remap_tree(s.tdf, mapping)
         if s.test_env.is_dir():
-            remap_tree(s.test_env, mapping)
+            remap_tree(s.test_env, mapping, skip_dirs=plan.TEST_ENV_SKIP_DIRS)
         freeze_test = self.meta.get('freeze-test', '')
         if freeze_test:
             s.test_env.mkdir(parents=True, exist_ok=True)

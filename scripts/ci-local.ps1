@@ -21,6 +21,7 @@ param(
     [switch]$ReinstallDeps,
     [switch]$NoDownloadPg,
     [switch]$NoPause,
+    [double]$DuringPollSeconds,
     [switch]$ConfirmUnverifiedSession,
     [string]$JsonReport
 )
@@ -51,6 +52,7 @@ if ($TestHome) { $pyArgs += @('--test-home', $TestHome) }
 if ($ReinstallDeps) { $pyArgs += '--reinstall-deps' }
 if ($NoDownloadPg) { $pyArgs += '--no-download-pg' }
 if ($NoPause) { $pyArgs += '--no-pause' }
+if ($PSBoundParameters.ContainsKey('DuringPollSeconds')) { $pyArgs += @('--during-poll-seconds', "$DuringPollSeconds") }
 if ($ConfirmUnverifiedSession) { $pyArgs += '--confirm-unverified-session' }
 if ($JsonReport) { $pyArgs += @('--json-report', $JsonReport) }
 

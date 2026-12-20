@@ -341,13 +341,16 @@ def test_agent_video_metrics_line_carries_console_id(monkeypatch, caplog):
 
     async def run():
         calls = {'n': 0}
+        clock = {'now': 100.0}
 
-        async def sleep(_):
+        async def sleep(interval):
             calls['n'] += 1
+            clock['now'] += interval if interval else 1.0
             if calls['n'] > 1:
                 raise asyncio.CancelledError
 
         monkeypatch.setattr(mt.asyncio, 'sleep', sleep)
+        monkeypatch.setattr(mt.time, 'monotonic', lambda: clock['now'])
         monkeypatch.setattr(mt, 'ice_route', lambda _t: 'direto')
         metrics = SimpleNamespace(snapshot=lambda seconds: {'fps_enviado': 30.0})
         link = SimpleNamespace(receiver=SimpleNamespace(video_access_units=0, video_decoder=None))

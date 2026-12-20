@@ -633,9 +633,13 @@ def runtime_rig(rig, monkeypatch, tmp_path):
     frame = SimpleNamespace(image=image, ok=True, message='mock')
     link = SimpleNamespace(kind='direct', running=True, frame=lambda: frame,
                            new_pad=lambda: pytest.fail('cloud não deve apertar botões'))
-    link.last_video_at = time.monotonic()
+    # Garante avanco estritamente crescente sem ultrapassar time.monotonic() (Windows tem tick de 15.625ms).
+    frame_stamp = [time.monotonic() - 1.0]
+    link.last_video_at = frame_stamp[0]
     def live_frame():
-        link.last_video_at = time.monotonic()
+        now = time.monotonic()
+        frame_stamp[0] = min(now, frame_stamp[0] + 1e-4) if now > frame_stamp[0] else now
+        link.last_video_at = frame_stamp[0]
         return frame
     link.frame = live_frame
     cfg = AgentConfig('fake', 'fake', 'fake', ps5_cloud_launch_enabled=True)
