@@ -8,7 +8,7 @@ const POLL_TIMEOUT_MS = 15_000;
 const monotonicNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 /** Busca dados da API com estados de carregamento/erro e atualização periódica opcional (tempo real por polling). */
-export function useApi<T>(path: string | null, intervalMs = 0) {
+export function useApi<T>(path: string | null, intervalMs = 0, pollWhileHidden = false) {
   const [dataState, setDataState] = useState<{ path: string | null; value: T | null }>({ path, value: null });
   const [errorState, setErrorState] = useState<{ path: string | null; value: ApiError | null }>({ path, value: null });
   const [loading, setLoading] = useState(!!path);
@@ -65,7 +65,7 @@ export function useApi<T>(path: string | null, intervalMs = 0) {
     setDataState((prev) => (prev.path === path ? prev : { path, value: null }));
     load();
     const timer = intervalMs && path ? setInterval(() => {
-      if (!request.current && document.visibilityState === 'visible') load();
+      if (!request.current && (pollWhileHidden || document.visibilityState === 'visible')) load();
     }, intervalMs) : undefined;
     // Polls lentos (> 15 s): ao voltar para a aba, atualiza se a última busca já tem mais de 10 s.
     const onVisible = () => {
@@ -79,7 +79,7 @@ export function useApi<T>(path: string | null, intervalMs = 0) {
       request.current = null;
       clearInterval(timer);
     };
-  }, [load, intervalMs, path]);
+  }, [load, intervalMs, path, pollWhileHidden]);
   const data = path && dataState.path === path ? dataState.value : null;
   const error = path && errorState.path === path ? errorState.value : null;
   const effectiveLoading = !!path && (loading || dataState.path !== path);
