@@ -108,6 +108,7 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatc
     assert snapshot.status_code==200,snapshot.text
     assert snapshot.json()['spectator_broadcast_allowed'] is True
     with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('spectator_mode_enabled','true') on conflict(key) do update set value=excluded.value")
         conn.execute("insert into global_settings(key,value) values ('spectator_console_ids',%s)",
                      (Jsonb([str(world['console']['id'])]),))
         conn.execute("insert into global_settings(key,value) values('screen_guard_enabled','false')")

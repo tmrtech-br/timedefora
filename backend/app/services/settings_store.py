@@ -58,7 +58,7 @@ DEFAULTS = {
     'keyboard_mouse_enabled': True,           # jogar com teclado e mouse (controle sempre permitido)
     'controls_menu_enabled': True,            # personalizar o mapeamento pelo menu do jogador
     'public_streams_enabled': True,           # botão/links "Assistir ao vivo"
-    'spectator_mode_enabled': True,          # preferência do owner; gate de privacidade continua fechado
+    'spectator_mode_enabled': False,          # desabilitado por padrão; exige revisão de direitos de transmissão e privacidade antes de ativar
     'spectator_console_ids': [],             # allowlist por console; vazio = nenhum
     'spectator_requires_screen_guard': True, # desligar pode expor telas sensíveis do jogo à fila
     'spectator_max_per_console': 1,          # padrão 1; aceita de 1 a 50 (acima de 10 sem capacidade validada)

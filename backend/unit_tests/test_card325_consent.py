@@ -52,8 +52,10 @@ def test_endpoint_rejects_old_or_changed_consent_before_writes(monkeypatch, vers
     from fastapi import BackgroundTasks, Response
     from app.core.errors import AppError
     from app.routers import play
+    from app.services import settings_store
     monkeypatch.setattr(play, 'tx', lambda: nullcontext(object()))
     monkeypatch.setattr(play, 'one', lambda *a: {'user_id': 'owner'})
+    monkeypatch.setattr(settings_store, 'get_settings', lambda conn: {'spectator_mode_enabled': True})
     monkeypatch.setattr(spectators, 'consent_policy', lambda conn: {
         'consent_version': '2:unguarded', 'requires_screen_guard': False})
     monkeypatch.setattr(spectators, 'set_preference', lambda *a: pytest.fail('must not write'))
@@ -110,7 +112,7 @@ def test_owner_api_four_flag_and_record_combinations(monkeypatch, required, regi
         {'details': details} if registered else None))
     monkeypatch.setattr(play, 'tx', lambda: nullcontext(conn))
     monkeypatch.setattr(play, 'one', lambda *a: {'user_id': 'owner', 'spectator_broadcast_allowed': True})
-    monkeypatch.setattr(settings_store, 'get_settings', lambda conn: {'spectator_requires_screen_guard': required})
+    monkeypatch.setattr(settings_store, 'get_settings', lambda conn: {'spectator_mode_enabled': True, 'spectator_requires_screen_guard': required})
     result = play.spectator_preference_info('r', Response(), SimpleNamespace(user_id='owner'))
     assert result['broadcast_allowed'] is (required or registered)
 
@@ -127,7 +129,7 @@ def test_existing_optout_is_preserved_in_both_policies(monkeypatch, required):
     from app.services import settings_store
     monkeypatch.setattr(play, 'tx', lambda: nullcontext(None))
     monkeypatch.setattr(play, 'one', lambda *a: {'user_id': 'owner', 'spectator_broadcast_allowed': False})
-    monkeypatch.setattr(settings_store, 'get_settings', lambda conn: {'spectator_requires_screen_guard': required})
+    monkeypatch.setattr(settings_store, 'get_settings', lambda conn: {'spectator_mode_enabled': True, 'spectator_requires_screen_guard': required})
     assert play.spectator_preference_info('r', Response(), SimpleNamespace(user_id='owner'))['broadcast_allowed'] is False
 
 

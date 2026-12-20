@@ -73,6 +73,7 @@ export default function SpectatorSettings({ values: v, consoles, error, editable
   const legacy = Boolean(ps5 && saved.some((id) => !ps5.some((c) => c.id === id)));
   const savedPs5 = ps5?.filter((c) => saved.includes(c.id)) ?? [];
   return <div className="params">
+    <Alert inline kind="warn">O Modo Espectador permanece desativado e oculto por padrão. Antes de ativá-lo, valide os direitos de transmissão dos jogos, a proteção de tela, a Política de Privacidade e a autorização específica do jogador e do proprietário.</Alert>
     <p className="small muted">Somente superadministradores alteram estes parâmetros. As alterações exigem confirmação e ficam na auditoria.</p>
     {v.spectator_requires_screen_guard === false && <Alert inline kind="warn">{RISK}</Alert>}
     {TOGGLES.map((t) => {

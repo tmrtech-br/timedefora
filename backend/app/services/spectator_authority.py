@@ -78,7 +78,7 @@ def settings(conn):
         where key in ('spectator_mode_enabled','spectator_console_ids','spectator_max_per_console',
                       'screen_guard_enabled','spectator_requires_screen_guard')
         for share""").fetchall()
-    values = {'spectator_mode_enabled': True, 'spectator_console_ids': [], 'spectator_max_per_console': 1,
+    values = {'spectator_mode_enabled': False, 'spectator_console_ids': [], 'spectator_max_per_console': 1,
               'screen_guard_enabled':False, 'spectator_requires_screen_guard':True}
     values.update({r['key']: r['value'] for r in rows})
     return values
@@ -163,7 +163,7 @@ def validate(conn, user_id, reservation_id, token):
         where g.token_hash=%s and g.user_id=%s and g.reservation_id=%s
           and g.revoked_at is null and g.expires_at>clock_timestamp()
           and e.broadcast_allowed is true
-          and coalesce(cfg->'spectator_mode_enabled','true'::jsonb)='true'::jsonb
+          and coalesce(cfg->'spectator_mode_enabled','false'::jsonb)='true'::jsonb
           and jsonb_typeof(cfg->'spectator_console_ids')='array'
           and (cfg->'spectator_console_ids') ? e.console_id::text
           and (cfg->'spectator_requires_screen_guard'='false'::jsonb

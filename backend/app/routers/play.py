@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import console_power, direct_test, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, spectators, support, support_attachments, video_diag_store
+from ..services import console_power, direct_test, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
@@ -509,7 +509,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                            'platform_code': ref.platform_code,
                            'configured': ('spectator_broadcast_allowed' in r and
                                           ref.platform_code == 'PS5' and
-                                          get_settings(conn)['spectator_mode_enabled'] is True)}
+                                          settings_store.get_settings(conn).get('spectator_mode_enabled') is True)}
         if spectators.REVIEW_APPROVED and not v['can_join'] and v['spectator']['configured']:
             from ..services.spectator_authority import eligible
             try:
@@ -547,6 +547,8 @@ def spectator_preference_info(rid: uuid.UUID, response: Response, p: Principal =
         r = one(conn, 'select * from reservations where id=%s', (rid,))
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
+        if settings_store.get_settings(conn).get('spectator_mode_enabled') is not True:
+            raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable')
         policy = spectators.consent_policy(conn)
         return {**policy, 'broadcast_allowed': bool(r.get('spectator_broadcast_allowed') and
             spectators.has_current_consent(conn, rid, p.user_id, policy['consent_version']))}
@@ -560,6 +562,8 @@ def spectator_preference(rid: uuid.UUID, body: SpectatorPreferenceIn,
         r = one(conn, 'select * from reservations where id=%s for update', (rid,))
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
+        if settings_store.get_settings(conn).get('spectator_mode_enabled') is not True:
+            raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable')
         policy = spectators.consent_policy(conn)
         if (body.allowed and not policy['requires_screen_guard'] and
                 body.consent_version != policy['consent_version']):
