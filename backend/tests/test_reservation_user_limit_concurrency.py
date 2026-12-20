@@ -3,6 +3,9 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from threading import Event
 from time import monotonic, sleep
 from types import SimpleNamespace
+from datetime import timedelta
+
+import pytest
 
 from app.core.db import insert, one, tx
 from app.core.errors import AppError
@@ -12,7 +15,9 @@ from test_mel0054 import another_game
 from test_physical_console import sibling
 
 
-def test_pending_limit_serializes_same_user_across_consoles(world):
+@pytest.mark.parametrize('setting,error_code', [('max_pending_holds_per_user', 'too_many_holds'),
+                                                ('max_future_reservations_per_user', 'too_many_reservations')])
+def test_pending_limit_serializes_same_user_across_consoles(world, setting, error_code):
     other = another_game(sibling(world, False))
     user = SimpleNamespace(user_id=make_user('limit_racer')['id'])
     with tx() as conn:
@@ -21,8 +26,8 @@ def test_pending_limit_serializes_same_user_across_consoles(world):
         conn.execute('update consoles set agent_id=%s where id=%s', (agent['id'], other['console']['id']))
         conn.execute('update console_connection_configs set agent_id=%s where console_id=%s',
                      (agent['id'], other['console']['id']))
-        conn.execute("insert into global_settings(key,value) values ('max_pending_holds_per_user','1') "
-                     "on conflict(key) do update set value=excluded.value")
+        conn.execute("insert into global_settings(key,value) values (%s,'1') "
+                     "on conflict(key) do update set value=excluded.value", (setting,))
     first_created, release_first, second_started = Event(), Event(), Event()
 
     def attempt(w, first):
@@ -50,7 +55,7 @@ def test_pending_limit_serializes_same_user_across_consoles(world):
         finally:
             release_first.set()
         assert first.result(timeout=10) == 'created'
-        assert second.result(timeout=10) == 'too_many_holds'
+        assert second.result(timeout=10) == error_code
     with tx() as conn:
         assert one(conn, "select count(*) n from reservations where user_id=%s and status='pending_payment'",
                    (user.user_id,))['n'] == 1
@@ -105,3 +110,28 @@ def test_chargeback_waits_for_user_before_locking_reservation(world):
                 raise AssertionError('chargeback não aguardou a trava do usuário')
             conn.execute('select id from reservations where id=%s for update nowait', (reservation_id,))
         assert future.result(timeout=10) == 'charged_back'
+
+
+@pytest.mark.parametrize('state,blocked', [('valid', True), ('expired', False), ('cancelled', False)])
+def test_future_limit_counts_only_valid_pending(world, state, blocked):
+    other = another_game(sibling(world, False))
+    user = SimpleNamespace(user_id=make_user('future_limit')['id'])
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('max_future_reservations_per_user','1') "
+                     "on conflict(key) do update set value=excluded.value")
+        first = scheduling.create_reservation(user, world['game']['id'], 30, 'scheduled', at(2, 8),
+                                              None, True, world['console']['id'], conn=conn)
+        if state == 'expired':
+            conn.execute("update reservations set hold_expires_at=%s where id=%s",
+                         (scheduling.timeutil.now() - timedelta(seconds=1), first['id']))
+        elif state == 'cancelled':
+            scheduling.release_reservation(conn, first, 'cancelled', 'teste', user.user_id)
+    if blocked:
+        with pytest.raises(AppError) as error, tx() as conn:
+            scheduling.create_reservation(user, other['game']['id'], 30, 'scheduled', at(2, 8),
+                                          None, True, other['console']['id'], conn=conn)
+        assert error.value.code == 'too_many_reservations'
+    else:
+        with tx() as conn:
+            scheduling.create_reservation(user, other['game']['id'], 30, 'scheduled', at(2, 8),
+                                          None, True, other['console']['id'], conn=conn)
