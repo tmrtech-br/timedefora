@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { lastCode, resetAdminMfa, selectQueueMinutes, SHOTS, totp, uid } from './helpers';
+import { fillVerificationCode, lastCode, resetAdminMfa, selectQueueMinutes, SHOTS, totp, uid } from './helpers';
 
 // Credenciais do superadmin do ambiente de TESTE (as mesmas usadas no seed --admin). Nunca use em produção.
 const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL || '';
@@ -21,10 +21,10 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   await page.getByLabel(/política de privacidade/).check();
   await page.getByRole('button', { name: 'Cadastrar', exact: true }).click();
   await expect(page).toHaveURL(/verificar-email/);
-  await page.getByLabel('Código de verificação').fill('000000');
+  await fillVerificationCode(page, '000000');
   await page.getByRole('button', { name: 'Confirmar' }).click();
   await expect(page.getByRole('alert').filter({ hasText: /incorreto|Tentativas/ })).toBeVisible();   // erro fixo abaixo do campo
-  await page.getByLabel('Código de verificação').fill(lastCode(email));
+  await fillVerificationCode(page, lastCode(email));
   await page.getByRole('button', { name: 'Confirmar' }).click();
   await expect(page.getByText('E-mail confirmado')).toBeVisible();
 

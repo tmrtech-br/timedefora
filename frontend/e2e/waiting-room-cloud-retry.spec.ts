@@ -45,6 +45,7 @@ function buildWaitingRoom(opts: {
 }
 
 async function mockRoom(page: Page, payload: ReturnType<typeof buildWaitingRoom>) {
+  await page.route('**/api/maintenance', (route) => route.fulfill({ json: { state: 'off' } }));
   await page.route('**/api/me/session', (route) =>
     route.fulfill({
       status: 200,

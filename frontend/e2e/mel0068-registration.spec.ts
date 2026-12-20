@@ -140,7 +140,11 @@ for (const owner of [false, true]) {
     await expect(device).toHaveValue('');
     await expect(device.locator('option').last()).toBeDisabled();
     const save = page.getByRole('button', { name: owner ? 'Salvar e continuar' : 'Salvar configuração', exact: true });
-    await expect(save).toBeDisabled();
+    if (owner) await expect(save).toBeDisabled();
+    else {
+      await expect(save).toBeEnabled();
+      await expect(page.getByText(/Sem escolher o PS5, a configuração ficará incompleta/)).toBeVisible();
+    }
     await device.selectOption('opaque-a');
     await save.click();
     await expect.poll(() => saved.length).toBe(1);
@@ -169,7 +173,8 @@ for (const owner of [false, true]) {
     if (!owner) {
       await page.getByLabel('Rota de rede', { exact: false }).selectOption('lan');
       await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
-      await expect(save).toBeDisabled();
+      await expect(page.getByLabel('Console PS5 da conta')).toHaveCount(0);
+      await expect(page.getByText(/Sem escolher o PS5, a configuração ficará incompleta/)).toBeVisible();
     } else {
       await expect(page.getByLabel('Rota de rede', { exact: false }).locator('option')).toHaveCount(1);
     }
@@ -180,7 +185,11 @@ for (const owner of [false, true]) {
       await expect(account).toHaveValue('b');
       await tabs.getByRole('button', { name: 'Conexão e transmissão' }).click();
     } else await page.getByLabel('Conta PSN vinculada', { exact: false }).selectOption('b');
-    await expect(save).toBeDisabled();
+    if (owner) await expect(save).toBeDisabled();
+    else {
+      await expect(page.getByLabel('Console PS5 da conta')).toHaveCount(0);
+      await expect(page.getByText(/Sem escolher o PS5, a configuração ficará incompleta/)).toBeVisible();
+    }
     await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
     await expect(page.getByLabel('Console PS5 da conta')).toHaveValue('');
     await page.getByLabel('Console PS5 da conta').selectOption('opaque-b');
@@ -271,8 +280,9 @@ test('admin: consulta vazia, nomes duplicados e erro não escolhem um dispositiv
   await expect(choices.nth(2)).toBeDisabled();
   mode = 'error';
   await consult.click();
-  await expect(page.getByText('Não foi possível consultar os consoles.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Salvar configuração', exact: true })).toBeDisabled();
+  await expect(page.getByText('Falha simulada', { exact: false })).toBeVisible();
+  await expect(page.getByLabel('Console PS5 da conta')).toHaveCount(0);
+  await expect(page.getByText(/Sem escolher o PS5, a configuração ficará incompleta/)).toBeVisible();
 });
 
 test('admin: seleção expirada pelo servidor exige escolher novamente', async ({ page }) => {
@@ -286,7 +296,8 @@ test('admin: seleção expirada pelo servidor exige escolher novamente', async (
   const save = page.getByRole('button', { name: 'Salvar configuração', exact: true });
   await save.click();
   await expect(page.getByText('Consulte os consoles novamente.', { exact: false })).toBeVisible();
-  await expect(save).toBeDisabled();
+  await expect(page.getByLabel('Console PS5 da conta')).toHaveValue('');
+  await expect(page.getByText(/Sem escolher o PS5, a configuração ficará incompleta/)).toBeVisible();
 });
 
 test('card 417 admin avisa e permite salvar sem PS5 quando não há reserva paga', async ({ page }) => {

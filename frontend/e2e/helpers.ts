@@ -2,6 +2,13 @@ import { execSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { expect, type Page } from '@playwright/test';
 
+export async function fillVerificationCode(page: Page, code: string) {
+  expect(code).toMatch(/^\d{6}$/);
+  const digits = page.getByRole('group', { name: 'Código de verificação' }).getByRole('textbox');
+  await expect(digits).toHaveCount(6);
+  for (let i = 0; i < 6; i++) await digits.nth(i).fill(code[i]);
+}
+
 export async function selectQueueMinutes(page: Page, minutes: number) {
   await page.getByRole('radio', { name: /Informar minutos/ }).check();
   const duration = page.getByLabel('Quantidade de minutos');
