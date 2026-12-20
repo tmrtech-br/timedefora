@@ -147,6 +147,18 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     let firstFrameTimer: ReturnType<typeof setTimeout> | null = null;
     let attemptFailed = false;
     let hasFrame = false;
+    const attemptNumber = auto.current + 1;
+    const startedAt = performance.now();
+    let answerAt: number | null = null;
+    let iceAt: number | null = null;
+    const timing = (etapa: string, motivo?: string) => {
+      const now = performance.now();
+      console.debug('[vídeo tempos]', { tentativa: attemptNumber, etapa,
+        tempo_ms: Math.max(0, Math.round(now - startedAt)),
+        desde_resposta_ms: answerAt === null ? null : Math.max(0, Math.round(now - answerAt)),
+        desde_ice_ms: iceAt === null ? null : Math.max(0, Math.round(now - iceAt)),
+        ...(motivo ? { motivo } : {}) });
+    };
     let usageTimer: ReturnType<typeof setInterval> | null = null;
     let iceDiagTimer: ReturnType<typeof setInterval> | null = null;
     let usageBytes = 0, directBytes = 0, lastUsageBytes = 0, selectedRelay = false;
@@ -187,9 +199,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         }
       } finally { sampling = false; }
     };
-    const failAttempt = (reason: string, terminal = false) => {
+    const failAttempt = (reason: string, cause: string, terminal = false) => {
       if (closed || attemptFailed) return;
       attemptFailed = true;
+      timing('falha', cause);
       setVisibleMedia(null);
       if (video.current) {
         const stream = video.current.srcObject as MediaStream | null;
@@ -221,6 +234,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       if (closed || attemptFailed) return;
       if (!hasFrame) {
         hasFrame = true;
+        timing('primeiro_quadro');
         if (firstFrameTimer) clearTimeout(firstFrameTimer);
         auto.current = 0;
         setVisibleMedia(mediaIdentity);
@@ -239,7 +253,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     if (paused) { setPhase('retrying'); return; }
     if (auto.current >= MAX_AUTO) { setPhase('failed'); return; }
     const abort = new AbortController();
-    firstFrameTimer = setTimeout(() => failAttempt('A resposta do servidor demorou demais para chegar (35 segundos).'), SIGNALING_MS);
+    firstFrameTimer = setTimeout(() => failAttempt('A resposta do servidor demorou demais para chegar (35 segundos).', 'timeout_sinalizacao'), SIGNALING_MS);
     const element = video.current;
     const legacyFrame = () => {
       if (element && typeof element.requestVideoFrameCallback !== 'function'
@@ -278,7 +292,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           iceDiagTimer = setInterval(() => { void sampleIce(); }, 10000);
         }
         const controlLost = () => {
-          if (!closed && conn === pcRef.current) failAttempt('A conexão dos controles caiu.');
+          if (!closed && conn === pcRef.current) failAttempt('A conexão dos controles caiu.', 'controle_caiu');
         };
         control.addEventListener('close', controlLost);
         control.addEventListener('error', controlLost);
@@ -320,7 +334,14 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         };
         conn.onconnectionstatechange = () => {
           if (closed || attemptFailed) return;
-          if (conn.connectionState === 'failed') failAttempt('A conexão de vídeo caiu (rede bloqueada ou instável).');
+          if (conn.connectionState === 'failed') failAttempt('A conexão de vídeo caiu (rede bloqueada ou instável).', 'conexao_falhou');
+        };
+        conn.oniceconnectionstatechange = () => {
+          if (closed || attemptFailed || iceAt !== null) return;
+          if (conn.iceConnectionState === 'connected' || conn.iceConnectionState === 'completed') {
+            iceAt = performance.now();
+            timing('ice');
+          }
         };
         await conn.setLocalDescription(await conn.createOffer());
         // Espera a coleta de candidatos (máx. 3 s): a troca é feita numa única ida e volta.
@@ -344,15 +365,17 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           : res.answer;
         await conn.setRemoteDescription(answer);
         if (closed || attemptFailed) return;
+        answerAt = performance.now();
+        timing('sinalizacao');
         // O prazo do primeiro quadro só começa agora: antes disso o ICE nem tinha iniciado.
         if (firstFrameTimer) clearTimeout(firstFrameTimer);
         firstFrameTimer = hasFrame ? null
-          : setTimeout(() => failAttempt('Não recebemos o primeiro quadro de vídeo a tempo (20 segundos).'), FIRST_FRAME_MS);
+          : setTimeout(() => failAttempt('Não recebemos o primeiro quadro de vídeo a tempo (20 segundos).', 'timeout_primeiro_quadro'), FIRST_FRAME_MS);
       } catch (e) {
         if (closed || attemptFailed) return;
         const err = e as Error & { status?: number; code?: string };
-        if (err.status === 403) { failAttempt('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.', true); return; }
-        failAttempt('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.');
+        if (err.status === 403) { failAttempt('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.', 'acesso_encerrado', true); return; }
+        failAttempt('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.', 'erro_sinalizacao');
       }
     })();
     return () => {

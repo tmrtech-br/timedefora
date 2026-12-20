@@ -109,7 +109,7 @@ async function mount({ legacy = false, statsReject = false, stats, status = 200,
     AbortController, RTCPeerConnection: Peer, MediaStream: class {},
     URLSearchParams, ...(search === undefined ? {} : { window: { location: { search } }, navigator: { userAgent } }),
     ...clock, console: { debug: (...args) => logs.push(args) },
-    Date: { now: () => time }, crypto: require('node:crypto').webcrypto,
+    Date: { now: () => time }, performance: { now: () => time }, crypto: require('node:crypto').webcrypto,
     fetch: async (url, init) => {
       calls.push({ url, init });
       if (peers.length) peers.at(-1).signal = init.signal;
@@ -155,6 +155,20 @@ async function mount({ legacy = false, statsReject = false, stats, status = 200,
   };
 }
 
+test('tempos de sinalização, ICE, quadro e falha são registrados sem dados sensíveis', async t => {
+  const m = await mount({ holdAnswer: true }); t.after(m.cleanup);
+  await m.sample(2000); await m.releaseAnswer(); await m.flush();
+  m.peers[0].iceConnectionState = 'connected'; m.peers[0].oniceconnectionstatechange();
+  await m.sample(3000); await m.frame();
+  const entries = m.logs.filter(x => x[0] === '[vídeo tempos]').map(x => x[1]);
+  assert.ok(entries.some(x => x.etapa === 'sinalizacao' && x.tempo_ms === 2000 && x.tentativa === 1));
+  assert.ok(entries.some(x => x.etapa === 'ice' && x.tempo_ms === 2000));
+  assert.ok(entries.some(x => x.etapa === 'primeiro_quadro' && x.tempo_ms === 5000));
+  m.peers[0].connectionState = 'failed'; m.peers[0].onconnectionstatechange(); await m.flush();
+  assert.ok(m.logs.some(x => x[0] === '[vídeo tempos]' && x[1].motivo === 'conexao_falhou'));
+  assert.doesNotMatch(JSON.stringify(m.logs), /candidate:|ufrag|Bearer|secret|192\.0|test/);
+});
+
 test('TURN: relatório repetido mantém ID e falha de envio preserva o peer ativo', async t => {
   const m = await mount({ turn: true, usageFailures: 1 });
   t.after(m.cleanup);
@@ -191,7 +205,7 @@ test('TURN: ConsoleVideo envia uso periódico com token, final e diagnóstico re
   usage = m.calls.filter(c => c.url.endsWith('/turn-usage'));
   assert.equal(usage.length, 2);
   assert.deepEqual(JSON.parse(usage[1].init.body), { via_relay: true, bytes: 512 });
-  assert.match(JSON.stringify(m.logs.at(-1)), /via relay/);
+  assert.match(JSON.stringify(m.logs.filter(x => x[0] === '[vídeo ICE]').at(-1)), /via relay/);
   assert.doesNotMatch(m.text() + JSON.stringify(m.logs), /fake-ticket|secret|Bearer|192\.0/);
 });
 
@@ -213,11 +227,11 @@ for (const delayed of [false, true]) test(`coleta ${delayed ? 'lenta' : 'em micr
   assert.equal(m.peers[0].signal.aborted, true);
   assert.equal(m.pendingTimers(1500), 0);
   assert.match(m.text(), /Reconectando ao console/);
-  assert.match(JSON.stringify(m.logs.at(-1)), /candidatos local srflx, remoto host; par srflx\/host udp/);
+  assert.match(JSON.stringify(m.logs.filter(x => x[0] === '[vídeo ICE]').at(-1)), /candidatos local srflx, remoto host; par srflx\/host udp/);
   assert.doesNotMatch(m.text() + JSON.stringify(m.logs), /192\.0|2001:db8|candidate:|ufrag|Bearer|secret|token/);
   await m.tick(6000);
   assert.equal(m.peers.length, 2);
-  assert.match(JSON.stringify(m.logs.at(-1)), /par srflx\/host udp/);
+  assert.match(JSON.stringify(m.logs.filter(x => x[0] === '[vídeo ICE]').at(-1)), /par srflx\/host udp/);
 });
 
 test('getStats rejeitado usa apenas ICE e fecha sem aguardar timeout', async t => {
@@ -225,7 +239,7 @@ test('getStats rejeitado usa apenas ICE e fecha sem aguardar timeout', async t =
   await m.tick(20000);
   assert.equal(m.peers[0].closed, true);
   assert.match(m.text(), /Reconectando ao console/);
-  assert.match(JSON.stringify(m.logs.at(-1)), /ICE checking; DTLS indisponível; candidatos local indisponível, remoto indisponível/);
+  assert.match(JSON.stringify(m.logs.filter(x => x[0] === '[vídeo ICE]').at(-1)), /ICE checking; DTLS indisponível; candidatos local indisponível, remoto indisponível/);
   assert.doesNotMatch(m.text() + JSON.stringify(m.logs), /secret|Bearer/);
   await m.tick(6000); assert.equal(m.peers.length, 2);
 });
@@ -238,7 +252,7 @@ test('getStats pendente expira em 1,5 s, mantém ICE e ignora relatório tardio'
   await m.tick(1500);
   assert.equal(m.peers[0].closed, true);
   assert.match(m.text(), /Reconectando ao console/);
-  assert.match(JSON.stringify(m.logs.at(-1)), /ICE checking; DTLS indisponível; candidatos local indisponível, remoto indisponível/);
+  assert.match(JSON.stringify(m.logs.filter(x => x[0] === '[vídeo ICE]').at(-1)), /ICE checking; DTLS indisponível; candidatos local indisponível, remoto indisponível/);
   resolveStats(report()); await m.flush();
   assert.doesNotMatch(m.text(), /srflx/);
   await m.tick(6000); assert.equal(m.peers.length, 2);
@@ -252,7 +266,7 @@ test('getStats que nunca resolve libera cada retry e esgota exatamente oito tent
     await m.tick(1500);
     assert.equal(m.peers[i].closed, true);
     assert.equal(m.pendingTimers(1500), 0);
-    assert.match(JSON.stringify(m.logs.at(-1)), /ICE checking; DTLS indisponível/);
+    assert.match(JSON.stringify(m.logs.filter(x => x[0] === '[vídeo ICE]').at(-1)), /ICE checking; DTLS indisponível/);
     await m.tick(6000);
   }
   assert.equal(m.peers.length, 8);
@@ -263,12 +277,12 @@ test('resumo é atualizado em cada falha durante retrying', async t => {
   let failStats = false;
   const m = await mount({ stats: () => failStats ? Promise.reject(Error(sensitive)) : report() }); t.after(m.cleanup);
   await m.tick(20000); await m.tick(6000);
-  assert.match(JSON.stringify(m.logs.at(-1)), /par srflx\/host udp/);
+  assert.match(JSON.stringify(m.logs.filter(x => x[0] === '[vídeo ICE]').at(-1)), /par srflx\/host udp/);
   failStats = true;
   m.peers[1].iceConnectionState = 'failed';
   await m.tick(20000);
   assert.match(m.text(), /Reconectando ao console/);
-  assert.match(JSON.stringify(m.logs.at(-1)), /ICE failed; DTLS indisponível/);
+  assert.match(JSON.stringify(m.logs.filter(x => x[0] === '[vídeo ICE]').at(-1)), /ICE failed; DTLS indisponível/);
   assert.doesNotMatch(m.text(), /srflx/);
 });
 
@@ -297,7 +311,7 @@ test('connected sem imagem esgota oito tentativas, orienta e não volta automati
   assert.equal(m.peers.length, 8);
   assert.match(m.text(), /Wi-Fi/);
   assert.match(m.text(), /VPN/);
-  assert.match(JSON.stringify(m.logs.at(-1)), /srflx/);
+  assert.match(JSON.stringify(m.logs.filter(x => x[0] === '[vídeo ICE]').at(-1)), /srflx/);
   await m.connected(); await m.tick(20000); await m.tick(6000);
   assert.equal(m.peers.length, 8);
   assert.doesNotMatch(JSON.stringify(m.logs), /candidate:|ufrag|Bearer|192\.0|2001:db8/);

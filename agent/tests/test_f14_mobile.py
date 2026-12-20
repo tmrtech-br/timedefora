@@ -175,7 +175,9 @@ def test_connection_isolation_bitrate_ceiling_and_version_guard(monkeypatch):
     asyncio.run(run())
 
 
-def test_mode0_retains_legacy_safe_fallback(monkeypatch):
+def test_mode0_retains_legacy_safe_fallback(monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger='consoleagent.webrtc')
     from consoleagent.webrtc import WebRtcHub
     from consoleagent import perf_diagnostics
     async def noop(*args):
@@ -206,6 +208,11 @@ def test_mode0_retains_legacy_safe_fallback(monkeypatch):
                 await entry['closing_task']
             await peer.close()
     asyncio.run(run())
+    records = [r.getMessage() for r in caplog.records if 'event=webrtc.etapa' in r.getMessage()]
+    assert any('etapa=oferta' in r and 'tempo_ms=' in r for r in records)
+    assert any('etapa=resposta' in r and 'tempo_ms=' in r for r in records)
+    assert any('etapa=coleta_ice' in r and 'tempo_ms=' in r for r in records)
+    assert all('offline' not in r and 'candidate:' not in r for r in records)
 
 
 def test_capacity_without_encoder_hook_uses_safe_fallback(monkeypatch):
