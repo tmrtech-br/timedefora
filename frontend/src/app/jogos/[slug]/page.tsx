@@ -37,7 +37,6 @@ export default function GamePage() {
   const { slug } = useParams<{ slug: string }>();
   const router = useRouter();
   const { me, refresh: refreshAuth } = useAuth();
-  const [confirmAdult, setConfirmAdult] = useState(false);
   const [queueDate, setQueueDate] = useState('');
   const { data: g, error, reload } = useApi<Detail>(
     queueDate ? `/catalog/games/${slug}?date=${queueDate}` : `/catalog/games/${slug}`,
@@ -66,6 +65,7 @@ export default function GamePage() {
   const [fav, setFav] = useState(false);
   const [favBusy, setFavBusy] = useState(false);
   const [failedArt, setFailedArt] = useState<string[]>([]);
+  const [confirmAdult, setConfirmAdult] = useState(false);
   useEffect(() => { if (g) setFav(g.is_favorite); }, [g]);
   const now = useServerClock(g?.availability.server_time);
   const currentMinute = Math.ceil(now() / 60000) * 60000;

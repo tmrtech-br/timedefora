@@ -524,8 +524,9 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                                   'é possível reconectar até o fim do período. Falhas da plataforma são compensadas.')
         has_approved_payment = bool(v.get('payment') and v['payment'].get('status') == 'approved')
         has_active_req = bool(v.get('cancellation_request') and v['cancellation_request'].get('status') in ('requested', 'approved'))
-        v['refund_min_minutes'] = int(get_settings(conn)['cancel_full_refund_min_minutes_before'])
-        v['within_withdrawal_window'] = (n - r['created_at']) <= timedelta(days=7)
+        st_room = settings_store.get_settings(conn) if hasattr(conn, 'execute') else settings_store.DEFAULTS
+        v['refund_min_minutes'] = int(st_room.get('cancel_full_refund_min_minutes_before', 120))
+        v['within_withdrawal_window'] = bool(r.get('created_at') is not None and (n - r['created_at']) <= timedelta(days=7))
         v['can_request_cancellation'] = (
             not has_active_req and (
                 r['status'] == 'confirmed'
