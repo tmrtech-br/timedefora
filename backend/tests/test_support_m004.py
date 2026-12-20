@@ -267,13 +267,20 @@ def test_retention_purge_retry_and_lgpd_export_deletion(freeze, tmp_path, monkey
     orig_delete = support_attachments.delete_object
     monkeypatch.setattr(support_attachments, 'delete_object', lambda _k: (_ for _ in ()).throw(RuntimeError('falha temporaria')))
     assert support_attachments.purge_expired() == 0
-    assert api.get(f'/support/attachments/{a1}').status_code == 200
+    assert api.get(f'/support/attachments/{a1}').status_code == 404
+    with tx() as conn:
+        pending = one(conn, 'select purged_at, storage_key from support_attachments where id=%s', (a1,))
+    assert pending['purged_at'] is not None
+    assert (tmp_path / pending['storage_key']).is_file()
 
     # Recupera e executa novamente -> apaga e fica idempotente
     monkeypatch.setattr(support_attachments, 'delete_object', orig_delete)
     assert support_attachments.purge_expired() == 1
     assert support_attachments.purge_expired() == 0
     assert api.get(f'/support/attachments/{a1}').status_code == 404
+    assert not (tmp_path / pending['storage_key']).exists()
+    with tx() as conn:
+        assert one(conn, 'select storage_key from support_attachments where id=%s', (a1,))['storage_key'] == ''
 
     # Novo chamado + anexo do usuário + anexo da equipe -> exclusão LGPD apaga ambos e marca purged_at
     t2 = api.post('/support/tickets', json={'subject': 'Chamado 2', 'category': 'geral', 'message': 'Outro anexo'}).json()['id']

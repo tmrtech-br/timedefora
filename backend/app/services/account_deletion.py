@@ -212,7 +212,8 @@ def _minimize(conn, u: dict, did):
     if u['avatar_url'] and u['avatar_url'].startswith('/api/media/avatars/'):
         _enqueue(conn, did, 'avatar', u['avatar_url'])
     attachments = all_(conn, '''select a.id from support_attachments a join support_tickets t on t.id=a.ticket_id
-        where (a.user_id=%s or t.user_id=%s) and a.purged_at is null for update of a''', (uid, uid))
+        where (a.user_id=%s or t.user_id=%s) and (a.purged_at is null or a.storage_key<>'')
+        for update of a''', (uid, uid))
     for a in attachments:
         _enqueue(conn, did, 'attachment', str(a['id']))
     auth.revoke_all_sessions(conn, uid, 'account_deleted')
@@ -284,6 +285,11 @@ def resolve_request(did: UUID, status: str, resolution: str, actor_id: str) -> d
     return {'ok': True}
 
 
+def _finish(conn, task_id) -> None:
+    conn.execute("update account_deletion_outbox set done_at=%s,resource=null,attempts=attempts+1 where id=%s and done_at is null",
+                 (timeutil.now(), task_id))
+
+
 def process_cleanup(limit: int = 25) -> int:
     """Worker durável. Falha conserva o recurso e agenda retry sem guardar erros livres/PII.
 
@@ -293,6 +299,7 @@ def process_cleanup(limit: int = 25) -> int:
     done = 0
     for _ in range(limit):
         task_id = None
+        pending = None  # objeto de anexo a apagar depois do commit
         try:
             with tx() as conn:
                 task = one(conn, '''select * from account_deletion_outbox where done_at is null
@@ -306,9 +313,13 @@ def process_cleanup(limit: int = 25) -> int:
                     avatar_path(task['resource'], Path(os.getenv('MEDIA_DIR', default_dir))).unlink(missing_ok=True)
                 elif task['kind'] == 'attachment':
                     a = one(conn, 'select * from support_attachments where id=%s for update', (task['resource'],))
-                    if a and a['purged_at'] is None:
-                        support_attachments.delete_object(a['storage_key'])
-                        conn.execute("update support_attachments set purged_at=%s,storage_key='',sha256='' where id=%s", (timeutil.now(), a['id']))
+                    if a and a['storage_key']:
+                        support_attachments.mark_purged(conn, a['id'], timeutil.now())
+                        # Reserva a tarefa; queda antes de concluir faz o worker repetir.
+                        conn.execute("update account_deletion_outbox set retry_at=clock_timestamp()+interval '1 minute' where id=%s", (task_id,))
+                        pending = (a['id'], a['storage_key'])
+                    elif a:
+                        conn.execute("update support_attachments set sha256='' where id=%s", (a['id'],))
                 else:
                     if one(conn, '''select 1 from account_deletion_outbox where request_id=%s
                         and kind<>'finalize' and done_at is null''', (task['request_id'],)):
@@ -318,8 +329,14 @@ def process_cleanup(limit: int = 25) -> int:
                         completed_at=%s,resolved_at=%s,resolution='Dados minimizados conforme política de retenção.'
                         where id=%s and execution_state='cleanup_pending'""", (timeutil.now(), timeutil.now(), task['request_id']))
                     audit_event(conn, 'lgpd.deletion_completed', 'data_subject_requests', task['request_id'])
-                conn.execute("update account_deletion_outbox set done_at=%s,resource=null,attempts=attempts+1 where id=%s", (timeutil.now(), task_id))
-                done += 1
+                if not pending:
+                    _finish(conn, task_id)
+            if pending:
+                support_attachments.delete_marked_object(*pending)
+                with tx() as conn:
+                    conn.execute("update support_attachments set sha256='' where id=%s", (pending[0],))
+                    _finish(conn, task_id)
+            done += 1
         except Exception:
             if task_id is None:
                 raise
