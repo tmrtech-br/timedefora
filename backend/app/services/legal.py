@@ -11,8 +11,36 @@ from .settings_store import get_settings
 
 CONNECTION_POLICY_VERSION = 'MEL-0015-v1-minuta'
 REVISED_CONNECTION_POLICY_VERSION = 'MEL-0015-v2'
+UNRESOLVED_MARKERS = ('[PREENCHER', '[COMPLETAR', '[VALIDAR', 'MINUTA')
 _EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 _NOREPLY_RE = re.compile(r'^(?:nao[-_.]?responda|no[-_.]?reply|noreply)(?:\+.*)?@', re.I)
+
+
+def unresolved_markers(text: str | None) -> list[str]:
+    """Identifica lacunas ou marcações de minuta que impedem publicação/ativação."""
+    upper = str(text or '').upper()
+    return [m for m in UNRESOLVED_MARKERS if m in upper]
+
+
+def is_connection_policy_version(version: str | None) -> bool:
+    return str(version or '').strip().startswith('MEL-0015-')
+
+
+def policy_activation_blockers(st: dict, doc: dict, *, require_connection_version: bool = False) -> list[str]:
+    """Bloqueios objetivos para publicar ou ativar uma versão de documento jurídico."""
+    reasons: list[str] = []
+    if require_connection_version and not is_connection_policy_version(doc.get('version')):
+        reasons.append('Use uma versão específica de requisitos de conexão (prefixo MEL-0015-).')
+    if doc.get('requires_legal_review') is True:
+        reasons.append('A versão ainda exige revisão jurídica (requires_legal_review=true).')
+    markers = unresolved_markers(doc.get('title')) + unresolved_markers(doc.get('body'))
+    if markers:
+        uniq = ', '.join(dict.fromkeys(markers))
+        reasons.append(f'O texto ainda contém lacunas ou marcação de minuta não resolvidas ({uniq}).')
+    readiness = supplier_readiness(st)
+    if not readiness['ready']:
+        reasons.append('Dados obrigatórios do fornecedor incompletos nos Parâmetros: ' + ', '.join(readiness['missing']) + '.')
+    return reasons
 
 
 def document_kind(raw: str | None) -> str | None:
@@ -77,10 +105,17 @@ def checkout_connection_policy(conn):
     if st.get('checkout_connection_consent_enabled') is not True:
         return None
     target_version = _connection_policy_version(st)
-    doc = one(conn, "select id, version, title, body from policy_documents where kind='cancellation' and version=%s",
+    if not is_connection_policy_version(target_version):
+        raise conflict('connection_policy_unavailable', 'Versão configurada de requisitos de conexão é inválida.')
+    doc = one(conn, "select id, version, title, body, requires_legal_review from policy_documents where kind='cancellation' and version=%s",
               (target_version,))
     if not doc:
         raise conflict('connection_policy_unavailable', 'Consentimento indisponível. Contate o suporte.')
+    # Defesa em profundidade: impede exibir versão nova ainda em revisão jurídica, com lacunas ou com fornecedor incompleto.
+    if doc['version'] != CONNECTION_POLICY_VERSION:
+        blockers = policy_activation_blockers(st, doc, require_connection_version=True)
+        if blockers:
+            raise conflict('connection_policy_unavailable', ' '.join(blockers))
     requirements = {key: st[key] for key in ('min_download_mbps', 'max_rtt_ms', 'max_jitter_ms')}
     body = render_from_settings(st, doc['body'])
     for key, value in requirements.items():

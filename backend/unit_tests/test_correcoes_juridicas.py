@@ -12,7 +12,7 @@ from app.core import timeutil
 from app.core.deps import Principal
 from app.core.errors import AppError
 from app.routers import admin, me, play
-from app.services import ai_assist, ai_chat, auth, legal, owners, spectator_authority
+from app.services import ai_assist, ai_chat, auth, legal, owner_payouts, owner_settlements, owners, spectator_authority
 from app.services.settings_store import DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -145,6 +145,8 @@ def test_checkout_connection_policy_switches_to_revised_version(monkeypatch):
         'checkout_connection_consent_enabled': True,
         'checkout_connection_policy_version': 'MEL-0015-v2',
         'company_legal_name': 'Operadora Exemplo Ltda.',
+        'company_document': '12.345.678/0001-90',
+        'company_address': 'Rua Exemplo, 100, Fortaleza/CE',
         'support_email': 'suporte@exemplo.com.br',
         'min_download_mbps': 60,
     }
@@ -157,6 +159,7 @@ def test_checkout_connection_policy_switches_to_revised_version(monkeypatch):
             'version': params[0],
             'title': 'Requisitos de Conexão e Pagamento',
             'body': 'Operadora {empresa}, contato {email_suporte}, {min_download_mbps} Mbps, {antecedencia_reembolso} min.',
+            'requires_legal_review': False,
         }
 
     monkeypatch.setattr(legal, 'get_settings', lambda conn: st)
@@ -168,6 +171,21 @@ def test_checkout_connection_policy_switches_to_revised_version(monkeypatch):
     assert 'suporte@exemplo.com.br' in policy['body']
     assert '60 Mbps' in policy['body']
     assert '120 min' in policy['body']
+
+    # Defesa em profundidade: bloqueia MEL-0015-v2 se requires_legal_review=True ou fornecedor incompleto
+    monkeypatch.setattr(legal, 'one', lambda conn, sql, params=(): {
+        'id': 'policy-v2', 'version': 'MEL-0015-v2', 'title': 'Requisitos', 'body': 'Texto ok',
+        'requires_legal_review': True,
+    })
+    with pytest.raises(AppError) as exc_rev:
+        legal.checkout_connection_policy(None)
+    assert exc_rev.value.status == 409
+
+    monkeypatch.setattr(legal, 'one', fake_one)
+    monkeypatch.setattr(legal, 'get_settings', lambda conn: {**st, 'company_document': ''})
+    with pytest.raises(AppError) as exc_sup:
+        legal.checkout_connection_policy(None)
+    assert exc_sup.value.status == 409
 
 
 @pytest.mark.parametrize('res_status', ['confirmed', 'active', 'completed', 'no_show'])
@@ -317,3 +335,234 @@ def test_ai_guide_and_assist_use_dynamic_settings_and_block_attachments_by_defau
     job = ai_assist.draft_ticket_reply(None, uuid4(), uuid4())
     assert isinstance(job['content'], str)
     assert '25%' in job['system'] and '30%' not in job['system']
+    # Item 3 & 9: sem promessa falsa de confirmação/reembolso de fila e explicação fiel do teste de conexão direta
+    assert 'pedimos confirmação' not in text.lower()
+    assert 'conexão direta antes do pagamento' in text.lower()
+    assert '2 dias úteis' in DEFAULTS['owner_payout_sla_text']
+
+
+def test_pre_migration_113_compatibility(monkeypatch):
+    # adult_confirmed retorna True quando a coluna da migração 113 ainda não existe (sem 500)
+    conn_missing = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: {'has_col': False, 'confirmed': False}))
+    assert legal.adult_confirmed(conn_missing, str(uuid4())) is True
+
+    conn_unconfirmed = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: {'has_col': True, 'confirmed': False}))
+    assert legal.adult_confirmed(conn_unconfirmed, str(uuid4())) is False
+
+    # POST /me/confirm-adult não dá erro 500 se migração 113 ainda não foi aplicada (audita e responde ok)
+    executed = []
+    audited = []
+    monkeypatch.setattr(me, 'tx', lambda *a, **k: nullcontext(SimpleNamespace(execute=lambda *a: executed.append(a))))
+    monkeypatch.setattr(me.legal, 'has_column', lambda conn, table, col: False)
+    monkeypatch.setattr(me, 'audit_event', lambda *a, **k: audited.append((a, k)))
+    assert me.confirm_adult(me.ConfirmAdultIn(confirm_adult=True), _principal()) == {'ok': True, 'adult_confirmed': True}
+    assert executed == []
+    assert len(audited) == 1
+
+    # play.cancel omite request_kind se a coluna ainda não existe no banco
+    now = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    uid, rid = uuid4(), uuid4()
+    inserted = []
+    monkeypatch.setattr(play, 'tx', lambda: nullcontext(object()))
+    monkeypatch.setattr(play.legal, 'has_column', lambda conn, table, col: False)
+    monkeypatch.setattr(play, 'one', lambda conn, sql, params=(): (
+        {'id': rid, 'user_id': uid, 'console_id': uuid4(), 'code': 'RES-X', 'status': 'completed', 'starts_at': now}
+        if 'from reservations' in sql else (
+            {'id': uuid4(), 'amount_cents': 1000, 'status': 'approved'} if 'from payments' in sql else None
+        )
+    ))
+    monkeypatch.setattr(play, 'get_settings', lambda conn: DEFAULTS)
+    monkeypatch.setattr(play, 'insert', lambda conn, table, data: inserted.append(data) or data)
+    monkeypatch.setattr(play, 'audit_event', lambda *a, **k: None)
+    monkeypatch.setattr(play.owner_settlements, 'refresh', lambda *a: None)
+    monkeypatch.setattr(timeutil, 'now', lambda: now)
+    out = play.cancel(rid, play.CancelIn(reason='', request_kind='withdrawal'), BackgroundTasks(), _principal(uid))
+    assert out['status'] == 'requested'
+    assert 'request_kind' not in inserted[0]
+
+
+def test_settlement_held_while_cancel_or_refund_pending(monkeypatch):
+    for pending_table in ('cancellation_requests', 'refunds'):
+        writes = []
+        reconciled = []
+
+        def fake_one(conn, query, args):
+            if 'from reservations' in query:
+                return dict(id='r', owner_user_id='o', owner_share_bps=3000, total_cents=2000)
+            if 'from game_sessions' in query:
+                return dict(id='s', ended_at=True, end_reason='time_up')
+            if 'from owner_settlements' in query and not query.lstrip().startswith('insert'):
+                return dict(id='st', status='eligible', owner_cents=600)
+            if 'sum(' in query and 'refunds' in query:
+                return dict(refunded_cents=0)
+            if 'from payments' in query:
+                return {'?column?': 1}
+            if query.lstrip().startswith('insert'):
+                writes.append(args)
+                return dict(id='st')
+            raise AssertionError(query)
+
+        def fake_execute(query, args=()):
+            if f'from {pending_table}' in query:
+                return SimpleNamespace(fetchall=lambda: [{'?column?': 1}])
+            return SimpleNamespace(fetchall=lambda: [])
+
+        monkeypatch.setattr(owner_settlements, 'one', fake_one)
+        monkeypatch.setattr(owner_settlements, 'all_', lambda *a: [])
+        monkeypatch.setattr(owner_settlements, 'audit_event', lambda *a, **k: None)
+        monkeypatch.setattr(owner_payouts, 'cancel_stale', lambda conn, **kw: reconciled.append(kw))
+        owner_settlements.refresh(SimpleNamespace(execute=fake_execute), 'r')
+        assert writes[-1][-1] == 'held'
+        assert reconciled == [{'settlement_id': 'st'}]
+
+
+def test_admin_decide_ends_active_session_on_approve_and_refreshes_settlement(monkeypatch):
+    crid, rid, uid, cid, sid, pid = uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+    ended, refunded, refreshed = [], [], []
+
+    def fake_one(conn, sql, params=()):
+        if 'from cancellation_requests' in sql:
+            return {'id': crid, 'reservation_id': rid, 'user_id': uid, 'reason': 'Arrependimento'}
+        if 'from reservations' in sql:
+            return {'id': rid, 'console_id': cid, 'code': 'RES-1', 'status': 'active'}
+        if 'from game_sessions' in sql:
+            return {'id': sid, 'reservation_id': rid, 'status': 'active'}
+        if 'from payments' in sql:
+            return {'id': pid, 'amount_cents': 2500, 'status': 'approved'}
+        return None
+
+    fake_conn = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: None))
+    monkeypatch.setattr(admin, 'tx', lambda: nullcontext(fake_conn))
+    monkeypatch.setattr(admin, 'one', fake_one)
+    monkeypatch.setattr(admin.sessions, 'end_session', lambda conn, s, reason: ended.append((s['id'], reason)))
+    monkeypatch.setattr(admin.payments, 'create_refund', lambda conn, pay_id, cents, notes, by: refunded.append((pay_id, cents)))
+    monkeypatch.setattr(admin.owner_settlements, 'refresh', lambda conn, r_id: refreshed.append(r_id))
+    monkeypatch.setattr(admin.notifications, 'notify', lambda *a, **k: None)
+
+    bg = BackgroundTasks()
+    admin.decide(crid, admin.DecideIn(approve=True, notes='Aprovado art. 49'), bg, _principal(roles={'admin'}))
+    assert ended == [(sid, 'admin')]
+    assert refunded == [(pid, 2500)]
+    assert refreshed == [rid]
+    assert any(t.func is admin.sessions.dispatch_agent_cleanup for t in bg.tasks)
+
+    # Negativa também recalcula repasse para liberar hold caso não haja outro bloqueio
+    refreshed.clear()
+    admin.decide(crid, admin.DecideIn(approve=False, notes='Pedido negado com fundamento'), BackgroundTasks(), _principal(roles={'admin'}))
+    assert refreshed == [rid]
+
+
+def test_policy_draft_edit_publish_and_activation_locks(monkeypatch):
+    super_p = _principal(roles={'admin', 'superadmin'})
+    doc_id = uuid4()
+    ready_st = {
+        **DEFAULTS,
+        'company_legal_name': 'Operadora Exemplo Ltda.',
+        'company_document': '12.345.678/0001-90',
+        'company_address': 'Rua Exemplo, 100, Fortaleza/CE',
+        'support_email': 'suporte@exemplo.com.br',
+        'checkout_connection_policy_version': 'MEL-0015-v2',
+    }
+    incomplete_st = {**ready_st, 'company_document': ''}
+    draft_unreviewed = {
+        'id': doc_id, 'kind': 'privacy', 'version': '2.0-revisao-juridica',
+        'title': 'Política de Privacidade', 'body': 'Texto com [PREENCHER: dado] pendente de revisão.',
+        'is_current': False, 'requires_legal_review': True, 'published_at': None,
+    }
+    draft_approved = {
+        **draft_unreviewed,
+        'body': 'Texto integral revisado e aprovado para publicação comercial.',
+        'requires_legal_review': False,
+    }
+
+    fake_conn = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: None, fetchall=lambda: []))
+    monkeypatch.setattr(admin, 'tx', lambda: nullcontext(fake_conn))
+    monkeypatch.setattr(admin, 'invalidate_settings_snapshots', lambda: None)
+    monkeypatch.setattr(admin, 'audit_event', lambda *a, **k: None)
+
+    # 1. PUT /admin/policies/{id} recusa concluir revisão se ainda houver [PREENCHER
+    monkeypatch.setattr(admin, 'one', lambda conn, sql, params=(): draft_unreviewed if 'from policy_documents' in sql else None)
+    with pytest.raises(AppError) as exc_mark:
+        admin.update_policy_draft(
+            doc_id,
+            admin.PolicyDraftUpdateIn(title='Política', body='Ainda tem [PREENCHER: lacuna] no texto.', requires_legal_review=False),
+            super_p,
+        )
+    assert exc_mark.value.status == 422 and exc_mark.value.code == 'unresolved_placeholders'
+
+    # 2. PUT /admin/policies/{id} permite editar rascunho limpo e desmarcar requires_legal_review
+    updated_payload = {}
+    monkeypatch.setattr(admin, 'update', lambda conn, table, rid, data: updated_payload.update(data) or {**draft_unreviewed, **data})
+    res_edit = admin.update_policy_draft(
+        doc_id,
+        admin.PolicyDraftUpdateIn(title='Política de Privacidade', body='Texto completo sem pendências ou marcações.', requires_legal_review=False),
+        super_p,
+    )
+    assert updated_payload['requires_legal_review'] is False
+    assert res_edit['requires_legal_review'] is False
+
+    # 3. PUT /admin/policies/{id} recusa editar versão já publicada ou com aceites
+    monkeypatch.setattr(admin, 'one', lambda conn, sql, params=(): {**draft_approved, 'is_current': True} if 'from policy_documents' in sql else None)
+    with pytest.raises(AppError) as exc_imm:
+        admin.update_policy_draft(doc_id, admin.PolicyDraftUpdateIn(title='Política', body='Texto alternativo longo suficiente.'), super_p)
+    assert exc_imm.value.status == 409 and exc_imm.value.code == 'policy_immutable'
+
+    # 4. POST /admin/policies/{id}/publish bloqueia requires_legal_review=True e fornecedor incompleto
+    monkeypatch.setattr(admin, 'one', lambda conn, sql, params=(): draft_unreviewed)
+    monkeypatch.setattr(admin, 'get_settings', lambda conn: ready_st)
+    with pytest.raises(AppError) as exc_rev:
+        admin.publish_policy_draft(doc_id, None, super_p)
+    assert exc_rev.value.status == 409 and exc_rev.value.code == 'policy_not_ready'
+
+    monkeypatch.setattr(admin, 'one', lambda conn, sql, params=(): draft_approved)
+    monkeypatch.setattr(admin, 'get_settings', lambda conn: incomplete_st)
+    with pytest.raises(AppError) as exc_sup:
+        admin.publish_policy_draft(doc_id, None, super_p)
+    assert exc_sup.value.status == 409 and exc_sup.value.code == 'policy_not_ready'
+
+    # 5. POST /admin/policies/{id}/publish bloqueia MEL-0015-* como política principal
+    monkeypatch.setattr(admin, 'one', lambda conn, sql, params=(): {**draft_approved, 'kind': 'cancellation', 'version': 'MEL-0015-v2'})
+    monkeypatch.setattr(admin, 'get_settings', lambda conn: ready_st)
+    with pytest.raises(AppError) as exc_conn:
+        admin.publish_policy_draft(doc_id, None, super_p)
+    assert exc_conn.value.status == 409 and exc_conn.value.code == 'use_connection_setting'
+
+    # 6. POST /admin/policies/{id}/publish publica quando revisado + fornecedor completo
+    monkeypatch.setattr(admin, 'one', lambda conn, sql, params=(): draft_approved)
+    monkeypatch.setattr(admin, 'get_settings', lambda conn: ready_st)
+    pub = admin.publish_policy_draft(doc_id, None, super_p)
+    assert pub['is_current'] is True
+
+    # 7. PUT /admin/settings/checkout_connection_policy_version recusa política errada (1.0), revisão pendente e fornecedor incompleto
+    from app.services import owner_terms as ot
+    monkeypatch.setattr(ot, 'lock', lambda *a, **k: None)
+    monkeypatch.setattr(ot, 'validate_setting', lambda *a, **k: None)
+
+    with pytest.raises(AppError) as exc_badv:
+        admin.put_setting('checkout_connection_policy_version', admin.SettingIn(value='1.0'), super_p)
+    assert exc_badv.value.status == 422
+
+    monkeypatch.setattr(admin, 'one', lambda conn, sql, params=(): {
+        'id': doc_id, 'version': 'MEL-0015-v2', 'title': 'Conexão', 'body': 'Texto aprovado', 'requires_legal_review': True,
+    })
+    monkeypatch.setattr(admin, 'get_settings', lambda conn: ready_st)
+    with pytest.raises(AppError) as exc_crev:
+        admin.put_setting('checkout_connection_policy_version', admin.SettingIn(value='MEL-0015-v2'), super_p)
+    assert exc_crev.value.status == 409 and exc_crev.value.code == 'policy_not_ready'
+
+    # 8. Ligar checkout_connection_consent_enabled exige versão aprovada e fornecedor completo (bloqueia MEL-0015-v1-minuta)
+    monkeypatch.setattr(admin, 'one', lambda conn, sql, params=(): {
+        'id': doc_id, 'version': 'MEL-0015-v1-minuta', 'title': 'Conexão (MINUTA)', 'body': 'Texto minuta', 'requires_legal_review': True,
+    })
+    monkeypatch.setattr(admin, 'get_settings', lambda conn: {**ready_st, 'checkout_connection_policy_version': 'MEL-0015-v1-minuta'})
+    with pytest.raises(AppError) as exc_minuta:
+        admin.put_setting('checkout_connection_consent_enabled', admin.SettingIn(value=True), super_p)
+    assert exc_minuta.value.status == 409 and exc_minuta.value.code == 'policy_not_ready'
+
+    # Aprovado + fornecedor completo -> permite ativar!
+    monkeypatch.setattr(admin, 'one', lambda conn, sql, params=(): {
+        'id': doc_id, 'version': 'MEL-0015-v2', 'title': 'Requisitos de Conexão', 'body': 'Texto revisado', 'requires_legal_review': False,
+    })
+    monkeypatch.setattr(admin, 'get_settings', lambda conn: ready_st)
+    assert admin.put_setting('checkout_connection_policy_version', admin.SettingIn(value='MEL-0015-v2'), super_p) == {'ok': True}
+    assert admin.put_setting('checkout_connection_consent_enabled', admin.SettingIn(value=True), super_p) == {'ok': True}

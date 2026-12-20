@@ -67,9 +67,11 @@ BODY_LIMIT_EXCEPTIONS: tuple[BodyLimitRule, ...] = (
     # caracteres; em UTF-8/JSON escapado podem passar de 64 KiB.
     _rule('PUT', r'^/admin/notification-templates/[^/]+$', 256 * KIB,
           'Modelo de notificação: texto de até 10 000 + HTML de até 20 000 caracteres (UTF-8/JSON escapado).'),
-    # routers/admin.py `POST /admin/policies`: `body` da política (termos) sem max_length no modelo.
+    # routers/admin.py `POST /admin/policies` e `PUT /admin/policies/{id}`: texto integral de política/termos.
     _rule('POST', r'^/admin/policies$', 256 * KIB,
           'Texto integral de política/termos publicado pela administração (campo sem max_length).'),
+    _rule('PUT', r'^/admin/policies/[^/]+$', 256 * KIB,
+          'Edição de rascunho de política/termos pela administração (até 50 000 caracteres).'),
     # routers/play.py `mp_webhook`: já lê o corpo em streaming e corta em 64 KiB (413 `payload_too_large`),
     # contando a cota de rejeição do webhook. Mantido fora do middleware para não mudar esse contrato.
     _rule('POST', r'^/webhooks/mercadopago$', None,

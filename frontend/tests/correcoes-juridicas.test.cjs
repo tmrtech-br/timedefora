@@ -79,3 +79,25 @@ test('parametros e modo espectador exibem avisos obrigatorios de governanca', ()
   assert.match(spec, /direitos de transmissão dos jogos/i);
   assert.match(spec, /Política de Privacidade/i);
 });
+
+test('proprietario legado consegue confirmar 18+ na adesao e renovacao', () => {
+  const enrollment = src('components/owner/OwnerEnrollment.tsx');
+  assert.match(enrollment, /adult_confirmed === false/);
+  assert.match(enrollment, /post\('\/me\/confirm-adult', \{ confirm_adult: true \}\)/);
+  assert.match(enrollment, /18 anos ou mais/);
+});
+
+test('admin politicas permite editar rascunho e publicar versao revisada', () => {
+  const people = src('components/admin/People.tsx');
+  assert.match(people, /put\(`\/admin\/policies\/\$\{editing\.id\}`/);
+  assert.match(people, /post\(`\/admin\/policies\/\$\{String\(r\.id\)\}\/publish`/);
+  assert.match(people, /requires_legal_review/);
+  assert.match(people, /MEL-0015-/);
+});
+
+test('textos publicos nao prometem confirmacao/reembolso inexistente na fila e refletem prazo de 2 dias uteis', () => {
+  assert.doesNotMatch(src('app/checkout/[id]/page.tsx'), /pedimos sua confirmação/i);
+  assert.doesNotMatch(src('app/suporte/page.tsx'), /pedimos confirmação antes/i);
+  assert.match(src('components/OwnerInventory.tsx'), /2 dias úteis/);
+  assert.match(src('app/alugue-seu-console/page.tsx'), /2 dias úteis/);
+});

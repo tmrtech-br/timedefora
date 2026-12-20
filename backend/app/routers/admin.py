@@ -3298,7 +3298,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 CRITICAL_SETTINGS = {'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
                      'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
                      'psapp_link_enabled', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
-                     'spectator_requires_screen_guard'}
+                     'spectator_requires_screen_guard', 'checkout_connection_consent_enabled', 'checkout_connection_policy_version'}
 
 
 @router.get('/settings')
@@ -3401,8 +3401,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             raise unprocessable('validation_error', 'Informe o prazo operacional de repasse (5 a 240 caracteres).')
     if key == 'checkout_connection_policy_version':
         body.value = str(body.value).strip()
-        if not 1 <= len(body.value) <= 60:
-            raise unprocessable('validation_error', 'Informe a versão dos requisitos de conexão.')
+        if not 1 <= len(body.value) <= 60 or not legal.is_connection_policy_version(body.value):
+            raise unprocessable('validation_error', 'Informe uma versão específica de requisitos de conexão (prefixo MEL-0015-).')
     if key == 'owner_share_bps':
         if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin'):
             raise forbidden()
@@ -3413,8 +3413,21 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         owner_terms.lock(conn, exclusive=True)
         owner_terms.validate_setting(conn, key, body.value)
         if key == 'checkout_connection_policy_version':
-            if not one(conn, "select 1 from policy_documents where kind='cancellation' and version=%s", (body.value,)):
+            doc = one(conn, "select id, version, title, body, requires_legal_review from policy_documents where kind='cancellation' and version=%s", (body.value,))
+            if not doc:
                 raise unprocessable('validation_error', 'Versão dos requisitos de conexão não encontrada.')
+            blockers = legal.policy_activation_blockers(get_settings(conn), doc, require_connection_version=True)
+            if blockers:
+                raise conflict('policy_not_ready', ' '.join(blockers))
+        if key == 'checkout_connection_consent_enabled' and body.value is True:
+            st = get_settings(conn)
+            target_version = str(st.get('checkout_connection_policy_version') or legal.CONNECTION_POLICY_VERSION).strip()
+            doc = one(conn, "select id, version, title, body, requires_legal_review from policy_documents where kind='cancellation' and version=%s", (target_version,))
+            if not doc:
+                raise conflict('policy_not_ready', 'Versão configurada dos requisitos de conexão não encontrada.')
+            blockers = legal.policy_activation_blockers(st, doc, require_connection_version=True)
+            if blockers:
+                raise conflict('policy_not_ready', ' '.join(blockers))
         if key == 'spectator_console_ids' and body.value:
             consoles = conn.execute('''select c.id from consoles c join platforms p on p.id=c.platform_id
                 where c.id=any(%s::uuid[]) and p.code='PS5' and c.deleted_at is null for share of c''', (body.value,)).fetchall()
@@ -3448,31 +3461,136 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
 @router.get('/policies')
 def policies(p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        return jsonable(all_(conn, 'select * from policy_documents order by kind, created_at desc'))
+        rows = all_(conn, '''
+            select pd.*,
+                   exists(select 1 from policy_acceptances pa where pa.policy_id=pd.id) as has_acceptances
+            from policy_documents pd
+            order by pd.kind, pd.created_at desc
+        ''')
+        for row in rows:
+            row['unresolved_markers'] = list(dict.fromkeys(
+                legal.unresolved_markers(row.get('title')) + legal.unresolved_markers(row.get('body'))
+            ))
+        return jsonable(rows)
 
 
 class PolicyIn(BaseModel):
     kind: str
-    version: str = Field(min_length=1, max_length=20)
-    title: str
-    body: str = Field(min_length=20)
+    version: str = Field(min_length=1, max_length=60)
+    title: str = Field(min_length=3, max_length=200)
+    body: str = Field(min_length=20, max_length=50000)
+    publish: bool = True
+    requires_legal_review: bool = False
+
+
+class PolicyDraftUpdateIn(BaseModel):
+    title: str = Field(min_length=3, max_length=200)
+    body: str = Field(min_length=20, max_length=50000)
+    requires_legal_review: bool | None = None
+    reason: str = Field(default='', max_length=500)
+
+
+class PolicyPublishIn(BaseModel):
+    reason: str = Field(default='', max_length=500)
 
 
 @router.post('/policies', status_code=201)
 def publish_policy(body: PolicyIn, p: Principal = Depends(SUPER)):
     if body.kind not in ('terms', 'privacy', 'cancellation', 'owner_terms'):
         raise unprocessable('validation_error', 'Tipo inválido.')
+    version = body.version.strip()
+    title = body.title.strip()
+    if not version or not title:
+        raise unprocessable('validation_error', 'Informe versão e título.')
     with tx() as conn:
         if body.kind == 'owner_terms':
             from ..services import owner_terms
             owner_terms.lock(conn, exclusive=True)
-            if body.version == owner_terms.VERSION or get_settings(conn)['owner_terms_v21_enabled'] is True:
+            if version == owner_terms.VERSION or get_settings(conn)['owner_terms_v21_enabled'] is True:
                 raise conflict('owner_terms_scheduled', 'A versão 2.1 usa revisão, aviso e vigência agendada; não publique por este caminho.')
-        conn.execute('update policy_documents set is_current=false where kind=%s', (body.kind,))
+        if body.publish:
+            if legal.is_connection_policy_version(version):
+                raise conflict('use_connection_setting', 'Requisitos de conexão (MEL-0015-*) devem ser salvos como rascunho e ativados nos Parâmetros do sistema.')
+            blockers = legal.policy_activation_blockers(
+                get_settings(conn),
+                {'version': version, 'title': title, 'body': body.body, 'requires_legal_review': body.requires_legal_review},
+            )
+            if blockers:
+                raise conflict('policy_not_ready', ' '.join(blockers))
+            conn.execute('update policy_documents set is_current=false where kind=%s', (body.kind,))
+            data = {
+                'kind': body.kind, 'version': version, 'title': title, 'body': body.body,
+                'is_current': True, 'requires_legal_review': False, 'published_at': timeutil.now(),
+            }
+        else:
+            if body.requires_legal_review is False:
+                markers = legal.unresolved_markers(title) + legal.unresolved_markers(body.body)
+                if markers:
+                    raise unprocessable('unresolved_placeholders',
+                                        'Resolva todas as lacunas/marcações de minuta antes de concluir a revisão jurídica (' + ', '.join(dict.fromkeys(markers)) + ').')
+            data = {
+                'kind': body.kind, 'version': version, 'title': title, 'body': body.body,
+                'is_current': False, 'requires_legal_review': body.requires_legal_review, 'published_at': None,
+            }
         try:
-            row = insert(conn, 'policy_documents', {**body.model_dump(), 'is_current': True, 'published_at': timeutil.now()})
+            row = insert(conn, 'policy_documents', data)
         except psycopg.errors.UniqueViolation:
-            raise conflict('version_exists', 'Versão já publicada.')
+            raise conflict('version_exists', 'Versão já publicada ou existente.')
+    return jsonable(row)
+
+
+@router.put('/policies/{policy_id}')
+def update_policy_draft(policy_id: uuid.UUID, body: PolicyDraftUpdateIn, p: Principal = Depends(SUPER)):
+    title = body.title.strip()
+    if len(title) < 3:
+        raise unprocessable('validation_error', 'Informe o título da política.')
+    with tx() as conn:
+        doc = one(conn, 'select * from policy_documents where id=%s for update', (policy_id,))
+        if not doc:
+            raise not_found('Documento não encontrado.')
+        if doc['is_current'] or doc['published_at'] is not None:
+            raise conflict('policy_immutable', 'Versões já publicadas não podem ser editadas. Crie uma nova versão.')
+        if one(conn, 'select 1 from policy_acceptances where policy_id=%s limit 1', (policy_id,)):
+            raise conflict('policy_immutable', 'Versões com aceites registrados são imutáveis. Crie uma nova versão.')
+        next_review = doc['requires_legal_review'] if body.requires_legal_review is None else body.requires_legal_review
+        if next_review is False:
+            markers = legal.unresolved_markers(title) + legal.unresolved_markers(body.body)
+            if markers:
+                raise unprocessable(
+                    'unresolved_placeholders',
+                    'Resolva todas as lacunas/marcações de minuta antes de concluir a revisão jurídica (' + ', '.join(dict.fromkeys(markers)) + ').',
+                )
+        row = update(conn, 'policy_documents', policy_id, {
+            'title': title,
+            'body': body.body,
+            'requires_legal_review': next_review,
+        })
+    return jsonable(row)
+
+
+@router.post('/policies/{policy_id}/publish')
+def publish_policy_draft(policy_id: uuid.UUID, body: PolicyPublishIn | None = None, p: Principal = Depends(SUPER)):
+    with tx() as conn:
+        doc = one(conn, 'select * from policy_documents where id=%s for update', (policy_id,))
+        if not doc:
+            raise not_found('Documento não encontrado.')
+        if doc['is_current']:
+            raise conflict('already_current', 'Esta versão já é a versão vigente.')
+        if legal.is_connection_policy_version(doc['version']):
+            raise conflict(
+                'use_connection_setting',
+                'Requisitos de conexão (MEL-0015-*) são ativados nos Parâmetros do sistema (checkout_connection_policy_version), não como política principal de cancelamento.',
+            )
+        if doc['kind'] == 'owner_terms':
+            from ..services import owner_terms
+            owner_terms.lock(conn, exclusive=True)
+            if doc['version'] == owner_terms.VERSION or get_settings(conn)['owner_terms_v21_enabled'] is True:
+                raise conflict('owner_terms_scheduled', 'A versão 2.1 usa revisão, aviso e vigência agendada; não publique por este caminho.')
+        blockers = legal.policy_activation_blockers(get_settings(conn), doc)
+        if blockers:
+            raise conflict('policy_not_ready', ' '.join(blockers))
+        conn.execute('update policy_documents set is_current=false where kind=%s', (doc['kind'],))
+        row = update(conn, 'policy_documents', policy_id, {'is_current': True, 'published_at': timeutil.now()})
     return jsonable(row)
 
 
