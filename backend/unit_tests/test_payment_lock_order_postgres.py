@@ -48,7 +48,8 @@ def postgres():
                 create table payments (
                     id uuid primary key, reservation_id uuid references reservations,
                     user_id uuid, status text, amount_cents integer, provider_payment_id text,
-                    approved_at timestamptz, method text, provider text
+                    approved_at timestamptz, method text, provider text,
+                    is_duplicate boolean not null default false
                 );
                 create table refunds (
                     id uuid primary key, payment_id uuid references payments, status text,

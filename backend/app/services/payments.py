@@ -162,37 +162,39 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
     r = conn.execute('select r.*, g.title, c.name console_name from reservations r join games g on g.id=r.game_id '
                      'join consoles c on c.id=r.console_id where r.id=%s', (p['reservation_id'],)).fetchone()
     uid = str(p['user_id'])
-    if new_status == 'approved' and r.get('profile_resolution_required'):
+    duplicate = None
+    if new_status == 'approved':
+        duplicate = conn.execute(
+            "select 1 from payments where reservation_id=%s and status='approved' and id<>%s limit 1",
+            (r['id'], p['id']),
+        ).fetchone()
+    if duplicate:
+        conn.execute('update payments set is_duplicate=true where id=%s', (p['id'],))
+        _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento duplicado para a mesma reserva.', None)
+        audit_event(conn, 'payment.duplicate_approved', 'payments', p['id'])
+    elif new_status == 'approved' and r.get('profile_resolution_required'):
         # Adequação exige decisão explícita. Não entra no estorno de pagamento tardio.
         conn.execute("update reservations set status='needs_resolution' where id=%s", (r['id'],))
         notifications.notify(conn, uid, 'profile_adequacy_expired', {'codigo': r['code']},
                              dedupe=f"profile-payment-resolution:{p['id']}", link='/sessoes')
         audit_event(conn, 'payment.profile_resolution_required', 'payments', p['id'])
     elif new_status == 'approved':
-        duplicate = conn.execute(
-            "select 1 from payments where reservation_id=%s and status='approved' and id<>%s limit 1",
-            (r['id'], p['id']),
-        ).fetchone()
-        if duplicate:
-            _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento duplicado para a mesma reserva.', None)
-            audit_event(conn, 'payment.duplicate_approved', 'payments', p['id'])
+        outcome = scheduling.confirm_reservation(conn, r['id'], source, approved_at=upd['approved_at'])
+        if outcome == 'confirmed':
+            r2 = conn.execute('select starts_at, ends_at from reservations where id=%s', (r['id'],)).fetchone()
+            notifications.notify(conn, uid, 'payment_approved', {
+                'jogo': r['title'], 'console': r['console_name'], 'duracao': f"{r['minutes']} minutos",
+                'inicio_previsto': timeutil.fmt(r2['starts_at']), 'fim_previsto': timeutil.fmt_time(r2['ends_at']),
+                'valor': timeutil.money(p['amount_cents']), 'codigo': r['code'],
+                'modo': 'Início estimado (fila)' if r['mode'] == 'queue' else 'Horário reservado'},
+                dedupe=f"payment_approved:{p['id']}", link=f"/sessoes/{r['id']}")
         else:
-            outcome = scheduling.confirm_reservation(conn, r['id'], source, approved_at=upd['approved_at'])
-            if outcome == 'confirmed':
-                r2 = conn.execute('select starts_at, ends_at from reservations where id=%s', (r['id'],)).fetchone()
-                notifications.notify(conn, uid, 'payment_approved', {
-                    'jogo': r['title'], 'console': r['console_name'], 'duracao': f"{r['minutes']} minutos",
-                    'inicio_previsto': timeutil.fmt(r2['starts_at']), 'fim_previsto': timeutil.fmt_time(r2['ends_at']),
-                    'valor': timeutil.money(p['amount_cents']), 'codigo': r['code'],
-                    'modo': 'Início estimado (fila)' if r['mode'] == 'queue' else 'Horário reservado'},
-                    dedupe=f"payment_approved:{p['id']}", link=f"/sessoes/{r['id']}")
-            else:
-                _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
+            _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
     elif new_status in ('rejected', 'cancelled') and r['status'] == 'pending_payment':
         notifications.notify(conn, uid, 'payment_rejected', {'jogo': r['title'], 'codigo': r['code']},
                              dedupe=f"payment_rejected:{p['id']}:{new_status}", link=f"/checkout/{r['id']}")
     elif new_status in ('refunded', 'charged_back'):
-        if r['status'] in ('confirmed', 'pending_payment'):
+        if not p['is_duplicate'] and r['status'] in ('confirmed', 'pending_payment'):
             scheduling.release_reservation(conn, r, 'refunded' if new_status == 'refunded' else 'cancelled',
                                            f'Pagamento {new_status} no provedor')
         owner_settlements.refresh(conn, r['id'])      # AUD-0003: o repasse não pode seguir com pagamento revertido
@@ -290,7 +292,8 @@ def _finish_refund(conn, reservation, p, rf, pid):
         conn.execute("update payments set status='refunded' where id=%s", (p['id'],))
         insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': 'approved', 'to_status': 'refunded',
                                         'source': 'admin' if by_user else 'worker', 'details': Jsonb({'refund_id': str(rf['id'])})})
-    if reservation['status'] == 'needs_resolution' and amount_cents + done == p['amount_cents']:
+    if (reservation['status'] == 'needs_resolution' and not p['is_duplicate']
+            and amount_cents + done == p['amount_cents']):
         conn.execute("update reservations set status='refunded' where id=%s", (reservation['id'],))
     owner_settlements.refresh(conn, reservation['id'])
     notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': reservation['code']},
