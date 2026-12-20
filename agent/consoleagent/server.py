@@ -41,6 +41,7 @@ from .psn_routes import create_psn_router
 from .webrtc import WebRtcHub, WebRtcUnavailable
 from .operational_lease import LeaseGuard, LeaseRejected, CAPABILITY as LEASE_CAPABILITY
 from .lease_renewal import refresh_once, RENEW_INTERVAL_SECONDS
+from .cleanup_retention import CleanupRetention
 
 log = logging.getLogger('consoleagent')
 CONTROL_LOG_ROOT = Path(__file__).resolve().parents[1] / 'logs'
@@ -156,7 +157,24 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     def lease_command_lock(console_id):
         return lease_commands.setdefault(console_id, asyncio.Lock())
     lease_tasks = {}
+    cleanup_retention = CleanupRetention()
     app.state.operational_leases = lease_guard
+    def report_retention(console_id, stage, started):
+        # Card 420: diagnóstico apenas; uma falha aqui não pode alterar a limpeza.
+        try:
+            grant = lease_guard.snapshot(console_id)
+            if grant is None:
+                return
+            r = runtimes.get(console_id)
+            job = r.job if r else None
+            aliases = {console_id, *(a for a, current in list(runtimes.items()) if current is r and r)}
+            cleanup_retention.report(console_id, grant['generation'], stage, dict(
+                concessao='viva' if lease_guard.live(console_id) else 'expirada',
+                sessao_ativa=bool(r and r.session_id), transmitindo=bool(r and r.streaming),
+                trabalho_vivo=bool(job and job.thread and job.thread.is_alive()),
+                **hub.cleanup_state(aliases)), started)
+        except Exception:
+            log.debug('Diagnóstico da limpeza retida indisponível.', exc_info=True)
     def detach_lease(grant):
         r = runtimes.get(grant['console_id'])
         if r is not None:
@@ -833,14 +851,17 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     await refresh_once(cfg, lease_guard, console_id, operation)
                 if not lease_guard.live(console_id):
                     retry_cleanup = False
+                    started = time.monotonic()
                     async with lease_command_lock(console_id):
                         if console_id in lease_guard.slots and not lease_guard.live(console_id):
                             try:
                                 if await expire_operation(console_id) is True:
                                     # O fence permanece até recibo ao backend.
+                                    report_retention(console_id, 'aguardando_pedido_backend', started)
                                     return
                             except Exception:
                                 pass
+                            report_retention(console_id, 'expiracao_local', started)
                             if cleanup_retry_delay == 1:
                                 log.warning('Limpeza de concessão expirada pendente; repetindo com espera crescente (máximo 60s).')
                             retry_cleanup = True
@@ -941,6 +962,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 if grant['console_id'] != console_id or 'physical:'+str(target.get('physical_device_id')) not in grant['resources']:
                     raise LeaseRejected('Destino divergente da concessão.')
                 if cleanup and lease_guard.completed(grant):
+                    cleanup_retention.delivered(console_id, grant['generation'])
                     return _result(True, 'Limpeza já confirmada.', 'stopped', {'operational_cleanup': {
                         'generation': grant['generation'], 'binding': grant['binding']}})
                 lease_guard.accept(grant, cleanup=cleanup)
@@ -951,6 +973,11 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             preparation_cleanup = (action == 'stream/stop' and body.get('preparation_only') is True
                                    and bool(body.get('reservation_id')) and not body.get('standby')
                                    and not body.get('session_id'))
+            started = time.monotonic()
+            def retained(stage):
+                # Recusa de limpeza ociosa com concessão viva é o caminho normal.
+                if not (idle_cleanup and lease_guard.live(console_id)):
+                    report_retention(console_id, stage, started)
             if console_id not in lease_tasks and not cleanup:
                 lease_tasks[console_id] = asyncio.create_task(watch_lease(console_id))
             if cleanup:
@@ -959,6 +986,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 try:
                     await expire_operation(console_id)
                 except Exception:
+                    retained('expiracao_local')
                     return _result(False, 'Limpeza da concessão pendente.', 'error')
             result = await execute_command(console_id, action, request)
             if cleanup and isinstance(result, dict) and result.get('ok') is True:
@@ -972,10 +1000,18 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                             if current is r:
                                 await hub.confirm_closed(alias)
                     except Exception:
+                        retained('video')
                         return _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
                     if lease_guard.finish(grant, confirmed=True):
+                        cleanup_retention.delivered(console_id, grant['generation'])
                         result.setdefault('data', {})['operational_cleanup'] = {
                             'generation': grant['generation'], 'binding': grant['binding']}
+                    else:
+                        retained('liberacao')
+                else:
+                    retained('posse')
+            elif cleanup:
+                retained('comando')
             return result
 
     app.include_router(create_psn_router(cfg.api_to_agent_token, discover=discover))

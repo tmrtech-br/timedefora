@@ -25,6 +25,7 @@ def test_expired_watchdog_retries_until_confirmed_and_keeps_fence(failure, failu
     slots = {'console': object()}
     tasks = {'console': object()}
     lock_held = False
+    report = Mock()
 
     async def sleep(delay):
         sleeps.append(delay)
@@ -50,13 +51,16 @@ def test_expired_watchdog_retries_until_confirmed_and_keeps_fence(failure, failu
 
     namespace = dict(time=SimpleNamespace(monotonic=lambda: 0), RENEW_INTERVAL_SECONDS=10,
                      asyncio=SimpleNamespace(sleep=sleep), lease_guard=SimpleNamespace(slots=slots, live=lambda cid: False),
-                     lease_command_lock=lock, expire_operation=expire, lease_tasks=tasks, log=Mock())
+                     lease_command_lock=lock, expire_operation=expire, lease_tasks=tasks, log=Mock(),
+                     report_retention=report)
     asyncio.run(load_function('watch_lease', namespace)('console'))
     assert calls == ['console'] * (failures + 1), 'limpeza pendente precisa de nova tentativa'
     assert [delay for delay in sleeps if delay != 0.25] == [min(2 ** attempt, 60) for attempt in range(failures)]
     assert namespace['log'].warning.call_count == bool(failures), 'registrar pendência apenas uma vez'
     assert 'console' in slots, 'expiração não substitui recibo de limpeza'
     assert not tasks
+    assert [c.args[1] for c in report.call_args_list] == (
+        ['expiracao_local'] * failures + ['aguardando_pedido_backend'])
 
 
 @pytest.mark.parametrize('stopped', [False, True])

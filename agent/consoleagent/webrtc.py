@@ -1610,6 +1610,33 @@ class WebRtcHub:
                 task = entry['closing_task'] = self._close_peer(console_id, entry)
             await asyncio.wait_for(asyncio.shield(task), 20)
 
+    def cleanup_state(self, console_ids) -> dict:
+        """Card 420: etapa do fechamento, somente leitura (não fecha nem repete nada)."""
+        entries = [e for c in console_ids for e in
+                   ([self.peers[c]] if c in self.peers else []) + self._closing.get(c, [])]
+
+        def step(task_key, terminal_key):
+            found = set()
+            for e in entries:
+                task = e.get(task_key)
+                if e.get(terminal_key):
+                    found.add('terminal')
+                elif task is None:
+                    found.add('nao_iniciado')
+                elif not task.done():
+                    found.add('pendente')
+                elif task.cancelled() or task.exception() is not None:
+                    found.add('falhou')
+                else:
+                    found.add('concluido')
+            # Com mais de uma conexão, informa a que está mais longe de fechar.
+            return next((s for s in ('terminal', 'pendente', 'falhou', 'nao_iniciado', 'concluido')
+                         if s in found), 'sem_conexao')
+
+        return dict(controle=step('control_stop_task', 'control_stop_terminal'),
+                    pc_close=step('peer_close_task', 'peer_close_terminal'),
+                    descarte=step('transport_disposal', 'transport_disposal_terminal'))
+
     def fps(self, console_id: str) -> float | None:
         e = self.peers.get(console_id)
         return e['video'].fps() if e and e['video'] is not None else None
