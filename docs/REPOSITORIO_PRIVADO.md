@@ -26,10 +26,10 @@ A franquia de 3.000 minutos e os 62 minutos por pacote são premissas fornecidas
 | Componente | Atual, min/mês | Cenário proposto, min/mês |
 | --- | ---: | ---: |
 | CI para P pacotes | 62 × P | 62 × P; push completo preservado |
-| CI semanal | 0 | 4,33 × C, custo C da suíte completa em minutos |
-| Disponibilidade | cerca de 1.440 | cerca de 1.440 |
-| Total estimado | 62 × P + 1.440 | 62 × P + 4,33 × C + 1.440 |
+| CI semanal | 0 | 0 |
+| Disponibilidade | até 1.440 | até 1.440 |
+| Total estimado | até 62 × P + 1.440 | até 62 × P + 1.440 |
 
-A disponibilidade assume 30 dias, 48 execuções diárias antes e depois, um job Linux com menos de um minuto e arredondamento por job; falhas, execuções manuais e atrasos do agendamento alteram o valor. A amostra observada é insuficiente para confirmar o custo real; conferir faturamento por job após privatização. Os valores de CI são aproximações: medir PR e push separadamente, incluir reexecuções, armazenamento e outros workflows. A execução semanal e manual é proposta neste conjunto de commits. O CI completo no push permanece: ainda não foi demonstrada uma prova segura de que a árvore aprovada no merge ref do PR é a árvore do commit mesclado. O owner pode considerar exigir branch atualizada no ruleset antes de revisitar a alteração; isso não elimina por si só a diferença entre a árvore testada e a do commit final.
+O teto de 1.440 minutos para execuções agendadas de disponibilidade assume 30 dias, até 48 execuções diárias e um job Linux com duração inferior a um minuto, arredondado por job. Execuções manuais, reexecuções ou jobs mais longos podem elevar o custo; agendamentos atrasados ou descartados podem reduzi-lo. A amostra observada é insuficiente para confirmar o custo real; conferir faturamento por job após privatização. Os valores de CI são aproximações: medir PR e push separadamente, incluir reexecuções, armazenamento e outros workflows. A execução manual é proposta neste conjunto de commits; a execução semanal deve voltar junto com eventual retirada do teste no push da main, após avaliação e autorização do owner. O CI completo no push permanece: ainda não foi demonstrada uma prova segura de que a árvore aprovada no merge ref do PR é a árvore do commit mesclado. O owner pode considerar exigir branch atualizada no ruleset antes de revisitar a alteração; isso não elimina por si só a diferença entre a árvore testada e a do commit final.
 
 Agendamentos do GitHub podem atrasar ou ser descartados. O owner decidiu avaliar monitor Cloudflare em card próprio. Como outra alternativa, [UptimeRobot Free](https://uptimerobot.com/free-uptime-monitoring/) informa verificações HTTP a cada cinco minutos e alertas por e-mail, sem minutos do Actions; conferir equivalência dos endpoints, validações e alertas atuais, limites e privacidade antes de adotar. Nenhuma conta ou monitor externo foi criado.
