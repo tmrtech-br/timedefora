@@ -30,7 +30,7 @@ def refresh(conn, reservation_id) -> None:
     refunded = one(conn, '''
         select coalesce(sum(rf.amount_cents),0) refunded_cents
         from refunds rf join payments p on p.id=rf.payment_id
-        where p.reservation_id=%s and rf.status='completed'
+        where p.reservation_id=%s and not p.is_duplicate and rf.status='completed'
     ''', (reservation_id,))['refunded_cents']
     if previous and previous['status'] == 'paid':
         if refunded > 0:
@@ -54,12 +54,12 @@ def refresh(conn, reservation_id) -> None:
             cr.status='requested'
             or (cr.status='approved' and exists (
                 select 1 from refunds rf join payments p on p.id=rf.payment_id
-                where p.reservation_id=%s and rf.status in ('requested', 'processing')
+                where p.reservation_id=%s and not p.is_duplicate and rf.status in ('requested', 'processing')
             ))
         ) limit 1
     ''', (reservation_id, reservation_id)).fetchall())
     payment = one(conn, '''
-        select 1 from payments where reservation_id=%s and status='approved'
+        select 1 from payments where reservation_id=%s and not is_duplicate and status='approved'
     ''', (reservation_id,))
     base = settlement_base(reservation)
     total = reservation['total_cents']

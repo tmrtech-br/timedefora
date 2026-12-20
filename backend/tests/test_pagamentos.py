@@ -519,6 +519,31 @@ def test_segundo_pagamento_aprovado_gera_estorno_e_preserva_reserva(world, freez
     assert len(approved_notifs) == 1
 
 
+@pytest.mark.parametrize('status', ['refunded', 'charged_back'])
+def test_webhook_reversao_do_excedente_preserva_reserva(world, freeze, mp, status):
+    from app.core.db import insert
+    from app.services import payments
+
+    freeze(at(2, 8))
+    api = login(make_user('card427_webhook'))
+    rid = reserve(api, world, 30, mode='scheduled', start_at=at(2, 9)).json()['id']
+    assert pay(api, rid).status_code == 200
+    with tx() as conn:
+        first = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        extra = insert(conn, 'payments', dict(reservation_id=rid, user_id=first['user_id'],
+            provider='mercadopago', method='card', status='pending', amount_cents=first['amount_cents'],
+            idempotency_key=f'card427-{rid}', expires_at=first['expires_at']))
+        payments.apply_status(conn, extra['id'], 'approved', 'webhook')
+        assert one(conn, 'select is_duplicate from payments where id=%s', (extra['id'],))['is_duplicate']
+    mp['427'] = ProviderPayment('427', status, '', str(extra['id']), first['amount_cents'], 'card')
+    response = Api().post('/webhooks/mercadopago?data.id=427&type=payment',
+                          json={'data': {'id': '427'}}, headers=sign('427'))
+    assert response.status_code == 200 and response.json()['status'] == status
+    with tx() as conn:
+        assert one(conn, 'select status from reservations where id=%s', (rid,))['status'] == 'confirmed'
+        assert one(conn, 'select status from payments where id=%s', (first['id'],))['status'] == 'approved'
+
+
 def test_chargeback_com_sessao_ativa_nao_encerra_avisa_equipe_e_pausa_reservas(world, freeze):
     from app.services import payments
 
