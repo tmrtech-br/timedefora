@@ -3,9 +3,15 @@ from ..core.db import audit_event, all_, one
 from . import owner_payouts
 
 
+def settlement_base(reservation) -> int:
+    """Com cupom, o proprietário recebe sobre o preço cheio (o desconto sai da parte da plataforma).
+    Sem cupom vale o total: a reposição gratuita de uma sessão tem desconto integral e não gera repasse."""
+    return reservation['price_cents'] if reservation.get('coupon_id') else reservation['total_cents']
+
+
 def refresh(conn, reservation_id) -> None:
     reservation = one(conn, '''
-        select id, owner_user_id, owner_share_bps, total_cents from reservations
+        select * from reservations
         where id=%s and owner_user_id is not null for update
     ''', (reservation_id,))
     if not reservation:
@@ -55,9 +61,14 @@ def refresh(conn, reservation_id) -> None:
     payment = one(conn, '''
         select 1 from payments where reservation_id=%s and status='approved'
     ''', (reservation_id,))
-    base = reservation['total_cents']
+    base = settlement_base(reservation)
+    total = reservation['total_cents']
     share = reservation['owner_share_bps']
-    amount = (max(0, base - refunded) * share + 5000) // 10000
+    # O estorno reduz a base na mesma proporção do que foi devolvido ao jogador.
+    kept, whole = (max(0, total - refunded), total) if total else (1, 1)
+    amount = (base * share * kept + 5000 * whole) // (10000 * whole)
+    if not total and base > 0:
+        payment = True                              # cupom integral: não há pagamento a esperar
     console_approvals = [i['owner_approved_cents'] for i in incidents
                          if i['resolved_at'] and i['owner_fault'] == 'console'
                          and i['owner_approved_cents'] is not None]
@@ -73,7 +84,7 @@ def refresh(conn, reservation_id) -> None:
         # No estorno integral, o pagamento já pode estar marcado como refunded.
         amount = min(amount, *console_approvals)
         status = 'eligible' if amount > 0 else 'cancelled'
-    elif refunded >= base:
+    elif not base or (total and refunded >= total):
         status, amount = 'cancelled', 0
     elif not incidents and session['end_reason'] in ('failure', 'admin', 'no_show'):
         status = 'held'
@@ -94,7 +105,7 @@ def refresh(conn, reservation_id) -> None:
                                       owner_share_bps, owner_cents, status)
         values (%s,%s,%s,%s,%s,%s,%s)
         on conflict (reservation_id) do update
-        set owner_cents=excluded.owner_cents, status=excluded.status, updated_at=now()
+        set base_cents=excluded.base_cents, owner_cents=excluded.owner_cents, status=excluded.status, updated_at=now()
         returning id
     ''', (session['id'], reservation_id, reservation['owner_user_id'], base, share, amount, status))
     audit_event(conn, 'owner.settlement_changed', 'owner_settlements', row['id'],

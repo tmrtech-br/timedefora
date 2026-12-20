@@ -156,7 +156,7 @@ def dispatch(conn, n=None) -> int:
 def _settle(conn, p: dict, n, by_user) -> None:
     conn.execute("update owner_payouts set status='paid', paid_at=%s, paid_by=%s, updated_at=%s where id=%s", (n, by_user, n, p['id']))
     conn.execute("update owner_settlements set status='paid', updated_at=%s where id=%s", (n, p['settlement_id']))
-    sale = conn.execute('''select g.title, c.name console, r.code, r.starts_at, r.ends_at, r.minutes, st.base_cents, st.owner_share_bps
+    sale = conn.execute('''select g.title, c.name console, r.code, r.starts_at, r.ends_at, r.minutes, r.total_cents, st.owner_share_bps
                            from owner_settlements st join reservations r on r.id=st.reservation_id
                            join games g on g.id=r.game_id left join consoles c on c.id=r.console_id where st.id=%s''',
                         (p['settlement_id'],)).fetchone()
@@ -167,7 +167,7 @@ def _settle(conn, p: dict, n, by_user) -> None:
         notifications.notify(conn, str(p['owner_user_id']), 'owner_sale_completed', {
             **variables, 'codigo': sale['code'], 'console': sale['console'] or '—',
             'inicio': timeutil.fmt(sale['starts_at']), 'fim': timeutil.fmt(sale['ends_at']), 'duracao': f"{sale['minutes']} min",
-            'valor_venda': timeutil.money(sale['base_cents']), 'percentual': f"{sale['owner_share_bps'] / 100:g}%".replace('.', ','),
+            'valor_venda': timeutil.money(sale['total_cents']), 'percentual': f"{sale['owner_share_bps'] / 100:g}%".replace('.', ','),
             'enviado_em': timeutil.fmt(n)}, dedupe=f"owner_sale_completed:{p['id']}", link='/proprietario#recebimento', in_app=False)
         notifications.notify(conn, str(p['owner_user_id']), 'owner_payout_paid', variables,
                              dedupe=f"owner_payout_paid:{p['id']}", link='/proprietario#recebimento', email=False)
