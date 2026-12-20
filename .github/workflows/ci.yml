@@ -2,8 +2,7 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -30,6 +29,7 @@ env:
 jobs:
   unit:
     name: Testes unitários
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     env:
       PYTHONPATH: backend:agent
@@ -69,6 +69,7 @@ jobs:
 
   integration:
     name: Testes de integração (${{ matrix.shard }}/3)
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -116,6 +117,7 @@ jobs:
 
   spectator-database:
     name: Autoridade distribuida de espectadores
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -140,6 +142,7 @@ jobs:
 
   frontend:
     name: Lint e build da tela
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     defaults:
       run:
