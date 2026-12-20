@@ -196,7 +196,7 @@ for (const owner of [false, true]) {
     await expect(save).toBeEnabled();
   });
 
-  test(`${owner ? 'proprietário' : 'admin'}: mudar plataforma remove a seleção PS5`, async ({ page }) => {
+  test(owner ? 'proprietário: plataforma PS5 permanece somente leitura' : 'admin: mudar plataforma remove a seleção PS5', async ({ page }) => {
     const saved = await setup(page, owner);
     if (owner) await page.getByRole('button', { name: 'Usar Outra rede (PSN)' }).click();
     else await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
@@ -206,9 +206,12 @@ for (const owner of [false, true]) {
     if (owner) {
       const tabs = page.getByRole('navigation', { name: 'Etapas do cadastro' });
       await tabs.getByRole('button', { name: 'Dados do console' }).click();
-      await page.getByLabel('Plataforma', { exact: true }).selectOption('PS4');
-      await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
-      await tabs.getByRole('button', { name: 'Conexão e transmissão' }).click();
+      const platform = page.getByLabel('Plataforma', { exact: true });
+      await expect(platform).toHaveValue('PlayStation 5 (PS5)');
+      await expect(platform).toHaveAttribute('readonly', '');
+      await expect(platform).toHaveAttribute('aria-readonly', 'true');
+      expect(saved).toHaveLength(0);
+      return;
     } else {
       await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Dados do console' }).click();
       await page.getByLabel('Tipo de console', { exact: false }).selectOption('PS4');
