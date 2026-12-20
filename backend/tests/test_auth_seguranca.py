@@ -229,3 +229,78 @@ def test_cliente_com_mfa_legado_confirma_email_sem_totp():
     assert response.json() == {'mfa_required': False, 'email_verified': False}
     assert api.post('/me/mfa/setup').status_code == 403
     assert api.post('/auth/mfa/verify', json={'code': '123456'}).status_code == 403
+
+
+def test_login_falhas_concorrentes_sao_contabilizadas(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.services import auth
+    from app.core.errors import AppError
+
+    user = make_user('concorrente')
+    barrier = Barrier(2, timeout=10)
+    verify = security.verify_password
+
+    def synchronized_verify(hashed, password):
+        result = verify(hashed, password)
+        barrier.wait()
+        return result
+
+    monkeypatch.setattr(security, 'verify_password', synchronized_verify)
+    monkeypatch.setattr(security, 'rate_limit', lambda *args: None)
+
+    def attempt():
+        try:
+            auth.login(user['email'], 'incorreta', '127.0.0.1', 'teste')
+        except AppError as error:
+            return error.status
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert list(executor.map(lambda _: attempt(), range(2))) == [401, 401]
+    with tx() as conn:
+        row = one(conn, 'select failed_login_count from users where email=%s', (user['email'],))
+    assert row['failed_login_count'] == 2
+
+
+def test_login_nao_cria_sessao_com_senha_anterior_ao_reset(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.services import auth
+    from app.core.errors import AppError
+
+    user = make_user('resetconcorrente')
+    api = Api()
+    assert api.post('/auth/password/forgot', json={'email': user['email']}).status_code == 200
+    token = re.search(r'token=([\w-]+)', last_email(user['email'])['body_text']).group(1)
+    entered, resume = Barrier(2, timeout=10), Barrier(2, timeout=10)
+    verify = security.verify_password
+    calls = 0
+
+    def synchronized_verify(hashed, password):
+        nonlocal calls
+        result = verify(hashed, password)
+        calls += 1
+        if calls == 1:
+            entered.wait()
+            resume.wait()
+        return result
+
+    monkeypatch.setattr(security, 'verify_password', synchronized_verify)
+    monkeypatch.setattr(security, 'rate_limit', lambda *args: None)
+
+    def attempt():
+        try:
+            auth.login(user['email'], user['password'], '127.0.0.1', 'teste')
+        except AppError as error:
+            return error.status
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(attempt)
+        entered.wait()
+        try:
+            auth.reset_password(token, 'NovaSenha2026', 'NovaSenha2026')
+        finally:
+            resume.wait()
+        assert future.result(timeout=10) == 401
+    with tx() as conn:
+        assert one(conn, 'select count(*) n from auth_sessions where user_id=%s and revoked_at is null', (user['id'],))['n'] == 0
