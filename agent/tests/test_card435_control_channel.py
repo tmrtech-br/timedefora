@@ -93,10 +93,20 @@ async def test_duplicate_control_channel_is_rejected_without_stopping_controller
         primary.emit('message', '{"type":"button","name":"cross","pressed":true}')
         control.submit.assert_called_once_with('{"type":"button","name":"cross","pressed":true}')
 
-        # Somente o fechamento do canal primário para o controlador.
+        # Somente o fechamento do canal primário para o controlador e limpa a referência do canal.
         primary.emit('close')
         await asyncio.sleep(0)
+        assert entry['control_channel'] is None
+        assert entry['control_channel_closed'] is True
         assert 'control_stop_task' in entry
+        assert control.stop.await_count == 1
+
+        # Novo canal no mesmo peer já encerrado continua rejeitado sem anexar handlers.
+        after_close = _FakeDataChannel('locaplay-controls', emit_close_on_close=True)
+        entry['pc'].emit('datachannel', after_close)
+        assert after_close.close_calls == 1
+        assert after_close.callbacks == {}
+        assert entry['control_channel'] is None
         assert control.stop.await_count == 1
     finally:
         await hub.confirm_closed('c1')

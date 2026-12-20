@@ -50,8 +50,12 @@ def test_psn_recovery_requires_agent_verification_never_unlocks_blindly(monkeypa
 
     assert Api().post(recover_url).status_code == 401
     assert user_api.post(recover_url).status_code == 403
+    with tx() as conn:
+        conn.execute("update psn_accounts set credentials_enc='blob-cifrado-teste' where id=%s", (aid,))
     noop = admin.post(recover_url)
     assert noop.status_code == 200 and noop.json()['outcome'] == 'noop'
+    assert 'credentials_enc' not in noop.json()['account']
+    assert 'blob-cifrado-teste' not in noop.text
 
     # Operação ainda dentro da janela ativa não pode ser recuperada nem interrompida.
     with tx() as conn:
@@ -95,7 +99,9 @@ def test_psn_recovery_converges_and_releases_verified_states(monkeypatch):
     aid = account['id']
     recover_url = f'/admin/psn-accounts/{aid}/recover'
 
-    # 1. disabled presa, agente confirma status='disabled' -> conclui desativação.
+    # 1. disabled presa, agente confirma status='disabled' -> conclui desativação sem vazar credentials_enc.
+    with tx() as conn:
+        conn.execute("update psn_accounts set credentials_enc='blob-cifrado-reconcile' where id=%s", (aid,))
     _stick_action(aid, 'disabled', expired_seconds_ago=60)
     calls = []
     def fake_get(target, suffix, payload=None, method='POST'):
@@ -104,6 +110,8 @@ def test_psn_recovery_converges_and_releases_verified_states(monkeypatch):
     monkeypatch.setattr(psn_accounts, '_send_agent', fake_get)
     res = admin.post(recover_url)
     assert res.status_code == 200 and res.json()['outcome'] == 'completed'
+    assert 'credentials_enc' not in res.json()['account']
+    assert 'blob-cifrado-reconcile' not in res.text
     assert calls == [('', None, 'GET')]
     with tx() as conn:
         row = one(conn, 'select status, agent_action, agent_action_until from psn_accounts where id=%s', (aid,))
@@ -136,7 +144,10 @@ def test_psn_recovery_converges_and_releases_verified_states(monkeypatch):
         row = one(conn, 'select status, agent_action from psn_accounts where id=%s', (aid,))
     assert row == {'status': 'pending', 'agent_action': None}
 
-    # 5. delete presa, agente confirma 404 not_found -> conclui exclusão no banco.
+    # 5. delete presa (inclusive conta de owner), agente confirma 404 -> conclui exclusão como psn.account_deleted.
+    owner = make_user()
+    with tx() as conn:
+        conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (owner['id'], aid))
     _stick_action(aid, 'delete', expired_seconds_ago=60)
     monkeypatch.setattr(psn_accounts, '_send_agent', lambda *a, **kw: (_ for _ in ()).throw(
         AppError(404, 'not_found', 'Conta PSN não encontrada no agente.')))
@@ -150,8 +161,15 @@ def test_psn_recovery_converges_and_releases_verified_states(monkeypatch):
             "and record_id=%s order by created_at desc limit 1",
             (aid,),
         )
+        deleted_audit = one(
+            conn,
+            "select action from audit_logs where action in ('psn.account_deleted','owner.psn_account_deleted') "
+            "and record_id=%s order by created_at desc limit 1",
+            (aid,),
+        )
     assert audit['details']['action'] == 'delete'
     assert audit['details']['outcome'] == 'completed'
+    assert deleted_audit['action'] == 'psn.account_deleted'
 
 
 def test_psn_recovery_fencing_blocks_stale_reconciler_and_respects_grace_window(monkeypatch):

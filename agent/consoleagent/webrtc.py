@@ -1102,7 +1102,9 @@ class WebRtcHub:
                 if channel.label != 'locaplay-controls':
                     channel.close()
                     return
-                if self.peers.get(console_id) is not entry or entry.get('control_channel') is not None:
+                if (self.peers.get(console_id) is not entry
+                        or entry.get('control_channel') is not None
+                        or entry.get('control_channel_closed')):
                     log.warning('WebRTC console %s: canal de controle duplicado ignorado', console_id[:8])
                     channel.close()
                     return
@@ -1117,6 +1119,9 @@ class WebRtcHub:
                 def _control_closed():
                     if entry.get('control_channel') is not channel:
                         return
+                    # Libera a referência do canal fechado e impede reabertura no mesmo peer (controlador já em parada).
+                    entry['control_channel'] = None
+                    entry['control_channel_closed'] = True
                     if entry.get('control_stop_task') is None:
                         entry['control_stop_attempts'] = entry.get('control_stop_attempts', 0) + 1
                         task = entry['control_stop_task'] = asyncio.create_task(entry['control'].stop())

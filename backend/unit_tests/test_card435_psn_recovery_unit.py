@@ -60,8 +60,8 @@ def _setup_state(monkeypatch, row, *, used_consoles=None, phase3_lease_override=
     def fake_audit(conn, action, table, rec_id, **kwargs):
         state['audits'].append((action, table, rec_id, kwargs))
 
-    def fake_delete(conn, account_id, reason, owner_id):
-        state['deleted'].append((account_id, reason, owner_id))
+    def fake_delete(conn, account_id, reason, owner_id, *, clear_owner_requests=False):
+        state['deleted'].append((account_id, reason, owner_id, clear_owner_requests))
 
     monkeypatch.setattr(psn_accounts, 'tx', fake_tx)
     monkeypatch.setattr(psn_accounts, 'one', fake_one)
@@ -165,18 +165,57 @@ def test_reconcile_transitions_match_verified_agent_state(
         assert state['updates'] == []
 
 
+def test_reconcile_never_leaks_credentials_fields_in_response(monkeypatch):
+    aid = str(uuid.uuid4())
+    secret_fields = {
+        'credentials_enc': 'blob-cifrado-secreto',
+        'access_token': 'tok-a',
+        'refresh_token': 'tok-r',
+        'outbound_token_enc': 'tok-out',
+    }
+    base = {
+        'id': aid, 'label': 'Conta Secreta', 'status': 'linked',
+        'agent_id': str(uuid.uuid4()), 'owner_user_id': None,
+        'agent_action': None, 'agent_action_until': None,
+        **secret_fields,
+    }
+    _setup_state(monkeypatch, base)
+    noop = psn_accounts.reconcile_account_action(aid, grace_seconds=0)
+    assert noop['outcome'] == 'noop'
+    assert not set(secret_fields).intersection(noop['account'])
+
+    # Também valida nos caminhos completed e released.
+    for action, agent_status, expected in (
+        ('disabled', 'disabled', 'completed'),
+        ('disabled', 'linked', 'released'),
+    ):
+        _setup_state(monkeypatch, {
+            **base, 'agent_action': action,
+            'agent_action_until': datetime(2026, 12, 20, 17, 0, tzinfo=timezone.utc),
+        })
+        monkeypatch.setattr(psn_accounts, '_send_agent', lambda *a, _st=agent_status, **kw: {'id': aid, 'status': _st})
+        res = psn_accounts.reconcile_account_action(aid, grace_seconds=0)
+        assert res['outcome'] == expected
+        assert not set(secret_fields).intersection(res['account'])
+        assert set(res['account']).issubset(psn_accounts._PUBLIC_ACCOUNT_FIELDS)
+
+
 def test_reconcile_delete_checks_active_consoles_and_fencing(monkeypatch):
     aid = str(uuid.uuid4())
-    base = {'id': aid, 'status': 'linked', 'agent_id': str(uuid.uuid4()), 'owner_user_id': None,
+    owner_uid = str(uuid.uuid4())
+    base = {'id': aid, 'status': 'linked', 'agent_id': str(uuid.uuid4()), 'owner_user_id': owner_uid,
             'agent_action': 'delete', 'agent_action_until': datetime(2026, 12, 20, 17, 0, tzinfo=timezone.utc)}
 
-    # Delete confirmado no agente (404) sem consoles ativos -> conclui exclusão.
+    # Delete confirmado no agente (404) sem consoles ativos -> conclui exclusão como psn.account_deleted
+    # (owner_id=None) mas limpa owner_requested_psn_account_id (clear_owner_requests=True).
     state, _ = _setup_state(monkeypatch, base, used_consoles=[])
     monkeypatch.setattr(psn_accounts, '_send_agent', lambda *a, **kw: (_ for _ in ()).throw(
         AppError(404, 'not_found', 'Ausente')))
     res = psn_accounts.reconcile_account_action(aid, grace_seconds=0)
     assert res['outcome'] == 'completed'
     assert len(state['deleted']) == 1
+    assert state['deleted'][0][2] is None
+    assert state['deleted'][0][3] is True
 
     # Delete confirmado no agente (404), mas há console ativo vinculado -> bloqueia e preserva trava.
     state_used, _ = _setup_state(monkeypatch, base, used_consoles=[{'code': 'PS4-01'}])
@@ -212,3 +251,20 @@ def test_reconcile_pending_actions_counts_recovered_and_isolates_errors(monkeypa
 
     monkeypatch.setattr(psn_accounts, 'reconcile_account_action', fake_reconcile)
     assert psn_accounts.reconcile_pending_actions(account_ids=['a1', 'a2', 'a3', 'a4']) == 2
+
+
+def test_reconcile_pending_actions_respects_cycle_time_budget(monkeypatch):
+    clock = {'t': 100.0}
+    processed = []
+
+    def fake_reconcile(account_id, **kwargs):
+        processed.append(account_id)
+        clock['t'] += 12.0
+        return {'outcome': 'unverified'}
+
+    monkeypatch.setattr(psn_accounts.time, 'monotonic', lambda: clock['t'])
+    monkeypatch.setattr(psn_accounts, 'reconcile_account_action', fake_reconcile)
+    assert psn_accounts.reconcile_pending_actions(
+        account_ids=['a1', 'a2', 'a3', 'a4'], max_seconds=20.0,
+    ) == 0
+    assert processed == ['a1', 'a2']
