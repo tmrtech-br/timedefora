@@ -184,3 +184,33 @@ def test_endpoints_functional_flow_and_no_password_echo(painel_srv, tmp_path):
     rdata = json.loads(rbody)
     assert st_r == 200 and rdata['ok'] is False
     assert pwd not in rbody.decode('utf-8')
+
+
+def test_index_html_matches_approved_prototype_v2_and_security_rules():
+    html = (server.STATIC / 'index.html').read_text(encoding='utf-8')
+    # Menu lateral com Testes e Backup
+    assert 'data-v="testes"' in html and '>Testes<' in html
+    assert 'data-v="backup"' in html and '>Backup<' in html
+    # Vista Testes: aviso fail-closed, execução local, pausa entre etapas, Actions, Git/PR
+    assert 'id="vista-testes"' in html
+    assert 'Uma verificação indisponível bloqueia o início.' in html
+    assert 'Pausar solicita uma pausa segura entre etapas.' in html
+    assert 'Minutos restantes: indisponível' in html
+    assert 'Correções comuns seguem em blocos de 3 a 6; urgente pode ir sozinho.' in html
+    assert 'Criar branch' in html and 'Enviar ao GitHub' in html and 'Abrir PR' in html
+    # Vista Backup: 4 abas, aviso nuvem/Orca, confirmação de restauração e nota do EXE independente
+    assert 'id="vista-backup"' in html
+    assert 'O banco de dados na nuvem não está incluído. O modo Full exige que o Orca esteja fechado.' in html
+    for tab in ('criar', 'restaurar', 'verificar', 'historico'):
+        assert f'data-btab="{tab}"' in html
+        assert f'id="btab-{tab}"' in html
+    assert 'Conferir restauração' in html
+    assert 'Recuperação em outro PC' in html
+    assert 'O aplicativo independente Backup e Restauração continua disponível' in html
+    # Segurança na interface: cabeçalho CSRF e nenhum atalho de bypass de sessão
+    assert "'X-Painel-Request': '1'" in html
+    assert 'confirm-unverified-session' not in html
+    assert '--no-pause' not in html
+    assert 'localStorage' not in html
+    assert 'sessionStorage' not in html
+
