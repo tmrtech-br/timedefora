@@ -438,6 +438,16 @@ function Player() {
               <button type="button" className="btn sm" onClick={fullScreen}><Maximize size={14} aria-hidden />Tela cheia</button>
             </div>
           )}
+          <div className="play-stage">
+          <div className="play-rail" aria-label="Ações da sessão">
+            <button className="play-rail-button" onClick={fullScreen} aria-label="Tela cheia" aria-keyshortcuts="Alt+F9"><Maximize size={22} aria-hidden /><span>Tela cheia</span></button>
+            <button className={`play-rail-button${touchMode ? ' active' : ''}`} onClick={() => { resetWebRtcControls(sessionId); window.dispatchEvent(new Event('locaplay-input-reset')); setTouchMode(!touchMode); }} aria-pressed={touchMode} aria-label={touchMode ? 'Ocultar controle na tela' : 'Controle na tela'}><Gamepad2 size={22} aria-hidden /><span>{touchMode ? 'Ocultar controle na tela' : 'Controle na tela'}</span></button>
+            <button className={`play-rail-button${side === 'controls' ? ' active' : ''}`} onClick={() => setSide(side === 'controls' ? null : 'controls')} aria-expanded={side === 'controls'} aria-label={side === 'controls' ? 'Ocultar comandos' : 'Ver comandos'}><Keyboard size={22} aria-hidden /><span>{side === 'controls' ? 'Ocultar comandos' : 'Ver comandos'}</span></button>
+            {inputAllowed && <button type="button" className="play-rail-button" aria-label="Options (Start)" onClick={() => { send({ type: 'button', name: 'options', pressed: true }); window.setTimeout(() => send({ type: 'button', name: 'options', pressed: false }), 150); screen.current?.focus(); }}><Menu size={22} aria-hidden /><span>Options (Start)</span></button>}
+            <button className={`play-rail-button${side === 'support' ? ' active' : ''}`} onClick={() => setSide(side === 'support' ? null : 'support')} aria-expanded={side === 'support'} aria-label={unread > 0 && side !== 'support' ? `Suporte, ${unread} resposta(s) nova(s)` : 'Suporte'}><Headphones size={22} aria-hidden /><span>Suporte</span>{unread > 0 && side !== 'support' && <i className="badge-dot" aria-hidden>{unread}</i>}</button>
+            <button className="play-rail-button" aria-label="Sair (posso voltar)" onClick={async () => { await post(`/sessions/${sessionId}/disconnect`); setToken(null); router.push('/sessoes'); }}><Unplug size={22} aria-hidden /><span>Sair (posso voltar)</span></button>
+            <button className="play-rail-button end" aria-label="Encerrar sessão" onClick={() => setConfirmEnd(true)}><Power size={22} aria-hidden /><span>Encerrar sessão</span></button>
+          </div>
           <div className={`play-area${side ? ' with-support' : ''}${isMobile ? ' touch-device' : ''}${mobileFull ? ' mobile-full' : ''}`} ref={area}>
             {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
@@ -511,21 +521,6 @@ function Player() {
                 </div>
               </aside>)}
           </div>
-          <div className="row">
-            <button className="btn" onClick={fullScreen} aria-keyshortcuts="Alt+F9"><Maximize size={16} />Tela cheia</button>
-            <button className={`btn${touchMode ? ' primary' : ''}`} onClick={() => { resetWebRtcControls(sessionId); window.dispatchEvent(new Event('locaplay-input-reset')); setTouchMode(!touchMode); }} aria-pressed={touchMode}>
-              <Gamepad2 size={16} />{touchMode ? 'Ocultar controle na tela' : 'Controle na tela'}</button>
-            <button className={`btn${side === 'controls' ? ' primary' : ''}`} onClick={() => setSide(side === 'controls' ? null : 'controls')} aria-expanded={side === 'controls'}>
-              <Keyboard size={16} />{side === 'controls' ? 'Ocultar comandos' : 'Ver comandos'}</button>
-            {inputAllowed && <button type="button" className="btn" title="Botão Options (Start) do controle. No teclado: Enter." onClick={() => {
-              send({ type: 'button', name: 'options', pressed: true });
-              window.setTimeout(() => send({ type: 'button', name: 'options', pressed: false }), 150);
-              screen.current?.focus();
-            }}><Menu size={16} aria-hidden />Options (Start)</button>}
-            <button className={`btn${side === 'support' ? ' primary' : ''}`} onClick={() => setSide(side === 'support' ? null : 'support')} aria-expanded={side === 'support'}>
-              <Headphones size={16} />Suporte{unread > 0 && side !== 'support' && <span className="badge-dot" aria-label={`${unread} resposta(s) nova(s)`}>{unread}</span>}</button>
-            <button className="btn" onClick={async () => { await post(`/sessions/${sessionId}/disconnect`); setToken(null); router.push('/sessoes'); }}><Unplug size={16} />Sair (posso voltar)</button>
-            <button className="btn danger" onClick={() => setConfirmEnd(true)}><Power size={16} />Encerrar sessão</button>
           </div>
           {features?.spectator_mode_enabled === true && s.platform_code === 'PS5' && s.reservation_id && <section className="card small">
             <h3>Transmissão para a fila</h3>
@@ -543,7 +538,8 @@ function Player() {
       {ended && recoveryAvailable && s.reservation_id && <RecoveryPanel reservationId={s.reservation_id} gameTitle={s.game} />}
       {confirmEnd && (
         <Modal title="Encerrar a sessão agora?" onClose={() => setConfirmEnd(false)}>
-          <div className="stack">
+          <div className="stack end-session-content">
+            <div className="end-session-icon"><Power size={28} aria-hidden /></div>
             <p style={{ margin: 0 }}>Ainda restam <b>{duration(left)}</b>. Ao encerrar, o controle é liberado para o próximo jogador e <b>o tempo restante não é transferido</b>.</p>
             {(reconnecting || (s.console_connection?.uncredited_seconds || 0) > 0) && <p className="small">
               O tempo perdido por falha do console continua protegido: ao encerrar, você poderá escolher remarcar ou pedir o estorno proporcional.</p>}
