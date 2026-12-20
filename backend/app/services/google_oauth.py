@@ -71,7 +71,22 @@ def _unique_username(conn, name: str) -> str:
     return candidate
 
 
-def callback(code: str, state: str, ip: str, ua: str) -> dict:
+def _assert_link_session(conn, st: dict, session_id: str | None, *, lock: bool) -> None:
+    if st['intent'] != 'link':
+        return
+    expected_session = st.get('session_id')
+    if (not st.get('user_id') or not expected_session or not session_id
+            or not security.consteq(str(session_id), str(expected_session))):
+        raise AppError(401, 'invalid_state', 'Sessão de login expirada. Tente novamente.')
+    sql = '''select 1 from auth_sessions where id=%s and user_id=%s
+             and revoked_at is null and expires_at > %s'''
+    if lock:
+        sql += ' for share'
+    if not conn.execute(sql, (expected_session, st['user_id'], timeutil.now())).fetchone():
+        raise AppError(401, 'invalid_state', 'Sessão de login expirada. Tente novamente.')
+
+
+def callback(code: str, state: str, ip: str, ua: str, session_id: str | None = None) -> dict:
     """Retorna {'session_token'?, 'redirect'}."""
     if not configured():
         raise AppError(503, 'google_not_configured', 'Login com Google não configurado.')
@@ -79,6 +94,7 @@ def callback(code: str, state: str, ip: str, ua: str) -> dict:
         st = conn.execute('select * from oauth_states where state_hash=%s for update', (security.sha256(state or ''),)).fetchone()
         if not st or st['used_at'] or st['expires_at'] <= timeutil.now():
             raise AppError(400, 'invalid_state', 'Sessão de login expirada. Tente novamente.')
+        _assert_link_session(conn, st, session_id, lock=False)
         conn.execute('update oauth_states set used_at=%s where id=%s', (timeutil.now(), st['id']))
     try:
         tok = httpx.post(TOKEN_URL, timeout=10, data={
@@ -98,11 +114,7 @@ def callback(code: str, state: str, ip: str, ua: str) -> dict:
         if st['user_id'] and not conn.execute("""select 1 from users where id=%s and deleted_at is null
                 and status not in ('deleted','suspended') for share""", (st['user_id'],)).fetchone():
             raise AppError(401, 'invalid_state', 'Sessão de login expirada. Tente novamente.')
-        if st['intent'] == 'link' and not conn.execute(
-                '''select 1 from auth_sessions where id=%s and user_id=%s
-                   and revoked_at is null and expires_at > %s for share''',
-                (st.get('session_id'), st['user_id'], timeutil.now())).fetchone():
-            raise AppError(401, 'invalid_state', 'Sessão de login expirada. Tente novamente.')
+        _assert_link_session(conn, st, session_id, lock=True)
         linked = conn.execute("""select l.user_id from linked_accounts l join users u on u.id=l.user_id
                                  where l.provider='google' and l.provider_subject=%s and l.unlinked_at is null
                                  and u.deleted_at is null""", (sub,)).fetchone()

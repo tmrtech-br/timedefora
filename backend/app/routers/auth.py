@@ -124,12 +124,14 @@ def google_status():
 
 
 @router.get('/google/callback')
-def google_callback(request: Request, code: str = '', state: str = '', error: str = ''):
+def google_callback(request: Request, code: str = '', state: str = '', error: str = '',
+                    p: Principal | None = Depends(optional_user)):
     base = settings.frontend_url.rstrip('/')
     if error or not code:
         return RedirectResponse(base + '/entrar?erro=google_cancelado', status_code=302)
     try:
-        result = google_oauth.callback(code, state, client_ip(request), request.headers.get('user-agent', ''))
+        result = google_oauth.callback(code, state, client_ip(request), request.headers.get('user-agent', ''),
+                                       p.session_id if p else None)
     except AppError as e:
         return RedirectResponse(base + f'/entrar?erro={e.code}', status_code=302)
     resp = RedirectResponse(base + result['redirect'], status_code=302)
