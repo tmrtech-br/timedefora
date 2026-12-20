@@ -2,6 +2,7 @@
 
 Somente pastas temporárias, dados falsos e registro em memória (nunca toca arquivos ou registro reais).
 """
+from datetime import datetime
 import base64
 import json
 import os
@@ -195,6 +196,91 @@ def test_legacy_folder_newer_dpapi_is_preserved_unless_explicitly_confirmed(tmp_
     assert read_secret(newer) == SECRET
 
 
+def test_legacy_folder_with_refreshed_vault_mtime_still_protects_existing_dpapi(tmp_path):
+    """Pasta antiga copiada sem preservar datas: mtime do cofre mais novo não pode sobrescrever .dpapi local."""
+    target = machine(tmp_path, 'novo', 'restore')
+    target.backup = tmp_path / 'pasta-antiga-copiada'
+    target.backup.mkdir()
+    vault_path = target.backup / 'segredos.tdfvault'
+    vault_path.write_bytes(seal({name: SECRET for name in ESSENTIAL}, PASSWORD))
+    os.utime(vault_path, (2_000_000_000,) * 2)
+
+    local_secret = put(target.tdf / 'db-password.dpapi', protect_secret('trocado-ha-1h'))
+    os.utime(local_secret, (2_000_000_000 - 3600,) * 2)
+
+    installer = Installer(target)
+    installer.preview_folder()
+    assert 'tdf/db-password.dpapi' in installer.newer_secrets
+
+    target.confirmed = True
+    installer.secrets()
+    assert read_secret(local_secret) == 'trocado-ha-1h'
+    assert 'tdf/db-password.dpapi' in target.preserved_newer
+
+    target.overwrite_newer_secrets = True
+    installer.secrets()
+    assert read_secret(local_secret) == SECRET
+
+
+def test_pr562_backup_timezone_mismatch_does_not_overwrite_newer_dpapi(tmp_path, monkeypatch):
+    """Backup do PR 562 (created sem fuso, sem mtime por segredo) restaurado noutro fuso (ex.: UTC-3 -> UTC-8)."""
+    backup = tmp_path / 'pr562-fuso.tdfbackup'
+    backup_utc = 1_760_000_000
+    # Simula created naive gravado num fuso 5 h à frente do PC que restaura (ex.: UTC-3 lido em UTC-8).
+    naive_created_5h_ahead = datetime.fromtimestamp(backup_utc + 5 * 3600).strftime('%Y-%m-%dT%H:%M:%S')
+    header = {'mode': 'sistema', 'created': naive_created_5h_ahead, 'files': 4, 'bytes': 16}
+    meta = {'user': r'C:\Users\velho', 'root': r'E:\Velho', 'env': {}, 'tasks': []}
+    dpapi_payload = {name: {'format': 'hex', 'data': base64.b64encode(SECRET.encode('utf-16-le')).decode('ascii')}
+                     for name in ESSENTIAL}
+    monkeypatch.setattr(pack.time, 'time', lambda: backup_utc)
+    with pack.PackWriter(backup, PASSWORD, header) as writer:
+        writer.add_bytes('_meta/meta.json', json.dumps(meta).encode('utf-8'))
+        writer.add_bytes('_meta/segredos.json', json.dumps({'dpapi': dpapi_payload, 'psn': {}}).encode('utf-8'))
+        for name in engine.REQUIRED:
+            writer.add_bytes(name, b'x')
+
+    target = machine(tmp_path, 'novo', 'restore')
+    target.backup = backup
+    rotated = put(target.tdf / 'api-app-secret.dpapi', protect_secret('chave-trocada-2h-depois'))
+    os.utime(rotated, (backup_utc + 2 * 3600,) * 2)
+
+    installer = Installer(target)
+    counts, _ = installer.preview()
+    assert counts['segredos_mais_novos'] == 1
+    assert 'tdf/api-app-secret.dpapi' in installer.newer_secrets
+    target.confirmed = True
+    installer.secrets()
+    assert read_secret(rotated) == 'chave-trocada-2h-depois'
+
+
+def test_backup_without_unambiguous_utc_timestamp_protects_existing_dpapi(tmp_path, monkeypatch):
+    """Na dúvida (created sem fuso e sem mtime UTC no tar), não sobrescreve .dpapi existente sem confirmação."""
+    backup = tmp_path / 'sem-data-utc.tdfbackup'
+    header = {'mode': 'sistema', 'created': '2099-01-01T10:00:00', 'files': 4, 'bytes': 16}
+    meta = {'user': r'C:\Users\velho', 'root': r'E:\Velho', 'env': {}, 'tasks': []}
+    dpapi_payload = {name: {'format': 'hex', 'data': base64.b64encode(SECRET.encode('utf-16-le')).decode('ascii')}
+                     for name in ESSENTIAL}
+    monkeypatch.setattr(pack.time, 'time', lambda: 0)
+    with pack.PackWriter(backup, PASSWORD, header) as writer:
+        writer.add_bytes('_meta/meta.json', json.dumps(meta).encode('utf-8'))
+        writer.add_bytes('_meta/segredos.json', json.dumps({'dpapi': dpapi_payload, 'psn': {}}).encode('utf-8'))
+        for name in engine.REQUIRED:
+            writer.add_bytes(name, b'x')
+
+    target = machine(tmp_path, 'novo', 'restore')
+    target.backup = backup
+    existing = put(target.tdf / 'db-password.dpapi', protect_secret('segredo-local-incerto'))
+    os.utime(existing, (1_700_000_000,) * 2)
+
+    installer = Installer(target)
+    counts, _ = installer.preview()
+    assert counts['segredos_mais_novos'] == 1
+    assert 'tdf/db-password.dpapi' in installer.newer_secrets
+    target.confirmed = True
+    installer.secrets()
+    assert read_secret(existing) == 'segredo-local-incerto'
+
+
 def test_ui_asks_second_explicit_confirmation_for_newer_dpapi(tmp_path, monkeypatch):
     s = save(tmp_path)
     target = machine(tmp_path, 'novo', 'restore')
@@ -367,15 +453,14 @@ def test_registry_tree_roundtrip_and_preserves_existing_values():
     system.write_registry_tree(system.CHIAKI_REG_KEY, serialized, reg=reg_clean)
     assert system.read_registry_tree(system.CHIAKI_REG_KEY, reg=reg_clean) == exported
 
-    # Destino que já tem um valor local: overwrite=False preserva o local e adiciona o que falta.
+    # Destino que já tem dados no registro: overwrite=False mantém a árvore local intacta sem mesclar.
     reg_existing = FakeWinReg()
     with reg_existing.CreateKeyEx(reg_existing.HKEY_CURRENT_USER, r'Software\Chiaki\Chiaki\registered_hosts\1') as h:
         reg_existing.SetValueEx(h, 'server_nickname', 0, reg_existing.REG_SZ, 'PS5-LOCAL-NOVO')
-    system.write_registry_tree(system.CHIAKI_REG_KEY, serialized, reg=reg_existing, overwrite=False)
+    assert system.write_registry_tree(system.CHIAKI_REG_KEY, serialized, reg=reg_existing, overwrite=False) is False
     restored = system.read_registry_tree(system.CHIAKI_REG_KEY, reg=reg_existing)
     host_values = restored['subkeys']['Chiaki']['subkeys']['registered_hosts']['subkeys']['1']['values']
-    assert host_values['server_nickname']['value'] == 'PS5-LOCAL-NOVO'
-    assert base64.b64decode(host_values['rp_regist_key']['b64']) == raw_bytes
+    assert host_values == {'server_nickname': {'type': 1, 'value': 'PS5-LOCAL-NOVO'}}
 
     # Chave ausente retorna None.
     assert system.read_registry_tree(system.CHIAKI_REG_KEY, reg=FakeWinReg()) is None
@@ -407,25 +492,27 @@ def test_chiaki_registry_is_encrypted_in_backup_and_restored_in_system_settings(
 
     target = machine(tmp_path, 'novo', 'restore')
     target.backup = s.result
+    target.tdf.mkdir(parents=True, exist_ok=True)
     installer = Installer(target)
     installer.load()
-    writer = Mock()
+    writer = Mock(return_value=True)
     monkeypatch.setattr(system, 'write_chiaki_reg', writer)
     installer.system_settings()
     writer.assert_called_once_with(fake_chiaki)
 
-    # Falha ao gravar registro vira aviso sem interromper a restauração.
-    monkeypatch.setattr(system, 'write_chiaki_reg', Mock(side_effect=PermissionError('negado')))
-    installer.system_settings()
-    assert any('chiaki-ng' in warning for warning in target.warnings)
-
-    # Relatório confirma o status do registro do chiaki-ng e traz instrução manual.
-    target.tdf.mkdir(parents=True, exist_ok=True)
+    # Após gravação bem-sucedida, relatório confirma OK e traz instrução manual.
     monkeypatch.setattr(system, 'responds', Mock(return_value=True))
     monkeypatch.setattr(system, 'chiaki_present', Mock(return_value=True))
     installer.check_system()
     assert '[OK] Registro do chiaki-ng' in target.report
     assert 'pareamento' in target.report
+
+    # Falha ao gravar registro vira aviso sem interromper e marca PENDENTE mesmo se a chave existir.
+    monkeypatch.setattr(system, 'write_chiaki_reg', Mock(side_effect=PermissionError('negado')))
+    installer.system_settings()
+    assert any('chiaki-ng' in warning for warning in target.warnings)
+    installer.check_system()
+    assert '[PENDENTE] Registro do chiaki-ng' in target.report
 
 
 def test_chiaki_registry_read_error_marks_backup_partial_while_absent_is_optional(tmp_path, monkeypatch):
@@ -436,3 +523,69 @@ def test_chiaki_registry_read_error_marks_backup_partial_while_absent_is_optiona
     monkeypatch.setattr(system, 'read_chiaki_reg', Mock(side_effect=PermissionError('negado')))
     s_err = save(tmp_path / 'erro')
     assert any('chiaki-ng' in item for item in s_err.missing)
+
+
+def test_chiaki_qsettings_array_is_not_corrupted_and_report_reflects_preserved_or_failed(tmp_path, monkeypatch):
+    """PC com 1 console + backup com 2 não pode gerar size=1 com entrada 2 órfã nem marcar OK após falha."""
+    reg_pc = FakeWinReg()
+    with reg_pc.CreateKeyEx(reg_pc.HKEY_CURRENT_USER, r'Software\Chiaki\Chiaki\registered_hosts') as h:
+        reg_pc.SetValueEx(h, 'size', 0, reg_pc.REG_SZ, '1')
+    with reg_pc.CreateKeyEx(reg_pc.HKEY_CURRENT_USER, r'Software\Chiaki\Chiaki\registered_hosts\1') as h:
+        reg_pc.SetValueEx(h, 'server_nickname', 0, reg_pc.REG_SZ, 'PS5-PC')
+
+    backup_tree = {
+        'values': {},
+        'subkeys': {
+            'Chiaki': {
+                'values': {},
+                'subkeys': {
+                    'registered_hosts': {
+                        'values': {'size': {'type': 1, 'value': '2'}},
+                        'subkeys': {
+                            '1': {'values': {'server_nickname': {'type': 1, 'value': 'PS5-BKP-1'},
+                                             'rp_key': {'type': 1, 'value': 'K1'}}, 'subkeys': {}},
+                            '2': {'values': {'server_nickname': {'type': 1, 'value': 'PS5-BKP-2'},
+                                             'rp_key': {'type': 1, 'value': 'K2'}}, 'subkeys': {}},
+                        },
+                    }
+                },
+            }
+        },
+    }
+
+    written = system.write_registry_tree(system.CHIAKI_REG_KEY, backup_tree, reg=reg_pc, overwrite=False)
+    assert written is False
+    after = system.read_registry_tree(system.CHIAKI_REG_KEY, reg=reg_pc)
+    hosts = after['subkeys']['Chiaki']['subkeys']['registered_hosts']
+    assert hosts['values']['size']['value'] == '1'
+    assert list(hosts['subkeys']) == ['1']
+    assert hosts['subkeys']['1']['values'] == {'server_nickname': {'type': 1, 'value': 'PS5-PC'}}
+
+    # Relatório não marca OK quando chiaki já existia (mantido sem mesclar) nem quando a gravação falhou.
+    monkeypatch.setattr(system, 'read_chiaki_reg', Mock(return_value=backup_tree))
+    s = save(tmp_path)
+    monkeypatch.setattr(system, 'responds', Mock(return_value=True))
+    monkeypatch.setattr(system, 'chiaki_present', Mock(return_value=True))
+
+    target_preserved = machine(tmp_path, 'preservado', 'restore')
+    target_preserved.backup = s.result
+    target_preserved.tdf.mkdir(parents=True, exist_ok=True)
+    inst_preserved = Installer(target_preserved)
+    inst_preserved.load()
+    monkeypatch.setattr(system, 'write_chiaki_reg', Mock(return_value=False))
+    inst_preserved.system_settings()
+    inst_preserved.check_system()
+    assert '[PENDENTE] Registro do chiaki-ng' in target_preserved.report
+    assert 'mantido' in target_preserved.report.lower()
+    assert r'HKCU\Software\Chiaki' in target_preserved.preserved_newer
+
+    target_failed = machine(tmp_path, 'falhou', 'restore')
+    target_failed.backup = s.result
+    target_failed.tdf.mkdir(parents=True, exist_ok=True)
+    inst_failed = Installer(target_failed)
+    inst_failed.load()
+    monkeypatch.setattr(system, 'write_chiaki_reg', Mock(side_effect=PermissionError('negado')))
+    inst_failed.system_settings()
+    inst_failed.check_system()
+    assert '[PENDENTE] Registro do chiaki-ng' in target_failed.report
+    assert '[OK] Registro do chiaki-ng' not in target_failed.report

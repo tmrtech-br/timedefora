@@ -454,8 +454,8 @@ class Window(QMainWindow):
         if newer_secrets:
             listed = ', '.join(newer_secrets[:5])
             more = f' e mais {len(newer_secrets) - 5}' if len(newer_secrets) > 5 else ''
-            secrets_note = (f'\nSegredos (.dpapi) mais novos neste PC ({len(newer_secrets)}): {listed}{more}. '
-                            'Por padrão eles serão mantidos.')
+            secrets_note = (f'\nSegredos (.dpapi) mais novos ou sem data confiável no backup ({len(newer_secrets)}): '
+                            f'{listed}{more}. Por padrão eles serão mantidos.')
         orca = ('\nOs dados do Orca não serão alterados.' if installer.s.scope == 'sistema'
                 else '\nOs dados do Orca também serão restaurados; feche o Orca.')
         partial = self.partial_text(installer.meta.get('meta', {}).get('missing'))
@@ -466,12 +466,12 @@ class Window(QMainWindow):
             items = '\n'.join(f'- {name}' for name in newer_secrets[:10])
             more = f'\n- e mais {len(newer_secrets) - 10}' if len(newer_secrets) > 10 else ''
             overwrite_msg = (
-                'Os segredos (.dpapi) abaixo neste PC são mais novos que os do backup:\n'
+                'Os segredos (.dpapi) abaixo já existem neste PC e são mais novos (ou o backup não tem data confiável):\n'
                 f'{items}{more}\n\n'
-                'Sobrescrever esses segredos mais novos pelos do backup?\n'
-                'Escolha "Não" para manter os segredos mais novos deste PC (recomendado).'
+                'Sobrescrever esses segredos pelos do backup?\n'
+                'Escolha "Não" para manter os segredos deste PC (recomendado).'
             )
-            installer.s.overwrite_newer_secrets = self.ask('Sobrescrever segredos mais novos?', overwrite_msg)
+            installer.s.overwrite_newer_secrets = self.ask('Sobrescrever segredos existentes?', overwrite_msg)
         installer.s.confirmed = True
         self.restore_password.clear()
         self.begin('Restauração', installer)

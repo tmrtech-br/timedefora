@@ -156,9 +156,11 @@ class Installer:
         self.s = settings
         self.header = {}
         self.meta = {}
+        self.meta_mtimes = {}
         self.entries = {}
         self.newer_files = []
         self.newer_secrets = []
+        self.chiaki_status = None
 
     def warn(self, text):
         if text not in self.s.warnings:
@@ -173,22 +175,34 @@ class Installer:
             self.s.preserved_newer.append(name)
 
     def backup_timestamp(self):
+        """Epoch UTC inequívoco do backup (independe do fuso do PC); None quando incerto."""
         created = self.header.get('created')
         if isinstance(created, str):
             try:
-                return datetime.fromisoformat(created).timestamp()
+                parsed = datetime.fromisoformat(created)
+                if parsed.tzinfo is not None:
+                    return parsed.timestamp()
             except ValueError:
                 pass
-        try:
-            return self.s.backup.stat().st_mtime
-        except OSError:
-            return 0.0
+        mtime = self.meta_mtimes.get('segredos.json')
+        if isinstance(mtime, (int, float)) and not isinstance(mtime, bool) and mtime > 0:
+            return float(mtime)
+        return None
 
     def secret_mtime(self, secret):
         mtime = secret.get('mtime') if isinstance(secret, dict) else None
         if isinstance(mtime, (int, float)) and not isinstance(mtime, bool):
             return float(mtime)
         return self.backup_timestamp()
+
+    @staticmethod
+    def _needs_secret_confirmation(path, mtime):
+        """Na dúvida (sem data UTC confiável) ou quando local é mais novo, exige confirmação explícita."""
+        if not path.is_file():
+            return False
+        if mtime is None:
+            return True
+        return path.stat().st_mtime > mtime + 2
 
     @property
     def packed(self):
@@ -251,7 +265,7 @@ class Installer:
     def load(self):
         """Confere o backup inteiro (senha, integridade, modo) sem gravar nada."""
         s = self.s
-        header, self.entries, meta = pack.verify(s.backup, s.password)
+        header, self.entries, meta, self.meta_mtimes = pack.verify_with_meta_times(s.backup, s.password)
         self.header = header
         if s.scope == 'full' and header['mode'] != 'full':
             raise StageError('Este é um backup Sistema: não há Orca para restaurar. Escolha o modo Sistema.')
@@ -312,7 +326,7 @@ class Installer:
                 raise BackupError('Caminho inseguro no backup.')
             if not path.is_file():
                 counts['novos'] += 1
-            elif path.stat().st_mtime > self.secret_mtime(secret) + 2:
+            elif self._needs_secret_confirmation(path, self.secret_mtime(secret)):
                 counts['preservados'] += 1
                 counts['segredos_mais_novos'] += 1
                 self.newer_secrets.append(f'tdf/{relative}')
@@ -321,7 +335,7 @@ class Installer:
         return counts, needed
 
     def preview_folder(self):
-        """Inspeção leve de pasta antiga para avisar sobre .dpapi mais novos antes da confirmação."""
+        """Inspeção leve de pasta antiga: o cofre não guarda data por segredo, então todo .dpapi local avisa."""
         self.newer_files = []
         self.newer_secrets = []
         vault_path = self.s.backup / 'segredos.tdfvault'
@@ -329,14 +343,13 @@ class Installer:
             return None
         try:
             values = unseal(vault_path.read_bytes(), self.s.password)
-            vault_mtime = vault_path.stat().st_mtime
         except (VaultError, OSError):
             return None
         for name in values:
             if name in psn.FILES:
                 continue
             path = safe_file(self.s.tdf, name)
-            if path.is_file() and path.stat().st_mtime > vault_mtime + 2:
+            if path.is_file():
                 self.newer_secrets.append(f'tdf/{name}')
         return None
 
@@ -450,18 +463,18 @@ class Installer:
                     raise BackupError('Caminho inseguro no backup.')
                 reject_links(path)
                 mtime = self.secret_mtime(secret)
-                if path.is_file() and path.stat().st_mtime > mtime + 2:
+                if self._needs_secret_confirmation(path, mtime):
                     if not s.overwrite_newer_secrets:
                         self.note_preserved_newer(f'tdf/{relative}')
                         continue
                     if not s.confirmed:
-                        raise StageError('Existem segredos (.dpapi) mais novos neste PC. '
+                        raise StageError('Existem segredos (.dpapi) mais novos ou sem data confiável no backup. '
                                          'Confirme explicitamente antes de sobrescrever.')
                 protected = dpapi(base64.b64decode(secret['data']))
                 path.parent.mkdir(parents=True, exist_ok=True)
                 temp = path.with_suffix('.dpapi.tmp')
                 temp.write_bytes(protected.hex().encode('ascii') if secret['format'] == 'hex' else protected)
-                if mtime > 0:
+                if mtime is not None and mtime > 0:
                     os.utime(temp, (mtime, mtime))
                 temp.replace(path)
             return
@@ -469,23 +482,22 @@ class Installer:
         values = unseal(vault_path.read_bytes(), s.password)
         if not set(ESSENTIAL).issubset(values):
             raise StageError('Cofre sem todos os segredos essenciais. Refaça o backup completo.')
-        vault_mtime = vault_path.stat().st_mtime
         s.tdf.mkdir(parents=True, exist_ok=True)
         for name, value in values.items():
             if name in psn.FILES:       # contas do agente: recriadas depois do clone
                 continue
             path = safe_file(s.tdf, name)
             reject_links(path)
-            if path.is_file() and path.stat().st_mtime > vault_mtime + 2:
+            # Cofre legado não registra a data de cada segredo (copiar a pasta renova o mtime do arquivo).
+            if path.is_file():
                 if not s.overwrite_newer_secrets:
                     self.note_preserved_newer(f'tdf/{name}')
                     continue
                 if not s.confirmed:
-                    raise StageError('Existem segredos (.dpapi) mais novos neste PC. '
+                    raise StageError('Existem segredos (.dpapi) neste PC e a pasta antiga não tem data por segredo. '
                                      'Confirme explicitamente antes de sobrescrever.')
             temp = path.with_suffix('.dpapi.tmp')
             temp.write_text(protect_secret(value), encoding='ascii')
-            os.utime(temp, (vault_mtime, vault_mtime))
             temp.replace(path)
 
     def psn_logins(self):
@@ -639,8 +651,16 @@ class Installer:
         chiaki = self.meta.get('segredos', {}).get('chiaki')
         if chiaki:
             try:
-                system.write_chiaki_reg(chiaki)
+                wrote = system.write_chiaki_reg(chiaki)
+                if wrote is False:
+                    self.chiaki_status = 'preserved'
+                    self.note_preserved_newer(r'HKCU\Software\Chiaki')
+                    self.warn(r'Registro do chiaki-ng (HKCU\Software\Chiaki) já existente neste PC foi mantido '
+                              'sem mesclar; confira os consoles pareados.')
+                else:
+                    self.chiaki_status = 'restored'
             except (OSError, ValueError):
+                self.chiaki_status = 'failed'
                 self.warn(r'Não foi possível restaurar o registro do chiaki-ng (HKCU\Software\Chiaki): '
                           'refaça o pareamento no chiaki-ng se usar essa rota.')
         repo = s.repo.as_posix()
@@ -698,9 +718,16 @@ class Installer:
         checks.append(('Cofre PSN', ok, '' if ok else 'refaça o login Sony no painel'))
         checks.append(('Mídia e avatares', (s.tdf / 'media').is_dir(), ''))
         if self.meta.get('segredos', {}).get('chiaki'):
-            chiaki_ok = system.chiaki_present()
-            checks.append(('Registro do chiaki-ng', chiaki_ok,
-                           '' if chiaki_ok else 'refaça o pareamento no chiaki-ng se usar essa rota'))
+            if self.chiaki_status == 'failed':
+                checks.append(('Registro do chiaki-ng', False,
+                               'falha ao restaurar; refaça o pareamento no chiaki-ng se usar essa rota'))
+            elif self.chiaki_status == 'preserved':
+                checks.append(('Registro do chiaki-ng', False,
+                               'mantido o registro já existente neste PC sem mesclar; confira os consoles pareados'))
+            else:
+                chiaki_ok = system.chiaki_present()
+                checks.append(('Registro do chiaki-ng', chiaki_ok,
+                               '' if chiaki_ok else 'refaça o pareamento no chiaki-ng se usar essa rota'))
         absent = self.meta.get('meta', {}).get('missing', [])
         checks.append(('Backup de origem completo', not absent, '; '.join(absent)))
         preserved = sorted(s.preserved_newer)
@@ -824,7 +851,7 @@ class Installer:
             raise StageError(f'Espaço insuficiente no destino: são necessários até {total // 1024 ** 2 + 100} MB.')
         stamp = time.strftime('%Y%m%d-%H%M%S')
         target = s.backup / f'TimeDeFora-{s.scope}-{stamp}{pack.SUFFIX}'
-        header = {'mode': s.scope, 'created': time.strftime('%Y-%m-%dT%H:%M:%S'),
+        header = {'mode': s.scope, 'created': datetime.now().astimezone().isoformat(timespec='seconds'),
                   'files': len(entries), 'bytes': total,
                   'partial': bool(s.missing), 'missing': header_list(s.missing)}
         meta = {'user': str(s.user), 'root': str(s.root), 'env': env, 'tasks': system.task_names(),

@@ -31,7 +31,7 @@ def isolated(monkeypatch):
     monkeypatch.setattr(system, 'read_user_env', Mock(return_value={'TDF_X': ['1', 1]}))
     monkeypatch.setattr(system, 'write_user_env', Mock())
     monkeypatch.setattr(system, 'read_chiaki_reg', Mock(return_value=None))
-    monkeypatch.setattr(system, 'write_chiaki_reg', Mock())
+    monkeypatch.setattr(system, 'write_chiaki_reg', Mock(return_value=True))
     monkeypatch.setattr(system, 'chiaki_present', Mock(return_value=False))
 
 

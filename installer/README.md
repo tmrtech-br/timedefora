@@ -36,12 +36,13 @@ As capturas em `screenshots/` são da interface real com dados fictícios, sem i
 - Um arquivo `TimeDeFora-<modo>-<data>.tdfbackup`, **inteiro cifrado** (AES-256-GCM, PBKDF2-SHA256
   600 mil iterações). Só a senha abre; nada depende do Windows antigo. **Sem a senha não há recuperação.**
 - Os `.dpapi` (inclusive PSN e credencial do PS4) são abertos em memória e recifrados para o usuário novo.
-  Na restauração, arquivos `.dpapi` mais novos neste PC não são sobrescritos sem confirmação explícita.
+  Na restauração, arquivos `.dpapi` mais novos neste PC (ou sem data confiável no backup, como em pastas antigas)
+  não são sobrescritos sem confirmação explícita.
 - A restauração confere o arquivo inteiro (senha, integridade, modo) antes de gravar, preserva arquivos
   mais novos (listando-os no relatório final) e exige confirmação para substituir existentes. Sistema nunca
   grava dados do Orca (inclusive `.config/orca` em pastas antigas).
 - O registro do chiaki-ng (`HKCU\Software\Chiaki`), quando presente, entra cifrado no backup e é restaurado
-  sem sobrescrever valores já existentes neste PC.
+  apenas quando a chave ainda não tem dados neste PC (evitando mesclar listas do QSettings).
 - Somente destino local (rede é recusada). **O banco (Supabase) não entra**, e os dois painéis avisam.
 - Parte esperada ausente, atalho ou arquivo só na nuvem ignorado: o backup sai marcado como
   **parcial**, com a lista no resultado, no histórico, na restauração e no relatório.

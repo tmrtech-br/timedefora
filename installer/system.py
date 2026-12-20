@@ -202,26 +202,37 @@ def read_registry_tree(subkey, root=None, reg=None, _depth=0):
     return {'values': values, 'subkeys': subkeys}
 
 
+def _tree_has_data(tree):
+    if not isinstance(tree, dict):
+        return False
+    if tree.get('values'):
+        return True
+    return any(_tree_has_data(sub) for sub in tree.get('subkeys', {}).values())
+
+
 def write_registry_tree(subkey, tree, root=None, reg=None, overwrite=False, _depth=0):
-    """Restaura uma árvore do registro. Por padrão preserva valores já existentes neste PC."""
+    """Restaura uma árvore do registro.
+
+    Com overwrite=False (padrão), não mescla valor a valor sobre uma chave já populada (o que
+    quebraria listas indexadas do QSettings como registered_hosts/size): retorna False e mantém
+    o registro existente intacto. Retorna True quando grava.
+    """
     if _depth == 0:
         _validate_registry_tree(tree)
     if reg is None:
         import winreg as reg
     if root is None:
         root = reg.HKEY_CURRENT_USER
+    if _depth == 0 and not overwrite:
+        if _tree_has_data(read_registry_tree(subkey, root=root, reg=reg)):
+            return False
     with reg.CreateKeyEx(root, subkey, 0, reg.KEY_READ | reg.KEY_SET_VALUE) as key:
         for name, entry in tree.get('values', {}).items():
-            if not overwrite:
-                try:
-                    reg.QueryValueEx(key, name)
-                    continue
-                except FileNotFoundError:
-                    pass
             value, kind = _decode_reg_value(entry)
             reg.SetValueEx(key, name, 0, kind, value)
     for child, subtree in tree.get('subkeys', {}).items():
-        write_registry_tree(f'{subkey}\\{child}', subtree, root, reg, overwrite, _depth + 1)
+        write_registry_tree(f'{subkey}\\{child}', subtree, root, reg, True, _depth + 1)
+    return True
 
 
 def read_chiaki_reg():
@@ -229,7 +240,7 @@ def read_chiaki_reg():
 
 
 def write_chiaki_reg(tree, overwrite=False):
-    write_registry_tree(CHIAKI_REG_KEY, tree, overwrite=overwrite)
+    return write_registry_tree(CHIAKI_REG_KEY, tree, overwrite=overwrite)
 
 
 def chiaki_present():

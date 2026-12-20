@@ -242,15 +242,23 @@ def walk(path, password, visit):
     return header
 
 
-def verify(path, password):
-    """Confere o backup inteiro sem gravar nada. Retorna (cabeçalho, {nome: (tamanho, mtime)}, meta)."""
-    entries, meta = {}, {}
+def verify_with_meta_times(path, password):
+    """Confere o backup inteiro sem gravar nada. Retorna (cabeçalho, entries, meta, meta_mtimes)."""
+    entries, meta, meta_mtimes = {}, {}, {}
 
     def visit(info, stream):
         if info.name.startswith('_meta/') and info.name != '_meta/locaplay.bundle':
-            meta[info.name[6:]] = stream.read()
+            key = info.name[6:]
+            meta[key] = stream.read()
+            meta_mtimes[key] = info.mtime
         else:
             entries[info.name] = (info.size, info.mtime)
 
     header = walk(path, password, visit)
+    return header, entries, meta, meta_mtimes
+
+
+def verify(path, password):
+    """Confere o backup inteiro sem gravar nada. Retorna (cabeçalho, {nome: (tamanho, mtime)}, meta)."""
+    header, entries, meta, _ = verify_with_meta_times(path, password)
     return header, entries, meta
