@@ -172,8 +172,8 @@ def settings(tmp_path, mode='restore'):
 def test_order_and_save_mode(tmp_path):
     install = Installer(settings(tmp_path))
     assert [action.__name__ for _, action in install.steps()] == [
-        'preflight', 'restore', 'secrets', 'paths', 'tools', 'clone', 'psn_logins', 'environments', 'power',
-        'startup', 'start', 'health']
+        'preflight', 'restore', 'secrets', 'paths', 'tools', 'clone', 'repo_files', 'psn_logins', 'environments',
+        'system_settings', 'power', 'startup', 'firewall', 'start', 'health', 'check_system']
     assert [action.__name__ for _, action in Installer(settings(tmp_path, 'save')).steps()] == ['preflight', 'save']
 
 
@@ -258,25 +258,6 @@ def test_secrets_idempotent_and_names_stay_in_target(tmp_path, monkeypatch):
     assert all(p.read_text() == 'encrypted-public-test' for p in install.s.tdf.iterdir())
 
 
-def test_save_uses_legacy_layout_and_manifest_is_final(tmp_path, monkeypatch):
-    install = Installer(settings(tmp_path, 'save'))
-    install.s.tdf.mkdir(parents=True)
-    (install.s.tdf / 'db-password.dpapi').write_text('public-test')
-    monkeypatch.setattr(engine, 'no_orca', Mock())
-    copy = Mock()
-    monkeypatch.setattr(engine, 'copy_tree', copy)
-    monkeypatch.setattr(engine, 'command', Mock())
-    monkeypatch.setattr(engine, 'read_secret', lambda p: 'public-test')
-    install.save()
-    verify_manifest(install.s.backup)
-    assert unseal((install.s.backup / 'segredos.tdfvault').read_bytes(), PASSWORD) == {'db-password.dpapi': 'public-test'}
-    calls = [str(call.args[1].relative_to(install.s.backup)) for call in copy.call_args_list]
-    assert 'Timedefora' in calls and 'orca-roaming' in calls and 'dot-orca' in calls
-    tdf_excluded = copy.call_args_list[0].args[2]
-    assert 'media' not in tdf_excluded
-    assert '*.dpapi' in copy.call_args_list[0].args[3]
-
-
 def test_remap_tree_preserves_utf16_and_valid_json(tmp_path):
     from installer.files import remap_tree
     script = tmp_path / 'iniciar.ps1'
@@ -352,6 +333,7 @@ def test_restore_uses_exclude_older_but_save_does_not(tmp_path, monkeypatch):
 
 def test_restore_applies_preserve_newer_to_every_tree(tmp_path, monkeypatch):
     install = Installer(settings(tmp_path))
+    install.s.scope = 'full'
     monkeypatch.setattr(engine, 'verify_manifest', Mock())
     monkeypatch.setattr(engine, 'no_orca', Mock())
     copy = Mock()
@@ -385,3 +367,13 @@ def test_robocopy_preserves_newer_file_in_temporary_directory(tmp_path):
     engine.copy_tree(source, target, preserve_newer=True)
     assert (target / 'newer.txt').read_bytes() == b'local'
     assert (target / 'older.txt').read_bytes() == b'backup'
+
+
+def test_legacy_folder_restore_in_system_mode_never_touches_orca(tmp_path, monkeypatch):
+    install = Installer(settings(tmp_path))
+    monkeypatch.setattr(engine, 'verify_manifest', Mock())
+    copy = Mock()
+    monkeypatch.setattr(engine, 'copy_tree', copy)
+    install.restore()
+    assert [call.args[0].relative_to(install.s.backup).as_posix() for call in copy.call_args_list] == [
+        'Timedefora', 'git-ssh/.ssh', 'git-ssh/.config']

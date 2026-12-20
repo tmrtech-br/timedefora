@@ -27,6 +27,23 @@ Para testes: `installer/.venv/Scripts/python.exe -m pytest installer/tests -q`.
 Para capturar telas: `installer/.venv/Scripts/python.exe -m installer.capture_screens`.
 As capturas em `screenshots/` são da interface real com dados fictícios, sem instalação.
 
+## Backup Sistema e Full (card #342)
+
+| Modo | Entra |
+|---|---|
+| **Sistema** (padrão) | `%LOCALAPPDATA%\Timedefora` (com mídia e avatares; sem venvs e logs), `agent/config.json`, `agent/data`, `backend/.env`, `.ssh`, `.config`, `.cloudflared`, `.gitconfig`, bundle do código, versões dos venvs |
+| **Full** | Sistema + Orca (`AppData\Roaming\orca`, `.orca`), perfis Claude/Codex/AGY e pastas da equipe na raiz. Exige o Orca fechado |
+
+- Um arquivo `TimeDeFora-<modo>-<data>.tdfbackup`, **inteiro cifrado** (AES-256-GCM, PBKDF2-SHA256
+  600 mil iterações). Só a senha abre; nada depende do Windows antigo. **Sem a senha não há recuperação.**
+- Os `.dpapi` (inclusive PSN e credencial do PS4) são abertos em memória e recifrados para o usuário novo.
+- A restauração confere o arquivo inteiro (senha, integridade, modo) antes de gravar, preserva arquivos
+  mais novos e exige confirmação para substituir existentes. Sistema nunca grava dados do Orca.
+- Somente destino local (rede é recusada). **O banco (Supabase) não entra.**
+- Ao final, `relatorio-restauracao.txt` em `Timedefora` lista API, agente, versões dos venvs, tarefas,
+  firewall, PSN, certificado COMODO e mídia, mais o que é manual (`gh auth login`, logins do Orca/AGY).
+- Pastas do formato antigo (`Salvar-Tudo.ps1`, com `MANIFESTO.sha256`) continuam restauráveis.
+
 ## Usar em um PC limpo / VM
 
 1. Criar VM Windows 10/11 x64 com usuário de nome diferente da origem. Instalar o
@@ -46,15 +63,9 @@ As capturas em `screenshots/` são da interface real com dados fictícios, sem i
 7. Refazer logins, conectores e drivers indicados no resumo. Validar hardware somente
    com autorização do owner. Um teste em VM não comprova funcionamento em console real.
 
-Para **Salvar tudo**, escolher pasta nova e vazia em outro disco, criar e confirmar senha
-de 12 caracteres ou mais. Venvs, logs, caches e mídia são excluídos como no backup padrão
-legado. O cofre é verificado imediatamente e o manifesto é a última escrita.
-Se o salvamento falhar, **Tentar de novo** repete a cópia sem apagar a origem; se fechar
-o aplicativo, use outra pasta vazia para uma nova tentativa.
-
 ## Compatibilidade e segurança
 
-- Formato `TDFV1`: cabeçalho de 5 bytes, HMAC-SHA256 de 32 bytes sobre salt+IV+ciphertext,
+- Formato antigo (somente restauração) `TDFV1`: cabeçalho de 5 bytes, HMAC-SHA256 de 32 bytes sobre salt+IV+ciphertext,
   salt de 16, IV de 16, AES-256-CBC com PKCS7. PBKDF2-SHA256, 600000 iterações, 64 bytes
   separados em chave AES e HMAC. JSON UTF-8. Vetor público gerado pelo `Cofre.ps1` original
   e teste bidirecional real com Windows PowerShell, incluindo Unicode e DPAPI CurrentUser.

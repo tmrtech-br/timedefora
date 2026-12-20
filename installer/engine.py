@@ -1,19 +1,32 @@
 """Etapas explícitas; falhas interrompem dependentes e podem ser repetidas."""
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
 from pathlib import Path
+import base64
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
+import tempfile
 import time
 import urllib.request
 
-from installer import psn
-from installer.files import BackupError, inventory, reject_links, remap_tree, verify_manifest, write_manifest
-from installer.vault import VaultError, protect_secret, read_secret, seal, unseal
+from installer import pack, plan, psn, system
+from installer.files import BackupError, inventory, reject_links, remap_file, remap_tree, safe_file, verify_manifest
+from installer.vault import DpapiKeyError, VaultError, dpapi, protect_secret, unseal
 
 REPO = 'https://github.com/tmrtech-br/timedefora.git'
-MANUAL = ('Refazer logins: GitHub CLI, Orca, Claude, Codex e Gemini.\n'
+ESSENTIAL = ('db-password.dpapi', 'api-app-secret.dpapi', 'deletion-hmac-key.dpapi', 'tunnel-token.dpapi')
+REQUIRED = ('tdf/Iniciar-Tudo.ps1', 'tdf/Iniciar-Api.ps1', 'tdf/Api-Supervisor.ps1', 'agent/config.json')
+NOT_INCLUDED = ('O banco de dados (Supabase, remoto) não faz parte deste backup. '
+                'Arquivos guardados na nuvem também não.')
+AGY_NOTE = ('O cofre do Antigravity e sessões presas ao Windows antigo não abrem após formatar: '
+            'faça novo login no Orca e no AGY.')
+COMODO = 'agent/remoteplay/psn/certs/comodo_rsa_dv_secure_server_ca.pem'
+MANUAL = ('Executar "gh auth login" e instalar Orca, Claude Code, Codex e AGY quando ausentes.\n'
+          'Refazer logins: GitHub CLI, Orca, Claude, Codex e Gemini.\n'
           'Reconectar integrações e conferir túnel/DNS.\n'
           'Instalar drivers de GPU, captura e controle; conferir ViGEmBus, chiaki-ng e PS Remote Play.\n'
           'Refazer o login Sony das contas PSN que o painel pedir.\n'
@@ -81,6 +94,10 @@ class Settings:
     local: Path = field(default_factory=lambda: Path(os.environ['LOCALAPPDATA']))
     roaming: Path = field(default_factory=lambda: Path(os.environ['APPDATA']))
     warnings: list = field(default_factory=list)   # avisos sem segredos, mostrados no resumo
+    scope: str = 'sistema'          # 'sistema' ou 'full' (Sistema + Orca)
+    confirmed: bool = False         # o usuário aceitou substituir arquivos existentes
+    result: Path = None             # arquivo criado ao salvar
+    report: str = ''                # conferência pós-restauração
 
     @property
     def tdf(self):
@@ -113,19 +130,30 @@ REMOTE_PLAY_TOOLS = (('StreetPea.chiaki-ng', lambda: program('chiaki-ng/chiaki.e
 class Installer:
     def __init__(self, settings):
         self.s = settings
+        self.meta = {}
+        self.entries = {}
 
     def warn(self, text):
         if text not in self.s.warnings:
             self.s.warnings.append(text)
 
+    @property
+    def packed(self):
+        """Backup em arquivo único cifrado; pasta = formato antigo do Salvar-Tudo.ps1."""
+        return self.s.backup.is_file()
+
     def preflight(self):
         s = self.s
         if os.name != 'nt':
             raise StageError('Este assistente requer Windows 10/11 de 64 bits.')
+        if s.scope not in plan.SCOPES:
+            raise StageError('Escolha o modo Sistema ou Full.')
         if not s.root.is_absolute() or not s.backup.is_absolute():
             raise StageError('Escolha pastas com caminhos absolutos.')
         if not s.root.anchor or not Path(s.root.anchor).exists():
             raise StageError('A unidade de destino não existe. Escolha outra pasta raiz.')
+        if plan.is_remote(s.backup):
+            raise StageError('O backup é somente local: escolha um disco deste PC ou uma unidade externa.')
         if len(s.password) < 12:
             raise StageError('Use uma senha de pelo menos 12 caracteres.')
         for path in (s.backup, s.root, s.user, s.tdf, s.roaming):
@@ -135,47 +163,182 @@ class Installer:
             a, b = s.backup.resolve(), origin.resolve()
             if a.is_relative_to(b) or b.is_relative_to(a):
                 raise StageError('O backup deve ficar fora da raiz e da pasta do usuário.')
-        no_orca()
+        if s.scope == 'full':
+            no_orca()
         if s.mode == 'save':
-            if s.backup.exists() and any(s.backup.iterdir()):
-                raise StageError('Para salvar, escolha uma pasta nova e vazia.')
+            if s.backup.is_file():
+                raise StageError('Escolha uma pasta de destino, não um arquivo.')
             if not s.tdf.is_dir():
                 raise StageError('A instalação Time de Fora não foi encontrada neste usuário.')
+            if s.scope == 'full' and not (s.roaming / 'orca').is_dir():
+                raise StageError('Dados do Orca não encontrados: o backup Full ficaria incompleto.')
+        elif self.packed:
+            self.check_pack()
         else:
-            verify_manifest(s.backup)
-            # Validar senha e nomes ANTES de copiar qualquer arquivo.
-            values = unseal((s.backup / 'segredos.tdfvault').read_bytes(), s.password)
-            if not {'db-password.dpapi', 'api-app-secret.dpapi', 'deletion-hmac-key.dpapi', 'tunnel-token.dpapi'}.issubset(values):
-                raise StageError('Cofre sem todos os segredos essenciais. Refaça o backup completo.')
-            required = ['Timedefora/Iniciar-Tudo.ps1', 'Timedefora/Iniciar-Api.ps1',
-                        'Timedefora/Api-Supervisor.ps1', 'Timedefora/requirements-agente.txt',
-                        'Timedefora/Configurar-Inicio-Automatico.ps1', 'caminhos-origem.txt']
-            if any(not (s.backup / name).is_file() for name in required):
-                raise StageError('Backup incompleto: faltam scripts ou requirements do Time de Fora.')
+            self.check_folder()
+
+    def check_folder(self):
+        s = self.s
+        verify_manifest(s.backup)
+        # Validar senha e nomes ANTES de copiar qualquer arquivo.
+        values = unseal((s.backup / 'segredos.tdfvault').read_bytes(), s.password)
+        if not set(ESSENTIAL).issubset(values):
+            raise StageError('Cofre sem todos os segredos essenciais. Refaça o backup completo.')
+        required = ['Timedefora/Iniciar-Tudo.ps1', 'Timedefora/Iniciar-Api.ps1',
+                    'Timedefora/Api-Supervisor.ps1', 'Timedefora/requirements-agente.txt',
+                    'Timedefora/Configurar-Inicio-Automatico.ps1', 'caminhos-origem.txt']
+        if any(not (s.backup / name).is_file() for name in required):
+            raise StageError('Backup incompleto: faltam scripts ou requirements do Time de Fora.')
+        if s.scope == 'full' and not (s.backup / 'orca-roaming').is_dir():
+            raise StageError('Este backup não traz o Orca: restaure no modo Sistema.')
+        occupied = [s.tdf] + ([s.roaming / 'orca', s.user / '.claude'] if s.scope == 'full' else [])
+        if not s.confirmed and any(p.is_dir() and any(p.iterdir()) for p in occupied):
+            raise StageError('Já existem arquivos neste PC. Confirme a substituição antes de restaurar.')
+
+    def load(self):
+        """Confere o backup inteiro (senha, integridade, modo) sem gravar nada."""
+        s = self.s
+        header, self.entries, meta = pack.verify(s.backup, s.password)
+        if s.scope == 'full' and header['mode'] != 'full':
+            raise StageError('Este é um backup Sistema: não há Orca para restaurar. Escolha o modo Sistema.')
+        try:
+            self.meta = {name: json.loads(meta[f'{name}.json']) for name in ('meta', 'segredos')}
+        except (KeyError, ValueError):
+            raise BackupError('Backup incompleto: faltam informações internas.') from None
+        for name in ('freeze-agent', 'freeze-api'):
+            self.meta[name] = meta.get(f'{name}.txt', b'').decode('utf-8')
+        if not set(ESSENTIAL).issubset(self.meta['segredos']['dpapi']):
+            raise StageError('Backup sem todos os segredos essenciais. Gere um backup completo.')
+        if any(name not in self.entries for name in REQUIRED):
+            raise StageError('Backup incompleto: faltam scripts ou a configuração do agente.')
+
+    def targets(self):
+        """(nome no backup, item, destino) do que o modo escolhido grava."""
+        wanted = {item.key for item in plan.items_for(self.s.scope)}
+        for name in self.entries:
+            if name == '_meta/locaplay.bundle':
+                continue
+            item, relative = plan.item_of(name)
+            if item is None:
+                raise BackupError('Backup de versão incompatível: conteúdo desconhecido.')
+            if item.key in wanted:
+                yield name, item, self.target(item, relative)
+
+    def target(self, item, relative):
+        if item.only and ('/' in relative or not any(
+                fnmatch(relative.lower(), pattern.lower()) for pattern in item.only)):
+            raise BackupError('Caminho inseguro no backup.')
+        return safe_file(plan.long_path(item.root(self.s)), relative)
+
+    def preview(self):
+        """Para a confirmação: quantos arquivos serão criados, substituídos e preservados."""
+        self.load()
+        counts = {'novos': 0, 'substituidos': 0, 'preservados': 0}
+        needed = {}
+        for name, item, target in self.targets():
+            size, mtime = self.entries[name]
+            if not target.exists():
+                counts['novos'] += 1
+            else:
+                current = target.stat()
+                if current.st_size == size and abs(current.st_mtime - mtime) < 2:
+                    continue
+                if current.st_mtime > mtime + 2:
+                    counts['preservados'] += 1
+                    continue
+                counts['substituidos'] += 1
+            anchor = item.root(self.s).anchor
+            needed[anchor] = needed.get(anchor, 0) + size
+        counts['substituidos'] += sum((self.s.tdf / name).is_file() for name in self.meta['segredos']['dpapi'])
+        return counts, needed
+
+    def check_pack(self):
+        counts, needed = self.preview()
+        for anchor, size in needed.items():
+            if shutil.disk_usage(anchor).free < size + 200 * 1024 * 1024:
+                raise StageError(f'Espaço insuficiente em {anchor} para restaurar.')
+        if counts['substituidos'] and not self.s.confirmed:
+            raise StageError(f'{counts["substituidos"]} arquivo(s) existentes serão substituídos. '
+                             'Confirme a substituição antes de restaurar.')
+
+    def extract(self, late):
+        s = self.s
+        if not self.entries:
+            self.load()
+        wanted = {name: target for name, item, target in self.targets() if item.late == late}
+        if not late and '_meta/locaplay.bundle' in self.entries:
+            wanted['_meta/locaplay.bundle'] = s.root / '_restauracao-locaplay.bundle'
+
+        def visit(info, stream):
+            target = wanted.get(info.name)
+            if target is None:
+                return
+            reject_links(target.parent)
+            reject_links(target)
+            temp = target.with_name(target.name + '.tdf-tmp')
+            try:
+                if target.exists():
+                    current = target.stat()
+                    # Mais novo no PC é preservado.
+                    if current.st_mtime > info.mtime + 2:
+                        return
+                    os.chmod(target, current.st_mode | stat.S_IWRITE)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with temp.open('wb') as output:
+                    shutil.copyfileobj(stream, output, pack.CHUNK)
+                os.utime(temp, (info.mtime, info.mtime))
+                os.replace(temp, target)
+            except OSError:
+                raise StageError(f'Não foi possível gravar {info.name}. Confira permissões e espaço.') from None
+            finally:
+                temp.unlink(missing_ok=True)
+
+        pack.walk(s.backup, s.password, visit)
 
     def restore(self):
         s = self.s
+        if s.scope == 'full':
+            no_orca()
+        if self.packed:
+            self.load()       # revalidar em cada tentativa
+            self.extract(late=False)
+            return
         # Revalidar em cada tentativa; nenhuma marca persistente de sucesso é confiável.
         verify_manifest(s.backup)
-        no_orca()
-        destinations = [('Timedefora', s.tdf), ('LocadoraOnline', s.root),
-                        ('orca-roaming', s.roaming / 'orca'), ('dot-orca', s.user / '.orca')]
-        destinations += [(f'ias/{name}', s.user / name) for name in ('.claude', '.codex', '.gemini')]
+        destinations = [('Timedefora', s.tdf)]
         destinations += [(f'git-ssh/{name}', s.user / name) for name in ('.ssh', '.config')]
+        if s.scope == 'full':
+            destinations += [('LocadoraOnline', s.root), ('orca-roaming', s.roaming / 'orca'),
+                             ('dot-orca', s.user / '.orca')]
+            destinations += [(f'ias/{name}', s.user / name) for name in ('.claude', '.codex', '.gemini')]
         for sub, dest in destinations:
             copy_tree(s.backup / sub, dest, preserve_newer=True)
-        for p in (s.backup / 'ias').glob('.claude.json*'):
-            if p.is_file():
-                restore_file(p, s.user / p.name)
+        if s.scope == 'full':
+            for p in (s.backup / 'ias').glob('.claude.json*'):
+                if p.is_file():
+                    restore_file(p, s.user / p.name)
         config = s.backup / 'git-ssh/.gitconfig'
         if config.is_file():
             restore_file(config, s.user / '.gitconfig')
 
     def secrets(self):
         s = self.s
+        if self.packed:
+            if not self.entries:
+                self.load()
+            for relative, secret in self.meta['segredos']['dpapi'].items():
+                path = safe_file(s.tdf, relative)
+                if path.suffix != '.dpapi':
+                    raise BackupError('Caminho inseguro no backup.')
+                reject_links(path)
+                protected = dpapi(base64.b64decode(secret['data']))
+                path.parent.mkdir(parents=True, exist_ok=True)
+                temp = path.with_suffix('.dpapi.tmp')
+                temp.write_bytes(protected.hex().encode('ascii') if secret['format'] == 'hex' else protected)
+                temp.replace(path)
+            return
         values = unseal((s.backup / 'segredos.tdfvault').read_bytes(), s.password)
-        required = {'db-password.dpapi', 'api-app-secret.dpapi', 'deletion-hmac-key.dpapi', 'tunnel-token.dpapi'}
-        if not required.issubset(values):
+        if not set(ESSENTIAL).issubset(values):
             raise StageError('Cofre sem todos os segredos essenciais. Refaça o backup completo.')
         s.tdf.mkdir(parents=True, exist_ok=True)
         for name, value in values.items():
@@ -188,19 +351,44 @@ class Installer:
 
     def psn_logins(self):
         s = self.s
-        values = unseal((s.backup / 'segredos.tdfvault').read_bytes(), s.password)
+        if self.packed:
+            if not self.entries:
+                self.load()
+            values = self.meta['segredos']['psn']
+        else:
+            values = unseal((s.backup / 'segredos.tdfvault').read_bytes(), s.password)
         if not any(name in values for name in psn.FILES):
             self.warn('O backup não traz logins PSN: faça o login Sony novamente no painel.')
             return
         psn.restore(s.repo, values)
 
-    def paths(self):
-        s = self.s
-        old = (s.backup / 'caminhos-origem.txt').read_text(encoding='utf-8-sig').splitlines()
+    def origin(self):
+        """(usuário, raiz) do PC de onde veio o backup."""
+        if self.packed:
+            if not self.entries:
+                self.load()
+            return [self.meta['meta']['user'], self.meta['meta']['root']]
+        old = (self.s.backup / 'caminhos-origem.txt').read_text(encoding='utf-8-sig').splitlines()
         if len(old) != 2 or not all(old):
             raise BackupError('caminhos-origem.txt inválido.')
+        return old
+
+    def paths(self):
+        s = self.s
+        old = self.origin()
         # Somente arquivos restaurados; não reescreve repositório nem produção.
         remap_tree(s.tdf, [(old[0], str(s.user)), (old[1], str(s.root))])
+
+    def repo_files(self):
+        """config.json, perfis e .env entram depois do clone (o clone exige pasta vazia)."""
+        if not self.packed:
+            return
+        self.extract(late=True)
+        s = self.s
+        config = s.repo / 'agent/config.json'
+        if config.is_file():
+            old = self.origin()
+            remap_file(config, [(old[0], str(s.user)), (old[1], str(s.root))])
 
     def tools(self):
         packages = [('Git.Git', 'git'), ('GitHub.cli', 'gh'), ('Python.Python.3.11', None),
@@ -243,10 +431,13 @@ class Installer:
             return
         if s.repo.exists() and any(s.repo.iterdir()):
             raise StageError('A pasta locaplay já contém arquivos sem Git. Escolha outra raiz.')
-        bundle = s.backup / 'locaplay.bundle'
+        temporary = s.root / '_restauracao-locaplay.bundle'
+        bundle = temporary if self.packed else s.backup / 'locaplay.bundle'
         s.root.mkdir(parents=True, exist_ok=True)
         command(['git', 'clone', bundle if bundle.is_file() else REPO, s.repo])
         command(['git', '-C', s.repo, 'remote', 'set-url', 'origin', REPO])
+        if self.packed:
+            temporary.unlink(missing_ok=True)
 
     def environments(self):
         s = self.s
@@ -268,7 +459,7 @@ class Installer:
             if not python.is_file():
                 command(['py', f'-{version}', '-m', 'venv', directory])
             command([python, '-c', f'import sys; assert sys.version_info[:2] == tuple(map(int, "{version}".split(".")))'])
-            command([python, '-m', 'pip', 'install', '-r', req, '--disable-pip-version-check'])
+            self.install(python, req, name.split('-')[0])
         cloud = s.tdf / 'cloudflared.exe'
         if not cloud.is_file():
             found = shutil.which('cloudflared')
@@ -277,6 +468,97 @@ class Installer:
             shutil.copy2(found, cloud)
         if not (s.repo / 'agent/painel/__main__.py').is_file():
             raise StageError('O código clonado não inclui o painel Time de Fora.')
+
+    def install(self, python, requirements, which):
+        """Mesmas versões do PC antigo (lock), sem passar por cima do que o código fixa."""
+        base = [python, '-m', 'pip', 'install', '-r', requirements]
+        lock = self.meta.get(f'freeze-{which}', '')
+        if lock:
+            (self.s.tdf / f'lock-{which}.txt').write_text(lock, encoding='utf-8')
+            pinned = self.s.tdf / f'restricoes-{which}.txt'
+            pinned.write_text(system.constraints(lock, requirements.read_text(encoding='utf-8-sig')),
+                              encoding='utf-8')
+            try:
+                command([*base, '-c', pinned, '--disable-pip-version-check'])
+                return
+            except StageError:
+                self.warn(f'O lock do venv {which} não é compatível com o código atual: '
+                          'instalado pelos requirements versionados.')
+        command([*base, '--disable-pip-version-check'])
+
+    def system_settings(self):
+        """Variáveis, PATH e dono dos arquivos. Falhas viram aviso, não interrompem."""
+        s = self.s
+        try:
+            saved = self.meta.get('meta', {}).get('env', {})
+            gemini = [s.user / '.gemini/bin'] if s.scope == 'full' else []
+            for name, (value, kind) in system.merge_env(saved, system.read_user_env(), gemini).items():
+                system.write_user_env(name, value, kind)
+        except OSError:
+            self.warn('Não foi possível restaurar variáveis de ambiente e PATH: confira manualmente.')
+        repo = s.repo.as_posix()
+        known = system.capture(['git', 'config', '--global', '--get-all', 'safe.directory']) or ''
+        if repo not in known.splitlines():
+            try:
+                command(['git', 'config', '--global', '--add', 'safe.directory', repo])
+            except StageError:
+                self.warn(f'Execute: git config --global --add safe.directory {repo}')
+
+    def firewall(self):
+        """Regra de entrada exige administrador (UAC); recusar vira aviso."""
+        python = system.base_python(self.s.tdf / 'agent-venv/Scripts/python.exe')
+        if not python:
+            self.warn('Firewall não configurado: ambiente do agente indisponível.')
+            return
+        if not system.firewall_present():
+            quoted = python.replace("'", "''")
+            body = Path(__file__).with_name('firewall.ps1').read_text(encoding='utf-8-sig')
+            script = f"& {{\n{body}\n}} -Program '{quoted}'"
+            encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+            try:
+                ps("Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "
+                   f"'-NoProfile -NonInteractive -EncodedCommand {encoded}'")
+            except StageError:
+                pass
+        if not system.firewall_present():
+            self.warn('Regra de firewall ausente: aceite o pedido de administrador ou libere o python.exe '
+                      'do agente (UDP e TCP, entrada).')
+
+    def check_system(self):
+        """Conferência final: relata o que ficou pendente, sem falhar a restauração."""
+        s = self.s
+        checks = [('API local (/health)', system.responds('http://127.0.0.1:8000/health'), ''),
+                  ('Agente conectado', system.responds('http://127.0.0.1:8765/'), '')]
+        for which in ('agent', 'api'):
+            lock = self.meta.get(f'freeze-{which}', '')
+            if not lock:
+                checks.append((f'Versões do venv {which}', False, 'o backup não traz lock'))
+                continue
+            installed = system.freeze(s.tdf / f'{which}-venv/Scripts/python.exe')
+            diff = ['venv indisponível'] if installed is None else system.differences(lock, installed)
+            checks.append((f'Versões do venv {which}', not diff, '; '.join(diff[:8])))
+        tasks = set(system.task_names())
+        for name in sorted({system.MAIN_TASK, *self.meta.get('meta', {}).get('tasks', [])}):
+            checks.append((f'Tarefa agendada "{name}"', name in tasks, ''))
+        checks.append(('Regra de firewall', system.firewall_present(), ''))
+        checks.append(('Configuração do agente', (s.repo / 'agent/config.json').is_file(), ''))
+        checks.append(('Certificado intermediário COMODO', (s.repo / COMODO).is_file(), ''))
+        try:
+            logins, unreadable = psn.export(s.repo)
+            ok = bool(logins) and not unreadable
+        except (VaultError, OSError):
+            ok = False
+        checks.append(('Cofre PSN', ok, '' if ok else 'refaça o login Sony no painel'))
+        checks.append(('Mídia e avatares', (s.tdf / 'media').is_dir(), ''))
+        manual = MANUAL + ('\n' + AGY_NOTE if s.scope == 'full' else '')
+        s.report = system.report_text(checks, manual)
+        try:
+            (s.tdf / 'relatorio-restauracao.txt').write_text(s.report, encoding='utf-8-sig')
+        except OSError:
+            self.warn('Não foi possível gravar o relatório da restauração.')
+        pending = [name for name, ok, _ in checks if not ok]
+        if pending:
+            self.warn('Pendências na conferência: ' + ', '.join(pending))
 
     def power(self):
         for option in ('standby-timeout-ac', 'monitor-timeout-ac', 'hibernate-timeout-ac'):
@@ -301,61 +583,119 @@ class Installer:
             except OSError:
                 pass
             time.sleep(5)
-        raise StageError('A API não respondeu em 5 minutos. Confira os logs locais antes de repetir.')
+        # Não interrompe: a conferência final precisa rodar e relatar a pendência.
+        self.warn('A API não respondeu em 5 minutos. Confira os logs locais.')
+
+    def dpapi_secrets(self):
+        """Todos os .dpapi do sistema, abertos só em memória (vão para dentro do backup cifrado)."""
+        s = self.s
+        found = {}
+        for path in sorted(s.tdf.rglob('*.dpapi')):
+            relative = path.relative_to(s.tdf)
+            if relative.parts[0] in ('agent-venv', 'api-venv', 'psn-pendente') or relative.name in psn.FILES:
+                continue
+            reject_links(path)
+            raw = path.read_bytes()
+            text = raw.removeprefix(b'\xef\xbb\xbf').strip()
+            is_hex = bool(re.fullmatch(rb'(?:[0-9a-fA-F]{2})+', text))
+            try:
+                plain = dpapi(bytes.fromhex(text.decode('ascii')) if is_hex else raw, False)
+            except DpapiKeyError:
+                self.warn(f'{relative.as_posix()} não abre neste usuário do Windows e ficou fora do backup.')
+                continue
+            found[relative.as_posix()] = {'format': 'hex' if is_hex else 'bin',
+                                          'data': base64.b64encode(plain).decode('ascii')}
+        if not set(ESSENTIAL).issubset(found):
+            raise StageError('Faltam segredos essenciais (.dpapi): o backup ficaria incompleto.')
+        return found
+
+    def inventory(self):
+        """O que entrará no backup, para mostrar antes de salvar."""
+        entries, links = plan.collect(self.s)
+        return plan.summary(entries), sum(e.size for e in entries), len(links)
+
+    def locks(self):
+        result = {}
+        for which in ('agent', 'api'):
+            python = self.s.tdf / f'{which}-venv/Scripts/python.exe'
+            if not python.is_file():
+                self.warn(f'Venv {which} ausente: o backup não traz o lock de versões dele.')
+                continue
+            lock = system.freeze(python)
+            if not lock:
+                raise StageError(f'Não foi possível registrar as versões do venv {which}.')
+            result[which] = lock
+        return result
 
     def save(self):
         s = self.s
-        no_orca()
-        s.backup.mkdir(parents=True, exist_ok=True)
-        cache = ('Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache',
-                 'ShaderCache', 'GrShaderCache', 'Crashpad', 'logs')
-        copy_tree(s.tdf, s.backup / 'Timedefora', ('agent-venv', 'api-venv', 'logs', '__pycache__'), ('*.dpapi', '*.dpapi.tmp'))
-        for name in ('_orchestrator', 'planos', 'prompts', 'regressivo', 'bancada', 'diagnosticos',
-                     'anexos-cards', 'auditoria_chatgpt', 'local', '_LocaPlay_Backups', 'Portatil'):
-            copy_tree(s.root / name, s.backup / 'LocadoraOnline' / name)
-        copy_tree(s.roaming / 'orca', s.backup / 'orca-roaming', cache)
-        copy_tree(s.user / '.orca', s.backup / 'dot-orca')
-        for name in ('.claude', '.codex', '.gemini'):
-            copy_tree(s.user / name, s.backup / 'ias' / name,
-                      ('cache', 'paste-cache', 'shell-snapshots', 'telemetry', 'tmp', 'log', 'logs'))
-        for name in ('.ssh', '.config'):
-            copy_tree(s.user / name, s.backup / 'git-ssh' / name, ('Cache', 'cache'))
-        singles = [(p, s.backup / 'ias' / p.name) for p in s.user.glob('.claude.json*') if p.is_file()]
-        singles += [(s.user / '.gitconfig', s.backup / 'git-ssh/.gitconfig'),
-                    (s.root / 'limpar-para-backup.ps1', s.backup / 'LocadoraOnline/limpar-para-backup.ps1')]
-        for source, target in singles:
-            if source.is_file():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target)
-        if (s.repo / '.git').exists():
-            command(['git', '-C', s.repo, 'bundle', 'create', s.backup / 'locaplay.bundle', '--all'])
-        command(['winget', 'export', '-o', s.backup / 'programas.json', '--accept-source-agreements'])
-        values = {p.name: read_secret(p) for p in s.tdf.glob('*.dpapi') if p.name not in psn.FILES}
-        logins, unreadable = psn.export(s.repo)
-        values.update(logins)
+        if s.scope == 'full':
+            no_orca()
+        entries, links = plan.collect(s)
+        names = {entry.name for entry in entries}
+        missing = [name for name in REQUIRED if name not in names]
+        if missing:
+            raise StageError('Instalação incompleta, faltam: ' + ', '.join(missing))
+        if links:
+            self.warn(f'{len(links)} atalho(s)/junction(s) não foram seguidos nem incluídos.')
+        secrets = {'dpapi': self.dpapi_secrets()}
+        secrets['psn'], unreadable = psn.export(s.repo)
         for filename in unreadable:
             self.warn(f'{filename} não abre neste usuário do Windows e ficou fora do backup: '
                       'refaça o login Sony antes de salvar.')
-        if not logins and not unreadable:
+        if not secrets['psn'] and not unreadable:
             self.warn('Nenhum login PSN encontrado no agente; o backup não os contém.')
-        vault = seal(values, s.password)
-        unseal(vault, s.password)
-        (s.backup / 'segredos.tdfvault').write_bytes(vault)
-        (s.backup / 'caminhos-origem.txt').write_text(f'{s.user}\n{s.root}\n', encoding='utf-8-sig')
-        # Nada no backup é alterado depois do manifesto.
-        write_manifest(s.backup)
-        verify_manifest(s.backup)
+        locks = self.locks()
+        try:
+            env = system.read_user_env()
+        except OSError:
+            env = {}
+            self.warn('Não foi possível ler as variáveis de ambiente do usuário.')
+        total = sum(entry.size for entry in entries)
+        s.backup.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(s.backup).free < total + 100 * 1024 * 1024:
+            raise StageError(f'Espaço insuficiente no destino: são necessários até {total // 1024 ** 2 + 100} MB.')
+        stamp = time.strftime('%Y%m%d-%H%M%S')
+        target = s.backup / f'TimeDeFora-{s.scope}-{stamp}{pack.SUFFIX}'
+        header = {'mode': s.scope, 'created': time.strftime('%Y-%m-%dT%H:%M:%S'),
+                  'files': len(entries), 'bytes': total}
+        meta = {'user': str(s.user), 'root': str(s.root), 'env': env, 'tasks': system.task_names()}
+        try:
+            with tempfile.TemporaryDirectory(dir=s.backup) as work:
+                bundle = Path(work, 'locaplay.bundle')      # só código versionado, sem segredos
+                if (s.repo / '.git').exists():
+                    command(['git', '-C', s.repo, 'bundle', 'create', bundle, '--all'])
+                else:
+                    self.warn('Repositório locaplay sem Git: o código precisará ser clonado do GitHub.')
+                with pack.PackWriter(target, s.password, header) as writer:
+                    writer.add_bytes('_meta/meta.json', json.dumps(meta, ensure_ascii=False).encode('utf-8'))
+                    writer.add_bytes('_meta/segredos.json', json.dumps(secrets, ensure_ascii=False).encode('utf-8'))
+                    for which, lock in locks.items():
+                        writer.add_bytes(f'_meta/freeze-{which}.txt', lock.encode('utf-8'))
+                    if bundle.is_file():
+                        writer.add_file('_meta/locaplay.bundle', bundle)
+                    for entry in entries:
+                        writer.add_file(entry.name, entry.path)
+        except OSError:
+            raise StageError('Falha ao gravar o backup. Confira o disco de destino e o espaço.') from None
+        s.result = target
+        self.warn(NOT_INCLUDED)
+        if s.scope == 'full':
+            self.warn(AGY_NOTE)
 
     def steps(self):
         if self.s.mode == 'save':
-            return [('Conferir pastas e fechar Orca', self.preflight), ('Salvar tudo e conferir integridade', self.save)]
+            return [('Conferir pastas e modo', self.preflight), ('Salvar e conferir integridade', self.save)]
         return [('Conferir backup e senha', self.preflight), ('Restaurar arquivos', self.restore),
                 ('Recriar segredos para este usuário', self.secrets), ('Ajustar caminhos', self.paths),
                 ('Instalar ferramentas', self.tools), ('Preparar código do Time de Fora', self.clone),
+                ('Restaurar configuração do agente', self.repo_files),
                 ('Recriar logins PSN para este usuário', self.psn_logins),
-                ('Criar ambientes e conferir painel', self.environments), ('Configurar energia', self.power),
-                ('Registrar início automático', self.startup), ('Iniciar sistema', self.start),
-                ('Aguardar API responder', self.health)]
+                ('Criar ambientes e conferir painel', self.environments),
+                ('Ajustar variáveis, PATH e Git', self.system_settings), ('Configurar energia', self.power),
+                ('Registrar início automático', self.startup), ('Liberar firewall', self.firewall),
+                ('Iniciar sistema', self.start), ('Aguardar API responder', self.health),
+                ('Conferir o sistema restaurado', self.check_system)]
 
 
 class Runner:

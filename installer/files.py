@@ -96,21 +96,25 @@ def remap_text(text, mapping, json_mode=False):
 
 def remap_tree(root, mapping):
     for p in inventory(root):
-        if p.suffix.lower() not in {'.ps1', '.json', '.txt', '.cmd', '.bat'}:
-            continue
         if any('venv' in part.lower() for part in p.relative_to(root).parts):
             continue
-        raw = p.read_bytes()
-        bom, encoding = b'', 'utf-8'
-        for signature, codec in ((b'\xef\xbb\xbf', 'utf-8'), (b'\xff\xfe', 'utf-16-le'),
-                                 (b'\xfe\xff', 'utf-16-be')):
-            if raw.startswith(signature):
-                bom, encoding = signature, codec
-                break
-        try:
-            text = raw[len(bom):].decode(encoding)
-            changed = remap_text(text, mapping, p.suffix.lower() == '.json')
-        except (UnicodeError, ValueError):
-            raise BackupError('Configuração de texto inválida; revise o backup.') from None
-        if changed != text:
-            p.write_bytes(bom + changed.encode(encoding))
+        remap_file(p, mapping)
+
+
+def remap_file(p, mapping):
+    if p.suffix.lower() not in {'.ps1', '.json', '.txt', '.cmd', '.bat'}:
+        return
+    raw = p.read_bytes()
+    bom, encoding = b'', 'utf-8'
+    for signature, codec in ((b'\xef\xbb\xbf', 'utf-8'), (b'\xff\xfe', 'utf-16-le'),
+                             (b'\xfe\xff', 'utf-16-be')):
+        if raw.startswith(signature):
+            bom, encoding = signature, codec
+            break
+    try:
+        text = raw[len(bom):].decode(encoding)
+        changed = remap_text(text, mapping, p.suffix.lower() == '.json')
+    except (UnicodeError, ValueError):
+        raise BackupError('Configuração de texto inválida; revise o backup.') from None
+    if changed != text:
+        p.write_bytes(bom + changed.encode(encoding))
