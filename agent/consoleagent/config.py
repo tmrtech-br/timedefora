@@ -115,6 +115,7 @@ class AgentConfig:
     remoteplay_native_ctr: bool = False      # descriptografia Takion de recepção
     video_h264_preset: str | None = None       # null preserva o caminho original
     video_h264_hardware: str | None = None    # nvenc ou qsv, somente em sessões H.264
+    video_h264_fallback_limit: int = 2  # encoders de fallback libx264 simultâneos
     video_h264_limit_bitrate: bool = False    # VBV do libx264 por sessão
     prefer_h264: bool = False                 # permite VP8 se H.264 não estiver na oferta
     stream_audio: bool = True                  # áudio da saída de som do PC (biblioteca soundcard)
@@ -236,6 +237,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
         raise ConfigError('ps5_screen_timeout_seconds deve ser um número finito maior que zero.')
     if cfg.video_h264_hardware not in (None, 'nvenc', 'qsv'):
         raise ConfigError('video_h264_hardware deve ser null, nvenc ou qsv.')
+    if type(cfg.video_h264_fallback_limit) is not int or cfg.video_h264_fallback_limit < 1:
+        raise ConfigError('video_h264_fallback_limit deve ser inteiro >= 1.')
     if cfg.video_h264_preset not in (None, 'medium', 'veryfast', 'superfast', 'ultrafast'):
         raise ConfigError('video_h264_preset deve ser null, medium, veryfast, superfast ou ultrafast.')
     if not (1 <= int(cfg.listen_port) <= 65535):

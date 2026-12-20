@@ -769,12 +769,14 @@ class WebRtcHub:
                  video_fps_adaptive_enabled: bool = False,
                  performance_diagnostics_enabled: bool = False, performance_diagnostics_dir=None,
                  perf_summary_enabled: bool = False, perf_summary_interval_s: float = 10.0,
-                 resource_budget=None, resource_cleanup_timeout=30.0):
+                 resource_budget=None, resource_cleanup_timeout=30.0, video_h264_fallback_limit=2):
         if (type(resource_cleanup_timeout) not in (int, float)
                 or not math.isfinite(resource_cleanup_timeout) or resource_cleanup_timeout <= 0):
             raise ValueError('Timeout de cleanup de orçamento inválido.')
         self.resource_cleanup_timeout = resource_cleanup_timeout
         self.resource_budget = resource_budget  # Opt-in; política calibrada/injetada pelo host.
+        from .video_encoder import FallbackSlots
+        self.fallback_slots = FallbackSlots(video_h264_fallback_limit)
         self.performance_diagnostics_enabled = performance_diagnostics_enabled
         self.performance_diagnostics_dir = performance_diagnostics_dir
         self.perf_summary_enabled = perf_summary_enabled
@@ -1211,6 +1213,9 @@ class WebRtcHub:
                 log.warning('event=h264.mobile_capacity motivo=encoder_incompativel tipo=%s acao=padrao_720p30',
                             type(error).__name__)
                 encoder = encoder_for(codec, max_kbps, **options)
+            from .video_encoder import HardwareH264
+            if isinstance(encoder, HardwareH264):
+                encoder.fallback_slots = self.fallback_slots
             if n12_context is not None:
                 entry['n12_encoders'].append(encoder)
                 if n12_context.get('relay_cap_kbps') is not None:
@@ -1464,6 +1469,8 @@ class WebRtcHub:
                     pass
 
         self._closing.setdefault(console_id, []).append(e)
+        if len(self._closing[console_id]) > 1:
+            log.warning('WebRTC: fechamentos pendentes acumulados quantidade=%s', len(self._closing[console_id]))
         e['closing_task'] = self._close_peer(console_id, e)
 
     def _close_peer(self, console_id, entry):
@@ -1475,21 +1482,24 @@ class WebRtcHub:
             peer_task = entry.get('peer_close_task')
             disposal = entry.get('transport_disposal')
             if disposal is None:
-                if peer_task is None or peer_task.done():
+                if peer_task is None:
                     peer_task = entry['peer_close_task'] = asyncio.create_task(entry['pc'].close())
                     peer_task.add_done_callback(consume)
+                elif peer_task.done() and (peer_task.cancelled() or peer_task.exception() is not None):
+                    peer_failed()
+                    raise RuntimeError('Fechamento WebRTC falhou; recursos preservados.')
                 try:
                     # Nunca interromper close no meio: aiortc mantém um Future
                     # compartilhado que uma repetição cancelada pode envenenar.
                     await asyncio.wait_for(asyncio.shield(peer_task), 5)
                     return
                 except asyncio.TimeoutError:
-                    if peer_failed(terminal=False):
+                    if peer_failed():
                         raise
                     disposal = entry['transport_disposal'] = asyncio.create_task(dispose())
                     disposal.add_done_callback(consume)
                 except (Exception, asyncio.CancelledError):
-                    peer_failed(terminal=False)
+                    peer_failed()
                     if peer_task.cancelled() and not asyncio.current_task().cancelling():
                         raise RuntimeError('Fechamento WebRTC cancelado internamente.') from None
                     raise

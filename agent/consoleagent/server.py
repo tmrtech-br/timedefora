@@ -196,6 +196,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         n8_remb_growth_seconds=cfg.n8_remb_growth_seconds,
         video_h264_preset=cfg.video_h264_preset, prefer_h264=cfg.prefer_h264,
         video_h264_hardware=cfg.video_h264_hardware,
+        video_h264_fallback_limit=cfg.video_h264_fallback_limit,
         video_h264_limit_bitrate=cfg.video_h264_limit_bitrate,
         video_diagnostics_enabled=cfg.video_diagnostics_enabled,
         video_frame_driven_enabled=cfg.video_frame_driven_enabled,

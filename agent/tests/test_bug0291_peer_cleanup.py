@@ -162,7 +162,7 @@ async def test_peer_failure_after_disposal_is_terminal_without_retry(deadline, c
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failure_type', [OSError, asyncio.CancelledError, TimeoutError])
-async def test_immediate_peer_failure_retains_retry_and_logs_once(caplog, failure_type):
+async def test_immediate_peer_failure_retains_original_task_and_logs_once(caplog, failure_type):
     hub = WebRtcHub()
     pc = Mock(close=AsyncMock(side_effect=failure_type('detalhe privado')))
     lease = Mock()
@@ -175,18 +175,18 @@ async def test_immediate_peer_failure_retains_retry_and_logs_once(caplog, failur
     original = entry['peer_close_task']
     closing = entry['closing_task']
     for attempt in range(5):
-        with pytest.raises(expected) as caught:
+        with pytest.raises(RuntimeError) as caught:
             await hub.confirm_closed('immediate')
-        assert type(caught.value) is expected
-        assert entry['peer_close_task'] is not original
-        assert pc.close.await_count == attempt + 2
+        assert type(caught.value) is RuntimeError
+        assert entry['peer_close_task'] is original
+        assert pc.close.await_count == 1
         # No autonomous retry runs after returning the failure.
         await asyncio.sleep(0)
-        assert pc.close.await_count == attempt + 2
+        assert pc.close.await_count == 1
     assert 'immediate' not in hub.peers
     assert entry in hub._closing['immediate']
-    assert not entry.get('peer_close_terminal')
-    assert entry['closing_task'] is not closing
+    assert entry.get('peer_close_terminal')
+    assert entry['closing_task'] is closing
     assert 'transport_disposal' not in entry
     lease.release.assert_not_called()
     records = [r for r in caplog.records if r.levelname in ('WARNING', 'ERROR')]
