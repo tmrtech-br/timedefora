@@ -4,10 +4,21 @@
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 . (Join-Path $here 'Api-Supervisor.ps1')
+. (Join-Path $here 'Servicos.ps1')
 $backend = 'E:\LocadoraOnline\locaplay\backend'
 $agentDir = 'E:\LocadoraOnline\locaplay\agent'
 $log = Join-Path $here 'iniciar-tudo.log'
 function Write-Log($msg) { Add-Content -LiteralPath $log -Value "$(Get-Date -Format s) $msg" }
+
+# 0) Vigia de reinício sem administrador (Pedir-Reinicio.ps1). Instância única por mutex.
+# Sobe por último; o trap garante que sobe também se um passo abaixo falhar.
+function Start-RestartWatcher {
+    $watcher = Join-Path $here 'Vigia-Reinicio.ps1'
+    if (!(Test-Path -LiteralPath $watcher)) { return }
+    $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$watcher`"" -WindowStyle Hidden -PassThru
+    Write-Log "vigia de reinício iniciado (PID $($p.Id))"
+}
+trap { Start-RestartWatcher; break }
 
 # Aguarda o DNS: no logon a rede pode ainda não estar pronta. Em 11/12/2026 15:27 o túnel e a API
 # morreram com 'No DNS servers configured' / 'failed to resolve host' e não voltaram sozinhos.
@@ -39,20 +50,9 @@ if (-not (Get-Process -Name cloudflared -ErrorAction SilentlyContinue)) {
 $agentUp = $false
 try { $agentUp = (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/ -TimeoutSec 3).StatusCode -eq 200 } catch { }
 if (-not $agentUp) {
-    # Registro do agente em arquivo, um por inicialização (medições de vídeo e rede). Apaga os com mais de 30 dias.
-    $agentLogs = Join-Path $here 'logs'
-    $redirect = @{}
-    try {
-        New-Item -ItemType Directory -Force -Path $agentLogs | Out-Null
-        Get-ChildItem -LiteralPath $agentLogs -Filter 'agent-*.log' -File |
-            Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force -ErrorAction SilentlyContinue
-        $base = Join-Path $agentLogs "agent-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-        $redirect = @{ RedirectStandardError = "$base.log"; RedirectStandardOutput = "$base.out.log" }
-    } catch { Write-Log "registro do agente em arquivo indisponível: $($_.Exception.Message)" }
-    $window = if ($redirect.Count) { 'Hidden' } else { 'Minimized' }
-    $p = Start-Process -FilePath (Join-Path $here 'agent-venv\Scripts\python.exe') -ArgumentList '-m', 'consoleagent', '--config', '.\config.json' `
-        -WorkingDirectory $agentDir -WindowStyle $window -PassThru @redirect
-    Write-Log "agente iniciado (PID $($p.Id))"
+    $started = Start-TdfAgent -Here $here -AgentDirectory $agentDir
+    if ($started.LogError) { Write-Log "registro do agente em arquivo indisponível: $($started.LogError)" }
+    Write-Log "agente iniciado (PID $($started.Process.Id))"
 }
 
 # 3) API (127.0.0.1:8000) com vigia: se cair, sobe de novo
@@ -61,19 +61,9 @@ if (Test-ApiSupervisorActive) {
 } elseif (-not (Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue)) {
     if (Test-Path -LiteralPath (Join-Path $here 'db-password.dpapi')) {
         # Sem janela: a saída vai para a pasta logs, arquivo api-AAAAMMDD-HHMMSS.log (um por inicialização; apaga os com mais de 30 dias). O painel mostra esse registro.
-        $apiLogs = Join-Path $here 'logs'
-        $redirect = @{}
-        try {
-            New-Item -ItemType Directory -Force -Path $apiLogs | Out-Null
-            Get-ChildItem -LiteralPath $apiLogs -Filter 'api-*.log' -File |
-                Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force -ErrorAction SilentlyContinue
-            $apiBase = Join-Path $apiLogs "api-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-            $redirect = @{ RedirectStandardError = "$apiBase.log"; RedirectStandardOutput = "$apiBase.out.log" }
-        } catch { Write-Log "registro da API em arquivo indisponível: $($_.Exception.Message)" }
-        $apiWindow = if ($redirect.Count) { 'Hidden' } else { 'Minimized' }
-        $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'Iniciar-Api.ps1')`"",
-            '-BackendDirectory', "`"$backend`"", '-Watch' -WindowStyle $apiWindow -PassThru @redirect
-        Write-Log "API iniciada com vigia (PID $($p.Id))"
+        $started = Start-TdfApi -Here $here -BackendDirectory $backend
+        if ($started.LogError) { Write-Log "registro da API em arquivo indisponível: $($started.LogError)" }
+        Write-Log "API iniciada com vigia (PID $($started.Process.Id))"
     } else { Write-Log 'API NÃO iniciada: falta db-password.dpapi' }
 }
 
@@ -85,3 +75,5 @@ if ((Test-Path -LiteralPath $painelDir) -and (Test-Path -LiteralPath $pythonw) -
     $p = Start-Process -FilePath $pythonw -ArgumentList '-m', 'painel' -WorkingDirectory $agentDir -WindowStyle Hidden -PassThru
     Write-Log "painel iniciado (PID $($p.Id))"
 }
+
+Start-RestartWatcher
