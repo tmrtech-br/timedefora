@@ -108,8 +108,9 @@ Saída 0: reiniciado e respondendo; 1: recusado ou falhou; 2: vigia parado.
   sobe um novo, que relê configuração e consulta as migrações. O agente é
   identificado pela porta/PID anotado e pela linha de comando. Painel e túnel
   não são tocados. Processos abertos pelo agente (chiaki-ng) não são encerrados.
-- Porta ocupada por processo desconhecido ou segunda instância do agente: o
-  vigia não encerra nada a mais nem sobe outra. Registro: `logs\reinicio.log`.
+- Porta do agente ocupada por processo desconhecido, ou outro processo de agente
+  além do atual: o pedido é recusado sem encerrar nada. Registro:
+  `logs\reinicio.log`.
 
 ## Instalação
 

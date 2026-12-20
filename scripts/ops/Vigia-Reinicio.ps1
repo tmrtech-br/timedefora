@@ -65,6 +65,16 @@ function Open-TdfProcess([int]$Id) {
 
 function Get-ProcessRow([int]$Id) { Get-CimInstance Win32_Process -Filter "ProcessId=$Id" }
 
+# Abre o processo de uma linha do CIM e relê a linha com o handle já aberto: se o PID foi reaproveitado entre a
+# consulta e a abertura, o instante de criação não bate e nada é devolvido.
+function Open-TdfRow($row) {
+    $process = Open-TdfProcess $row.ProcessId
+    if (-not $process) { return $null }
+    $now = Get-ProcessRow $process.Id
+    if (-not $now -or $now.CreationDate -ne $row.CreationDate) { return $null }
+    return $process
+}
+
 function Stop-TdfProcess($process) {
     if (-not $process.HasExited) {
         try { $process.Kill() } catch { if (-not $process.HasExited) { throw } }
@@ -109,7 +119,7 @@ function Restart-Api {
         # Filhos diretos do vigia conferido (API ou consulta de migrações), mesmo que o estado ainda não os cite.
         foreach ($row in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($supervisor.Id)")) {
             if ($row.Name -eq 'conhost.exe' -or $row.CreationDate -lt $since) { continue }
-            $child = Open-TdfProcess $row.ProcessId
+            $child = Open-TdfRow $row
             if ($child) { Stop-TdfProcess $child; Write-RestartLog "api: processo filho encerrado (PID $($child.Id))" }
         }
     }
@@ -147,6 +157,8 @@ function Test-AgentRow($row) {
         $row.CommandLine -notmatch '\s--(discover|list|pair|check|psn-login)\b')
 }
 
+function Get-AgentRows { Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" | Where-Object { Test-AgentRow $_ } }
+
 function Restart-Agent {
     $ids = @()
     $listener = @(Get-NetTCPConnection -LocalPort $AgentPort -State Listen -ErrorAction SilentlyContinue)
@@ -171,27 +183,30 @@ function Restart-Agent {
             if (-not (Test-AgentRow $parent) -or $parent.CreationDate -gt $row.CreationDate) { break }
             $row = $parent
         }
-        $queue = @($row)
+        $queue = [Collections.Queue]::new()
+        $queue.Enqueue($row)
         while ($queue.Count) {
-            $row, $queue = $queue
+            $row = $queue.Dequeue()
             if (-not (Test-AgentRow $row) -or $tree.ContainsKey([int]$row.ProcessId)) { continue }
-            $process = Open-TdfProcess $row.ProcessId
+            $process = Open-TdfRow $row
             if (-not $process) { continue }
             $tree[[int]$row.ProcessId] = $process
-            $queue = @($queue) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($row.ProcessId)" |
-                    Where-Object { $_.CreationDate -ge $row.CreationDate })
+            foreach ($child in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($row.ProcessId)")) {
+                if ($child.CreationDate -ge $row.CreationDate) { $queue.Enqueue($child) }
+            }
         }
     }
+    # Conferido ANTES de encerrar: com outro agente fora da árvore não daria para subir depois sem duplicar,
+    # então nada é encerrado e o agente atual continua no ar.
+    if (@(Get-AgentRows | Where-Object { -not $tree.ContainsKey([int]$_.ProcessId) }).Count) { return 'outra_instancia' }
     foreach ($process in $tree.Values) {
         Stop-TdfProcess $process
         Write-RestartLog "agente: processo encerrado (PID $($process.Id))"
     }
     if (-not (Wait-PortFree $AgentPort)) { return 'porta_ocupada' }
-    # Outro agente que não soubemos identificar: não encerra, mas também não sobe um segundo.
+    # Outro agente pode ter surgido enquanto este encerrava (painel): não sobe um segundo.
     Start-Sleep -Milliseconds 300
-    if (@(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" | Where-Object { Test-AgentRow $_ }).Count) {
-        return 'outra_instancia'
-    }
+    if (@(Get-AgentRows).Count) { return 'outra_instancia' }
     $started = Start-TdfAgent -Here $here -AgentDirectory $AgentDirectory -Module $AgentModule -Python $AgentPython
     if ($started.Process.WaitForExit(1000)) { return 'falha_ao_iniciar' }
     Write-RestartLog "agente: iniciado (PID $($started.Process.Id))"

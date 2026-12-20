@@ -69,7 +69,8 @@ class RestartTests(unittest.TestCase):
         self.agent_dir = self.root / 'agent'
         self.agent_dir.mkdir()
         (self.agent_dir / 'config.json').write_text('{}')
-        (self.agent_dir / f'{self.module}.py').write_text(SERVER + f'serve({self.agent_port})\n')
+        (self.agent_dir / f'{self.module}.py').write_text(
+            SERVER + f"import time\ntime.sleep(600) if '--idle' in sys.argv else serve({self.agent_port})\n")
         # A real venv: its python.exe is a launcher with a child, exactly like agent-venv.
         subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(self.root / 'venv')], check=True)
         self.agent_python = self.root / 'venv' / 'Scripts' / 'python.exe'
@@ -196,6 +197,45 @@ class RestartTests(unittest.TestCase):
             self.assertEqual(done.returncode, 1)
             self.assertIn('porta_ocupada_por_outro', done.stderr)
         self.assertEqual(self.own_pids(self.module), [])
+
+    def test_second_agent_process_refuses_without_stopping_the_running_one(self):
+        self.agent()
+        agent = self.wait(lambda: self.serving(self.agent_port))
+        other = self.popen([str(self.agent_python), '-m', self.module, '--idle'], cwd=self.agent_dir)
+        self.watcher()
+        done = self.ask('agente', self.agent_port)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr + self.log())
+        self.assertIn('outra_instancia', done.stderr)
+        self.assertEqual(self.serving(self.agent_port), agent, 'running agent must stay up')
+        self.assertIsNone(other.poll())
+        self.assertNotIn('encerrado', self.log())
+
+    def reused_pid(self, target, target_process):
+        """Restart while the child listing names an unrelated process; returns that process and the output."""
+        victim = self.popen([sys.executable, '-c', 'import time; time.sleep(600)', str(self.root)])
+        done = subprocess.run(ps(OPS / 'tests' / 'pid_reuse.ps1', '-Root', self.root, '-Target', target,
+                                 '-Victim', victim.pid, '-TargetId', target_process, '-AgentModule', self.module,
+                                 '-AgentPort', self.agent_port, '-ApiPort', self.api_port,
+                                 '-ApiMutexName', self.api_mutex),
+                              capture_output=True, text=True, errors='replace', env=environment(), timeout=120)
+        self.assertIsNone(victim.poll(), 'process that reused a PID was stopped\n' + done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def test_reused_pid_in_agent_tree_is_not_stopped(self):
+        self.agent()
+        serving = self.wait(lambda: self.serving(self.agent_port))
+        # The fake listing hangs under the real python process (child of the venv launcher).
+        output = self.reused_pid('agente', serving)
+        self.assertIn('RESULT iniciado', output)
+        self.assertIsNone(self.serving(self.agent_port))
+
+    def test_reused_pid_among_supervisor_children_is_not_stopped(self):
+        supervisor = self.api()
+        self.wait(lambda: self.serving(self.api_port))
+        output = self.reused_pid('api', supervisor.pid)
+        self.assertIn('RESULT falha_ao_iniciar', output)  # the fake start does nothing
+        self.assertIsNotNone(supervisor.poll())
+        self.assertIsNone(self.serving(self.api_port))
 
     def test_cooldown_prevents_a_restart_loop(self):
         self.watcher()
