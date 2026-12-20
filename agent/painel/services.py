@@ -466,7 +466,7 @@ def console_preview(name: str) -> tuple[int, bytes, str]:
     req = urllib.request.Request(f'{AGENT_URL}v1/consoles/{urllib.parse.quote(name, safe="")}/preview.jpg',
                                  headers={'Authorization': f'Bearer {token}'})
     try:
-        with _LOCAL_OPENER.open(req, timeout=3) as resp:
+        with urllib.request.urlopen(req, timeout=3) as resp:
             return 200, resp.read(512 * 1024), 'image/jpeg'
     except urllib.error.HTTPError as e:
         return (404 if e.code == 404 else 502), b'', 'text/plain'
