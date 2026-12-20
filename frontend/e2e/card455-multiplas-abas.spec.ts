@@ -27,7 +27,9 @@ test('nova aba duplicada assume a mesma sessão e Jogar aqui devolve o controle'
   await expect.poll(() => joins).toBe(2);
   await expect(page.getByText('Esta sessão foi aberta em', { exact: false })).toBeVisible();
   await expect.poll(() => second.evaluate(() => sessionStorage.getItem('lp_conn_sess455'))).toBe('conn-2');
+  const resumed = page.waitForEvent('load');
   await page.getByRole('button', { name: 'Jogar aqui' }).first().click();
+  await resumed;
   await expect.poll(() => joins).toBe(3);
   await expect(second.getByText('Esta sessão foi aberta em', { exact: false })).toBeVisible();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('lp_conn_sess455'))).toBe('conn-3');

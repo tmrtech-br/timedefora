@@ -28,7 +28,7 @@ async function mount({ legacy = false, paused = false } = {}) {
   }
   const exports = {};
   vm.runInNewContext(compiled, {
-    exports, AbortController, RTCPeerConnection: Peer, MediaStream: class {},
+    exports, AbortController, performance, RTCPeerConnection: Peer, MediaStream: class {},
     setTimeout, clearTimeout, setInterval, clearInterval,
     fetch: async (url, init) => {
       calls.push({ url, init });
