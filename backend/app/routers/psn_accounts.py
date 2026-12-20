@@ -5,6 +5,8 @@ Admin endpoints use existing cookie auth, CSRF protection and audit trail.
 from __future__ import annotations
 
 import json
+import logging
+import time
 import uuid
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
@@ -25,6 +27,25 @@ from .common import DeleteIn, jsonable
 router = APIRouter(prefix='/admin/psn-accounts', tags=['admin-psn'])
 OPERATOR = require_role('operator')
 ADMIN = require_role('admin')
+log = logging.getLogger('locaplay.psn_accounts')
+
+RECONCILE_GRACE_SECONDS = 30
+RECONCILE_HTTP_TIMEOUT = 10
+RECONCILE_BATCH_LIMIT = 5
+RECONCILE_BATCH_BUDGET_SECONDS = 20.0
+_AGENT_VALID_STATUSES = frozenset(('pending', 'linked', 'disabled', 'expired', 'error'))
+_PUBLIC_ACCOUNT_FIELDS = (
+    'id', 'agent_id', 'owner_user_id', 'label', 'online_id', 'account_id',
+    'status', 'last_check_at', 'last_error', 'created_at', 'updated_at',
+    'agent_action', 'agent_action_until',
+)
+
+
+def _public_account(row: dict | None) -> dict | None:
+    """Devolve somente metadados públicos de psn_accounts, nunca credentials_enc."""
+    if row is None:
+        return None
+    return jsonable({key: row[key] for key in _PUBLIC_ACCOUNT_FIELDS if key in row})
 
 
 class NewAccount(BaseModel):
@@ -71,7 +92,13 @@ def _agent_target(conn, row) -> tuple[str, str]:
 
 def _claim_agent_action(conn, row, action):
     lease = one(conn, '''
-        update psn_accounts set agent_action=%s, agent_action_until=clock_timestamp() + interval '90 seconds'
+        update psn_accounts
+        set agent_action=%s,
+            agent_action_until=case
+                when agent_action_until is null then clock_timestamp() + interval '90 seconds'
+                else greatest(clock_timestamp() + interval '90 seconds',
+                              agent_action_until + interval '1 microsecond')
+            end
         where id=%s and (agent_action is null or
             (agent_action=%s and agent_action_until <= clock_timestamp()))
         returning agent_action_until
@@ -79,6 +106,12 @@ def _claim_agent_action(conn, row, action):
     if not lease:
         raise conflict('psn_operation_pending', 'Existe uma operação pendente para a conta PSN.')
     return lease['agent_action_until']
+
+
+def _expire_agent_action_lease(account_id, lease):
+    with tx() as conn:
+        conn.execute('''update psn_accounts set agent_action_until=clock_timestamp()
+                        where id=%s and agent_action_until=%s''', (account_id, lease))
 
 
 def _check_action(conn, account_id, lease):
@@ -103,14 +136,208 @@ def _execute_agent_action(account_id, target, suffix, lease, *, method='POST', b
         raise
 
 
+def _verify_agent_account(target: tuple[str, str], account_id) -> tuple[bool, str | None]:
+    """Consulta o ConsoleAgent para confirmar o estado real antes de recuperar uma trava PSN."""
+    try:
+        data = _send_agent(target, '', None, 'GET')
+    except AppError as error:
+        if error.status == 404 and error.code == 'not_found':
+            return False, None
+        raise
+    agent_account_id = data.get('id')
+    status = data.get('status')
+    if (agent_account_id is not None and str(agent_account_id) != str(account_id)) or status not in _AGENT_VALID_STATUSES:
+        raise AppError(502, 'agent_invalid_response', 'O agente devolveu um estado inválido para a conta PSN.')
+    return True, status
+
+
+def due_recovery_ids(conn, *, grace_seconds: int = RECONCILE_GRACE_SECONDS,
+                     limit: int = RECONCILE_BATCH_LIMIT) -> list:
+    rows = all_(conn, '''
+        select id from psn_accounts
+        where agent_action is not null
+          and agent_action_until <= clock_timestamp() - make_interval(secs => %s)
+        order by agent_action_until
+        limit %s
+    ''', (max(0, int(grace_seconds)), max(1, int(limit))))
+    return [row['id'] for row in rows]
+
+
+def reconcile_account_action(account_id, *, grace_seconds: int = RECONCILE_GRACE_SECONDS,
+                             raise_on_error: bool = False) -> dict:
+    """Recupera operação PSN presa verificando o estado real no agente com fencing por lease."""
+    try:
+        with tx() as conn:
+            row = one(conn, 'select * from psn_accounts where id=%s for update', (account_id,))
+            if not row:
+                if raise_on_error:
+                    raise not_found('Conta PSN não encontrada.')
+                return {'outcome': 'missing', 'account': None}
+            action = row['agent_action']
+            if not action:
+                return {'outcome': 'noop', 'account': _public_account(row)}
+            claimed = one(conn, '''
+                update psn_accounts
+                set agent_action_until=case
+                    when agent_action_until is null then clock_timestamp() + interval '90 seconds'
+                    else greatest(clock_timestamp() + interval '90 seconds',
+                                  agent_action_until + interval '1 microsecond')
+                end
+                where id=%s and agent_action=%s
+                  and agent_action_until <= clock_timestamp() - make_interval(secs => %s)
+                returning agent_action_until
+            ''', (account_id, action, max(0, int(grace_seconds))))
+            if not claimed:
+                if raise_on_error:
+                    raise conflict('psn_operation_pending',
+                                   'Existe uma operação ativa para a conta PSN. Aguarde a janela expirar.')
+                return {'outcome': 'active', 'account': None}
+            lease = claimed['agent_action_until']
+            target = _agent_target(conn, row)
+    except AppError:
+        if raise_on_error:
+            raise
+        log.warning('psn_action_recovery_unverified account_id=%s motivo=agent_unavailable', account_id)
+        return {'outcome': 'unverified', 'account': None}
+
+    try:
+        agent_exists, agent_status = _verify_agent_account(target, account_id)
+    except AppError:
+        _expire_agent_action_lease(account_id, lease)
+        log.warning('psn_action_recovery_unverified account_id=%s action=%s', account_id, action)
+        if raise_on_error:
+            raise
+        return {'outcome': 'unverified', 'account': None}
+    except Exception:
+        _expire_agent_action_lease(account_id, lease)
+        log.exception('Falha inesperada ao verificar operação PSN pendente')
+        if raise_on_error:
+            raise
+        return {'outcome': 'unverified', 'account': None}
+
+    diverged_error = None
+    with tx() as conn:
+        current = one(conn, 'select * from psn_accounts where id=%s for update', (account_id,))
+        if not current or current['agent_action'] != action or current['agent_action_until'] != lease:
+            if raise_on_error:
+                raise conflict('psn_operation_changed', 'A operação da conta PSN mudou. Recarregue a página.')
+            return {'outcome': 'changed', 'account': None}
+        now = datetime.now(timezone.utc)
+        if action == 'disabled':
+            if not agent_exists or agent_status == 'disabled':
+                updated = update(conn, 'psn_accounts', account_id, {
+                    'status': 'disabled', 'updated_at': now, 'agent_action': None, 'agent_action_until': None,
+                })
+                audit_event(conn, 'psn.account_operation_recovered', 'psn_accounts', account_id,
+                            details={'action': action, 'outcome': 'completed',
+                                     'agent_status': agent_status if agent_exists else 'not_found'})
+                return {'outcome': 'completed', 'account': _public_account(updated)}
+            if current['status'] != 'disabled':
+                updated = update(conn, 'psn_accounts', account_id, {
+                    'updated_at': now, 'agent_action': None, 'agent_action_until': None,
+                })
+                audit_event(conn, 'psn.account_operation_recovered', 'psn_accounts', account_id,
+                            details={'action': action, 'outcome': 'released', 'agent_status': agent_status})
+                return {'outcome': 'released', 'account': _public_account(updated)}
+            conn.execute('''update psn_accounts set agent_action_until=clock_timestamp()
+                            where id=%s and agent_action_until=%s''', (account_id, lease))
+            diverged_error = conflict(
+                'psn_operation_diverged',
+                'O agente ainda não confirmou a desativação. Retome a operação para sincronizar.',
+            )
+        elif action == 'pending':
+            if agent_exists and agent_status == 'pending':
+                updated = update(conn, 'psn_accounts', account_id, {
+                    'status': 'pending', 'updated_at': now, 'agent_action': None, 'agent_action_until': None,
+                })
+                audit_event(conn, 'psn.account_operation_recovered', 'psn_accounts', account_id,
+                            details={'action': action, 'outcome': 'completed', 'agent_status': agent_status})
+                return {'outcome': 'completed', 'account': _public_account(updated)}
+            if not agent_exists or current['status'] != 'pending':
+                updated = update(conn, 'psn_accounts', account_id, {
+                    'updated_at': now, 'agent_action': None, 'agent_action_until': None,
+                })
+                audit_event(conn, 'psn.account_operation_recovered', 'psn_accounts', account_id,
+                            details={'action': action, 'outcome': 'released',
+                                     'agent_status': agent_status if agent_exists else 'not_found'})
+                return {'outcome': 'released', 'account': _public_account(updated)}
+            conn.execute('''update psn_accounts set agent_action_until=clock_timestamp()
+                            where id=%s and agent_action_until=%s''', (account_id, lease))
+            diverged_error = conflict(
+                'psn_operation_diverged',
+                'O agente ainda não confirmou a reativação. Retome a operação para sincronizar.',
+            )
+        elif action == 'delete':
+            if not agent_exists:
+                used = all_(conn, '''select c.code from console_connection_configs cfg
+                                     join consoles c on c.id=cfg.console_id
+                                     where cfg.psn_account_id=%s and c.deleted_at is null order by c.code''',
+                            (account_id,))
+                if used:
+                    conn.execute('''update psn_accounts set agent_action_until=clock_timestamp()
+                                    where id=%s and agent_action_until=%s''', (account_id, lease))
+                    codes = ', '.join(console['code'] for console in used)
+                    diverged_error = conflict(
+                        'account_in_use',
+                        f'A conta foi removida no agente, mas ainda está vinculada aos consoles ({codes}).',
+                    )
+                else:
+                    audit_event(conn, 'psn.account_operation_recovered', 'psn_accounts', account_id,
+                                details={'action': action, 'outcome': 'completed', 'agent_status': 'not_found'})
+                    _delete_account_record(
+                        conn, account_id,
+                        'Recuperação após confirmação de remoção no agente.',
+                        None,
+                        clear_owner_requests=current['owner_user_id'] is not None,
+                    )
+                    return {'outcome': 'completed', 'account': None}
+            else:
+                updated = update(conn, 'psn_accounts', account_id, {
+                    'updated_at': now, 'agent_action': None, 'agent_action_until': None,
+                })
+                audit_event(conn, 'psn.account_operation_recovered', 'psn_accounts', account_id,
+                            details={'action': action, 'outcome': 'released', 'agent_status': agent_status})
+                return {'outcome': 'released', 'account': _public_account(updated)}
+    if diverged_error is not None:
+        if raise_on_error:
+            raise diverged_error
+        return {'outcome': 'diverged', 'account': None}
+    return {'outcome': 'unverified', 'account': None}
+
+
+def reconcile_pending_actions(*, account_ids=None, grace_seconds: int = RECONCILE_GRACE_SECONDS,
+                              limit: int = RECONCILE_BATCH_LIMIT,
+                              max_seconds: float | None = RECONCILE_BATCH_BUDGET_SECONDS) -> int:
+    """Reconcilia operações PSN expiradas em lote com orçamento de tempo por ciclo."""
+    if account_ids is None:
+        with tx() as conn:
+            account_ids = due_recovery_ids(conn, grace_seconds=grace_seconds, limit=limit)
+    deadline = (time.monotonic() + max_seconds) if max_seconds is not None else None
+    recovered = 0
+    for processed, account_id in enumerate(account_ids):
+        if deadline is not None and processed > 0 and time.monotonic() >= deadline:
+            log.warning('psn_action_recovery_budget_exhausted processed=%d total=%d',
+                        processed, len(account_ids))
+            break
+        try:
+            result = reconcile_account_action(account_id, grace_seconds=grace_seconds, raise_on_error=False)
+            if result.get('outcome') in ('completed', 'released'):
+                recovered += 1
+        except Exception:
+            log.exception('Falha ao reconciliar operação pendente da conta PSN %s', account_id)
+    return recovered
+
+
 def _send_agent(target: tuple[str, str], suffix: str, payload: dict | None = None, method='POST') -> dict:
     base, token = target
     url = base + suffix
     linking = suffix.startswith(('/login/', '/app-link/'))
+    request_timeout = RECONCILE_HTTP_TIMEOUT if method == 'GET' and suffix == '' else 65
+    kwargs: dict = {'headers': {'Authorization': f'Bearer {token}'}}
+    if method != 'GET':
+        kwargs['json'] = payload if payload is not None else {}
     try:
-        response = endpoint_http.request(method, url, agent=True, timeout=65,
-                                         headers={'Authorization': f'Bearer {token}'},
-                                         json=payload if payload is not None else {})
+        response = endpoint_http.request(method, url, agent=True, timeout=request_timeout, **kwargs)
     except httpx.HTTPError:
         if linking:
             raise psn_oauth.unavailable() from None
@@ -327,6 +554,12 @@ def _save_account_change(conn, account_id, values):
     return jsonable(updated)
 
 
+@router.post('/{account_id}/recover')
+def recover_account_operation(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    result = reconcile_account_action(account_id, grace_seconds=0, raise_on_error=True)
+    return {'ok': True, **result}
+
+
 @router.delete('/{account_id}')
 def remove_account(account_id: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
     return remove_account_record(account_id, body.reason)
@@ -359,8 +592,8 @@ def remove_account_record(account_id, reason, *, owner_id=None):
     return {'ok': True}
 
 
-def _delete_account_record(conn, account_id, reason, owner_id):
-    if owner_id is not None:
+def _delete_account_record(conn, account_id, reason, owner_id, *, clear_owner_requests: bool = False):
+    if owner_id is not None or clear_owner_requests:
         conn.execute('update consoles set owner_requested_psn_account_id=null where owner_requested_psn_account_id=%s', (account_id,))
     clear_deleted_console_bindings(conn, account_id)
     audit_event(conn, 'owner.psn_account_deleted' if owner_id else 'psn.account_deleted',

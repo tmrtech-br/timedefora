@@ -5,6 +5,7 @@ Cada etapa é idempotente (dedupe de notificações, estados verificados com FOR
 """
 import logging
 import threading
+import time
 from contextlib import contextmanager
 from datetime import timedelta
 
@@ -25,6 +26,16 @@ from .services import psapp_inventory
 
 log = logging.getLogger('locaplay.worker')
 LOCK_KEY = 815_2026
+SLOW_STEP_MS = 1000.0
+SLOW_TICK_MS = 2000.0
+METRICS_LOG_INTERVAL_SECONDS = 300.0
+_METRICS_MAX_STEPS = 64
+_metrics_lock = threading.Lock()
+_metrics_started = time.monotonic()
+_metrics_ticks = 0
+_metrics_tick_total_ms = 0.0
+_metrics_tick_max_ms = 0.0
+_metrics_steps: dict[str, dict[str, float | int]] = {}
 
 
 def _remind_before_start(conn, n) -> int:
@@ -231,13 +242,115 @@ def _tick_lock():
                 conn.execute('select pg_advisory_unlock(%s)', (LOCK_KEY,))
 
 
+def _record_step_duration(out: dict, name: str, started: float) -> float:
+    elapsed_ms = round(max(0.0, (time.perf_counter() - started) * 1000.0), 2)
+    durations = out.setdefault('step_durations_ms', {})
+    durations[name] = round(durations.get(name, 0.0) + elapsed_ms, 2)
+    if elapsed_ms >= SLOW_STEP_MS:
+        log.warning('event=worker.step_slow step=%s duration_ms=%.2f', name, elapsed_ms)
+    return elapsed_ms
+
+
 def _step(out: dict, name: str, fn, *args):
+    started = time.perf_counter()
     try:
         return fn(*args)
     except Exception:
         log.exception('Falha na etapa %s do worker', name)
         out[f'{name}_error'] = True
         return None
+    finally:
+        _record_step_duration(out, name, started)
+
+
+def _format_top_steps(durations: dict[str, float], limit: int = 5) -> str:
+    ranked = sorted(durations.items(), key=lambda item: item[1], reverse=True)[:limit]
+    return ','.join(f'{name}={ms:.2f}ms' for name, ms in ranked) or 'nenhuma'
+
+
+def _finalize_tick_metrics(out: dict, tick_started: float) -> None:
+    global _metrics_started, _metrics_ticks, _metrics_tick_total_ms, _metrics_tick_max_ms
+    total_ms = round(max(0.0, (time.perf_counter() - tick_started) * 1000.0), 2)
+    durations = out.setdefault('step_durations_ms', {})
+    out['tick_duration_ms'] = total_ms
+    error_count = sum(1 for key, value in out.items() if key.endswith('_error') and value is True)
+    top = _format_top_steps(durations)
+    if total_ms >= SLOW_TICK_MS:
+        log.warning('event=worker.tick_slow total_ms=%.2f steps=%d errors=%d top=%s',
+                    total_ms, len(durations), error_count, top)
+    else:
+        log.debug('event=worker.tick total_ms=%.2f steps=%d errors=%d top=%s',
+                  total_ms, len(durations), error_count, top)
+
+    summary_line = None
+    now_mono = time.monotonic()
+    with _metrics_lock:
+        _metrics_ticks += 1
+        _metrics_tick_total_ms += total_ms
+        if total_ms > _metrics_tick_max_ms:
+            _metrics_tick_max_ms = total_ms
+        for name, ms in durations.items():
+            key = name if (name in _metrics_steps or len(_metrics_steps) < _METRICS_MAX_STEPS) else '<overflow>'
+            bucket = _metrics_steps.setdefault(key, {'count': 0, 'errors': 0, 'total_ms': 0.0, 'max_ms': 0.0, 'last_ms': 0.0})
+            bucket['count'] = int(bucket['count']) + 1
+            if out.get(f'{name}_error') is True:
+                bucket['errors'] = int(bucket['errors']) + 1
+            bucket['total_ms'] = round(float(bucket['total_ms']) + ms, 2)
+            if ms > float(bucket['max_ms']):
+                bucket['max_ms'] = ms
+            bucket['last_ms'] = ms
+        if now_mono - _metrics_started >= METRICS_LOG_INTERVAL_SECONDS:
+            avg_ms = _metrics_tick_total_ms / _metrics_ticks if _metrics_ticks else 0.0
+            slowest = sorted(
+                ((name, float(stats['max_ms']), float(stats['total_ms']) / max(1, int(stats['count'])))
+                 for name, stats in _metrics_steps.items()),
+                key=lambda item: item[1],
+                reverse=True,
+            )[:5]
+            top_window = ','.join(f'{name}=max:{mx:.2f}ms/avg:{avg:.2f}ms' for name, mx, avg in slowest) or 'nenhuma'
+            summary_line = (
+                f'event=worker.metrics_summary ticks={_metrics_ticks} '
+                f'avg_tick_ms={avg_ms:.2f} max_tick_ms={_metrics_tick_max_ms:.2f} top={top_window}'
+            )
+            _metrics_started = now_mono
+            _metrics_ticks = 0
+            _metrics_tick_total_ms = 0.0
+            _metrics_tick_max_ms = 0.0
+            _metrics_steps.clear()
+    if summary_line is not None:
+        log.info(summary_line)
+
+
+def step_metrics_snapshot() -> dict:
+    """Retorna retrato somente-leitura das durações medidas no worker (AUD-029)."""
+    with _metrics_lock:
+        steps = {
+            name: {
+                'count': int(stats['count']),
+                'errors': int(stats['errors']),
+                'total_ms': round(float(stats['total_ms']), 2),
+                'avg_ms': round(float(stats['total_ms']) / max(1, int(stats['count'])), 2),
+                'max_ms': round(float(stats['max_ms']), 2),
+                'last_ms': round(float(stats['last_ms']), 2),
+            }
+            for name, stats in _metrics_steps.items()
+        }
+        return {
+            'ticks': _metrics_ticks,
+            'avg_tick_ms': round(_metrics_tick_total_ms / _metrics_ticks, 2) if _metrics_ticks else 0.0,
+            'max_tick_ms': round(_metrics_tick_max_ms, 2),
+            'steps': steps,
+        }
+
+
+def reset_step_metrics() -> None:
+    global _metrics_started, _metrics_ticks, _metrics_tick_total_ms, _metrics_tick_max_ms
+    with _metrics_lock:
+        _metrics_started = time.monotonic()
+        _metrics_ticks = 0
+        _metrics_tick_total_ms = 0.0
+        _metrics_tick_max_ms = 0.0
+        _metrics_steps.clear()
 
 
 @observed('worker.scheduler')
@@ -247,7 +360,9 @@ def tick() -> dict:
     with _tick_lock() as acquired:
         if not acquired:
             return {'skipped': 'outra instância executando'}
+        tick_started = time.perf_counter()
         freed: set = set()
+        profile_started = time.perf_counter()
         try:
             with tx() as conn:
                 deadlines = console_profiles.expire_deadlines(conn, n)
@@ -256,6 +371,8 @@ def tick() -> dict:
         except Exception:
             log.exception('Falha no levantamento dos prazos de adequação')
             out['profile_deadlines_error'] = True
+        finally:
+            _record_step_duration(out, 'profile_deadlines', profile_started)
 
         def _run_expire_holds():
             expired: set = set()
@@ -284,16 +401,22 @@ def tick() -> dict:
     _step(out, 'turn_budget_alerts', turn.check_budget_alerts)
     # Fora de _tick_lock e das transações/travas de reserva: apenas despacha I/O em segundo plano.
     out['inventory_refreshes'] = _step(out, 'inventory_refresh', psapp_inventory.refresh_due)
+    orphan_started = time.perf_counter()
     try:
         operational_leases.recover_orphans()
     except Exception:
         log.warning('Falha na recuperação de concessão ociosa; ciclo continua.')
         out['orphan_cleanup_error'] = True
+    finally:
+        _record_step_duration(out, 'orphan_cleanup', orphan_started)
+    prep_started = time.perf_counter()
     try:
         operational_leases.recover_preparations()
     except Exception:
         log.warning('Falha na etapa de recuperação de preparo; ciclo continua.')
         out['preparation_cleanup_error'] = True
+    finally:
+        _record_step_duration(out, 'preparation_cleanup', prep_started)
     for console_id in freed:
         _step(out, 'standby_after_cancel', console_power.standby_after_cancel, console_id)
     prepared = _step(out, 'prepare_upcoming', _prepare_upcoming, n)
@@ -304,6 +427,7 @@ def tick() -> dict:
         out['sessions_started'] = started
     with _tick_lock() as acquired:
         if not acquired:
+            _finalize_tick_metrics(out, tick_started)
             return out
 
         def _run_recompute_queue():
@@ -351,6 +475,16 @@ def tick() -> dict:
     reconciled = _step(out, 'reconcile_pending', payments.reconcile_pending)
     if 'reconcile_pending_error' not in out:
         out['reconciled'] = reconciled
+    def _reconcile_psn_operations():
+        from .routers import psn_accounts
+        with tx() as conn:
+            candidates = psn_accounts.due_recovery_ids(conn)
+        if not candidates:
+            return 0
+        return psn_accounts.reconcile_pending_actions(account_ids=candidates)
+    psn_reconciled = _step(out, 'psn_operations_reconcile', _reconcile_psn_operations)
+    if 'psn_operations_reconcile_error' not in out:
+        out['psn_operations_reconciled'] = psn_reconciled
     purged = _step(out, 'support_attachments_purge', support_attachments.purge_expired, n)
     if 'support_attachments_purge_error' not in out:
         out['support_attachments_purged'] = purged
@@ -387,6 +521,7 @@ def tick() -> dict:
     catalog = _step(out, 'title_catalog', schedule_weekly_sync)
     if 'title_catalog_error' not in out:
         out['title_catalog'] = catalog
+    _finalize_tick_metrics(out, tick_started)
     return out
 
 

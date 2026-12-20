@@ -128,6 +128,7 @@
     "psn.account_changed": 7,
     "psn.account_created": 7,
     "psn.account_deleted": 7,
+    "psn.account_operation_recovered": 7,
     "psn.app_link.*": 3,
     "psn.app_link.active": 3,
     "psn.app_link.denied": 3,
