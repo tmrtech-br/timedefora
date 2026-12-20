@@ -112,13 +112,27 @@ async function openRecoveryRoom(page: Page) {
   await page.goto('/sessoes/res-1');
 }
 
+test('desktop mantém as ações compactas e centralizadas sem rolagem lateral', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openRecoveryRoom(page);
+  const panel = page.getByRole('region', { name: 'Tivemos um problema técnico. Como prefere seguir?' });
+  const actions = panel.locator('.recovery-actions');
+  await expect(actions).toHaveCSS('justify-content', 'center');
+  await expect(actions.getByRole('button')).toHaveCount(3);
+  const refund = actions.getByRole('button', { name: /Prefiro o estorno de R\$\s*15 via Pix/ });
+  await expect(refund).toBeVisible();
+  expect((await refund.boundingBox())!.height).toBeGreaterThanOrEqual(34);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
 for (const viewport of [
   { width: 320, height: 720 },
   { width: 390, height: 844 },
   { width: 1280, height: 800 },
 ]) {
   test.describe(`${viewport.width}x${viewport.height}`, () => {
-    test.use({ viewport });
+    // Card 400 garante alvos de 44px em dispositivos de toque; desktop usa botões compactos (MEL-0112).
+    test.use({ viewport, hasTouch: true, isMobile: true });
 
     test('botões de recuperação quebram o texto sem vazar, sem sobrepor e sem rolagem horizontal', async ({ page }) => {
       await openRecoveryRoom(page);
@@ -144,6 +158,8 @@ for (const viewport of [
             scrollWidth: btn.scrollWidth,
             top: rect.top,
             bottom: rect.bottom,
+            left: rect.left,
+            right: rect.right,
             width: rect.width,
             height: rect.height,
           };
@@ -152,11 +168,12 @@ for (const viewport of [
           introBottom: intro.bottom,
           docClientWidth: document.documentElement.clientWidth,
           docScrollWidth: document.documentElement.scrollWidth,
+          overflowElements: Array.from(document.querySelectorAll('body *')).filter(node => node.getBoundingClientRect().right > document.documentElement.clientWidth + 1).map(node => `${node.tagName}.${node.className}`),
           buttons,
         };
       });
 
-      expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth);
+      expect(metrics.docScrollWidth, `Elementos fora da tela: ${metrics.overflowElements.join(', ')}`).toBeLessThanOrEqual(metrics.docClientWidth);
       expect(metrics.buttons).toHaveLength(3);
       expect(metrics.introBottom).toBeLessThanOrEqual(metrics.buttons[0].top);
 
@@ -164,11 +181,15 @@ for (const viewport of [
         expect(btn.height).toBeGreaterThanOrEqual(44);
         expect(btn.scrollHeight).toBeLessThanOrEqual(btn.clientHeight);
         expect(btn.scrollWidth).toBeLessThanOrEqual(btn.clientWidth);
-        expect(Math.abs(btn.width - metrics.buttons[0].width)).toBeLessThanOrEqual(1);
       }
 
-      for (let i = 0; i < metrics.buttons.length - 1; i++) {
-        expect(metrics.buttons[i].bottom).toBeLessThanOrEqual(metrics.buttons[i + 1].top);
+      // A MEL-0112 permite botões compactos lado a lado ou em linhas diferentes.
+      for (let i = 0; i < metrics.buttons.length; i++) {
+        for (let j = i + 1; j < metrics.buttons.length; j++) {
+          const a = metrics.buttons[i];
+          const b = metrics.buttons[j];
+          expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(true);
+        }
       }
     });
   });
