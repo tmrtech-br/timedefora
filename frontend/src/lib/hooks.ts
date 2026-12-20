@@ -8,7 +8,7 @@ const POLL_TIMEOUT_MS = 15_000;
 const monotonicNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 /** Busca dados da API com estados de carregamento/erro e atualização periódica opcional (tempo real por polling). */
-export function useApi<T>(path: string | null, intervalMs = 0, pollWhileHidden = false) {
+export function useApi<T>(path: string | null, intervalMs = 0, hiddenIntervalMs = 0) {
   const [dataState, setDataState] = useState<{ path: string | null; value: T | null }>({ path, value: null });
   const [errorState, setErrorState] = useState<{ path: string | null; value: ApiError | null }>({ path, value: null });
   const [loading, setLoading] = useState(!!path);
@@ -65,13 +65,15 @@ export function useApi<T>(path: string | null, intervalMs = 0, pollWhileHidden =
     setDataState((prev) => (prev.path === path ? prev : { path, value: null }));
     load();
     const timer = intervalMs && path ? setInterval(() => {
-      if (!request.current && (pollWhileHidden || document.visibilityState === 'visible')) load();
+      if (!request.current && (document.visibilityState === 'visible' ||
+          (hiddenIntervalMs > 0 && monotonicNow() - lastStart.current >= hiddenIntervalMs))) load();
     }, intervalMs) : undefined;
-    // Polls lentos (> 15 s): ao voltar para a aba, atualiza se a última busca já tem mais de 10 s.
+    // Com polling em segundo plano, revalida sempre que a tela volta a ficar visível.
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && !request.current && monotonicNow() - lastStart.current > 10_000) load();
+      if (document.visibilityState === 'visible' && (hiddenIntervalMs > 0 ||
+          (!request.current && monotonicNow() - lastStart.current > 10_000))) load();
     };
-    const slow = !!intervalMs && !!path && intervalMs > 15_000;
+    const slow = !!intervalMs && !!path && (intervalMs > 15_000 || hiddenIntervalMs > 0);
     if (slow) document.addEventListener('visibilitychange', onVisible);
     return () => {
       if (slow) document.removeEventListener('visibilitychange', onVisible);
@@ -79,7 +81,7 @@ export function useApi<T>(path: string | null, intervalMs = 0, pollWhileHidden =
       request.current = null;
       clearInterval(timer);
     };
-  }, [load, intervalMs, path, pollWhileHidden]);
+  }, [load, intervalMs, path, hiddenIntervalMs]);
   const data = path && dataState.path === path ? dataState.value : null;
   const error = path && errorState.path === path ? errorState.value : null;
   const effectiveLoading = !!path && (loading || dataState.path !== path);

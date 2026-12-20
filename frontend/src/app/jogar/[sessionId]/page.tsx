@@ -56,7 +56,7 @@ const END_REASON: Record<string, string> = { time_up: 'O tempo contratado termin
 function Player() {
   const { sessionId } = useParams<{ sessionId: string }>();
   const router = useRouter();
-  const { data: s, error, reload } = useApi<State>(`/sessions/${sessionId}`, 2000, true);
+  const { data: s, error, reload } = useApi<State>(`/sessions/${sessionId}`, 5000, 30000);
   const now = useServerClock(s?.server_time);
   const [token, setToken] = useState<string | null>(null);
   const [inputStatus, setInputStatus] = useState('aguardando');
@@ -97,6 +97,7 @@ function Player() {
   const [displaced, setDisplaced] = useState(false);
   const [entryFailed, setEntryFailed] = useState(false);
   const entryAttempt = useRef(false);
+  const activeConnection = useRef<string | null>(null);
   useEffect(() => {
     setTabChecked(false); setDuplicateTab(false); setDisplaced(false); entryAttempt.current = false;
     try { setToken(sessionStorage.getItem(`lp_input_${sessionId}`)); } catch { setToken(null); }
@@ -108,7 +109,7 @@ function Player() {
       if (event.data?.type === 'probe' && event.data.connection) {
         let ownConnection: string | null = null;
         try { ownConnection = sessionStorage.getItem(`lp_conn_${sessionId}`); } catch { /* armazenamento indisponível */ }
-        if (ownConnection === event.data.connection) bc.postMessage({ type: 'present', target: event.data.id });
+        if (ownConnection === event.data.connection && ownConnection === activeConnection.current) bc.postMessage({ type: 'present', target: event.data.id });
       }
       if (event.data?.type === 'present' && event.data.target === tabId) setDuplicateTab(true);
       if (event.data === 'joined') { setDisplaced(true); void reload(); }
@@ -116,7 +117,7 @@ function Player() {
     let storedConnection: string | null = null;
     try { storedConnection = sessionStorage.getItem(`lp_conn_${sessionId}`); } catch { /* armazenamento indisponível */ }
     bc.postMessage({ type: 'probe', id: tabId, connection: storedConnection });
-    const timer = window.setTimeout(() => setTabChecked(true), 500);
+    const timer = window.setTimeout(() => setTabChecked(true), 250);
     return () => { window.clearTimeout(timer); bc.close(); if (channel.current === bc) channel.current = null; };
   }, [sessionId, reload]);
   // Sessão contínua: a próxima reserva do jogador (mesmo jogo e console) começou logo em seguida. Entra nela sozinho.
@@ -157,6 +158,7 @@ function Player() {
   const [myConnection, setMyConnection] = useState<string | null>(null);
   useEffect(() => { try { setMyConnection(sessionStorage.getItem(`lp_conn_${sessionId}`)); } catch { setMyConnection(null); } }, [sessionId]);
   const takenOver = displaced || (!!s && s.status === 'active' && !!myConnection && !!s.connection_id && s.connection_id !== myConnection);
+  activeConnection.current = !takenOver && s?.status === 'active' && s.connection_id === myConnection ? myConnection : null;
   useEffect(() => {
     if (!tabChecked || !s || s.status !== 'active' || !s.reservation_id || entryAttempt.current) return;
     if (token && !duplicateTab) return;
@@ -441,7 +443,7 @@ function Player() {
       {showReconnectBanner && <Alert kind="warn"><span role="status"><b>{banner.title}</b>. {banner.body}</span></Alert>}
       {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
         Parte do tempo perdido não coube nesta sessão. Ao encerrar, você poderá remarcar ou pedir o estorno proporcional na sua reserva.</Alert>}
-      {takenOver && <Alert kind="warn"><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
+      {takenOver && <Alert kind="warn" dismissible={false}><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
         <button className="btn sm" disabled={reclaiming} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button></span></Alert>}
 
       {ended && (continuing || s.continued_by) ? (
@@ -503,7 +505,7 @@ function Player() {
                     diagVideo={diagVideo} reportVideoDiag={diagVideo && isStaff} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
-                  {!token && <p>{entryFailed ? 'Não foi possível abrir o jogo nesta tela. ' : 'Preparando o jogo nesta tela. '}{s.status === 'active' && s.reservation_id
+                  {!token && <p role="status">{entryFailed ? 'Não foi possível abrir o jogo nesta tela. ' : 'Preparando o jogo nesta tela. '}{s.status === 'active' && s.reservation_id
                     ? <button className="btn sm" disabled={reclaiming} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button>
                     : <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button>}</p>}</div>}
               {touchMode && !s.simulated && (

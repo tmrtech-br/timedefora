@@ -33,22 +33,31 @@ test('nova aba duplicada assume a mesma sessão e Jogar aqui devolve o controle'
   await expect.poll(() => joins).toBe(3);
   await expect(second.getByText('Esta sessão foi aberta em', { exact: false })).toBeVisible();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('lp_conn_sess455'))).toBe('conn-3');
+  const displacedCopyPromise = second.waitForEvent('popup');
+  await second.evaluate(() => window.open('/jogar/sess455', '_blank'));
+  const displacedCopy = await displacedCopyPromise;
+  await expect(displacedCopy.getByText('Esta sessão foi aberta em', { exact: false })).toBeVisible();
+  await displacedCopy.waitForTimeout(1200);
+  expect(joins).toBe(3);
+  await displacedCopy.close();
   await page.reload();
   await expect(page.getByText('Stream simulado')).toBeVisible();
   await page.waitForTimeout(800);
   expect(joins).toBe(3);
 });
 
-test('aba em segundo plano detecta conexão de outro aparelho', async ({ page }) => {
+test('aba oculta consulta devagar e atualiza imediatamente ao voltar', async ({ page }) => {
   let connection = 'conn-old';
+  let stateRequests = 0;
   await page.addInitScript(() => {
     sessionStorage.setItem('lp_input_sess-hidden', 'token-old');
     sessionStorage.setItem('lp_conn_sess-hidden', 'conn-old');
-    Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
   });
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     const now = Date.now();
+    if (path.endsWith('/sessions/sess-hidden')) stateRequests++;
     const json = path.endsWith('/me/session') ? { authenticated: true, user: { id: 'u1', roles: ['user'] } }
       : path.endsWith('/maintenance') ? { state: 'off' }
       : path.endsWith('/sessions/sess-hidden') ? { id: 'sess-hidden', status: 'active', game: 'Jogo', console: 'PS5',
@@ -60,6 +69,13 @@ test('aba em segundo plano detecta conexão de outro aparelho', async ({ page })
   });
   await page.goto('/jogar/sess-hidden');
   await expect(page.getByText('Stream simulado')).toBeVisible();
+  const initialRequests = stateRequests;
   connection = 'conn-new';
-  await expect(page.getByText('Esta sessão foi aberta em', { exact: false })).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(6500);
+  expect(stateRequests).toBe(initialRequests);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.getByText('Esta sessão foi aberta em', { exact: false })).toBeVisible({ timeout: 3000 });
 });
