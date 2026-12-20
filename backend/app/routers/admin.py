@@ -2192,6 +2192,7 @@ def coupons(p: Principal = Depends(OPERATOR)):
 def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
     try:
         with tx() as conn:
+            scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes)
             return jsonable(insert(conn, 'coupons', {**body.model_dump(), 'code': body.code.strip().upper(), 'created_by': p.user_id}))
     except psycopg.errors.UniqueViolation:
         raise conflict('code_taken', 'Código de cupom já existe.')
@@ -2614,7 +2615,7 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
             raise unprocessable('owner_decision_required', 'Informe a causa e justifique a decisão do incidente.')
         compensation = 'refund' if owned and body.owner_fault == 'renter' else body.compensation
         if owned and body.owner_approved_cents is not None:
-            ceiling = (r['total_cents'] * r['owner_share_bps'] + 5000) // 10000
+            ceiling = (owner_settlements.settlement_base(r) * r['owner_share_bps'] + 5000) // 10000
             if body.owner_fault != 'console' or body.owner_approved_cents > ceiling:
                 raise unprocessable('invalid_settlement_amount', 'O valor aprovado deve respeitar a parcela da reserva e a causa do incidente.')
         refund = one(conn, "select * from refunds where incident_id=%s and status <> 'failed'", (iid,))

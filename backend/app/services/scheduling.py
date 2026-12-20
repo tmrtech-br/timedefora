@@ -536,7 +536,35 @@ def offered_minutes(conn, game: dict, consoles: list[dict] | None = None) -> lis
     return [offers[minutes] for minutes in sorted(offers)]
 
 
-def apply_coupon(conn, code: str | None, user_id, game_id, minutes: int, price: int) -> tuple[dict | None, int]:
+def platform_cut(price: int, owner_share_bps: int) -> int:
+    """O que sobra para a plataforma depois da parte do proprietário sobre o preço cheio."""
+    return price - (price * owner_share_bps + 5000) // 10000
+
+
+def check_new_coupon(conn, discount_type: str, value: int, game_id, min_minutes: int | None) -> None:
+    """Recusa na criação o cupom que ultrapassa a parte da plataforma (a aplicação confere o preço real)."""
+    st = get_settings(conn)
+    share = int(st['owner_share_bps'])
+    if discount_type == 'percent':
+        if value * 100 > 10000 - share:
+            raise unprocessable('invalid_coupon', 'O desconto não pode ser maior que a parte da plataforma: '
+                                f'no máximo {(10000 - share) // 100}%.')
+        return
+    if discount_type != 'fixed':
+        return
+    games = conn.execute('select * from games where %s::uuid is null or id=%s', (game_id, game_id)).fetchall()
+    lowest = max(MINIMUM_BOOKING_MINUTES, min_minutes or 0)
+    per_minute = int(st['booking_rate_cents_per_minute'])
+    prices = [offer['price_cents'] for game in games for offer in offered_minutes(conn, game) if offer['minutes'] >= lowest]
+    prices += [per_minute * game['max_minutes'] for game in games if per_minute and game['max_minutes'] >= lowest]
+    # Sem preço cadastrado não há o que comparar.
+    if prices and value > platform_cut(max(prices), share):
+        raise unprocessable('invalid_coupon', 'O desconto não pode ser maior que a parte da plataforma: '
+                            f'no máximo {timeutil.money(platform_cut(max(prices), share))}.')
+
+
+def apply_coupon(conn, code: str | None, user_id, game_id, minutes: int, price: int,
+                 owner_share_bps: int | None = None) -> tuple[dict | None, int]:
     if not code:
         return None, 0
     n = timeutil.now()
@@ -554,7 +582,11 @@ def apply_coupon(conn, code: str | None, user_id, game_id, minutes: int, price: 
     if mine >= c['per_user_limit']:
         raise unprocessable('invalid_coupon', 'Você já utilizou este cupom.')
     disc = price * c['discount_value'] // 100 if c['discount_type'] == 'percent' else c['discount_value']
-    return c, min(price, disc)
+    disc = min(price, disc)
+    if owner_share_bps is not None and disc > platform_cut(price, owner_share_bps):
+        raise unprocessable('invalid_coupon', 'Cupom não pode ser usado neste pacote: o desconto é maior que a parte da '
+                            f'plataforma (máximo de {timeutil.money(platform_cut(price, owner_share_bps))}).')
+    return c, disc
 
 
 # ------------------------------------------------------------------ reservas
@@ -631,7 +663,8 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
         raise conflict('slot_unavailable' if mode == 'scheduled' else 'no_availability',
                        explain_unavailable(conn, game['id'], minutes, mode, start_at,
                                            target_date=target_date, daily=(mode == 'queue')))
-    coupon, discount = apply_coupon(conn, coupon_code, user.user_id, game['id'], minutes, pkg['price_cents'])
+    coupon, discount = apply_coupon(conn, coupon_code, user.user_id, game['id'], minutes, pkg['price_cents'],
+                                    st['owner_share_bps'] if inventory['owner_user_id'] else None)
     try:
         with conn.transaction():
             owner_terms.require_sale_acceptance(conn, inventory['owner_user_id'])
