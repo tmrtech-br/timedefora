@@ -86,7 +86,7 @@ class Database:
         # SQLite não possui advisory locks; a concorrência real é coberta na suíte PostgreSQL.
         if sql == 'select pg_advisory_xact_lock_shared(%s)':
             return self.db.execute('select 1')
-        sql = re.sub(r' for (?:update|share)(?: of [a-z, ]+)?$', '', sql.strip(), flags=re.I)
+        sql = re.sub(r' for (?:no key update|update|share)(?: of [a-z, ]+)?$', '', sql.strip(), flags=re.I)
         sql = sql.replace('=any(', '= any(')
         sql = sql.replace("'true'::jsonb", "'true'")
         sql = sql.replace("clock_timestamp()-interval '5 minutes'", 'inventory_cutoff()')
