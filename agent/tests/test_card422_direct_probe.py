@@ -7,7 +7,7 @@ from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from fastapi.testclient import TestClient
 
 from consoleagent.config import AgentConfig
-from consoleagent.probe import DirectProbes, strip_relay_candidates
+from consoleagent.probe import DirectProbes, candidate_summary, same_network, strip_relay_candidates
 from consoleagent.server import create_app
 
 
@@ -140,7 +140,7 @@ async def test_unconfirmed_probe_logs_reason_without_addresses(caplog):
     finally:
         await browser.close()
     text = caplog.text
-    assert 'sem confirmação' in text and 'ice=' in text and 'conexão=' in text and 'host=' in text
+    assert 'sem confirmação' in text and 'ice=' in text and 'conexão=' in text and 'host/' in text
     assert not re.search(r'\d+\.\d+\.\d+\.\d+|\.local|a=candidate|ice-pwd', text)
 
 
@@ -157,3 +157,42 @@ async def test_confirmed_probe_logs_nothing(caplog):
     finally:
         await browser.close()
     assert 'sem confirmação' not in caplog.text
+
+
+ADDRESS = r'\d+\.\d+\.\d+\.\d+|[0-9a-f]{1,4}:[0-9a-f]{0,4}:|\.local|a=candidate'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('answered', [False, True])
+async def test_unconfirmed_log_tells_whether_browser_checks_arrived(caplog, answered):
+    probes = DirectProbes([])
+    browser, _ = await browser_offer()  # nunca envia o código
+    try:
+        answer = await probes.offer('p1', browser.localDescription.sdp)
+        if answered:
+            await browser.setRemoteDescription(RTCSessionDescription(answer, 'answer'))
+            await wait_for(lambda: probes.peers['p1']['pc'].connectionState == 'connected')
+        await probes.close('p1')
+    finally:
+        await browser.close()
+    text = caplog.text
+    received = int(re.search(r'pedidos do navegador recebidos=(\d+)', text).group(1))
+    assert (received > 0) is answered
+    assert 'navegador={' in text and 'agente={' in text and 'host/ipv' in text and 'pares={' in text
+    assert ('sucesso' in text) is answered
+    assert not re.search(ADDRESS, text.split('sem confirmação', 1)[1])
+
+
+def test_network_summary_compares_both_sides_without_addresses():
+    def sdp(*rows):
+        return ''.join(f'a=candidate:1 1 udp 1 {address} 5000 typ {kind}\r\n' for address, kind in rows)
+
+    browser = sdp(('0f1e2d3c-1111-2222-3333-444455556666.local', 'host'), ('203.0.113.7', 'srflx'),
+                  ('2001:db8:1:2::10', 'srflx'))
+    agent = sdp(('192.168.0.10', 'host'), ('2001:db8:1:2::20', 'host'), ('203.0.113.7', 'srflx'))
+    assert candidate_summary(browser) == {'mdns': 1, 'srflx/ipv4': 1, 'srflx/ipv6': 1}
+    assert candidate_summary(agent) == {'host/ipv4': 1, 'host/ipv6': 1, 'srflx/ipv4': 1}
+    assert same_network(browser, agent) == {'mesmo_ipv4_publico': 'sim', 'mesmo_prefixo_ipv6': 'sim'}
+    other = sdp(('198.51.100.9', 'srflx'), ('2001:db8:9:9::1', 'srflx'))
+    assert same_network(other, agent) == {'mesmo_ipv4_publico': 'não', 'mesmo_prefixo_ipv6': 'não'}
+    assert same_network('', agent) == {'mesmo_ipv4_publico': 'indeterminado', 'mesmo_prefixo_ipv6': 'indeterminado'}
