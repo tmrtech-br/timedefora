@@ -267,6 +267,20 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-height: 740px) and (min-width: 901px) { .content { grid-template-rows: max-content; align-content: start; } #vista-geral { height: auto; grid-template-rows: auto auto auto clamp(180px, 30vh, 240px); } }
 @media (max-width: 900px) { .app { height: auto; min-height: 100vh; grid-template-rows: auto; } .shell { grid-template-columns: 1fr; } .side { position: static; max-height: none; } .content { overflow: visible; } #vista-geral { height: auto; grid-template-rows: auto; } .logs { height: clamp(240px, 42vh, 380px); } .crow { grid-template-columns: 9px minmax(0, 1fr) auto; } .crow .met { display: none; } .services { grid-template-columns: 1fr; } .pcrow { grid-template-columns: 1fr; } .heads { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .app { padding: 12px 10px 16px; } }
+/* ---- menus Testes e Backup (cards 451 e 452) ---- */
+.sub-note { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.tgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; min-width: 0; }
+.f-lbl { display: block; margin: 8px 0 4px; color: var(--muted); font-size: 12.5px; }
+.f-in { width: 100%; background: #0e0b1e; border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; color: var(--text); font: inherit; font-size: 13.5px; }
+.f-in:focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; }
+.bak-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.bak-tabs button[aria-selected='true'] { background: rgba(177, 60, 255, .24); border-color: rgba(177, 60, 255, .55); font-weight: 600; }
+.bak-tab[hidden] { display: none; }
+.tlog { max-height: 260px; min-height: 120px; }
+.plano-box { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line2); background: #0f0c20; display: grid; gap: 8px; }
+.res-msg { margin: 6px 0 0; font-size: 13px; color: var(--muted); white-space: pre-line; }
+.res-msg.ok { color: #a5f5c6; } .res-msg.erro { color: #ffb3ba; } .res-msg.aviso { color: #ffe0a0; }
+.git-files { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: #0a0816; border: 1px solid var(--line); max-height: 140px; overflow: auto; font: 12px/1.45 'Cascadia Mono', Consolas, monospace; color: var(--muted); white-space: pre-wrap; }
 </style>
 </head>
 <body>
@@ -309,6 +323,8 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
       <button class="nav-item" type="button" data-v="consoles"><svg class="i"><use href="#i-gamepad"/></svg><span class="nm">Consoles</span><span class="mini" id="nav-cont"></span></button>
       <button class="nav-item" type="button" data-v="agentes"><svg class="i"><use href="#i-server"/></svg><span class="nm">Agentes</span></button>
       <button class="nav-item" type="button" data-v="instalacao"><svg class="i"><use href="#i-wrench"/></svg><span class="nm">Instalação</span><span class="mini" id="nav-inst"></span></button>
+      <button class="nav-item" type="button" data-v="testes"><svg class="i"><use href="#i-gauge"/></svg><span class="nm">Testes</span><span class="mini" id="nav-tst"></span></button>
+      <button class="nav-item" type="button" data-v="backup"><svg class="i"><use href="#i-folder"/></svg><span class="nm">Backup</span></button>
     </nav>
     <div class="content">
       <div id="vista-geral" class="vista">
@@ -415,6 +431,148 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
         <section class="block" aria-labelledby="h-chk">
           <h2 id="h-chk">O que foi verificado</h2>
           <div id="inst-itens"><p class="dd">Clique em “Verificar agora”.</p></div>
+        </section>
+      </div>
+      <div id="vista-testes" class="vista" hidden>
+        <div>
+          <h2 style="margin:0;font-size:16px">Testes locais</h2>
+          <p class="sub-note">Acompanhe a verificação antes de enviar alterações.</p>
+        </div>
+        <div class="aviso-box" id="tst-aviso" role="status">A execução só começa quando a ausência de sessão for verificada. Uma verificação indisponível bloqueia o início.</div>
+        <section class="block" aria-labelledby="h-tst-exec">
+          <h2 id="h-tst-exec">Execução local <span class="tag" id="tst-tag"></span></h2>
+          <label class="f-lbl" for="tst-worktree">Worktree de desenvolvimento (nunca produção)</label>
+          <input id="tst-worktree" class="f-in" type="text" placeholder="Ex.: E:\LocadoraOnline\_worktrees\minha-branch" spellcheck="false">
+          <dl class="heads">
+            <div><dt>Estado</dt><dd id="tst-estado">Aguardando</dd></div>
+            <div><dt>Etapa</dt><dd id="tst-etapa">—</dd></div>
+            <div><dt>Tempo decorrido</dt><dd id="tst-tempo">00:00</dd></div>
+            <div><dt>Resultado</dt><dd id="tst-resultado">—</dd></div>
+          </dl>
+          <p class="dd" id="tst-msg" style="margin:4px 0 0">Pausar solicita uma pausa segura entre etapas.</p>
+          <ul class="passos" id="tst-etapas" aria-label="Etapas dos testes locais"></ul>
+          <div class="actions">
+            <button class="btn primary" id="btn-tst-iniciar" type="button"><svg class="i"><use href="#i-play"/></svg>Iniciar teste</button>
+            <button class="btn" id="btn-tst-pausar" type="button" disabled><svg class="i"><use href="#i-pause"/></svg>Pausar</button>
+            <button class="btn" id="btn-tst-retomar" type="button" hidden>Retomar</button>
+            <button class="btn danger" id="btn-tst-parar" type="button" disabled><svg class="i"><use href="#i-stop"/></svg>Parar</button>
+            <button class="btn sm" id="btn-tst-guarda" type="button">Verificar sessão</button>
+          </div>
+        </section>
+        <div class="tgrid">
+          <section class="block" aria-labelledby="h-tst-log">
+            <h2 id="h-tst-log">Registro da execução</h2>
+            <pre class="logview tlog" id="tst-log" tabindex="0" aria-label="Linhas do teste local">Nenhuma execução iniciada.</pre>
+            <div id="tst-hist" class="dd" style="font-size:12px"></div>
+          </section>
+          <section class="block" aria-labelledby="h-actions">
+            <h2 id="h-actions">GitHub Actions</h2>
+            <strong id="act-rotulo">Minutos restantes: indisponível</strong>
+            <p class="dd" id="act-detalhe" style="margin:0">Depende do acesso à cobrança e do plano da conta.</p>
+            <div class="actions"><button class="btn sm" id="btn-act-ver" type="button">Atualizar</button></div>
+          </section>
+        </div>
+        <section class="block" aria-labelledby="h-git">
+          <h2 id="h-git">Enviar alterações <span class="tag" id="git-tag"></span></h2>
+          <p class="dd" style="margin:0">Revise branch, arquivos e testes. Correções comuns seguem em blocos de 3 a 6; urgente pode ir sozinho.</p>
+          <div id="git-info" class="plano-box">
+            <p class="dd" style="margin:0">Clique em “Atualizar estado Git” para conferir destino, branch e arquivos.</p>
+          </div>
+          <label class="f-lbl" for="git-branch-in">Nova branch (nunca main)</label>
+          <input id="git-branch-in" class="f-in" type="text" placeholder="Ex.: fase4/googleai-451" spellcheck="false">
+          <label class="f-lbl" for="git-pr-titulo">Título do Pull Request</label>
+          <input id="git-pr-titulo" class="f-in" type="text" placeholder="Ex.: Bloco cards 451/452: testes e backup no painel">
+          <label class="f-lbl" for="git-pr-desc">Resumo do PR (opcional)</label>
+          <input id="git-pr-desc" class="f-in" type="text" placeholder="Resumo das alterações validadas">
+          <label class="chk" style="margin-top:6px"><input type="checkbox" id="git-urgente">PR urgente (somente com motivo sucinto e confirmação explícita)</label>
+          <div id="git-urgente-box" hidden>
+            <label class="f-lbl" for="git-urgente-motivo">Motivo urgente (sem detalhes exploráveis)</label>
+            <input id="git-urgente-motivo" class="f-in" type="text" placeholder="Ex.: Produção indisponível">
+          </div>
+          <div class="actions" style="margin-top:8px">
+            <button class="btn sm" id="btn-git-ver" type="button">Atualizar estado Git</button>
+            <button class="btn" id="btn-git-branch" type="button">Criar branch</button>
+            <button class="btn" id="btn-git-push" type="button">Enviar ao GitHub</button>
+            <button class="btn primary" id="btn-git-pr" type="button">Abrir PR</button>
+          </div>
+          <p id="git-msg" class="res-msg" role="status" aria-live="polite"></p>
+        </section>
+      </div>
+      <div id="vista-backup" class="vista" hidden>
+        <div>
+          <h2 style="margin:0;font-size:16px">Backup e restauração</h2>
+          <p class="sub-note">Crie, verifique e restaure backups neste painel.</p>
+        </div>
+        <div class="aviso-box">O banco de dados na nuvem não está incluído. O modo Full exige que o Orca esteja fechado.</div>
+        <div class="block">
+          <div class="bak-tabs" role="tablist" aria-label="Operações de backup">
+            <button class="btn" type="button" role="tab" aria-selected="true" data-btab="criar">Criar backup</button>
+            <button class="btn" type="button" role="tab" aria-selected="false" data-btab="restaurar">Restaurar</button>
+            <button class="btn" type="button" role="tab" aria-selected="false" data-btab="verificar">Verificar</button>
+            <button class="btn" type="button" role="tab" aria-selected="false" data-btab="historico">Histórico</button>
+          </div>
+        </div>
+        <section class="block bak-tab" id="btab-criar" role="tabpanel">
+          <h2>Criar backup</h2>
+          <p class="dd" style="margin:0">Escolha o conteúdo e o destino local ou externo. A senha será necessária para recuperar os arquivos.</p>
+          <label class="f-lbl" for="bak-modo-criar">Modo</label>
+          <select id="bak-modo-criar" class="f-in"><option value="sistema">Sistema</option><option value="full">Full — inclui Orca</option></select>
+          <label class="f-lbl" for="bak-raiz-criar">Pasta do Time de Fora</label>
+          <input id="bak-raiz-criar" class="f-in" type="text" value="E:\LocadoraOnline" spellcheck="false">
+          <label class="f-lbl" for="bak-destino">Destino</label>
+          <input id="bak-destino" class="f-in" type="text" placeholder="Escolha uma pasta local ou disco externo" spellcheck="false">
+          <label class="f-lbl" for="bak-senha-criar">Senha do backup (mínimo 12 caracteres)</label>
+          <input id="bak-senha-criar" class="f-in" type="password" autocomplete="new-password" placeholder="Senha usada apenas em memória">
+          <p class="dd" style="margin:4px 0 0">Sistema inclui os arquivos do Time de Fora. Full inclui também dados do Orca e exige que ele esteja fechado.</p>
+          <div class="actions"><button class="btn primary" id="btn-bak-criar" type="button">Criar backup</button></div>
+          <p id="bak-criar-res" class="res-msg" role="status" aria-live="polite"></p>
+        </section>
+        <section class="block bak-tab" id="btab-restaurar" role="tabpanel" hidden>
+          <h2>Restaurar backup</h2>
+          <p class="dd" style="margin:0">O arquivo será verificado antes da gravação. Confira arquivos a substituir e preservados antes de confirmar.</p>
+          <label class="f-lbl" for="bak-modo-restaurar">Modo</label>
+          <select id="bak-modo-restaurar" class="f-in"><option value="sistema">Sistema</option><option value="full">Full — exige Orca fechado</option></select>
+          <label class="f-lbl" for="bak-raiz-restaurar">Pasta do Time de Fora</label>
+          <input id="bak-raiz-restaurar" class="f-in" type="text" value="E:\LocadoraOnline" spellcheck="false">
+          <label class="f-lbl" for="bak-arquivo-restaurar">Arquivo de backup</label>
+          <input id="bak-arquivo-restaurar" class="f-in" type="text" placeholder="Caminho completo do arquivo .tdfbackup ou pasta" spellcheck="false">
+          <label class="f-lbl" for="bak-senha-restaurar">Senha do backup</label>
+          <input id="bak-senha-restaurar" class="f-in" type="password" autocomplete="off" placeholder="Senha usada apenas em memória">
+          <p class="dd" style="margin:4px 0 0">Algumas etapas podem exigir permissões adicionais. O painel não faz auto-elevação e não inicia serviços sem confirmação explícita.</p>
+          <div class="actions"><button class="btn primary" id="btn-bak-conferir" type="button">Conferir restauração</button></div>
+          <div id="bak-plano" class="plano-box" hidden>
+            <div id="bak-plano-texto" class="dd"></div>
+            <label class="chk"><input type="checkbox" id="bak-confirma-restaurar">Confirmo substituir arquivos existentes conforme o plano conferido</label>
+            <label class="chk" id="lbl-bak-segredos" hidden><input type="checkbox" id="bak-confirma-segredos">Sobrescrever segredos (.dpapi) mais novos neste PC</label>
+            <label class="chk"><input type="checkbox" id="bak-confirma-servicos">Iniciar serviços após restaurar (somente sem sessão ativa)</label>
+            <label class="chk"><input type="checkbox" id="bak-confirma-api" disabled>Consultar API local após iniciar serviços</label>
+            <div class="actions"><button class="btn danger" id="btn-bak-restaurar" type="button" disabled>Executar restauração confirmada</button></div>
+          </div>
+          <ul class="passos" id="bak-etapas" aria-label="Etapas da restauração"></ul>
+          <p id="bak-restaurar-res" class="res-msg" role="status" aria-live="polite"></p>
+        </section>
+        <section class="block bak-tab" id="btab-verificar" role="tabpanel" hidden>
+          <h2>Verificar backup</h2>
+          <p class="dd" style="margin:0">Confira senha, integridade e compatibilidade antes de restaurar, sem gravar os arquivos recuperados.</p>
+          <label class="f-lbl" for="bak-modo-verificar">Modo</label>
+          <select id="bak-modo-verificar" class="f-in"><option value="sistema">Sistema</option><option value="full">Full — exige Orca fechado</option></select>
+          <label class="f-lbl" for="bak-raiz-verificar">Pasta do Time de Fora</label>
+          <input id="bak-raiz-verificar" class="f-in" type="text" value="E:\LocadoraOnline" spellcheck="false">
+          <label class="f-lbl" for="bak-arquivo-verificar">Arquivo de backup</label>
+          <input id="bak-arquivo-verificar" class="f-in" type="text" placeholder="Caminho completo do arquivo .tdfbackup ou pasta" spellcheck="false">
+          <label class="f-lbl" for="bak-senha-verificar">Senha do backup</label>
+          <input id="bak-senha-verificar" class="f-in" type="password" autocomplete="off" placeholder="Senha usada apenas em memória">
+          <div class="actions"><button class="btn primary" id="btn-bak-verificar" type="button">Verificar arquivo</button></div>
+          <p id="bak-verif-res" class="res-msg" role="status" aria-live="polite"></p>
+        </section>
+        <section class="block bak-tab" id="btab-historico" role="tabpanel" hidden>
+          <h2>Histórico</h2>
+          <div class="actions"><button class="btn sm" id="btn-bak-hist" type="button">Atualizar histórico</button></div>
+          <div id="bak-hist-corpo"><p class="dd">Nenhuma operação registrada ainda.</p></div>
+        </section>
+        <section class="block">
+          <h2 style="font-size:14px">Recuperação em outro PC</h2>
+          <p class="dd" style="margin:0">O aplicativo independente Backup e Restauração continua disponível para recuperar um PC limpo, mesmo sem este painel.</p>
         </section>
       </div>
     </div>
@@ -564,9 +722,12 @@ function irPara(v, nome) {
   vista = v; if (nome) escolhido = nome;
   $('#vista-geral').hidden = v !== 'geral'; $('#vista-console').hidden = v !== 'consoles';
   $('#vista-agentes').hidden = v !== 'agentes'; $('#vista-instalacao').hidden = v !== 'instalacao';
+  $('#vista-testes').hidden = v !== 'testes'; $('#vista-backup').hidden = v !== 'backup';
   if (v === 'agentes') carregarAgentes();
   if (v === 'instalacao' && !instCarregado) verificarInstalacao();
   if (v === 'instalacao') requestAnimationFrame(ajustarListaInst);
+  if (v === 'testes') { carregarTestes(false); carregarGit(); carregarActions(); }
+  if (v === 'backup') carregarHistoricoBackup();
   if (v === 'consoles' && escolhido) $('#combo-in').value = escolhido;
   if (estado) { pintarMenu(consolesDe(estado)); pintarVistaConsole(); }
   window.scrollTo({ top: 0 });
@@ -995,6 +1156,306 @@ $('#btn-resumo').addEventListener('click', async () => {
   catch { toast('Não foi possível copiar o resumo.', 'erro'); }
 });
 $('#btn-pasta').addEventListener('click', () => api('/api/abrir-pasta', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => toast('Não foi possível abrir a pasta.', 'erro')));
+
+/* ---- Testes locais, Git/PR e Backup (cards 451 e 452) ---- */
+async function postSeguro(path, payload) {
+  const r = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Painel-Request': '1' },
+    body: JSON.stringify(payload || {}),
+  });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+function fmtMMSS(seg) {
+  const s = Math.max(0, Math.floor(Number(seg) || 0));
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+const EST_TST = {
+  aguardando: 'Aguardando', rodando: 'Rodando', pausando: 'Pausando…', pausado: 'Pausado',
+  aprovado: 'Aprovado', falhou: 'Falhou', cancelado: 'Cancelado',
+  bloqueado_sessao: 'Bloqueado (sessão)', bloqueado_indisponivel: 'Bloqueado (verificação)',
+  interrompido_sessao: 'Interrompido (sessão)', interrompido_indisponivel: 'Interrompido (verificação)',
+  supervisao_perdida: 'Supervisão perdida', erro: 'Erro',
+};
+const EST_ETAPA = { pendente: 'Na fila', rodando: 'Rodando…', passou: 'Passou', falhou: 'Falhou', interrompido: 'Interrompida', cancelado: 'Cancelada' };
+let tstTimer = null, bakPlanoOk = false, bakPlanoId = '';
+
+function pintarTestes(d) {
+  if (!$('#tst-worktree').value && d.worktree) $('#tst-worktree').value = d.worktree;
+  $('#tst-estado').textContent = EST_TST[d.estado] || d.estado || 'Aguardando';
+  $('#tst-etapa').textContent = d.etapa_atual || '—';
+  $('#tst-tempo').textContent = fmtMMSS(d.tempo_decorrido_s);
+  $('#tst-resultado').textContent = d.resultado || '—';
+  $('#tst-msg').textContent = d.mensagem || 'Pausar solicita uma pausa segura entre etapas.';
+  $('#nav-tst').textContent = (d.estado === 'rodando' || d.estado === 'pausando') ? '●' : '';
+  const g = d.guarda || {};
+  $('#tst-tag').textContent = g.status === 'idle' ? 'Sem sessão ativa' : (g.status === 'active' ? 'Sessão ativa' : 'Verificação pendente/indisponível');
+  $('#tst-tag').className = 'tag ' + (g.status === 'idle' ? 'on' : 'alerta');
+  const motivos = (g.reasons || []).length ? ' (' + g.reasons.join('; ') + ')' : '';
+  $('#tst-aviso').textContent = 'A execução só começa quando a ausência de sessão for verificada. Uma verificação indisponível bloqueia o início.' + (g.status && g.status !== 'idle' ? ' Estado atual: ' + g.status + motivos + '.' : '');
+  $('#btn-tst-iniciar').disabled = !d.pode_iniciar;
+  $('#btn-tst-pausar').disabled = !d.pode_pausar;
+  $('#btn-tst-retomar').hidden = !d.pode_retomar;
+  $('#btn-tst-retomar').disabled = !d.pode_retomar;
+  $('#btn-tst-parar').disabled = !d.pode_parar;
+  const clsMap = { passou: 'ok', falhou: 'falhou', rodando: 'rodando', interrompido: 'atencao', cancelado: 'atencao' };
+  $('#tst-etapas').innerHTML = (d.etapas || []).map((e) =>
+    '<li class="' + (clsMap[e.estado] || '') + '"><span class="est">' + esc(EST_ETAPA[e.estado] || e.estado) + '</span><span>' + esc(e.nome) +
+    (e.duracao_s ? ' (' + fmt(e.duracao_s) + ' s)' : '') + (e.detalhe ? ' — ' + esc(e.detalhe) : '') + '</span></li>'
+  ).join('');
+  const logEl = $('#tst-log');
+  if (!(d.linhas || []).length) {
+    logEl.textContent = 'Nenhuma execução iniciada.';
+  } else {
+    logEl.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (const ln of d.linhas) { const s = document.createElement('span'); s.className = 'ln ' + (ln.n || 'info'); s.textContent = ln.t; frag.appendChild(s); }
+    logEl.appendChild(frag);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  const hist = (d.historico || []).slice(0, 5);
+  $('#tst-hist').textContent = hist.length ? 'Histórico recente: ' + hist.map((h) => (h.resultado || h.estado) + ' (' + fmtMMSS(h.tempo_decorrido_s) + ')').join(' · ') : '';
+  clearTimeout(tstTimer);
+  if (d.estado === 'rodando' || d.estado === 'pausando') tstTimer = setTimeout(() => carregarTestes(false), 1500);
+}
+async function carregarTestes(verificar) {
+  try {
+    const wt = $('#tst-worktree').value.trim();
+    const qs = (verificar ? '?verificar=1' : '?verificar=0') + (wt ? '&worktree=' + encodeURIComponent(wt) : '');
+    pintarTestes(await api('/api/testes' + qs));
+  } catch { /* aguarda próxima consulta */ }
+}
+$('#btn-tst-guarda').addEventListener('click', () => carregarTestes(true));
+$('#btn-tst-iniciar').addEventListener('click', async () => {
+  try {
+    const r = await postSeguro('/api/testes/iniciar', { worktree: $('#tst-worktree').value.trim() });
+    toast(r.mensagem || (r.ok ? 'Testes iniciados.' : 'Bloqueado.'), r.ok ? 'ok' : 'erro');
+    carregarTestes(false);
+  } catch { toast('Não foi possível iniciar os testes.', 'erro'); }
+});
+$('#btn-tst-pausar').addEventListener('click', async () => {
+  try { const r = await postSeguro('/api/testes/pausar', {}); toast(r.mensagem, r.ok ? 'ok' : 'erro'); carregarTestes(false); }
+  catch { toast('Não foi possível solicitar pausa.', 'erro'); }
+});
+$('#btn-tst-retomar').addEventListener('click', async () => {
+  try { const r = await postSeguro('/api/testes/retomar', {}); toast(r.mensagem, r.ok ? 'ok' : 'erro'); carregarTestes(false); }
+  catch { toast('Não foi possível retomar os testes.', 'erro'); }
+});
+$('#btn-tst-parar').addEventListener('click', async () => {
+  if (!(await confirmar('Parar testes locais?', 'Encerra somente a árvore de processos iniciada por esta execução de testes.', 'Parar'))) return;
+  try { const r = await postSeguro('/api/testes/parar', {}); toast(r.mensagem, r.ok ? 'ok' : 'erro'); carregarTestes(false); }
+  catch { toast('Não foi possível parar os testes.', 'erro'); }
+});
+
+/* ---- Git, PR e Actions ---- */
+async function carregarActions() {
+  try {
+    const wt = $('#tst-worktree').value.trim();
+    const d = await api('/api/actions' + (wt ? '?worktree=' + encodeURIComponent(wt) : ''));
+    $('#act-rotulo').textContent = d.rotulo || 'Minutos restantes: indisponível';
+    $('#act-detalhe').textContent = d.detalhe || 'Depende do acesso à cobrança e do plano da conta.';
+  } catch { $('#act-rotulo').textContent = 'Minutos restantes: indisponível'; }
+}
+function pintarGit(d) {
+  const box = $('#git-info'), tag = $('#git-tag');
+  if (!d.ok) {
+    tag.textContent = 'Indisponível'; tag.className = 'tag alerta';
+    box.innerHTML = '<p class="dd" style="margin:0">' + esc(d.mensagem || 'Não foi possível ler o worktree.') + '</p>';
+    return;
+  }
+  tag.textContent = d.branch_atual + (d.teste_local_aprovado ? ' · teste aprovado' : ' · teste pendente');
+  tag.className = 'tag ' + (d.teste_local_aprovado ? 'on' : 'alerta');
+  const alt = (d.arquivos_alterados || []).map((f) => f.status + ' ' + f.caminho);
+  const brFiles = d.arquivos_branch || [];
+  box.innerHTML =
+    '<div class="dd"><strong>Worktree:</strong> ' + esc(d.worktree) + ' · <strong>Branch:</strong> ' + esc(d.branch_atual) +
+    ' (base: ' + esc(d.branch_base) + ') · <strong>Commit:</strong> ' + esc(d.commit) + '</div>' +
+    '<div class="dd"><strong>Destino:</strong> ' + esc(d.destino || 'sem origin') + ' · <strong>Login gh:</strong> ' +
+    (d.gh_autenticado ? esc(d.gh_conta || 'autenticado') : 'não autenticado') + ' · <strong>Teste local:</strong> ' +
+    (d.teste_local_aprovado ? 'Aprovado' : 'Pendente') + '</div>' +
+    '<div class="git-files">' + esc(alt.length ? 'Alterações locais:\n' + alt.join('\n') : (brFiles.length ? 'Arquivos na branch:\n' + brFiles.join('\n') : 'Árvore limpa, sem arquivos pendentes.')) + '</div>';
+}
+async function carregarGit() {
+  try {
+    const wt = $('#tst-worktree').value.trim();
+    pintarGit(await api('/api/git' + (wt ? '?worktree=' + encodeURIComponent(wt) : '')));
+  } catch { /* ignora */ }
+}
+$('#btn-act-ver').addEventListener('click', carregarActions);
+$('#btn-git-ver').addEventListener('click', carregarGit);
+$('#git-urgente').addEventListener('change', () => { $('#git-urgente-box').hidden = !$('#git-urgente').checked; });
+$('#btn-git-branch').addEventListener('click', async () => {
+  const branch = $('#git-branch-in').value.trim();
+  const msg = $('#git-msg'); msg.textContent = 'Criando branch…'; msg.className = 'res-msg';
+  try {
+    const r = await postSeguro('/api/git/branch', { worktree: $('#tst-worktree').value.trim(), branch });
+    msg.textContent = r.mensagem || ''; msg.className = 'res-msg ' + (r.ok ? 'ok' : 'erro');
+    if (r.estado) pintarGit(r.estado); else carregarGit();
+  } catch { msg.textContent = 'Não foi possível criar a branch.'; msg.className = 'res-msg erro'; }
+});
+$('#btn-git-push').addEventListener('click', async () => {
+  if (!(await confirmar('Enviar branch ao GitHub?', 'Envia a branch atual ao remoto sem force-push. Nunca envia diretamente para a main.', 'Enviar'))) return;
+  const msg = $('#git-msg'); msg.textContent = 'Enviando ao GitHub…'; msg.className = 'res-msg';
+  try {
+    const r = await postSeguro('/api/git/push', { worktree: $('#tst-worktree').value.trim() });
+    msg.textContent = r.mensagem || ''; msg.className = 'res-msg ' + (r.ok ? 'ok' : 'erro');
+    if (r.estado) pintarGit(r.estado); else carregarGit();
+  } catch { msg.textContent = 'Não foi possível enviar ao GitHub.'; msg.className = 'res-msg erro'; }
+});
+$('#btn-git-pr').addEventListener('click', async () => {
+  const urgente = $('#git-urgente').checked;
+  const motivo = $('#git-urgente-motivo').value.trim();
+  const titulo = $('#git-pr-titulo').value.trim();
+  let confirmarUrgente = false;
+  if (urgente) {
+    if (!motivo) { $('#git-msg').textContent = 'Informe o motivo sucinto para PR urgente.'; $('#git-msg').className = 'res-msg erro'; return; }
+    confirmarUrgente = await confirmar('Confirmar PR URGENTE?', 'Abrir PR com prefixo [URGENTE] sem aguardar bloco comum. Motivo: ' + motivo, 'Confirmar urgente');
+    if (!confirmarUrgente) return;
+  }
+  const msg = $('#git-msg'); msg.textContent = 'Abrindo Pull Request…'; msg.className = 'res-msg';
+  try {
+    const r = await postSeguro('/api/git/pr', {
+      worktree: $('#tst-worktree').value.trim(),
+      titulo,
+      descricao: $('#git-pr-desc').value.trim(),
+      urgente,
+      confirmar_urgente: confirmarUrgente,
+      motivo_urgente: motivo,
+    });
+    msg.textContent = r.mensagem || ''; msg.className = 'res-msg ' + (r.ok ? 'ok' : 'erro');
+    carregarGit();
+  } catch { msg.textContent = 'Não foi possível abrir o PR.'; msg.className = 'res-msg erro'; }
+});
+
+/* ---- Backup e restauração (card 452) ---- */
+document.querySelectorAll('[data-btab]').forEach((b) => b.addEventListener('click', () => {
+  const id = b.dataset.btab;
+  document.querySelectorAll('[data-btab]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+  document.querySelectorAll('.bak-tab').forEach((x) => { x.hidden = x.id !== 'btab-' + id; });
+  if (id === 'historico') carregarHistoricoBackup();
+}));
+async function carregarHistoricoBackup() {
+  try {
+    const d = await api('/api/backup/historico');
+    const itens = d.itens || [];
+    if (!itens.length) { $('#bak-hist-corpo').innerHTML = '<p class="dd">Nenhuma operação registrada ainda.</p>'; return; }
+    $('#bak-hist-corpo').innerHTML = '<table class="tabela"><thead><tr><th>Data e hora</th><th>Operação</th><th>Modo</th><th>Resultado</th></tr></thead><tbody>' +
+      itens.map((i) => '<tr><td>' + esc(i.quando) + '</td><td>' + esc(i.operacao) + '</td><td>' + esc(i.modo) +
+        '</td><td class="' + (i.ok ? (i.parcial ? 'est-un' : 'est-on') : 'est-off') + '">' +
+        (i.ok ? (i.parcial ? 'Concluído (parcial)' : 'Concluído') : 'Falhou') + '</td></tr>').join('') + '</tbody></table>';
+  } catch { /* ignora */ }
+}
+$('#btn-bak-hist').addEventListener('click', carregarHistoricoBackup);
+$('#btn-bak-criar').addEventListener('click', async () => {
+  const btn = $('#btn-bak-criar'), out = $('#bak-criar-res'), pwdEl = $('#bak-senha-criar');
+  btn.disabled = true; out.textContent = 'Criando backup…'; out.className = 'res-msg';
+  try {
+    const r = await postSeguro('/api/backup/criar', {
+      modo: $('#bak-modo-criar').value,
+      raiz: $('#bak-raiz-criar').value.trim(),
+      destino: $('#bak-destino').value.trim(),
+      senha: pwdEl.value,
+    });
+    out.textContent = (r.mensagem || '') + (r.arquivo ? '\nArquivo: ' + r.arquivo : '') + ((r.avisos || []).length ? '\n' + r.avisos.join('\n') : '');
+    out.className = 'res-msg ' + (r.ok ? (r.parcial ? 'aviso' : 'ok') : 'erro');
+    carregarHistoricoBackup();
+  } catch { out.textContent = 'Não foi possível criar o backup.'; out.className = 'res-msg erro'; }
+  finally { pwdEl.value = ''; btn.disabled = false; }
+});
+$('#btn-bak-verificar').addEventListener('click', async () => {
+  const btn = $('#btn-bak-verificar'), out = $('#bak-verif-res'), pwdEl = $('#bak-senha-verificar');
+  btn.disabled = true; out.textContent = 'Verificando backup…'; out.className = 'res-msg';
+  try {
+    const r = await postSeguro('/api/backup/verificar', {
+      modo: $('#bak-modo-verificar').value,
+      raiz: $('#bak-raiz-verificar').value.trim(),
+      arquivo: $('#bak-arquivo-verificar').value.trim(),
+      senha: pwdEl.value,
+    });
+    out.textContent = (r.mensagem || '') + (r.ok && r.arquivos ? ` (${r.arquivos} arquivos, modo ${r.modo_arquivo || ''})` : '');
+    out.className = 'res-msg ' + (r.ok ? (r.parcial ? 'aviso' : 'ok') : 'erro');
+    carregarHistoricoBackup();
+  } catch { out.textContent = 'Não foi possível verificar o backup.'; out.className = 'res-msg erro'; }
+  finally { pwdEl.value = ''; btn.disabled = false; }
+});
+function invalidarPlanoRestaurar() {
+  bakPlanoOk = false;
+  bakPlanoId = '';
+  $('#bak-plano').hidden = true;
+  $('#bak-confirma-restaurar').checked = false;
+  $('#bak-confirma-segredos').checked = false;
+  atualizarBotoesRestaurar();
+}
+function atualizarBotoesRestaurar() {
+  const srv = $('#bak-confirma-servicos').checked;
+  $('#bak-confirma-api').disabled = !srv;
+  if (!srv) $('#bak-confirma-api').checked = false;
+  $('#btn-bak-restaurar').disabled = !(bakPlanoOk && bakPlanoId && $('#bak-confirma-restaurar').checked);
+}
+['#bak-modo-restaurar', '#bak-raiz-restaurar', '#bak-arquivo-restaurar', '#bak-senha-restaurar'].forEach((sel) => {
+  $(sel).addEventListener('input', invalidarPlanoRestaurar);
+  $(sel).addEventListener('change', invalidarPlanoRestaurar);
+});
+$('#bak-confirma-restaurar').addEventListener('change', atualizarBotoesRestaurar);
+$('#bak-confirma-servicos').addEventListener('change', atualizarBotoesRestaurar);
+$('#btn-bak-conferir').addEventListener('click', async () => {
+  const btn = $('#btn-bak-conferir'), out = $('#bak-restaurar-res');
+  btn.disabled = true; invalidarPlanoRestaurar();
+  out.textContent = 'Conferindo integridade e plano de restauração…'; out.className = 'res-msg';
+  try {
+    const r = await postSeguro('/api/backup/conferir', {
+      modo: $('#bak-modo-restaurar').value,
+      raiz: $('#bak-raiz-restaurar').value.trim(),
+      arquivo: $('#bak-arquivo-restaurar').value.trim(),
+      senha: $('#bak-senha-restaurar').value,
+    });
+    if (!r.ok || !r.plano_id) { out.textContent = r.mensagem || 'Não foi possível conferir.'; out.className = 'res-msg erro'; return; }
+    const c = r.contagem || {};
+    bakPlanoId = r.plano_id;
+    bakPlanoOk = true;
+    $('#bak-plano-texto').innerHTML =
+      '<strong>Plano conferido:</strong> ' + (c.novos || 0) + ' novo(s) · ' + (c.substituidos || 0) + ' a substituir · ' +
+      (c.preservados || 0) + ' mais novo(s) preservado(s)' +
+      ((r.avisos || []).length ? '<br>' + r.avisos.map(esc).join('<br>') : '');
+    $('#lbl-bak-segredos').hidden = !r.exige_confirmacao_segredos;
+    $('#bak-confirma-segredos').checked = false;
+    $('#bak-confirma-servicos').checked = false;
+    $('#bak-confirma-api').checked = false;
+    $('#bak-plano').hidden = false;
+    atualizarBotoesRestaurar();
+    out.textContent = r.mensagem || ''; out.className = 'res-msg ok';
+  } catch { out.textContent = 'Não foi possível conferir o backup.'; out.className = 'res-msg erro'; }
+  finally { btn.disabled = false; }
+});
+$('#btn-bak-restaurar').addEventListener('click', async () => {
+  if (!bakPlanoOk || !bakPlanoId || !$('#bak-confirma-restaurar').checked) return;
+  if (!(await confirmar('Executar restauração?', 'Arquivos existentes serão substituídos conforme o plano conferido. A restauração é bloqueada se houver sessão de jogo ativa.', 'Restaurar'))) return;
+  const btn = $('#btn-bak-restaurar'), out = $('#bak-restaurar-res'), pwdEl = $('#bak-senha-restaurar');
+  const planoId = bakPlanoId;
+  btn.disabled = true; out.textContent = 'Restaurando backup…'; out.className = 'res-msg';
+  try {
+    const r = await postSeguro('/api/backup/restaurar', {
+      modo: $('#bak-modo-restaurar').value,
+      raiz: $('#bak-raiz-restaurar').value.trim(),
+      arquivo: $('#bak-arquivo-restaurar').value.trim(),
+      senha: pwdEl.value,
+      confirmado: true,
+      plano_id: planoId,
+      sobrescrever_segredos: $('#bak-confirma-segredos').checked,
+      confirmar_iniciar_servicos: $('#bak-confirma-servicos').checked,
+      confirmar_consultar_api: $('#bak-confirma-api').checked,
+    });
+    $('#bak-etapas').innerHTML = (r.etapas || []).map((e) =>
+      '<li class="' + (e.estado === 'OK' ? 'ok' : (e.estado === 'Executando' ? 'rodando' : (e.estado === 'pendente' ? '' : 'falhou'))) +
+      '"><span class="est">' + esc(e.estado) + '</span><span>' + esc(e.nome) + '</span></li>'
+    ).join('');
+    out.textContent = (r.mensagem || '') + ((r.avisos || []).length ? '\n' + r.avisos.join('\n') : '');
+    out.className = 'res-msg ' + (r.ok ? (r.parcial ? 'aviso' : 'ok') : 'erro');
+    carregarHistoricoBackup();
+  } catch { out.textContent = 'Não foi possível restaurar o backup.'; out.className = 'res-msg erro'; }
+  finally { pwdEl.value = ''; invalidarPlanoRestaurar(); }
+});
 
 montarServicos();
 atualizar(); carregarLog(true);

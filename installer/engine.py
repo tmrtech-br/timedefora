@@ -99,6 +99,19 @@ def no_orca():
 
 
 @dataclass
+class Hooks:
+    """Ganchos opcionais para reutilizar o motor sem efeitos colaterais no painel/testes."""
+    no_orca: object = None
+    command: object = None
+    ps: object = None
+    start_services: object = None
+    check_health: object = None
+    probe_service: object = None
+    elevate_firewall: object = None
+    can_start_services: object = None
+
+
+@dataclass
 class Settings:
     backup: Path
     root: Path
@@ -116,6 +129,9 @@ class Settings:
     progress: object = field(default=None, repr=False)   # recebe 0..100 durante a cópia
     missing: list = field(default_factory=list)   # partes fora do backup: resultado parcial
     preserved_newer: list = field(default_factory=list)  # arquivos mais novos no PC mantidos na restauração
+    allow_elevation: bool = True    # False no painel: não faz auto-elevação (UAC)
+    start_services: bool = True     # False no painel sem confirmação explícita
+    check_api: bool = True          # False no painel sem confirmação explícita ou em testes
 
     @property
     def tdf(self):
@@ -158,8 +174,9 @@ def header_list(names):
 
 
 class Installer:
-    def __init__(self, settings):
+    def __init__(self, settings, hooks=None):
         self.s = settings
+        self.hooks = hooks or Hooks()
         self.header = {}
         self.meta = {}
         self.meta_mtimes = {}
@@ -167,6 +184,31 @@ class Installer:
         self.newer_files = []
         self.newer_secrets = []
         self.chiaki_status = None
+
+    def _no_orca(self):
+        fn = self.hooks.no_orca if self.hooks.no_orca is not None else no_orca
+        return fn()
+
+    def _command(self, args, accepted=(0,), timeout=3600):
+        fn = self.hooks.command if self.hooks.command is not None else command
+        return fn(args, accepted=accepted, timeout=timeout)
+
+    def _ps(self, script, *args):
+        fn = self.hooks.ps if self.hooks.ps is not None else ps
+        return fn(script, *args)
+
+    def _probe_service(self, url):
+        fn = self.hooks.probe_service if self.hooks.probe_service is not None else system.responds
+        return fn(url)
+
+    def _can_start_services(self):
+        fn = self.hooks.can_start_services
+        if fn is None:
+            return True, ''
+        res = fn()
+        if isinstance(res, tuple):
+            return bool(res[0]), str(res[1] or '')
+        return bool(res), '' if res else 'Início de serviços bloqueado pela política de segurança.'
 
     def warn(self, text):
         if text not in self.s.warnings:
@@ -237,7 +279,7 @@ class Installer:
             if a.is_relative_to(b) or b.is_relative_to(a):
                 raise StageError('O backup deve ficar fora da raiz e da pasta do usuário.')
         if s.scope == 'full':
-            no_orca()
+            self._no_orca()
         if s.mode == 'save':
             if s.backup.is_file():
                 raise StageError('Escolha uma pasta de destino, não um arquivo.')
@@ -427,7 +469,7 @@ class Installer:
     def restore(self):
         s = self.s
         if s.scope == 'full':
-            no_orca()
+            self._no_orca()
         s.preserved_newer.clear()
         if self.packed:
             self.load()       # revalidar em cada tentativa
@@ -687,21 +729,31 @@ class Installer:
                 self.warn(f'Execute: git config --global --add safe.directory {repo}')
 
     def firewall(self):
-        """Regra de entrada exige administrador (UAC); recusar vira aviso."""
+        """Regra de entrada exige administrador (UAC); recusar ou bloquear auto-elevação vira aviso."""
         python = system.base_python(self.s.tdf / 'agent-venv/Scripts/python.exe')
         if not python:
             self.warn('Firewall não configurado: ambiente do agente indisponível.')
             return
         if not system.firewall_present():
-            quoted = python.replace("'", "''")
-            body = Path(__file__).with_name('firewall.ps1').read_text(encoding='utf-8-sig')
-            script = f"& {{\n{body}\n}} -Program '{quoted}'"
-            encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
-            try:
-                ps("Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "
-                   f"'-NoProfile -NonInteractive -EncodedCommand {encoded}'")
-            except StageError:
-                pass
+            if not self.s.allow_elevation:
+                self.warn('Regra de firewall ausente: o painel não eleva permissões automaticamente; '
+                          'libere o python.exe do agente como administrador (somente entrada UDP, rede Privada).')
+                return
+            if self.hooks.elevate_firewall is not None:
+                try:
+                    self.hooks.elevate_firewall(python)
+                except StageError:
+                    pass
+            else:
+                quoted = python.replace("'", "''")
+                body = Path(__file__).with_name('firewall.ps1').read_text(encoding='utf-8-sig')
+                script = f"& {{\n{body}\n}} -Program '{quoted}'"
+                encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+                try:
+                    self._ps("Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "
+                             f"'-NoProfile -NonInteractive -EncodedCommand {encoded}'")
+                except StageError:
+                    pass
         if not system.firewall_present():
             self.warn('Regra de firewall ausente: aceite o pedido de administrador ou libere o python.exe '
                       'do agente (somente entrada UDP, rede Privada).')
@@ -709,8 +761,13 @@ class Installer:
     def check_system(self):
         """Conferência final: relata o que ficou pendente, sem falhar a restauração."""
         s = self.s
-        checks = [('API local (/health)', system.responds('http://127.0.0.1:8000/health'), ''),
-                  ('Agente conectado', system.responds('http://127.0.0.1:8765/'), '')]
+        can_probe = bool(s.check_api) and self._can_start_services()[0]
+        if can_probe:
+            checks = [('API local (/health)', self._probe_service('http://127.0.0.1:8000/health'), ''),
+                      ('Agente conectado', self._probe_service('http://127.0.0.1:8765/'), '')]
+        else:
+            checks = [('API local (/health)', False, 'consulta à API não executada automaticamente'),
+                      ('Agente conectado', False, 'consulta ao agente não executada automaticamente')]
         for which in ('agent', 'api'):
             lock = self.meta.get(f'freeze-{which}', '')
             if not lock:
@@ -775,10 +832,30 @@ class Installer:
                  '-File', script, '-TdfDirectory', self.s.tdf])
 
     def start(self):
-        command(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                 '-File', Path(__file__).with_name('start-system.ps1'), '-TdfDirectory', self.s.tdf])
+        if not self.s.start_services:
+            self.warn('Serviços não foram iniciados automaticamente (requer confirmação explícita).')
+            return
+        allowed, reason = self._can_start_services()
+        if not allowed:
+            self.warn(reason or 'Início de serviços bloqueado por segurança.')
+            return
+        if self.hooks.start_services is not None:
+            self.hooks.start_services(self.s.tdf)
+            return
+        self._command(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                       '-File', Path(__file__).with_name('start-system.ps1'), '-TdfDirectory', self.s.tdf])
 
     def health(self):
+        if not (self.s.start_services and self.s.check_api):
+            self.warn('Consulta à API não executada automaticamente.')
+            return
+        allowed, reason = self._can_start_services()
+        if not allowed:
+            self.warn(reason or 'Consulta à API bloqueada por segurança.')
+            return
+        if self.hooks.check_health is not None:
+            self.hooks.check_health()
+            return
         for _ in range(60):
             try:
                 with urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3) as response:
@@ -840,7 +917,7 @@ class Installer:
     def save(self):
         s = self.s
         if s.scope == 'full':
-            no_orca()
+            self._no_orca()
         s.missing.clear()       # cada tentativa recalcula
         entries, links = plan.collect(s)
         for text in plan.missing(s.scope, entries):
@@ -929,16 +1006,18 @@ class Installer:
     def steps(self):
         if self.s.mode == 'save':
             return [('Conferir pastas e modo', self.preflight), ('Salvar e conferir integridade', self.save)]
-        return [('Conferir backup e senha', self.preflight), ('Restaurar arquivos', self.restore),
-                ('Recriar segredos para este usuário', self.secrets), ('Ajustar caminhos', self.paths),
-                ('Instalar ferramentas', self.tools), ('Preparar código do Time de Fora', self.clone),
-                ('Restaurar configuração do agente', self.repo_files),
-                ('Recriar logins PSN para este usuário', self.psn_logins),
-                ('Criar ambientes e conferir painel', self.environments),
-                ('Ajustar variáveis, PATH e Git', self.system_settings), ('Configurar energia', self.power),
-                ('Registrar início automático', self.startup), ('Liberar firewall', self.firewall),
-                ('Iniciar sistema', self.start), ('Aguardar API responder', self.health),
-                ('Conferir o sistema restaurado', self.check_system)]
+        plan_steps = [('Conferir backup e senha', self.preflight), ('Restaurar arquivos', self.restore),
+                      ('Recriar segredos para este usuário', self.secrets), ('Ajustar caminhos', self.paths),
+                      ('Instalar ferramentas', self.tools), ('Preparar código do Time de Fora', self.clone),
+                      ('Restaurar configuração do agente', self.repo_files),
+                      ('Recriar logins PSN para este usuário', self.psn_logins),
+                      ('Criar ambientes e conferir painel', self.environments),
+                      ('Ajustar variáveis, PATH e Git', self.system_settings), ('Configurar energia', self.power),
+                      ('Registrar início automático', self.startup), ('Liberar firewall', self.firewall)]
+        if self.s.start_services:
+            plan_steps.extend([('Iniciar sistema', self.start), ('Aguardar API responder', self.health)])
+        plan_steps.append(('Conferir o sistema restaurado', self.check_system))
+        return plan_steps
 
 
 class Runner:

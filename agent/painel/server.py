@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import banco, instalacao, logs, recursos, services
+from . import banco, csrf, instalacao, logs, recursos, services
 
 STATIC = Path(__file__).with_name('static')
 ASSETS = Path(__file__).with_name('assets')
@@ -23,17 +23,63 @@ MAX_BODY = 4096
 REJECT_DRAIN_LIMIT = 65536
 REJECT_DRAIN_SECONDS = 0.2
 _verify_lock = threading.Lock()
+_CSRF_PREFIXES = ('/api/testes/', '/api/git/', '/api/backup/')
 
 
 class PainelServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, port: int, token: str | None = None):
+    def __init__(
+        self,
+        port: int,
+        token: str | None = None,
+        *,
+        test_supervisor=None,
+        git_flow=None,
+        backup_service=None,
+    ):
         super().__init__(('127.0.0.1', port), Handler)
         self.token = token or secrets.token_urlsafe(32)
         self.port = self.server_address[1]
         self.hosts = {f'127.0.0.1:{self.port}', f'localhost:{self.port}'}
+        self._svc_lock = threading.Lock()
+        self._test_supervisor = test_supervisor
+        self._git_flow = git_flow
+        self._backup_service = backup_service
+
+    def get_test_supervisor(self):
+        with self._svc_lock:
+            if self._test_supervisor is None:
+                from .test_supervisor import TestSupervisor
+                sup = TestSupervisor()
+                sup.recover_stale_run()
+                self._test_supervisor = sup
+            return self._test_supervisor
+
+    def get_git_flow(self):
+        with self._svc_lock:
+            if self._git_flow is None:
+                from .git_flow import GitFlowService
+                sup = self._test_supervisor
+                if sup is None:
+                    from .test_supervisor import TestSupervisor
+                    sup = TestSupervisor()
+                    sup.recover_stale_run()
+                    self._test_supervisor = sup
+                self._git_flow = GitFlowService(supervisor=sup)
+            return self._git_flow
+
+    def get_backup_service(self):
+        with self._svc_lock:
+            if self._backup_service is None:
+                from .backup_service import BackupService
+                from .test_supervisor import check_trusted_game_session
+                checker = (self._test_supervisor.check_guard
+                           if self._test_supervisor is not None
+                           else check_trusted_game_session)
+                self._backup_service = BackupService(session_checker=checker)
+            return self._backup_service
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -152,6 +198,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(status, body, ctype)
         if url.path == '/api/agentes':
             return self._json(200, instalacao.agentes(instalacao.default_ctx()))
+        if url.path == '/api/testes':
+            sup = self.server.get_test_supervisor()
+            if (query.get('verificar') or [''])[0] == '1':
+                sup.check_guard((query.get('worktree') or [''])[0] or None)
+            return self._json(200, sup.snapshot())
+        if url.path == '/api/git':
+            wt = (query.get('worktree') or [''])[0] or None
+            return self._json(200, self.server.get_git_flow().inspect(wt))
+        if url.path == '/api/actions':
+            wt = (query.get('worktree') or [''])[0] or None
+            return self._json(200, self.server.get_git_flow().actions_status(wt))
+        if url.path == '/api/backup/historico':
+            return self._json(200, self.server.get_backup_service().history())
+        if url.path == '/api/backup/estado':
+            return self._json(200, self.server.get_backup_service().status())
         self._send(404, b'', 'text/plain')
 
     def _instalacao(self, chiaki: bool) -> dict:
@@ -178,7 +239,15 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, {'arquivo': path.name, 'linhas': logs.to_entries(text), 'posicao': size, 'reinicio': offset == 0 or offset > size})
 
     def do_POST(self):
-        if not (self._host_ok() and self._origin_ok() and self._cookie_ok()):
+        path = urlparse(self.path).path
+        if not (self._host_ok() and self._cookie_ok()):
+            self._drain_rejected_body()
+            return self._deny()
+        if path.startswith(_CSRF_PREFIXES):
+            if not csrf.valid_mutation(self.headers, self.server.hosts):
+                self._drain_rejected_body()
+                return self._deny()
+        elif not self._origin_ok():
             self._drain_rejected_body()
             return self._deny()
         try:
@@ -194,7 +263,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length) or b'{}')
         except ValueError:
             return self._json(400, {'erro': 'Pedido inválido.'})
-        path = urlparse(self.path).path
+        if not isinstance(body, dict):
+            return self._json(400, {'erro': 'Pedido inválido.'})
         if path == '/api/acao':
             result = services.run_action(str(body.get('servico', '')), str(body.get('acao', '')), bool(body.get('forcar')))
             return self._json(200, result)
@@ -224,6 +294,63 @@ class Handler(BaseHTTPRequestHandler):
             except (AttributeError, OSError):
                 return self._json(200, {'ok': False, 'mensagem': 'Não foi possível abrir a pasta.'})
             return self._json(200, {'ok': True})
+        if path == '/api/testes/iniciar':
+            wt = body.get('worktree')
+            wt_str = str(wt) if isinstance(wt, str) and wt.strip() else None
+            return self._json(200, self.server.get_test_supervisor().start(worktree=wt_str))
+        if path == '/api/testes/pausar':
+            return self._json(200, self.server.get_test_supervisor().pause())
+        if path == '/api/testes/retomar':
+            return self._json(200, self.server.get_test_supervisor().resume())
+        if path == '/api/testes/parar':
+            return self._json(200, self.server.get_test_supervisor().stop())
+        if path == '/api/git/branch':
+            wt = body.get('worktree')
+            wt_str = str(wt) if isinstance(wt, str) and wt.strip() else None
+            return self._json(200, self.server.get_git_flow().create_branch(wt_str, str(body.get('branch', ''))))
+        if path == '/api/git/push':
+            wt = body.get('worktree')
+            wt_str = str(wt) if isinstance(wt, str) and wt.strip() else None
+            return self._json(200, self.server.get_git_flow().push_branch(wt_str))
+        if path == '/api/git/pr':
+            wt = body.get('worktree')
+            wt_str = str(wt) if isinstance(wt, str) and wt.strip() else None
+            return self._json(200, self.server.get_git_flow().open_pr(
+                wt_str,
+                title=str(body.get('titulo', '')),
+                body=str(body.get('descricao', '')),
+                urgent=bool(body.get('urgente')),
+                confirm_urgent=bool(body.get('confirmar_urgente')),
+                urgent_reason=str(body.get('motivo_urgente', '')),
+            ))
+        if path in ('/api/backup/criar', '/api/backup/verificar', '/api/backup/conferir', '/api/backup/restaurar'):
+            bs = self.server.get_backup_service()
+            pwd = body.get('senha')
+            pwd_str = pwd if isinstance(pwd, str) else ''
+            try:
+                if path == '/api/backup/criar':
+                    res = bs.save(str(body.get('destino', '')), str(body.get('raiz', '')),
+                                  pwd_str, str(body.get('modo', 'sistema')))
+                elif path == '/api/backup/verificar':
+                    res = bs.verify(str(body.get('arquivo', '')), str(body.get('raiz', '')),
+                                    pwd_str, str(body.get('modo', 'sistema')))
+                elif path == '/api/backup/conferir':
+                    res = bs.preview_restore(str(body.get('arquivo', '')), str(body.get('raiz', '')),
+                                             pwd_str, str(body.get('modo', 'sistema')))
+                else:
+                    res = bs.restore(
+                        str(body.get('arquivo', '')), str(body.get('raiz', '')),
+                        pwd_str, str(body.get('modo', 'sistema')),
+                        confirmed=bool(body.get('confirmado')),
+                        plan_id=str(body.get('plano_id', '')),
+                        overwrite_newer_secrets=bool(body.get('sobrescrever_segredos')),
+                        confirm_start_services=bool(body.get('confirmar_iniciar_servicos')),
+                        confirm_check_api=bool(body.get('confirmar_consultar_api')),
+                    )
+            finally:
+                body['senha'] = ''
+                pwd_str = ''
+            return self._json(200, res)
         self._send(404, b'', 'text/plain')
 
 
