@@ -253,8 +253,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             answer = await asyncio.wait_for(direct_probes.offer(probe_id, sdp), 10)
         except OverflowError:
             return _error(429, 'probe_busy', 'Muitos testes simultâneos.')
-        except Exception:
-            log.warning('Falha ao montar o teste de conexão direta.')
+        except Exception as error:
+            log.warning('Falha ao montar o teste de conexão direta (%s).', type(error).__name__)
             return _error(503, 'probe_unavailable', 'Teste de conexão indisponível.')
         return _result(True, 'Teste preparado.', data={'sdp': answer})
 

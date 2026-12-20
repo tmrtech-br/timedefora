@@ -1,5 +1,6 @@
 """Card 422: teste de conexão direta antes do pagamento. Peers reais em loopback, sem console nem rede."""
 import asyncio
+import re
 
 import pytest
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
@@ -104,3 +105,55 @@ def test_routes_need_token_and_never_touch_the_player_peer():
         assert client.post('/v1/direct-probe/nada', json=body, headers=headers).status_code == 404
     assert app.state.webrtc.peers['console-em-uso'] is sentinel
     app.state.webrtc.peers.clear()
+
+
+@pytest.mark.asyncio
+async def test_probe_alone_limits_dtls_before_creating_peer(monkeypatch):
+    # O teste pode ser o primeiro peer do processo: sem vídeo antes, OpenSSL 4 nunca fecha o DTLS.
+    from aiortc.rtcdtlstransport import RTCCertificate
+
+    def unpatched(self, srtp_profiles):
+        raise AssertionError('não usado')
+
+    class Stop(Exception):
+        pass
+
+    installed = []
+
+    def factory(configuration):
+        installed.append(getattr(RTCCertificate._create_ssl_context, '_locaplay_dtls12', False))
+        raise Stop()
+
+    monkeypatch.setattr(RTCCertificate, '_create_ssl_context', unpatched)
+    with pytest.raises(Stop):
+        await DirectProbes([], peer_factory=factory).offer('p1', 'v=0')
+    assert installed == [True]
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_probe_logs_reason_without_addresses(caplog):
+    probes = DirectProbes([])
+    browser, _ = await browser_offer()
+    try:
+        await probes.offer('p1', browser.localDescription.sdp)
+        await probes.close('p1')  # a resposta nunca chega ao navegador
+    finally:
+        await browser.close()
+    text = caplog.text
+    assert 'sem confirmação' in text and 'ice=' in text and 'conexão=' in text and 'host=' in text
+    assert not re.search(r'\d+\.\d+\.\d+\.\d+|\.local|a=candidate|ice-pwd', text)
+
+
+@pytest.mark.asyncio
+async def test_confirmed_probe_logs_nothing(caplog):
+    probes = DirectProbes([])
+    browser, channel = await browser_offer()
+    try:
+        channel.on('open', lambda: channel.send('codigo'))
+        answer = await probes.offer('p1', browser.localDescription.sdp)
+        await browser.setRemoteDescription(RTCSessionDescription(answer, 'answer'))
+        await wait_for(lambda: probes.status('p1')['connected'])
+        await probes.close('p1')
+    finally:
+        await browser.close()
+    assert 'sem confirmação' not in caplog.text
