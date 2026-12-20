@@ -177,7 +177,7 @@ def test_open_remote_peer_counts_ignored_platform_and_duid_without_leaking_duid(
         async with open_remote_peer(_FakeHttpClient(), 'secret-token', 'PS5', duid=expected_duid):
             pass
 
-    with pytest.raises(NegotiationError) as exc_info:
+    with caplog.at_level(logging.INFO), pytest.raises(NegotiationError) as exc_info:
         asyncio.run(_run())
 
     err = exc_info.value
@@ -192,6 +192,7 @@ def test_open_remote_peer_counts_ignored_platform_and_duid_without_leaking_duid(
     assert 'tentativa=1' in caplog.text
     assert 'etapa=console_join' in caplog.text
     assert 'motivo=session_deleted' in caplog.text
+    assert 'event=psn.etapa etapa=console_join resultado=falha duracao_ms=' in caplog.text
     assert 'members=2' in caplog.text
     assert 'ignored_platform=1' in caplog.text
     assert 'ignored_duid=1' in caplog.text

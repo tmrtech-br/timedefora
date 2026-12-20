@@ -593,18 +593,75 @@ def connection_ice_servers(offer: dict, fallback: list) -> list:
     return servers
 
 
+_n12_cpu_lock = threading.Lock()
+_n12_lifecycle_lock = threading.Lock()
+_n12_cpu_worker = None
+_n12_cpu_cache = (None, 0.0)
+_n12_cpu_stop = threading.Event()
+
+
+def _n12_cpu_monitor(stop_event, *, clock=time.monotonic):
+    """Mantém a janela de três segundos na mesma thread que consulta o psutil."""
+    global _n12_cpu_cache
+    window = deque(maxlen=3)
+    while not stop_event.is_set():
+        try:
+            import psutil
+            started = clock()
+            value = psutil.cpu_percent(interval=1.0)
+            # Também limita o ritmo se um provedor retornar antes do intervalo solicitado.
+            if stop_event.wait(max(0.0, 1.0 - (clock() - started))):
+                break
+            window.append(value)
+            with _n12_cpu_lock:
+                _n12_cpu_cache = (max(window), clock()) if len(window) == 3 else (None, 0.0)
+        except Exception:
+            window.clear()
+            with _n12_cpu_lock:
+                _n12_cpu_cache = (None, 0.0)
+            if stop_event.wait(1):
+                break
+
+
+def start_n12_cpu_monitor():
+    global _n12_cpu_worker, _n12_cpu_cache
+    with _n12_lifecycle_lock:
+        with _n12_cpu_lock:
+            if _n12_cpu_worker is None or not _n12_cpu_worker.is_alive():
+                _n12_cpu_cache = (None, 0.0)
+                _n12_cpu_stop.clear()
+                _n12_cpu_worker = threading.Thread(target=_n12_cpu_monitor, args=(_n12_cpu_stop,), name='n12-cpu', daemon=True)
+                _n12_cpu_worker.start()
+
+
+def stop_n12_cpu_monitor():
+    global _n12_cpu_worker, _n12_cpu_cache
+    with _n12_lifecycle_lock:
+        with _n12_cpu_lock:
+            worker = _n12_cpu_worker
+            _n12_cpu_stop.set()
+        if worker and worker is not threading.current_thread():
+            worker.join()
+        with _n12_cpu_lock:
+            if _n12_cpu_worker is worker:
+                _n12_cpu_worker = None
+                _n12_cpu_cache = (None, 0.0)
+
+
+def _n12_cpu_sample():
+    start_n12_cpu_monitor()
+    with _n12_cpu_lock:
+        value, sampled_at = _n12_cpu_cache
+    age = time.monotonic() - sampled_at
+    return (value, sampled_at) if value is not None and 0 <= age <= 5 else (None, time.monotonic())
+
+
 async def n12_host_sample():
     """Amostra o host fora da serialização por console."""
-    import psutil
     from .video_quality import sample_gpu
-    def sustained_cpu():
-        try:
-            return max(psutil.cpu_percent(interval=1.0) for _ in range(3))
-        except Exception:
-            return None
-    cpu, gpu = await asyncio.gather(asyncio.to_thread(sustained_cpu),
-                                    asyncio.to_thread(sample_gpu))
-    return cpu, gpu, time.monotonic()
+    cpu, sampled_at = _n12_cpu_sample()
+    gpu = await asyncio.to_thread(sample_gpu)
+    return cpu, gpu, sampled_at
 
 
 async def n12_admission(offer, link, config, *, host_sample=None):

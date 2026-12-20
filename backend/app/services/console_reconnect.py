@@ -23,12 +23,23 @@ _pending_lock = threading.Lock()
 _probe_meta = {}
 _processing = set()
 _wake = threading.Event()
+_worker_state = threading.local()
 MAX_PENDING = 4
 POLL_INTERVAL = 2.0
+RECOVERY_POLL_INTERVAL = 1.0
 IDLE_MAX_INTERVAL = 6.0  # sem sessões ativas; wake_status_worker() acorda no join
 STATUS_QUERY_TIMEOUT = 5.0
 FINAL_OBSERVATION_GRACE = STATUS_QUERY_TIMEOUT + POLL_INTERVAL
 PLAYER_VIDEO_GRACE = timedelta(seconds=20)
+
+
+def _status_due_clause(prefix=''):
+    return (f'({prefix}console_status_checked_at is null or {prefix}console_status_checked_at <= '
+            f'case when {prefix}console_down_since is not null then %s else %s end)')
+
+
+def _status_cutoffs(n):
+    return (n - timedelta(seconds=RECOVERY_POLL_INTERVAL), n - timedelta(seconds=POLL_INTERVAL))
 
 
 def lock_session(conn, session_id, *, skip_locked=False):
@@ -234,6 +245,7 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
             conn.execute('insert into session_console_outages(session_id, started_at, agent_sequence) values (%s,%s,%s)', (s['id'], start, sequence))
             s = conn.execute('update game_sessions set console_down_since=%s, console_reconnect_deadline=%s where id=%s returning *',
                              (start, deadline, s['id'])).fetchone()
+            log.info('event=console.recuperacao etapa=reconnecting')
             sessions._event(conn, s['id'], 'console_disconnected', {'since': start.isoformat(), 'deadline': deadline.isoformat()})
             notifications.notify(conn, str(s['user_id']), 'console_reconnecting', {'prazo': timeutil.fmt_time(deadline)},
                 dedupe=f"console_down:{s['id']}:{start.isoformat()}", link=f"/jogar/{s['id']}")
@@ -263,6 +275,8 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
                         s = conn.execute('''update game_sessions set console_agent_video_at=%s,
                             console_video_generation=console_video_generation+1 where id=%s returning *''',
                             (observed_at, s['id'])).fetchone()
+                        log.info('event=console.recuperacao etapa=player_connecting duracao_ms=%d',
+                                 round(max(0, (observed_at - s['console_down_since']).total_seconds()) * 1000))
                     finish_player_recovery(conn, s, observed_at)
         return True
 
@@ -279,6 +293,8 @@ def finish_player_recovery(conn, s, n, *, confirmed=False):
     deadline = player_video_deadline(s)
     if confirmed and n <= deadline:
         _credit_outage(conn, s, n)
+        log.info('event=console.recuperacao etapa=connected duracao_ms=%d',
+                 round(max(0, (n - s['console_down_since']).total_seconds()) * 1000))
         return True
     if n >= deadline:
         from . import sessions
@@ -426,6 +442,7 @@ def resolve_console_outages(n):
                 _log_end(s, 'agent_down' if observed else 'query_failed' if failed else 'wait_ceiling',
                          s['console_observed_at'])
                 sessions.end_session(conn, s, 'failure')
+    return bool(rows)
 
 
 def failure_boundary(conn, s):
@@ -553,8 +570,8 @@ def poll_console_sessions(n, stop_event=None):
             from game_sessions s join consoles c on c.id=s.console_id
             left join console_connection_configs cfg on cfg.console_id=c.id
             where s.status='active' and s.first_connected_at is not null
-            and (s.console_status_checked_at is null or s.console_status_checked_at <= %s)
-            order by s.console_status_checked_at nulls first, s.id""", (n - timedelta(seconds=POLL_INTERVAL),)).fetchall()
+            and """ + _status_due_clause('s.') + """
+            order by s.console_status_checked_at nulls first, s.id""", _status_cutoffs(n)).fetchall()
         from . import profile_guard, launch_scripts
         candidates = []
         for s in rows:
@@ -588,8 +605,8 @@ def poll_console_sessions(n, stop_event=None):
                 continue
             with tx() as conn:
                 claimed = conn.execute('''select id from game_sessions where id=%s and status='active'
-                    and (console_status_checked_at is null or console_status_checked_at <= %s)
-                    for update skip locked''', (s['id'], n - timedelta(seconds=POLL_INTERVAL))).fetchone()
+                    and ''' + _status_due_clause() + ' for update skip locked',
+                    (s['id'], *_status_cutoffs(n))).fetchone()
                 if not claimed:
                     continue
                 conn.execute('update game_sessions set console_status_checked_at=%s where id=%s', (n, s['id']))
@@ -601,7 +618,7 @@ def poll_console_sessions(n, stop_event=None):
             _pending[s['id']] = future
             future.add_done_callback(lambda _: _wake.set())
     _apply_completed()
-    resolve_console_outages(n)
+    _worker_state.recovering = bool(resolve_console_outages(n))
     with _pending_lock:
         if rows or _pending:
             return True
@@ -626,11 +643,15 @@ class ConsoleStatusWorker(threading.Thread):
         while not self._stopping.is_set():
             _wake.clear()  # antes de consultar: conclusão/wake durante o ciclo não se perde
             try:
+                _worker_state.recovering = False
                 busy = poll_console_sessions(timeutil.now(), self._stopping) is not False
+                recovering = busy and _worker_state.recovering
             except Exception:
                 busy = True
+                recovering = False
                 log.exception('Falha no acompanhamento da conexão do console')
-            _backoff.wait(_wake, busy)
+            wait = _backoff.next_wait(busy)
+            _wake.wait(min(wait, RECOVERY_POLL_INTERVAL) if recovering else wait)
 
     def request_stop(self):
         self._stopping.set()

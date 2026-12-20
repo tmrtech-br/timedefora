@@ -76,6 +76,17 @@ def test_psn_link_failure_is_retried():
     assert link.starts == 2 and 'Conectado' in message
 
 
+def test_psn_retry_logs_attempts_and_gap(caplog):
+    import logging
+    link = FlakyPsnLink(failures=1)
+    rt = ConsoleRuntime(cfg(psn_connect_attempts=3), Deps(link=link, sleep=lambda _: None))
+    with caplog.at_level(logging.INFO, logger='consoleagent.runtime'):
+        rt._bringup(psn_target(), Job('connect', None))
+    assert 'event=psn.tentativa tentativa=1 resultado=falha duracao_ms=' in caplog.text
+    assert 'event=psn.espera tentativa=1 duracao_ms=15000' in caplog.text
+    assert 'event=psn.tentativa tentativa=2 resultado=conectada duracao_ms=' in caplog.text
+
+
 def test_psn_link_failure_gives_up_after_attempts():
     link = FlakyPsnLink(failures=5)
     rt = ConsoleRuntime(cfg(psn_connect_attempts=2), Deps(link=link, sleep=lambda s: None))

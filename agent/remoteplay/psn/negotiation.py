@@ -14,6 +14,7 @@ import re
 import secrets
 import socket
 import sys
+import time
 import uuid
 from collections import deque
 from contextlib import asynccontextmanager, nullcontext
@@ -461,6 +462,12 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
     if platform not in ('PS4', 'PS5') or (platform == 'PS5' and not DUID.fullmatch(duid or '')):
         raise NegotiationError('configuration', 'Plataforma ou DUID inválido para a sessão PSN.')
     stage = 'push_lookup'
+    stage_started = time.monotonic()
+    def next_stage(name):
+        nonlocal stage, stage_started
+        logging.getLogger(__name__).info('event=psn.etapa etapa=%s resultado=concluida duracao_ms=%d',
+                                         stage, round((time.monotonic() - stage_started) * 1000))
+        stage, stage_started = name, time.monotonic()
     headers = {'Authorization': f'Bearer {token}'}
     session = None
     yielded = False
@@ -473,7 +480,7 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
         if not isinstance(fqdn, str) or not SONY_FQDN.fullmatch(fqdn):
             raise NegotiationError(stage, 'A Sony retornou um endereço inválido para as notificações PSN.',
                                    reason='http')
-        stage = 'push_connect'
+        next_stage('push_connect')
         push_headers = {
             **headers, 'User-Agent': 'WebSocket++/0.8.2', 'X-PSN-APP-TYPE': 'REMOTE_PLAY',
             'X-PSN-APP-VER': 'RemotePlay/1.0', 'X-PSN-KEEP-ALIVE-STATUS-TYPE': '3',
@@ -485,14 +492,14 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
             async with ws_client.ws_connect(f'wss://{fqdn}/np/pushNotification', headers=push_headers,
                                             protocols=('np-pushpacket',), heartbeat=5, ssl=create_push_ssl_context(),
                                             max_msg_size=256 * 1024) as socket:
-                stage = 'session_create'
+                next_stage('session_create')
                 session = await create_session(client, token, str(uuid.uuid4()))
                 if expected_account is not None and session.account_id != expected_account:
                     raise NegotiationError('configuration', 'Conta da sessão PSN divergente da autorização local.')
                 if progress:
                     progress('session_created', 'Sessão PSN criada.')
                 data1, data2 = secrets.token_bytes(16), secrets.token_bytes(16)
-                stage = 'session_notification'
+                next_stage('session_notification')
                 notifications = _notifications(socket, session.session_id)
                 try:
                     async with asyncio.timeout(10):
@@ -503,9 +510,9 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
                         else:
                             raise NegotiationError(stage, 'O canal PSN fechou antes de confirmar a sessão.',
                                                    reason='channel_closed')
-                    stage = 'console_request'
+                    next_stage('console_request')
                     await _request_console(client, headers, session, platform, duid, online_id, data1, data2)
-                    stage = 'console_join'
+                    next_stage('console_join')
                     pending = deque(maxlen=16)
                     async with asyncio.timeout(25):
                         async for kind, data, recipient in notifications:
@@ -546,6 +553,7 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
                                 ignored_platform=ignored_platform,
                                 ignored_duid=ignored_duid,
                             )
+                    next_stage('console_joined')
                     replay = _replay_notifications(pending, notifications)
                     try:
                         yielded = True
@@ -614,6 +622,9 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
         raise NegotiationError(stage, message, **diag) from exc
     finally:
         original = sys.exception()
+        if not yielded:
+            logging.getLogger(__name__).info('event=psn.etapa etapa=%s resultado=falha duracao_ms=%d',
+                                             stage, round((time.monotonic() - stage_started) * 1000))
         if session is not None:
             try:
                 await delete_session(client, token, session.session_id)
