@@ -170,11 +170,20 @@ for (const owner of [false, true]) {
     await page.getByLabel('Console PS5 da conta').selectOption('opaque-a');
     const save = page.getByRole('button', { name: owner ? 'Salvar e continuar' : 'Salvar configuração', exact: true });
     await expect(save).toBeEnabled();
+    const attempts: Record<string, unknown>[] = [];
+    const connectionRoute = '**/api/admin/consoles/console/connection';
+    if (!owner) await page.route(connectionRoute, route => {
+      attempts.push(route.request().postDataJSON());
+      return route.fulfill({ status: 409, json: { detail: 'Falha simulada ao salvar' } });
+    });
     if (!owner) {
       await page.getByLabel('Rota de rede', { exact: false }).selectOption('lan');
       await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
       await expect(page.getByLabel('Console PS5 da conta')).toHaveCount(0);
       await expect(page.getByText(/Sem escolher o PS5, a configuração ficará incompleta/)).toBeVisible();
+      await save.click();
+      await expect.poll(() => attempts.length).toBe(1);
+      expect(attempts[0]).not.toHaveProperty('ps5_option_id');
     } else {
       await expect(page.getByLabel('Rota de rede', { exact: false }).locator('option')).toHaveCount(1);
     }
@@ -189,6 +198,10 @@ for (const owner of [false, true]) {
     else {
       await expect(page.getByLabel('Console PS5 da conta')).toHaveCount(0);
       await expect(page.getByText(/Sem escolher o PS5, a configuração ficará incompleta/)).toBeVisible();
+      await save.click();
+      await expect.poll(() => attempts.length).toBe(2);
+      expect(attempts[1]).not.toHaveProperty('ps5_option_id');
+      await page.unroute(connectionRoute);
     }
     await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
     await expect(page.getByLabel('Console PS5 da conta')).toHaveValue('');
@@ -266,9 +279,11 @@ test('proprietário: salva e retoma rascunho sem persistir a opção PS5', async
 });
 
 test('admin: consulta vazia, nomes duplicados e erro não escolhem um dispositivo', async ({ page }) => {
-  await setup(page, false);
+  const saved = await setup(page, false);
   await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
   await page.getByLabel('Conta PSN vinculada', { exact: false }).selectOption('a');
+  await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
+  await page.getByLabel('Console PS5 da conta').selectOption('opaque-a');
   let mode = 'empty';
   await page.route('**/api/admin/consoles/console/ps5-options', route => mode === 'error'
     ? route.fulfill({ status: 502, json: { detail: 'Falha simulada' } })
@@ -286,6 +301,9 @@ test('admin: consulta vazia, nomes duplicados e erro não escolhem um dispositiv
   await expect(page.getByText('Falha simulada', { exact: false })).toBeVisible();
   await expect(page.getByLabel('Console PS5 da conta')).toHaveCount(0);
   await expect(page.getByText(/Sem escolher o PS5, a configuração ficará incompleta/)).toBeVisible();
+  await page.getByRole('button', { name: 'Salvar configuração', exact: true }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).not.toHaveProperty('ps5_option_id');
 });
 
 test('admin: seleção expirada pelo servidor exige escolher novamente', async ({ page }) => {

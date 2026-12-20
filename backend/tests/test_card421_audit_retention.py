@@ -1,4 +1,5 @@
 """Card 421: estes testes exigem exclusivamente o PostgreSQL descartável do CI."""
+import json
 import re
 
 import pytest
@@ -155,6 +156,22 @@ def _index_condition_has_class(condition: str, days: int) -> bool:
     ))
 
 
+def _retention_index_scans(plan: dict) -> list[dict]:
+    nodes = [plan]
+    for node in nodes:
+        nodes.extend(node.get('Plans', []))
+    return [node for node in nodes if node.get('Node Type') == 'Index Scan'
+            and node.get('Index Name') == 'audit_logs_retention_idx']
+
+
+def test_retention_index_scan_searches_all_plan_levels():
+    index = {'Node Type': 'Index Scan', 'Index Name': 'audit_logs_retention_idx'}
+    plan = {'Node Type': 'Limit', 'Plans': [{'Node Type': 'LockRows', 'Plans': [index]}]}
+    assert _retention_index_scans(plan) == [index]
+    assert _retention_index_scans({'Node Type': 'Index Scan', 'Index Name': 'audit_logs_occurred_idx'}) == []
+    assert _retention_index_scans({'Node Type': 'Seq Scan', 'Relation Name': 'audit_logs'}) == []
+
+
 @pytest.mark.parametrize(('condition', 'days', 'expected'), [
     ("(audit_retention_days(table_name, action, changed_fields) = '3'::smallint)", 3, True),
     ("(audit_retention_days(table_name, action, changed_fields) = '90'::integer)", 90, True),
@@ -181,29 +198,35 @@ def test_retention_requires_index_and_indexes_expired_classes():
                 from generate_series(1,3000)""")
             c.execute("""insert into audit_logs(source,action,table_name,occurred_at)
                 values ('app','card421expired','auth_sessions',statement_timestamp()-interval '4 days')""")
+            # Linhas antigas sem prazo expõem planos que filtrariam só pela data:
+            # o índice correto precisa excluir essas linhas pela classe também.
+            c.execute("""insert into audit_logs(source,action,table_name,record_id,occurred_at)
+                select 'app', 'agent.prepare.ready', 'console_preparations', 'card421state', statement_timestamp()-interval '100 days'
+                from generate_series(1,3000)""")
+            c.execute('analyze public.audit_logs')
             with c.transaction():
-                # Prova que o índice pode atender aos dois predicados sem depender
-                # da escolha de custo entre ordenação por índice e bitmap scan.
+                # O índice de retenção satisfaz os predicados e a ordenação sem
+                # bitmap ou sort; evita escolhas sensíveis às estatísticas do CI.
                 c.execute('set local enable_seqscan=off')
-                c.execute('set local enable_indexscan=off')
+                c.execute('set local enable_indexscan=on')
                 c.execute('set local enable_indexonlyscan=off')
+                c.execute('set local enable_bitmapscan=off')
+                c.execute('set local enable_sort=off')
+                c.execute('set local enable_incremental_sort=off')
                 for days in (3, 7, 90):
                     plan = c.execute("""explain (format json) select id from audit_logs
-                        where audit_retention_days(table_name,action,changed_fields)=%s
+                        where audit_retention_days(table_name,action,changed_fields)=%s::integer
                           and occurred_at < statement_timestamp()-make_interval(days => %s)
                         order by occurred_at,id limit 500 for update skip locked""", (days, days)).fetchone()['QUERY PLAN'][0]['Plan']
-                    nodes = [plan]
-                    for node in nodes:
-                        nodes.extend(node.get('Plans', []))
-                    matches = [node for node in nodes if node.get('Node Type') == 'Bitmap Index Scan'
-                               and node.get('Index Name') == 'audit_logs_retention_idx']
-                    assert len(matches) == 1, plan
+                    matches = _retention_index_scans(plan)
+                    assert len(matches) == 1, f'classe={days}, plano={json.dumps(plan, ensure_ascii=False)}'
                     condition = matches[0].get('Index Cond', '')
                     assert _index_condition_has_class(condition, days), condition
                     assert 'occurred_at' in condition, condition
             assert c.execute('select audit_retention_batch() as n').fetchone()['n'] == 1
             assert c.execute("select count(*) as n from audit_logs where action='card421retained'").fetchone()['n'] == 3000
             assert c.execute("select count(*) as n from audit_logs where action='card421expired'").fetchone()['n'] == 0
+            assert c.execute("select count(*) as n from audit_logs where action='agent.prepare.ready' and record_id='card421state'").fetchone()['n'] == 3000
         finally:
             c.execute('update audit_retention_config set enabled=false')
 

@@ -225,6 +225,7 @@ for (const beforeStart of [true, false]) {
   test(`BUG-0069: bloqueio cloud mostra prazo sem repetir preparo (antes do início=${beforeStart})`, async ({ page }) => {
     await setupMocks(page, 'high_latency');
     const room = makeWaitingRoom();
+    const publicMessage = 'O console está em uma pausa de segurança até 12:10. Tentar antes desse horário não funciona. O botão volta sozinho.';
     const writes: string[] = [];
     page.on('request', (request) => {
       if (request.method() !== 'GET') writes.push(request.url());
@@ -234,21 +235,20 @@ for (const beforeStart of [true, false]) {
       starts_at: beforeStart ? room.starts_at : NOW,
       preparation: {
         status: 'blocked',
-        message: 'PS5: abertura inconclusiva; tentativas automáticas suspensas',
+        message: publicMessage,
         retry_at: '2026-12-01T15:10:00Z',
         deadline_at: '2026-12-01T15:13:00Z',
       },
     } }));
     await page.goto(`/sessoes/${RES_ID}`);
-    await expect(page.getByText(/Tentativas automáticas suspensas/)).toHaveCount(0);
-    await expect(page.getByText(/Abertura inconclusiva/)).toHaveCount(0);
+    await expect(page.getByText(/tentativas automáticas suspensas|abertura inconclusiva/i)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Pausa de segurança até 12:10', exact: true })).toBeDisabled();
-    if (!beforeStart) await expect(page.locator('p[role="status"]')).toHaveText('PS5: abertura inconclusiva; tentativas automáticas suspensas');
+    if (!beforeStart) await expect(page.locator('p[role="status"]')).toHaveText(publicMessage);
     await expect(page.locator('.waiting-card-countdown > div[aria-hidden="true"]')).toHaveCount(0);
     // Avança além de dois ciclos de polling: consultar estado não deve disparar POST.
     await page.clock.install();
     await page.clock.fastForward(7000);
-    await expect(page.getByText(/Tentativas automáticas suspensas/)).toHaveCount(0);
+    await expect(page.getByText(/tentativas automáticas suspensas|abertura inconclusiva/i)).toHaveCount(0);
     expect(writes).toEqual([]);
   });
 }

@@ -125,14 +125,16 @@ test('desktop mantém as ações compactas e centralizadas sem rolagem lateral',
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
-for (const viewport of [
-  { width: 320, height: 720 },
-  { width: 390, height: 844 },
-  { width: 1280, height: 800 },
+for (const { viewport, touch } of [
+  { viewport: { width: 320, height: 720 }, touch: true },
+  { viewport: { width: 390, height: 844 }, touch: true },
+  { viewport: { width: 1280, height: 800 }, touch: true },
+  { viewport: { width: 320, height: 720 }, touch: false },
+  { viewport: { width: 390, height: 844 }, touch: false },
 ]) {
-  test.describe(`${viewport.width}x${viewport.height}`, () => {
+  test.describe(`${viewport.width}x${viewport.height} ${touch ? 'com toque' : 'sem toque'}`, () => {
     // Card 400 garante alvos de 44px em dispositivos de toque; desktop usa botões compactos (MEL-0112).
-    test.use({ viewport, hasTouch: true, isMobile: true });
+    test.use({ viewport, hasTouch: touch, isMobile: touch });
 
     test('botões de recuperação quebram o texto sem vazar, sem sobrepor e sem rolagem horizontal', async ({ page }) => {
       await openRecoveryRoom(page);
@@ -178,7 +180,7 @@ for (const viewport of [
       expect(metrics.introBottom).toBeLessThanOrEqual(metrics.buttons[0].top);
 
       for (const btn of metrics.buttons) {
-        expect(btn.height).toBeGreaterThanOrEqual(44);
+        expect(btn.height).toBeGreaterThanOrEqual(touch ? 44 : 34);
         expect(btn.scrollHeight).toBeLessThanOrEqual(btn.clientHeight);
         expect(btn.scrollWidth).toBeLessThanOrEqual(btn.clientWidth);
       }
