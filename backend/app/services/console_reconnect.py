@@ -43,6 +43,12 @@ def lock_session(conn, session_id, *, skip_locked=False):
     return conn.execute('select * from game_sessions where id=%s' + suffix, (session_id,)).fetchone()
 
 
+def control_epoch(conn, session_id) -> int | None:
+    """Geração de controle (card 428): cresce a cada entrada. O agente recusa reativar uma já revogada."""
+    row = conn.execute('select count(*) n from session_input_tokens where session_id=%s', (session_id,)).fetchone()
+    return (row or {}).get('n')   # sem geração o agente não cerca
+
+
 def next_occupant(conn, s):
     r = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
     nxt = conn.execute("""select min(starts_at) starts_at from reservations where console_id in (select public.physical_console_ids(%s)) and id<>%s
@@ -549,6 +555,7 @@ def poll_console_sessions(n, stop_event=None):
             if get_adapter(s['adapter_method']).simulated:
                 continue
             ref = profile_guard.bind_session(console_ref(conn, s['console_id']), s)
+            ref.settings['control_epoch'] = control_epoch(conn, s['id'])
             if s['profile_guard_enabled'] and s['console_down_since'] and n < failure_boundary(conn, s):
                 game = conn.execute('select g.* from games g join reservations r on r.game_id=g.id where r.id=%s',
                                     (s['reservation_id'],)).fetchone()

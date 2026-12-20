@@ -328,6 +328,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         payload = {'session_id': session_id}
         if ref.settings.get('require_media') is True:
             payload['require_media'] = True
+        if ref.settings.get('control_epoch') is not None:
+            payload['control_epoch'] = ref.settings['control_epoch']
         res = self._res(self._call(ref, 'stream/start', payload))
         if enabled(ref):
             if not res.ok or res.simulated:
@@ -357,7 +359,10 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         return self._res(self._call(ref, 'input', {'session_id': session_id, 'command': validate_command(command),
                         'input_policy': ref.settings.get('input_policy', {}), **extra}))
 
-    def revoke_input(self, ref, session_id): return self._res(self._call(ref, 'input/revoke', {'session_id': session_id}))
+    def revoke_input(self, ref, session_id):
+        epoch = (ref.settings or {}).get('control_epoch')
+        return self._res(self._call(ref, 'input/revoke', {'session_id': session_id,
+                         **({'control_epoch': epoch} if epoch is not None else {})}))
 
     def webrtc_offer(self, ref, session_id, offer, max_kbps=None):
         from ..services.profile_guard import require_live

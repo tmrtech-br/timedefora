@@ -706,7 +706,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if action == 'stream/start':
             if r.session_retired(sid):
                 return _error(403, 'input_revoked', 'Esta sessão já foi encerrada.')
-            ok, msg = r.start_stream(t, sid, require_media=body.get('require_media') is True)
+            ok, msg = r.start_stream(t, sid, require_media=body.get('require_media') is True,
+                                     control_epoch=body.get('control_epoch'))
             return _result(ok, msg, 'streaming' if ok else 'connecting')
         if action == 'stream/status':
             state = r.stream_status()
@@ -729,7 +730,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 return _error(503, 'gamepad_unavailable', str(e))
             return _result(True, '', 'streaming')
         if action == 'input/revoke':
-            r.revoke(sid or None)
+            r.revoke(sid or None, control_epoch=body.get('control_epoch'))
             return _result(True, 'Controle revogado.', 'streaming' if r.streaming else 'stopped')
         if action == 'stream/stop':
             r.retire_session(sid)
