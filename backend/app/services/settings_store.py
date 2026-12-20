@@ -8,6 +8,7 @@ import threading
 import time
 
 DEFAULTS = {
+    'ps5_disconnect_ai_enabled': False,  # análise pontual de tela somente em queda registrada
     'psapp_link_enabled': False,               # MEL-0074: ativação explícita após QA
     'ai_ticket_draft_enabled': False,          # MEL-0086 fase 3: botão de rascunho de resposta nos chamados
     'ai_send_ticket_attachments_enabled': False,  # LGPD: não enviar anexos/comprovantes de chamados à IA por padrão

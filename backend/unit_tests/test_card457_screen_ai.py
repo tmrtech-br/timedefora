@@ -1,0 +1,128 @@
+import base64
+import io
+import json
+
+import pytest
+from PIL import Image
+
+from app.services import ps5_screen_ai
+from app.core.errors import AppError
+
+
+def sample():
+    out = io.BytesIO()
+    Image.new('RGB', (320, 180), 'red').save(out, format='PNG')
+    return base64.b64encode(out.getvalue()).decode()
+
+
+@pytest.mark.parametrize('answer', [
+    '', 'texto livre', '{}', '{"screen":"menu","confidence":"high"}',
+    '{"screen":"game","confidence":"high","extra":1}',
+    '{"screen":"game","screen":"other","confidence":"high"}',
+])
+def test_untrusted_or_ambiguous_ai_response_is_inconclusive(answer):
+    assert ps5_screen_ai.parse_answer(answer) == {'screen': 'uncertain', 'confidence': 'low'}
+
+
+def test_valid_image_and_no_image_persistence(monkeypatch):
+    sent = []
+    def request(*args, **kw):
+        sent.append(kw['json'])
+        return type('Response', (), {'raise_for_status': lambda self: None,
+            'json': lambda self: {'content': [{'type': 'text', 'text': json.dumps({'screen':'game','confidence':'high'})}]}})()
+    monkeypatch.setattr(ps5_screen_ai.endpoint_http, 'request', request)
+    monkeypatch.setattr(ps5_screen_ai.security, 'decrypt', lambda _: 'secret')
+    cfg = {'enabled': True, 'provider': 'anthropic', 'model': 'claude-haiku-5-5', 'api_key_enc': 'sealed', 'endpoint': ''}
+    assert ps5_screen_ai.classify(cfg, sample()) == {'screen': 'game', 'confidence': 'high'}
+    assert sent[0]['max_tokens'] == 96
+
+
+def test_disallowed_model_and_invalid_image_never_call_provider(monkeypatch):
+    monkeypatch.setattr(ps5_screen_ai.endpoint_http, 'request', lambda *a, **k: pytest.fail('external call'))
+    cfg = {'enabled': True, 'provider': 'anthropic', 'model': 'expensive', 'api_key_enc': 'sealed', 'endpoint': ''}
+    with pytest.raises(AppError):
+        ps5_screen_ai.classify(cfg, sample())
+    cfg['model'] = 'claude-haiku-5-5'
+    with pytest.raises(AppError):
+        ps5_screen_ai.classify(cfg, 'not-base64')
+
+
+def test_agent_endpoint_requires_recorded_outage_and_enforces_budget(monkeypatch):
+    from contextlib import nullcontext
+    from uuid import uuid4
+    from app.routers import play
+    from app.services import settings_store
+    monkeypatch.setattr(play, 'tx', lambda: nullcontext(object()))
+    calls = []
+    def row(conn, sql, args=None):
+        if 'console_agents' in sql:
+            return {'id': 'agent'}
+        if 'session_console_outages' in sql:
+            return {'id': 34} if args[2] == 12 else None
+        return {'enabled': True}
+    monkeypatch.setattr(play, 'one', row)
+    monkeypatch.setattr(play, 'get_settings', lambda conn: {'ps5_disconnect_ai_enabled': True})
+    monkeypatch.setattr(play.security, 'rate_limit', lambda *args: calls.append(args))
+    monkeypatch.setattr(ps5_screen_ai, 'classify', lambda cfg, image: {'screen': 'game', 'confidence': 'high'})
+    body = play.Ps5DisconnectScreenIn(session_id=uuid4(), agent_sequence=12, image_base64=sample())
+    with pytest.raises(AppError) as error:
+        play.agent_ps5_disconnect_screen(body, authorization='')
+    assert error.value.status == 401 and not calls
+    result = play.agent_ps5_disconnect_screen(body, authorization='Bearer agent-token')
+    assert result['screen'] == 'game'
+    assert calls[0] == ('ps5-screen-event:34', 3, 86400)
+    assert calls[1][0].startswith('ps5-screen-day:') and calls[1][1:] == (60, 86400)
+    calls.clear()
+    body.agent_sequence = 13
+    with pytest.raises(AppError) as error:
+        play.agent_ps5_disconnect_screen(body, authorization='Bearer agent-token')
+    assert error.value.status == 403 and not calls
+    monkeypatch.setattr(play, 'get_settings', lambda conn: {'ps5_disconnect_ai_enabled': False})
+    with pytest.raises(AppError) as error:
+        play.agent_ps5_disconnect_screen(body, authorization='Bearer agent-token')
+    assert error.value.code == 'screen_ai_disabled' and not calls
+
+
+def test_provider_failure_is_generic_and_unavailable(monkeypatch):
+    monkeypatch.setattr(ps5_screen_ai.security, 'decrypt', lambda _: 'secret')
+    def fail(*args, **kwargs):
+        raise RuntimeError('potentially sensitive provider message')
+    monkeypatch.setattr(ps5_screen_ai.endpoint_http, 'request', fail)
+    cfg = {'enabled': True, 'provider': 'anthropic', 'model': 'claude-haiku-5-5', 'api_key_enc': 'sealed', 'endpoint': ''}
+    with pytest.raises(AppError) as error:
+        ps5_screen_ai.classify(cfg, sample())
+    assert error.value.status == 503
+    assert 'sensitive' not in str(error.value)
+
+
+def test_rejects_oversized_image_before_provider(monkeypatch):
+    monkeypatch.setattr(ps5_screen_ai.endpoint_http, 'request', lambda *a, **k: pytest.fail('external call'))
+    out = io.BytesIO()
+    Image.new('RGB', (641, 2), 'red').save(out, format='PNG')
+    cfg = {'enabled': True, 'provider': 'anthropic', 'model': 'claude-haiku-5-5', 'api_key_enc': 'sealed', 'endpoint': ''}
+    with pytest.raises(AppError) as error:
+        ps5_screen_ai.classify(cfg, base64.b64encode(out.getvalue()).decode())
+    assert error.value.code == 'invalid_screen_image'
+
+
+def test_budget_rejection_never_calls_provider(monkeypatch):
+    from contextlib import nullcontext
+    from uuid import uuid4
+    from app.routers import play
+    monkeypatch.setattr(play, 'tx', lambda: nullcontext(object()))
+    def row(conn, sql, args=None):
+        if 'console_agents' in sql:
+            return {'id': 'agent'}
+        if 'session_console_outages' in sql:
+            return {'id': 34}
+        return {'enabled': True}
+    monkeypatch.setattr(play, 'one', row)
+    monkeypatch.setattr(play, 'get_settings', lambda conn: {'ps5_disconnect_ai_enabled': True})
+    def over_budget(*args):
+        raise AppError(429, 'rate_limited', 'limite')
+    monkeypatch.setattr(play.security, 'rate_limit', over_budget)
+    monkeypatch.setattr(ps5_screen_ai, 'classify', lambda *a: pytest.fail('external call'))
+    body = play.Ps5DisconnectScreenIn(session_id=uuid4(), agent_sequence=12, image_base64=sample())
+    with pytest.raises(AppError) as error:
+        play.agent_ps5_disconnect_screen(body, authorization='Bearer agent-token')
+    assert error.value.status == 429
