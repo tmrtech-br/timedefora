@@ -199,7 +199,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         }
       } finally { sampling = false; }
     };
-    const failAttempt = (reason: string, cause: string, terminal = false) => {
+    const failAttempt = (reason: string, cause: string, terminal = false, includeDiagnostic = true) => {
       if (closed || attemptFailed) return;
       attemptFailed = true;
       timing('falha', cause);
@@ -214,8 +214,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       const conn = pc.current;
       const finish = (summary: string) => {
         if (closed) return;
-        console.debug('[vídeo ICE]', summary + (selectedRelay || summary.includes('par relay/') || summary.includes('/relay ')
-          ? '; via relay' : ''));
+        if (includeDiagnostic) {
+          console.debug('[vídeo ICE]', summary + (selectedRelay || summary.includes('par relay/') || summary.includes('/relay ')
+            ? '; via relay' : ''));
+        }
         if (conn && usageTimer) void sampleUsage(conn, true);
         if (usageTimer) clearInterval(usageTimer);
         if (iceDiagTimer) clearInterval(iceDiagTimer);
@@ -224,6 +226,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         if (terminal) { setPhase('failed'); setError(reason); }
         else retryLater(reason);
       };
+      if (!includeDiagnostic) { finish(''); return; }
       const diagnostic = collectIceDiagnostic(conn, abort.signal);
       if (typeof diagnostic === 'string') finish(diagnostic);
       else void diagnostic.then(finish);
@@ -299,7 +302,12 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         control.onmessage = (event) => {
           if (closed || conn !== pcRef.current) return;
           try {
-            const { pong } = JSON.parse(event.data);
+            const { pong, reason } = JSON.parse(event.data);
+            if (reason === 'capacidade_esgotada') {
+              try { control.send('capacity-ack'); } catch { /* O agente também encerra após o prazo. */ }
+              failAttempt('Console ocupado. Tente novamente em alguns minutos.', 'capacidade_esgotada', true, false);
+              return;
+            }
             const sample = probe.current;
             if (pong !== sample.stamp) return;
             sample.receivedAt = performance.now();
