@@ -24,8 +24,11 @@ LOGS_DIR = HOME / 'logs'
 CONFIG = Path(os.environ.get('PAINEL_CONFIG') or Path(__file__).resolve().parent.parent / 'config.json')
 SCRIPT = Path(__file__).with_name('Controlar-Servico.ps1')
 AGENT_URL = 'http://127.0.0.1:8765/'
+AGENT_PORT = 8765
 API_URL = 'http://127.0.0.1:8000/health'
 API_PORT = 8000
+_LOOPBACK_ADDRS = {'127.0.0.1', '::1', '0.0.0.0', '::'}
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SESSION_RECENT_S = 25.0
 SERVICES = ('agente', 'api', 'tunel')
 ACTIONS = ('iniciar', 'parar', 'reiniciar')
@@ -37,6 +40,8 @@ PURPOSE = {
 }
 
 _procs: dict[int, psutil.Process] = {}
+_procs_lock = threading.Lock()
+_scan_lock = threading.Lock()
 _action_lock = threading.Lock()
 _last_action: dict = {}
 
@@ -50,43 +55,142 @@ def _cmdline(p: psutil.Process) -> str:
 
 def _cached(p: psutil.Process) -> psutil.Process:
     """Mantém o objeto do processo para o percentual de CPU sair da diferença entre consultas."""
-    known = _procs.get(p.pid)
-    if known is not None and known.create_time() == p.create_time():
-        return known
-    _procs[p.pid] = p
-    return p
+    ctime = p.create_time()
+    with _procs_lock:
+        known = _procs.get(p.pid)
+        if known is not None:
+            try:
+                if known.create_time() == ctime:
+                    return known
+            except (psutil.Error, OSError):
+                pass
+        _procs[p.pid] = p
+        return p
 
 
 _scan_cache: dict = {'at': 0.0, 'data': {}}
 
 
-def _scan() -> dict[str, list[psutil.Process]]:
+def _invalidate_scan_cache() -> None:
+    with _scan_lock:
+        _scan_cache['at'] = 0.0
+
+
+def _is_api_cmdline(cmd: str) -> bool:
+    low = cmd.lower()
+    return ('uvicorn' in low and 'app.main' in low) or 'uvicorn_egress.py' in low
+
+
+def _listening_python(ports: dict[int, str]) -> dict[str, list[psutil.Process]]:
+    """Fallback por porta local para processos Python quando cmdline está inacessível (ex.: sessão 0 ou wrapper)."""
+    out: dict[str, list[psutil.Process]] = {svc: [] for svc in ports.values()}
+    seen: dict[str, set[int]] = {svc: set() for svc in ports.values()}
+    try:
+        conns = psutil.net_connections(kind='tcp')
+    except (psutil.Error, OSError):
+        return out
+    for c in conns:
+        if c.status != psutil.CONN_LISTEN or not c.laddr or not c.pid:
+            continue
+        svc = ports.get(c.laddr.port)
+        if not svc or c.pid in seen[svc] or c.laddr.ip not in _LOOPBACK_ADDRS:
+            continue
+        try:
+            proc = psutil.Process(c.pid)
+            if (proc.name() or '').lower().startswith('python'):
+                seen[svc].add(c.pid)
+                out[svc].append(proc)
+        except (psutil.Error, OSError):
+            continue
+    return out
+
+
+def _watcher_from_state(api_procs: list[psutil.Process]) -> list[psutil.Process]:
+    """Fallback para o vigia da API quando o cmdline está inacessível (ex.: sessão 0)."""
+    try:
+        data = json.loads((HOME / 'supervisor-state' / 'owner.json').read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError):
+        return []
+    sup_pid = data.get('supervisor_pid') if isinstance(data, dict) else None
+    if not isinstance(sup_pid, int) or sup_pid <= 0:
+        return []
+    try:
+        sup = psutil.Process(sup_pid)
+        if not sup.is_running() or not (sup.name() or '').lower().startswith(('powershell', 'pwsh')):
+            return []
+        cmd = _cmdline(sup)
+        if cmd:
+            return [sup] if 'Iniciar-Api.ps1' in cmd else []
+    except (psutil.Error, OSError):
+        return []
+    api_pid = data.get('api_pid')
+    candidates: list[psutil.Process] = list(api_procs)
+    if isinstance(api_pid, int) and api_pid > 0:
+        try:
+            candidates.append(psutil.Process(api_pid))
+        except (psutil.Error, OSError):
+            pass
+    for child in candidates:
+        cur = child
+        for _ in range(3):
+            try:
+                ppid = cur.ppid()
+            except (psutil.Error, OSError):
+                break
+            if ppid == sup_pid:
+                return [sup]
+            if not ppid or ppid <= 0:
+                break
+            try:
+                cur = psutil.Process(ppid)
+            except (psutil.Error, OSError):
+                break
+    return []
+
+
+def _scan(force: bool = False) -> dict[str, list[psutil.Process]]:
     """Uma única varredura da lista de processos para os quatro usos (agente, API, túnel, vigia da API).
 
     Só lê a linha de comando de python/powershell/cloudflared. O resultado vale 1,5 s: várias consultas seguidas
     (duas janelas abertas, por exemplo) não repetem o trabalho.
     """
-    now = time.monotonic()
-    if now - _scan_cache['at'] < 1.5 and _scan_cache['data']:
-        return _scan_cache['data']
-    found: dict[str, list[psutil.Process]] = {'agente': [], 'api': [], 'tunel': [], 'vigias': []}
-    for p in psutil.process_iter(['name', 'pid']):
-        try:
-            name = (p.info['name'] or '').lower()
-            if name.startswith('cloudflared'):
-                found['tunel'].append(p)
-            elif name.startswith('python'):
-                cmd = _cmdline(p)
-                if ' consoleagent' in ' ' + cmd:
-                    found['agente'].append(p)
-                elif 'uvicorn' in cmd and 'app.main' in cmd:
-                    found['api'].append(p)
-            elif name.startswith('powershell') and 'Iniciar-Api.ps1' in _cmdline(p):
-                found['vigias'].append(p)
-        except (psutil.Error, OSError):
-            continue
-    _scan_cache.update(at=now, data=found)
-    return found
+    with _scan_lock:
+        now = time.monotonic()
+        if not force and now - _scan_cache['at'] < 1.5 and _scan_cache['data']:
+            return _scan_cache['data']
+        found: dict[str, list[psutil.Process]] = {'agente': [], 'api': [], 'tunel': [], 'vigias': []}
+        for p in psutil.process_iter(['name', 'pid']):
+            try:
+                name = (p.info['name'] or '').lower()
+                if name.startswith('cloudflared'):
+                    found['tunel'].append(p)
+                elif name.startswith('python'):
+                    cmd = _cmdline(p)
+                    if ' consoleagent' in ' ' + cmd:
+                        found['agente'].append(p)
+                    elif _is_api_cmdline(cmd):
+                        found['api'].append(p)
+                elif name.startswith(('powershell', 'pwsh')) and 'Iniciar-Api.ps1' in _cmdline(p):
+                    found['vigias'].append(p)
+            except (psutil.Error, OSError):
+                continue
+        missing_ports: dict[int, str] = {}
+        if not found['api']:
+            missing_ports[API_PORT] = 'api'
+        if not found['agente']:
+            missing_ports[AGENT_PORT] = 'agente'
+        if missing_ports:
+            for svc, procs in _listening_python(missing_ports).items():
+                found[svc].extend(procs)
+        if not found['vigias'] and found['api']:
+            found['vigias'].extend(_watcher_from_state(found['api']))
+        live_pids = {p.pid for procs in found.values() for p in procs}
+        with _procs_lock:
+            for pid in list(_procs):
+                if pid not in live_pids:
+                    _procs.pop(pid, None)
+        _scan_cache.update(at=time.monotonic(), data=found)
+        return found
 
 
 def find_processes(service: str) -> list[psutil.Process]:
@@ -97,9 +201,9 @@ def api_watchers() -> list[psutil.Process]:
     return list(_scan()['vigias'])
 
 
-def _http_ok(url: str, timeout: float = 1.2) -> tuple[bool, str]:
+def _http_ok(url: str, timeout: float = 2.5) -> tuple[bool, str]:
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:  # noqa: S310 - endereço fixo local
+        with _LOCAL_OPENER.open(url, timeout=timeout) as r:  # noqa: S310 - endereço fixo local, sem proxy
             return 200 <= r.status < 300, ''
     except Exception as e:  # noqa: BLE001
         return False, type(e).__name__
@@ -168,16 +272,29 @@ def service_state(service: str) -> dict:
     procs = find_processes(service)
     info = {'id': service, 'nome': NAMES[service], 'uso': PURPOSE[service]}
     info.update(_usage(procs))
+    if procs and not info['pids']:
+        _invalidate_scan_cache()
+        procs = find_processes(service)
+        info.update(_usage(procs))
     if service == 'agente':
-        if not procs:
+        ok, err = _http_ok(AGENT_URL)
+        if ok and not info['pids']:
+            _invalidate_scan_cache()
+            procs = find_processes(service)
+            info.update(_usage(procs))
+        info['respondendo'] = ok
+        if not procs and not ok:
             state, detail = 'parado', 'O agente não está em execução: os consoles não recebem comandos.'
         else:
-            ok, err = _http_ok(AGENT_URL)
             state, detail = ('rodando', 'Respondendo normalmente.') if ok else ('sem_resposta', f'O processo existe, mas não responde ({err}).')
     elif service == 'api':
+        ok, err = _http_ok(API_URL)
+        if ok and not info['pids']:
+            _invalidate_scan_cache()
+            procs = find_processes(service)
+            info.update(_usage(procs))
         watchers = api_watchers()
         info['vigias'] = len(watchers)
-        ok, err = _http_ok(API_URL)
         info['respondendo'] = ok
         if not procs and not ok:
             state, detail = 'parado', 'A API está parada: o site não consegue reservar nem entrar.'
@@ -453,7 +570,7 @@ def run_action(service: str, action: str, force: bool = False) -> dict:
         except OSError as e:
             ok, message = False, f'Não foi possível executar o script: {type(e).__name__}.'
         result = {'ok': ok, 'mensagem': logs.redact(message)[:300], 'servico': service, 'acao': action, 'duracao_s': round(time.time() - started, 1)}
-        _scan_cache['at'] = 0.0
+        _invalidate_scan_cache()
         _last_action.clear()
         _last_action.update({**result, 'quando': time.strftime('%H:%M:%S')})
         return result
