@@ -89,7 +89,7 @@ def test_chargeback_waits_for_user_before_locking_reservation(world):
             conn.execute('set local statement_timeout=10000')
             worker_pid.append(one(conn, 'select pg_backend_pid() pid')['pid'])
             started.set()
-            return payments.apply_status(conn, payment_id, 'charged_back', 'test')
+            return payments.apply_status(conn, payment_id, 'charged_back', 'webhook')
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         with tx() as conn:
