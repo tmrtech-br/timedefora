@@ -56,7 +56,7 @@ const END_REASON: Record<string, string> = { time_up: 'O tempo contratado termin
 function Player() {
   const { sessionId } = useParams<{ sessionId: string }>();
   const router = useRouter();
-  const { data: s, error, reload } = useApi<State>(`/sessions/${sessionId}`, 5000);
+  const { data: s, error, reload } = useApi<State>(`/sessions/${sessionId}`, 5000, 30000);
   const now = useServerClock(s?.server_time);
   const [token, setToken] = useState<string | null>(null);
   const [inputStatus, setInputStatus] = useState('aguardando');
@@ -91,7 +91,35 @@ function Player() {
     lastBlock.current[name] = t;
     toast('error', `Botão ${name} bloqueado por segurança`);
   }, []);
-  useEffect(() => { try { setToken(sessionStorage.getItem(`lp_input_${sessionId}`)); } catch { setToken(null); } }, [sessionId]);
+  const channel = useRef<BroadcastChannel | null>(null);
+  const [tabChecked, setTabChecked] = useState(false);
+  const [duplicateTab, setDuplicateTab] = useState(false);
+  const [displaced, setDisplaced] = useState(false);
+  const [entryFailed, setEntryFailed] = useState(false);
+  const entryAttempt = useRef(false);
+  const activeConnection = useRef<string | null>(null);
+  useEffect(() => {
+    setTabChecked(false); setDuplicateTab(false); setDisplaced(false); entryAttempt.current = false;
+    try { setToken(sessionStorage.getItem(`lp_input_${sessionId}`)); } catch { setToken(null); }
+    if (typeof BroadcastChannel === 'undefined') { setTabChecked(true); return; }
+    const bc = new BroadcastChannel(`locaplay-player-${sessionId}`);
+    const tabId = `${Date.now()}-${Math.random()}`;
+    channel.current = bc;
+    bc.onmessage = (event) => {
+      if (event.data?.type === 'probe' && event.data.connection) {
+        let ownConnection: string | null = null;
+        try { ownConnection = sessionStorage.getItem(`lp_conn_${sessionId}`); } catch { /* armazenamento indisponível */ }
+        if (ownConnection === event.data.connection && ownConnection === activeConnection.current) bc.postMessage({ type: 'present', target: event.data.id });
+      }
+      if (event.data?.type === 'present' && event.data.target === tabId) setDuplicateTab(true);
+      if (event.data === 'joined') { setDisplaced(true); void reload(); }
+    };
+    let storedConnection: string | null = null;
+    try { storedConnection = sessionStorage.getItem(`lp_conn_${sessionId}`); } catch { /* armazenamento indisponível */ }
+    bc.postMessage({ type: 'probe', id: tabId, connection: storedConnection });
+    const timer = window.setTimeout(() => setTabChecked(true), 250);
+    return () => { window.clearTimeout(timer); bc.close(); if (channel.current === bc) channel.current = null; };
+  }, [sessionId, reload]);
   // Sessão contínua: a próxima reserva do jogador (mesmo jogo e console) começou logo em seguida. Entra nela sozinho.
   const [continuing, setContinuing] = useState(false);
   const [continuationFailed, setContinuationFailed] = useState(false);
@@ -129,13 +157,29 @@ function Player() {
   // Outra aba/aparelho entrou nesta sessão: o controle e o vídeo foram para lá. Avisa e permite retomar aqui.
   const [myConnection, setMyConnection] = useState<string | null>(null);
   useEffect(() => { try { setMyConnection(sessionStorage.getItem(`lp_conn_${sessionId}`)); } catch { setMyConnection(null); } }, [sessionId]);
-  const takenOver = !!s && s.status === 'active' && !!myConnection && !!s.connection_id && s.connection_id !== myConnection;
+  const takenOver = displaced || (!!s && s.status === 'active' && !!myConnection && !!s.connection_id && s.connection_id !== myConnection);
+  activeConnection.current = !takenOver && s?.status === 'active' && s.connection_id === myConnection ? myConnection : null;
+  useEffect(() => {
+    if (!tabChecked || !s || s.status !== 'active' || !s.reservation_id || entryAttempt.current) return;
+    if (token && !duplicateTab) return;
+    entryAttempt.current = true;
+    setEntryFailed(false);
+    post<{ session_id: string; input_token: string; connection_id: string }>(`/reservations/${s.reservation_id}/join`,
+      { input_device: s.input_device === 'keyboard_mouse' ? 'keyboard_mouse' : 'gamepad' })
+      .then((j) => {
+        try { sessionStorage.setItem(`lp_input_${j.session_id}`, j.input_token); sessionStorage.setItem(`lp_conn_${j.session_id}`, j.connection_id); } catch { /* armazenamento indisponível */ }
+        setToken(j.input_token); setMyConnection(j.connection_id); setDisplaced(false); setDuplicateTab(false);
+        channel.current?.postMessage('joined');
+        void reload();
+      })
+      .catch(() => { setToken(null); setEntryFailed(true); });
+  }, [tabChecked, s, token, duplicateTab, reload]);
   const playerConnecting = s?.console_connection?.state === 'player_connecting';
   const reconnecting = s?.console_connection?.state === 'reconnecting' || playerConnecting;
   const profilePaused = s?.profile_state === 'interrompida';
   const [restoringProfile, setRestoringProfile] = useState(false);
   const [profileRestoreFailed, setProfileRestoreFailed] = useState(false);
-  const inputAllowed = !!token && s?.status === 'active' && !reconnecting && !profilePaused && !restoringProfile && !profileRestoreFailed && !takenOver;
+  const inputAllowed = tabChecked && !duplicateTab && !!token && s?.status === 'active' && !reconnecting && !profilePaused && !restoringProfile && !profileRestoreFailed && !takenOver;
   const inputAllowedRef = useRef(false);
   inputAllowedRef.current = inputAllowed;
   const wasReconnecting = useRef(false);
@@ -157,6 +201,7 @@ function Player() {
       const j = await post<{ session_id: string; input_token: string; connection_id: string }>(`/reservations/${s.reservation_id}/join`,
         { input_device: s.input_device === 'keyboard_mouse' ? 'keyboard_mouse' : 'gamepad' });
       try { sessionStorage.setItem(`lp_input_${j.session_id}`, j.input_token); sessionStorage.setItem(`lp_conn_${j.session_id}`, j.connection_id); } catch { /* */ }
+      channel.current?.postMessage('joined');
       window.location.reload();                       // reabre vídeo e controle nesta aba
     } catch { toast('error', 'Não foi possível retomar aqui. Tente de novo.'); setReclaiming(false); }
   }
@@ -164,7 +209,7 @@ function Player() {
   const previousProfileGeneration = useRef<number | undefined>(undefined);
   const profileRestorePending = useRef(false);
   useEffect(() => {
-    if (!s?.profile_guard_enabled || s.status !== 'active' || takenOver) return;
+    if (!tabChecked || duplicateTab || !token || !s?.profile_guard_enabled || s.status !== 'active' || takenOver) return;
     if ((reconnecting && !playerConnecting) || profilePaused) { profileOutage.current = true; return; }
     const changed = previousProfileGeneration.current !== undefined && previousProfileGeneration.current !== s.profile_generation;
     previousProfileGeneration.current = s.profile_generation;
@@ -180,7 +225,7 @@ function Player() {
       })
       .catch(() => setProfileRestoreFailed(true))
       .finally(() => { profileRestorePending.current = false; setRestoringProfile(false); });
-  }, [s?.profile_guard_enabled, s?.profile_generation, s?.status, s?.reservation_id, s?.input_device, reconnecting, playerConnecting, profilePaused, takenOver, reload]);
+  }, [s?.profile_guard_enabled, s?.profile_generation, s?.status, s?.reservation_id, s?.input_device, reconnecting, playerConnecting, profilePaused, takenOver, reload, tabChecked, duplicateTab, token]);
   // Celular/tablet: controle na tela (liga sozinho em telas de toque) e "tela cheia" própria (o iPhone não deixa um
   // <div> entrar em tela cheia de verdade).
   const [touchMode, setTouchMode] = useState(false);
@@ -398,7 +443,7 @@ function Player() {
       {showReconnectBanner && <Alert kind="warn"><span role="status"><b>{banner.title}</b>. {banner.body}</span></Alert>}
       {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
         Parte do tempo perdido não coube nesta sessão. Ao encerrar, você poderá remarcar ou pedir o estorno proporcional na sua reserva.</Alert>}
-      {takenOver && <Alert kind="warn"><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
+      {takenOver && <Alert kind="warn" dismissible={false}><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
         <button className="btn sm" disabled={reclaiming} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button></span></Alert>}
 
       {ended && (continuing || s.continued_by) ? (
@@ -454,13 +499,13 @@ function Player() {
             {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
               {!s.simulated && token
-                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={(reconnecting && !playerConnecting) || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
+                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={!tabChecked || duplicateTab || (reconnecting && !playerConnecting) || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
                     awaitingVideo={playerConnecting} onVideoReady={reload} hadVideo={hadVideo}
                     videoGeneration={s.console_connection?.video_generation || 0} reconnectSeconds={reconnecting ? reconnectLeft : undefined}
                     diagVideo={diagVideo} reportVideoDiag={diagVideo && isStaff} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
-                  {!token && <p>Esta aba não tem o acesso ao controle. {s.status === 'active' && s.reservation_id
+                  {!token && <p role="status">{entryFailed ? 'Não foi possível abrir o jogo nesta tela. ' : 'Preparando o jogo nesta tela. '}{s.status === 'active' && s.reservation_id
                     ? <button className="btn sm" disabled={reclaiming} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button>
                     : <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button>}</p>}</div>}
               {touchMode && !s.simulated && (

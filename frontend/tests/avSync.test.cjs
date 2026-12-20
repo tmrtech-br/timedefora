@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const ts = require('typescript');
 
 function load(file, imports = {}, globals = {}) {
-  const context = { exports: {}, URLSearchParams, require: name => {
+  const context = { exports: {}, URLSearchParams, performance, require: name => {
     if (name === '@/lib/ice-diagnostics') return load('lib/ice-diagnostics.ts');
     if (name === '@/lib/video-diagnostics') return load('lib/video-diagnostics.ts');
     if (name === '@/lib/consoleConnectionText') return load('lib/consoleConnectionText.ts');

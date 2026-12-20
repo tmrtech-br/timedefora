@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('aba sem token oferece retomada somente após ação do jogador', async ({ page }) => {
+test('entrada automática recusada oferece retomada por ação do jogador', async ({ page }) => {
   let joins = 0;
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -19,9 +19,9 @@ test('aba sem token oferece retomada somente após ação do jogador', async ({ 
   });
   await page.goto('/jogar/sess1');
   const button = page.getByRole('button', { name: 'Jogar aqui' });
-  await expect(button).toBeVisible();
-  expect(joins).toBe(0);
-  await button.click();
   await expect.poll(() => joins).toBe(1);
+  await expect(page.getByText('Não foi possível abrir o jogo nesta tela.', { exact: false })).toBeVisible();
+  await button.click();
+  await expect.poll(() => joins).toBe(2);
   await expect(button).toBeEnabled();
 });
