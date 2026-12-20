@@ -77,10 +77,14 @@ def test_migration_backfills_existing_history_without_duplicates():
     login(user)
     with get_pool().connection() as c:
         c.execute('delete from access_records')
+        runs = []
         for _ in range(2):
             with c.transaction():
                 c.execute(MIGRATION.read_text(encoding='utf-8'), prepare=False)
-    assert [r['origin'] for r in records(user['id'])] == ['login']
+            runs.append(sorted((r['origin'], r['ip'], r['occurred_at']) for r in records(user['id'])))
+    # O login também gera auditoria autenticada, recuperada como atividade.
+    assert [r[0] for r in runs[0]] == ['activity', 'login']
+    assert runs[1] == runs[0]
 
 
 def test_access_records_are_restricted():
