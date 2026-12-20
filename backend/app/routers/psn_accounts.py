@@ -516,7 +516,7 @@ def create_account(body: NewAccount, p: Principal = Depends(ADMIN)):
         row = insert(conn, 'psn_accounts', {'label': label, 'agent_id': body.agent_id,
                                            'created_by': p.user_id})
         audit_event(conn, 'psn.account_created', 'psn_accounts', row['id'])
-        return jsonable(row)
+        return _public_account(row)
 
 
 @router.patch('/{account_id}')
@@ -551,7 +551,7 @@ def _save_account_change(conn, account_id, values):
         **values, 'updated_at': datetime.now(timezone.utc), 'agent_action': None, 'agent_action_until': None,
     })
     audit_event(conn, 'psn.account_changed', 'psn_accounts', account_id, details={'fields': sorted(values)})
-    return jsonable(updated)
+    return _public_account(updated)
 
 
 @router.post('/{account_id}/recover')
@@ -660,11 +660,12 @@ def _server_login_account(account_id, owner_user_id, disabled_message):
 
 def _store_server_credentials(conn, account_id, credentials: dict, profile: dict, *, tested: bool = False):
     """tested=True só no teste do login Sony bem-sucedido; um novo login zera o aceite até novo teste."""
-    return update(conn, 'psn_accounts', account_id, {
+    updated = update(conn, 'psn_accounts', account_id, {
         'credentials_enc': security.encrypt(json.dumps({**credentials, **profile})),
         'online_id': profile.get('online_id'), 'account_id': profile.get('account_id'), 'status': 'linked',
         'last_error': '', 'last_check_at': datetime.now(timezone.utc), 'login_started_at': None,
         'sony_tested_at': datetime.now(timezone.utc) if tested else None})
+    return _public_account(updated)
 
 
 def push_server_credentials(account_id) -> bool:
@@ -702,7 +703,7 @@ def finish_account_login(account_id: uuid.UUID, body: FinishLogin, owner_user_id
             _locked_account(conn, account_id, owner_user_id, message)
             updated = _store_server_credentials(conn, account_id, credentials, profile)
             audit_event(conn, 'psn.login_linked', 'psn_accounts', account_id, details={'via': 'server'})
-        return jsonable(updated)
+        return _public_account(updated)
     row, target = _ready_account(account_id, owner_user_id, message)
     response = _send_agent(target, '/login/finish', {'label': row['label'], 'redirect_url': body.redirect_url})
     with tx() as conn:
@@ -712,7 +713,7 @@ def finish_account_login(account_id: uuid.UUID, body: FinishLogin, owner_user_id
                          'account_id': profile.get('account_id'), 'status': 'linked', 'credentials_enc': None,
                          'last_error': '', 'last_check_at': datetime.now(timezone.utc), 'sony_tested_at': None})
         audit_event(conn, 'psn.login_linked', 'psn_accounts', account_id)
-        return jsonable(updated)
+        return _public_account(updated)
 
 
 @router.post('/{account_id}/test')
