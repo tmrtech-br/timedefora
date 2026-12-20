@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-for (const viewport of [{ width: 1920, height: 1080 }, { width: 1536, height: 900 }, { width: 1366, height: 768 }, { width: 390, height: 844 }, { width: 320, height: 700 }]) {
+for (const viewport of [{ width: 1920, height: 1080 }, { width: 1919, height: 1080 }, { width: 1536, height: 900 }, { width: 1366, height: 768 }, { width: 601, height: 844 }, { width: 390, height: 844 }, { width: 320, height: 700 }]) {
   test(`card 445: ações e painéis em ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.route('**/api/**', async route => {
@@ -18,8 +18,15 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1536, height: 90
     await expect(rail.getByRole('button', { name: 'Ver comandos' })).toBeVisible();
     const player = page.locator('.player');
     const widthBefore = (await player.boundingBox())!.width;
-    if (viewport.width === 1366) expect(widthBefore).toBeGreaterThanOrEqual(1055);
-    if (viewport.width === 1536) expect(widthBefore).toBeGreaterThanOrEqual(1219);
+    if (viewport.width === 1366) expect(widthBefore).toBeGreaterThanOrEqual(987);
+    if (viewport.width === 1536) expect(widthBefore).toBeGreaterThanOrEqual(1151);
+    if (viewport.width > 600) {
+      const railBox = (await rail.boundingBox())!;
+      const playerBox = (await player.boundingBox())!;
+      expect(railBox.x + railBox.width).toBeLessThanOrEqual(playerBox.x);
+      expect(Math.abs(railBox.y - playerBox.y)).toBeLessThanOrEqual(1);
+      expect(railBox.y).toBeLessThan(viewport.height);
+    }
     const support = rail.getByRole('button', { name: /Suporte/ });
     await expect(support.locator('.badge-dot')).toHaveText('2');
     await expect(support).toHaveAttribute('aria-label', 'Suporte, 2 resposta(s) nova(s)');

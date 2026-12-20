@@ -1570,7 +1570,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .play-rail-button:hover > span, .play-rail-button:focus-visible > span { opacity: 1; }
 .play-rail-button .badge-dot { position: absolute; top: 2px; right: 2px; }
 @media (min-width: 1920px) { .play-stage .play-area:not(:fullscreen) { grid-template-columns: minmax(0, 1fr) 360px; } }
-@media (max-width: 1919px) { .play-stage { flex-direction: column-reverse; } .play-stage .play-area { width: 100%; } .play-rail { flex-direction: row; flex-wrap: wrap; } .play-rail-button.end { margin-top: 0; } .play-rail-button > span { left: 50%; top: auto; bottom: 52px; transform: translateX(-50%); } }
+@media (max-width: 600px) { .play-stage { flex-direction: column-reverse; } .play-stage .play-area { width: 100%; } .play-rail { flex-direction: row; flex-wrap: wrap; } .play-rail-button.end { margin-top: 0; } .play-rail-button > span { left: 50%; top: auto; bottom: 52px; transform: translateX(-50%); } }
 @media (max-width: 600px) { .play-rail-button > span { position: fixed; left: 50%; top: auto; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100vw - 24px); white-space: normal; } }
 .modal-shell:has(.end-session-content) { width: min(380px, calc(100vw - 32px)); }
 .end-session-content { text-align: center; }
