@@ -75,6 +75,7 @@ def source(tmp_path, scope='sistema'):
     put(s.roaming / 'orca/bots/bot.json')
     put(s.roaming / 'orca/Cache/lixo')
     put(s.root / '_orchestrator/state.json')
+    put(s.root / 'regressivo/yarn.lock')
     return s
 
 
@@ -114,7 +115,7 @@ def test_full_backup_is_system_plus_orca(tmp_path):
     assert system_only < full
     assert {'orca-roaming/bots/bot.json', 'dot-orca/bots.json', 'claude/memory/MEMORY.md',
             'claude-json/.claude.json', 'codex/auth.json', 'gemini/bin/agy.exe',
-            'raiz/_orchestrator/state.json'} <= full
+            'raiz/_orchestrator/state.json', 'raiz/regressivo/yarn.lock'} <= full
     assert 'orca-roaming/Cache/lixo' not in full
 
 

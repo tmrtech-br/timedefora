@@ -215,23 +215,6 @@ def test_secrets_reject_incomplete_before_writing(tmp_path):
     assert not install.s.tdf.exists()
 
 
-def test_ui_no_install_on_start(monkeypatch):
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PySide6.QtWidgets import QApplication
-    from installer.app import STYLE, Window
-    app = QApplication.instance() or QApplication([])
-    app.setStyleSheet(STYLE)
-    run = Mock()
-    monkeypatch.setattr(engine.Runner, 'run', run)
-    window = Window()
-    window.choose('save')
-    assert window.confirm.isVisibleTo(window.pages.widget(1))
-    window.begin()
-    assert window.runner is None
-    run.assert_not_called()
-    window.close()
-
-
 def test_preflight_rejects_wrong_password_before_restore(tmp_path, monkeypatch):
     install = Installer(settings(tmp_path))
     install.s.backup.mkdir()

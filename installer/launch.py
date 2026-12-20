@@ -17,7 +17,7 @@ def self_test():
     assert dpapi(dpapi(b'public-smoke-test'), False) == b'public-smoke-test'
     app = QApplication([])
     window = Window()
-    assert window.pages.count() == 4 and window.runner is None
+    assert window.create_button.text() and window.restore_button.text() and window.runner is None
     window.close()
     return 0
 

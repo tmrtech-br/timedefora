@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -98,6 +99,7 @@ class Settings:
     confirmed: bool = False         # o usuário aceitou substituir arquivos existentes
     result: Path = None             # arquivo criado ao salvar
     report: str = ''                # conferência pós-restauração
+    progress: object = field(default=None, repr=False)   # recebe 0..100 durante a cópia
 
     @property
     def tdf(self):
@@ -269,7 +271,11 @@ class Installer:
         if not late and '_meta/locaplay.bundle' in self.entries:
             wanted['_meta/locaplay.bundle'] = s.root / '_restauracao-locaplay.bundle'
 
+        total = sum(self.entries.get(name, (0, 0))[0] for name in wanted)
+        done = 0
+
         def visit(info, stream):
+            nonlocal done
             target = wanted.get(info.name)
             if target is None:
                 return
@@ -288,6 +294,8 @@ class Installer:
                     shutil.copyfileobj(stream, output, pack.CHUNK)
                 os.utime(temp, (info.mtime, info.mtime))
                 os.replace(temp, target)
+                done += info.size
+                self.advance(done, total)
             except OSError:
                 raise StageError(f'Não foi possível gravar {info.name}. Confira permissões e espaço.') from None
             finally:
@@ -428,6 +436,7 @@ class Installer:
         s = self.s
         if (s.repo / '.git').exists():
             command(['git', '-C', s.repo, 'rev-parse', '--is-inside-work-tree'])
+            (s.root / '_restauracao-locaplay.bundle').unlink(missing_ok=True)
             return
         if s.repo.exists() and any(s.repo.iterdir()):
             raise StageError('A pasta locaplay já contém arquivos sem Git. Escolha outra raiz.')
@@ -674,14 +683,34 @@ class Installer:
                         writer.add_bytes(f'_meta/freeze-{which}.txt', lock.encode('utf-8'))
                     if bundle.is_file():
                         writer.add_file('_meta/locaplay.bundle', bundle)
+                    done = 0
                     for entry in entries:
                         writer.add_file(entry.name, entry.path)
+                        done += entry.size
+                        self.advance(done, total)
         except OSError:
             raise StageError('Falha ao gravar o backup. Confira o disco de destino e o espaço.') from None
         s.result = target
+        self.carry_application()
         self.warn(NOT_INCLUDED)
         if s.scope == 'full':
             self.warn(AGY_NOTE)
+
+    def advance(self, done, total):
+        if self.s.progress:
+            self.s.progress(min(99, done * 100 // max(total, 1)))
+
+    def carry_application(self):
+        """Leva o próprio executável junto do backup: no Windows recém-formatado não há nada instalado."""
+        if not getattr(sys, 'frozen', False):
+            return
+        target = self.s.backup / 'TimeDeFora-Backup.exe'
+        if target.resolve() == Path(sys.executable).resolve():
+            return
+        try:
+            shutil.copy2(sys.executable, target)
+        except OSError:
+            self.warn('Copie o TimeDeFora-Backup.exe para junto do backup: a cópia automática falhou.')
 
     def steps(self):
         if self.s.mode == 'save':

@@ -56,7 +56,7 @@ ITEMS = (
     Item('gemini', 'Perfil AGY/Gemini', 'full', 'user', '.gemini',
          skip_dirs=('cache', 'tmp'), skip_files=TRANSIENT),
     *(Item(f'raiz/{name}', f'Equipe: {name}', 'full', 'root', name,
-           skip_dirs=('locks', 'node_modules', '.venv', '__pycache__'), skip_files=TRANSIENT)
+           skip_dirs=('locks', 'node_modules', '.venv', '__pycache__'), skip_files=('*.tmp', '*.partial'))
       for name in TEAM_FOLDERS),
     Item('raiz-arquivos', 'Equipe: scripts avulsos', 'full', 'root', only=('limpar-para-backup.ps1',)),
 )
