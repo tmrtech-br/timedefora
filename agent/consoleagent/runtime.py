@@ -19,7 +19,7 @@ from .chiaki import ChiakiError
 from .config import AgentConfig
 from .gamepad import GamepadUnavailable, PLAYER_BLOCKED
 from .links import LinkError
-from .telemetry import event
+from .telemetry import event, stage_context
 from .input_timing import InputTiming
 from . import identity
 
@@ -678,12 +678,21 @@ class ConsoleRuntime:
         self._paired_identity = None
         self._drop_pad()
         self._job_event('connection.stop_requested')
+        context = stage_context.get() or dict(session_id=self.session_id, generation=self.video_generation)
+        start = time.monotonic()
+        result = 'exception'
+        event('remoteplay.stop.started', **context)
         try:
             self.link.stop()
+            link_running = self.link.running
+            result = 'still_running' if link_running else 'ok'
         except Exception:
             self._job_event('connection.stop_finished', result='failed')
             raise
-        if self.link.running:
+        finally:
+            event('remoteplay.stop.finished', **context, result=result,
+                  duration_ms=int((time.monotonic() - start) * 1000))
+        if link_running:
             raise Fail('Encerramento da conexão anterior não confirmado.')
         self._cancel_idle_release()
         self.ready_game = self.ready_identity = None
@@ -1910,6 +1919,20 @@ class ConsoleRuntime:
     # ------------------------------------------------------------ sessão do jogador
     def start_stream(self, target: Target, session_id: str, *, require_media: bool = False,
                      control_epoch: int | None = None) -> tuple[bool, str]:
+        started = time.monotonic()
+        context = dict(console_id=target.console_id, session_id=session_id, generation=self.video_generation)
+        event('stream.activate.started', **context)
+        result = 'exception'
+        try:
+            response = self._start_stream(target, session_id, require_media=require_media, control_epoch=control_epoch)
+            result = 'ok' if response[0] else 'refused'
+            return response
+        finally:
+            event('stream.activate.finished', **context, result=result,
+                  duration_ms=int((time.monotonic() - started) * 1000))
+
+    def _start_stream(self, target: Target, session_id: str, *, require_media: bool = False,
+                      control_epoch: int | None = None) -> tuple[bool, str]:
         with self._lock:
             # Card 428: pedido atrasado não ressuscita um controle que a API já revogou.
             if type(control_epoch) is int and control_epoch <= self._revoked_epochs.get(session_id, 0):

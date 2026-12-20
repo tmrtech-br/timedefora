@@ -35,6 +35,16 @@ def test_logging_configuration_is_idempotent(tmp_path):
         first.close()
 
 
+def test_event_records_generation_duration_without_arbitrary_fields(caplog):
+    from consoleagent.telemetry import event
+    caplog.set_level(logging.INFO, logger='consoleagent.lifecycle')
+    event('stream.test.finished', session_id='12345678-private', result='refused', generation=3, duration_ms=125)
+    message = caplog.records[-1].getMessage()
+    assert 'session=12345678 ' in message
+    assert 'generation=3' in message and 'duration_ms=125' in message
+    assert 'private' not in message
+
+
 def test_stop_keeps_session_context_after_runtime_revokes_it(caplog):
     from fastapi.testclient import TestClient
     from consoleagent.server import create_app
@@ -50,3 +60,6 @@ def test_stop_keeps_session_context_after_runtime_revokes_it(caplog):
     messages = [r.getMessage() for r in caplog.records if 'event=stop.' in r.getMessage()]
     assert len(messages) == 2
     assert all('session=12345678 ' in m and 'console_id=c1' in m and 'abcd' not in m for m in messages)
+    stages = [r.getMessage() for r in caplog.records if 'event=remoteplay.stop.' in r.getMessage()]
+    assert any('event=remoteplay.stop.started' in m and 'session=12345678 ' in m for m in stages)
+    assert any('event=remoteplay.stop.finished' in m and 'duration_ms=' in m and 'generation=' in m for m in stages)

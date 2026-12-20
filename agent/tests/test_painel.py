@@ -101,6 +101,7 @@ def test_snapshot_reports_stopped_api_as_error(monkeypatch):
     monkeypatch.setattr(services, 'used_services', lambda: services.SERVICES)
     monkeypatch.setattr(services, 'find_processes', lambda s: [])
     monkeypatch.setattr(services, 'api_watchers', lambda: [])
+    monkeypatch.setattr(services, '_http_ok', lambda _: (False, 'offline'))
     monkeypatch.setattr(services, 'session_state', lambda: {'ativa': False, 'medicao': None, 'ultima_medicao_s': None})
     snap = services.snapshot()
     by = {s['id']: s for s in snap['servicos']}
@@ -240,6 +241,17 @@ def test_log_endpoint_masks_secrets(painel, tmp_path):
 def test_oversized_post_refused(painel):
     status, _, _ = _get(painel, '/api/acao', {'Cookie': 'painel=tok-de-teste', 'Content-Length': '999999'}, b'x')
     assert status in (400, 413, 403)
+
+
+def test_rejected_post_drains_small_body_without_executing_action(painel, monkeypatch):
+    called = []
+    monkeypatch.setattr(services, 'run_action', lambda *args: called.append(args))
+    body = b'{"servico":"api","acao":"iniciar"}'
+    status, _, _ = _get(painel, '/api/acao', {'Cookie': 'painel=tok-de-teste',
+                          'Origin': 'http://evil.example'}, body)
+    assert status == 403 and not called
+    status, _, _ = _get(painel, '/api/acao', {'Cookie': 'painel=tok-de-teste'}, b'x' * 5000)
+    assert status == 413 and not called
 
 
 # --- consoles e recursos ---------------------------------------------------------------------------------------

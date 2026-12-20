@@ -460,7 +460,9 @@ function Player() {
                     diagVideo={diagVideo} reportVideoDiag={diagVideo && isStaff} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
-                  {!token && <p>Esta aba não tem o acesso ao controle. <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button></p>}</div>}
+                  {!token && <p>Esta aba não tem o acesso ao controle. {s.status === 'active' && s.reservation_id
+                    ? <button className="btn sm" disabled={reclaiming} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button>
+                    : <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button>}</p>}</div>}
               {touchMode && !s.simulated && (
                 <TouchGamepad
                   send={send}

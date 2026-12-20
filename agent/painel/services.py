@@ -177,10 +177,11 @@ def service_state(service: str) -> dict:
     elif service == 'api':
         watchers = api_watchers()
         info['vigias'] = len(watchers)
-        if not procs:
+        ok, err = _http_ok(API_URL)
+        info['respondendo'] = ok
+        if not procs and not ok:
             state, detail = 'parado', 'A API está parada: o site não consegue reservar nem entrar.'
         else:
-            ok, err = _http_ok(API_URL)
             state, detail = ('rodando', 'Respondendo normalmente.') if ok else ('sem_resposta', f'O processo existe, mas não responde ({err}).')
             if len(watchers) > 1:
                 state, detail = 'atencao', 'Há mais de um vigia da API aberto: reinicie a API pelo painel para ficar com um só.'
