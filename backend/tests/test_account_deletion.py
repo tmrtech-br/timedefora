@@ -378,6 +378,8 @@ def test_retains_proofs_minimizes_pii_and_retries_physical_cleanup(world, tmp_pa
     with tx() as conn:
         assert one(conn, 'select status from data_subject_requests where id=%s', (protocol,))['status'] == 'in_progress'
         assert one(conn, 'select attempts from account_deletion_outbox where kind=\'attachment\'')['attempts'] == 1
+        pending = one(conn, 'select purged_at,storage_key from support_attachments where id=%s', (a['id'],))
+        assert pending['purged_at'] is not None and pending['storage_key'] == 'support.png'
     monkeypatch.setattr(support_attachments, 'delete_object', original_delete)
     freeze(timeutil.now() + timedelta(minutes=2))
     deletion.process_cleanup()

@@ -13,7 +13,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from ..config import settings
 from ..core import timeutil
-from ..core.db import all_, tx
+from ..core.db import after_commit, all_, tx
 from ..core.errors import AppError, bad_request, not_found
 from .settings_store import get_settings
 
@@ -40,6 +40,50 @@ _IPV6_CANDIDATE_RE = re.compile(
     r'(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?:%[0-9A-Za-z._-]+)?(?![0-9a-fA-F:])'
 )
 _SDP_RE = re.compile(r'(?:^|\n)\s*(?:v=0|o=-|a=ice-|m=(?:video|audio)\b)', re.IGNORECASE)
+
+# Segredos são mascarados (o restante do texto continua útil ao suporte).
+_MASK = '[oculto]'
+_MAX_SCAN_LEN = 2000
+_SECRET_NAMES = (r'(?:token|secret|passwd|password|senha|pwd|api[_-]?key|apikey|credential|csrf|session[_-]?key'
+                 r'|lp_session|npsso|passcode|pairing[_-]?code|recovery[_-]?code|private[_-]?key|hmac[_-]?keys?)')
+# Palavras de diagnóstico que podem seguir "token:" ou "senha:" sem serem o segredo.
+_STATUS_WORDS = frozenset((
+    'expirado', 'expirada', 'inválido', 'inválida', 'invalido', 'invalida', 'ausente', 'incorreto', 'incorreta',
+    'recusado', 'recusada', 'negado', 'negada', 'revogado', 'revogada', 'vazio', 'vazia', 'obrigatório',
+    'obrigatória', 'ok', 'null', 'none', 'expired', 'invalid', 'missing', 'required',
+))
+
+
+def _mask_value(match: re.Match) -> str:
+    value = match.group(2)
+    quote = value[0] if value[0] in '"\'' else ''
+    inner = value.strip('"\'')
+    if inner.strip().lower() in _STATUS_WORDS:
+        return match.group(0)
+    closing = quote if quote and len(value) > 1 and value.endswith(quote) else ''
+    return match.group(1) + quote + _MASK + closing
+
+
+_SECRET_PATTERNS = (
+    # Cabeçalhos de autorização e cookie: mascara o restante da linha.
+    (re.compile(r'(?i)\b((?:(?:proxy-)?authorization|set-cookie|cookie|x-api-key|apikey)["\']?\s*[:=]\s*)([^\r\n]+)'),
+     _mask_value),
+    (re.compile(r'(?i)\b(bearer)(\s+)[A-Za-z0-9._~+/=-]{8,}'), r'\1\2' + _MASK),
+    (re.compile(r'\b(Basic)(\s+)[A-Za-z0-9+/]{16,}={0,2}'), r'\1\2' + _MASK),
+    # nome=valor / "nome": "valor com espaços" (inclui parâmetros de URL).
+    (re.compile(r'(?i)(' + _SECRET_NAMES + r'[\w-]{0,20}["\']?\s*[:=]\s*)'
+                r'("(?:\\.|[^"\\\r\n])*"?|\'(?:\\.|[^\'\\\r\n])*\'?|[^\s"\'&]*[^\s"\'&,;}.])'), _mask_value),
+    # Senha embutida em URL (esquema://usuario:senha@host).
+    (re.compile(r'(://[^\s/:@]{0,64}:)[^\s/@]+(?=@)'), r'\1' + _MASK),
+    (re.compile(r'[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+'), _MASK),
+    (re.compile(r'\beyJ[\w-]+\.[\w-]+\.[\w-]*'), _MASK),
+    (re.compile(r'\b(?:sk-|sk_|pk_|rk_|whsec_|gh[pousr]_|github_pat_|sbp_|sb_secret_|xox[abprs]-|AIza|AKIA|APP_USR-'
+                r'|TEST-\d|GOCSPX-|re_(?=[\w-]*[A-Z0-9]))[\w-]{8,}'), _MASK),
+)
+_LONG_TOKEN_RE = re.compile(r'[A-Za-z0-9_+=-]{32,}')
+_UUID_RE = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
+# Pedaço de código de erro ou nome: número, palavra com caixa regular ou sigla curta (PS5, H264).
+_WORD_PART_RE = re.compile(r'\d*|[A-Z]?[a-z]+|[A-Z]+|[A-Za-z]{1,4}\d{1,4}')
 
 _ALLOWED_TOP = {
     'session_id', 'reservation_id', 'console_name', 'game', 'input_device',
@@ -69,15 +113,42 @@ def _contains_ipv6(val: str) -> bool:
     return False
 
 
+def _mask_long_token(match: re.Match) -> str:
+    value = match.group(0)
+    if _UUID_RE.fullmatch(value) or not (re.search(r'\d', value) and re.search(r'[A-Za-z]', value)):
+        return value
+    if all(_WORD_PART_RE.fullmatch(part) for part in re.split(r'[-_]', value)):
+        return value
+    return _MASK
+
+
+def _mask_secrets(val: str) -> str:
+    for pattern, replacement in _SECRET_PATTERNS:
+        val = pattern.sub(replacement, val)
+    return _LONG_TOKEN_RE.sub(_mask_long_token, val)
+
+
+def _scan_window(val: str) -> str:
+    """Limita o texto analisado sem deixar um endereço ou segredo cortado pela metade no fim."""
+    s = val.strip()
+    if len(s) <= _MAX_SCAN_LEN:
+        return s
+    head = s[:_MAX_SCAN_LEN]
+    if not s[_MAX_SCAN_LEN].isspace():
+        head = re.sub(r'\S+$', '', head)
+    return head.rstrip()
+
+
 def _safe_str(val: Any, max_len: int = 160) -> str | None:
     if not isinstance(val, str):
         return None
-    s = val.strip()[:max_len]
+    s = _scan_window(val)
     if not s:
         return None
+    # A checagem cobre tudo o que pode chegar à saída: o mascaramento encurta o texto antes do corte.
     if _IPV4_RE.search(s) or _contains_ipv6(s) or _SDP_RE.search(s):
         return None
-    return s
+    return _mask_secrets(s)[:max_len]
 
 
 def _safe_num(val: Any) -> int | float | None:
@@ -334,6 +405,21 @@ def read_object(storage_key: str) -> bytes:
     return target.read_bytes()
 
 
+def _is_missing_object(resp) -> bool:
+    """Só a ausência do objeto conta como apagado; bucket ou configuração errados precisam continuar falhando."""
+    if resp.status_code not in (400, 404):
+        return False
+    try:
+        body = resp.json()
+        error = str(body.get('error') or body.get('code') or '')
+        message = str(body.get('message') or '')
+    except (ValueError, AttributeError):
+        return False
+    if 'bucket' in f'{error} {message}'.lower():
+        return False
+    return error in ('not_found', 'NoSuchKey', 'Object not found') or message == 'Object not found'
+
+
 def delete_object(storage_key: str) -> None:
     if is_supabase_configured():
         url = f"{settings.supabase_url}/storage/v1/object/{settings.supabase_support_bucket}/{storage_key}"
@@ -342,7 +428,7 @@ def delete_object(storage_key: str) -> None:
         except httpx.HTTPError as exc:
             log.warning('Erro de rede ao apagar anexo no Supabase Storage (key=%s)', storage_key)
             raise AppError(502, 'storage_error', 'Falha ao apagar anexo.') from exc
-        if resp.status_code not in (200, 204, 404):
+        if resp.status_code not in (200, 204) and not _is_missing_object(resp):
             log.warning('Falha ao apagar anexo no Supabase Storage (status=%s, key=%s)', resp.status_code, storage_key)
             raise AppError(502, 'storage_error', 'Falha ao apagar anexo.')
         return
@@ -350,8 +436,33 @@ def delete_object(storage_key: str) -> None:
     target.unlink(missing_ok=True)
 
 
+def mark_purged(conn, attachment_id, now: datetime) -> None:
+    """Passo 1 da remoção: o anexo deixa de ser servido. storage_key fica até o objeto ser apagado."""
+    conn.execute('update support_attachments set purged_at=%s where id=%s and purged_at is null', (now, attachment_id))
+
+
+def delete_marked_object(attachment_id, storage_key: str) -> bool:
+    """Passos 2 e 3, só depois do commit da marcação. Repetível: falha mantém storage_key para nova tentativa."""
+    delete_object(storage_key)
+    with tx() as conn:
+        res = conn.execute("update support_attachments set storage_key='' where id=%s and storage_key<>''",
+                           (attachment_id,))
+        return bool(res.rowcount)
+
+
+def _try_delete_marked(attachment_id, storage_key: str) -> bool:
+    try:
+        return delete_marked_object(attachment_id, storage_key)
+    except Exception:  # noqa: BLE001 — tenta novamente no próximo ciclo do worker
+        log.warning('Falha ao expurgar anexo %s; tentará novamente no próximo ciclo.', attachment_id)
+        return False
+
+
 def purge_expired(now: datetime | None = None) -> int:
-    """Remove anexos de chamados fechados há mais de N dias. Idempotente; falha em um item não impede os demais."""
+    """Remove anexos de chamados fechados há mais de N dias. Idempotente; falha em um item não impede os demais.
+
+    Também retoma remoções já marcadas (purged_at) cujo objeto ainda não foi apagado (storage_key preenchida).
+    """
     n = now or timeutil.now()
     with tx() as conn:
         days = int(get_settings(conn).get('support_attachment_retention_days', 5))
@@ -361,45 +472,32 @@ def purge_expired(now: datetime | None = None) -> int:
             """select a.id, a.storage_key
                  from support_attachments a
                  join support_tickets t on t.id = a.ticket_id
-                where a.purged_at is null
-                  and ((a.expires_at is not null and a.expires_at <= %s)
+                where a.storage_key <> ''
+                  and (a.purged_at is not null
+                       or (a.expires_at is not null and a.expires_at <= %s)
                        or (t.status = 'closed' and coalesce(t.closed_at, t.updated_at) <= %s))
-                order by a.created_at
+                order by (a.purged_at is not null), a.created_at
                 limit 200""",
             (n, cutoff),
         )
-    purged = 0
-    for row in rows:
-        try:
-            delete_object(row['storage_key'])
-        except Exception:  # noqa: BLE001 — tenta novamente no próximo ciclo do worker
-            log.warning('Falha ao expurgar anexo %s; tentará novamente no próximo ciclo.', row['id'])
-            continue
-        with tx() as conn:
-            res = conn.execute(
-                'update support_attachments set purged_at=%s where id=%s and purged_at is null',
-                (n, row['id']),
-            )
-            if res.rowcount:
-                purged += 1
-    return purged
+        for row in rows:
+            mark_purged(conn, row['id'], n)
+    return sum(_try_delete_marked(row['id'], row['storage_key']) for row in rows)
 
 
 def purge_user_attachments(conn, user_id: str, now: datetime) -> int:
-    """Remove todos os anexos de um usuário ou de chamados abertos por ele (exclusão LGPD)."""
+    """Marca os anexos do usuário (ou de chamados dele) e apaga os objetos só depois do commit (LGPD)."""
     rows = all_(
         conn,
         """select a.id, a.storage_key
              from support_attachments a
              join support_tickets t on t.id = a.ticket_id
             where (a.user_id = %s or t.user_id = %s)
-              and a.purged_at is null
+              and a.storage_key <> ''
             for update of a""",
         (user_id, user_id),
     )
-    purged = 0
     for row in rows:
-        delete_object(row['storage_key'])
-        conn.execute('update support_attachments set purged_at=%s where id=%s and purged_at is null', (now, row['id']))
-        purged += 1
-    return purged
+        mark_purged(conn, row['id'], now)
+        after_commit(conn, lambda aid=row['id'], key=row['storage_key']: _try_delete_marked(aid, key))
+    return len(rows)
