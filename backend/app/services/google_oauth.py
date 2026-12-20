@@ -35,15 +35,24 @@ def redirect_uri() -> str:
     return settings.frontend_url.rstrip('/') + '/api/auth/google/callback'
 
 
-def start(intent: str, user_id: str | None) -> str:
+def start(intent: str, user_id: str | None, session_id: str | None = None) -> str:
     if not configured():
         raise AppError(503, 'google_not_configured', 'Login com Google ainda não foi configurado neste ambiente.')
+    if intent == 'link' and (not user_id or not session_id):
+        raise AppError(401, 'auth_required', 'Entre para vincular sua conta Google.')
     state = security.new_token()
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+    values = {'provider': 'google', 'state_hash': security.sha256(state), 'code_verifier': verifier,
+              'intent': intent, 'user_id': user_id, 'expires_at': timeutil.now() + timedelta(minutes=10)}
+    if intent == 'link':
+        values['session_id'] = session_id
     with tx(actor_id=user_id) as conn:
-        insert(conn, 'oauth_states', {'provider': 'google', 'state_hash': security.sha256(state), 'code_verifier': verifier,
-                                      'intent': intent, 'user_id': user_id, 'expires_at': timeutil.now() + timedelta(minutes=10)})
+        if intent == 'link' and not conn.execute(
+                '''select 1 from pg_attribute where attrelid = 'public.oauth_states'::regclass
+                   and attname = 'session_id' and not attisdropped''').fetchone():
+            raise AppError(503, 'google_link_unavailable', 'Vínculo Google temporariamente indisponível.')
+        insert(conn, 'oauth_states', values)
     return AUTH_URL + '?' + urlencode({'client_id': settings.google_client_id, 'redirect_uri': redirect_uri(),
                                        'response_type': 'code', 'scope': 'openid email profile', 'state': state,
                                        'code_challenge': challenge, 'code_challenge_method': 'S256',
@@ -88,6 +97,11 @@ def callback(code: str, state: str, ip: str, ua: str) -> dict:
         deletion_email.assert_available(conn, email)
         if st['user_id'] and not conn.execute("""select 1 from users where id=%s and deleted_at is null
                 and status not in ('deleted','suspended') for share""", (st['user_id'],)).fetchone():
+            raise AppError(401, 'invalid_state', 'Sessão de login expirada. Tente novamente.')
+        if st['intent'] == 'link' and not conn.execute(
+                '''select 1 from auth_sessions where id=%s and user_id=%s
+                   and revoked_at is null and expires_at > %s for share''',
+                (st.get('session_id'), st['user_id'], timeutil.now())).fetchone():
             raise AppError(401, 'invalid_state', 'Sessão de login expirada. Tente novamente.')
         linked = conn.execute("""select l.user_id from linked_accounts l join users u on u.id=l.user_id
                                  where l.provider='google' and l.provider_subject=%s and l.unlinked_at is null

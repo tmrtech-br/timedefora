@@ -115,7 +115,7 @@ def google_start(intent: str = 'login', p: Principal | None = Depends(optional_u
         raise AppError(401, 'auth_required', 'Entre para vincular sua conta Google.')
     with tx() as conn:
         require_enabled(conn, 'google_login_enabled', 'O login com Google está desativado no momento.')
-    return RedirectResponse(google_oauth.start(intent, p.user_id if p else None), status_code=302)
+    return RedirectResponse(google_oauth.start(intent, p.user_id if p else None, p.session_id if p else None), status_code=302)
 
 
 @router.get('/google/status')
