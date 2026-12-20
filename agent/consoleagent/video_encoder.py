@@ -14,6 +14,10 @@ from aiortc.codecs import get_encoder, h264, vpx
 log = logging.getLogger(__name__)
 
 
+class FallbackCapacityError(RuntimeError):
+    """O limite de encoders de fallback foi atingido."""
+
+
 class FallbackSlots:
     """Contagem de encoders libx264 abertos após falha de hardware."""
     def __init__(self, limit):
@@ -27,7 +31,7 @@ class FallbackSlots:
         with self.lock:
             if self.used >= self.limit:
                 log.error('Fallback libx264 recusado: limite de encoders em software atingido.')
-                raise RuntimeError('Capacidade de fallback libx264 esgotada.')
+                raise FallbackCapacityError('Capacidade de fallback libx264 esgotada.')
             self.used += 1
 
     def release(self):
@@ -238,7 +242,13 @@ class HardwareH264(PresetH264):
             return context
         slots = getattr(self, 'fallback_slots', None)
         if self._software_fallback and slots is not None and not self._fallback_slot:
-            slots.acquire()
+            try:
+                slots.acquire()
+            except FallbackCapacityError:
+                callback = getattr(self, 'on_fallback_capacity', None)
+                if callback is not None:
+                    callback()
+                raise
             self._fallback_slot = True
         try:
             return super()._open(frame, bitrate)

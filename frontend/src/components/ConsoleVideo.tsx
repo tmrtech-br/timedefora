@@ -288,7 +288,12 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         control.onmessage = (event) => {
           if (closed || conn !== pcRef.current) return;
           try {
-            const { pong } = JSON.parse(event.data);
+            const { pong, reason } = JSON.parse(event.data);
+            if (reason === 'capacidade_esgotada') {
+              try { control.send('capacity-ack'); } catch { /* O agente também encerra após o prazo. */ }
+              failAttempt('Console ocupado. Tente novamente em alguns minutos.', true);
+              return;
+            }
             const sample = probe.current;
             if (pong !== sample.stamp) return;
             sample.receivedAt = performance.now();

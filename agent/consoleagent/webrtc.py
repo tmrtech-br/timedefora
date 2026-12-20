@@ -55,6 +55,29 @@ def _private_turn_transport(fn):
     return wrapped
 
 
+async def notify_fallback_capacity(entry, current, close, *, timeout=8, interval=0.25):
+    """Repete o aviso no canal não confiável até o ACK ou o prazo de limpeza."""
+    import json
+    deadline = asyncio.get_running_loop().time() + timeout
+    ack = entry['capacity_ack']
+    while current() and not ack.is_set():
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            break
+        channel = entry.get('control_channel')
+        if channel is not None and channel.readyState == 'open':
+            try:
+                channel.send(json.dumps({'reason': 'capacidade_esgotada'}))
+            except Exception:
+                log.info('Aviso de capacidade não enviado: canal indisponível.')
+        try:
+            await asyncio.wait_for(ack.wait(), min(interval, remaining))
+        except asyncio.TimeoutError:
+            pass
+    if current():
+        await close()
+
+
 class WebRtcUnavailable(Exception):
     pass
 
@@ -922,7 +945,27 @@ class WebRtcHub:
         @pc.on('iceconnectionstatechange')
         def _ice_connection_diagnostic():
             ice_diag.state(pc.iceConnectionState)
-        entry = {'session_id': session_id, 'pc': pc, 'video': None, 'audio': None, 'control': None}
+        entry = {'session_id': session_id, 'pc': pc, 'video': None, 'audio': None, 'control': None,
+                 'capacity_ack': asyncio.Event()}
+        loop = asyncio.get_running_loop()
+
+        def capacity_from_encoder():
+            def schedule():
+                if self.peers.get(console_id) is not entry or entry.get('capacity_task') is not None:
+                    return
+                task = asyncio.create_task(notify_fallback_capacity(
+                    entry, lambda: self.peers.get(console_id) is entry,
+                    lambda: self.close(console_id, session_id)))
+                entry['capacity_task'] = task
+                def finished(done):
+                    if not done.cancelled() and done.exception() is not None:
+                        log.error('Falha ao encerrar peer após aviso de capacidade.', exc_info=done.exception())
+                task.add_done_callback(finished)
+            try:
+                loop.call_soon_threadsafe(schedule)
+            except RuntimeError:
+                log.info('Aviso de capacidade descartado: loop encerrado.')
+
         if resource_lease is not None:
             entry['resource_lease'] = resource_lease
         if n12_context is not None:
@@ -1047,6 +1090,7 @@ class WebRtcHub:
                 if channel.label != 'locaplay-controls':
                     channel.close()
                     return
+                entry['control_channel'] = channel
                 last_probe = 0.0
                 if control_options.get('robust_controls') is True:
                     close_channel = getattr(channel, 'close', None)
@@ -1064,6 +1108,9 @@ class WebRtcHub:
                 def _message(payload):
                     nonlocal last_probe
                     if self.peers.get(console_id) is not entry:
+                        return
+                    if payload == 'capacity-ack':
+                        entry['capacity_ack'].set()
                         return
                     if isinstance(payload, str) and payload.startswith('ice-diag:'):
                         ice_diag.browser(payload)
@@ -1216,6 +1263,7 @@ class WebRtcHub:
             from .video_encoder import HardwareH264
             if isinstance(encoder, HardwareH264):
                 encoder.fallback_slots = self.fallback_slots
+                encoder.on_fallback_capacity = capacity_from_encoder
             if n12_context is not None:
                 entry['n12_encoders'].append(encoder)
                 if n12_context.get('relay_cap_kbps') is not None:
