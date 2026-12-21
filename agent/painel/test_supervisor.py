@@ -16,6 +16,7 @@ import ctypes
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 import re
 import subprocess
@@ -32,6 +33,15 @@ from typing import Callable
 import psutil
 
 from . import logs
+
+logger = logging.getLogger(__name__)
+
+_URL_CREDS_RE = re.compile(r'([A-Za-z][A-Za-z0-9+.-]*://)[^\s/]+@')
+_URL_QUERY_RE = re.compile(r'([A-Za-z][A-Za-z0-9+.-]*://[^\s"\'?]+)\?[^\s"\']+')
+_AUTH_HEADER_RE = re.compile(r'(?i)(\bauthorization["\']?\s*[:=]\s*["\']?)(?:bearer|basic)\s+[^\s"\',}]+')
+_USER_DIR_WITH_SEP_RE = re.compile(r'(?i)(\busers(?:\\+|/+)|/home/)[^/\\"\'<>|:;=*?\r\n]+(?=[/\\])')
+_USER_DIR_QUOTED_RE = re.compile(r'(?i)(["\'][^"\'\r\n]*\busers(?:\\+|/+)|["\']/home/)[^/\\"\'\r\n]+(?=["\'])')
+_USER_DIR_FALLBACK_RE = re.compile(r'(?i)(\busers(?:\\+|/+)|/home/)[^/\\\s"\'<>|]+')
 
 WIN = os.name == 'nt'
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
@@ -169,6 +179,21 @@ def default_state_dir() -> Path:
     return base / 'TimedeforaTest' / 'painel-supervisor'
 
 
+def _sanitize_error_reason(exc: BaseException) -> str:
+    """Formata o motivo da exceção em linha única sem dados sensíveis."""
+    exc_type = type(exc).__name__
+    detail = ' '.join(str(exc).split())
+    detail = _AUTH_HEADER_RE.sub(r'\1***', detail)
+    detail = logs.redact(detail)
+    detail = _URL_CREDS_RE.sub(r'\1***@', detail)
+    detail = _URL_QUERY_RE.sub(r'\1?[redigido]', detail)
+    detail = _USER_DIR_WITH_SEP_RE.sub(r'\1***', detail)
+    detail = _USER_DIR_QUOTED_RE.sub(r'\1***', detail)
+    detail = _USER_DIR_FALLBACK_RE.sub(r'\1***', detail)
+    detail = detail[:240]
+    return f'{exc_type}: {detail}' if detail else exc_type
+
+
 def load_trusted_session_checker(trusted_repo_root: Path | None = None):
     """Carrega check_active_game_session apenas do repositório confiável do painel, nunca do worktree sob teste."""
     base = (trusted_repo_root or _TRUSTED_REPO_ROOT).resolve(strict=True)
@@ -182,23 +207,42 @@ def load_trusted_session_checker(trusted_repo_root: Path | None = None):
         if cached is not None:
             return cached
         mod_id = hashlib.sha256(str(script).encode('utf-8')).hexdigest()[:12]
-        spec = importlib.util.spec_from_file_location(f'_painel_trusted_guard_{mod_id}', script)
+        mod_name = f'_painel_trusted_guard_{mod_id}'
+        spec = importlib.util.spec_from_file_location(mod_name, script)
         if spec is None or spec.loader is None:
             raise RuntimeError('Não foi possível carregar o verificador confiável de sessão.')
         mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        fn = mod.check_active_game_session
+        sys.modules[mod_name] = mod
+        try:
+            spec.loader.exec_module(mod)
+            fn = getattr(mod, 'check_active_game_session', None)
+            if not callable(fn):
+                raise RuntimeError('check_active_game_session ausente no verificador confiável de sessão.')
+        except BaseException:
+            if sys.modules.get(mod_name) is mod:
+                sys.modules.pop(mod_name, None)
+            raise
         _TRUSTED_CHECKER_CACHE[key] = fn
         return fn
 
 
-def check_trusted_game_session(trusted_repo_root: Path | None = None) -> GuardResult:
-    """Consulta somente leitura de sessão ativa usando exclusivamente o repositório confiável (sem estado em disco)."""
+def _check_trusted_game_session(trusted_repo_root: Path | None = None) -> tuple[GuardResult, str]:
     try:
         checker = load_trusted_session_checker(trusted_repo_root)
-        return _normalize_guard(checker())
-    except Exception:
-        return GuardResult(status='unknown', reasons=['Falha ao consultar sinais de sessão ativa.'])
+        return _normalize_guard(checker()), ''
+    except Exception as exc:
+        reason = _sanitize_error_reason(exc)
+        logger.warning('Falha ao consultar sinais de sessão ativa: %s', reason)
+        return GuardResult(status='unknown', reasons=['Falha ao consultar sinais de sessão ativa.']), reason
+
+
+def check_trusted_game_session(trusted_repo_root: Path | None = None) -> GuardResult:
+    """Consulta somente leitura de sessão ativa usando exclusivamente o repositório confiável (sem estado em disco)."""
+    res, _ = _check_trusted_game_session(trusted_repo_root)
+    return res
+
+
+_DEFAULT_CHECK_TRUSTED_GAME_SESSION = check_trusted_game_session
 
 
 def _normalize_guard(raw) -> GuardResult:
@@ -485,13 +529,18 @@ class TestSupervisor:
         return validate_worktree(target, allowed_root=self.allowed_worktrees_root)
 
     def _run_session_check(self) -> GuardResult:
+        error_reason = ''
         try:
             if self._session_checker is not None:
                 res = _normalize_guard(self._session_checker())
-            else:
+            elif check_trusted_game_session is _DEFAULT_CHECK_TRUSTED_GAME_SESSION:
                 # Carrega exclusivamente do repositório confiável do painel, nunca do worktree sob teste.
-                res = check_trusted_game_session(self.trusted_repo_root)
-        except Exception:
+                res, error_reason = _check_trusted_game_session(self.trusted_repo_root)
+            else:
+                res = _normalize_guard(check_trusted_game_session(self.trusted_repo_root))
+        except Exception as exc:
+            error_reason = _sanitize_error_reason(exc)
+            logger.warning('Falha ao consultar sinais de sessão ativa: %s', error_reason)
             res = GuardResult(status='unknown', reasons=['Falha ao consultar sinais de sessão ativa.'])
         now_iso = datetime.now(timezone.utc).isoformat(timespec='seconds')
         with self._lock:
@@ -501,6 +550,8 @@ class TestSupervisor:
                 'prod_running': res.prod_running,
                 'verificado_em': now_iso,
             }
+            if error_reason:
+                self._push_line_locked(f'Falha na verificação de sessão ativa: {error_reason}', 'erro')
         return res
 
     def _safe_default_worktree(self) -> str:
