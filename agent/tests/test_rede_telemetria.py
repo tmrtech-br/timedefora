@@ -12,6 +12,7 @@ from aiortc.rtp import (RTCP_PSFB_APP, RTCP_PSFB_PLI, RTCP_RTPFB_NACK, RtcpPsfbP
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from consoleagent.media_telemetry import NetworkTelemetry, VideoTelemetry, observe_sender  # noqa: E402
+from consoleagent.webrtc import _require  # noqa: E402
 
 SSRC = 1234
 
@@ -97,6 +98,8 @@ def test_relatorios_sem_sender_report_nao_inventam_rtt():
 
 @pytest.mark.parametrize('atrasar_sr', [False, True], ids=['normal', 'dois-rr-antes-do-sr'])
 def test_conexao_real_local_recebe_relatorios_do_navegador(atrasar_sr):
+    _require()  # Como o agente, antes do primeiro peer: sem a adaptação DTLS 1.2 (card #341) não conecta.
+
     async def run():
         a, b = RTCPeerConnection(), RTCPeerConnection()
         sender = a.addTrack(VideoStreamTrack())

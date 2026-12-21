@@ -13,7 +13,9 @@ def test_webrtc_video_resumes_with_new_receiver_without_stale_frame():
     av = pytest.importorskip('av')
     np = pytest.importorskip('numpy')
     rtc = pytest.importorskip('aiortc')
-    from consoleagent.webrtc import make_link_video_track
+    from consoleagent.webrtc import _require, make_link_video_track
+
+    _require()  # Como o agente, antes do primeiro peer: sem a adaptação DTLS 1.2 (card #341) não conecta.
 
     def frame(color):
         pixels = np.zeros((180, 320, 3), dtype=np.uint8)
