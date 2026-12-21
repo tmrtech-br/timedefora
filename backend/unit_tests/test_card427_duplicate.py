@@ -32,6 +32,7 @@ def test_webhook_reversal_only_releases_when_no_valid_payment(monkeypatch, statu
     monkeypatch.setattr(payments, 'audit_event', lambda *a, **k: None)
     monkeypatch.setattr(payments.owner_settlements, 'refresh', lambda *a: None)
     monkeypatch.setattr(payments.scheduling, 'release_reservation', lambda *a: releases.append(a))
+    monkeypatch.setattr(payments, 'after_commit', lambda *a: None)
     payments.apply_status(SimpleNamespace(execute=execute), 'p', status, 'webhook')
     assert bool(releases) is not duplicate
 
