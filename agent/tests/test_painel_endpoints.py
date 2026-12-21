@@ -414,3 +414,153 @@ def test_card461_worktrees_verify_and_start_pause_resume_http_flow(tmp_path):
         srv.shutdown()
         srv.server_close()
 
+
+def test_card463_464_http_worktrees_identity_backup_folder_partial_and_html_hooks(tmp_path):
+    import os
+
+    allowed = tmp_path / '_worktrees'
+    wt = allowed / 'card-463-464-painel'
+    (wt / 'scripts').mkdir(parents=True)
+    (wt / '.git').write_text('gitdir: ../.git/worktrees/card-463-464-painel', encoding='utf-8')
+    (wt / 'scripts' / 'ci_local.py').write_text('# stub\n', encoding='utf-8')
+
+    sup = TestSupervisor(
+        default_repo_root=wt,
+        allowed_worktrees_root=allowed,
+        state_dir=tmp_path / 'sup-state',
+        session_checker=lambda: GuardResult('idle'),
+        git_head_fn=lambda _: 'abc123456789',
+    )
+
+    def fake_cmd(args, cwd, timeout=30):
+        if args[0] == 'git' and 'worktree' in args and 'list' in args:
+            out = f'worktree {wt.as_posix()}\nHEAD abc1234567890000000000000000000000000000\nbranch refs/heads/orca/card-463-464-painel\n'
+            return CmdResult(0, out, '')
+        if args[0] == 'git' and 'log' in args:
+            return CmdResult(0, 'Card 463/464: melhorias no painel\n', '')
+        if args[0] == 'gh' and args[1:3] == ['pr', 'list']:
+            return CmdResult(0, json.dumps([
+                {'number': 610, 'title': 'Cards 463/464: worktrees e backup no painel', 'headRefName': 'orca/card-463-464-painel', 'state': 'OPEN'},
+            ]), '')
+        return CmdResult(1, '', 'nao simulado')
+
+    gf = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, supervisor=sup, run_cmd=fake_cmd)
+
+    bak_dir = tmp_path / 'backups'
+    bak_dir.mkdir()
+    old_bak = bak_dir / 'TimeDeFora-sistema-20261219-090000.tdfbackup'
+    new_bak = bak_dir / 'TimeDeFora-sistema-20261220-090000.tdfbackup'
+    old_bak.write_bytes(b'old')
+    new_bak.write_bytes(b'new')
+    os.utime(old_bak, (1700000100, 1700000100))
+    os.utime(new_bak, (1700000200, 1700000200))
+
+    class FakeInstaller:
+        def __init__(self, config, hooks=None):
+            self.s = config
+            self.header = {
+                'mode': config.scope,
+                'created': '2026-12-20T09:00:00-03:00',
+                'files': 3,
+                'partial': True,
+                'missing': ['Chaves SSH: nada encontrado', 'Logins PSN: nada encontrado'],
+            }
+            self.packed = False
+            self.newer_files = []
+            self.newer_secrets = []
+
+        def preflight(self):
+            return None
+
+        def save(self):
+            self.s.missing.extend(['Chaves SSH: nada encontrado', 'Logins PSN: nada encontrado'])
+            self.s.warnings.append('Backup PARCIAL: 2 parte(s) ficaram fora.')
+            self.s.result = new_bak
+
+        def steps(self):
+            return [('Conferir', self.preflight)]
+
+    bs = BackupService(
+        FakeInstaller,
+        lambda **kw: SimpleNamespace(**kw, missing=[], warnings=[], preserved_newer=[], report='', result=None),
+        history_dir=tmp_path / 'bak-hist',
+        session_checker=lambda: {'status': 'idle', 'reasons': []},
+        in_test_mode=True,
+    )
+
+    srv = server.PainelServer(0, token='tok-463', test_supervisor=sup, git_flow=gf, backup_service=bs)
+    t = threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
+    t.start()
+    try:
+        cookie = {'Cookie': 'painel=tok-463'}
+        hdr = _csrf_headers(srv, token='tok-463')
+        pwd = 'SenhaHttpCard464Segura!'
+
+        # Card 463: /api/worktrees traz número/título do PR e número dos cards
+        st_wt, body_wt = _request(srv, '/api/worktrees', cookie)
+        d_wt = json.loads(body_wt)
+        assert st_wt == 200 and d_wt['ok'] is True and len(d_wt['worktrees']) == 1
+        w = d_wt['worktrees'][0]
+        assert w['pr_numero'] == 610
+        assert 'Cards 463/464' in w['pr_titulo']
+        assert w['card_numero'] == '463/464'
+        assert 'PR #610' in w['identificacao']
+
+        # Card 464: criar retorna arquivo e lista partes ausentes no aviso parcial sem vazar senha
+        st_cr, body_cr = _request(
+            srv, '/api/backup/criar', hdr,
+            json.dumps({'destino': str(bak_dir), 'raiz': str(tmp_path), 'senha': pwd, 'modo': 'sistema'}).encode(),
+        )
+        d_cr = json.loads(body_cr)
+        assert st_cr == 200 and d_cr['ok'] is True and d_cr['parcial'] is True
+        assert d_cr['arquivo'] == str(new_bak)
+        assert 'Chaves SSH: nada encontrado' in d_cr['faltantes']
+        assert any('Logins PSN: nada encontrado' in a for a in d_cr['avisos'])
+        assert pwd not in body_cr.decode('utf-8')
+
+        # Card 464: verificar/conferir/restaurar com pasta escolhem o .tdfbackup mais novo
+        st_vf, body_vf = _request(
+            srv, '/api/backup/verificar', hdr,
+            json.dumps({'arquivo': str(bak_dir), 'raiz': str(tmp_path), 'senha': pwd, 'modo': 'sistema'}).encode(),
+        )
+        d_vf = json.loads(body_vf)
+        assert st_vf == 200 and d_vf['ok'] is True and d_vf['resolvido_de_pasta'] is True
+        assert d_vf['arquivo'] == str(new_bak)
+        assert 'Chaves SSH: nada encontrado' in d_vf['faltantes']
+        assert pwd not in body_vf.decode('utf-8')
+
+        st_cf, body_cf = _request(
+            srv, '/api/backup/conferir', hdr,
+            json.dumps({'arquivo': str(bak_dir), 'raiz': str(tmp_path), 'senha': pwd, 'modo': 'sistema'}).encode(),
+        )
+        d_cf = json.loads(body_cf)
+        assert st_cf == 200 and d_cf['ok'] is True and d_cf['plano_id'] and d_cf['resolvido_de_pasta'] is True
+        assert d_cf['arquivo'] == str(new_bak)
+        assert 'Chaves SSH: nada encontrado' in d_cf['faltantes']
+
+        st_rs, body_rs = _request(
+            srv, '/api/backup/restaurar', hdr,
+            json.dumps({
+                'arquivo': str(bak_dir), 'raiz': str(tmp_path), 'senha': pwd, 'modo': 'sistema',
+                'confirmado': True, 'plano_id': d_cf['plano_id'],
+            }).encode(),
+        )
+        d_rs = json.loads(body_rs)
+        assert st_rs == 200 and d_rs['ok'] is True and d_rs['resolvido_de_pasta'] is True
+        assert d_rs['arquivo'] == str(new_bak)
+        assert pwd not in body_rs.decode('utf-8')
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # Contratos de UI para cards 463 e 464 no index.html
+    html = (server.STATIC / 'index.html').read_text(encoding='utf-8')
+    assert 'id="tst-worktree-id"' in html
+    assert 'rotuloWorktree' in html
+    assert 'preencherCaminhoBackupCriado' in html
+    assert 'pintarFaltantesBackup' in html
+    assert 'id="bak-criar-faltantes"' in html
+    assert 'id="bak-verif-faltantes"' in html
+    assert 'id="bak-plano-faltantes"' in html
+    assert 'id="bak-restaurar-faltantes"' in html
+

@@ -281,7 +281,13 @@ select.f-in option { background: #141127; color: var(--text); }
 .wt-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wt-row select.f-in { flex: 1 1 280px; min-width: 0; }
 .wt-row .btn { height: 38px; flex: none; }
+.wt-id { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 2px 0 0; font-size: 13px; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.wt-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 99px; border: 1px solid rgba(177, 60, 255, .48); background: rgba(177, 60, 255, .14); color: #e8ccff; font-size: 11.5px; font-weight: 600; white-space: nowrap; flex: none; }
+.wt-badge.pr { border-color: rgba(41, 214, 240, .45); background: rgba(41, 214, 240, .10); color: #b7f1fc; }
 .wt-meta { margin: 2px 0 0; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+.bak-faltantes { margin: 4px 0 0; padding: 9px 12px; border-radius: 8px; border: 1px solid rgba(255, 191, 60, .42); background: rgba(255, 191, 60, .06); color: #ffe0a0; font-size: 12.5px; line-height: 1.45; }
+.bak-faltantes strong { display: block; font-weight: 600; color: #ffe8b8; }
+.bak-faltantes ul { margin: 5px 0 0; padding-left: 18px; display: grid; gap: 3px; overflow-wrap: anywhere; }
 .tst-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
 .tst-actions .btn { height: 34px; padding: 0 13px; font-size: 13px; }
 .tst-actions .spacer { margin-left: auto; }
@@ -471,6 +477,7 @@ select.f-in option { background: #141127; color: var(--text); }
             </select>
             <button class="btn" id="btn-tst-wt-refresh" type="button"><svg class="i"><use href="#i-restart"/></svg><span>Atualizar lista</span></button>
           </div>
+          <div class="wt-id" id="tst-worktree-id" hidden></div>
           <p class="wt-meta" id="tst-worktree-path">Escolha um worktree existente (git worktree list). A pasta de produção nunca é listada.</p>
           <dl class="heads">
             <div><dt>Estado</dt><dd id="tst-estado">Aguardando</dd></div>
@@ -568,6 +575,7 @@ select.f-in option { background: #141127; color: var(--text); }
           <p class="dd" style="margin:4px 0 0">Sistema inclui os arquivos do Time de Fora. Full inclui também dados do Orca e exige que ele esteja fechado.</p>
           <div class="actions"><button class="btn primary" id="btn-bak-criar" type="button">Criar backup</button></div>
           <p id="bak-criar-res" class="res-msg" role="status" aria-live="polite"></p>
+          <div id="bak-criar-faltantes" class="bak-faltantes" hidden></div>
         </section>
         <section class="block bak-tab" id="btab-restaurar" role="tabpanel" hidden>
           <h2>Restaurar backup</h2>
@@ -576,14 +584,15 @@ select.f-in option { background: #141127; color: var(--text); }
           <select id="bak-modo-restaurar" class="f-in"><option value="sistema">Sistema</option><option value="full">Full — exige Orca fechado</option></select>
           <label class="f-lbl" for="bak-raiz-restaurar">Pasta do Time de Fora</label>
           <input id="bak-raiz-restaurar" class="f-in" type="text" value="E:\LocadoraOnline" spellcheck="false">
-          <label class="f-lbl" for="bak-arquivo-restaurar">Arquivo de backup</label>
-          <input id="bak-arquivo-restaurar" class="f-in" type="text" placeholder="Caminho completo do arquivo .tdfbackup ou pasta" spellcheck="false">
+          <label class="f-lbl" for="bak-arquivo-restaurar">Arquivo ou pasta de backup</label>
+          <input id="bak-arquivo-restaurar" class="f-in" type="text" placeholder="Caminho do .tdfbackup ou de uma pasta (usa o .tdfbackup mais novo)" spellcheck="false">
           <label class="f-lbl" for="bak-senha-restaurar">Senha do backup</label>
           <input id="bak-senha-restaurar" class="f-in" type="password" autocomplete="off" placeholder="Senha usada apenas em memória">
           <p class="dd" style="margin:4px 0 0">Algumas etapas podem exigir permissões adicionais. O painel não faz auto-elevação e não inicia serviços sem confirmação explícita.</p>
           <div class="actions"><button class="btn primary" id="btn-bak-conferir" type="button">Conferir restauração</button></div>
           <div id="bak-plano" class="plano-box" hidden>
             <div id="bak-plano-texto" class="dd"></div>
+            <div id="bak-plano-faltantes" class="bak-faltantes" hidden></div>
             <label class="chk"><input type="checkbox" id="bak-confirma-restaurar">Confirmo substituir arquivos existentes conforme o plano conferido</label>
             <label class="chk" id="lbl-bak-segredos" hidden><input type="checkbox" id="bak-confirma-segredos">Sobrescrever segredos (.dpapi) mais novos neste PC</label>
             <label class="chk"><input type="checkbox" id="bak-confirma-servicos">Iniciar serviços após restaurar (somente sem sessão ativa)</label>
@@ -592,6 +601,7 @@ select.f-in option { background: #141127; color: var(--text); }
           </div>
           <ul class="passos" id="bak-etapas" aria-label="Etapas da restauração"></ul>
           <p id="bak-restaurar-res" class="res-msg" role="status" aria-live="polite"></p>
+          <div id="bak-restaurar-faltantes" class="bak-faltantes" hidden></div>
         </section>
         <section class="block bak-tab" id="btab-verificar" role="tabpanel" hidden>
           <h2>Verificar backup</h2>
@@ -600,12 +610,13 @@ select.f-in option { background: #141127; color: var(--text); }
           <select id="bak-modo-verificar" class="f-in"><option value="sistema">Sistema</option><option value="full">Full — exige Orca fechado</option></select>
           <label class="f-lbl" for="bak-raiz-verificar">Pasta do Time de Fora</label>
           <input id="bak-raiz-verificar" class="f-in" type="text" value="E:\LocadoraOnline" spellcheck="false">
-          <label class="f-lbl" for="bak-arquivo-verificar">Arquivo de backup</label>
-          <input id="bak-arquivo-verificar" class="f-in" type="text" placeholder="Caminho completo do arquivo .tdfbackup ou pasta" spellcheck="false">
+          <label class="f-lbl" for="bak-arquivo-verificar">Arquivo ou pasta de backup</label>
+          <input id="bak-arquivo-verificar" class="f-in" type="text" placeholder="Caminho do .tdfbackup ou de uma pasta (usa o .tdfbackup mais novo)" spellcheck="false">
           <label class="f-lbl" for="bak-senha-verificar">Senha do backup</label>
           <input id="bak-senha-verificar" class="f-in" type="password" autocomplete="off" placeholder="Senha usada apenas em memória">
           <div class="actions"><button class="btn primary" id="btn-bak-verificar" type="button">Verificar arquivo</button></div>
           <p id="bak-verif-res" class="res-msg" role="status" aria-live="polite"></p>
+          <div id="bak-verif-faltantes" class="bak-faltantes" hidden></div>
         </section>
         <section class="block bak-tab" id="btab-historico" role="tabpanel" hidden>
           <h2>Histórico</h2>
@@ -1241,18 +1252,62 @@ function setTstAcaoMsg(texto, nivel) {
 function worktreeSelecionado() {
   return ($('#tst-worktree').value || '').trim();
 }
+function truncarTexto(texto, max) {
+  const s = String(texto || '').trim();
+  return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s;
+}
+function rotuloWorktree(w) {
+  const br = w.branch ? w.branch : (w.detached ? 'HEAD destacado' : 'sem branch');
+  const ident = (w.identificacao || '').trim() || (w.ultimo_commit ? br + ' — ' + w.ultimo_commit : br);
+  return w.nome + ' — ' + truncarTexto(ident, 92);
+}
 function atualizarMetaWorktree() {
   const sel = worktreeSelecionado();
   const meta = $('#tst-worktree-path');
+  const idBox = $('#tst-worktree-id');
   if (!sel) {
+    if (idBox) { idBox.textContent = ''; idBox.hidden = true; }
     meta.textContent = tstWorktrees.length
       ? 'Escolha um worktree existente acima (git worktree list). A pasta de produção nunca é listada.'
       : 'Nenhum worktree de desenvolvimento disponível. Crie um worktree fora da pasta de produção e clique em Atualizar lista.';
     return;
   }
   const item = tstWorktrees.find((w) => w.caminho === sel);
+  if (idBox) {
+    idBox.textContent = '';
+    if (item) {
+      const temPr = typeof item.pr_numero === 'number';
+      if (temPr) {
+        const bPr = document.createElement('span');
+        bPr.className = 'wt-badge pr';
+        const estMap = { OPEN: '', MERGED: ' · mesclado', CLOSED: ' · fechado' };
+        bPr.textContent = 'PR #' + item.pr_numero + (estMap[item.pr_estado] || '');
+        idBox.appendChild(bPr);
+      }
+      if (item.card_numero) {
+        const bCard = document.createElement('span');
+        bCard.className = 'wt-badge';
+        bCard.textContent = (String(item.card_numero).includes('/') ? 'Cards ' : 'Card ') + item.card_numero;
+        idBox.appendChild(bCard);
+      }
+      const desc = document.createElement('span');
+      if (temPr && item.pr_titulo) {
+        desc.textContent = item.pr_titulo;
+      } else if (item.ultimo_commit) {
+        desc.textContent = 'Último commit: ' + item.ultimo_commit;
+      } else if (item.identificacao) {
+        desc.textContent = item.identificacao;
+      } else {
+        desc.textContent = item.branch || (item.detached ? 'HEAD destacado' : 'sem branch');
+      }
+      idBox.appendChild(desc);
+      idBox.hidden = false;
+    } else {
+      idBox.hidden = true;
+    }
+  }
   meta.textContent = item
-    ? 'Pasta: ' + item.caminho + (item.branch ? ' · branch atual: ' + item.branch : (item.detached ? ' · HEAD destacado' : ''))
+    ? 'Pasta: ' + item.caminho + (item.branch ? ' · branch: ' + item.branch : (item.detached ? ' · HEAD destacado' : '')) + (item.commit ? ' · commit: ' + item.commit : '')
     : 'Pasta: ' + sel;
 }
 function preencherSelectWorktrees(lista, preferido) {
@@ -1268,9 +1323,8 @@ function preencherSelectWorktrees(lista, preferido) {
   for (const w of seguros) {
     const opt = document.createElement('option');
     opt.value = w.caminho;
-    const br = w.branch ? w.branch : (w.detached ? 'HEAD destacado' : 'sem branch');
-    opt.textContent = w.nome + ' — ' + br;
-    opt.title = w.caminho;
+    opt.textContent = rotuloWorktree(w);
+    opt.title = w.caminho + (w.identificacao ? ' · ' + w.identificacao : '');
     select.appendChild(opt);
   }
   const alvo = [anterior, preferido].find((v) => v && seguros.some((w) => w.caminho === v)) || '';
@@ -1705,10 +1759,42 @@ async function carregarHistoricoBackup() {
         (i.ok ? (i.parcial ? 'Concluído (parcial)' : 'Concluído') : 'Falhou') + '</td></tr>').join('') + '</tbody></table>';
   } catch { /* ignora */ }
 }
+function pintarFaltantesBackup(el, parcial, faltantes) {
+  if (!el) return;
+  const itens = Array.isArray(faltantes) ? faltantes.filter(Boolean) : [];
+  el.textContent = '';
+  if (!parcial && !itens.length) {
+    el.hidden = true;
+    return;
+  }
+  const titulo = document.createElement('strong');
+  titulo.textContent = itens.length
+    ? 'Backup parcial — partes que ficaram fora (' + itens.length + '):'
+    : 'Backup parcial — algumas partes ficaram fora.';
+  el.appendChild(titulo);
+  if (itens.length) {
+    const ul = document.createElement('ul');
+    for (const nome of itens) {
+      const li = document.createElement('li');
+      li.textContent = nome;
+      ul.appendChild(li);
+    }
+    el.appendChild(ul);
+  }
+  el.hidden = false;
+}
+function preencherCaminhoBackupCriado(arquivo) {
+  const caminho = String(arquivo || '').trim();
+  if (!caminho) return;
+  $('#bak-arquivo-verificar').value = caminho;
+  $('#bak-arquivo-restaurar').value = caminho;
+  invalidarPlanoRestaurar();
+}
 $('#btn-bak-hist').addEventListener('click', carregarHistoricoBackup);
 $('#btn-bak-criar').addEventListener('click', async () => {
-  const btn = $('#btn-bak-criar'), out = $('#bak-criar-res'), pwdEl = $('#bak-senha-criar');
+  const btn = $('#btn-bak-criar'), out = $('#bak-criar-res'), pwdEl = $('#bak-senha-criar'), faltEl = $('#bak-criar-faltantes');
   btn.disabled = true; out.textContent = 'Criando backup…'; out.className = 'res-msg';
+  pintarFaltantesBackup(faltEl, false, []);
   try {
     const r = await postSeguro('/api/backup/criar', {
       modo: $('#bak-modo-criar').value,
@@ -1716,15 +1802,26 @@ $('#btn-bak-criar').addEventListener('click', async () => {
       destino: $('#bak-destino').value.trim(),
       senha: pwdEl.value,
     });
-    out.textContent = (r.mensagem || '') + (r.arquivo ? '\nArquivo: ' + r.arquivo : '') + ((r.avisos || []).length ? '\n' + r.avisos.join('\n') : '');
+    if (r.ok && r.arquivo) preencherCaminhoBackupCriado(r.arquivo);
+    const faltantes = r.faltantes || [];
+    const avisosExtras = (r.avisos || []).filter((a) => !(faltantes.length && /^Backup parcial/i.test(String(a))));
+    const linhas = [r.mensagem || ''];
+    if (r.arquivo) {
+      linhas.push('Arquivo: ' + r.arquivo);
+      if (r.ok) linhas.push('Caminho preenchido nos campos Verificar e Restaurar.');
+    }
+    if (avisosExtras.length) linhas.push(...avisosExtras);
+    out.textContent = linhas.filter(Boolean).join('\n');
     out.className = 'res-msg ' + (r.ok ? (r.parcial ? 'aviso' : 'ok') : 'erro');
+    pintarFaltantesBackup(faltEl, !!r.parcial, faltantes);
     carregarHistoricoBackup();
   } catch { out.textContent = 'Não foi possível criar o backup.'; out.className = 'res-msg erro'; }
   finally { pwdEl.value = ''; btn.disabled = false; }
 });
 $('#btn-bak-verificar').addEventListener('click', async () => {
-  const btn = $('#btn-bak-verificar'), out = $('#bak-verif-res'), pwdEl = $('#bak-senha-verificar');
+  const btn = $('#btn-bak-verificar'), out = $('#bak-verif-res'), pwdEl = $('#bak-senha-verificar'), faltEl = $('#bak-verif-faltantes');
   btn.disabled = true; out.textContent = 'Verificando backup…'; out.className = 'res-msg';
+  pintarFaltantesBackup(faltEl, false, []);
   try {
     const r = await postSeguro('/api/backup/verificar', {
       modo: $('#bak-modo-verificar').value,
@@ -1732,8 +1829,11 @@ $('#btn-bak-verificar').addEventListener('click', async () => {
       arquivo: $('#bak-arquivo-verificar').value.trim(),
       senha: pwdEl.value,
     });
-    out.textContent = (r.mensagem || '') + (r.ok && r.arquivos ? ` (${r.arquivos} arquivos, modo ${r.modo_arquivo || ''})` : '');
+    const linhas = [(r.mensagem || '') + (r.ok && r.arquivos ? ` (${r.arquivos} arquivos, modo ${r.modo_arquivo || ''})` : '')];
+    if (r.ok && r.resolvido_de_pasta && r.arquivo) linhas.push('Arquivo mais recente usado: ' + r.arquivo);
+    out.textContent = linhas.filter(Boolean).join('\n');
     out.className = 'res-msg ' + (r.ok ? (r.parcial ? 'aviso' : 'ok') : 'erro');
+    pintarFaltantesBackup(faltEl, !!r.parcial, r.faltantes || []);
     carregarHistoricoBackup();
   } catch { out.textContent = 'Não foi possível verificar o backup.'; out.className = 'res-msg erro'; }
   finally { pwdEl.value = ''; btn.disabled = false; }
@@ -1742,6 +1842,7 @@ function invalidarPlanoRestaurar() {
   bakPlanoOk = false;
   bakPlanoId = '';
   $('#bak-plano').hidden = true;
+  pintarFaltantesBackup($('#bak-plano-faltantes'), false, []);
   $('#bak-confirma-restaurar').checked = false;
   $('#bak-confirma-segredos').checked = false;
   atualizarBotoesRestaurar();
@@ -1761,6 +1862,7 @@ $('#bak-confirma-servicos').addEventListener('change', atualizarBotoesRestaurar)
 $('#btn-bak-conferir').addEventListener('click', async () => {
   const btn = $('#btn-bak-conferir'), out = $('#bak-restaurar-res');
   btn.disabled = true; invalidarPlanoRestaurar();
+  pintarFaltantesBackup($('#bak-restaurar-faltantes'), false, []);
   out.textContent = 'Conferindo integridade e plano de restauração…'; out.className = 'res-msg';
   try {
     const r = await postSeguro('/api/backup/conferir', {
@@ -1771,28 +1873,36 @@ $('#btn-bak-conferir').addEventListener('click', async () => {
     });
     if (!r.ok || !r.plano_id) { out.textContent = r.mensagem || 'Não foi possível conferir.'; out.className = 'res-msg erro'; return; }
     const c = r.contagem || {};
+    const faltantes = r.faltantes || [];
+    const avisosPlano = (r.avisos || []).filter((a) => !(faltantes.length && /^Backup parcial/i.test(String(a))));
     bakPlanoId = r.plano_id;
     bakPlanoOk = true;
+    const arqLinha = r.arquivo
+      ? '<strong>Arquivo:</strong> ' + esc(r.arquivo) + (r.resolvido_de_pasta ? ' (mais recente da pasta)' : '') + '<br>'
+      : '';
     $('#bak-plano-texto').innerHTML =
+      arqLinha +
       '<strong>Plano conferido:</strong> ' + (c.novos || 0) + ' novo(s) · ' + (c.substituidos || 0) + ' a substituir · ' +
       (c.preservados || 0) + ' mais novo(s) preservado(s)' +
-      ((r.avisos || []).length ? '<br>' + r.avisos.map(esc).join('<br>') : '');
+      (avisosPlano.length ? '<br>' + avisosPlano.map(esc).join('<br>') : '');
+    pintarFaltantesBackup($('#bak-plano-faltantes'), !!r.parcial, faltantes);
     $('#lbl-bak-segredos').hidden = !r.exige_confirmacao_segredos;
     $('#bak-confirma-segredos').checked = false;
     $('#bak-confirma-servicos').checked = false;
     $('#bak-confirma-api').checked = false;
     $('#bak-plano').hidden = false;
     atualizarBotoesRestaurar();
-    out.textContent = r.mensagem || ''; out.className = 'res-msg ok';
+    out.textContent = r.mensagem || ''; out.className = 'res-msg ' + (r.parcial ? 'aviso' : 'ok');
   } catch { out.textContent = 'Não foi possível conferir o backup.'; out.className = 'res-msg erro'; }
   finally { btn.disabled = false; }
 });
 $('#btn-bak-restaurar').addEventListener('click', async () => {
   if (!bakPlanoOk || !bakPlanoId || !$('#bak-confirma-restaurar').checked) return;
   if (!(await confirmar('Executar restauração?', 'Arquivos existentes serão substituídos conforme o plano conferido. A restauração é bloqueada se houver sessão de jogo ativa.', 'Restaurar'))) return;
-  const btn = $('#btn-bak-restaurar'), out = $('#bak-restaurar-res'), pwdEl = $('#bak-senha-restaurar');
+  const btn = $('#btn-bak-restaurar'), out = $('#bak-restaurar-res'), pwdEl = $('#bak-senha-restaurar'), faltEl = $('#bak-restaurar-faltantes');
   const planoId = bakPlanoId;
   btn.disabled = true; out.textContent = 'Restaurando backup…'; out.className = 'res-msg';
+  pintarFaltantesBackup(faltEl, false, []);
   try {
     const r = await postSeguro('/api/backup/restaurar', {
       modo: $('#bak-modo-restaurar').value,
@@ -1809,8 +1919,14 @@ $('#btn-bak-restaurar').addEventListener('click', async () => {
       '<li class="' + (e.estado === 'OK' ? 'ok' : (e.estado === 'Executando' ? 'rodando' : (e.estado === 'pendente' ? '' : 'falhou'))) +
       '"><span class="est">' + esc(e.estado) + '</span><span>' + esc(e.nome) + '</span></li>'
     ).join('');
-    out.textContent = (r.mensagem || '') + ((r.avisos || []).length ? '\n' + r.avisos.join('\n') : '');
+    const faltantes = r.faltantes || [];
+    const avisosRest = (r.avisos || []).filter((a) => !(faltantes.length && /^Backup parcial/i.test(String(a))));
+    const linhas = [r.mensagem || ''];
+    if (r.ok && r.resolvido_de_pasta && r.arquivo) linhas.push('Arquivo mais recente usado: ' + r.arquivo);
+    if (avisosRest.length) linhas.push(...avisosRest);
+    out.textContent = linhas.filter(Boolean).join('\n');
     out.className = 'res-msg ' + (r.ok ? (r.parcial ? 'aviso' : 'ok') : 'erro');
+    pintarFaltantesBackup(faltEl, !!r.parcial && faltantes.length > 0, faltantes);
     carregarHistoricoBackup();
   } catch { out.textContent = 'Não foi possível restaurar o backup.'; out.className = 'res-msg erro'; }
   finally { pwdEl.value = ''; invalidarPlanoRestaurar(); }

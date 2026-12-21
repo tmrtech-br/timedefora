@@ -25,6 +25,81 @@ FORBIDDEN_BRANCHES = frozenset({'main', 'master', 'head', 'origin/main', 'origin
 BRANCH_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._/\-]{1,80}$')
 URL_CRED_RE = re.compile(r'(https?://)[^/@\s]+@', re.I)
 CARD_NUM_RE = re.compile(r'(?:card[-_\s]*|fase\d+/[a-z]+-)(\d{2,5})\b', re.I)
+CARD_GROUP_RE = re.compile(
+    r'(?:(?<![A-Za-z0-9])cards?[-_\s#]*|(?<![A-Za-z0-9])fase\d+/[a-z]+-)'
+    r'(\d{2,5}(?![0-9])(?:(?:[-_/,+]+|\s+(?:e\s+)?)\d{2,5}(?![0-9]))*)',
+    re.I,
+)
+
+
+def extract_card_numbers(*sources: str) -> list[str]:
+    """Extrai números de card a partir de branch, nome do worktree, título de PR ou commit."""
+    found: list[str] = []
+    for src in sources:
+        if not src:
+            continue
+        for match in CARD_GROUP_RE.finditer(src):
+            for num in re.findall(r'\d{2,5}', match.group(1)):
+                if num not in found:
+                    found.append(num)
+    return found
+
+
+def _format_worktree_identity(
+    *,
+    branch: str,
+    detached: bool,
+    wt_name: str,
+    pr_info: dict | None,
+    commit_subject: str,
+) -> dict:
+    """Monta identificação legível (card/PR ou fallback branch + último commit)."""
+    pr_num = pr_info.get('numero') if pr_info else None
+    pr_title = (pr_info.get('titulo') or '').strip() if pr_info else ''
+    pr_state = (pr_info.get('estado') or '').strip() if pr_info else ''
+    card_nums = extract_card_numbers(branch, wt_name, pr_title, commit_subject)
+    card_num_str = '/'.join(card_nums)
+    card_prefix = (
+        f'Card {card_nums[0]}' if len(card_nums) == 1
+        else (f'Cards {card_num_str}' if card_nums else '')
+    )
+    br_label = branch if branch else ('HEAD destacado' if detached else 'sem branch')
+
+    if isinstance(pr_num, int) and not isinstance(pr_num, bool):
+        pr_label = f'PR #{pr_num}: {pr_title}' if pr_title else f'PR #{pr_num}'
+        if card_prefix and not all(num in pr_title for num in card_nums):
+            ident = f'{card_prefix} · {pr_label}'
+        else:
+            ident = pr_label
+        fonte = 'pr'
+    elif card_prefix:
+        if commit_subject:
+            has_card_in_subj = all(num in commit_subject for num in card_nums) and bool(
+                re.search(r'(?<![A-Za-z0-9])cards?(?![A-Za-z0-9])', commit_subject, re.I)
+            )
+            if has_card_in_subj:
+                ident = f'{commit_subject} ({br_label})'
+            else:
+                ident = f'{card_prefix} · {br_label} — {commit_subject}'
+        else:
+            ident = f'{card_prefix} · {br_label}'
+        fonte = 'card'
+    elif commit_subject:
+        ident = f'{br_label} — {commit_subject}'
+        fonte = 'commit'
+    else:
+        ident = br_label
+        fonte = 'branch'
+
+    return {
+        'pr_numero': pr_num if isinstance(pr_num, int) and not isinstance(pr_num, bool) else None,
+        'pr_titulo': pr_title,
+        'pr_estado': pr_state,
+        'card_numero': card_num_str,
+        'ultimo_commit': commit_subject,
+        'identificacao': logs.redact(ident)[:200],
+        'identificacao_fonte': fonte,
+    }
 
 
 def parse_git_worktree_list(output: str) -> list[dict]:
@@ -276,6 +351,47 @@ class GitFlowService:
             'resumo': logs.redact(raw_summary)[:280],
         }
 
+    def _last_commit_subject(self, wt: Path) -> str:
+        """Lê apenas o assunto do último commit local (somente leitura)."""
+        res = self._git(wt, 'log', '-1', '--format=%s', timeout=5)
+        if res.returncode != 0:
+            return ''
+        return logs.redact(res.stdout.strip())[:160]
+
+    def _list_prs_by_branch(self, wt: Path) -> dict[str, dict]:
+        """Consulta PRs somente leitura usando login `gh` já existente (nunca lê/grava token)."""
+        res = self._gh(
+            wt, 'pr', 'list',
+            '--state', 'all',
+            '--limit', '100',
+            '--json', 'number,title,headRefName,state',
+            timeout=8,
+        )
+        if res.returncode != 0:
+            return {}
+        try:
+            data = json.loads(res.stdout)
+        except ValueError:
+            return {}
+        if not isinstance(data, list):
+            return {}
+        priority = {'OPEN': 3, 'MERGED': 2, 'CLOSED': 1}
+        by_branch: dict[str, dict] = {}
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            head = str(item.get('headRefName') or '').strip()
+            number = item.get('number')
+            title = logs.redact(str(item.get('title') or '').strip())[:140]
+            state = str(item.get('state') or '').strip().upper()
+            if not head or not isinstance(number, int) or isinstance(number, bool):
+                continue
+            cand = {'numero': number, 'titulo': title, 'estado': state}
+            prev = by_branch.get(head)
+            if prev is None or (priority.get(state, 0), number) > (priority.get(prev['estado'], 0), prev['numero']):
+                by_branch[head] = cand
+        return by_branch
+
     def list_worktrees(self) -> dict:
         """Lista os worktrees Git existentes permitidos (nunca a pasta de produção locaplay)."""
         probe_dir = self.default_worktree
@@ -299,7 +415,7 @@ class GitFlowService:
                 'mensagem': 'Não foi possível consultar git worktree list.',
             }
 
-        valid: list[dict] = []
+        raw_valid: list[tuple[Path, dict]] = []
         seen: set[str] = set()
         for entry in parse_git_worktree_list(res.stdout):
             if entry.get('bare') or entry.get('prunable'):
@@ -313,12 +429,34 @@ class GitFlowService:
             if key in seen:
                 continue
             seen.add(key)
+            raw_valid.append((resolved, entry))
+
+        has_feature_branch = any(
+            (entry.get('branch') or '').strip().lower() not in ('', *FORBIDDEN_BRANCHES)
+            for _, entry in raw_valid
+        )
+        prs_by_branch = self._list_prs_by_branch(raw_valid[0][0]) if (raw_valid and has_feature_branch) else {}
+
+        valid: list[dict] = []
+        for resolved, entry in raw_valid:
+            branch = logs.redact(entry.get('branch') or '')[:120]
+            detached = bool(entry.get('detached'))
+            commit_subject = self._last_commit_subject(resolved)
+            pr_info = prs_by_branch.get(branch) if branch and branch.lower() not in FORBIDDEN_BRANCHES else None
+            identity = _format_worktree_identity(
+                branch=branch,
+                detached=detached,
+                wt_name=resolved.name,
+                pr_info=pr_info,
+                commit_subject=commit_subject,
+            )
             valid.append({
                 'caminho': str(resolved),
                 'nome': resolved.name,
-                'branch': logs.redact(entry.get('branch') or '')[:120],
+                'branch': branch,
                 'commit': (entry.get('commit') or '')[:12],
-                'detached': bool(entry.get('detached')),
+                'detached': detached,
+                **identity,
             })
 
         valid.sort(key=lambda item: item['nome'].casefold())

@@ -70,6 +70,81 @@ def _safe_error_message(exc: BaseException, password: str) -> str:
     return 'Não foi possível concluir. Confira o backup e as permissões.'
 
 
+def _is_link(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        attrs = getattr(path.lstat(), 'st_file_attributes', 0)
+        return bool(attrs & 1024)
+    except OSError:
+        return False
+
+
+def _has_link_in_path(path: Path) -> bool:
+    for p in (path, *path.parents):
+        if _is_link(p):
+            return True
+    return False
+
+
+def _sanitize_missing(items, password: str = '') -> list[str]:
+    clean: list[str] = []
+    seen: set[str] = set()
+    for raw in (items or []):
+        text = logs.redact(str(raw or '').strip())
+        if not text:
+            continue
+        if password and password in text:
+            text = 'Parte omitida por segurança.'
+        text = text[:240]
+        key = text.casefold()
+        if key not in seen:
+            seen.add(key)
+            clean.append(text)
+    return clean
+
+
+def _sanitize_warnings(items, password: str = '') -> list[str]:
+    clean: list[str] = []
+    for raw in (items or []):
+        text = logs.redact(str(raw or '').strip())
+        if not text:
+            continue
+        if password and password in text:
+            continue
+        text = text[:300]
+        if text not in clean:
+            clean.append(text)
+    return clean
+
+
+def _format_partial_detail(missing: list[str], *, max_inline: int = 8) -> str:
+    if not missing:
+        return ''
+    shown = missing[:max_inline]
+    extra = len(missing) - len(shown)
+    joined = '; '.join(shown)
+    if extra > 0:
+        joined += f'; e mais {extra} parte(s)'
+    return joined
+
+
+def _with_partial_warning(warnings: list[str], missing: list[str], partial: bool) -> list[str]:
+    cleaned = [w for w in (warnings or []) if str(w or '').strip()]
+    if not partial:
+        return cleaned
+    # Substitui o aviso genérico do motor ("Backup PARCIAL: N parte(s) ficaram fora.") pelo aviso com os nomes.
+    filtered = [w for w in cleaned if not w.startswith('Backup PARCIAL:')]
+    if missing:
+        detail = _format_partial_detail(missing)
+        warning_line = f'Backup parcial ({len(missing)} parte(s) fora): {detail}.'
+    else:
+        warning_line = 'Backup parcial: algumas partes ficaram fora.'
+    if warning_line not in filtered:
+        filtered.insert(0, warning_line)
+    return filtered
+
+
 def _call_with_supported_kwargs(factory, **kwargs):
     """Passa kwargs suportados pela fábrica (preserva compatibilidade com dublês simples)."""
     try:
@@ -334,6 +409,49 @@ class BackupService:
             return False, '', 'Informe o caminho do backup.'
         return True, resolved_root, ''
 
+    @staticmethod
+    def _resolve_backup_source(backup: str) -> tuple[str, bool, str]:
+        """Se o caminho informado for uma pasta, usa o `.tdfbackup` mais novo dela.
+
+        Preserva compatibilidade com pastas legadas (`MANIFESTO.sha256` / `segredos.tdfvault`)
+        e nunca segue symlinks ou junctions.
+        """
+        raw = backup.strip()
+        if not raw:
+            return '', False, 'Informe o caminho do backup.'
+        path = Path(raw)
+        if _has_link_in_path(path):
+            return '', False, 'Links e junctions não são permitidos nas pastas selecionadas.'
+        if not path.is_dir():
+            return raw, False, ''
+        try:
+            entries = list(path.iterdir())
+        except OSError:
+            return '', False, 'Não foi possível ler a pasta de backup informada.'
+
+        candidates: list[tuple[int, str, Path]] = []
+        for entry in entries:
+            if not entry.name.lower().endswith('.tdfbackup'):
+                continue
+            if _is_link(entry):
+                return '', False, 'Links e junctions não são permitidos nos arquivos de backup.'
+            try:
+                if not entry.is_file():
+                    continue
+                st = entry.stat()
+            except OSError:
+                continue
+            candidates.append((st.st_mtime_ns, entry.name.casefold(), entry))
+
+        if candidates:
+            candidates.sort(key=lambda item: (item[0], item[1]))
+            return str(candidates[-1][2]), True, ''
+
+        if (path / 'MANIFESTO.sha256').is_file() or (path / 'segredos.tdfvault').is_file():
+            return raw, False, ''
+
+        return '', False, 'Nenhum arquivo .tdfbackup encontrado na pasta informada.'
+
     def execute(self, operation: str, backup: str, root: str, password: str, scope: str):
         """Compatibilidade direta com verify e save."""
         if operation == 'verify':
@@ -346,6 +464,9 @@ class BackupService:
         ok_in, resolved_root, err = self._validate_inputs(backup, root, password, scope)
         if not ok_in:
             return {'ok': False, 'mensagem': err}
+        resolved_backup, from_dir, bak_err = self._resolve_backup_source(backup)
+        if bak_err:
+            return {'ok': False, 'mensagem': bak_err}
         if not self._lock.acquire(blocking=False):
             return {'ok': False, 'mensagem': 'Já existe uma operação de backup em andamento.'}
         settings = None
@@ -356,7 +477,7 @@ class BackupService:
             hooks = self._build_hooks(hooks_factory, allow_service_start=False)
             settings = _call_with_supported_kwargs(
                 settings_factory,
-                backup=Path(backup),
+                backup=Path(resolved_backup),
                 root=Path(resolved_root),
                 password=password,
                 scope=scope,
@@ -370,22 +491,36 @@ class BackupService:
             installer.preflight()
 
             header = getattr(installer, 'header', {}) or {}
-            parcial = bool(getattr(settings, 'missing', None) or header.get('partial'))
+            missing = _sanitize_missing(header.get('missing') or getattr(settings, 'missing', []) or [], password)
+            parcial = bool(missing or header.get('partial'))
+            avisos = _with_partial_warning([], missing, parcial)
+            if parcial:
+                detail = _format_partial_detail(missing, max_inline=5)
+                msg = (
+                    f'Backup verificado (parcial). Nenhum arquivo foi alterado. Ficaram fora: {detail}.'
+                    if detail else
+                    'Backup verificado (parcial). Nenhum arquivo foi alterado.'
+                )
+            else:
+                msg = 'Backup verificado com sucesso. Nenhum arquivo foi alterado.'
             res = {
                 'ok': True,
-                'mensagem': 'Backup verificado com sucesso. Nenhum arquivo foi alterado.',
+                'mensagem': msg,
                 'parcial': parcial,
+                'arquivo': resolved_backup,
+                'resolvido_de_pasta': from_dir,
                 'modo_arquivo': str(header.get('mode') or scope),
                 'criado_em': str(header.get('created') or ''),
                 'arquivos': int(header.get('files') or 0),
-                'faltantes': list(header.get('missing') or getattr(settings, 'missing', []) or []),
+                'avisos': avisos,
+                'faltantes': missing,
             }
-            self._record_history('verificar', scope, backup, True, partial=parcial)
-            self._update_status(rodando=False, progresso=100, ok=True, parcial=parcial, mensagem=res['mensagem'])
+            self._record_history('verificar', scope, resolved_backup, True, partial=parcial)
+            self._update_status(rodando=False, progresso=100, ok=True, parcial=parcial, mensagem=res['mensagem'], avisos=avisos)
             return res
         except Exception as exc:
             msg = _safe_error_message(exc, password)
-            self._record_history('verificar', scope, backup, False)
+            self._record_history('verificar', scope, resolved_backup, False)
             self._update_status(rodando=False, progresso=0, ok=False, mensagem=msg)
             return {'ok': False, 'mensagem': msg}
         finally:
@@ -398,6 +533,9 @@ class BackupService:
         ok_in, resolved_root, err = self._validate_inputs(backup, root, password, scope)
         if not ok_in:
             return {'ok': False, 'mensagem': err}
+        resolved_backup, from_dir, bak_err = self._resolve_backup_source(backup)
+        if bak_err:
+            return {'ok': False, 'mensagem': bak_err}
         if not self._lock.acquire(blocking=False):
             return {'ok': False, 'mensagem': 'Já existe uma operação de backup em andamento.'}
         settings = None
@@ -408,7 +546,7 @@ class BackupService:
             hooks = self._build_hooks(hooks_factory, allow_service_start=False)
             settings = _call_with_supported_kwargs(
                 settings_factory,
-                backup=Path(backup),
+                backup=Path(resolved_backup),
                 root=Path(resolved_root),
                 password=password,
                 scope=scope,
@@ -431,6 +569,8 @@ class BackupService:
             newer_files = list(getattr(installer, 'newer_files', []) or [])
             newer_secrets = list(getattr(installer, 'newer_secrets', []) or [])
             header = getattr(installer, 'header', {}) or {}
+            missing = _sanitize_missing(header.get('missing') or getattr(settings, 'missing', []) or [], password)
+            parcial = bool(missing or header.get('partial'))
             avisos = [
                 'O banco de dados na nuvem (Supabase) não está incluído neste backup.',
                 'Etapas que exigem administrador (como regra de firewall) não elevam permissões automaticamente pelo painel.',
@@ -441,15 +581,19 @@ class BackupService:
                     f'{len(newer_secrets)} segredo(s) (.dpapi) mais novos ou sem data confiável serão preservados, '
                     'salvo confirmação explícita para sobrescrever.'
                 )
-            plan_id = self._issue_plan(backup, resolved_root, scope)
+            avisos = _with_partial_warning(avisos, missing, parcial)
+            plan_id = self._issue_plan(resolved_backup, resolved_root, scope)
             res = {
                 'ok': True,
                 'plano_id': plan_id,
                 'plano_expira_em_s': int(self._plan_ttl_s),
                 'mensagem': 'Plano de restauração conferido. Nenhum arquivo foi gravado.',
+                'arquivo': resolved_backup,
+                'resolvido_de_pasta': from_dir,
                 'modo_arquivo': str(header.get('mode') or scope),
                 'criado_em': str(header.get('created') or ''),
-                'parcial': bool(header.get('partial')),
+                'parcial': parcial,
+                'faltantes': missing,
                 'contagem': counts,
                 'arquivos_mais_novos': newer_files[:50],
                 'segredos_mais_novos': newer_secrets[:50],
@@ -498,11 +642,16 @@ class BackupService:
             installer.preflight()
             installer.save()
 
-            missing = list(getattr(settings, 'missing', []) or [])
-            warnings = list(getattr(settings, 'warnings', []) or [])
+            missing = _sanitize_missing(getattr(settings, 'missing', []) or [], password)
+            raw_warnings = _sanitize_warnings(getattr(settings, 'warnings', []) or [], password)
             result_path = getattr(settings, 'result', None)
             parcial = bool(missing)
-            msg = 'Backup criado com avisos (parcial).' if parcial else 'Operação concluída.'
+            warnings = _with_partial_warning(raw_warnings, missing, parcial)
+            if parcial:
+                detail = _format_partial_detail(missing, max_inline=5)
+                msg = f'Backup criado com avisos (parcial). Ficaram fora: {detail}.'
+            else:
+                msg = 'Operação concluída.'
             self._record_history('criar', scope, result_path or backup, True, partial=parcial)
             self._update_status(rodando=False, progresso=100, ok=True, parcial=parcial,
                                 mensagem=msg, avisos=warnings)
@@ -552,8 +701,12 @@ class BackupService:
         if not idle_ok:
             return {'ok': False, 'bloqueado': True, 'mensagem': idle_msg}
 
+        resolved_backup, from_dir, bak_err = self._resolve_backup_source(backup)
+        if bak_err:
+            return {'ok': False, 'mensagem': bak_err}
+
         # Valida e consome o plano conferido (uso único, com TTL e assinatura do arquivo/raiz/modo)
-        plan_ok, plan_msg = self._consume_plan(plan_id, backup, resolved_root, scope)
+        plan_ok, plan_msg = self._consume_plan(plan_id, resolved_backup, resolved_root, scope)
         if not plan_ok:
             return {'ok': False, 'mensagem': plan_msg}
 
@@ -569,7 +722,7 @@ class BackupService:
             hooks = self._build_hooks(hooks_factory, allow_service_start=allow_start)
             settings = _call_with_supported_kwargs(
                 settings_factory,
-                backup=Path(backup),
+                backup=Path(resolved_backup),
                 root=Path(resolved_root),
                 password=password,
                 scope=scope,
@@ -611,18 +764,22 @@ class BackupService:
                     fn()
                     _notify(idx, 'OK')
 
-            warnings = list(getattr(settings, 'warnings', []) or [])
+            header = getattr(installer, 'header', {}) or {}
+            missing = _sanitize_missing(header.get('missing') or getattr(settings, 'missing', []) or [], password)
+            raw_warnings = _sanitize_warnings(getattr(settings, 'warnings', []) or [], password)
             if test_mode and (confirm_start_services or confirm_check_api):
-                warnings.append('Início de serviços e consulta à API foram bloqueados em modo de testes.')
+                raw_warnings.append('Início de serviços e consulta à API foram bloqueados em modo de testes.')
             preserved = list(getattr(settings, 'preserved_newer', []) or [])
-            parcial = bool(warnings or preserved)
+            header_partial = bool(missing or header.get('partial'))
+            warnings = _with_partial_warning(raw_warnings, missing, header_partial)
+            parcial = bool(warnings or preserved or header_partial)
             if ok:
                 msg = 'Restauração concluída com avisos.' if warnings else 'Restauração concluída.'
             else:
                 failed = next((r['estado'] for r in step_rows if r['estado'] not in ('OK', 'pendente', 'Executando')), '')
                 msg = failed or 'A restauração foi interrompida com erro.'
 
-            self._record_history('restaurar', scope, backup, ok, partial=parcial)
+            self._record_history('restaurar', scope, resolved_backup, ok, partial=parcial)
             self._update_status(
                 rodando=False, progresso=100 if ok else self._last_status.get('progresso', 0),
                 etapas=[dict(r) for r in step_rows], ok=ok, parcial=parcial,
@@ -632,14 +789,17 @@ class BackupService:
                 'ok': ok,
                 'mensagem': msg,
                 'parcial': parcial,
+                'arquivo': resolved_backup,
+                'resolvido_de_pasta': from_dir,
                 'etapas': step_rows,
                 'avisos': warnings,
+                'faltantes': missing,
                 'preservados': preserved[:100],
                 'relatorio': logs.redact(str(getattr(settings, 'report', '') or ''))[:4000],
             }
         except Exception as exc:
             msg = _safe_error_message(exc, password)
-            self._record_history('restaurar', scope, backup, False)
+            self._record_history('restaurar', scope, resolved_backup, False)
             self._update_status(rodando=False, progresso=0, ok=False, mensagem=msg)
             return {'ok': False, 'mensagem': msg}
         finally:

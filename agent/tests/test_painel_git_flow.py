@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from painel.git_flow import CmdResult, GitFlowService, _default_run_cmd, sanitize_remote_url, validate_new_branch_name
+from painel.git_flow import (
+    CmdResult,
+    GitFlowService,
+    _default_run_cmd,
+    extract_card_numbers,
+    sanitize_remote_url,
+    validate_new_branch_name,
+)
 
 
 def _init_disposable_repo(tmp_path: Path) -> tuple[Path, Path]:
@@ -335,3 +342,139 @@ def test_card461_actions_status_explains_public_repo_free_and_billing_without_to
     assert priv['disponivel'] is False and priv['publico'] is False and priv['nao_aplicavel'] is False
     assert 'cobrança' in priv['detalhe'].lower() and 'público' in priv['detalhe'].lower()
     assert 'billing' in priv['como_obter'].lower() and 'token' not in priv['como_obter'].lower()
+
+
+def test_card463_extract_card_numbers_from_branch_worktree_pr_and_commit():
+    assert extract_card_numbers('orca/card-463-464-painel') == ['463', '464']
+    assert extract_card_numbers('fase1/googleai-461') == ['461']
+    assert extract_card_numbers('fase1/codex-457-etapa2-controle') == ['457']
+    assert extract_card_numbers('cards354-355-b') == ['354', '355']
+    assert extract_card_numbers('Card 461: melhorias no menu Testes (#594)') == ['461']
+    assert extract_card_numbers('orca/card-463-20261220') == ['463']
+    assert extract_card_numbers('feat/ajuste-2026') == []
+
+
+def test_card463_list_worktrees_shows_pr_or_card_and_falls_back_to_branch_commit_readonly(tmp_path):
+    allowed = tmp_path / '_worktrees'
+    prod = tmp_path / 'locaplay'
+    wt_pr = allowed / 'wt-1-pr'
+    wt_pr_card = allowed / 'wt-2-pr-card'
+    wt_card = allowed / 'wt-3-card'
+    wt_fallback = allowed / 'wt-4-fallback'
+
+    for folder in (prod, wt_pr, wt_pr_card, wt_card, wt_fallback):
+        (folder / 'scripts').mkdir(parents=True)
+        (folder / '.git').write_text('gitdir: ../.git/worktrees/x\n', encoding='utf-8')
+        (folder / 'scripts' / 'ci_local.py').write_text('# stub\n', encoding='utf-8')
+
+    porcelain = '\n'.join([
+        f'worktree {prod.as_posix()}',
+        'HEAD 0000000000000000000000000000000000000000',
+        'branch refs/heads/main',
+        '',
+        f'worktree {wt_pr.as_posix()}',
+        'HEAD 1111111111111111111111111111111111111111',
+        'branch refs/heads/fase1/googleai-461',
+        '',
+        f'worktree {wt_pr_card.as_posix()}',
+        'HEAD 2222222222222222222222222222222222222222',
+        'branch refs/heads/orca/card456-navegador',
+        '',
+        f'worktree {wt_card.as_posix()}',
+        'HEAD 3333333333333333333333333333333333333333',
+        'branch refs/heads/orca/card-463-464-painel',
+        '',
+        f'worktree {wt_fallback.as_posix()}',
+        'HEAD 4444444444444444444444444444444444444444',
+        'branch refs/heads/feat/ajuste-visual',
+        '',
+    ])
+
+    prs_payload = [
+        {'number': 500, 'title': 'Antigo PR fechado', 'headRefName': 'fase1/googleai-461', 'state': 'CLOSED'},
+        {'number': 594, 'title': 'Card 461: melhorias no menu Testes token=segredoPr123', 'headRefName': 'fase1/googleai-461', 'state': 'OPEN'},
+        {'number': 597, 'title': 'Melhora recuperação da sessão no navegador', 'headRefName': 'orca/card456-navegador', 'state': 'MERGED'},
+    ]
+    commit_by_name = {
+        'wt-1-pr': 'Ultimo commit 461',
+        'wt-2-pr-card': 'Ultimo commit 456',
+        'wt-3-card': 'Ajusta selecao de worktree',
+        'wt-4-fallback': 'Corrige margem token=segredoCommit999',
+    }
+    recorded: list[list[str]] = []
+
+    def runner(args, cwd, timeout=30):
+        recorded.append(list(args))
+        if args[0] == 'git' and 'worktree' in args and 'list' in args:
+            return CmdResult(0, porcelain, '')
+        if args[0] == 'git' and 'log' in args:
+            return CmdResult(0, commit_by_name.get(Path(cwd).name, '') + '\n', '')
+        if args[0] == 'gh' and args[1:3] == ['pr', 'list']:
+            return CmdResult(0, json.dumps(prs_payload), '')
+        return CmdResult(1, '', 'unexpected')
+
+    svc = GitFlowService(default_worktree=prod, allowed_worktrees_root=allowed, run_cmd=runner)
+    res = svc.list_worktrees()
+    assert res['ok'] is True
+    by_name = {w['nome']: w for w in res['worktrees']}
+    assert list(by_name) == ['wt-1-pr', 'wt-2-pr-card', 'wt-3-card', 'wt-4-fallback']
+
+    # 1) PR aberto tem prioridade sobre fechado, redacta segredos e não duplica "Card 461"
+    w1 = by_name['wt-1-pr']
+    assert w1['pr_numero'] == 594 and w1['pr_estado'] == 'OPEN'
+    assert w1['card_numero'] == '461' and w1['identificacao_fonte'] == 'pr'
+    assert 'PR #594' in w1['identificacao'] and 'Card 461' in w1['identificacao']
+    assert 'segredoPr123' not in json.dumps(w1)
+
+    # 2) PR cujo título não cita o card mostra Card + PR juntos
+    w2 = by_name['wt-2-pr-card']
+    assert w2['pr_numero'] == 597 and w2['card_numero'] == '456'
+    assert 'Card 456' in w2['identificacao'] and 'PR #597' in w2['identificacao']
+    assert 'Melhora recuperação' in w2['identificacao']
+
+    # 3) Sem PR, com cards na branch -> mostra Cards, branch e último commit
+    w3 = by_name['wt-3-card']
+    assert w3['pr_numero'] is None and w3['card_numero'] == '463/464'
+    assert w3['identificacao_fonte'] == 'card'
+    assert 'Cards 463/464' in w3['identificacao']
+    assert 'orca/card-463-464-painel' in w3['identificacao']
+    assert 'Ajusta selecao de worktree' in w3['identificacao']
+
+    # 4) Sem PR e sem card -> fallback para branch e assunto do último commit (redigido)
+    w4 = by_name['wt-4-fallback']
+    assert w4['pr_numero'] is None and w4['card_numero'] == ''
+    assert w4['identificacao_fonte'] == 'commit'
+    assert 'feat/ajuste-visual' in w4['identificacao']
+    assert 'Corrige margem' in w4['identificacao']
+    assert 'segredoCommit999' not in json.dumps(w4)
+
+    # Somente leitura e apenas 1 chamada gh pr list para todos os worktrees
+    gh_cmds = [c for c in recorded if c[0] == 'gh']
+    assert len(gh_cmds) == 1 and gh_cmds[0][:3] == ['gh', 'pr', 'list']
+    assert all('push' not in c and 'checkout' not in c and 'create' not in c and 'token' not in c for c in recorded)
+
+
+def test_card463_list_worktrees_falls_back_when_gh_unavailable(tmp_path):
+    allowed = tmp_path / '_worktrees'
+    wt = allowed / 'wt-offline'
+    (wt / 'scripts').mkdir(parents=True)
+    (wt / '.git').write_text('gitdir: ../.git/worktrees/x\n', encoding='utf-8')
+    (wt / 'scripts' / 'ci_local.py').write_text('# stub\n', encoding='utf-8')
+
+    porcelain = f'worktree {wt.as_posix()}\nHEAD 9999999999999999999999999999999999999999\nbranch refs/heads/dev/sem-gh\n'
+
+    def runner(args, cwd, timeout=30):
+        if args[0] == 'git' and 'worktree' in args:
+            return CmdResult(0, porcelain, '')
+        if args[0] == 'git' and 'log' in args:
+            return CmdResult(0, 'Ajusta fluxo offline\n', '')
+        if args[0] == 'gh':
+            return CmdResult(127, '', 'Ferramenta não encontrada.')
+        return CmdResult(1, '', 'unexpected')
+
+    res = GitFlowService(default_worktree=wt, allowed_worktrees_root=allowed, run_cmd=runner).list_worktrees()
+    assert res['ok'] is True and len(res['worktrees']) == 1
+    item = res['worktrees'][0]
+    assert item['pr_numero'] is None
+    assert item['ultimo_commit'] == 'Ajusta fluxo offline'
+    assert 'dev/sem-gh' in item['identificacao'] and 'Ajusta fluxo offline' in item['identificacao']
