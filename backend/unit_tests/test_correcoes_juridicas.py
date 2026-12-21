@@ -470,7 +470,7 @@ def test_failed_refund_recalculates_owner_settlement(monkeypatch):
             return SimpleNamespace(fetchone=lambda: None)
 
     monkeypatch.setattr(payments, 'tx', lambda: nullcontext(DispatchConn()))
-    monkeypatch.setattr(payments, '_lock_payment_reservation', lambda conn, pid: events.append(('lock_res', pid)) or {'id': 'r-2'})
+    monkeypatch.setattr(payments, '_lock_payment_reservation', lambda conn, pid: events.append(('lock_res', pid)) or {'id': 'r-2', 'status': 'confirmed'})
     monkeypatch.setattr(
         payments,
         'get_provider',

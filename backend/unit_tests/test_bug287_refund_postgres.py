@@ -53,6 +53,7 @@ def financial(postgres, monkeypatch):
     for module in (payments, owner_settlements, owner_payouts):
         monkeypatch.setattr(module, 'audit_event', lambda conn, action, *a, **kw: audits.append((action, kw)))
     monkeypatch.setattr(payments.notifications, 'notify', lambda *a, **kw: None)
+    monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: None)
     monkeypatch.setattr(payments, 'insert', lambda *a, **kw: None)
 
     def finish(conn, amount):
