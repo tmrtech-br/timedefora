@@ -121,3 +121,29 @@ def test_profile_guard_path_forwards_the_screen_check(world, freeze, monkeypatch
             {'session_id': str(sid), 'screen_state': 'inconclusiva', 'streaming': False,
              'ps5_screen_recovery': 'checking'}, n)
     assert seen[0]['ps5_screen_recovery'] == 'checking'
+
+
+def test_new_drop_during_check_gets_its_own_deadline(world, freeze):
+    api, _, sid, n = drop_and_return(world, freeze)  # queda 8:19:50, vídeo de volta e confirmado 8:20:10
+    again = n + timedelta(seconds=40)
+    status(sid, freeze(again), streaming=False)  # nova queda: começou 10 s antes da observação
+    s = row(sid)
+    assert s['console_down_since'] == again - timedelta(seconds=10)  # relógio continua parado
+    assert s['console_reconnect_deadline'] == again + timedelta(seconds=110)
+    assert s['contract_ends_at'] == END + timedelta(seconds=50)  # primeira queda creditada até a nova
+    back = again + timedelta(seconds=75)  # depois do prazo da primeira queda
+    status(sid, freeze(back), screen='checking')
+    confirm_video(api, sid)
+    status(sid, freeze(back + timedelta(seconds=5)), screen='confirmed')
+    s = row(sid)
+    assert s['status'] == 'active' and s['console_down_since'] is None
+    assert s['contract_ends_at'] == END + timedelta(seconds=140)  # 8:19:50 até 8:22:10, sem buraco
+    assert s['uncredited_seconds'] == 0
+
+
+def test_new_drop_without_new_video_still_ends_at_its_deadline(world, freeze):
+    _, _, sid, n = drop_and_return(world, freeze)
+    status(sid, freeze(n + timedelta(seconds=40)), streaming=False)
+    status(sid, freeze(n + timedelta(seconds=45)), screen='checking')
+    console_reconnect.resolve_console_outages(freeze(n + timedelta(seconds=300)))
+    assert row(sid)['end_reason'] == 'failure'

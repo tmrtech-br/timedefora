@@ -241,6 +241,12 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
                 last_video = max(s['first_connected_at'], observed_at - timedelta(seconds=age))
                 conn.execute('update game_sessions set console_last_video_at=greatest(console_last_video_at,%s) where id=%s',
                              (last_video, s['id']))
+        # Nova queda com o vídeo já confirmado, ainda em conferência: a anterior é creditada até aqui e a
+        # nova ganha o próprio prazo. O relógio segue parado, sem intervalo entre as duas.
+        if not data['streaming'] and s['console_down_since'] and not historical and _video_proved(conn, s):
+            again = max(s['console_down_since'], observed_at - timedelta(seconds=min(seconds, 86400)))
+            _credit_outage(conn, s, again)
+            s = conn.execute('select * from game_sessions where id=%s', (s['id'],)).fetchone()
         if not data['streaming'] and not s['console_down_since']:
             start = max(s['first_connected_at'], s['contract_starts_at'], observed_at - timedelta(seconds=min(seconds, 86400)))
             # Um status atrasado não pode sobrepor uma queda já encerrada.
