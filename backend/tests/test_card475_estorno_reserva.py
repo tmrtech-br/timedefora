@@ -347,7 +347,7 @@ def test_dois_joins_sobrepostos_falham_sem_marcar_conexao(world, freeze, monkeyp
     from threading import Event, Lock
     from app.gamebridge import AdapterError
     from app.services import sessions
-    api, rid, _ = _paga(world, freeze, 'doisjoins475')
+    api, rid, p = _paga(world, freeze, 'doisjoins475')
     freeze(at(2, 9, 1))
     worker.tick()
     worker.tick()
@@ -373,6 +373,8 @@ def test_dois_joins_sobrepostos_falham_sem_marcar_conexao(world, freeze, monkeyp
         primeira = pool.submit(api.post, f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
         try:
             assert iniciado.wait(10)
+            with tx() as conn:
+                payments._request_refund(conn, p['id'], p['amount_cents'], 'Pendente durante entrada', None)
             segunda = pool.submit(api.post, f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
             assert segunda.result(timeout=10).status_code == 503
         finally:
