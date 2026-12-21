@@ -498,3 +498,17 @@ def test_runtime_worker_waits_longer_after_reopen(monkeypatch):
     rt.session_id, rt._screen_recovery = 's', guard
     rt._run_screen_recovery(guard, 'before')
     assert 55 < seen['left'] <= 60
+
+
+def test_reported_screen_state_is_logged_only_when_it_changes(caplog):
+    from types import SimpleNamespace
+    from consoleagent.ps5_recovery import log_reported_state
+    caplog.set_level('INFO', logger='consoleagent.ps5_recovery')
+    rt = SimpleNamespace()
+    for state in (None, 'checking', 'checking', 'confirmed', None):
+        log_reported_state(rt, state)
+    assert [r.getMessage() for r in caplog.records] == [
+        'event=ps5_screen_recovery.reported state=checking',
+        'event=ps5_screen_recovery.reported state=confirmed',
+        'event=ps5_screen_recovery.reported state=none',
+    ]

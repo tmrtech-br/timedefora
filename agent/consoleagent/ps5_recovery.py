@@ -16,6 +16,13 @@ REOPEN_SETTLE_MIN_SECONDS = 5
 FINAL_READING_RESERVE_SECONDS = 12
 
 
+def log_reported_state(runtime, state):
+    """Registra o que o agente entregou à API, só quando muda."""
+    if state != getattr(runtime, '_reported_screen_state', None):
+        runtime._reported_screen_state = state
+        log.info('event=ps5_screen_recovery.reported state=%s', state or 'none')
+
+
 def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, alive, *, settle=lambda seconds: True,
                     remaining=lambda: float('inf')):
     """Reabertura exige prova positiva; falhas encerram a verificação.

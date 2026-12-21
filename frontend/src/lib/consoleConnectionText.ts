@@ -85,3 +85,18 @@ export const SCREEN_COVER_MAX_MS = 135_000;
 export function screenCoverActive(state: string | null | undefined, expired: boolean): boolean {
   return !expired && (state === 'checking' || state === 'reopening');
 }
+
+/** Depois que a conexão volta, quanto esperar por um sinal de conferência antes de mostrar o vídeo. */
+export const SCREEN_COVER_NO_CHECK_MS = 15_000;
+
+export type ScreenLatch = { sawCheck: boolean } | null;
+
+/** A queda já cobre o vídeo do PS5: não depende de o estado da conferência chegar antes da imagem. */
+export function nextScreenLatch(previous: ScreenLatch, now: {
+  platform?: string; connection?: string; screen?: string | null; hadVideo?: boolean;
+}): ScreenLatch {
+  if (now.screen === 'confirmed' || now.screen === 'failed' || now.screen === 'released') return null;
+  if (now.screen === 'checking' || now.screen === 'reopening') return previous?.sawCheck ? previous : { sawCheck: true };
+  if (now.platform === 'PS5' && now.connection === 'reconnecting' && now.hadVideo) return previous ?? { sawCheck: false };
+  return previous;
+}
