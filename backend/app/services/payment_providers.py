@@ -62,7 +62,7 @@ class MercadoPagoProvider:
                 tags = r.json().get('tags') if r.status_code == 200 else None
             except (httpx.HTTPError, ValueError, AttributeError):
                 tags = None
-            if not isinstance(tags, list):
+            if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
                 raise AppError(502, 'mp_unreachable', 'Não foi possível confirmar a conta no Mercado Pago.')
             self._test_account = 'test_user' in tags
         return self._test_account
@@ -89,6 +89,8 @@ class MercadoPagoProvider:
     def create_checkout(self, payment: dict, reservation: dict, game_title: str, method: str) -> dict:
         if settings.mp_env == 'live' and not getattr(self, 'live_authorized', False):
             raise AppError(503, 'mp_live_disabled', 'Pagamentos reais ainda não estão habilitados.')
+        if settings.mp_env == 'live' and self._is_test_account():
+            raise AppError(503, 'mp_test_account', 'Conta de teste não pode receber pagamentos reais.')
         excluded = ([{'id': 'credit_card'}, {'id': 'debit_card'}, {'id': 'prepaid_card'}, {'id': 'ticket'}, {'id': 'atm'}] if method == 'pix'
                     else [{'id': 'ticket'}, {'id': 'atm'}, {'id': 'bank_transfer'}])
         body = {
