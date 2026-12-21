@@ -110,6 +110,7 @@
     "package.deleted": 7,
     "payment.*": 90,
     "payment.amount_mismatch": 90,
+    "payment.credentials_updated": 90,
     "payment.duplicate_approved": 90,
     "payment.multiple_provider_approvals": 90,
     "payment.profile_resolution_required": 90,
