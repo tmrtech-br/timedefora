@@ -466,6 +466,12 @@ def _hold_reversed_refund(conn, p, rf, *, sent=False, pid=None, own_unsent=False
                  (status, reason, pid, rf['id']))
     if status == 'failed':
         owner_settlements.refresh(conn, p['reservation_id'])
+    else:
+        reservation = conn.execute('select code from reservations where id=%s', (p['reservation_id'],)).fetchone()
+        preparation.notify_staff(conn, 'staff_incident', {
+            'incidente': 'Estorno retido para conciliação',
+            'detalhe': f"Reserva {reservation['code']}: confira o pagamento e o estorno {rf['id']} no Mercado Pago antes de qualquer ação."},
+            dedupe=f"refund-unconfirmed:{rf['id']}", link='/admin/financeiro')
     audit_event(conn, 'refund.payment_reversed', 'refunds', rf['id'], reason=reason,
                 details={'payment_status': p['status'], 'refund_status': status,
                          'idempotency_key': f"refund-{rf['id']}"})

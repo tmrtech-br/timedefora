@@ -307,6 +307,20 @@ def test_recusa_apos_encaminhamento_atualiza_nota_e_avisa(world, freeze, monkeyp
     assert any('recusado' in aviso['incidente'] for aviso in avisos)
 
 
+def test_estorno_retido_por_pagamento_revertido_avisa_equipe(world, freeze, monkeypatch):
+    _, _, p = _paga(world, freeze, 'reversoretido475')
+    avisos = []
+    monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: avisos.append(a[2]))
+    with tx() as conn:
+        rf = payments._request_refund(conn, p['id'], p['amount_cents'], 'Pendente', None)
+        conn.execute("update refunds set status='processing' where id=%s", (rf['id'],))
+        rf = one(conn, 'select * from refunds where id=%s', (rf['id'],))
+        payments._hold_reversed_refund(conn, {**p, 'status': 'charged_back'}, rf)
+        resultado = one(conn, 'select status, attempt_until from refunds where id=%s', (rf['id'],))
+    assert resultado['status'] == 'processing' and resultado['attempt_until'] is None
+    assert any('retido' in aviso['incidente'] for aviso in avisos)
+
+
 def test_falha_em_retido_nao_impede_envio_dos_demais(world, freeze, monkeypatch):
     _, _, p = _paga(world, freeze, 'retidofalha475')
     with tx() as conn:
