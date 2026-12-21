@@ -15,7 +15,7 @@ Os arquivos MP4 limpos (1280×690, sem áudio) ficam em `frontend/public/assets/
 | Etapa | Caminho no repositório | URL servida pelo frontend | Duração |
 | --- | --- | --- | --- |
 | Conta Sony | `frontend/public/assets/videos/vinculo-sony.mp4` | `/assets/videos/vinculo-sony.mp4` | 15 segundos |
-| PlayStation App (aba 2 e passo 3) | `frontend/public/assets/videos/vinculo-app.mp4` | `/assets/videos/vinculo-app.mp4` | 42 segundos |
+| PlayStation App (aba 2 e passo 3) | `frontend/public/assets/videos/vinculo-app.mp4` | `/assets/videos/vinculo-app.mp4?v=2` | 42 segundos |
 
 ## Comportamento
 

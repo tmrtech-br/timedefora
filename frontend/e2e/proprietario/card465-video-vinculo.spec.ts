@@ -105,7 +105,7 @@ async function setupOwnerWizardMock(
     { ...DEFAULT_FEATURES, psapp_link_enabled: true, ps5_psn_enabled: true },
   );
 
-  await page.route('**/assets/videos/*.mp4', async (route) => {
+  await page.route('**/assets/videos/*.mp4*', async (route) => {
     const req = route.request();
     const pathname = new URL(req.url()).pathname;
     const method = req.method().toUpperCase();
@@ -242,8 +242,11 @@ test.describe('[Card 465] Passo a passo em vídeo no vínculo da conta (/proprie
     await expect(inlineAppVideo).toBeVisible();
     await expect.poll(() => requests.get.includes('/assets/videos/vinculo-app.mp4')).toBe(true);
     await expect.poll(() => inlineAppVideo.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(1);
-    const appDims = await inlineAppVideo.evaluate((el: HTMLVideoElement) => ({ w: el.videoWidth, h: el.videoHeight }));
-    expect(appDims).toEqual({ w: 1280, h: 690 });
+    const appProps = await inlineAppVideo.evaluate((el: HTMLVideoElement) => {
+      const url = new URL(el.currentSrc || el.src);
+      return { w: el.videoWidth, h: el.videoHeight, pathname: url.pathname, search: url.search };
+    });
+    expect(appProps).toEqual({ w: 1280, h: 690, pathname: '/assets/videos/vinculo-app.mp4', search: '?v=2' });
     await wizard.getByRole('button', { name: /Fechar vídeo: PlayStation App/i }).click();
     await expect(appToggle).toHaveAttribute('aria-expanded', 'false');
 
