@@ -499,18 +499,24 @@ def _dispatch_refund(refund_id):
             if error.code == 'mp_refund_error' and updated:
                 owner_settlements.refresh(conn, p['reservation_id'])
             if error.code in ('mp_refund_unknown', 'mp_unreachable'):
-                # Sem coluna nova: idade do compromisso limita os replays de
-                # respostas não confirmadas, preservando linha/chave/saldo.
-                held = conn.execute('''update refunds set attempt_until=null, error=%s
+                # Falha de comunicação continua tentando com a mesma chave;
+                # resposta ambígua exige conciliação antes de outro envio.
+                held = conn.execute('''update refunds set attempt_until=case when %s then null
+                                      else clock_timestamp() + interval '5 minutes' end, error=%s
                     where id=%s and status='processing' and attempt_until=%s
                       and created_at <= clock_timestamp() - interval '15 minutes'
                     returning id''',
-                    ('Resultado não confirmado após idade máxima de 15 minutos; conciliação manual necessária.',
+                    (error.code == 'mp_refund_unknown',
+                     'Resultado não confirmado após 15 minutos; equipe deve conferir o estorno.',
                      rf['id'], rf['attempt_until'])).fetchone()
                 if held:
                     audit_event(conn, 'refund.reconciliation_required', 'refunds', rf['id'],
                                 reason='Resposta do provedor não confirmada; idade máxima excedida.',
                                 details={'max_age_minutes': 15, 'idempotency_key': f"refund-{rf['id']}"})
+                    preparation.notify_staff(conn, 'staff_incident', {
+                        'incidente': 'Estorno sem confirmação do provedor',
+                        'detalhe': f"Reserva {reservation['code']}: confira o estorno {rf['id']} no Mercado Pago."},
+                        dedupe=f"refund-unconfirmed:{rf['id']}", link='/admin/financeiro')
                     if reservation and full_refund_pending(conn, reservation['id']):
                         _resolve_held_reservation(conn, reservation)
         return False

@@ -201,7 +201,8 @@ def test_estorno_sem_resposta_encaminhado_ao_suporte(world, freeze, monkeypatch,
     payments.dispatch_refunds()
     with tx() as conn:
         refund = one(conn, 'select * from refunds where id=%s', (rf['id'],))
-    assert refund['status'] == 'processing' and refund['attempt_until'] is None
+    assert refund['status'] == 'processing'
+    assert (refund['attempt_until'] is None) == (code == 'mp_refund_unknown')
     assert _estado(rid)['status'] == 'needs_resolution'
     assert alerts
     freeze(at(2, 9, 1))
@@ -220,6 +221,41 @@ def test_estorno_ja_retido_e_encaminhado_sem_reenvio(world, freeze, monkeypatch)
     monkeypatch.setattr(payment_providers.SimulatedProvider, 'refund', nao_reenviar)
     payments.dispatch_refunds()
     assert _estado(rid)['status'] == 'needs_resolution'
+
+
+@pytest.mark.parametrize('cancelada,parcial', [(True, False), (False, True)])
+def test_indisponibilidade_prolongada_retomada(world, freeze, monkeypatch, cancelada, parcial):
+    from app.core.errors import AppError
+    from app.services import payment_providers
+
+    _, rid, p = _paga(world, freeze, f'retomada{cancelada}{parcial}')
+    with tx() as conn:
+        if cancelada:
+            conn.execute("update reservations set status='cancelled' where id=%s", (rid,))
+        valor = p['amount_cents'] // 2 if parcial else p['amount_cents']
+        rf = payments._request_refund(conn, p['id'], valor, 'Teste de indisponibilidade', None)
+        conn.execute("update refunds set created_at=clock_timestamp()-interval '20 minutes' where id=%s", (rf['id'],))
+    chamadas, avisos = [], []
+
+    def provedor(_self, payment_id, amount, key):
+        chamadas.append((payment_id, amount, key))
+        if len(chamadas) == 1:
+            raise AppError(502, 'mp_unreachable', 'Sem resposta')
+        return 'retomado'
+
+    monkeypatch.setattr(payment_providers.SimulatedProvider, 'refund', provedor)
+    monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: avisos.append((a, kw)))
+    payments.dispatch_refunds(p['id'])
+    with tx() as conn:
+        refund = one(conn, 'select * from refunds where id=%s', (rf['id'],))
+        assert refund['status'] == 'processing' and refund['attempt_until'] is not None
+        conn.execute("update refunds set attempt_until=clock_timestamp()-interval '1 second' where id=%s", (rf['id'],))
+    assert avisos
+    payments.dispatch_refunds(p['id'])
+    with tx() as conn:
+        refund = one(conn, 'select * from refunds where id=%s', (rf['id'],))
+    assert refund['status'] == 'completed'
+    assert len(chamadas) == 2 and chamadas[0] == chamadas[1]
 
 
 def test_estorno_durante_join_que_falha_nao_libera_entrada(world, freeze, monkeypatch):
