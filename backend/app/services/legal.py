@@ -203,7 +203,7 @@ def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str
     return {
         '{empresa}': str(st.get('company_legal_name') or 'timedefora').strip(),
         '{empresa_documento}': doc_label,
-        '{empresa_endereco}': f', com sede em {address}' if address else '',
+        '{empresa_endereco}': (f', com endereço em {address}' if kind == 'CPF' else f', com sede em {address}') if address else '',
         '{canal_suporte}': 'Suporte do site (timedefora.com.br/suporte)',
         '{email_suporte}': support_email or support_fallback,
         '{email_privacidade}': privacy_email or support_fallback,
