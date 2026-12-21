@@ -1,15 +1,23 @@
 """Testes unitários do supervisor de testes locais do painel (card 451)."""
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
+import shutil
 import subprocess
+import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
+import psutil
 import pytest
 
+from painel import test_supervisor
 from painel.test_supervisor import (
     EXIT_ACTIVE_SESSION,
     EXIT_UNVERIFIED_SESSION,
@@ -17,6 +25,9 @@ from painel.test_supervisor import (
     STAGES,
     GuardResult,
     TestSupervisor,
+    _normalize_guard,
+    check_trusted_game_session,
+    load_trusted_session_checker,
     validate_worktree,
 )
 
@@ -558,3 +569,187 @@ def test_card461_check_guard_without_worktree_updates_snapshot_with_timestamp(tm
     assert g2['status'] == 'active' and g2['pode_executar'] is False
     snap2 = sup.snapshot()
     assert snap2['guarda']['status'] == 'active' and 'ConsoleAgent ativo' in snap2['guarda']['reasons']
+
+
+def _purge_trusted_checker_cache(script: Path) -> str:
+    resolved = script.resolve()
+    mod_id = hashlib.sha256(str(resolved).encode('utf-8')).hexdigest()[:12]
+    mod_name = f'_painel_trusted_guard_{mod_id}'
+    with test_supervisor._TRUSTED_CHECKER_LOCK:
+        for k in [key for key in test_supervisor._TRUSTED_CHECKER_CACHE if key[0] == str(resolved)]:
+            test_supervisor._TRUSTED_CHECKER_CACHE.pop(k, None)
+        sys.modules.pop(mod_name, None)
+    return mod_name
+
+
+def test_card462_load_real_ci_local_registers_module_and_evaluates_without_touching_prod():
+    """Carrega scripts/ci_local.py real (com @dataclass e future annotations) sem mock do carregamento."""
+    repo_root = Path(__file__).resolve().parents[2]
+    real_script = repo_root / 'scripts' / 'ci_local.py'
+    assert real_script.is_file()
+    mod_name = _purge_trusted_checker_cache(real_script)
+
+    checker = load_trusted_session_checker(repo_root)
+    assert callable(checker)
+    assert checker.__name__ == 'check_active_game_session'
+    assert mod_name in sys.modules
+    assert sys.modules[mod_name].check_active_game_session is checker
+
+    idle_raw = checker(
+        http_probe=lambda url: False,
+        nvidia_probe=lambda: {'available': True, 'nvenc_sessions': 0, 'nvenc_util_pct': 0.0},
+        proc_probe=lambda: {
+            'available': True,
+            'streaming_processes': [],
+            'agent_pids': [],
+            'consoleagent_udp_sockets': 0,
+            'cmdline_readable': True,
+            'udp_inspected': True,
+            'agent_pid_source': 'commandline',
+        },
+        log_probe=lambda: {'available': True, 'active_log_sessions': 0, 'recent_video_metrics': False},
+        identity_probe=lambda: True,
+    )
+    idle_guard = _normalize_guard(idle_raw)
+    assert idle_guard.status == 'idle'
+    assert idle_guard.reasons == []
+    assert idle_guard.prod_running is False
+
+    active_raw = checker(
+        http_probe=lambda url: False,
+        nvidia_probe=lambda: {'available': True, 'nvenc_sessions': 1, 'nvenc_util_pct': 35.0},
+        proc_probe=lambda: {
+            'available': True,
+            'streaming_processes': [],
+            'agent_pids': [],
+            'consoleagent_udp_sockets': 0,
+            'cmdline_readable': True,
+            'udp_inspected': True,
+            'agent_pid_source': 'commandline',
+        },
+        log_probe=lambda: {'available': True, 'active_log_sessions': 0, 'recent_video_metrics': False},
+        identity_probe=lambda: True,
+    )
+    active_guard = _normalize_guard(active_raw)
+    assert active_guard.status == 'active'
+    assert any('NVENC' in r for r in active_guard.reasons)
+
+    unknown_raw = checker(
+        http_probe=lambda url: False,
+        nvidia_probe=lambda: {'available': False, 'nvenc_sessions': None, 'nvenc_util_pct': None},
+        proc_probe=lambda: {'available': False, 'reason': 'simulado'},
+        log_probe=lambda: {'available': False, 'active_log_sessions': 0},
+        identity_probe=lambda: False,
+    )
+    unknown_guard = _normalize_guard(unknown_raw)
+    assert unknown_guard.status == 'unknown'
+    assert unknown_guard.reasons
+
+
+def test_card462_check_guard_uses_real_ci_local_without_consulting_production(tmp_path, monkeypatch):
+    """TestSupervisor.check_guard carrega scripts/ci_local.py real e retorna idle com sondas locais isoladas."""
+    repo_root = Path(__file__).resolve().parents[2]
+    real_script = repo_root / 'scripts' / 'ci_local.py'
+    _purge_trusted_checker_cache(real_script)
+
+    wt, allowed = _make_worktree(tmp_path, 'wt-card462')
+    probed_urls: list[str] = []
+
+    def blocked_urlopen(url, *args, **kwargs):
+        probed_urls.append(str(url))
+        raise urllib.error.URLError('sonda de rede bloqueada em teste')
+
+    monkeypatch.setattr(urllib.request, 'urlopen', blocked_urlopen)
+    monkeypatch.setattr(shutil, 'which', lambda name: None)
+    monkeypatch.setattr(psutil, 'process_iter', lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        subprocess,
+        'run',
+        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, stdout='', stderr=''),
+    )
+
+    sup = TestSupervisor(
+        default_repo_root=wt,
+        allowed_worktrees_root=allowed,
+        trusted_repo_root=repo_root,
+        state_dir=tmp_path / 'state',
+    )
+
+    try:
+        guard = sup.check_guard()
+        assert guard['status'] == 'idle'
+        assert guard['pode_executar'] is True
+        assert guard['prod_running'] is False
+        assert guard['verificado_em']
+        assert probed_urls  # confirmou que o ci_local.py real executou, sem abrir conexao real
+    finally:
+        # Evita manter em cache o módulo carregado com subprocess.run monkeypatched pelo teste.
+        _purge_trusted_checker_cache(real_script)
+
+
+def test_card462_load_failure_removes_module_logs_sanitized_reason_and_blocks_fail_closed(tmp_path, caplog):
+    """Falha em exec_module remove o modulo de sys.modules, loga o motivo real redigido e mantem fail-closed."""
+    trusted = tmp_path / 'trusted_broken'
+    (trusted / 'scripts').mkdir(parents=True)
+    broken_script = trusted / 'scripts' / 'ci_local.py'
+    broken_script.write_text(
+        "raise RuntimeError(\n"
+        "    'falha ao inicializar token=segredoSuperSecreto123 '\n"
+        "    'Bearer abcdefghijklmnopqrstuv '\n"
+        "    'postgresql://admin:minhasenha@db.local:5432/prod?key=999 '\n"
+        "    r'C:\\Users\\thiago\\privado.txt'\n"
+        ")\n",
+        encoding='utf-8',
+    )
+    mod_name = _purge_trusted_checker_cache(broken_script)
+
+    with pytest.raises(RuntimeError, match='falha ao inicializar'):
+        load_trusted_session_checker(trusted)
+    assert mod_name not in sys.modules
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=test_supervisor.logger.name):
+        res = check_trusted_game_session(trusted)
+
+    assert res.status == 'unknown'
+    assert res.reasons == ['Falha ao consultar sinais de sessão ativa.']
+    assert mod_name not in sys.modules
+    log_text = '\n'.join(rec.getMessage() for rec in caplog.records)
+    assert 'RuntimeError' in log_text
+    assert 'falha ao inicializar' in log_text
+    for secret in ('segredoSuperSecreto123', 'abcdefghijklmnopqrstuv', 'minhasenha', 'key=999', 'thiago'):
+        assert secret not in log_text
+
+    # Também testa bloqueio preventivo no TestSupervisor e registro sanitizado no log do supervisor
+    wt, allowed = _make_worktree(tmp_path, 'wt-broken')
+    spawned = []
+    sup = TestSupervisor(
+        default_repo_root=wt,
+        allowed_worktrees_root=allowed,
+        trusted_repo_root=trusted,
+        state_dir=tmp_path / 'state',
+        popen_fn=lambda cmd, cwd, env: spawned.append(cmd) or FakeProc(),
+        git_head_fn=lambda _: 'abc1234',
+    )
+    guard = sup.check_guard()
+    assert guard['status'] == 'unknown' and guard['pode_executar'] is False
+    start_res = sup.start(worktree=str(wt))
+    assert not start_res['ok'] and start_res['bloqueado'] is True
+    assert sup.snapshot()['estado'] == 'bloqueado_indisponivel'
+    assert not spawned
+
+    sup_logs = '\n'.join(item['t'] for item in sup.snapshot()['linhas'])
+    assert 'RuntimeError' in sup_logs
+    assert 'falha ao inicializar' in sup_logs
+    for secret in ('segredoSuperSecreto123', 'abcdefghijklmnopqrstuv', 'minhasenha', 'key=999', 'thiago'):
+        assert secret not in sup_logs
+
+    # Módulo sem check_active_game_session também é removido de sys.modules
+    missing_repo = tmp_path / 'trusted_missing_fn'
+    (missing_repo / 'scripts').mkdir(parents=True)
+    missing_script = missing_repo / 'scripts' / 'ci_local.py'
+    missing_script.write_text('X = 1\n', encoding='utf-8')
+    missing_mod = _purge_trusted_checker_cache(missing_script)
+    with pytest.raises(RuntimeError, match='check_active_game_session'):
+        load_trusted_session_checker(missing_repo)
+    assert missing_mod not in sys.modules
