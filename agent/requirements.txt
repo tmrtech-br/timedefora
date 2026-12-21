@@ -7,7 +7,7 @@ pillow>=10.0        # captura da janela do chiaki-ng (teste de imagem)
 pycaw>=20240210     # medidor de áudio do processo do chiaki-ng (teste de áudio)
 vgamepad>=0.1.0     # controle virtual DS4 — requer o driver ViGEmBus (o instalador do vgamepad oferece)
 # Remote Play direto (biblioteca pyremoteplay incorporada em agent/pyremoteplay, GPL-3.0)
-cryptography==46.0.7  # compatível com o teto <47 do backend/instalador
+cryptography==51.0.1  # correções de segurança; tetos do backend e do instalador acompanham
 pycryptodomex>=3.20
 protobuf>=4.21
 pyee>=9
@@ -17,7 +17,7 @@ aiohttp>=3.9
 # Vídeo no navegador (WebRTC)
 aiortc==1.17.0      # WebRTC (inclui PyAV). Fixo: video_encoder.py só adapta a 1.17.0; 1.17.1 quebrou 12 testes de mídia na CI
 # Pilha validada com DTLS 1.2 (card #341); atualizar junto com a regressão de mídia.
-pyOpenSSL==25.3.0
+pyOpenSSL==26.5.1
 aioice==0.15.1
 pylibsrtp==1.1.0
 av==18.1.1
