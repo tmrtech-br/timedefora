@@ -89,8 +89,7 @@ def prepare_session(conn, r: dict) -> dict:
 
 def _cancel_join_attempt(conn, session, connection_id, token, now):
     """Reverte apenas a primeira ativação desta tentativa, sem desfazer outra aba."""
-    current = conn.execute('select * from game_sessions where id=%s for update',
-                           (session['id'],)).fetchone()
+    current = lock_session(conn, session['id'])
     connection = conn.execute('select * from session_connections where id=%s',
                               (connection_id,)).fetchone()
     conn.execute("""update session_input_tokens set revoked_at=%s,revoke_reason='stream_unconfirmed'
@@ -111,6 +110,16 @@ def _cancel_join_attempt(conn, session, connection_id, token, now):
                         where id=%s""", (session['id'],))
         conn.execute('delete from session_console_outages where session_id=%s and ended_at is null',
                      (session['id'],))
+        reversed_payment = conn.execute("""select status from payments where reservation_id=%s
+            and not is_duplicate and status in ('refunded','charged_back') limit 1""",
+            (session['reservation_id'],)).fetchone()
+        if reversed_payment:
+            from .payments import _close_reversed_reservation
+            reservation = conn.execute('select * from reservations where id=%s',
+                                       (session['reservation_id'],)).fetchone()
+            _close_reversed_reservation(conn, reservation,
+                'refunded' if reversed_payment['status'] == 'refunded' else 'cancelled',
+                'Pagamento revertido durante tentativa de entrada')
 
 
 def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
@@ -234,7 +243,7 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         raise AppError(503, 'stream_unavailable', message)
     with tx() as conn:
         # Serializa com encerramento e substituição de aba durante a chamada ao agente.
-        current = conn.execute('select * from game_sessions where id=%s for update', (s['id'],)).fetchone()
+        current = lock_session(conn, s['id'])
         n = timeutil.now()
         authorized = conn.execute('''select 1 from session_input_tokens where session_id=%s and token_hash=%s
                                      and revoked_at is null and expires_at>%s''',

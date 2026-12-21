@@ -222,6 +222,30 @@ def test_estorno_ja_retido_e_encaminhado_sem_reenvio(world, freeze, monkeypatch)
     assert _estado(rid)['status'] == 'needs_resolution'
 
 
+def test_estorno_durante_join_que_falha_nao_libera_entrada(world, freeze, monkeypatch):
+    from app.gamebridge import AdapterError
+    from app.services import sessions
+    api, rid, p = _paga(world, freeze, 'streamfalha')
+    freeze(at(2, 9, 1))
+    worker.tick()
+    worker.tick()
+    real = sessions.get_adapter
+    def falho(method):
+        adapter = real(method)
+        class Wrapper:
+            def __getattr__(self, name):
+                return getattr(adapter, name)
+            def start_stream(self, ref, sid):
+                _estorna_tudo(p)
+                raise AdapterError('media_unconfirmed', 'falha')
+        return Wrapper()
+    monkeypatch.setattr(sessions, 'get_adapter', falho)
+    assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 503
+    monkeypatch.setattr(sessions, 'get_adapter', real)
+    assert _estado(rid)['status'] == 'refunded'
+    assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code >= 400
+
+
 def test_sessao_liberada_solicita_repouso(world, freeze, monkeypatch):
     from app.services import console_power
     _, rid, p = _paga(world, freeze, 'repouso')
