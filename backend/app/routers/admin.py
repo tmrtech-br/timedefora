@@ -27,7 +27,7 @@ from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_
 from ..services import legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services.consoles import console_ref
-from ..services.settings_store import DEFAULTS, get_settings, invalidate_settings_snapshots, without_settings_snapshot
+from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, without_settings_snapshot
 from .common import DeleteIn, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_flow, ps5_cloud, title_catalog
@@ -3381,6 +3381,10 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
        isinstance(default, int) and not isinstance(default, bool) and not isinstance(body.value, int) or \
        isinstance(default, list) and not isinstance(body.value, list) or isinstance(default, str) and not isinstance(body.value, str):
         raise unprocessable('validation_error', 'Tipo de valor inválido para esta configuração.')
+    if key in PS5_SCREEN_LIMIT_MAX:
+        maximum = PS5_SCREEN_LIMIT_MAX[key]
+        if type(body.value) is not int or not 1 <= body.value <= maximum:
+            raise unprocessable('validation_error', f'Informe um número inteiro de 1 a {maximum}.')
     if key == 'booking_rate_cents_per_minute' and (type(body.value) is not int or not 0 <= body.value <= 49000):
         raise unprocessable('validation_error', 'Informe de 0 a 49000 centavos por minuto.')
     if key == 'payout_provider':

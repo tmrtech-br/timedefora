@@ -92,6 +92,8 @@ const ADVANCED_LABEL = (a: Advanced, v: unknown) => a.kind === 'list' ? (Array.i
   : a.kind === 'select' ? a.options?.find(([x]) => x === v)?.[1] ?? String(v) : String(v ?? '') || '(vazio)';
 
 const NUMBERS: { key: string; title: string; unit: string; min: number; max: number }[] = [
+  { key: 'ps5_screen_limit_per_outage', title: 'Leituras de tela do PS5 por queda (aumentar eleva o gasto com IA)', unit: 'leituras', min: 1, max: 10 },
+  { key: 'ps5_screen_limit_per_day', title: 'Leituras de tela do PS5 por dia UTC (aumentar eleva o gasto com IA)', unit: 'leituras', min: 1, max: 1000 },
   { key: 'prep_lead_minutes', title: 'Antecedência da preparação do console (com "Preparar antes do início" ligado)', unit: 'min', min: 1, max: 60 },
   { key: 'game_detect_max_tiles', title: 'Abrir o jogo pelo menu do console: quantos ícones (últimos jogos usados) percorrer até achar o jogo', unit: 'ícones', min: 1, max: 15 },
   { key: 'booking_rate_cents_per_minute', title: 'Preço por minuto dos consoles da plataforma (0 mantém os pacotes)', unit: 'centavos', min: 0, max: 49000 },
