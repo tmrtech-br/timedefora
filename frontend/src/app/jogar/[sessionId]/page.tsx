@@ -506,7 +506,7 @@ function Player() {
       <div className="spread"><h1 style={{ margin: 0 }}>{s.game} <span className="small muted">· {s.console}</span></h1>
         <SessionClock secondsLeft={forcedLeft === null ? left : Math.min(left, forcedLeft)} ended={ended} forced={forcedLeft !== null} /></div>
       {forcedLeft !== null && <ForcedEndBanner secondsLeft={forcedLeft} cause={s.forced_end_cause} />}
-      <RotateHint active={!ended} />
+      <RotateHint active={!ended && forcedLeft === null} />
       {s.simulated && <Alert kind="warn">Sessão <b>SIMULADA</b>: não há vídeo de console real. Os comandos são validados pelo servidor e aceitos pelo simulador GameBridge.</Alert>}
       {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}
       {profilePaused && <Alert kind="warn"><span role="status">Aguardando nova confirmação do perfil cadastrado. Imagem e controle permanecem bloqueados. O tempo de espera está sendo registrado.</span></Alert>}

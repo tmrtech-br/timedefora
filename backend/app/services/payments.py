@@ -401,8 +401,8 @@ def _finish_refund(conn, reservation, p, rf, pid):
             and amount_cents + done == p['amount_cents'] and not p['is_duplicate']):
         current = conn.execute('select * from reservations where id=%s', (reservation['id'],)).fetchone()
         _close_reversed_reservation(conn, current, 'refunded', 'Estorno total do pagamento')
-    if not p['is_duplicate']:
-        forced_end.sync(conn, p['reservation_id'], 'refund_completed', by_user)   # rede de segurança; não reinicia o prazo
+    if not p.get('is_duplicate'):
+        forced_end.sync(conn, reservation['id'], 'refund_completed', by_user)   # rede de segurança; não reinicia o prazo
     owner_settlements.refresh(conn, reservation['id'])
     notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': reservation['code']},
                          dedupe=f"refund_completed:{rf['id']}", link='/pagamentos')
@@ -556,8 +556,8 @@ def _dispatch_refund(refund_id):
             ).fetchone()
             if error.code == 'mp_refund_error' and updated:
                 owner_settlements.refresh(conn, p['reservation_id'])
-                if reservation and not p['is_duplicate']:
-                    forced_end.sync(conn, p['reservation_id'], 'refund_rejected', rf['requested_by'])
+                if reservation and not p.get('is_duplicate'):
+                    forced_end.sync(conn, p['reservation_id'], 'refund_rejected', rf.get('requested_by'))
                 if reservation and reservation['status'] == 'needs_resolution':
                     conn.execute("""update reservations set resolution_notes=%s
                         where id=%s and status='needs_resolution'""",

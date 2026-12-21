@@ -69,6 +69,7 @@ def test_finish_refund_refreshes_after_completed_write(monkeypatch):
     monkeypatch.setattr(payments.owner_settlements, 'refresh', refresh)
     monkeypatch.setattr(payments.notifications, 'notify', lambda *a, **kw: None)
     monkeypatch.setattr(payments, 'audit_event', lambda *a, **kw: None)
+    monkeypatch.setattr(payments.forced_end, 'sync', lambda *a, **k: None)   # banco simulado: sem sessões
     rf = dict(id='rf', amount_cents=700, requested_by='admin', reason='teste')
     result = payments._finish_refund(SimpleNamespace(execute=execute),
         dict(id='r', status='completed', code='R'),

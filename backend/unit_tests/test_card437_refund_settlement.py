@@ -72,6 +72,7 @@ def test_retry_refreshes_settlement_and_links_request(monkeypatch):
         elif 'coalesce(sum' in query: result = {'s': 0}
         else: result = None
         return SimpleNamespace(fetchone=lambda: result)
+    monkeypatch.setattr(payments.forced_end, 'sync', lambda *a, **k: None)   # banco simulado: sem sessões
     monkeypatch.setattr(payments, '_lock_payment_reservation', lambda *a: None)
     monkeypatch.setattr(payments, 'insert', lambda conn, table, data: events.append(('insert', data)) or data)
     monkeypatch.setattr(payments.owner_settlements, 'refresh', lambda conn, rid: events.append(('refresh', rid)))

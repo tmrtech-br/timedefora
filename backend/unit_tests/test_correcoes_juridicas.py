@@ -447,6 +447,7 @@ def test_failed_refund_recalculates_owner_settlement(monkeypatch):
     assert events == [('refund_updated', 'failed'), ('refresh', 'r-1'), ('audit', 'refund.payment_reversed')]
 
     # 2. _dispatch_refund em mp_refund_error marca failed e recalcula owner_settlements
+    monkeypatch.setattr(payments.forced_end, 'sync', lambda *a, **k: None)   # banco simulado: sem sessões
     events.clear()
     rf_row = {'id': 'rf-2', 'payment_id': 'p-2', 'amount_cents': 1000, 'status': 'processing', 'attempt_until': 't1'}
     pay_row = {'id': 'p-2', 'reservation_id': 'r-2', 'status': 'approved', 'provider': 'mercadopago', 'provider_payment_id': 'mp-1'}
