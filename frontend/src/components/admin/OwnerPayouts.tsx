@@ -52,7 +52,7 @@ export default function OwnerPayouts() {
           <option value="open">Em aberto</option><option value="all">Todas</option>
           {Object.entries(PAYOUT_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></Field>
-        <Field label="Origem"><select value={draft.view} onChange={(e) => setDraft({ ...draft, view: e.target.value })}><option value="real">Pagamentos reais</option><option value="test">Teste e simulação</option></select></Field>
+        <Field label="Origem"><select value={draft.view} onChange={(e) => setDraft({ ...draft, view: e.target.value })}><option value="real">Pagamentos reais</option><option value="test">Teste e simulação</option><option value="check">Origem a conferir</option></select></Field>
         <DateFilter label="Sessão a partir de" value={draft.date_from} max={draft.date_to || undefined} onChange={(date_from) => setDraft({ ...draft, date_from })} />
         <DateFilter label="Sessão até" value={draft.date_to} min={draft.date_from || undefined} onChange={(date_to) => setDraft({ ...draft, date_to })} />
         <div className="row">

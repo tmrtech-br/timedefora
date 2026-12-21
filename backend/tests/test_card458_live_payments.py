@@ -213,3 +213,34 @@ def test_reports_include_reservations_without_payment_in_separate_view(world, fr
     assert summary.status_code == 200 and summary.json()['sessions'] == 1
     sessions = admin.get('/admin/reports/export.csv', params={'kind': 'sessions', **bounds})
     assert sessions.status_code == 200 and 'card458_unpaid_player' in sessions.text
+
+
+def test_unknown_origin_obligations_stay_visible_to_admin(world):
+    """Sem pagamento (cupom integral antigo) ou Mercado Pago sem ambiente: nem real, nem teste."""
+    owner = make_user('card458_unknown_owner', roles=('owner',))
+    player = make_user('card458_unknown_player')
+    with tx() as conn:
+        payouts, orphans = [], []
+        for case, with_payout in [('free', True), ('legacy', True), ('free', False), ('legacy', False)]:
+            r = deletion_reservation(conn, world, player, owner=owner['id'])
+            s = deletion_session(conn, r)
+            if case == 'legacy':
+                insert(conn, 'payments', {'reservation_id': r['id'], 'user_id': player['id'], 'provider': 'mercadopago',
+                    'status': 'approved', 'amount_cents': 100, 'idempotency_key': f"legacy-{r['id']}"})
+            st = insert(conn, 'owner_settlements', {'session_id': s['id'], 'reservation_id': r['id'],
+                'owner_user_id': owner['id'], 'base_cents': 100, 'owner_share_bps': 5000,
+                'owner_cents': 50, 'status': 'eligible'})
+            if with_payout:
+                payouts.append(str(insert(conn, 'owner_payouts', {'settlement_id': st['id'], 'owner_user_id': owner['id'],
+                    'amount_cents': 50, 'status': 'awaiting_manual', 'scheduled_for': at(2, 8)})['id']))
+            else:
+                orphans.append(str(st['id']))
+    admin, _ = admin_api('card458_unknown_admin')
+    assert admin.get('/admin/owner-payouts').json() == []
+    assert admin.get('/admin/owner-payouts?view=test').json() == []
+    assert sorted(x['id'] for x in admin.get('/admin/owner-payouts?view=check').json()) == sorted(payouts)
+    reviews = admin.get('/admin/owner-payouts/review').json()
+    assert sorted(x['id'] for x in reviews) == sorted(orphans)
+    assert all(x['hold_reason'] for x in reviews)
+    for pid in payouts:
+        assert admin.post(f'/admin/owner-payouts/{pid}/mark-paid', json={}).status_code == 409

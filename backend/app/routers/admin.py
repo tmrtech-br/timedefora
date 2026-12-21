@@ -3878,7 +3878,7 @@ def reject_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = Dep
 @router.get('/owner-payouts')
 def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=120),
                        date_from: date | None = None, date_to: date | None = None,
-                       view: Literal['real', 'test'] = 'real',
+                       view: Literal['real', 'test', 'check'] = 'real',
                        p: Principal = Depends(ADMIN)):
     """Repasses. 'open' = aguardando pagamento manual, sem destino ou com falha; mostra o destino completo para pagar."""
     from ..services import owner_payouts as op
@@ -3887,7 +3887,9 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
     end = datetime.combine(date_to, time.max, timeutil.TZ) if date_to else None
     needle = search.strip().lower()
     with tx() as conn:
-        origin = op.REAL_SETTLEMENT if view == 'real' else op.TEST_ONLY_SETTLEMENT
+        # 'check' é o complemento de real e teste: nenhum repasse pode sumir do admin continuando devido.
+        origin = {'real': op.REAL_SETTLEMENT, 'test': op.TEST_ONLY_SETTLEMENT,
+                  'check': f'not {op.REAL_SETTLEMENT} and not {op.TEST_ONLY_SETTLEMENT}'}[view]
         rows = all_(conn, f'''
             select po.*, u.username owner_username, u.email owner_email, g.title game, s.ended_at session_ended_at, r.code reservation_code
             from owner_payouts po join users u on u.id=po.owner_user_id join owner_settlements st on st.id=po.settlement_id
@@ -3909,10 +3911,16 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
 
 @router.get('/owner-payouts/review')
 def owner_payout_reviews(p: Principal = Depends(ADMIN)):
+    """Retidas para revisão e, também, devidas sem repasse cuja origem não é real nem só de teste."""
+    from ..services import owner_payouts as op
     with tx() as conn:
-        return jsonable(all_(conn, '''select st.id, st.owner_cents, st.hold_reason, r.code reservation_code,
+        return jsonable(all_(conn, f'''select st.id, st.owner_cents,
+            coalesce(st.hold_reason, 'Origem do pagamento a conferir') hold_reason, r.code reservation_code,
             u.username owner_username from owner_settlements st join reservations r on r.id=st.reservation_id
-            join users u on u.id=st.owner_user_id where st.status='held' and st.hold_reason is not null
+            join users u on u.id=st.owner_user_id
+            where (st.status='held' and st.hold_reason is not null)
+               or (st.status in ('held','eligible') and not {op.REAL_SETTLEMENT} and not {op.TEST_ONLY_SETTLEMENT}
+                   and not exists (select 1 from owner_payouts po where po.settlement_id=st.id and po.status<>'cancelled'))
             order by st.updated_at desc limit 300'''))
 
 
