@@ -118,3 +118,28 @@ def test_checkout_excludes_payment_types_by_method(monkeypatch, method, excluded
         {'id': 'p', 'amount_cents': 100, 'expires_at': datetime.now(timezone.utc), 'idempotency_key': 'i'},
         {'id': 'r', 'minutes': 10}, 'Jogo', method)
     assert {item['id'] for item in sent['payment_methods']['excluded_payment_types']} == excluded
+
+@pytest.mark.parametrize('tags, status', [(['test_user'], 200), ([], 500)])
+def test_live_checkout_refuses_unconfirmed_or_test_account_before_post(monkeypatch, tags, status):
+    fake_mercadopago(monkeypatch, mode='live', searches=[[]], tags=tags, me_status=status)
+    posts = []
+    monkeypatch.setattr(payment_providers.httpx, 'post', lambda *args, **kwargs: posts.append(args))
+    provider = MercadoPagoProvider()
+    provider.live_authorized = True
+    with pytest.raises(AppError):
+        provider.create_checkout(
+            {'id': 'p', 'amount_cents': 100, 'expires_at': datetime.now(timezone.utc), 'idempotency_key': 'i'},
+            {'id': 'r', 'minutes': 10}, 'Jogo', 'pix')
+    assert not posts
+
+
+def test_live_checkout_allows_confirmed_real_account(monkeypatch):
+    calls = fake_mercadopago(monkeypatch, mode='live', searches=[[]], tags=['normal'])
+    monkeypatch.setattr(payment_providers.httpx, 'post', lambda *args, **kwargs: Response(
+        {'id': 'pref', 'init_point': 'https://example.invalid', 'live_mode': True}, 201))
+    provider = MercadoPagoProvider()
+    provider.live_authorized = True
+    payment = {'id': 'p', 'amount_cents': 100, 'expires_at': datetime.now(timezone.utc), 'idempotency_key': 'i'}
+    for _ in range(2):
+        assert provider.create_checkout(payment, {'id': 'r', 'minutes': 10}, 'Jogo', 'pix')['preference_id'] == 'pref'
+    assert calls['me'] == 1
