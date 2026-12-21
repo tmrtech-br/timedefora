@@ -111,7 +111,7 @@ def _compute_outcome(reservation, session, incidents: list[dict], pending_cancel
             amount = min(amount, *amounts)
         if not amount:
             status = 'cancelled'
-    if not total and base > 0 and status == 'eligible':
+    if not total and base > 0 and status == 'eligible' and 'full_coupon' not in released_causes:
         status = 'held'
         hold_reason = FULL_COUPON_HOLD_REASON
     return base, amount, status, hold_reason
@@ -190,6 +190,26 @@ def refresh(conn, reservation_id) -> None:
     owner_payouts.cancel_stale(conn, settlement_id=row['id'])
 
 
+def _coupon_origin(conn, settlement_id) -> str:
+    """Origem de um cupom integral, que não gera pagamento. Nunca 'real': 'coupon' (custeado pela
+    plataforma) exige sessão não simulada e reserva feita depois do início dos pagamentos reais."""
+    row = one(conn, """
+        select s.adapter_method,
+               r.created_at >= coalesce((select (value #>> '{}')::timestamptz from global_settings
+                   where key='payments_real_since'), 'infinity'::timestamptz) after_real_since
+        from owner_settlements st
+        join reservations r on r.id=st.reservation_id
+        join game_sessions s on s.id=st.session_id
+        where st.id=%s and r.coupon_id is not null and r.total_cents=0 and r.price_cents>0
+          and not exists (select 1 from payments p where p.reservation_id=r.id)
+    """, (settlement_id,))
+    if not row:
+        return 'check'
+    if row['adapter_method'] == 'simulated':
+        return 'test'
+    return 'coupon' if row['after_real_since'] else 'check'
+
+
 def _settlement_origin(conn, settlement_id) -> tuple[str, bool]:
     row = one(conn, f'''
         select ({owner_payouts.REAL_SETTLEMENT}) is_real,
@@ -204,7 +224,7 @@ def _settlement_origin(conn, settlement_id) -> tuple[str, bool]:
         return 'real', bool(row['is_real_payable'])
     if row['is_test']:
         return 'test', False
-    return 'check', False
+    return _coupon_origin(conn, settlement_id), False
 
 
 def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | None,
@@ -239,6 +259,8 @@ def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | No
         where p.reservation_id=%s and not p.is_duplicate and rf.status='completed'
     ''', (reservation_id,))['refunded_cents']
     origin, is_real_payable = _settlement_origin(conn, st['id'])
+    coupon_funded = bool(one(conn, f'''select 1 from owner_settlements st
+        where st.id=%s and {owner_payouts.COUPON_FUNDED_SETTLEMENT}''', (st['id'],)))
     released_causes = set(st.get('released_causes') or ())
     is_full_coupon = not reservation['total_cents'] and settlement_base(reservation) > 0
     has_processing_or_paid = any(p['status'] in ('processing', 'paid') for p in payouts)
@@ -253,9 +275,9 @@ def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | No
         cause, fallback_reason = 'pending_refund', PENDING_REFUND_HOLD_REASON
     elif has_chargeback:
         cause, fallback_reason = 'chargeback', CHARGEBACK_HOLD_REASON
-    elif is_full_coupon:
+    elif is_full_coupon and 'full_coupon' not in released_causes:
         cause, fallback_reason = 'full_coupon', FULL_COUPON_HOLD_REASON
-    elif not approved_payment:
+    elif not approved_payment and not is_full_coupon:
         cause, fallback_reason = 'missing_payment', MISSING_PAYMENT_HOLD_REASON
     elif (not incidents
           and session
@@ -301,7 +323,7 @@ def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | No
     elif origin == 'test':
         release_block_code = 'origin_test_blocks_release'
         release_block_reason = 'Origem de teste ou simulação nunca pode ser liberada para pagamento real.'
-    elif origin != 'real' or not is_real_payable or not approved_payment:
+    elif origin != 'coupon' and (origin != 'real' or not is_real_payable or not approved_payment):
         release_block_code = 'origin_check_blocks_release'
         release_block_reason = 'Origem a conferir (sem pagamento real comprovado) não pode ser liberada para pagamento real.'
 
@@ -317,7 +339,7 @@ def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | No
     elif st['status'] == 'cancelled':
         reject_block_code = 'settlement_already_cancelled'
         reject_block_reason = 'Esta apuração já está cancelada.'
-    elif st['status'] == 'eligible' and origin == 'real':
+    elif st['status'] == 'eligible' and (origin == 'real' or coupon_funded):
         reject_block_code = 'settlement_not_in_review'
         reject_block_reason = 'Somente apurações retidas ou em revisão podem ser rejeitadas.'
 
@@ -359,7 +381,7 @@ def list_review_queue(conn) -> list[dict]:
         left join game_sessions s on s.id=st.session_id
         where st.status='held'
            or (st.status='eligible'
-               and not {owner_payouts.REAL_SETTLEMENT}
+               and not {owner_payouts.FUNDED_SETTLEMENT}
                and not {owner_payouts.TEST_ONLY_SETTLEMENT}
                and not exists (select 1 from owner_payouts po where po.settlement_id=st.id and po.status<>'cancelled'))
         order by st.updated_at desc, st.id limit 300

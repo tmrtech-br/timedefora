@@ -12,6 +12,8 @@ test('Card 467: tela admin de repasses possui revisão com liberar, rejeitar def
   assert.match(payoutsSrc, /\/admin\/owner-payouts\/review/);
   assert.match(payoutsSrc, /\/admin\/owner-payouts\/review\/decisions/);
   assert.match(payoutsSrc, /Liberar apuração/);
+  assert.match(payoutsSrc, /Cupom integral \(plataforma paga\)/);
+  assert.match(payoutsSrc, /platform_funded/);
   assert.match(payoutsSrc, /Rejeitar apuração/);
   assert.match(payoutsSrc, /confirm_definitive:\s*true/);
   assert.match(payoutsSrc, /expected_version:\s*decision\.item\.version/);

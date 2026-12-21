@@ -8,13 +8,14 @@ from psycopg.types.json import Jsonb
 
 from app import worker
 from app.core.db import all_, insert, one, tx
-from app.services import account_deletion, owner_settlements
+from app.services import account_deletion, owner_payouts, owner_settlements
 from conftest import admin_api, at, login, make_user, pay, reserve
 from test_repasses import _console_do_dono, _real_sale
 
 
 def _make_held_real_session(world, freeze, name: str, *, end_reason: str = 'failure',
-                            mark_real: bool = True, full_coupon: bool = False):
+                            mark_real: bool = True, full_coupon: bool = False,
+                            coupon_adapter: str = 'local_bridge', coupon_after_cutoff: bool = True):
     owner = make_user(f'dono_{name}', roles=('client', 'owner'))
     owner_api = _console_do_dono(world, owner)
     freeze(at(2, 8, 0))
@@ -23,7 +24,10 @@ def _make_held_real_session(world, freeze, name: str, *, end_reason: str = 'fail
         with tx() as conn:
             code = f'CUP100_{name[:12]}'.upper()
             insert(conn, 'coupons', {'code': code, 'discount_type': 'percent', 'discount_value': 100})
-            # Cupom integral legado (antes da trava) inserido direto na reserva/sessão para testar revisão.
+            # Cupom integral inserido direto na reserva/sessão: reserva sem pagamento algum.
+            conn.execute("""insert into global_settings(key,value) values ('payments_real_since',%s)
+                on conflict (key) do update set value=excluded.value""",
+                (Jsonb(at(2, 7 if coupon_after_cutoff else 9).isoformat()),))
             r = insert(conn, 'reservations', {
                 'code': f'LP-{uuid4().hex[:6].upper()}',
                 'user_id': player.get('/me').json()['id'],
@@ -42,13 +46,14 @@ def _make_held_real_session(world, freeze, name: str, *, end_reason: str = 'fail
                 'owner_share_bps': 3000,
                 'coupon_id': one(conn, 'select id from coupons where code=%s', (code,))['id'],
                 'status': 'completed',
+                'created_at': at(2, 8, 0),
             })
             insert(conn, 'game_sessions', {
                 'reservation_id': r['id'],
                 'console_id': world['console']['id'],
                 'user_id': r['user_id'],
                 'status': 'ended',
-                'adapter_method': 'simulated',
+                'adapter_method': coupon_adapter,
                 'contract_starts_at': at(2, 8, 0),
                 'contract_ends_at': at(2, 8, 10),
                 'ended_at': at(2, 8, 5),
@@ -181,12 +186,20 @@ def test_release_real_held_settlement_schedules_normally_without_sending_money(w
     ('cancel', 'pending_refund_or_cancel_blocks_release'),
     ('refund', 'pending_refund_or_cancel_blocks_release'),
     ('test_origin', 'origin_test_blocks_release'),
-    ('coupon', 'origin_check_blocks_release'),
+    ('coupon_simulated', 'origin_test_blocks_release'),
+    ('coupon_before_cutoff', 'origin_check_blocks_release'),
+    ('coupon_incident', 'open_incident_blocks_release'),
+    ('coupon_cancel', 'pending_refund_or_cancel_blocks_release'),
+    ('missing_payment', 'origin_check_blocks_release'),
 ])
 def test_release_blocked_by_incident_refund_cancel_and_non_real_origins(world, freeze, blocker, expected_code):
-    admin, admin_user = admin_api(f'adm_c467_{blocker}', role='admin')
-    _, _, rid, st = _make_held_real_session(world, freeze, f'c467_{blocker[:4]}',
-                                            mark_real=blocker != 'test_origin', full_coupon=blocker == 'coupon')
+    admin, admin_user = admin_api(f'adm_{blocker[-12:]}', role='admin')
+    _, _, rid, st = _make_held_real_session(
+        world, freeze, f'c467_{blocker[-8:]}', mark_real=blocker != 'test_origin',
+        full_coupon=blocker.startswith('coupon'),
+        coupon_adapter='simulated' if blocker == 'coupon_simulated' else 'local_bridge',
+        coupon_after_cutoff=blocker != 'coupon_before_cutoff')
+    blocker = blocker.replace('coupon_', '')
     with tx() as conn:
         if blocker == 'incident':
             insert(conn, 'service_incidents', {
@@ -204,7 +217,9 @@ def test_release_blocked_by_incident_refund_cancel_and_non_real_origins(world, f
                 'payment_id': pm['id'], 'reservation_id': rid, 'amount_cents': 100,
                 'status': 'processing', 'reason': 'Estorno em curso',
             })
-        if blocker in ('incident', 'cancel'):
+        elif blocker == 'missing_payment':
+            conn.execute("update payments set status='rejected' where reservation_id=%s", (rid,))
+        if blocker in ('incident', 'cancel', 'missing_payment'):
             owner_settlements.refresh(conn, rid)
         st = one(conn, 'select * from owner_settlements where id=%s', (st['id'],))
     assert st['status'] == 'held'
@@ -215,6 +230,79 @@ def test_release_blocked_by_incident_refund_cancel_and_non_real_origins(world, f
     assert r.status_code == 409 and r.json()['code'] == expected_code, r.text
     with tx() as conn:
         assert one(conn, 'select count(*) n from owner_settlement_decisions where settlement_id=%s', (st['id'],))['n'] == 0
+
+
+def test_release_full_coupon_is_platform_funded_and_never_marked_real(world, freeze):
+    owner, owner_api, rid, st = _make_held_real_session(world, freeze, 'c467_cpn', full_coupon=True)
+    admin, _ = admin_api('adm_c467_cpn', role='admin')
+    assert (st['status'], st['base_cents'], st['owner_cents']) == ('held', 1000, 300)  # sobre o preço cheio
+    item = next(x for x in admin.get('/admin/owner-payouts/review').json() if x['id'] == str(st['id']))
+    assert (item['origin'], item['cause'], item['can_release']) == ('coupon', 'full_coupon', True)
+
+    url = f"/admin/owner-payouts/review/{st['id']}/release"
+    assert admin.post(url, json={'reason': '  ', 'expected_version': st['version'],
+                                 'idempotency_key': str(uuid4())}).status_code == 422
+    res = admin.post(url, json={'reason': 'Cortesia custeada pela plataforma', 'expected_version': st['version'],
+                                'expected_cause': 'full_coupon', 'idempotency_key': str(uuid4())})
+    assert res.status_code == 200, res.text
+    assert res.json()['settlement']['status'] == 'eligible'
+
+    with tx() as conn:
+        dec = one(conn, 'select * from owner_settlement_decisions where settlement_id=%s', (st['id'],))
+        assert (dec['origin_classification'], dec['amount_cents']) == ('coupon', 300)
+        assert one(conn, "select reason from audit_logs where action='owner.settlement_released' and record_id=%s",
+                   (str(st['id']),))['reason'] == 'Cortesia custeada pela plataforma'
+        # Nenhum pagamento de provedor é criado: a venda não vira pagamento real.
+        assert one(conn, 'select count(*) n from payments where reservation_id=%s', (rid,))['n'] == 0
+        real = one(conn, f'select ({owner_payouts.REAL_SETTLEMENT}) r from owner_settlements st where st.id=%s', (st['id'],))
+        assert real['r'] is False
+        owner_settlements.refresh(conn, rid)                       # recálculo não volta a reter
+        assert one(conn, 'select status from owner_settlements where id=%s', (st['id'],))['status'] == 'eligible'
+    assert all(x['id'] != str(st['id']) for x in admin.get('/admin/owner-payouts/review').json())
+
+    freeze(at(3, 8, 6))
+    worker.tick()
+    with tx() as conn:
+        po = one(conn, 'select * from owner_payouts where settlement_id=%s', (st['id'],))
+    assert (po['status'], po['amount_cents']) == ('awaiting_manual', 300)
+    admin, _ = admin_api('adm_c467_cpn2', role='admin')            # sessão nova após avançar o relógio
+    listed = admin.get('/admin/owner-payouts').json()
+    assert [(p['id'], p['platform_funded']) for p in listed] == [(str(po['id']), True)]
+    assert admin.get('/admin/owner-payouts?view=check').json() == []
+    paid = admin.post(f"/admin/owner-payouts/{po['id']}/mark-paid", json={'notes': 'Pix enviado pela plataforma'})
+    assert paid.status_code == 200, paid.text
+
+
+def test_released_full_coupon_is_held_again_by_new_incident(world, freeze):
+    _, _, rid, st = _make_held_real_session(world, freeze, 'c467_cpi', full_coupon=True)
+    admin, admin_user = admin_api('adm_c467_cpi', role='admin')
+    assert admin.post(f"/admin/owner-payouts/review/{st['id']}/release", json={
+        'reason': 'Cortesia', 'expected_version': st['version'], 'idempotency_key': str(uuid4()),
+    }).status_code == 200
+    freeze(at(3, 8, 6))
+    worker.tick()
+    with tx() as conn:
+        po = one(conn, 'select id from owner_payouts where settlement_id=%s', (st['id'],))
+        insert(conn, 'service_incidents', {
+            'reservation_id': rid, 'console_id': world['console']['id'], 'kind': 'stream_failure',
+            'description': 'Aberto depois', 'created_by': admin_user['id']})
+        owner_settlements.refresh(conn, rid)
+        assert one(conn, 'select status from owner_settlements where id=%s', (st['id'],))['status'] == 'held'
+        assert one(conn, 'select status from owner_payouts where id=%s', (po['id'],))['status'] == 'cancelled'
+
+
+@pytest.mark.parametrize('origin', ['simulated_payment', 'coupon_simulated'])
+def test_test_or_simulated_origin_never_becomes_a_real_payout(world, freeze, origin):
+    coupon = origin == 'coupon_simulated'
+    _, _, _, st = _make_held_real_session(world, freeze, f'c467_{origin[:3]}', mark_real=False,
+                                          full_coupon=coupon, coupon_adapter='simulated')
+    with tx() as conn:
+        # Mesmo forçada a "eligible" por fora da revisão, a origem de teste não gera repasse.
+        conn.execute("update owner_settlements set status='eligible' where id=%s", (st['id'],))
+    freeze(at(3, 8, 6))
+    worker.tick()
+    with tx() as conn:
+        assert one(conn, 'select count(*) n from owner_payouts where settlement_id=%s', (st['id'],))['n'] == 0
 
 
 def test_reject_is_definitive_preserves_history_hides_value_and_neutral_message(world, freeze):

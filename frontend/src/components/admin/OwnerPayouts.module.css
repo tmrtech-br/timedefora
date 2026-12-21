@@ -127,5 +127,6 @@
   .reviewTable :global(.table th),
   .reviewTable :global(.table td) { padding-left: 6px; padding-right: 6px; }
   .reviewTable :global(.table th) { white-space: nowrap; letter-spacing: 0; }
+  .reviewTable :global(.table td) { text-align: left; }
   .reviewTable :global(.table td:nth-child(-n+3)) { white-space: nowrap; }
 }

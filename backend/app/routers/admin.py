@@ -4016,10 +4016,12 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
     needle = search.strip().lower()
     with tx() as conn:
         # 'check' é o complemento de real e teste: nenhum repasse pode sumir do admin continuando devido.
-        origin = {'real': op.REAL_SETTLEMENT, 'test': op.TEST_ONLY_SETTLEMENT,
-                  'check': f'not {op.REAL_SETTLEMENT} and not {op.TEST_ONLY_SETTLEMENT}'}[view]
+        # Cupom integral liberado é dinheiro a pagar de verdade: aparece na visão padrão, marcado à parte.
+        origin = {'real': op.FUNDED_SETTLEMENT, 'test': op.TEST_ONLY_SETTLEMENT,
+                  'check': f'not {op.FUNDED_SETTLEMENT} and not {op.TEST_ONLY_SETTLEMENT}'}[view]
         rows = all_(conn, f'''
-            select po.*, u.username owner_username, u.email owner_email, g.title game, s.ended_at session_ended_at, r.code reservation_code
+            select po.*, u.username owner_username, u.email owner_email, g.title game, s.ended_at session_ended_at, r.code reservation_code,
+                   {op.COUPON_FUNDED_SETTLEMENT} platform_funded
             from owner_payouts po join users u on u.id=po.owner_user_id join owner_settlements st on st.id=po.settlement_id
             join reservations r on r.id=st.reservation_id join games g on g.id=r.game_id join game_sessions s on s.id=st.session_id
             where ({origin}) and (%s or po.status = any(%s))

@@ -12,10 +12,10 @@ import styles from './OwnerPayouts.module.css';
 type Payout = {
   id: string; amount_cents: number; status: string; destination_kind: string | null; destination_masked: string | null;
   destination?: Record<string, string> | null; scheduled_for: string; owner_username: string; owner_email: string;
-  game: string; session_ended_at: string; reservation_code: string; last_error: string | null;
+  game: string; session_ended_at: string; reservation_code: string; last_error: string | null; platform_funded?: boolean;
 };
 
-type ReviewOrigin = 'real' | 'test' | 'check';
+type ReviewOrigin = 'real' | 'coupon' | 'test' | 'check';
 
 type SettlementReview = {
   id: string;
@@ -73,13 +73,15 @@ export const PAYOUT_STATUS: Record<string, string> = {
 
 const ORIGIN_LABEL: Record<ReviewOrigin, string> = {
   real: 'Pagamento real',
+  coupon: 'Cupom integral',
   test: 'Teste e simulação',
   check: 'Origem a conferir',
 };
 
 const ORIGIN_TONE: Record<ReviewOrigin, string> = {
   real: 'green',
-  test: 'purple',
+  coupon: 'purple',
+  test: '',
   check: 'amber',
 };
 
@@ -232,7 +234,8 @@ export default function OwnerPayouts() {
         </div>
       </form>
       <DataTable limit={10} rows={list.data} error={list.error?.message} empty="Nenhum repasse encontrado."
-        cols={[['Proprietário', (p) => <span>{p.owner_username}<br /><small className="muted">{p.owner_email}</small></span>],
+        cols={[['Proprietário', (p) => <span>{p.owner_username}<br /><small className="muted">{p.owner_email}</small>
+          {p.platform_funded && <><br /><span className="pill purple">Cupom integral (plataforma paga)</span></>}</span>],
           ['Valor', (p) => <b>{money(p.amount_cents)}</b>], ['Sessão', (p) => `${p.game} · ${p.reservation_code} · ${dateTime(p.session_ended_at)}`],
           ['Destino', (p) => <DestinationText d={p.destination} kind={p.destination_kind} />],
           ['Situação', (p) => PAYOUT_STATUS[p.status] ?? p.status],
@@ -355,6 +358,9 @@ export default function OwnerPayouts() {
             <span className="muted">{ORIGIN_LABEL[decision.item.origin] ?? decision.item.origin}</span>
           </p>
           <div className={styles.impactNote}>
+            {decision.action === 'release' && decision.item.origin === 'coupon' && (
+              <p style={{ margin: '0 0 8px' }}><b>Cupom integral: o jogador não pagou. A plataforma custeia {money(decision.item.owner_cents)} ao proprietário, calculados sobre o preço cheio.</b></p>
+            )}
             {decision.action === 'release'
               ? 'A apuração poderá seguir para o fluxo normal de repasse após as demais verificações e o prazo de 24 horas. A liberação não envia dinheiro e o valor continua pendente no portal até o pagamento.'
               : 'Rejeição definitiva: esta apuração será encerrada sem pagamento e não poderá ser reaberta. O histórico será preservado e o valor deixará de constar como pendente no portal do proprietário.'}

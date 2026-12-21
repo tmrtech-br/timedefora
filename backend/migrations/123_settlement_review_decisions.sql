@@ -43,7 +43,7 @@ create table if not exists public.owner_settlement_decisions (
   expected_version integer not null check (expected_version >= 1),
   resulting_version integer not null check (resulting_version > expected_version),
   decided_cause text not null check (length(btrim(decided_cause)) > 0 and length(decided_cause) <= 80),
-  origin_classification text not null check (origin_classification in ('real', 'test', 'check')),
+  origin_classification text not null check (origin_classification in ('real', 'coupon', 'test', 'check')),
   amount_cents integer not null check (amount_cents >= 0),
   status_before text not null check (status_before in ('held', 'eligible', 'cancelled', 'paid', 'rejected')),
   status_after text not null check (status_after in ('held', 'eligible', 'cancelled', 'paid', 'rejected')),
