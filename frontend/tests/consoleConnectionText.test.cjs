@@ -58,3 +58,27 @@ test('screen recovery keeps the player informed until confirmation', () => {
   assert.match(screenRecoveryText('released'), /controle foi liberado/i);
   assert.equal(screenRecoveryText('confirmed'), null);
 });
+
+test('card 457: vídeo fica coberto só enquanto a tela é conferida ou o jogo reaberto', () => {
+  const { screenCoverActive, SCREEN_COVER_MAX_MS } = context.exports;
+  assert.equal(screenCoverActive('checking', false), true);
+  assert.equal(screenCoverActive('reopening', false), true);
+  for (const state of ['confirmed', 'failed', 'released', 'desconhecido', null, undefined]) {
+    assert.equal(screenCoverActive(state, false), false, String(state));
+  }
+  // Prazo esgotado sem resposta: a cobertura sai mesmo que o último estado lido continue pendente.
+  assert.equal(screenCoverActive('checking', true), false);
+  assert.equal(screenCoverActive('reopening', true), false);
+  assert.ok(SCREEN_COVER_MAX_MS > 120_000 && SCREEN_COVER_MAX_MS <= 150_000);
+});
+
+test('card 457: página cobre o vídeo, silencia e não bloqueia os botões', () => {
+  const page = fs.readFileSync(require('node:path').join(__dirname, '../src/app/jogar/[sessionId]/page.tsx'), 'utf8');
+  assert.match(page, /muted=\{muted \|\| screenCovered\}/);
+  assert.match(page, /screenCovered && <div className="screen-cover"/);
+  assert.match(page, /setTimeout\(\(\) => setCoverExpired\(true\), SCREEN_COVER_MAX_MS\)/);
+  const css = fs.readFileSync(require('node:path').join(__dirname, '../src/app/globals.css'), 'utf8');
+  const rule = css.match(/\.screen-cover \{[^}]*\}/)[0];
+  assert.match(rule, /pointer-events: none/);
+  assert.match(rule, /background: #050409;/);
+});

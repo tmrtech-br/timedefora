@@ -228,7 +228,7 @@ def test_stabilizes_before_two_other_reads_and_before_final():
     readings = iter([('game', 'high'), ('other', 'high'), ('other', 'high'), ('game', 'high')])
     result = verify_recovery('before', lambda: 'frame', lambda _: next(readings), lambda: True,
                              lambda: True, lambda: True, settle=lambda seconds: waits.append(seconds) or True)
-    assert result == 'confirmed' and waits == [3, 3, 5]
+    assert result == 'confirmed' and waits == [3, 3, 15]
 
 
 def test_leave_and_return_preserves_guard_only_until_deadline(monkeypatch):
@@ -304,7 +304,7 @@ def test_retry_missing_frame_after_reopen_before_releasing():
     waits = []
     result = verify_recovery('before', lambda: next(frames), lambda _: next(readings), lambda: True,
                              lambda: True, lambda: True, settle=lambda seconds: waits.append(seconds) or True)
-    assert result == 'confirmed' and waits == [3, 3, 5, 1]
+    assert result == 'confirmed' and waits == [3, 3, 15, 1]
 
 
 def test_inconclusive_image_after_reopen_releases_input(monkeypatch):
@@ -454,3 +454,47 @@ def test_provider_without_answer_is_logged_as_none(caplog):
                            lambda: True, lambda: True, lambda: True) == 'failed'
     assert caplog.records[0].getMessage() == (
         'event=ps5_screen_recovery.reading stage=before screen=none confidence=none')
+
+
+def _reopen_run(remaining):
+    waits = []
+    decisions = iter([('game', 'high'), ('other', 'high'), ('other', 'high'), ('game', 'high')])
+    calls = []
+
+    def classify(_):
+        calls.append(1)
+        return next(decisions)
+
+    result = verify_recovery('before', lambda: 'frame', classify, lambda: True, lambda: True, lambda: True,
+                             settle=lambda seconds: waits.append(seconds) or True, remaining=remaining)
+    assert result == 'confirmed' and len(calls) == 4
+    return waits
+
+
+def test_waits_longer_after_reopen_before_the_single_final_reading():
+    assert _reopen_run(lambda: 90.0) == [3, 3, 15]
+
+
+def test_wait_after_reopen_shrinks_to_fit_the_total_deadline():
+    assert _reopen_run(lambda: 22.0) == [3, 3, 10]
+    assert _reopen_run(lambda: 4.0) == [3, 3, 5]
+
+
+def test_runtime_worker_waits_longer_after_reopen(monkeypatch):
+    import threading
+    from consoleagent import ps5_recovery
+    from test_job_isolation import runtime
+    rt, _ = runtime(monkeypatch)
+    seen = {}
+
+    def fake(before, frame, classify, reopen, reconnect, alive, *, settle, remaining):
+        seen['left'] = remaining()
+        return 'failed'
+
+    monkeypatch.setattr(ps5_recovery, 'verify_recovery', fake)
+    import time
+    guard = {'session': 's', 'sequence': 1, 'state': 'checking', 'stop': threading.Event(),
+             'connected': threading.Event(), 'target': None, 'title': '', 'deadline': time.monotonic() + 60}
+    rt.session_id, rt._screen_recovery = 's', guard
+    rt._run_screen_recovery(guard, 'before')
+    assert 55 < seen['left'] <= 60

@@ -736,7 +736,9 @@ class ConsoleRuntime:
                                                uuid.uuid4().hex, guard=guard)
         def settle(seconds):
             return not guard['stop'].wait(seconds) and alive()
-        result = verify_recovery(before, frame, classify, reopen, reconnect, alive, settle=settle)
+        def remaining():
+            return guard.get('deadline', float('inf')) - time.monotonic()
+        result = verify_recovery(before, frame, classify, reopen, reconnect, alive, settle=settle, remaining=remaining)
         with self._lock:
             if alive():
                 if result == 'confirmed':

@@ -10,8 +10,14 @@ import httpx
 
 log = logging.getLogger(__name__)
 
+# A quarta (e última) leitura do evento não pode pegar o jogo ainda abrindo.
+REOPEN_SETTLE_SECONDS = 15
+REOPEN_SETTLE_MIN_SECONDS = 5
+FINAL_READING_RESERVE_SECONDS = 12
 
-def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, alive, *, settle=lambda seconds: True):
+
+def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, alive, *, settle=lambda seconds: True,
+                    remaining=lambda: float('inf')):
     """Reabertura exige prova positiva; falhas encerram a verificação.
 
     Registra só rótulos e motivos: nunca a imagem nem a resposta bruta do provedor.
@@ -53,7 +59,9 @@ def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, aliv
             return stop('other_not_confirmed')
         if not reopen() or not alive():
             return stop('reopen_refused_or_unconfirmed')
-        if not settle(5) or not alive():
+        wait = max(REOPEN_SETTLE_MIN_SECONDS,
+                   min(REOPEN_SETTLE_SECONDS, remaining() - FINAL_READING_RESERVE_SECONDS))
+        if not settle(wait) or not alive():
             return stop('cancelled')
         frame = next_frame()
         if frame is None and settle(1) and alive():
