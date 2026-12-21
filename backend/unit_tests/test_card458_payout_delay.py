@@ -5,6 +5,7 @@ import pytest
 
 from app.core.errors import AppError
 from app.services import owner_payouts
+from app.services import legal
 
 
 def test_existing_payout_cannot_be_marked_paid_before_delay(monkeypatch):
@@ -38,3 +39,7 @@ def test_scheduling_uses_24_hour_cutoff():
     conn.execute.return_value.fetchall.return_value = []
     assert owner_payouts.schedule_due(conn, now) == 0
     assert conn.execute.call_args.args[1] == (now - timedelta(hours=24),)
+
+
+def test_payout_delay_is_readable_in_legacy_terms():
+    assert legal.variables_from_settings({})['{prazo_repasse}'] == '24 horas'

@@ -45,6 +45,7 @@ def test_approved_without_payment_does_not_hold(monkeypatch):
     db = sqlite3.connect(':memory:')
     db.executescript("create table cancellation_requests(id text, reservation_id text, status text, refund_cents integer); create table payments(id text, reservation_id text, is_duplicate boolean, amount_cents integer); create table refunds(payment_id text, status text, cancellation_request_id text, amount_cents integer); insert into cancellation_requests values ('cr','r','approved',null);")
     writes=[]
+    pending_cancel=[]
     def one(conn, query, args):
         if 'from reservations' in query: return dict(id='r', owner_user_id='o', owner_share_bps=5000, price_cents=1000, total_cents=0, coupon_id='c')
         if 'from game_sessions' in query: return dict(id='s', ended_at=True, end_reason='completed')
@@ -54,13 +55,19 @@ def test_approved_without_payment_does_not_hold(monkeypatch):
         if query.lstrip().startswith('insert'): writes.append(args); return {'id':'st'}
         raise AssertionError(query)
     def execute(query, args=None):
-        return db.execute(query.replace('%s','?'), args) if 'from cancellation_requests' in query else SimpleNamespace(fetchall=lambda: [])
+        if 'from cancellation_requests' in query:
+            rows = db.execute(query.replace('%s','?'), args).fetchall()
+            pending_cancel.append(bool(rows))
+            return SimpleNamespace(fetchall=lambda: rows)
+        return SimpleNamespace(fetchall=lambda: [])
     monkeypatch.setattr(mod, 'one', one)
     monkeypatch.setattr(mod, 'all_', lambda *a: [])
     monkeypatch.setattr(mod, 'audit_event', lambda *a, **kw: None)
     monkeypatch.setattr(mod.owner_payouts, 'cancel_stale', lambda *a, **kw: None)
     mod.refresh(SimpleNamespace(execute=execute), 'r')
-    assert writes[0][6] == 'eligible'
+    assert pending_cancel == [False]
+    assert writes[0][6] == 'held'
+    assert writes[0][7] == 'Cupom integral, sem pagamento no provedor; revisão humana necessária.'
 
 
 def test_migration_reconciles_old_settlements_with_lock_timeout():

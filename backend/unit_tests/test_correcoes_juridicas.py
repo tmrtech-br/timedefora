@@ -420,7 +420,7 @@ def test_settlement_held_while_cancel_or_approved_refund_pending(monkeypatch):
         monkeypatch.setattr(owner_settlements, 'audit_event', lambda *a, **k: None)
         monkeypatch.setattr(owner_payouts, 'cancel_stale', lambda conn, **kw: reconciled.append(kw))
         owner_settlements.refresh(SimpleNamespace(execute=fake_execute), 'r')
-        assert writes[-1][-1] == 'held'
+        assert writes[-1][-2:] == ('held', None)
         assert reconciled == [{'settlement_id': 'st'}]
         assert any('from cancellation_requests' in q for q in executed_sql)
 

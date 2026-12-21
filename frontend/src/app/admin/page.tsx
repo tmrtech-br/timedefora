@@ -14,7 +14,7 @@ import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
 
 type Day = { day: string; revenue_cents: number; reservations: number; minutes: number };
-type O = { period: string; kpis: Record<string, number>; utilization_month: { name: string; minutes: number }[];
+type O = { period: string; view: 'real' | 'test' | 'unpaid'; kpis: Record<string, number>; utilization_month: { name: string; minutes: number }[];
   top_games_month: { title: string; reservations: number; revenue_cents: number }[];
   alerts: { id: string; kind: string; description: string; started_at: string }[]; daily?: Day[]; previous_revenue_month?: number };
 
@@ -40,12 +40,13 @@ const incidentName = (kind: string) => INCIDENT[kind] ?? 'Incidente';
 
 export default function Overview() {
   const [period, setPeriod] = useState(currentPeriod);
+  const [view, setView] = useState<'real' | 'test' | 'unpaid'>('real');
   const [year, month] = period.split('-');
   const [yearDraft, setYearDraft] = useState(year);
   const [monthDraft, setMonthDraft] = useState(month);
   const [currentYear, currentMonth] = currentPeriod().split('-');
-  const { data: overview, error, reload } = useApi<O>(`/admin/overview?month=${period}`, 15000);
-  const data = overview?.period === period && !error ? overview : null;
+  const { data: overview, error, reload } = useApi<O>(`/admin/overview?month=${period}&view=${view}`, 15000);
+  const data = overview?.period === period && overview.view === view && !error ? overview : null;
   const isCurrentPeriod = period === `${currentYear}-${currentMonth}`;
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
@@ -86,6 +87,7 @@ export default function Overview() {
 
   return (
     <div className="stack">
+      <Field label="Origem dos indicadores financeiros"><select value={view} onChange={(e) => setView(e.target.value as typeof view)}><option value="real">Pagamentos reais</option><option value="test">Teste e simulação</option><option value="unpaid">Sem pagamento no provedor</option></select></Field>
       <header className="viz-hero">
         <div>
           <span className="viz-hero-eyebrow"><i aria-hidden />{isCurrentPeriod ? 'Ao vivo · atualiza a cada 15 s' : 'Histórico'}</span>

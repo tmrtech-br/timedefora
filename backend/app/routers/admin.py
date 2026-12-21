@@ -95,7 +95,7 @@ def turn_budget(p: Principal = Depends(ADMIN)):
 
 
 @router.get('/overview')
-def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Literal['real', 'test'] = 'real', p: Principal = Depends(OPERATOR)):
+def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(OPERATOR)):
     n = timeutil.now()
     today = timeutil.local(n).replace(hour=0, minute=0, second=0, microsecond=0)
     first = today.replace(day=1)
@@ -110,6 +110,7 @@ def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Li
     end = min(n, (first.replace(day=28) + timedelta(days=4)).replace(day=1))
     with tx() as conn:
         scope = _report_payment_scope('pm', view)
+        reservation_scope = _report_reservation_scope('r', view)
         k = one(conn, f"""select
           (select count(*) from users where deleted_at is null) users_total,
           (select count(distinct user_id) from auth_sessions where revoked_at is null and last_seen_at > %s) users_online,
@@ -122,21 +123,21 @@ def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Li
           (select count(*) from queue_entries where status in ('next','waiting')) queue_waiting,
           (select coalesce(sum(pm.amount_cents),0) from payments pm where {scope} and pm.status='approved' and pm.approved_at >= %s) revenue_today,
           (select coalesce(sum(pm.amount_cents),0) from payments pm where {scope} and pm.status='approved' and pm.approved_at >= %s and pm.approved_at < %s) revenue_month,
-          (select coalesce(sum(r.minutes),0) from reservations r where r.status in ('confirmed','active','completed','no_show') and r.confirmed_at >= %s and r.confirmed_at < %s and exists (select 1 from payments pm where pm.reservation_id=r.id and {scope})) minutes_sold_month,
+          (select coalesce(sum(r.minutes),0) from reservations r where r.status in ('confirmed','active','completed','no_show') and r.confirmed_at >= %s and r.confirmed_at < %s and {reservation_scope}) minutes_sold_month,
           (select count(*) from payments pm where {scope} and pm.status in ('created','pending')) payments_pending,
           (select count(*) from service_incidents where resolved_at is null) incidents_open,
           (select count(*) from notification_deliveries where status='failed') deliveries_failed,
           (select count(*) from reservations where status='needs_resolution') reservations_needing_resolution,
           (select count(*) from cancellation_requests where status='requested') cancellation_requests_open""",
                 (n - timedelta(minutes=15), today, first, end, first, end))
-        util = all_(conn, """select c.name, coalesce(sum(extract(epoch from (least(r.ends_at,%s)-greatest(r.starts_at,%s))))/60,0)::int minutes
+        util = all_(conn, f"""select c.name, coalesce(sum(extract(epoch from (least(r.ends_at,%s)-greatest(r.starts_at,%s))))/60,0)::int minutes
                              from consoles c join reservations r on r.console_id=c.id and r.status in ('active','completed','confirmed')
                                and r.starts_at < %s and r.ends_at > %s
-                             where c.deleted_at is null group by c.name order by c.name""", (end, first, end, first))
+                             where c.deleted_at is null and {reservation_scope} group by c.name order by c.name""", (end, first, end, first))
         top = all_(conn, f"""select g.title, count(r.id) reservations, coalesce(sum(pm.amount_cents),0) revenue_cents
                             from games g join reservations r on r.game_id=g.id and r.confirmed_at >= %s and r.confirmed_at < %s
-                            join payments pm on pm.reservation_id=r.id and pm.status='approved' and {scope}
-                            where g.deleted_at is null group by g.title order by 2 desc, g.title""", (first, end))
+                            left join payments pm on pm.reservation_id=r.id and pm.status='approved' and {scope}
+                            where g.deleted_at is null and {reservation_scope} group by g.title order by 2 desc, g.title""", (first, end))
         alerts = all_(conn, '''select id, kind, description, started_at from service_incidents
                               where resolved_at is null and started_at >= %s and started_at < %s
                               order by started_at desc''', (first, end))
@@ -147,16 +148,16 @@ def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Li
                 coalesce((select sum(pm.amount_cents) from payments pm where {scope} and status='approved'
                           and (approved_at at time zone '{tz}')::date = days.d), 0)::bigint revenue_cents,
                 coalesce((select count(*) from reservations r where status in ('confirmed','active','completed','no_show')
-                          and (confirmed_at at time zone '{tz}')::date = days.d and exists (select 1 from payments pm where pm.reservation_id=r.id and {scope})), 0)::int reservations,
+                          and (confirmed_at at time zone '{tz}')::date = days.d and {reservation_scope}), 0)::int reservations,
                 coalesce((select sum(minutes) from reservations r where status in ('confirmed','active','completed','no_show')
-                          and (confirmed_at at time zone '{tz}')::date = days.d and exists (select 1 from payments pm where pm.reservation_id=r.id and {scope})), 0)::int minutes
+                          and (confirmed_at at time zone '{tz}')::date = days.d and {reservation_scope}), 0)::int minutes
               from days order by days.d''', (first.date(), end - timedelta(microseconds=1)))
         prev_first = (first - timedelta(days=1)).replace(day=1)
         prev = one(conn, f'''select coalesce(sum(amount_cents),0) revenue_cents from payments pm
                             where {scope} and status='approved' and approved_at >= %s and approved_at < %s''', (prev_first, first))
     return {'kpis': jsonable(k), 'utilization_month': jsonable(util), 'top_games_month': jsonable(top), 'alerts': jsonable(alerts),
             'daily': jsonable(daily), 'previous_revenue_month': prev['revenue_cents'],
-            'role': sorted(p.roles), 'period': f'{first.year:04d}-{first.month:02d}'}
+            'role': sorted(p.roles), 'period': f'{first.year:04d}-{first.month:02d}', 'view': view}
 
 
 # ================================================================== jogos
@@ -2672,7 +2673,7 @@ def _record_incident_resolution(conn, iid, i, body, compensation, owned):
 
 # ================================================================== financeiro
 @router.get('/payments')
-def admin_payments(status: str | None = None, view: Literal['real', 'test'] = 'real', p: Principal = Depends(ADMIN)):
+def admin_payments(status: str | None = None, view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(ADMIN)):
     q = '''select pm.id, pm.status, pm.method, pm.provider, pm.amount_cents, pm.created_at, pm.approved_at, pm.provider_payment_id,
                   r.code reservation_code, u.username
            from payments pm join reservations r on r.id=pm.reservation_id join users u on u.id=pm.user_id'''
@@ -2707,7 +2708,7 @@ def reconcile(pid: uuid.UUID, p: Principal = Depends(ADMIN)):
 
 
 @router.get('/refunds')
-def refunds(view: Literal['real', 'test'] = 'real', p: Principal = Depends(ADMIN)):
+def refunds(view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(ADMIN)):
     with tx() as conn:
         scope = _report_payment_scope('pm', view)
         return jsonable(all_(conn, f'''select rf.*, r.code reservation_code from refunds rf join reservations r on r.id=rf.reservation_id
@@ -3063,17 +3064,27 @@ def _check_range(date_from: datetime, date_to: datetime) -> None:
 
 
 def _report_payment_scope(alias: str, view: str) -> str:
+    if view == 'unpaid':
+        return 'false'
     real = f"""({alias}.provider='mercadopago' and coalesce({alias}.provider_environment='live', false)
         and {alias}.created_at >= coalesce((select (value #>> '{{}}')::timestamptz from global_settings
             where key='payments_real_since'), 'infinity'::timestamptz))"""
     return real if view == 'real' else f'not {real}'
 
 
+def _report_reservation_scope(alias: str, view: str, *, session: bool = False) -> str:
+    reservation_id = f'{alias}.reservation_id' if session else f'{alias}.id'
+    if view == 'unpaid':
+        return f'not exists (select 1 from payments pm where pm.reservation_id={reservation_id})'
+    return f'exists (select 1 from payments pm where pm.reservation_id={reservation_id} and {_report_payment_scope("pm", view)})'
+
+
 @router.get('/reports/summary')
-def report_summary(date_from: datetime, date_to: datetime, view: Literal['real', 'test'] = 'real', p: Principal = Depends(ADMIN)):
+def report_summary(date_from: datetime, date_to: datetime, view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(ADMIN)):
     _check_range(date_from, date_to)
     with tx() as conn:
         scope = _report_payment_scope('pm', view)
+        reservation_scope = _report_reservation_scope('s', view, session=True)
         rev_game = all_(conn, f'''select g.title, count(*) payments, sum(pm.amount_cents) revenue_cents from payments pm
                                  join reservations r on r.id=pm.reservation_id join games g on g.id=r.game_id
                                  where {scope} and pm.status='approved' and pm.approved_at between %s and %s group by g.title order by 3 desc''', (date_from, date_to))
@@ -3086,8 +3097,7 @@ def report_summary(date_from: datetime, date_to: datetime, view: Literal['real',
         ref = one(conn, f"select coalesce(sum(rf.amount_cents),0) c from refunds rf join payments pm on pm.id=rf.payment_id where {scope} and rf.status='completed' and rf.completed_at between %s and %s", (date_from, date_to))
         used = one(conn, f'''select coalesce(sum(s.seconds_used),0)/60 minutes_played, count(*) sessions,
                                    count(*) filter (where s.end_reason='no_show') no_shows from game_sessions s
-                                   where s.contract_starts_at between %s and %s and exists
-                                   (select 1 from payments pm where pm.reservation_id=s.reservation_id and {scope})''', (date_from, date_to))
+                                   where s.contract_starts_at between %s and %s and {reservation_scope}''', (date_from, date_to))
         tz = timeutil.TZ.key
         daily = all_(conn, f'''with days as (
                 select generate_series((%s::timestamptz at time zone '{tz}')::date, (%s::timestamptz at time zone '{tz}')::date, interval '1 day')::date d)
@@ -3109,20 +3119,22 @@ def report_summary(date_from: datetime, date_to: datetime, view: Literal['real',
 
 
 @router.get('/reports/export.csv')
-def export_csv(kind: str, date_from: datetime, date_to: datetime, view: Literal['real', 'test'] = 'real', p: Principal = Depends(ADMIN)):
+def export_csv(kind: str, date_from: datetime, date_to: datetime, view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(ADMIN)):
     _check_range(date_from, date_to)
     scope = _report_payment_scope('pm', view)
+    reservation_scope = _report_reservation_scope('r', view)
+    session_scope = _report_reservation_scope('s', view, session=True)
     queries = {
         'payments': f'''select pm.created_at, pm.approved_at, pm.status, pm.method, pm.provider, pm.amount_cents, r.code reserva, u.username
                        from payments pm join reservations r on r.id=pm.reservation_id join users u on u.id=pm.user_id
                        where {scope} and pm.created_at between %s and %s order by pm.created_at''',
         'reservations': f'''select r.code, r.status, r.mode, r.starts_at, r.ends_at, r.minutes, r.total_cents, g.title jogo, c.name console, u.username
                            from reservations r join games g on g.id=r.game_id join consoles c on c.id=r.console_id join users u on u.id=r.user_id
-                           where r.created_at between %s and %s and exists (select 1 from payments pm where pm.reservation_id=r.id and {scope}) order by r.starts_at''',
+                           where r.created_at between %s and %s and {reservation_scope} order by r.starts_at''',
         'sessions': f'''select s.contract_starts_at, s.contract_ends_at, s.first_connected_at, s.ended_at, s.end_reason, s.seconds_used,
                               s.input_device, c.name console, u.username
                        from game_sessions s join consoles c on c.id=s.console_id join users u on u.id=s.user_id
-                       where s.contract_starts_at between %s and %s and exists (select 1 from payments pm where pm.reservation_id=s.reservation_id and {scope}) order by s.contract_starts_at''',
+                       where s.contract_starts_at between %s and %s and {session_scope} order by s.contract_starts_at''',
         'refunds': f'''select rf.created_at, rf.completed_at, rf.status, rf.amount_cents, rf.reason, r.code reserva from refunds rf
                       join reservations r on r.id=rf.reservation_id join payments pm on pm.id=rf.payment_id
                       where {scope} and rf.created_at between %s and %s order by rf.created_at''',
@@ -3440,21 +3452,13 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             if body.value is True:
                 if settings.payment_provider != 'mercadopago' or settings.mp_env != 'live' or not settings.mp_access_token:
                     raise conflict('payments_not_ready', 'O provedor real não está configurado.')
-                open_test = one(conn, """select 1 from owner_payouts po
-                    join owner_settlements st on st.id=po.settlement_id
-                    where po.status in ('scheduled','waiting_destination','awaiting_manual','failed','processing')
-                    and not exists (select 1 from payments pm where pm.reservation_id=st.reservation_id
-                        and pm.provider='mercadopago' and pm.provider_environment='live' and pm.status='approved' and not pm.is_duplicate
-                        and pm.created_at >= coalesce((select (value #>> '{}')::timestamptz from global_settings
-                            where key='payments_real_since'), 'infinity'::timestamptz))
-                    limit 1""")
                 active_test = one(conn, """select 1 from reservations r where r.status in ('pending_payment','confirmed','active')
                     and not exists (select 1 from payments pm where pm.reservation_id=r.id and pm.provider='mercadopago'
                       and pm.provider_environment='live' and pm.status='approved' and not pm.is_duplicate
                       and pm.created_at >= coalesce((select (value #>> '{}')::timestamptz from global_settings
                           where key='payments_real_since'), 'infinity'::timestamptz)) limit 1""")
-                if open_test or active_test:
-                    raise conflict('payments_test_open', 'Há repasses ou reservas de teste em aberto.')
+                if active_test:
+                    raise conflict('payments_test_open', 'Há reservas de teste em andamento.')
                 if not get_settings(conn).get('payments_real_since'):
                     conn.execute('''insert into global_settings(key,value,updated_by) values ('payments_real_since',%s,%s)
                         on conflict (key) do update set value=excluded.value,updated_by=excluded.updated_by''',
@@ -3883,7 +3887,7 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
     end = datetime.combine(date_to, time.max, timeutil.TZ) if date_to else None
     needle = search.strip().lower()
     with tx() as conn:
-        origin = op.REAL_SETTLEMENT if view == 'real' else f'not ({op.REAL_SETTLEMENT})'
+        origin = op.REAL_SETTLEMENT if view == 'real' else op.TEST_ONLY_SETTLEMENT
         rows = all_(conn, f'''
             select po.*, u.username owner_username, u.email owner_email, g.title game, s.ended_at session_ended_at, r.code reservation_code
             from owner_payouts po join users u on u.id=po.owner_user_id join owner_settlements st on st.id=po.settlement_id

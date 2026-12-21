@@ -26,8 +26,19 @@ PAYOUT_DELAY = timedelta(hours=24)
 REAL_SETTLEMENT = """exists (select 1 from payments pm
     where pm.reservation_id=st.reservation_id and not pm.is_duplicate
       and pm.provider='mercadopago' and pm.provider_environment='live'
+      and pm.status in ('approved','refunded','charged_back')
       and pm.created_at >= coalesce((select (value #>> '{}')::timestamptz
           from global_settings where key='payments_real_since'), 'infinity'::timestamptz))"""
+REAL_PAYABLE_SETTLEMENT = REAL_SETTLEMENT.replace("pm.status in ('approved','refunded','charged_back')", "pm.status='approved'")
+# Cancelar um repasse já existente não significa classificar a venda como real:
+# pode haver reversão para estado não pagável antes da atualização da apuração.
+LIVE_ORIGIN_SETTLEMENT = REAL_SETTLEMENT.replace("      and pm.status in ('approved','refunded','charged_back')\n", '')
+# Só excluímos de obrigações quando todas as origens são comprovadamente de teste.
+# Ausência de pagamento ou ambiente desconhecido continua conservadora.
+TEST_ONLY_SETTLEMENT = """(exists (select 1 from payments pt where pt.reservation_id=st.reservation_id)
+    and not exists (select 1 from payments pt where pt.reservation_id=st.reservation_id
+        and not (pt.provider='simulated' or
+                 (pt.provider='mercadopago' and coalesce(pt.provider_environment='test', false)))))"""
 
 
 class ManualProvider:
@@ -75,7 +86,7 @@ def schedule_due(conn, n=None) -> int:
         select st.id, st.owner_user_id, st.owner_cents, s.ended_at from owner_settlements st
         join game_sessions s on s.id=st.session_id
         where st.status='eligible' and st.owner_cents > 0 and s.ended_at <= %s
-          and {REAL_SETTLEMENT}
+          and {REAL_PAYABLE_SETTLEMENT}
           and not exists (select 1 from owner_payouts p where p.settlement_id=st.id)
         for update of st skip locked''', (n - PAYOUT_DELAY,)).fetchall()
     for st in rows:
@@ -100,7 +111,7 @@ def cancel_stale(conn, n=None, *, settlement_id=None) -> int:
         from owner_settlements st
         where st.id=p.settlement_id and (%s::uuid is null or st.id=%s)
           and p.status in ('scheduled','waiting_destination','awaiting_manual','failed')
-          and (st.status<>'eligible' or st.owner_cents<=0) and {REAL_SETTLEMENT}
+          and (st.status<>'eligible' or st.owner_cents<=0) and {LIVE_ORIGIN_SETTLEMENT}
         returning p.id, p.amount_cents, p.settlement_id""", (n, settlement_id, settlement_id)).fetchall()
     for r in cancelled:
         audit_event(conn, 'owner.payout_cancelled', 'owner_payouts', r['id'],
@@ -140,7 +151,7 @@ def dispatch(conn, n=None) -> int:
     rows = conn.execute(f"""select p.* from owner_payouts p
         join owner_settlements st on st.id=p.settlement_id
         join game_sessions s on s.id=st.session_id
-        where p.status='scheduled' and p.scheduled_for <= %s and s.ended_at <= %s and {REAL_SETTLEMENT}
+        where p.status='scheduled' and p.scheduled_for <= %s and s.ended_at <= %s and {REAL_PAYABLE_SETTLEMENT}
         for update of p skip locked""", (n, n - PAYOUT_DELAY)).fetchall()
     prov = provider(conn)
     for p in rows:
@@ -199,7 +210,7 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
     if p['status'] == 'cancelled':
         raise conflict('payout_cancelled', 'Este repasse foi cancelado porque a apuração mudou.')
     ready = conn.execute(f'''select 1 from owner_settlements st join game_sessions s on s.id=st.session_id
-                            where st.id=%s and s.ended_at <= %s and {REAL_SETTLEMENT}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY)).fetchone()
+                            where st.id=%s and s.ended_at <= %s and {REAL_PAYABLE_SETTLEMENT}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY)).fetchone()
     if not ready:
         raise conflict('payout_unavailable', 'Repasse indisponível: confira a origem do pagamento e o prazo de 24 horas.')
     st = conn.execute('select status, owner_cents from owner_settlements where id=%s for update', (p['settlement_id'],)).fetchone()
