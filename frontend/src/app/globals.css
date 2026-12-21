@@ -984,6 +984,57 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 @media (max-width: 1050px) { .parameter-rules > .params { grid-template-columns: 1fr; } }
 @media (max-width: 720px) { .parameter-cards { grid-template-columns: 1fr; } }
 
+/* Card 477: Conta de pagamentos e credenciais do Mercado Pago (Parâmetros) */
+.mp-status-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.mp-status-box { background: #100c20; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mp-status-label { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.mp-status-val { font-size: 13.5px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.mp-status-sub { font-size: 11.5px; color: var(--dim); overflow-wrap: anywhere; }
+.mp-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+.mp-dot.green { background: var(--green); }
+.mp-dot.amber { background: var(--amber); }
+.mp-webhook-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.mp-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.mp-creds-panel { margin-top: 4px; padding: 16px; border-radius: 12px; border: 1px solid rgba(177, 60, 255, .36); background: linear-gradient(180deg, rgba(32, 22, 62, .72), rgba(16, 12, 32, .88)); display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.mp-creds-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.mp-creds-head h3 { margin: 0; font-size: 15.5px; }
+.mp-creds-head p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
+.mp-stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.mp-step-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line2); background: rgba(255, 255, 255, .03); color: var(--muted); font-weight: 600; }
+.mp-step-chip.done { border-color: rgba(47, 224, 124, .45); color: #8ff0b9; background: rgba(47, 224, 124, .08); }
+.mp-step-chip.current { border-color: rgba(177, 60, 255, .65); color: #fff; background: rgba(155, 47, 240, .28); }
+.mp-field-label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 6px; font-size: 12.5px; font-weight: 600; color: #e4dff4; }
+.mp-field-label .pill { font-size: 11px; padding: 1px 8px; }
+.mp-field-hint { font-size: 11.5px; color: var(--dim); line-height: 1.4; }
+.mp-field-err { font-size: 12px; color: #ff949f; font-weight: 500; line-height: 1.35; }
+.mp-env-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.mp-env-opt { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line2); background: #0e0a1d; cursor: pointer; min-width: 0; }
+.mp-env-opt.selected { border-color: var(--purple); background: rgba(155, 47, 240, .14); }
+.mp-env-opt.selected.live { border-color: rgba(255, 191, 60, .65); background: rgba(255, 191, 60, .09); }
+.mp-env-opt input { margin-top: 3px; width: auto; height: auto; padding: 0; background: transparent; border: 0; box-shadow: none; accent-color: var(--purple); flex: none; }
+.mp-env-opt strong { display: block; font-size: 13px; }
+.mp-env-opt small { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.35; margin-top: 2px; }
+.mp-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.mp-confirm-box { padding: 15px; border-radius: 12px; border: 1.5px solid rgba(255, 191, 60, .48); background: linear-gradient(180deg, rgba(35, 24, 52, .95), rgba(18, 12, 34, .98)); display: flex; flex-direction: column; gap: 12px; }
+.mp-confirm-box h4 { margin: 0; font-size: 15px; color: #fff; }
+.mp-summary-list { list-style: none; margin: 0; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line); background: #0d0a1b; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+.mp-summary-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.mp-summary-list li + li { padding-top: 6px; border-top: 1px dashed rgba(255, 255, 255, .08); }
+.mp-mfa-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.mp-totp-input { letter-spacing: .24em; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; max-width: 220px; }
+.mp-check-line { display: flex; align-items: flex-start; gap: 9px; font-size: 12.5px; color: #e4dff4; cursor: pointer; }
+.mp-check-line input { margin-top: 3px; width: 16px; height: 16px; padding: 0; background: transparent; border: 0; box-shadow: none; accent-color: var(--purple); flex: none; }
+.mp-readonly-note { padding: 12px 14px; border-radius: 10px; border: 1px dashed var(--line2); background: rgba(255, 255, 255, .02); color: var(--muted); font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 1060px) { .mp-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 820px) {
+  .mp-status-grid { grid-template-columns: minmax(0, 1fr); }
+  .mp-creds-panel { padding: 13px; }
+  .mp-confirm-box { padding: 12px; }
+  .mp-form-grid, .mp-env-choice, .mp-mfa-row { grid-template-columns: minmax(0, 1fr); }
+  .mp-totp-input { max-width: 100%; }
+  .mp-creds-panel .row > .btn, .mp-confirm-box .row > .btn { width: 100%; }
+}
+
 .finance-dates { align-items: end; }
 .finance-csv { min-height: 42px; }
 .pricing-validity { width: min(100%, 365px); }
