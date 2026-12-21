@@ -7,6 +7,8 @@ from contextlib import nullcontext
 from datetime import timedelta
 from time import monotonic as _probe_clock
 
+from psycopg.types.json import Jsonb
+
 from ..core import timeutil
 from ..core.db import insert, tx
 from ..core.db_egress import observed
@@ -31,6 +33,7 @@ IDLE_MAX_INTERVAL = 6.0  # sem sessões ativas; wake_status_worker() acorda no j
 STATUS_QUERY_TIMEOUT = 5.0
 FINAL_OBSERVATION_GRACE = STATUS_QUERY_TIMEOUT + POLL_INTERVAL
 PLAYER_VIDEO_GRACE = timedelta(seconds=20)
+SCREEN_CHECK_PENDING = ('checking', 'reopening')  # leitura de tela do PS5 ainda conferindo (card 470)
 
 
 def _status_due_clause(prefix=''):
@@ -146,7 +149,8 @@ def apply_console_status(session_id, data, observed_at):
             evidence = data.get('console_error')
             if (isinstance(evidence, dict) and evidence.get('result') in ('erro_confirmado', 'ok', 'inconclusivo')
                     and isinstance(evidence.get('outages'), list)):
-                apply_guarded_history(conn, s, evidence['outages'], observed_at)
+                apply_guarded_history(conn, s, evidence['outages'], observed_at,
+                                      **screen_kwargs(data))
             status = billing_status(data, session_id)
             if status is not None:
                 _apply_status(session_id, status, observed_at, existing_conn=conn)
@@ -167,6 +171,7 @@ def apply_console_status(session_id, data, observed_at):
         with tx() as conn:
             seen = {r['agent_sequence'] for r in conn.execute('''select agent_sequence from session_console_outages
                 where session_id=%s and ended_at is not null and agent_sequence is not null''', (session_id,)).fetchall()}
+        screen = data.get('ps5_screen_recovery')
         for event in history:
             if not isinstance(event, dict):
                 continue
@@ -190,6 +195,10 @@ def apply_console_status(session_id, data, observed_at):
                 # queda que o jogador está aguardando ganha a espera do navegador.
                 player_wait = bool(current['console_down_since'] and
                                    completed_at >= current['console_down_since'])
+                # Tela ainda em conferência: a queda mais recente continua aberta, mesmo já encerrada no agente.
+                if screen in SCREEN_CHECK_PENDING and event is history[-1]:
+                    player_wait = True
+                    closed['ps5_screen_recovery'] = screen
                 if not current.get('console_agent_video_at') and not _apply_status(
                         session_id, closed, completed_at, sequence=seq, historical=True, existing_conn=conn):
                     return
@@ -232,6 +241,12 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
                 last_video = max(s['first_connected_at'], observed_at - timedelta(seconds=age))
                 conn.execute('update game_sessions set console_last_video_at=greatest(console_last_video_at,%s) where id=%s',
                              (last_video, s['id']))
+        # Nova queda com o vídeo já confirmado, ainda em conferência: a anterior é creditada até aqui e a
+        # nova ganha o próprio prazo. O relógio segue parado, sem intervalo entre as duas.
+        if not data['streaming'] and s['console_down_since'] and not historical and _video_proved(conn, s):
+            again = max(s['console_down_since'], observed_at - timedelta(seconds=min(seconds, 86400)))
+            _credit_outage(conn, s, again)
+            s = conn.execute('select * from game_sessions where id=%s', (s['id'],)).fetchone()
         if not data['streaming'] and not s['console_down_since']:
             start = max(s['first_connected_at'], s['contract_starts_at'], observed_at - timedelta(seconds=min(seconds, 86400)))
             # Um status atrasado não pode sobrepor uma queda já encerrada.
@@ -258,12 +273,13 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
                     and event_type='console_game_reopening' and details->>'since'=%s''', (session_id, since)).fetchone():
                 sessions._event(conn, session_id, 'console_game_reopening', {'since': since})
         if s['console_down_since']:
+            _track_screen_check(conn, s, data, historical)
             if not data['streaming'] and s.get('console_agent_video_at'):
                 s = conn.execute('update game_sessions set console_agent_video_at=null where id=%s returning *',
                                  (s['id'],)).fetchone()
             if ((not s.get('console_agent_video_at') and (observed_at > s['console_reconnect_deadline'] or
                     (not data['streaming'] and observed_at == s['console_reconnect_deadline']))) or
-                    (not historical and must_release(conn, s, observed_at))):
+                    (not historical and must_release(conn, s, observed_at) and not _video_proved(conn, s))):
                 _log_end(s, 'agent_down' if not data['streaming'] else 'late_recovery', observed_at)
                 sessions.end_session(conn, s, 'failure')
                 return True
@@ -285,6 +301,15 @@ def finish_player_recovery(conn, s, n, *, confirmed=False):
     """Chamador detém locks de reserva/console/sessão; crédito único por queda."""
     if not s['console_down_since'] or not s.get('console_agent_video_at'):
         return False
+    check = _screen_check(conn, s)
+    pending = bool(check and check['details']['pending'])
+    if _video_proved(conn, s, check):
+        # O navegador já mostrou o vídeo: só faltava a conferência (ou o teto dela).
+        if pending and n < _screen_hold_limit(conn, s):
+            return False
+        _credit_outage(conn, s, n)
+        _log_connected(s, n)
+        return True
     if must_release(conn, s, n):
         from . import sessions
         sessions.end_session(conn, s, 'failure')
@@ -292,14 +317,64 @@ def finish_player_recovery(conn, s, n, *, confirmed=False):
     # Sem video-ready o relógio continua parado; nada de crédito automático.
     deadline = player_video_deadline(s)
     if confirmed and n <= deadline:
+        if pending and n < _screen_hold_limit(conn, s):
+            _save_screen_check(conn, check, video_generation=s['console_video_generation'])
+            return False
         _credit_outage(conn, s, n)
-        log.info('event=console.recuperacao etapa=connected duracao_ms=%d',
-                 round(max(0, (n - s['console_down_since']).total_seconds()) * 1000))
+        _log_connected(s, n)
         return True
     if n >= deadline:
         from . import sessions
         sessions.end_session(conn, s, 'failure')
     return False
+
+
+def _log_connected(s, n):
+    log.info('event=console.recuperacao etapa=connected duracao_ms=%d',
+             round(max(0, (n - s['console_down_since']).total_seconds()) * 1000))
+
+
+def _screen_check(conn, s):
+    """Conferência de tela da queda aberta, se o agente informou alguma."""
+    row = conn.execute('''select id, details from session_events where session_id=%s
+        and event_type='console_screen_check' and details->>'since'=%s''',
+        (s['id'], s['console_down_since'].isoformat())).fetchone()
+    return row if row and 'details' in row else None
+
+
+def _save_screen_check(conn, check, **changes):
+    conn.execute('update session_events set details=%s where id=%s',
+                 (Jsonb({**check['details'], **changes}), check['id']))
+
+
+def _track_screen_check(conn, s, data, historical):
+    """Sem o campo (leitura desligada, PS4) nada é gravado e a queda segue a regra de sempre."""
+    from . import sessions
+    pending = data.get('ps5_screen_recovery') in SCREEN_CHECK_PENDING
+    if historical and not pending:   # histórico reconstruído não afirma que a conferência acabou
+        return
+    check = _screen_check(conn, s)
+    if not check:
+        if pending:
+            sessions._event(conn, s['id'], 'console_screen_check',
+                            {'since': s['console_down_since'].isoformat(), 'pending': True})
+    elif check['details']['pending'] != pending:
+        _save_screen_check(conn, check, pending=pending)
+
+
+def _video_proved(conn, s, check=None):
+    """video-ready desta geração já chegou e ficou aguardando a conferência da tela."""
+    if not s.get('console_agent_video_at'):
+        return False
+    check = check or _screen_check(conn, s)
+    return bool(check and check['details'].get('video_generation') == s['console_video_generation'])
+
+
+def _screen_hold_limit(conn, s):
+    """Teto da espera: os prazos que já existiam (reconexão do vídeo e próxima reserva)."""
+    _, nxt, tail = next_occupant(conn, s)
+    deadline = player_video_deadline(s)
+    return min(deadline, nxt - tail) if nxt else deadline
 
 
 def player_video_deadline(s):
@@ -349,7 +424,12 @@ def _credit_outage(conn, s, observed_at, *, outage_id=None):
         dedupe=f"console_back:{s['id']}:{observed_at.isoformat()}", link=f"/jogar/{s['id']}")
 
 
-def apply_guarded_history(conn, s, history, observed_at):
+def screen_kwargs(data):
+    screen = data.get('ps5_screen_recovery')
+    return {'screen': screen} if screen else {}
+
+
+def apply_guarded_history(conn, s, history, observed_at, *, screen=None):
     """Histórico do agente já reconfirmado: mesmo ledger e mesmas travas do caminho legado."""
     events = []
     for event in history:
@@ -411,6 +491,9 @@ def apply_guarded_history(conn, s, history, observed_at):
                              (start, deadline, s['id']))
         closed = {'session_id': str(s['id']), 'session_active': True,
                   'streaming': False, 'seconds_without_video': (end-start).total_seconds()}
+        if screen in SCREEN_CHECK_PENDING and seq == merged[-1][2]:
+            player_wait = True
+            closed['ps5_screen_recovery'] = screen
         if not current.get('console_agent_video_at') and not _apply_status(
                 s['id'], closed, end, sequence=seq, historical=True, existing_conn=conn):
             return

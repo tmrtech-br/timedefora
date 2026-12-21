@@ -190,8 +190,8 @@ def apply_status(conn, s, data, observed_at):
     from .settings_store import get_settings
     error_guard = get_settings(conn).get('console_error_guard_enabled') is True
     if not error_guard and streaming and (fresh or same) and isinstance(data.get('outages'), list):
-        from .console_reconnect import apply_guarded_history
-        apply_guarded_history(conn, s, data['outages'], observed_at)
+        from .console_reconnect import apply_guarded_history, screen_kwargs
+        apply_guarded_history(conn, s, data['outages'], observed_at, **screen_kwargs(data))
         s = conn.execute('select * from game_sessions where id=%s', (s['id'],)).fetchone()
         if s['status'] != 'active':
             return True
@@ -211,5 +211,6 @@ def apply_status(conn, s, data, observed_at):
             seconds = max(seconds, (observed_at - s['profile_unavailable_since']).total_seconds())
         _apply_status(s['id'], {'session_id': str(s['id']), 'session_active': True,
             'streaming': streaming, 'seconds_without_video': seconds,
-            'last_video_age_seconds': data.get('last_video_age_seconds', 0)}, observed_at, existing_conn=conn)
+            'last_video_age_seconds': data.get('last_video_age_seconds', 0),
+            'ps5_screen_recovery': data.get('ps5_screen_recovery')}, observed_at, existing_conn=conn)
     return True
