@@ -33,6 +33,7 @@ from .common import DeleteIn, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_flow, ps5_cloud, title_catalog
 from ..services import catalog as catalog_service
+from ..services import payment_config, auth as auth_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -3340,10 +3341,18 @@ CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled',
 def payment_account(p: Principal = Depends(ADMIN)):
     # Somente os campos explicitamente necessários saem do servidor.
     account = None
-    if settings.payment_provider == 'mercadopago' and settings.mp_access_token:
+    with tx() as conn:
+        try:
+            mp_config = payment_config.get_effective_mp_config(conn)
+        except payment_config.PaymentConfigError as exc:
+            raise AppError(503, 'payment_config_unavailable', str(exc)) from None
+        row = one(conn, 'select updated_at from payment_provider_config where id=1')
+        values = get_settings(conn)
+        last = one(conn, "select max(received_at) as received_at from webhook_events where provider = 'mercadopago'")
+    if settings.payment_provider == 'mercadopago' and mp_config.access_token:
         try:
             response = httpx.get('https://api.mercadopago.com/users/me',
-                                 headers={'Authorization': f'Bearer {settings.mp_access_token}'},
+                                 headers={'Authorization': f'Bearer {mp_config.access_token}'},
                                  timeout=5, follow_redirects=False)
             if response.status_code == 200:
                 data = response.json()
@@ -3354,16 +3363,82 @@ def payment_account(p: Principal = Depends(ADMIN)):
                                'email_masked': _mask_payment_email(email)}
         except (httpx.HTTPError, ValueError):
             pass
-    with tx() as conn:
-        values = get_settings(conn)
-        last = one(conn, "select max(received_at) as received_at from webhook_events where provider = 'mercadopago'")
+    has_screen_config = mp_config.token_source == 'tela' or mp_config.webhook_source == 'tela'
     return jsonable({'account': account, 'provider': settings.payment_provider,
-                     'environment': settings.mp_env if settings.mp_env in ('test', 'live') else None,
-                     'token_configured': bool(settings.mp_access_token),
-                     'webhook_secret_configured': bool(settings.mp_webhook_secret),
+                     'environment': mp_config.environment if mp_config.environment in ('test', 'live') else None,
+                     'token_configured': bool(mp_config.access_token),
+                     'webhook_secret_configured': bool(mp_config.webhook_secret),
+                     'token_source': mp_config.token_source, 'webhook_source': mp_config.webhook_source,
+                     'master_key_configured': payment_config.master_key_configured(),
+                     'updated_at': row.get('updated_at') if (row and has_screen_config) else None,
                      'webhook_url': settings.api_public_url.rstrip('/') + '/webhooks/mercadopago',
                      'last_webhook': last['received_at'] if last else None,
                      'payments_live': values.get('payments_live') is True})
+
+
+class PaymentCredentialsIn(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    environment: Literal['test', 'live']
+    access_token: SecretStr
+    webhook_secret: SecretStr | None = None
+    totp_code: SecretStr
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.put('/settings/payment-account')
+def update_payment_account(body: PaymentCredentialsIn, p: Principal = Depends(ADMIN)):
+    if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin') or not p.mfa_enabled or not p.mfa_verified:
+        raise forbidden('Somente superadministrador com MFA confirmado pode alterar credenciais.')
+    reason = body.reason.strip()
+    token = body.access_token.get_secret_value().strip()
+    webhook = body.webhook_secret.get_secret_value().strip() if body.webhook_secret is not None else None
+    code = body.totp_code.get_secret_value().strip()
+    if (len(reason) < 5 or not token or len(token) > 1000 or any(ch.isspace() for ch in token)
+            or (webhook is not None and (not webhook or len(webhook) > 1000))):
+        raise unprocessable('validation_error', 'Confira as credenciais e informe um motivo com pelo menos 5 caracteres.')
+    if any(secret and secret in reason for secret in (token, webhook, code)):
+        raise unprocessable('validation_error', 'O motivo não deve conter credenciais ou código de autenticação.')
+    if not payment_config.master_key_configured():
+        raise AppError(503, 'payment_master_key_missing', 'Configure a chave mestra de pagamentos no servidor.')
+    with auth_service._mfa_attempt(p.user_id, 'payment_credentials') as conn:
+        factor = one(conn, 'select * from mfa_factors where user_id=%s and confirmed_at is not null and disabled_at is null for update', (p.user_id,))
+        if not factor or not auth_service._check_totp(conn, factor, code):
+            raise bad_request('invalid_code', 'Código inválido.')
+    try:
+        response = httpx.get('https://api.mercadopago.com/users/me', headers={'Authorization': f'Bearer {token}'}, timeout=5, follow_redirects=False)
+        data = response.json() if response.status_code == 200 else None
+        tags = data.get('tags') if isinstance(data, dict) else None
+        if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+            raise ValueError
+    except (httpx.HTTPError, ValueError):
+        raise AppError(422, 'mp_token_invalid', 'Não foi possível validar a credencial no Mercado Pago.') from None
+    is_test = 'test_user' in tags or token.startswith('TEST-')
+    if (body.environment == 'test') != is_test:
+        raise unprocessable('mp_environment_mismatch', 'A conta não corresponde ao ambiente informado.')
+    with tx(p.user_id) as conn:
+        maintenance.lock(conn)
+        try:
+            before = payment_config.get_effective_mp_config(conn)
+            before_env = before.environment
+            before_secrets = (before.access_token, before.webhook_secret)
+        except payment_config.PaymentConfigError:
+            row = one(conn, 'select mp_env from payment_provider_config where id=1')
+            before_env = (row['mp_env'] if row else None) or settings.mp_env
+            before_secrets = ()
+        if any(secret and secret in reason for secret in before_secrets):
+            raise unprocessable('validation_error', 'O motivo não deve conter credenciais.')
+        with without_settings_snapshot():
+            live = get_settings(conn).get('payments_live') is True
+        if live and body.environment != 'live':
+            raise conflict('payments_live_enabled', 'Desligue os pagamentos reais antes de selecionar teste.')
+        try:
+            payment_config.store_credentials(conn, environment=body.environment, access_token=token, webhook_secret=webhook, updated_by=p.user_id)
+        except payment_config.PaymentConfigError as exc:
+            raise AppError(503, 'payment_config_unavailable', str(exc)) from None
+        audit_event(conn, 'payment.credentials_updated', 'payment_provider_config', '1', reason=reason,
+                    details={'token_changed': True, 'webhook_secret_changed': webhook is not None,
+                             'env_before': before_env, 'env_after': body.environment, 'source': 'tela'})
+    return {'ok': True}
 
 
 def _mask_payment_email(email):
@@ -3499,7 +3574,11 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         if key == 'payments_live':
             maintenance.lock(conn)
             if body.value is True:
-                if settings.payment_provider != 'mercadopago' or settings.mp_env != 'live' or not settings.mp_access_token:
+                try:
+                    mp_config = payment_config.get_effective_mp_config(conn)
+                except payment_config.PaymentConfigError as exc:
+                    raise AppError(503, 'payment_config_unavailable', str(exc)) from None
+                if settings.payment_provider != 'mercadopago' or mp_config.environment != 'live' or not mp_config.access_token:
                     raise conflict('payments_not_ready', 'O provedor real não está configurado.')
                 active_test = one(conn, """select 1 from reservations r where r.status in ('pending_payment','confirmed','active')
                     and not exists (select 1 from payments pm where pm.reservation_id=r.id and pm.provider='mercadopago'

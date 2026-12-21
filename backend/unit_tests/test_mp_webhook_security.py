@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse
 
 from app.core.errors import AppError, too_many
 from app.routers import play
+from app.services.payment_config import EffectivePaymentConfig
 
 
 @pytest.fixture
@@ -36,8 +37,10 @@ def webhook(monkeypatch):
         if hits[key] > limit:
             raise too_many()
 
+    mp_config = EffectivePaymentConfig('test', '', 'isolated-webhook-secret', 'nenhuma', 'env')
     monkeypatch.setattr(play, 'tx', tx)
     monkeypatch.setattr(play.settings, 'mp_webhook_secret', 'isolated-webhook-secret')
+    monkeypatch.setattr(play, 'get_effective_mp_config', lambda conn: mp_config)
     monkeypatch.setattr(play.payments, 'record_webhook', record)
     monkeypatch.setattr(play.payments, 'process_mp_notification', process)
     monkeypatch.setattr(play.security, 'rate_limit', rate_limit)
@@ -67,7 +70,7 @@ def webhook(monkeypatch):
             signature = f'ts={ts},v1={"0" * 64}'
         return asyncio.run(play.mp_webhook(request, signature, 'req'))
 
-    return SimpleNamespace(send=send, record=record, process=process, rates=rates, conn=conn)
+    return SimpleNamespace(send=send, record=record, process=process, rates=rates, conn=conn, mp_config=mp_config)
 
 
 @pytest.mark.parametrize('signed,expired,wrong_hmac', [(False, False, False), (True, True, False), (True, False, True)])
@@ -110,7 +113,7 @@ def test_valid_webhook_at_exact_limit_and_duplicate(webhook, query):
     args = webhook.record.call_args.args
     assert args[1:3] == ('mercadopago', 'req:999001:')
     assert args[4:7] == (True, 'payment', '999001')
-    webhook.process.assert_called_once_with('999001', 'event')
+    webhook.process.assert_called_once_with('999001', 'event', mp_config=webhook.mp_config)
     webhook.record.return_value = None
     assert webhook.send(raw, signed=True, query=query) == {'status': 'duplicate'}
     webhook.process.assert_called_once()

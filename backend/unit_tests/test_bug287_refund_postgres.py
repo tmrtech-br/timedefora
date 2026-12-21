@@ -55,6 +55,7 @@ def financial(postgres, monkeypatch):
     monkeypatch.setattr(payments.notifications, 'notify', lambda *a, **kw: None)
     monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: None)
     monkeypatch.setattr(payments, 'insert', lambda *a, **kw: None)
+    monkeypatch.setattr(payments.settings, 'mp_env', 'live')
 
     def finish(conn, amount):
         reservation = conn.execute('select * from reservations where id=%s for update', (rid,)).fetchone()

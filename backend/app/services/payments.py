@@ -26,10 +26,18 @@ from ..core.db import after_commit, audit_event, insert, tx
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
 from . import legal, maintenance, notifications, owner_settlements, preparation, scheduling
 from .payment_providers import get_provider
+from .payment_config import PaymentConfigError, get_effective_mp_config
 from .settings_store import get_settings, without_settings_snapshot
 
 FINAL = {'approved', 'rejected', 'cancelled', 'expired', 'refunded', 'charged_back'}
 log = logging.getLogger(__name__)
+
+
+def _effective_mp_config(conn):
+    try:
+        return get_effective_mp_config(conn)
+    except PaymentConfigError as exc:
+        raise AppError(503, 'payment_config_unavailable', str(exc)) from None
 ALLOWED = {
     'created': {'pending', 'approved', 'rejected', 'cancelled', 'expired'},
     'pending': {'approved', 'rejected', 'cancelled', 'expired'},
@@ -82,20 +90,21 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
         with without_settings_snapshot():
             live_enabled = get_settings(conn).get('payments_live') is True
         target_provider = existing['provider'] if existing else settings.payment_provider
-        is_live = target_provider == 'mercadopago' and settings.mp_env == 'live'
+        mp_config = _effective_mp_config(conn) if target_provider == 'mercadopago' else None
+        is_live = target_provider == 'mercadopago' and mp_config.environment == 'live'
         if is_live != live_enabled:
             raise AppError(503, 'mp_live_disabled', 'O ambiente de pagamentos não corresponde à configuração ativa.')
         if existing and existing['checkout_url']:
-            if existing['provider'] == 'mercadopago' and existing.get('provider_environment') != settings.mp_env:
+            if existing['provider'] == 'mercadopago' and existing.get('provider_environment') != mp_config.environment:
                 raise conflict('mp_environment_mismatch', 'O ambiente deste checkout não foi confirmado.')
             return {'payment_id': str(existing['id']), 'checkout_url': existing['checkout_url'],
                     'provider': existing['provider'], 'simulated': existing['provider'] == 'simulated'}
         if existing:
             p = existing
-            provider = get_provider(p['provider'])
+            provider = get_provider(p['provider'], mp_config) if mp_config else get_provider(p['provider'])
         else:
             attempt = conn.execute('select count(*) n from payments where reservation_id=%s', (r['id'],)).fetchone()['n']
-            provider = get_provider()
+            provider = get_provider(target_provider, mp_config) if mp_config else get_provider()
             p = insert(conn, 'payments', {
                 'reservation_id': r['id'], 'user_id': user.user_id, 'provider': provider.name, 'method': method,
                 'amount_cents': r['total_cents'], 'idempotency_key': f"res-{r['id']}-{method}-{attempt + 1}",
@@ -120,7 +129,7 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
         maintenance.lock(conn, shared=True)
         with without_settings_snapshot():
             still_live = get_settings(conn).get('payments_live') is True
-        if still_live != is_live:
+        if still_live != is_live or (mp_config is not None and _effective_mp_config(conn) != mp_config):
             raise conflict('checkout_changed', 'O ambiente de pagamentos mudou durante o checkout.')
         current = conn.execute('select * from reservations where id=%s for update', (reservation_id,)).fetchone()
         if (current['status'] != 'pending_payment' or current['hold_expires_at'] <= timeutil.now()
@@ -128,7 +137,7 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
             raise conflict('checkout_changed', 'A disponibilidade mudou durante a preparação do checkout.')
         completed = conn.execute("""update payments set status='pending', provider_preference_id=%s, checkout_url=%s, provider_environment=%s,
                                     checkout_attempt_until=null where id=%s and checkout_attempt_until=%s and status='created'""",
-                                 (res['preference_id'], res['checkout_url'], settings.mp_env if provider.name == 'mercadopago' else None, p['id'], lease)).rowcount
+                                 (res['preference_id'], res['checkout_url'], mp_config.environment if mp_config is not None else None, p['id'], lease)).rowcount
         if not completed:
             raise conflict('checkout_changed', 'O pagamento mudou durante a preparação do checkout.')
         insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': 'created', 'to_status': 'pending', 'source': 'api',
@@ -529,6 +538,7 @@ def _dispatch_refund(refund_id):
 
     try:
         with tx() as conn:
+            maintenance.lock(conn, shared=True)
             _lock_payment_reservation(conn, p['id'])
             p = conn.execute('select * from payments where id=%s for update', (p['id'],)).fetchone()
             current = conn.execute('select * from refunds where id=%s for update', (refund_id,)).fetchone()
@@ -537,10 +547,13 @@ def _dispatch_refund(refund_id):
             if p['status'] != 'approved':
                 _hold_reversed_refund(conn, p, current, own_unsent=previous['status'] == 'requested')
                 return False
+            mp_config = _effective_mp_config(conn) if p['provider'] == 'mercadopago' else None
+            if mp_config is not None and p.get('provider_environment') not in (None, mp_config.environment):
+                raise AppError(409, 'mp_environment_mismatch', 'O ambiente deste pagamento não foi confirmado.')
         # Nenhuma conexão/lock (inclusive advisory compartilhado) durante HTTP.
         # Reversão após esta checagem é inevitável sem atomicidade com o MP;
         # a conclusão revalida e retém o compromisso para conciliação.
-        provider = get_provider(p['provider'])
+        provider = get_provider(p['provider'], mp_config) if mp_config else get_provider(p['provider'])
         pid = provider.refund(p['provider_payment_id'] or str(p['id']), rf['amount_cents'], f"refund-{rf['id']}")
     except AppError as error:
         with tx() as conn:
@@ -647,13 +660,19 @@ def record_webhook(conn, provider: str, dedupe_key: str, payload: dict, signatur
 
 
 @_retry_schedule_contention
-def process_mp_notification(data_id: str, webhook_id=None, expected_reference=None) -> str:
+def process_mp_notification(data_id: str, webhook_id=None, expected_reference=None, mp_config=None) -> str:
     """Consulta server-to-server o pagamento no Mercado Pago e aplica o status."""
-    provider = get_provider('mercadopago')
+    if mp_config is None:
+        with tx() as conn:
+            mp_config = _effective_mp_config(conn)
+    provider = get_provider('mercadopago', mp_config)
     info = provider.get_payment(data_id)
     if expected_reference is not None and (info is None or str(info.external_reference) != str(expected_reference)):
         raise AppError(502, 'mp_invalid_response', 'Referência de pagamento não confere.')
     with tx() as conn:
+        maintenance.lock(conn, shared=True)
+        if _effective_mp_config(conn) != mp_config:
+            raise conflict('mp_config_changed', 'A configuração de pagamentos mudou durante a operação.')
         if info is None or not info.external_reference:
             if webhook_id:
                 conn.execute("update webhook_events set processing_status='ignored', processed_at=%s, error='pagamento não encontrado' where id=%s",
@@ -662,10 +681,10 @@ def process_mp_notification(data_id: str, webhook_id=None, expected_reference=No
         _lock_payment_reservation(conn, info.external_reference)
         local = conn.execute('select provider, provider_environment from payments where id=%s for update',
                              (info.external_reference,)).fetchone()
-        if not local or local['provider'] != 'mercadopago' or local['provider_environment'] not in (None, settings.mp_env):
+        if not local or local['provider'] != 'mercadopago' or local['provider_environment'] not in (None, mp_config.environment):
             raise AppError(409, 'mp_environment_mismatch', 'O ambiente deste pagamento não foi confirmado.')
         if local['provider_environment'] is None:
-            conn.execute('update payments set provider_environment=%s where id=%s', (settings.mp_env, info.external_reference))
+            conn.execute('update payments set provider_environment=%s where id=%s', (mp_config.environment, info.external_reference))
         result = apply_status(conn, info.external_reference, info.status, 'webhook',
                               {'status_detail': info.status_detail}, info.provider_payment_id, info.amount_cents, info.method,
                               approved_at=info.approved_at)
@@ -707,7 +726,9 @@ def simulate_provider_notification(payment_id, outcome: str, user) -> str:
 
 
 def reconcile_payment(payment: dict) -> str:
-    provider = get_provider('mercadopago')
+    with tx() as conn:
+        mp_config = _effective_mp_config(conn)
+    provider = get_provider('mercadopago', mp_config)
     try:
         ids = provider.search_payment_ids(str(payment['id']))
     except AppError as exc:
@@ -739,15 +760,22 @@ def reconcile_payment(payment: dict) -> str:
     if not candidates:
         return payment['status']
     selected = sorted(candidates, key=lambda info: info.provider_payment_id)[0]
-    return process_mp_notification(selected.provider_payment_id, expected_reference=payment['id'])
+    return process_mp_notification(selected.provider_payment_id, expected_reference=payment['id'], mp_config=mp_config)
 
 
 def reconcile_pending(limit: int = 20) -> int:
     """Conciliação: consulta no provedor pagamentos pendentes (Mercado Pago) com referência conhecida."""
-    if settings.payment_provider != 'mercadopago' or not settings.mp_access_token:
+    if settings.payment_provider != 'mercadopago':
         return 0
     limit = max(0, min(int(limit), 20))
     with tx() as conn:
+        try:
+            mp_config = _effective_mp_config(conn)
+        except AppError as exc:
+            log.warning('Conciliação de pagamentos suspensa: %s', exc.code)
+            return 0
+        if not mp_config.access_token:
+            return 0
         now = timeutil.now()
         rows = conn.execute("""select id, provider_payment_id, status from payments
                                where provider='mercadopago' and status in ('pending', 'rejected', 'expired')

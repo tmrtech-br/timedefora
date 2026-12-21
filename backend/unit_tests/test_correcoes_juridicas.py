@@ -470,11 +470,14 @@ def test_failed_refund_recalculates_owner_settlement(monkeypatch):
             return SimpleNamespace(fetchone=lambda: None)
 
     monkeypatch.setattr(payments, 'tx', lambda: nullcontext(DispatchConn()))
+    monkeypatch.setattr(payments.maintenance, 'lock', lambda *a, **kw: None)
     monkeypatch.setattr(payments, '_lock_payment_reservation', lambda conn, pid: events.append(('lock_res', pid)) or {'id': 'r-2', 'status': 'confirmed'})
+    from app.services.payment_config import EffectivePaymentConfig
+    monkeypatch.setattr(payments, 'get_effective_mp_config', lambda conn: EffectivePaymentConfig('test', 'tok', '', 'env', 'nenhuma'))
     monkeypatch.setattr(
         payments,
         'get_provider',
-        lambda name: SimpleNamespace(refund=lambda *a: (_ for _ in ()).throw(AppError(502, 'mp_refund_error', 'Recusado'))),
+        lambda *a: SimpleNamespace(refund=lambda *a: (_ for _ in ()).throw(AppError(502, 'mp_refund_error', 'Recusado'))),
     )
     assert payments._dispatch_refund('rf-2') is False
     assert ('refund_updated', 'failed') in events
