@@ -659,6 +659,7 @@ def test_card462_check_guard_uses_real_ci_local_without_consulting_production(tm
         probed_urls.append(str(url))
         raise urllib.error.URLError('sonda de rede bloqueada em teste')
 
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'localappdata'))
     monkeypatch.setattr(urllib.request, 'urlopen', blocked_urlopen)
     monkeypatch.setattr(shutil, 'which', lambda name: None)
     monkeypatch.setattr(psutil, 'process_iter', lambda *args, **kwargs: [])
@@ -753,3 +754,38 @@ def test_card462_load_failure_removes_module_logs_sanitized_reason_and_blocks_fa
     with pytest.raises(RuntimeError, match='check_active_game_session'):
         load_trusted_session_checker(missing_repo)
     assert missing_mod not in sys.modules
+
+
+def test_card462_sanitize_error_reason_redacts_oserror_windows_paths_spaces_and_auth(tmp_path, caplog):
+    """OSError com barras duplicadas e usuário com espaço, Basic auth e senha com @ são redigidos."""
+    cases = [
+        (FileNotFoundError(2, 'nao encontrado', r'C:\Users\fulano\x\ci_local.py'), 'FileNotFoundError', ('fulano',)),
+        (PermissionError(13, 'negado', r'C:\Users\Joao Silva\a.log'), 'PermissionError', ('Joao', 'Silva')),
+        (FileNotFoundError(2, 'nao encontrado', r'C:\Users\Maria Souza'), 'FileNotFoundError', ('Maria', 'Souza')),
+        (RuntimeError('Authorization: Basic dXNlcjpzZW5oYQ== postgresql://u:pa@ss@host/db'), 'RuntimeError', ('dXNlcjpzZW5oYQ==', 'pa@ss', 'ss@host')),
+    ]
+    for exc, expected_type, forbidden in cases:
+        sanitized = test_supervisor._sanitize_error_reason(exc)
+        assert sanitized.startswith(expected_type + ':')
+        for secret in forbidden:
+            assert secret not in sanitized
+
+    # Caminho real via TestSupervisor._run_session_check com FileNotFoundError
+    wt, allowed = _make_worktree(tmp_path, 'wt-fnf')
+    caplog.clear()
+    sup = TestSupervisor(
+        default_repo_root=wt,
+        allowed_worktrees_root=allowed,
+        state_dir=tmp_path / 'state',
+        session_checker=lambda: (_ for _ in ()).throw(
+            FileNotFoundError(2, 'nao encontrado', r'C:\Users\fulano\x\ci_local.py')
+        ),
+    )
+    with caplog.at_level(logging.WARNING, logger=test_supervisor.logger.name):
+        guard = sup.check_guard()
+
+    assert guard['status'] == 'unknown' and guard['pode_executar'] is False
+    log_text = '\n'.join(rec.getMessage() for rec in caplog.records)
+    sup_logs = '\n'.join(item['t'] for item in sup.snapshot()['linhas'])
+    assert 'FileNotFoundError' in log_text and 'fulano' not in log_text
+    assert 'FileNotFoundError' in sup_logs and 'fulano' not in sup_logs

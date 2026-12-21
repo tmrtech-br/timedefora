@@ -36,9 +36,12 @@ from . import logs
 
 logger = logging.getLogger(__name__)
 
-_URL_CREDS_RE = re.compile(r'([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@]+@')
+_URL_CREDS_RE = re.compile(r'([A-Za-z][A-Za-z0-9+.-]*://)[^\s/]+@')
 _URL_QUERY_RE = re.compile(r'([A-Za-z][A-Za-z0-9+.-]*://[^\s"\'?]+)\?[^\s"\']+')
-_USER_DIR_RE = re.compile(r'(?i)(\busers[/\\]|/home/)[^/\\\s"\'<>|]+')
+_AUTH_HEADER_RE = re.compile(r'(?i)(\bauthorization["\']?\s*[:=]\s*["\']?)(?:bearer|basic)\s+[^\s"\',}]+')
+_USER_DIR_WITH_SEP_RE = re.compile(r'(?i)(\busers(?:\\+|/+)|/home/)[^/\\"\'<>|:;=*?\r\n]+(?=[/\\])')
+_USER_DIR_QUOTED_RE = re.compile(r'(?i)(["\'][^"\'\r\n]*\busers(?:\\+|/+)|["\']/home/)[^/\\"\'\r\n]+(?=["\'])')
+_USER_DIR_FALLBACK_RE = re.compile(r'(?i)(\busers(?:\\+|/+)|/home/)[^/\\\s"\'<>|]+')
 
 WIN = os.name == 'nt'
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
@@ -180,10 +183,13 @@ def _sanitize_error_reason(exc: BaseException) -> str:
     """Formata o motivo da exceção em linha única sem dados sensíveis."""
     exc_type = type(exc).__name__
     detail = ' '.join(str(exc).split())
+    detail = _AUTH_HEADER_RE.sub(r'\1***', detail)
     detail = logs.redact(detail)
     detail = _URL_CREDS_RE.sub(r'\1***@', detail)
     detail = _URL_QUERY_RE.sub(r'\1?[redigido]', detail)
-    detail = _USER_DIR_RE.sub(r'\1***', detail)
+    detail = _USER_DIR_WITH_SEP_RE.sub(r'\1***', detail)
+    detail = _USER_DIR_QUOTED_RE.sub(r'\1***', detail)
+    detail = _USER_DIR_FALLBACK_RE.sub(r'\1***', detail)
     detail = detail[:240]
     return f'{exc_type}: {detail}' if detail else exc_type
 
