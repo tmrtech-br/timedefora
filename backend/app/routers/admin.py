@@ -25,7 +25,7 @@ from ..core.errors import AppError, bad_request, conflict, forbidden, not_found,
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
+from ..services import legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, without_settings_snapshot
@@ -1776,6 +1776,11 @@ def _publish_console_in_transaction(conn, cid, require_assignment=False, owner_v
     game_offerings.require_publishable(conn, cid, owner=owner_view)
     from app.services.ps5_cloud import require_publish_cloud_binding
     require_publish_cloud_binding(conn, cid, owner=owner_view)
+    if console['owner_user_id'] and not owner_payouts.has_pix_key(conn, console['owner_user_id']):
+        raise conflict('pix_required',
+                       'Cadastre sua chave Pix em Configurações bancárias antes de publicar o console: os repasses são feitos por Pix.'
+                       if owner_view else
+                       'O proprietário ainda não cadastrou uma chave Pix. Sem ela o console não pode ser publicado: os repasses são feitos por Pix.')
     current_agent = agent_capacity.for_console(conn, cid)
     cfg = one(conn, 'select agent_id from console_connection_configs where console_id=%s', (cid,))
     target = (cfg and cfg['agent_id']) or current_agent

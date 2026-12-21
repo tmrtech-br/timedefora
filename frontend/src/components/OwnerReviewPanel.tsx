@@ -382,6 +382,9 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
 }) {
   const psappLinkEnabled = useFeatures()?.psapp_link_enabled === true;
   const review = useApi<Review>(`/owner/consoles/${consoleId}/review`, phase === 'publish' ? 8000 : 15000);
+  // Repasses são por Pix: conta bancária não libera a publicação (o servidor recusa com `pix_required`).
+  const payout = useApi<{ kind: 'pix' | 'bank' }>(phase === 'publish' ? '/owner/payout-destination' : null, 15000);
+  const hasPix = payout.data?.kind === 'pix';
   const conn = useApi<{ current: ConnectionSettings | null; pending: ConnectionSettings | null }>(
     phase !== 'publish' ? `/owner/consoles/${consoleId}/connection-settings` : null, 15000);
   const { run, msg, busy } = useAction();
@@ -401,7 +404,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   );
   const cardStatus = r?.status === 'approved' && (!validated || !r.is_published) ? 'in_progress' : r?.status;
   const act = (path: string, ok: string) => run(async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }, ok);
-  const canPublish = validated && !pendingWindows && detectionsApproved && !!r?.network?.passed && !cloudRequiredPending;
+  const canPublish = validated && !pendingWindows && detectionsApproved && !!r?.network?.passed && !cloudRequiredPending && hasPix;
   const title = phase === 'review' ? 'Envio para aprovação' : phase === 'test' ? 'Testes do console' : 'Publicação';
   const Icon = phase === 'review' ? Send : phase === 'test' ? ShieldCheck : Rocket;
   return <section className={`card stack owner-review-card phase-${phase}`} id="validacao">
@@ -411,7 +414,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       <div className="row">
         {cardStatus && <StatusPill status={cardStatus} map={STATUS} />}
         <button className="btn sm" disabled={busy} onClick={() => void run(async () => {
-          await Promise.all([review.reload(), diag.reload(), conn.reload()]); onChange();
+          await Promise.all([review.reload(), diag.reload(), conn.reload(), payout.reload()]); onChange();
         }, 'Status atualizado.')}><RefreshCw size={14} aria-hidden /> Atualizar status</button>
       </div></div>
     {msg}{review.error && <Alert inline kind="error">{review.error.message}</Alert>}
@@ -453,6 +456,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         { label: 'Ao menos um jogo com reconhecimento aprovado (simulados dispensados)', ok: detectionsApproved,
           hint: blocker ? 'Veja abaixo o que falta.' : 'Reconheça ao menos um jogo e envie para aprovação da equipe.' },
         { label: 'Períodos dos jogos aprovados', ok: !pendingWindows, hint: 'Aguarde a equipe aprovar o período do jogo.' },
+        { label: 'Chave Pix cadastrada', ok: hasPix, hint: 'Os repasses são feitos por Pix.' },
         ...(psappLinkEnabled && cloudBinding && cloudBinding.status !== 'unsupported'
           ? [{ label: 'Vínculo Cloud do PS5 ativo', ok: cloudBinding.status === 'active',
             hint: cloudBinding.status === 'proposed'
@@ -462,6 +466,15 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
                 : 'Confirme o vínculo Cloud do PS5 na aba Conexão e transmissão.' }]
           : []),
       ]} />}
+      {phase === 'publish' && r.approved_at && !r.is_published && !payout.loading && !payout.error && !hasPix && (
+        <Alert inline kind="warn">
+          <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span><b>Cadastre sua chave Pix para publicar.</b> Os repasses são feitos por Pix{payout.data?.kind === 'bank' ? '; a conta bancária cadastrada não libera a publicação' : ''}.</span>
+            <a className="btn sm primary" href="#recebimento">Cadastrar Pix</a>
+          </div>
+        </Alert>
+      )}
+      {payout.error && <Alert inline kind="error">{payout.error.message}</Alert>}
       {cloudBanner && (
         <Alert inline kind="warn">
           <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>

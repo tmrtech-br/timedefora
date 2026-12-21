@@ -68,9 +68,11 @@ test('falha preserva formulário e tipo telefone é enviado explicitamente', asy
   const h = harness(false, true);
   let tree = h.render();
   const selects = h.nodes(tree, (n) => n.type === 'select');
-  selects[1].props.onChange({ target: { value: 'phone' } });
+  assert.equal(selects.length, 1);
+  selects[0].props.onChange({ target: { value: 'phone' } });
   tree = h.render();
   await h.submit(tree, { pix_key: '(11) 99999-8888', confirmation_code: '12345678' });
+  assert.equal(h.calls[0][2].kind, 'pix');
   assert.equal(h.calls[0][2].pix_key, '+5511999998888');
   assert.equal(h.calls[0][2].pix_key_type, 'phone');
   assert.equal(h.resets(), 0);

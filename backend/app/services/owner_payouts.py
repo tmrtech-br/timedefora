@@ -79,6 +79,13 @@ def destination(conn, owner_user_id) -> dict | None:
     return {'kind': d['kind'], 'masked': d['masked'], 'data': json.loads(security.decrypt(d['destination_enc']))}
 
 
+def has_pix_key(conn, owner_user_id) -> bool:
+    """Os repasses são por Pix: conta bancária não basta para publicar. A trava de leitura impede trocar o
+    destino enquanto a publicação é gravada."""
+    return conn.execute("select 1 from owner_payout_destinations where user_id=%s and kind='pix' for share",
+                        (owner_user_id,)).fetchone() is not None
+
+
 def schedule_due(conn, n=None) -> int:
     """Cria o repasse das apurações liberadas cujo atraso já passou (uma vez por apuração)."""
     n = n or timeutil.now()

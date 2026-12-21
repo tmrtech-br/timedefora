@@ -171,6 +171,8 @@ def deactivate_requirement(conn, console_id):
                             c.network_tested_at is not null
                             and c.network_download_mbps >= %s and c.network_upload_mbps >= %s
                             and exists(select 1 from owner_console_rates rate where rate.console_id=c.id)
+                            and exists(select 1 from owner_payout_destinations d
+                                       where d.user_id=c.owner_user_id and d.kind='pix')
                             and exists(select 1 from console_game_assignments a join games g on g.id=a.game_id
                                        where a.console_id=c.id and a.status='active' and a.ends_at>%s
                                        and g.deleted_at is null and g.status='published')))''',

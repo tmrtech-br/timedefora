@@ -300,7 +300,7 @@ def test_exclusoes_do_proprietario(world, freeze):
 
 
 def test_login_sony_do_proprietario_antes_da_aprovacao(world, freeze, monkeypatch):
-    from conftest import at
+    from conftest import add_pix, at
     from app.core import security
     from app.core.db import insert
     from app.routers import psn_accounts
@@ -362,7 +362,7 @@ def test_login_sony_do_proprietario_antes_da_aprovacao(world, freeze, monkeypatc
 
 
 def _approved_owner_console(world, freeze, username='dono_teste'):
-    from conftest import at
+    from conftest import add_pix, at
     from app.core import security
     from app.core.db import insert
 
@@ -370,6 +370,7 @@ def _approved_owner_console(world, freeze, username='dono_teste'):
     admin, _ = admin_api(f'chefe_{username}')
     api, user = _owner(username)
     with tx() as conn:
+        add_pix(conn, user['id'])
         agent = str(insert(conn, 'console_agents', {
             'name': f'ag-{username}', 'host_name': 'pc', 'is_simulated': False, 'status': 'online',
             'endpoint_url': 'https://agente.exemplo', 'outbound_token_enc': security.encrypt('tok'),
