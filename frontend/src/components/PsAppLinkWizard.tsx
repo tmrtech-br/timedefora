@@ -8,6 +8,7 @@ import { Alert, Field, Modal, Switch } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { api, ApiError, post } from '@/lib/api';
 import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
+import LinkVideoGuide from '@/components/LinkVideoGuide';
 import styles from './PsAppLinkWizard.module.css';
 
 /** MEL-0074 PR 5: passo a passo do vínculo do PlayStation App (admin e proprietário). */
@@ -232,6 +233,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
 
       {step === 'codigo' && <>
         <Art kind="codigo" />
+        <LinkVideoGuide guideKey="app" />
         <ol className={styles.steps}>
           <li>Abra uma <b>janela anônima</b> (Ctrl+Shift+N no Chrome e no Edge; no celular, menu do navegador › nova guia anônima).</li>
           <li>Nela, abra o <b>site da PlayStation</b> e entre na conta <b>{accountLabel}</b> (a mesma usada no console).
