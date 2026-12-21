@@ -145,15 +145,17 @@ export default function Params() {
   const [reason, setReason] = useState('');
   const [nums, setNums] = useState<Record<string, string>>({});
   const [pausedReason, setPausedReason] = useState<string | null>(null);
-  // Filtros e seções recolhíveis (preferência do navegador; no máximo uma aberta por vez).
+  // Filtros e seções recolhíveis com preferência do navegador.
   const [q, setQ] = useState('');
   const [kind, setKind] = useState<'all' | 'platforms' | 'features' | 'games' | 'power' | 'rules' | 'advanced' | 'spectator'>('all');
   const [adv, setAdv] = useState<Record<string, string>>({});
   const [state, setState] = useState<'all' | 'on' | 'off'>('all');
-  const ALL_CLOSED: Record<string, boolean> = { platforms: true, features: true, games: true, power: true, rules: true, advanced: true, spectator: true };
+  const [filterClosed, setFilterClosed] = useState<Record<string, boolean>>({});
+  const ALL_CLOSED: Record<string, boolean> = { platforms: true, features: true, games: true, power: true, rules: true, advanced: true, spectator: true, paymentAccount: true };
   function normalizeClosed(raw: unknown): Record<string, boolean> {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return ALL_CLOSED;
     const obj = raw as Record<string, unknown>;
+    if (Object.keys(ALL_CLOSED).every((id) => obj[id] === false)) return Object.fromEntries(Object.keys(ALL_CLOSED).map((id) => [id, false]));
     const openId = Object.keys(ALL_CLOSED).find((id) => obj[id] === false);
     return openId ? { ...ALL_CLOSED, [openId]: false } : ALL_CLOSED;
   }
@@ -166,9 +168,9 @@ export default function Params() {
   }
   // Com filtro ativo as seções com resultado abrem sozinhas (senão o resultado ficaria escondido).
   const filtering = Boolean(q.trim()) || kind !== 'all' || state !== 'all';
-  const isClosed = (id: string) => !filtering && Boolean(closed[id]);
+  const isClosed = (id: string) => filtering ? Boolean(filterClosed[id]) : Boolean(closed[id]);
   function toggleSection(id: string) {
-    if (filtering) return;
+    if (filtering) { setFilterClosed((current) => ({ ...current, [id]: !current[id] })); return; }
     saveClosed(closed[id] === false ? ALL_CLOSED : { ...ALL_CLOSED, [id]: false });
   }
   const norm = (x: string) => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -241,33 +243,18 @@ export default function Params() {
         </Alert>
       )}
 
-      {isAdmin && <section className="card stack" aria-label="Conta de pagamentos e recebimentos" style={{ minWidth: 0 }}>
-        <h2>Conta de pagamentos e recebimentos</h2>
-        <p className="muted">A chave Pix que recebe as vendas é cadastrada no app ou site do Mercado Pago, na conta dona do Access Token. Não é cadastrada neste sistema nem pela URL do webhook.</p>
-        {paymentAccount.error && <p role="alert">Não foi possível carregar os dados da conta.</p>}
-        {!paymentAccount.data && !paymentAccount.error && <p>Carregando conta de pagamentos…</p>}
-        {paymentAccount.data && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 14, minWidth: 0 }}>
-          <div><strong>Conta conectada</strong><p>{paymentAccount.data.account?.nickname || 'Não disponível'}<br />{paymentAccount.data.account?.email_masked || 'E-mail não disponível'}</p></div>
-          <div><strong>Ambiente configurado</strong><p>{paymentAccount.data.provider !== 'mercadopago' ? 'Mercado Pago não selecionado' : paymentAccount.data.environment === 'live' ? 'Real' : paymentAccount.data.environment === 'test' ? 'Teste' : 'Não disponível'}</p></div>
-          <div><strong>Access Token configurado</strong><p>{paymentAccount.data.token_configured ? 'Sim' : 'Não'}</p></div>
-          <div><strong>Assinatura do webhook configurada</strong><p>{paymentAccount.data.webhook_secret_configured ? 'Sim' : 'Não'}</p></div>
-          <div><strong>Último aviso recebido</strong><p>{paymentAccount.data.last_webhook ? new Date(paymentAccount.data.last_webhook).toLocaleString('pt-BR') : 'Nenhum registrado'}</p></div>
-          <div><strong>Vendas reais</strong><p>{paymentAccount.data.payments_live ? 'Ligadas' : 'Desligadas'}</p></div>
-          <div><strong>Forma de repasse</strong><p>Manual</p></div>
-          <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}><strong>Endereço do webhook</strong><p>{paymentAccount.data.webhook_url}</p><button type="button" className="btn sm" onClick={() => { void navigator.clipboard.writeText(paymentAccount.data!.webhook_url); }}>Copiar endereço</button></div>
-        </div>}
-      </section>}
 
       <section className="card params-filters" aria-label="Filtrar parâmetros">
-        <label className="field">Pesquisar<input placeholder="Nome ou descrição" value={q} onChange={(e) => setQ(e.target.value.slice(0, 60))} /></label>
-        <label className="field">Tipo<select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+        <label className="field">Pesquisar<input placeholder="Nome ou descrição" value={q} onChange={(e) => { setFilterClosed({}); setQ(e.target.value.slice(0, 60)); }} /></label>
+        <label className="field">Tipo<select value={kind} onChange={(e) => { setFilterClosed({}); setKind(e.target.value as typeof kind); }}>
           <option value="all">Todos</option><option value="platforms">Plataformas e consoles</option><option value="features">Funções</option><option value="games">Jogos e proprietários</option>
           <option value="spectator">Modo Espectador</option><option value="power">Console: ligar e hibernar</option><option value="rules">Regras de agenda e limites</option><option value="advanced">Avançado</option></select></label>
-        <label className="field">Situação<select value={state} onChange={(e) => setState(e.target.value as typeof state)}>
+        <label className="field">Situação<select value={state} onChange={(e) => { setFilterClosed({}); setState(e.target.value as typeof state); }}>
           <option value="all">Todos</option><option value="on">Ativados</option><option value="off">Desativados</option></select></label>
         <div className="params-filters-actions">
-          <button type="button" className="btn sm" onClick={() => saveClosed(ALL_CLOSED)}>Recolher tudo</button>
-          {filtering && <button type="button" className="btn sm" onClick={() => { setQ(''); setKind('all'); setState('all'); }}>Limpar filtros</button>}
+          <button type="button" className="btn sm" onClick={() => { setFilterClosed(ALL_CLOSED); saveClosed(ALL_CLOSED); }}>Recolher tudo</button>
+          <button type="button" className="btn sm" onClick={() => { setFilterClosed({}); saveClosed(Object.fromEntries(Object.keys(ALL_CLOSED).map((id) => [id, false]))); }}>Expandir tudo</button>
+          {filtering && <button type="button" className="btn sm" onClick={() => { setFilterClosed({}); setQ(''); setKind('all'); setState('all'); }}>Limpar filtros</button>}
         </div>
       </section>
 
@@ -291,9 +278,29 @@ export default function Params() {
           </button>);
         const spectatorCount = textOk('Modo Espectador', ...SPECTATOR_FIELDS.flatMap((field) => [field.title, field.desc]), ...(consoles ?? []).filter((c) => c.platform_code === 'PS5').map((c) => c.name || c.code))
           && (state === 'all' || SPECTATOR_FIELDS.some((field) => typeof v[field.key] === 'boolean' && stateOk(v[field.key] === true))) ? SPECTATOR_FIELDS.length : 0;
-        const nothing = !show('spectator', spectatorCount) && !show('platforms', families.length) && !show('features', toggles.length) && !show('power', power.length) && !show('rules', numbers.length)
+        const showPaymentAccount = isAdmin && kind === 'all' && state === 'all' && textOk('Conta de pagamentos e recebimentos', 'Mercado Pago', 'Pix', 'webhook');
+        const nothing = !showPaymentAccount && !show('spectator', spectatorCount) && !show('platforms', families.length) && !show('features', toggles.length) && !show('power', power.length) && !show('rules', numbers.length)
           && !show('games', gameToggles.length) && !show('advanced', advanced.length);
         return <div className="parameter-cards">
+      {showPaymentAccount && <section className="card stack" aria-label="Conta de pagamentos e recebimentos" style={{ minWidth: 0 }}>
+        {head('paymentAccount', 'Conta de pagamentos e recebimentos', 8)}
+        {!isClosed('paymentAccount') && <>
+        <p className="muted">A chave Pix que recebe as vendas é cadastrada no app ou site do Mercado Pago, na conta dona do Access Token. Não é cadastrada neste sistema nem pela URL do webhook.</p>
+        {paymentAccount.error && <p role="alert">Não foi possível carregar os dados da conta.</p>}
+        {!paymentAccount.data && !paymentAccount.error && <p>Carregando conta de pagamentos…</p>}
+        {paymentAccount.data && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 14, minWidth: 0 }}>
+          <div><strong>Conta conectada</strong><p>{paymentAccount.data.account?.nickname || 'Não disponível'}<br />{paymentAccount.data.account?.email_masked || 'E-mail não disponível'}</p></div>
+          <div><strong>Ambiente configurado</strong><p>{paymentAccount.data.provider !== 'mercadopago' ? 'Mercado Pago não selecionado' : paymentAccount.data.environment === 'live' ? 'Real' : paymentAccount.data.environment === 'test' ? 'Teste' : 'Não disponível'}</p></div>
+          <div><strong>Access Token configurado</strong><p>{paymentAccount.data.token_configured ? 'Sim' : 'Não'}</p></div>
+          <div><strong>Assinatura do webhook configurada</strong><p>{paymentAccount.data.webhook_secret_configured ? 'Sim' : 'Não'}</p></div>
+          <div><strong>Último aviso recebido</strong><p>{paymentAccount.data.last_webhook ? new Date(paymentAccount.data.last_webhook).toLocaleString('pt-BR') : 'Nenhum registrado'}</p></div>
+          <div><strong>Vendas reais</strong><p>{paymentAccount.data.payments_live ? 'Ligadas' : 'Desligadas'}</p></div>
+          <div><strong>Forma de repasse</strong><p>Manual</p></div>
+          <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}><strong>Endereço do webhook</strong><p>{paymentAccount.data.webhook_url}</p><button type="button" className="btn sm" onClick={() => { void navigator.clipboard.writeText(paymentAccount.data!.webhook_url); }}>Copiar endereço</button></div>
+        </div>}
+        </>}
+      </section>}
+
           {nothing && <section className="card"><p className="muted" style={{ margin: 0 }}>Nenhum parâmetro encontrado com esses filtros.</p></section>}
 
           {show('platforms', families.length) && <section className="card stack">{head('platforms', 'Plataformas e consoles', families.length)}
