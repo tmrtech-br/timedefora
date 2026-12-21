@@ -41,7 +41,8 @@ def financial(postgres, monkeypatch):
         values (%s,%s,'completed','BUG287',%s,10000,2000)''', (rid, uid, uid))
     monitor.execute('''insert into payments (id,reservation_id,user_id,status,amount_cents,provider,provider_environment)
         values (%s,%s,%s,'approved',2000,'mercadopago','live')''', (pid, rid, uid))
-    monitor.execute("insert into game_sessions values (%s,'completed',%s,now()-interval '2 days','completed')", (rid, sid))
+    monitor.execute("""insert into game_sessions (reservation_id,status,id,ended_at,end_reason)
+        values (%s,'completed',%s,now()-interval '2 days','completed')""", (rid, sid))
     monitor.execute('''insert into owner_settlements
         (id,session_id,reservation_id,owner_user_id,base_cents,owner_share_bps,owner_cents,status)
         values (%s,%s,%s,%s,2000,10000,2000,'eligible')''', (stid, sid, rid, uid))
@@ -52,6 +53,7 @@ def financial(postgres, monkeypatch):
     for module in (payments, owner_settlements, owner_payouts):
         monkeypatch.setattr(module, 'audit_event', lambda conn, action, *a, **kw: audits.append((action, kw)))
     monkeypatch.setattr(payments.notifications, 'notify', lambda *a, **kw: None)
+    monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: None)
     monkeypatch.setattr(payments, 'insert', lambda *a, **kw: None)
 
     def finish(conn, amount):

@@ -144,7 +144,7 @@ export default function Finance() {
           ...(r.status === 'approved' ? [{ id: 'refund', label: 'Reembolsar', execute: async () => {
             const max = Number(r.amount_cents) / 100;
             const v = await ask({ title: `Reembolsar ${String(r.reservation_code)}?`, label: 'Valor do reembolso (R$)', inputMode: 'decimal', minLength: 1,
-              defaultValue: max.toFixed(2).replace('.', ','), confirm: 'Continuar', message: `Pago: ${money(Number(r.amount_cents))}. Para reembolso parcial, informe um valor menor.`,
+              defaultValue: max.toFixed(2).replace('.', ','), confirm: 'Continuar', message: `Pago: ${money(Number(r.amount_cents))}. O reembolso integral cancela a reserva ainda não usada. Para reembolso parcial, informe um valor menor.`,
               validate: (x) => { const n = Number(x.replace(',', '.')); return !Number.isFinite(n) || n <= 0 ? 'Informe um valor maior que zero.' : n > max ? `O máximo é ${money(Number(r.amount_cents))}.` : null; } });
             if (v === null) return;
             const reason = await ask({ title: 'Motivo do reembolso', label: 'Motivo (registrado na auditoria)', danger: true, confirm: `Reembolsar R$ ${v}` });

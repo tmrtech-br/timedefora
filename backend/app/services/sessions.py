@@ -89,8 +89,7 @@ def prepare_session(conn, r: dict) -> dict:
 
 def _cancel_join_attempt(conn, session, connection_id, token, now):
     """Reverte apenas a primeira ativação desta tentativa, sem desfazer outra aba."""
-    current = conn.execute('select * from game_sessions where id=%s for update',
-                           (session['id'],)).fetchone()
+    current = lock_session(conn, session['id'])
     connection = conn.execute('select * from session_connections where id=%s',
                               (connection_id,)).fetchone()
     conn.execute("""update session_input_tokens set revoked_at=%s,revoke_reason='stream_unconfirmed'
@@ -100,9 +99,13 @@ def _cancel_join_attempt(conn, session, connection_id, token, now):
                     where id=%s and disconnected_at is null""", (now, connection_id))
     # O próximo join grava 'replaced' sob o mesmo lock. A limpeza preserva esse
     # motivo para impedir que uma resposta atrasada reverta a entrada da nova aba.
-    if (session['first_connected_at'] is None and current and current['status'] == 'active'
+    initial = conn.execute("""select event_type from session_events where session_id=%s
+        and event_type in ('initial_stream_pending','initial_stream_confirmed','initial_stream_cancelled')
+        order by id desc limit 1""", (session['id'],)).fetchone()
+    if (((initial and initial['event_type'] == 'initial_stream_pending')
+         or (not initial and session['first_connected_at'] is None))
+            and current and current['status'] == 'active'
             and not current.get('profile_interrupted_at') and connection
-            and connection['disconnect_reason'] != 'replaced'
             and not conn.execute('''select 1 from session_connections where session_id=%s
                                     and id<>%s and disconnected_at is null''',
                                  (session['id'], connection_id)).fetchone()):
@@ -111,6 +114,17 @@ def _cancel_join_attempt(conn, session, connection_id, token, now):
                         where id=%s""", (session['id'],))
         conn.execute('delete from session_console_outages where session_id=%s and ended_at is null',
                      (session['id'],))
+        _event(conn, session['id'], 'initial_stream_cancelled')
+        reversed_payment = conn.execute("""select status from payments where reservation_id=%s
+            and not is_duplicate and status in ('refunded','charged_back') limit 1""",
+            (session['reservation_id'],)).fetchone()
+        if reversed_payment:
+            from .payments import _close_reversed_reservation
+            reservation = conn.execute('select * from reservations where id=%s',
+                                       (session['reservation_id'],)).fetchone()
+            _close_reversed_reservation(conn, reservation,
+                'refunded' if reversed_payment['status'] == 'refunded' else 'cancelled',
+                'Pagamento revertido durante tentativa de entrada')
 
 
 def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
@@ -159,6 +173,11 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
             raise AppError(409, 'console_unavailable', r['resolution_notes'] or 'Reserva em resolução pela equipe.')
         if r['status'] not in ('confirmed', 'active'):
             raise forbidden('Reserva sem pagamento confirmado ou já encerrada.', code='reservation_not_active')
+        from .payments import full_refund_pending
+        already_connected = conn.execute("""select 1 from game_sessions where reservation_id=%s
+            and status='active' and first_connected_at is not null""", (r['id'],)).fetchone()
+        if not already_connected and full_refund_pending(conn, r['id']):
+            raise conflict('refund_in_progress', 'O reembolso integral está em processamento. Aguarde a confirmação.')
         if n < r['starts_at']:
             raise AppError(409, 'too_early', 'Sua sessão ainda não começou.', {'starts_at': r['starts_at'].isoformat()})
         if n >= r['ends_at']:
@@ -186,6 +205,8 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
                                               'console_id': r['console_id'], 'token_hash': security.sha256(token),
                                               'expires_at': r['ends_at']})
         connection = insert(conn, 'session_connections', {'session_id': s['id'], 'ip': ip, 'user_agent': (ua or '')[:300]})
+        if s['first_connected_at'] is None:
+            _event(conn, s['id'], 'initial_stream_pending')
         first_video_wait = s['first_connected_at'] is None and not get_adapter(s['adapter_method']).simulated
         if first_video_wait:
             deadline = n + timedelta(seconds=int(get_settings(conn)['console_reconnect_timeout_seconds']))
@@ -229,7 +250,7 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         raise AppError(503, 'stream_unavailable', message)
     with tx() as conn:
         # Serializa com encerramento e substituição de aba durante a chamada ao agente.
-        current = conn.execute('select * from game_sessions where id=%s for update', (s['id'],)).fetchone()
+        current = lock_session(conn, s['id'])
         n = timeutil.now()
         authorized = conn.execute('''select 1 from session_input_tokens where session_id=%s and token_hash=%s
                                      and revoked_at is null and expires_at>%s''',
@@ -238,6 +259,8 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
                     or current['contract_ends_at'] <= n or current.get('profile_interrupted_at'))
         if rejected:
             _cancel_join_attempt(conn, s, connection['id'], token, n)
+        else:
+            _event(conn, s['id'], 'initial_stream_confirmed')
     # Confirma a limpeza antes de propagar o erro ao cliente.
     if rejected:
         raise conflict('input_revoked', 'Entrada substituída ou sessão encerrada durante a conexão.')

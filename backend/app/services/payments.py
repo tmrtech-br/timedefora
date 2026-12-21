@@ -144,6 +144,52 @@ def _lock_payment_reservation(conn, payment_id):
     ).fetchone()
 
 
+def full_refund_pending(conn, reservation_id):
+    """Reserva já travada: estornos comprometidos atingem o valor integral."""
+    return bool(conn.execute('''select 1 from payments p join refunds rf on rf.payment_id=p.id
+        where p.reservation_id=%s and not p.is_duplicate and p.status='approved'
+          and rf.status in ('requested','processing','completed')
+        group by p.id, p.amount_cents
+        having sum(rf.amount_cents) >= p.amount_cents
+           and bool_or(rf.status in ('requested','processing')) limit 1''', (reservation_id,)).fetchone())
+
+
+def _has_retrying_refund(conn, reservation_id) -> bool:
+    """Indica se ainda há estorno pendente com retentativa automática ativa."""
+    return bool(conn.execute('''select 1 from payments p join refunds rf on rf.payment_id=p.id
+        where p.reservation_id=%s and not p.is_duplicate and p.status='approved'
+          and (rf.status='requested' or (rf.status='processing' and rf.attempt_until is not null))
+        limit 1''', (reservation_id,)).fetchone())
+
+
+def resolve_pending_refund_reservation(conn, r):
+    """Encaminha reserva não utilizada à equipe, preservando o compromisso de estorno."""
+    note = 'O reembolso está em análise. Fale com o suporte para resolver sua reserva.'
+    changed = conn.execute("""update reservations set status='needs_resolution', resolution_notes=%s
+        where id=%s and status in ('confirmed','active') returning id""", (note, r['id'])).fetchone()
+    if not changed:
+        return
+    scheduling.recompute_queue(conn, r['console_id'])
+    notifications.notify(conn, str(r['user_id']), 'needs_resolution', {'codigo': r['code']},
+                         dedupe=f"refund-needs-resolution:{r['id']}", link='/suporte', template='refund_resolution')
+    if _has_retrying_refund(conn, r['id']):
+        staff_payload = {
+            'incidente': 'Reserva com reembolso em retentativa',
+            'detalhe': (f"Reserva {r['code']}: o sistema continua tentando o reembolso automaticamente durante "
+                        'queda do Mercado Pago. Não estorne manualmente enquanto houver retentativa automática, '
+                        'porque isso devolveria o valor duas vezes.'),
+        }
+    else:
+        staff_payload = {
+            'incidente': 'Reserva com reembolso retido para conciliação',
+            'detalhe': (f"Reserva {r['code']}: estorno retido sem retentativa automática. Confira o reembolso "
+                        'no Mercado Pago; se não tiver sido feito, estorne manualmente no Mercado Pago. '
+                        'Após a confirmação, cancele a reserva no painel, se ainda necessário.'),
+        }
+    preparation.notify_staff(conn, 'staff_incident', staff_payload,
+                             dedupe=f"refund-resolution:{r['id']}", link='/admin/reservas')
+
+
 def apply_status(conn, payment_id, new_status: str, source: str, details: dict | None = None,
                  provider_payment_id: str | None = None, amount_cents: int | None = None, method: str | None = None,
                  approved_at=None) -> str:
@@ -219,12 +265,24 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
         notifications.notify(conn, uid, 'payment_rejected', {'jogo': r['title'], 'codigo': r['code']},
                              dedupe=f"payment_rejected:{p['id']}:{new_status}", link=f"/checkout/{r['id']}")
     elif new_status in ('refunded', 'charged_back'):
-        if not p['is_duplicate'] and r['status'] in ('confirmed', 'pending_payment'):
-            scheduling.release_reservation(conn, r, 'refunded' if new_status == 'refunded' else 'cancelled',
-                                           f'Pagamento {new_status} no provedor')
+        if new_status == 'refunded' and r['status'] == 'needs_resolution' and not p['is_duplicate']:
+            refunds = conn.execute("""select * from refunds where payment_id=%s
+                and status in ('requested','processing','completed') order by created_at, id for update""",
+                                   (p['id'],)).fetchall()
+            # A confirmação do pagamento integral só identifica o conjunto de
+            # estornos quando os valores comprometidos somam exatamente o total.
+            if sum(refund['amount_cents'] for refund in refunds) == p['amount_cents']:
+                for refund in refunds:
+                    if refund['status'] != 'completed':
+                        _finish_refund(conn, r, {**p, 'status': 'refunded'}, refund, refund['provider_refund_id'])
+            conn.execute("update reservations set status='refunded' where id=%s and status='needs_resolution'", (r['id'],))
+            r = {**r, 'status': 'refunded'}
+        if not p['is_duplicate']:
+            r = {**r, 'status': _close_reversed_reservation(
+                conn, r, 'refunded' if new_status == 'refunded' else 'cancelled', f'Pagamento {new_status} no provedor')}
         owner_settlements.refresh(conn, r['id'])      # AUD-0003: o repasse não pode seguir com pagamento revertido
         audit_event(conn, f'payment.{new_status}', 'payments', p['id'])
-        if r['status'] == 'active':
+        if not p['is_duplicate'] and r['status'] == 'active':
             # AUD-0007: a sessão em andamento NÃO é encerrada sozinha; a equipe decide (encerramento forçado existe no admin).
             audit_event(conn, 'payment.reversed_active_session', 'payments', p['id'],
                         details={'status': new_status, 'reservation_id': str(r['id'])})
@@ -334,6 +392,17 @@ def _finish_refund(conn, reservation, p, rf, pid):
     if (reservation['status'] == 'needs_resolution' and not p['is_duplicate']
             and amount_cents + done == p['amount_cents']):
         conn.execute("update reservations set status='refunded' where id=%s", (reservation['id'],))
+    if (reservation['status'] in ('pending_payment', 'confirmed', 'active')
+            and amount_cents + done == p['amount_cents'] and not p['is_duplicate']):
+        current = conn.execute('select * from reservations where id=%s', (reservation['id'],)).fetchone()
+        result = _close_reversed_reservation(conn, current, 'refunded', 'Estorno total do pagamento')
+        if result == 'active':
+            audit_event(conn, 'payment.reversed_active_session', 'payments', p['id'],
+                        details={'status': 'refunded', 'reservation_id': str(reservation['id'])})
+            preparation.notify_staff(conn, 'staff_incident', {
+                'incidente': 'Pagamento estornado com sessão em andamento',
+                'detalhe': f"Reserva {reservation['code']}. A sessão segue até o fim; confira pelo painel."},
+                dedupe=f"payment-reversed-active:{p['id']}", link='/admin/sessoes')
     owner_settlements.refresh(conn, reservation['id'])
     notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': reservation['code']},
                          dedupe=f"refund_completed:{rf['id']}", link='/pagamentos')
@@ -341,13 +410,80 @@ def _finish_refund(conn, reservation, p, rf, pid):
     return {**rf, 'status': 'completed'}
 
 
+def _close_reversed_reservation(conn, r, new_status: str, reason: str) -> str:
+    """Pagamento devolvido por inteiro: reserva ainda não usada deixa de valer. Devolve o status resultante.
+    Sessão que o jogador já conectou não é encerrada sozinha (AUD-0007)."""
+    from . import console_power, sessions
+    if r['status'] not in ('pending_payment', 'confirmed', 'active'):
+        return r['status']
+    conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
+    s = conn.execute("select * from game_sessions where reservation_id=%s and status in ('ready','active') for update",
+                     (r['id'],)).fetchone()
+    if r['status'] == 'active' and (not s or s['first_connected_at']):
+        return r['status']
+    if s:
+        sessions.end_session(conn, s, 'admin')
+    scheduling.release_reservation(conn, r, new_status, reason)
+    after_commit(conn, lambda: console_power.standby_after_cancel(r['console_id'], r['id']))
+    return new_status
+
+
 def dispatch_refunds(payment_id=None, *, limit=20):
     with tx() as conn:
+        held = conn.execute('''select rf.id from refunds rf join payments p on p.id=rf.payment_id
+            join reservations r on r.id=p.reservation_id
+            where (%s::uuid is null or p.id=%s) and rf.status='processing' and rf.attempt_until is null
+              and p.status='approved' and not p.is_duplicate and r.status in ('confirmed','active')
+              and not exists (select 1 from game_sessions s where s.reservation_id=r.id
+                              and s.status='active' and s.first_connected_at is not null)
+              and (select coalesce(sum(x.amount_cents),0) from refunds x where x.payment_id=p.id
+                   and x.status in ('requested','processing','completed')) >= p.amount_cents
+            order by rf.created_at limit %s''', (payment_id, payment_id, limit)).fetchall()
         rows = conn.execute('''select id from refunds
                                where (%s::uuid is null or payment_id=%s)
                                  and (status='requested' or (status='processing' and attempt_until <= clock_timestamp()))
                                order by created_at limit %s''', (payment_id, payment_id, limit)).fetchall()
+    for row in held:
+        try:
+            with tx() as conn:
+                candidate = conn.execute('select payment_id from refunds where id=%s', (row['id'],)).fetchone()
+                if not candidate:
+                    continue
+                reservation = _lock_payment_reservation(conn, candidate['payment_id'])
+                current = conn.execute("select 1 from refunds where id=%s and status='processing' and attempt_until is null",
+                                       (row['id'],)).fetchone()
+                if current and reservation and full_refund_pending(conn, reservation['id']):
+                    _resolve_held_reservation(conn, reservation)
+        except Exception:
+            log.exception('Falha ao encaminhar estorno retido id=%s', row['id'])
     return sum(_dispatch_refund(row['id']) for row in rows)
+
+
+def _resolve_held_reservation(conn, reservation):
+    from . import sessions
+    conn.execute('select id from consoles where id=%s for update', (reservation['console_id'],))
+    session = conn.execute("""select * from game_sessions where reservation_id=%s
+        and status in ('ready','active') for update""", (reservation['id'],)).fetchone()
+    if session and session['first_connected_at']:
+        if _has_retrying_refund(conn, reservation['id']):
+            staff_payload = {
+                'incidente': 'Reembolso em retentativa em sessão em andamento',
+                'detalhe': (f"Reserva {reservation['code']}: o sistema continua tentando o reembolso automaticamente "
+                            'durante queda do Mercado Pago; a sessão continua. Não estorne manualmente enquanto '
+                            'houver retentativa automática, porque isso devolveria o valor duas vezes.'),
+            }
+        else:
+            staff_payload = {
+                'incidente': 'Reembolso sem confirmação em sessão em andamento',
+                'detalhe': (f"Reserva {reservation['code']}: estorno retido sem retentativa automática; confira no "
+                            'Mercado Pago e estorne manualmente apenas se não tiver sido feito. A sessão continua.'),
+            }
+        preparation.notify_staff(conn, 'staff_incident', staff_payload,
+                                 dedupe=f"refund-resolution:{reservation['id']}", link='/admin/sessoes')
+    else:
+        resolve_pending_refund_reservation(conn, reservation)
+        if session:
+            sessions.end_session(conn, session, 'admin')
 
 
 def _hold_reversed_refund(conn, p, rf, *, sent=False, pid=None, own_unsent=False):
@@ -360,6 +496,12 @@ def _hold_reversed_refund(conn, p, rf, *, sent=False, pid=None, own_unsent=False
                  (status, reason, pid, rf['id']))
     if status == 'failed':
         owner_settlements.refresh(conn, p['reservation_id'])
+    else:
+        reservation = conn.execute('select code from reservations where id=%s', (p['reservation_id'],)).fetchone()
+        preparation.notify_staff(conn, 'staff_incident', {
+            'incidente': 'Estorno retido para conciliação',
+            'detalhe': f"Reserva {reservation['code']}: confira o pagamento e o estorno {rf['id']} no Mercado Pago antes de qualquer ação."},
+            dedupe=f"refund-unconfirmed:{rf['id']}", link='/admin/financeiro')
     audit_event(conn, 'refund.payment_reversed', 'refunds', rf['id'], reason=reason,
                 details={'payment_status': p['status'], 'refund_status': status,
                          'idempotency_key': f"refund-{rf['id']}"})
@@ -402,8 +544,7 @@ def _dispatch_refund(refund_id):
         pid = provider.refund(p['provider_payment_id'] or str(p['id']), rf['amount_cents'], f"refund-{rf['id']}")
     except AppError as error:
         with tx() as conn:
-            if error.code == 'mp_refund_error':
-                _lock_payment_reservation(conn, p['id'])
+            reservation = _lock_payment_reservation(conn, p['id'])
             updated = conn.execute(
                 '''update refunds set status=%s, error=%s where id=%s and attempt_until=%s returning id''',
                 ('failed' if error.code == 'mp_refund_error' else 'processing',
@@ -411,19 +552,47 @@ def _dispatch_refund(refund_id):
             ).fetchone()
             if error.code == 'mp_refund_error' and updated:
                 owner_settlements.refresh(conn, p['reservation_id'])
-            if error.code == 'mp_refund_unknown':
-                # Sem coluna nova: idade do compromisso limita os replays de
-                # respostas não confirmadas, preservando linha/chave/saldo.
-                held = conn.execute('''update refunds set attempt_until=null, error=%s
+                if reservation and reservation['status'] == 'needs_resolution':
+                    conn.execute("""update reservations set resolution_notes=%s
+                        where id=%s and status='needs_resolution'""",
+                        ('O reembolso foi recusado pelo provedor. Fale com o suporte para remarcar ou solicitar reembolso.',
+                         reservation['id']))
+                    preparation.notify_staff(conn, 'staff_incident', {
+                        'incidente': 'Reembolso recusado pelo provedor',
+                        'detalhe': f"Reserva {reservation['code']}: confira a recusa e ajude o cliente a remarcar ou solicitar reembolso."},
+                        dedupe=f"refund-rejected:{rf['id']}", link='/admin/reservas')
+            if error.code in ('mp_refund_unknown', 'mp_unreachable'):
+                # Falha de comunicação continua tentando com a mesma chave;
+                # resposta ambígua exige conciliação antes de outro envio.
+                held = conn.execute('''update refunds set attempt_until=case when %s then null
+                                      else clock_timestamp() + interval '5 minutes' end, error=%s
                     where id=%s and status='processing' and attempt_until=%s
                       and created_at <= clock_timestamp() - interval '15 minutes'
                     returning id''',
-                    ('Resultado não confirmado após idade máxima de 15 minutos; conciliação manual necessária.',
+                    (error.code == 'mp_refund_unknown',
+                     'Resultado não confirmado após 15 minutos; equipe deve conferir o estorno.',
                      rf['id'], rf['attempt_until'])).fetchone()
                 if held:
                     audit_event(conn, 'refund.reconciliation_required', 'refunds', rf['id'],
                                 reason='Resposta do provedor não confirmada; idade máxima excedida.',
                                 details={'max_age_minutes': 15, 'idempotency_key': f"refund-{rf['id']}"})
+                    if error.code == 'mp_refund_unknown':
+                        preparation.notify_staff(conn, 'staff_incident', {
+                            'incidente': 'Estorno retido sem confirmação do provedor',
+                            'detalhe': (f"Reserva {reservation['code']}: o estorno {rf['id']} foi retido sem "
+                                        'retentativa automática. Confira no Mercado Pago; se não tiver sido feito, '
+                                        'estorne manualmente no Mercado Pago.')},
+                            dedupe=f"refund-unconfirmed:{rf['id']}", link='/admin/financeiro')
+                    else:
+                        preparation.notify_staff(conn, 'staff_incident', {
+                            'incidente': 'Estorno em retentativa (Mercado Pago indisponível)',
+                            'detalhe': (f"Reserva {reservation['code']}: o sistema continua tentando o estorno "
+                                        f"{rf['id']} automaticamente durante queda do Mercado Pago. Não estorne "
+                                        'manualmente enquanto houver retentativa automática, porque isso devolveria '
+                                        'o valor duas vezes.')},
+                            dedupe=f"refund-retrying:{rf['id']}", link='/admin/financeiro')
+                    if reservation and full_refund_pending(conn, reservation['id']):
+                        _resolve_held_reservation(conn, reservation)
         return False
 
     try:
@@ -445,6 +614,7 @@ def _dispatch_refund(refund_id):
 def _complete_dispatched_refund(payment_id, rf, pid):
     """Repete só a conclusão em transação nova; não repete a chamada ao provedor."""
     with tx() as conn:
+        maintenance.lock(conn, shared=True)
         reservation = _lock_payment_reservation(conn, payment_id)
         if not reservation:
             return False

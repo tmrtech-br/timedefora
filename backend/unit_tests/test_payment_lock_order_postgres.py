@@ -56,7 +56,7 @@ def postgres():
                     amount_cents integer, requested_by uuid, reason text, attempt_until timestamptz,
                     provider_refund_id text, completed_at timestamptz, error text
                 );
-                create table game_sessions (reservation_id uuid, status text);
+                create table game_sessions (reservation_id uuid, status text, first_connected_at timestamptz);
                 create table reservation_holds (reservation_id uuid, released_at timestamptz, release_reason text);
                 create table coupon_redemptions (reservation_id uuid, status text);
                 insert into games values (1, 'Jogo');
