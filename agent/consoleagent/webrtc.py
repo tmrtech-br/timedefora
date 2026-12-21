@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import weakref
 import asyncio
+import contextlib
 import fractions
 import logging
 import math
@@ -892,6 +893,7 @@ class WebRtcHub:
         self.prefer_h264 = prefer_h264
         self.peers: dict[str, dict] = {}
         self._closing: dict[str, list[dict]] = {}
+        self._reserved_closes = 0
         # Locais de answer mantêm o lock vivo, inclusive enquanto aguardam a vez.
         self._negotiating = weakref.WeakValueDictionary()
         self.max_kbps = max_kbps
@@ -928,12 +930,7 @@ class WebRtcHub:
             else:
                 host_sample = await n12_host_sample()
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())
-        async with lock:
-            stuck = self.stuck()
-            if stuck and not (admitted and self._can_readmit(console_id)):
-                error = WebRtcUnavailable(REFUSAL)
-                error.code = 'agent_restart_pending'
-                raise error
+        async with lock, self._readmission(console_id, admitted) as stuck:
             n12_context = None
             n12_slot = None
             if getattr(n12, 'enabled', False) is True:
@@ -1648,10 +1645,27 @@ class WebRtcHub:
         return (not entry.get('peer_close_terminal') and not entry.get('transport_disposal_terminal')
                 and task is not None and task.done() and not task.cancelled() and task.exception() is None)
 
-    def _can_readmit(self, console_id) -> bool:
-        """Religar não pode acumular pares presos (encoder/NVENC) sem limite."""
-        pending = sum(1 for rows in self._closing.values() for e in rows if not self._close_finished(e))
-        return pending + (console_id in self.peers) <= self.MAX_STUCK_CLOSES
+    @contextlib.asynccontextmanager
+    async def _readmission(self, console_id, admitted):
+        """Com fechamento preso, religar não pode acumular pares presos (encoder/NVENC) sem limite.
+
+        O teto é do processo: cada negociação reserva o que ainda pode vir a ficar preso (o par
+        atual e o novo, se ela falhar). Conferência e reserva não têm await entre si.
+        """
+        stuck = self.stuck()
+        cost = 0
+        if stuck:
+            pending = sum(1 for rows in self._closing.values() for e in rows if not self._close_finished(e))
+            cost = 1 + (console_id in self.peers)
+            if not admitted or pending + self._reserved_closes + cost > self.MAX_STUCK_CLOSES:
+                error = WebRtcUnavailable(REFUSAL)
+                error.code = 'agent_restart_pending'
+                raise error
+        self._reserved_closes += cost
+        try:
+            yield stuck
+        finally:
+            self._reserved_closes -= cost
 
     def stuck(self) -> list:
         """Consoles com fechamento além do limite e ainda não concluído."""

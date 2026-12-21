@@ -63,14 +63,49 @@ async def test_hub_accepts_only_the_admitted_session_and_limits_accumulation():
     assert refused.value.code == 'agent_restart_pending'
     assert await hub.answer('console', 'player', {'sdp': ''}, link, admitted=True) == ANSWER
 
-    hub._closing['console'] = [stuck_entry(), stuck_entry()]
-    hub.peers['console'] = {'session_id': 'player'}      # a oferta nova ainda fecharia este
+    hub._closing['console'] = [stuck_entry()]
+    hub.peers['console'] = {'session_id': 'player'}      # a oferta nova fecharia este e, se falhar, o novo
     assert await hub.answer('console', 'player', {'sdp': ''}, link, admitted=True) == ANSWER
-    hub._closing['other'] = [stuck_entry('x')]           # o limite é do processo inteiro
+    hub._closing['other'] = [stuck_entry('x'), stuck_entry('y')]  # o limite é do processo inteiro
     with pytest.raises(WebRtcUnavailable) as refused:
         await hub.answer('console', 'player', {'sdp': ''}, link, admitted=True)
     assert refused.value.code == 'agent_restart_pending'
     assert hub.peers['console'] == {'session_id': 'player'}  # recusa não fecha o par atual
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('playing,accepted', [(True, 1), (False, 2)])
+@pytest.mark.parametrize('fails', [False, True])
+async def test_limit_holds_with_consoles_readmitting_in_parallel(playing, accepted, fails):
+    hub = WebRtcHub()
+    hub._closing['preso'] = [stuck_entry('x')]
+    consoles = [f'console-{i}' for i in range(4)]
+    if playing:
+        hub.peers.update({c: {'session_id': c} for c in consoles})
+
+    async def negotiate(console_id, session_id, *args, **kwargs):
+        await asyncio.sleep(0)                            # as outras negociações entram aqui
+        if console_id in hub.peers:                       # o par anterior trava ao fechar
+            hub.peers.pop(console_id)
+            hub._closing.setdefault(console_id, []).append(stuck_entry(session_id))
+        hub.peers[console_id] = {'session_id': session_id}
+        await asyncio.sleep(.01)
+        if fails:
+            raise RuntimeError('negociação falhou')
+        return ANSWER
+
+    async def close(console_id, session_id=None):         # o par recém-criado também trava
+        hub._closing.setdefault(console_id, []).append(hub.peers.pop(console_id))
+        hub._closing[console_id][-1]['close_stuck'] = True
+
+    hub._answer, hub.close = negotiate, close
+    link = Mock(n12_auto_video=None)
+    results = await asyncio.gather(*(hub.answer(c, c, {'sdp': ''}, link, admitted=True) for c in consoles),
+                                   return_exceptions=True)
+    refused = [r for r in results if isinstance(r, WebRtcUnavailable)]
+    assert len(results) - len(refused) == accepted
+    assert sum(len(rows) for rows in hub._closing.values()) <= hub.MAX_STUCK_CLOSES
+    assert hub._reserved_closes == 0
 
 
 @pytest.mark.asyncio

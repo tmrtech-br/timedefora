@@ -712,10 +712,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             share_enabled = isinstance(policy, dict) and policy.get('share_button_enabled') is True
             on_input = r.bind_input_channel(sid, share_button_enabled=share_enabled,
                                             generation=generation if options else None)
-            if hub.stuck():
-                options['admitted'] = True      # sid conferido acima contra a sessão ativa
+            # admitted: sid conferido acima contra a sessão ativa; o hub só usa com fechamento preso.
             answer, msg = await hub.answer(console_id, sid, offer, r.link,
-                                           on_input=on_input, **options)
+                                           on_input=on_input, admitted=True, **options)
         except WebRtcUnavailable as e:
             log.warning('Falha ao negociar WebRTC: %s', e)
             return _result(False, str(e), 'degraded', {'code': e.code} if getattr(e, 'code', None) else None)
