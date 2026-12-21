@@ -1,12 +1,20 @@
-"""Repasse ao proprietário: 10 min após sessão sem problemas → agendado → pagamento manual → pago."""
+"""Repasse ao proprietário: 24 horas após sessão sem problemas → pagamento manual → pago."""
 from datetime import timedelta
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from app import worker
 from app.core.db import one, tx
 
 from conftest import enrollment_payload, admin_api, at, login, make_user, pay, reserve
+
+
+def _real_sale(rid):
+    """Marca proveniência real simulada apenas no banco descartável."""
+    with tx() as conn:
+        conn.execute("update payments set provider='mercadopago',provider_environment='live',created_at=%s where reservation_id=%s", (at(2, 8), rid))
+        conn.execute("insert into global_settings(key,value) values ('payments_real_since',%s) on conflict (key) do update set value=excluded.value", (Jsonb(at(2, 7).isoformat()),))
 
 
 def _console_do_dono(world, owner, with_destination=True):
@@ -55,13 +63,14 @@ def test_estorno_interno_de_excedente_preserva_repasse(world, freeze, paid):
         assert after == {'status': 'paid' if paid else 'eligible', 'owner_cents': settlement['owner_cents']}
 
 
-def test_repasse_agendado_10_min_e_pago_manual(world, freeze):
+def test_repasse_agendado_24_horas_e_pago_manual(world, freeze):
     owner = make_user('dono_repasse', roles=('client', 'owner'))
     dono = _console_do_dono(world, owner)
     freeze(at(2, 8, 0))
     player = login(make_user('jogador_repasse'))
     rid = reserve(player, world, 10).json()['id']
     assert pay(player, rid).status_code == 200
+    _real_sale(rid)
     worker.tick()
     j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
     freeze(at(2, 8, 5))
@@ -69,11 +78,11 @@ def test_repasse_agendado_10_min_e_pago_manual(world, freeze):
     with tx() as conn:
         st = one(conn, 'select * from owner_settlements where reservation_id=%s', (rid,))
     assert st['status'] == 'eligible' and st['owner_cents'] > 0
-    freeze(at(2, 8, 10))                                   # 5 min depois: ainda não
+    freeze(at(3, 8, 4))                                    # 23h59 depois: ainda não
     worker.tick()
     with tx() as conn:
         assert one(conn, 'select count(*) n from owner_payouts', ())['n'] == 0
-    freeze(at(2, 8, 16))                                   # 11 min depois do fim: agenda e manda para pagamento manual
+    freeze(at(3, 8, 5))                                    # 24h depois: agenda para pagamento manual
     worker.tick()
     with tx() as conn:
         po = one(conn, 'select * from owner_payouts where settlement_id=%s', (st['id'],))
@@ -98,11 +107,12 @@ def test_repasse_espera_destino_cadastrado(world, freeze):
     player = login(make_user('jogador_sem_pix'))
     rid = reserve(player, world, 10).json()['id']
     pay(player, rid)
+    _real_sale(rid)
     worker.tick()
     j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
     freeze(at(2, 8, 5))
     player.post(f"/sessions/{j['session_id']}/end")
-    freeze(at(2, 8, 20))
+    freeze(at(3, 8, 6))
     worker.tick()
     with tx() as conn:
         assert one(conn, 'select status from owner_payouts', ())['status'] == 'waiting_destination'
@@ -121,11 +131,12 @@ def test_repasse_sandbox_paga_e_envia_email_da_venda(world, freeze):
     player = login(make_user('jogador_sandbox'))
     rid = reserve(player, world, 10).json()['id']
     assert pay(player, rid).status_code == 200
+    _real_sale(rid)
     worker.tick()
     j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
     freeze(at(2, 8, 5))
     assert player.post(f"/sessions/{j['session_id']}/end").status_code == 200
-    freeze(at(2, 8, 16))
+    freeze(at(3, 8, 6))
     worker.tick()
     with tx() as conn:
         po = one(conn, 'select p.* from owner_payouts p join owner_settlements s on s.id=p.settlement_id where s.reservation_id=%s', (rid,))
@@ -159,11 +170,12 @@ def _repasse_agendado(world, freeze, nome):
     player = login(make_user(f'jogador_{nome}'))
     rid = reserve(player, world, 10).json()['id']
     assert pay(player, rid).status_code == 200
+    _real_sale(rid)
     worker.tick()
     j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
     freeze(at(2, 8, 5))
     assert player.post(f"/sessions/{j['session_id']}/end").status_code == 200
-    freeze(at(2, 8, 16))
+    freeze(at(3, 8, 6))
     worker.tick()
     with tx() as conn:
         st = one(conn, 'select * from owner_settlements where reservation_id=%s', (rid,))

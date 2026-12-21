@@ -93,3 +93,16 @@ def test_search_caps_number_of_attempts(monkeypatch):
     with pytest.raises(AppError) as error:
         MercadoPagoProvider().search_payment_ids('ref')
     assert error.value.code == 'mp_search_too_large'
+
+
+def test_account_money_is_accepted_without_being_reclassified_as_pix(monkeypatch):
+    monkeypatch.setattr(settings, 'mp_env', 'test')
+    monkeypatch.setattr(settings, 'mp_access_token', 'mock')
+    class Response:
+        status_code = 200
+        def json(self):
+            return {'id': 42, 'status': 'approved', 'external_reference': 'p', 'transaction_amount': 10,
+                    'payment_type_id': 'account_money', 'live_mode': False}
+    monkeypatch.setattr(payment_providers.httpx, 'get', lambda *a, **kw: Response())
+    payment = MercadoPagoProvider().get_payment('42')
+    assert payment.status == 'approved' and payment.method == 'unknown' and payment.amount_cents == 1000

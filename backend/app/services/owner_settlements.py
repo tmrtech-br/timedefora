@@ -25,7 +25,7 @@ def refresh(conn, reservation_id) -> None:
     conn.execute('''select p.id from owner_payouts p
                     join owner_settlements st on st.id=p.settlement_id
                     where st.reservation_id=%s for update of p''', (reservation_id,)).fetchall()
-    previous = one(conn, 'select id, status, owner_cents from owner_settlements where reservation_id=%s for update',
+    previous = one(conn, 'select id, status, owner_cents, hold_reason from owner_settlements where reservation_id=%s for update',
                    (reservation_id,))
     refunded = one(conn, '''
         select coalesce(sum(rf.amount_cents),0) refunded_cents
@@ -113,17 +113,21 @@ def refresh(conn, reservation_id) -> None:
             amount = min(amount, *amounts)
         if not amount:
             status = 'cancelled'
-    if previous and previous['status'] == status and previous['owner_cents'] == amount:
+    hold_reason = None
+    if not total and base > 0 and status == 'eligible':
+        status = 'held'
+        hold_reason = 'Cupom integral, sem pagamento no provedor; revisão humana necessária.'
+    if previous and previous['status'] == status and previous['owner_cents'] == amount and previous.get('hold_reason') == hold_reason:
         owner_payouts.cancel_stale(conn, settlement_id=previous['id'])
         return
     row = one(conn, '''
         insert into owner_settlements(session_id, reservation_id, owner_user_id, base_cents,
-                                      owner_share_bps, owner_cents, status)
-        values (%s,%s,%s,%s,%s,%s,%s)
+                                      owner_share_bps, owner_cents, status, hold_reason)
+        values (%s,%s,%s,%s,%s,%s,%s,%s)
         on conflict (reservation_id) do update
-        set base_cents=excluded.base_cents, owner_cents=excluded.owner_cents, status=excluded.status, updated_at=now()
+        set base_cents=excluded.base_cents, owner_cents=excluded.owner_cents, status=excluded.status, hold_reason=excluded.hold_reason, updated_at=now()
         returning id
-    ''', (session['id'], reservation_id, reservation['owner_user_id'], base, share, amount, status))
+    ''', (session['id'], reservation_id, reservation['owner_user_id'], base, share, amount, status, hold_reason))
     audit_event(conn, 'owner.settlement_changed', 'owner_settlements', row['id'],
                 details={'reservation_id': str(reservation_id), 'session_id': str(session['id']),
                          'from': previous['status'] if previous else None, 'to': status,

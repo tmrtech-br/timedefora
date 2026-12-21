@@ -26,7 +26,7 @@ from ..core.db import after_commit, audit_event, insert, tx
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
 from . import legal, maintenance, notifications, owner_settlements, preparation, scheduling
 from .payment_providers import get_provider
-from .settings_store import get_settings
+from .settings_store import get_settings, without_settings_snapshot
 
 FINAL = {'approved', 'rejected', 'cancelled', 'expired', 'refunded', 'charged_back'}
 log = logging.getLogger(__name__)
@@ -79,8 +79,12 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
             return {'free': True, 'status': outcome}
         existing = conn.execute("""select * from payments where reservation_id=%s and method=%s and status in ('created','pending')
                                    order by created_at desc limit 1""", (r['id'], method)).fetchone()
-        if ((existing and existing['provider'] == 'mercadopago') or (not existing and settings.payment_provider == 'mercadopago')) and settings.mp_env == 'live':
-            raise AppError(503, 'mp_live_disabled', 'Pagamentos reais ainda não estão habilitados.')
+        with without_settings_snapshot():
+            live_enabled = get_settings(conn).get('payments_live') is True
+        target_provider = existing['provider'] if existing else settings.payment_provider
+        is_live = target_provider == 'mercadopago' and settings.mp_env == 'live'
+        if is_live != live_enabled:
+            raise AppError(503, 'mp_live_disabled', 'O ambiente de pagamentos não corresponde à configuração ativa.')
         if existing and existing['checkout_url']:
             if existing['provider'] == 'mercadopago' and existing.get('provider_environment') != settings.mp_env:
                 raise conflict('mp_environment_mismatch', 'O ambiente deste checkout não foi confirmado.')
@@ -96,6 +100,8 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
                 'reservation_id': r['id'], 'user_id': user.user_id, 'provider': provider.name, 'method': method,
                 'amount_cents': r['total_cents'], 'idempotency_key': f"res-{r['id']}-{method}-{attempt + 1}",
                 'expires_at': r['hold_expires_at']})
+        if is_live:
+            provider.live_authorized = True
         claim = conn.execute('''update payments set checkout_attempt_until=clock_timestamp() + interval '60 seconds'
                                 where id=%s and status='created'
                                   and (checkout_attempt_until is null or checkout_attempt_until <= clock_timestamp())
@@ -111,6 +117,11 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
                          (p['id'], lease))
         raise
     with tx() as conn:
+        maintenance.lock(conn, shared=True)
+        with without_settings_snapshot():
+            still_live = get_settings(conn).get('payments_live') is True
+        if still_live != is_live:
+            raise conflict('checkout_changed', 'O ambiente de pagamentos mudou durante o checkout.')
         current = conn.execute('select * from reservations where id=%s for update', (reservation_id,)).fetchone()
         if (current['status'] != 'pending_payment' or current['hold_expires_at'] <= timeutil.now()
                 or not scheduling.physical_slot_available(conn, reservation_id)):

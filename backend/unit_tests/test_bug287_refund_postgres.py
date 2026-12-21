@@ -17,6 +17,7 @@ def financial(postgres, monkeypatch):
     monitor, transaction = postgres
     monitor.execute('''
         alter table refunds add column created_at timestamptz default now(), add column cancellation_request_id uuid;
+        alter table payments add column created_at timestamptz default now();
         alter table game_sessions add column id uuid, add column ended_at timestamptz,
             add column end_reason text;
         create table service_incidents (reservation_id uuid, resolved_at timestamptz,
@@ -25,20 +26,22 @@ def financial(postgres, monkeypatch):
         create table owner_settlements (id uuid primary key default gen_random_uuid(),
             session_id uuid, reservation_id uuid unique, owner_user_id uuid,
             base_cents integer, owner_share_bps integer, owner_cents integer,
-            status text, updated_at timestamptz);
+            status text, updated_at timestamptz, hold_reason text);
         create table owner_payouts (id uuid primary key, settlement_id uuid unique,
             owner_user_id uuid, amount_cents integer check (amount_cents>0), status text,
             scheduled_for timestamptz, updated_at timestamptz, last_error text,
             proof_url text, notes text);
         create table owner_payout_destinations (user_id uuid);
+        create table global_settings (key text primary key, value jsonb);
+        insert into global_settings values ('payments_real_since', '"2020-01-01T00:00:00Z"');
     ''')
     rid, pid, sid, stid, poid, uid = [uuid4() for _ in range(6)]
     monitor.execute('''insert into reservations
         (id,user_id,status,code,owner_user_id,owner_share_bps,total_cents)
         values (%s,%s,'completed','BUG287',%s,10000,2000)''', (rid, uid, uid))
-    monitor.execute('''insert into payments (id,reservation_id,user_id,status,amount_cents)
-        values (%s,%s,%s,'approved',2000)''', (pid, rid, uid))
-    monitor.execute("insert into game_sessions values (%s,'completed',%s,now(),'completed')", (rid, sid))
+    monitor.execute('''insert into payments (id,reservation_id,user_id,status,amount_cents,provider,provider_environment)
+        values (%s,%s,%s,'approved',2000,'mercadopago','live')''', (pid, rid, uid))
+    monitor.execute("insert into game_sessions values (%s,'completed',%s,now()-interval '2 days','completed')", (rid, sid))
     monitor.execute('''insert into owner_settlements
         (id,session_id,reservation_id,owner_user_id,base_cents,owner_share_bps,owner_cents,status)
         values (%s,%s,%s,%s,2000,10000,2000,'eligible')''', (stid, sid, rid, uid))
@@ -208,7 +211,6 @@ def test_refund_serializes_manual_payment_and_uses_new_amount(financial, monkeyp
 def test_refund_nowait_retries_completion_or_resumes_later(financial, monkeypatch, persistent):
     f = financial
     refund_id = uuid4()
-    f.monitor.execute("update payments set provider='simulated'")
     f.monitor.execute('''insert into refunds (id,payment_id,status,amount_cents,reason)
         values (%s,%s,'requested',1000,'BUG287 R3')''', (refund_id, f.pid))
     calls, refunded_keys, attempts = [], set(), []
@@ -276,7 +278,6 @@ def test_refund_nowait_retries_completion_or_resumes_later(financial, monkeypatc
 def test_approved_cancellation_holds_settlement_after_refund_fails(financial, monkeypatch):
     f = financial
     refund_id = uuid4()
-    f.monitor.execute("update payments set provider='simulated'")
     f.monitor.execute("insert into cancellation_requests (reservation_id, status) values (%s, 'approved')", (f.rid,))
     f.monitor.execute('''insert into refunds (id,payment_id,status,amount_cents,reason)
         values (%s,%s,'requested',2000,'Card 424')''', (refund_id, f.pid))

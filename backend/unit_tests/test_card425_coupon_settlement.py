@@ -31,8 +31,10 @@ def _refresh(monkeypatch, *, price=2000, total=1500, coupon='c', refunded=0, pay
     monkeypatch.setattr(owner_settlements, 'audit_event', lambda *a, **kw: None)
     monkeypatch.setattr(owner_payouts, 'cancel_stale', lambda *a, **kw: 0)
     owner_settlements.refresh(SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchall=lambda: [])), 'r')
-    base, share, amount, status = writes[-1][-4:]
+    base, share, amount, status, hold_reason = writes[-1][-5:]
     assert share == 3000
+    if total == 0 and coupon and base:
+        assert hold_reason == 'Cupom integral, sem pagamento no provedor; revisão humana necessária.'
     return base, amount, status
 
 
@@ -46,8 +48,8 @@ def _refresh(monkeypatch, *, price=2000, total=1500, coupon='c', refunded=0, pay
     # Sem cupom nada muda, inclusive a reposição gratuita (total zero, sem cupom).
     ({'coupon': None, 'total': 2000, 'refunded': 1000}, (2000, 300, 'eligible')),
     ({'coupon': None, 'total': 0, 'payment': False}, (0, 0, 'cancelled')),
-    # Cupom de 100% anterior à trava: não há pagamento a esperar.
-    ({'total': 0, 'payment': False}, (2000, 600, 'eligible')),
+    # Cupom integral anterior à trava mantém valor cheio e fica em revisão.
+    ({'total': 0, 'payment': False}, (2000, 600, 'held')),
 ])
 def test_base_do_repasse(monkeypatch, kwargs, expected):
     assert _refresh(monkeypatch, **kwargs) == expected

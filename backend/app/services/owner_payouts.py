@@ -20,7 +20,14 @@ from . import notifications
 from .settings_store import get_settings
 
 log = logging.getLogger('locaplay.payouts')
-PAYOUT_DELAY = timedelta(minutes=10)
+PAYOUT_DELAY = timedelta(hours=24)
+
+# Proveniência comprovada e data de corte são obrigatórias em todos os caminhos.
+REAL_SETTLEMENT = """exists (select 1 from payments pm
+    where pm.reservation_id=st.reservation_id and not pm.is_duplicate
+      and pm.provider='mercadopago' and pm.provider_environment='live'
+      and pm.created_at >= coalesce((select (value #>> '{}')::timestamptz
+          from global_settings where key='payments_real_since'), 'infinity'::timestamptz))"""
 
 
 class ManualProvider:
@@ -64,10 +71,11 @@ def destination(conn, owner_user_id) -> dict | None:
 def schedule_due(conn, n=None) -> int:
     """Cria o repasse das apurações liberadas cujo atraso já passou (uma vez por apuração)."""
     n = n or timeutil.now()
-    rows = conn.execute('''
+    rows = conn.execute(f'''
         select st.id, st.owner_user_id, st.owner_cents, s.ended_at from owner_settlements st
         join game_sessions s on s.id=st.session_id
         where st.status='eligible' and st.owner_cents > 0 and s.ended_at <= %s
+          and {REAL_SETTLEMENT}
           and not exists (select 1 from owner_payouts p where p.settlement_id=st.id)
         for update of st skip locked''', (n - PAYOUT_DELAY,)).fetchall()
     for st in rows:
@@ -86,18 +94,18 @@ def cancel_stale(conn, n=None, *, settlement_id=None) -> int:
     - repasse cancelado cuja apuração voltou a ser elegível: reativa com o valor atual."""
     n = n or timeutil.now()
     changed = 0
-    cancelled = conn.execute("""
+    cancelled = conn.execute(f"""
         update owner_payouts p set status='cancelled', updated_at=%s,
                last_error='Apuração alterada depois do agendamento; repasse cancelado.'
         from owner_settlements st
         where st.id=p.settlement_id and (%s::uuid is null or st.id=%s)
           and p.status in ('scheduled','waiting_destination','awaiting_manual','failed')
-          and (st.status<>'eligible' or st.owner_cents<=0)
+          and (st.status<>'eligible' or st.owner_cents<=0) and {REAL_SETTLEMENT}
         returning p.id, p.amount_cents, p.settlement_id""", (n, settlement_id, settlement_id)).fetchall()
     for r in cancelled:
         audit_event(conn, 'owner.payout_cancelled', 'owner_payouts', r['id'],
                     details={'amount_cents': r['amount_cents'], 'settlement_id': str(r['settlement_id'])})
-    adjusted = conn.execute("""
+    adjusted = conn.execute(f"""
         update owner_payouts p set amount_cents=st.owner_cents, updated_at=%s,
                status=case when p.status='cancelled' then
                       (case when exists (select 1 from owner_payout_destinations d where d.user_id=p.owner_user_id)
@@ -109,7 +117,7 @@ def cancel_stale(conn, n=None, *, settlement_id=None) -> int:
         where st.id=p.settlement_id and (%s::uuid is null or st.id=%s)
           and st.status='eligible' and st.owner_cents>0
           and p.status in ('scheduled','waiting_destination','awaiting_manual','failed','cancelled')
-          and (p.amount_cents<>st.owner_cents or p.status='cancelled')
+          and (p.amount_cents<>st.owner_cents or p.status='cancelled') and {REAL_SETTLEMENT}
         returning p.id, p.amount_cents, p.status""", (n, n, settlement_id, settlement_id)).fetchall()
     for r in adjusted:
         audit_event(conn, 'owner.payout_adjusted', 'owner_payouts', r['id'],
@@ -126,10 +134,14 @@ def dispatch(conn, n=None) -> int:
     n = n or timeutil.now()
     cancel_stale(conn, n)
     # Proprietário cadastrou o destino depois: o repasse volta para a fila de envio.
-    conn.execute('''update owner_payouts p set status='scheduled', destination_kind=d.kind, destination_masked=d.masked, updated_at=%s
-                    from owner_payout_destinations d where d.user_id=p.owner_user_id and p.status='waiting_destination' ''', (n,))
-    rows = conn.execute("select * from owner_payouts where status='scheduled' and scheduled_for <= %s for update skip locked",
-                        (n,)).fetchall()
+    conn.execute(f'''update owner_payouts p set status='scheduled', destination_kind=d.kind, destination_masked=d.masked, updated_at=%s
+                    from owner_payout_destinations d, owner_settlements st where d.user_id=p.owner_user_id
+                    and st.id=p.settlement_id and p.status='waiting_destination' and {REAL_SETTLEMENT}''', (n,))
+    rows = conn.execute(f"""select p.* from owner_payouts p
+        join owner_settlements st on st.id=p.settlement_id
+        join game_sessions s on s.id=st.session_id
+        where p.status='scheduled' and p.scheduled_for <= %s and s.ended_at <= %s and {REAL_SETTLEMENT}
+        for update of p skip locked""", (n, n - PAYOUT_DELAY)).fetchall()
     prov = provider(conn)
     for p in rows:
         # Uma conciliação iniciada antes do commit do estorno pode ter lido
@@ -186,6 +198,10 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
         raise conflict('no_destination', 'O proprietário ainda não cadastrou Pix ou conta bancária.')
     if p['status'] == 'cancelled':
         raise conflict('payout_cancelled', 'Este repasse foi cancelado porque a apuração mudou.')
+    ready = conn.execute(f'''select 1 from owner_settlements st join game_sessions s on s.id=st.session_id
+                            where st.id=%s and s.ended_at <= %s and {REAL_SETTLEMENT}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY)).fetchone()
+    if not ready:
+        raise conflict('payout_unavailable', 'Repasse indisponível: confira a origem do pagamento e o prazo de 24 horas.')
     st = conn.execute('select status, owner_cents from owner_settlements where id=%s for update', (p['settlement_id'],)).fetchone()
     if not st or st['status'] != 'eligible' or st['owner_cents'] != p['amount_cents']:
         # Não paga um valor desatualizado; o próximo ciclo do worker cancela o repasse e gera o novo, se couber.

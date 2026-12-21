@@ -46,7 +46,7 @@ def test_refresh_net_completed_refunds(monkeypatch, refunds, share, approved, ex
     conn = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchall=lambda: []))
     owner_settlements.refresh(conn, 'r')
     if writes:
-        assert writes[-1][-2:] == (expected, status)
+        assert writes[-1][-3:] == (expected, status, None)
         assert audits[-1]['details']['owner_cents'] == expected
     else:
         assert expected == 2000 and status == 'eligible'
@@ -89,7 +89,7 @@ def test_dispatch_revalidates_locked_settlement_before_provider(monkeypatch, set
     def execute(query, args):
         if 'where id=%s for update' in query:
             return SimpleNamespace(fetchone=lambda: settlement)
-        if query.startswith('select * from owner_payouts'):
+        if query.startswith('select p.* from owner_payouts'):
             return SimpleNamespace(fetchall=lambda: [payout])
         return SimpleNamespace()
 

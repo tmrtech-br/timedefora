@@ -42,11 +42,12 @@ export default function Finance() {
   const today = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
   const [from, setFrom] = useState(today.slice(0, 8) + '01');
   const [to, setTo] = useState(today);
+  const [view, setView] = useState<'real' | 'test'>('real');
   const rangeErr = !from || !to ? 'Informe as duas datas.' : from > to ? 'A data inicial não pode ser maior que a data final.' : '';
-  const range = rangeErr ? '' : `date_from=${new Date(from + 'T00:00:00-03:00').toISOString()}&date_to=${new Date(to + 'T23:59:59-03:00').toISOString()}`;
+  const range = rangeErr ? '' : `date_from=${new Date(from + 'T00:00:00-03:00').toISOString()}&date_to=${new Date(to + 'T23:59:59-03:00').toISOString()}&view=${view}`;
   const sum = useApi<Sum>(rangeErr ? null : `/admin/reports/summary?${range}`);
-  const pays = useApi<R[]>('/admin/payments');
-  const refunds = useApi<R[]>('/admin/refunds');
+  const pays = useApi<R[]>(`/admin/payments?view=${view}`);
+  const refunds = useApi<R[]>(`/admin/refunds?view=${view}`);
   const hooks = useApi<R[]>('/admin/webhooks');
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
@@ -69,6 +70,7 @@ export default function Finance() {
             }, 'Planilha gerada.')} />
         </div>
       </header>
+      <label>Origem dos relatórios <select value={view} onChange={(e) => setView(e.target.value as 'real' | 'test')}><option value="real">Pagamentos reais</option><option value="test">Teste e simulação</option></select></label>
       {msg}
       <div className="viz-filterbar">
         <DateFilter label="Data inicial" max={to || undefined} value={from} onChange={setFrom} />

@@ -64,7 +64,7 @@ class MercadoPagoProvider:
         return h
 
     def create_checkout(self, payment: dict, reservation: dict, game_title: str, method: str) -> dict:
-        if settings.mp_env == 'live':
+        if settings.mp_env == 'live' and not getattr(self, 'live_authorized', False):
             raise AppError(503, 'mp_live_disabled', 'Pagamentos reais ainda não estão habilitados.')
         excluded = ([{'id': 'credit_card'}, {'id': 'debit_card'}, {'id': 'ticket'}, {'id': 'atm'}] if method == 'pix'
                     else [{'id': 'ticket'}, {'id': 'atm'}, {'id': 'bank_transfer'}])
