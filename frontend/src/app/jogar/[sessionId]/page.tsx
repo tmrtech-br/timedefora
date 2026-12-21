@@ -24,7 +24,7 @@ import { useAuth } from '@/lib/auth';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
 import { sessionSecondsLeft, sessionTimeWarning } from '@/lib/sessionClock';
-import { connectionBannerText, SCREEN_COVER_MAX_MS, screenCoverActive, screenRecoveryText } from '@/lib/consoleConnectionText';
+import { connectionBannerText, nextScreenLatch, SCREEN_COVER_MAX_MS, SCREEN_COVER_NO_CHECK_MS, screenRecoveryText, type ScreenLatch } from '@/lib/consoleConnectionText';
 import { installInputSafety, isPlayerButtonBlocked } from '@/lib/input-state';
 import { useFeatures } from '@/lib/features';
 import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keymap';
@@ -450,17 +450,31 @@ function Player() {
     return () => window.removeEventListener('keydown', shortcut);
   }, [confirmEnd, fullScreen, s?.status, takenOver, toggleSound, token]);
 
-  // Card 457: o menu do console não aparece enquanto a tela é conferida. O prazo conta por verificação.
+  // Card 457: o menu do console não aparece depois de uma queda. A queda cobre; a conferência libera.
   const screenState = s?.console_connection?.screen_recovery;
-  const screenPending = screenCoverActive(screenState, false);
+  const connectionState = s?.console_connection?.state;
+  const connectionHadVideo = Boolean(s?.console_connection?.had_video);
+  const [screenLatch, setScreenLatch] = useState<ScreenLatch>(null);
   const [coverExpired, setCoverExpired] = useState(false);
+  useEffect(() => { setScreenLatch(null); }, [sessionId]);
+  useEffect(() => {
+    setScreenLatch((previous) => nextScreenLatch(previous, { platform: s?.platform_code, connection: connectionState, screen: screenState, hadVideo: connectionHadVideo }));
+  }, [s?.platform_code, connectionState, screenState, connectionHadVideo]);
+  const coverWanted = screenLatch !== null;
   useEffect(() => {
     setCoverExpired(false);
-    if (!screenPending) return;
+    if (!coverWanted) return;
     const timer = window.setTimeout(() => setCoverExpired(true), SCREEN_COVER_MAX_MS);
     return () => window.clearTimeout(timer);
-  }, [screenPending, sessionId]);
-  const screenCovered = screenCoverActive(screenState, coverExpired);
+  }, [coverWanted]);
+  // Sem nenhum sinal de conferência (desligada ou indisponível), o vídeo volta logo após a conexão.
+  const waitingWithoutCheck = screenLatch !== null && !screenLatch.sawCheck && connectionState === 'connected';
+  useEffect(() => {
+    if (!waitingWithoutCheck) return;
+    const timer = window.setTimeout(() => setScreenLatch(null), SCREEN_COVER_NO_CHECK_MS);
+    return () => window.clearTimeout(timer);
+  }, [waitingWithoutCheck]);
+  const screenCovered = coverWanted && !coverExpired;
 
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!s) return <Skeleton h={420} />;
@@ -560,7 +574,7 @@ function Player() {
                   {!token && <p role="status">{entryFailed ? 'Não foi possível abrir o jogo nesta tela. ' : manualEntryRequired ? 'Confirme para entrar no jogo nesta tela. ' : 'Preparando o jogo nesta tela. '}{s.status === 'active' && s.reservation_id
                     ? <button className="btn sm" disabled={reclaiming || profilePaused} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button>
                     : <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button>}</p>}</div>}
-              {screenCovered && <div className="screen-cover" aria-hidden><Gamepad2 size={48} /><p>{screenRecoveryMessage}</p></div>}
+              {screenCovered && <div className="screen-cover" aria-hidden><Gamepad2 size={48} /><p>{screenRecoveryMessage ?? 'A imagem volta assim que conferirmos a tela do console.'}</p></div>}
               {touchMode && !s.simulated && (
                 <TouchGamepad
                   send={send}

@@ -82,3 +82,45 @@ test('card 457: página cobre o vídeo, silencia e não bloqueia os botões', ()
   assert.match(rule, /pointer-events: none/);
   assert.match(rule, /background: #050409;/);
 });
+
+const drop = (connection, screen, extra = {}) => ({ platform: 'PS5', connection, screen, hadVideo: true, ...extra });
+
+test('card 457: cobre desde a queda mesmo sem o estado da conferência chegar ao site', () => {
+  const { nextScreenLatch } = context.exports;
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  let latch = nextScreenLatch(null, drop('connected', null));
+  assert.equal(latch, null);
+  latch = nextScreenLatch(latch, drop('reconnecting', null));
+  assert.deepEqual(plain(latch), { sawCheck: false });
+  // A imagem volta (player_connecting e depois connected) e a cobertura continua.
+  latch = nextScreenLatch(latch, drop('player_connecting', undefined));
+  latch = nextScreenLatch(latch, drop('connected', undefined));
+  assert.deepEqual(plain(latch), { sawCheck: false });
+});
+
+test('card 457: estado da conferência mantém ou encerra a cobertura', () => {
+  const { nextScreenLatch } = context.exports;
+  for (const screen of ['checking', 'reopening']) {
+    assert.equal(nextScreenLatch(null, drop('connected', screen)).sawCheck, true);
+  }
+  const held = { sawCheck: true };
+  assert.equal(nextScreenLatch(held, drop('connected', null)), held);
+  for (const screen of ['confirmed', 'failed', 'released']) {
+    assert.equal(nextScreenLatch(held, drop('connected', screen)), null, screen);
+    assert.equal(nextScreenLatch(held, drop('reconnecting', screen)), null, screen);
+  }
+});
+
+test('card 457: não cobre no início da sessão nem em outra plataforma', () => {
+  const { nextScreenLatch } = context.exports;
+  assert.equal(nextScreenLatch(null, drop('player_connecting', null)), null);
+  assert.equal(nextScreenLatch(null, drop('reconnecting', null, { hadVideo: false })), null);
+  assert.equal(nextScreenLatch(null, drop('reconnecting', null, { platform: 'PS4' })), null);
+});
+
+test('card 457: a página arma a cobertura pela queda e solta se nenhuma conferência aparecer', () => {
+  const page = fs.readFileSync(require('node:path').join(__dirname, '../src/app/jogar/[sessionId]/page.tsx'), 'utf8');
+  assert.match(page, /nextScreenLatch\(previous, \{ platform: s\?\.platform_code, connection: connectionState, screen: screenState, hadVideo: connectionHadVideo \}\)/);
+  assert.match(page, /setTimeout\(\(\) => setScreenLatch\(null\), SCREEN_COVER_NO_CHECK_MS\)/);
+  assert.ok(context.exports.SCREEN_COVER_NO_CHECK_MS >= 10_000 && context.exports.SCREEN_COVER_NO_CHECK_MS <= 30_000);
+});
