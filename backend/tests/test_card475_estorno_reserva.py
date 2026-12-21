@@ -171,6 +171,7 @@ def test_sessao_liberada_solicita_repouso(world, freeze, monkeypatch):
 def test_join_aguarda_estorno_concorrente(world, freeze):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
+    import time
     api, rid, p = _paga(world, freeze, 'corrida')
     freeze(at(2, 9, 1))
     worker.tick()
@@ -184,5 +185,14 @@ def test_join_aguarda_estorno_concorrente(world, freeze):
                 return api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
             future = pool.submit(join)
             assert started.wait(5)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                conn.execute('select pg_stat_clear_snapshot()')
+                waiting = one(conn, """select 1 from pg_stat_activity where pid <> pg_backend_pid()
+                    and wait_event_type='Lock' and query ilike 'select * from reservations where id=%for update%'""")
+                if waiting:
+                    break
+                time.sleep(0.02)
+            assert waiting, 'A entrada não ficou aguardando a trava da reserva'
         result = future.result(timeout=10)
     assert result.status_code == 409 and result.json()['code'] == 'refund_in_progress'
