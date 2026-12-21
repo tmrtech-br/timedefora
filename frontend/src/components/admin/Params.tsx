@@ -25,6 +25,7 @@ const TOGGLES: { key: string; title: string; desc: string; invert?: boolean }[] 
   { key: 'public_streams_enabled', title: 'Transmissões ao vivo (Assistir ao vivo)', desc: 'Mostra/oculta os links para Twitch/Kick nas páginas dos jogos e na home.' },
   { key: 'support_tickets_enabled', title: 'Abertura de chamados no suporte', desc: 'Desligado: novos chamados bloqueados; respostas em chamados abertos continuam.' },
   { key: 'card_payments_enabled', title: 'Pagamento com cartão', desc: 'Desligado (padrão): o cliente paga só com Pix (estorno sem custo). Ligado: mostra "Pagar com cartão" no checkout; estornos de cartão seguem regras e verificações adicionais.' },
+  { key: 'payments_live', title: 'Pagamentos reais', desc: 'Desligado por padrão. Exige superadministrador, autenticação em dois fatores, motivo e verificação das pendências de teste.' },
   { key: 'psapp_link_enabled', title: 'Vínculo do PlayStation App', desc: 'Ligado: PS5 só recebe reservas com o PlayStation App vinculado, e a tela de contas PSN mostra o passo a passo. Desligado (padrão): a exigência e o passo a passo ficam ocultos.' },
   { key: 'ai_incident_analysis_enabled', title: 'Análise de incidentes pela IA', desc: 'Ligado: a equipe vê "Analisar com a IA" nos incidentes. A IA só recomenda e não recebe nome, e-mail nem senhas. Precisa do Assistente de IA ativo e com chave.' },
   { key: 'ai_send_ticket_attachments_enabled', title: 'Enviar anexos de chamados para a IA', desc: 'Desligado (padrão recomendado pela LGPD): a IA analisa apenas o texto do chamado, sem enviar imagens ou comprovantes ao provedor externo.' },
@@ -179,7 +180,7 @@ export default function Params() {
   const consoleCount = (code: string) => (consoles || []).filter((c) => c.platform_code === code).length;
 
   function ask(key: string, value: unknown, label: string) {
-    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled') && !isSuper) return;
+    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled' || key === 'payments_live') && !isSuper) return;
     setConfirmError(null);
     setReason('');
     setPending({ key, value, label });
@@ -227,6 +228,7 @@ export default function Params() {
   return (
     <div className="stack">
       <AdminHeader eyebrow="Sistema" title="Parâmetros do sistema" subtitle="Ligue e desligue funções. Cada alteração vale na hora, é aplicada no servidor e fica registrada na auditoria." />
+      {v.payments_real_since ? <p>Pagamentos reais desde: {String(v.payments_real_since)}</p> : null}
       {!pending && msg}
       {s.error && <Alert inline kind="error">{safeErrorMessage(s.error)}</Alert>}
       {s.data.supplier_readiness && !s.data.supplier_readiness.ready && (
@@ -312,7 +314,7 @@ export default function Params() {
                     <div><h3>{t.title}{s.data!.critical.includes(t.key) && <span className="pill amber" style={{ marginLeft: 8 }}>crítico</span>}</h3><p>{t.desc}</p>
                       {t.key === 'sales_paused' && raw && <p style={{ marginTop: 4 }}>Mensagem aos clientes: <i>{String(v.sales_paused_reason || '(sem mensagem)')}</i>
                         <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => setPausedReason(String(v.sales_paused_reason || ''))}>Editar</button></p>}</div>
-                    <button className="switch" role="switch" aria-checked={on} aria-label={`${t.title}: ${on ? 'ligado' : 'desligado'}`} disabled={busy}
+                    <button className="switch" role="switch" aria-checked={on} aria-label={`${t.title}: ${on ? 'ligado' : 'desligado'}`} disabled={busy || (t.key === 'payments_live' && !isSuper)}
                       onClick={() => ask(t.key, t.invert ? on : !on, `${on ? 'Desligar' : 'Ligar'}: ${t.title}`
                         + (t.key === 'psapp_link_enabled' && !on ? `. ${linkWarning(s.data!.psapp_unlinked_ps5 ?? 0, s.data!.psapp_unlinked_reservations ?? 0)}` : ''))} />
                   </div>);
@@ -416,7 +418,7 @@ export default function Params() {
           <div className="stack">
             {confirmError ? <Alert inline kind="error">{confirmError}</Alert> : msg}
             <Alert inline kind="warn">{pending.label}</Alert>
-            <Field label="Motivo (registrado na auditoria)" hint="Opcional, mas recomendado."><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+            <Field label="Motivo (registrado na auditoria)" hint={pending.key === 'payments_live' ? 'Obrigatório: pelo menos 5 caracteres.' : 'Opcional, mas recomendado.'}><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
             <div className="row"><button className="btn primary" disabled={busy} onClick={confirm}>Confirmar</button><button className="btn" onClick={closePending}>Cancelar</button></div>
           </div>
         </Modal>)}

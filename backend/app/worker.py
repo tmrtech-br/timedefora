@@ -442,7 +442,7 @@ def tick() -> dict:
         _step(out, 'recompute_queue', _run_recompute_queue)
 
         def _run_payouts():
-            # Repasses: agenda 10 min após a sessão e envia pelo provedor (ou fila manual). dispatch() chama o
+            # Repasses: agenda 24 horas após a sessão e envia pelo provedor (ou fila manual). dispatch() chama o
             # provedor (rede) em loop dentro desta transação; se o servidor a encerrasse por ociosidade o envio já
             # feito seria desfeito e o repasse reenviado (pagamento duplicado). Por isso sem timeout de ociosidade.
             with tx(idle_timeout_ms=0) as conn:

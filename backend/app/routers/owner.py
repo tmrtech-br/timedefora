@@ -20,6 +20,7 @@ from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
 from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_flow, psapp_inventory, psn_link_gates, profile_policy
 from ..services import catalog as catalog_service
+from ..services.owner_payouts import TEST_ONLY_SETTLEMENT
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -658,10 +659,10 @@ def dashboard(p: Principal = Depends(enrolled_owner)):
             where r.owner_user_id=%s and s.status='ended' and s.first_connected_at is not null
             order by s.ended_at desc limit 30
         ''', (p.user_id,))
-        earnings = one(conn, '''
+        earnings = one(conn, f'''
             select coalesce(sum(owner_cents) filter (where status='paid'),0) paid_cents,
                    coalesce(sum(owner_cents) filter (where status in ('eligible','held')),0) pending_cents
-            from owner_settlements where owner_user_id=%s
+            from owner_settlements st where owner_user_id=%s and not {TEST_ONLY_SETTLEMENT}
         ''', (p.user_id,))
     return jsonable({'totals': {**totals, **earnings}, 'history': history})
 
@@ -669,9 +670,9 @@ def dashboard(p: Principal = Depends(enrolled_owner)):
 @router.get('/settlements')
 def settlements(limit: int = 30, offset: int = 0, p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
-        return jsonable(all_(conn, '''
+        return jsonable(all_(conn, f'''
             select id, session_id, base_cents, owner_cents, status, updated_at
-            from owner_settlements where owner_user_id=%s
+            from owner_settlements st where owner_user_id=%s and not {TEST_ONLY_SETTLEMENT}
             order by updated_at desc, id limit %s offset %s
         ''', (p.user_id, max(1, min(limit, 100)), max(0, offset))))
 
@@ -679,9 +680,9 @@ def settlements(limit: int = 30, offset: int = 0, p: Principal = Depends(enrolle
 @router.get('/settlements/{settlement_id}')
 def settlement(settlement_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
-        row = one(conn, '''
+        row = one(conn, f'''
             select id, session_id, base_cents, owner_share_bps, owner_cents, status, updated_at
-            from owner_settlements where id=%s and owner_user_id=%s
+            from owner_settlements st where id=%s and owner_user_id=%s and not {TEST_ONLY_SETTLEMENT}
         ''', (settlement_id, p.user_id))
     if not row:
         raise not_found()
@@ -845,12 +846,12 @@ def save_payout_destination(body: PayoutIn, p: Principal = Depends(enrolled_owne
 @router.get('/payouts')
 def my_payouts(p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
-        return jsonable(all_(conn, '''
+        return jsonable(all_(conn, f'''
             select po.id, po.amount_cents, po.status, po.destination_masked, po.scheduled_for, po.paid_at, po.proof_url,
                    st.owner_share_bps, st.base_cents, g.title game
             from owner_payouts po join owner_settlements st on st.id=po.settlement_id
             join reservations r on r.id=st.reservation_id join games g on g.id=r.game_id
-            where po.owner_user_id=%s order by po.created_at desc limit 100''', (p.user_id,)))
+            where po.owner_user_id=%s and not {TEST_ONLY_SETTLEMENT} order by po.created_at desc limit 100''', (p.user_id,)))
 
 
 # ------------------------------------------------------------------ validação pela equipe
@@ -1450,7 +1451,9 @@ def owner_report(date_from: str | None = None, date_to: str | None = None, conso
         rows = all_(conn, f'''
             select r.code, r.status, r.minutes, r.total_cents, r.starts_at, g.title game, c.name console,
                    (r.starts_at at time zone '{tz}')::date as day, s.seconds_used, s.end_reason,
-                   st.owner_cents, st.status settlement_status, po.status payout_status
+                   case when not {TEST_ONLY_SETTLEMENT} then st.owner_cents end owner_cents,
+                   case when not {TEST_ONLY_SETTLEMENT} then st.status end settlement_status,
+                   case when not {TEST_ONLY_SETTLEMENT} then po.status end payout_status
             from reservations r join games g on g.id=r.game_id join consoles c on c.id=r.console_id
             left join game_sessions s on s.reservation_id=r.id
             left join owner_settlements st on st.reservation_id=r.id

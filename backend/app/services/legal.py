@@ -210,7 +210,7 @@ def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str
         '{encarregado_lgpd}': dpo_contact or support_fallback,
         '{parcela_proprietario}': _pct(share),
         '{parcela_plataforma}': _pct(10000 - share),
-        '{prazo_repasse}': f'{minutes} minutos',
+        '{prazo_repasse}': f'{minutes // 60} horas' if minutes and minutes % 60 == 0 else f'{minutes} minutos',
         '{prazo_repasse_operacional}': str(st.get('owner_payout_sla_text') or 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe').strip(),
         '{antecedencia_reembolso}': str(st.get('cancel_full_refund_min_minutes_before')),
         '{tempo_pagamento}': str(st.get('hold_minutes')),

@@ -168,6 +168,8 @@ def _assert_obligation(world, kind, state):
                 'attempt_until': timeutil.now() + timedelta(minutes=1) if state == 'attempt' else None})
         elif kind in ('payments','refunds'):
             p = payment(conn, r, state if kind == 'payments' else 'approved')
+            # Origem desconhecida é conservadoramente tratada como obrigação real.
+            conn.execute("update payments set provider='mercadopago',provider_environment=null where id=%s", (p['id'],))
             if kind == 'refunds': insert(conn, 'refunds', {'payment_id': p['id'], 'reservation_id': r['id'],
                 'status': state, 'amount_cents': 100, 'reason': 'Teste'})
         elif kind in ('settlements','payouts'):
