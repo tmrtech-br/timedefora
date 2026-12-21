@@ -1,0 +1,120 @@
+"""Confirmação do ambiente do checkout: índice de busca atrasado e credenciais de usuário de teste."""
+from datetime import datetime, timezone
+
+import httpx
+import pytest
+
+from app.config import settings
+from app.core.errors import AppError
+from app.services import payment_providers
+from app.services.payment_providers import MercadoPagoProvider
+
+
+class Response:
+    def __init__(self, data, status_code=200):
+        self.data, self.status_code = data, status_code
+
+    def json(self):
+        return self.data
+
+
+def fake_mercadopago(monkeypatch, *, mode, searches, tags=(), me_status=200):
+    """`searches` é a sequência de respostas da busca de preferências (a última se repete)."""
+    monkeypatch.setattr(settings, 'mp_env', mode)
+    monkeypatch.setattr(settings, 'mp_access_token', 'mock')
+    calls = {'search': 0, 'me': 0, 'waits': []}
+
+    def get(url, **kwargs):
+        if url.endswith('/users/me'):
+            calls['me'] += 1
+            return Response({'tags': list(tags)}, me_status)
+        calls['search'] += 1
+        return Response({'elements': searches[min(calls['search'], len(searches)) - 1]})
+
+    monkeypatch.setattr(payment_providers.httpx, 'get', get)
+    monkeypatch.setattr(payment_providers.time, 'sleep', calls['waits'].append)
+    return calls
+
+
+def preference(live_mode):
+    return [{'id': 'pref', 'external_reference': 'p', 'live_mode': live_mode}]
+
+
+@pytest.mark.parametrize('mode,live_mode', [('test', False), ('live', True)])
+def test_waits_for_the_search_index(monkeypatch, mode, live_mode):
+    calls = fake_mercadopago(monkeypatch, mode=mode, searches=[[], [], preference(live_mode)])
+    MercadoPagoProvider()._verify_preference_mode('pref', 'p')
+    assert calls['search'] == 3 and calls['waits'] == [1, 2]
+
+
+def test_gives_up_after_bounded_waits(monkeypatch):
+    calls = fake_mercadopago(monkeypatch, mode='test', searches=[[]])
+    with pytest.raises(AppError) as error:
+        MercadoPagoProvider()._verify_preference_mode('pref', 'p')
+    assert error.value.code == 'mp_environment_mismatch'
+    assert calls['search'] == len(calls['waits']) + 1 and sum(calls['waits']) <= 20
+
+
+def test_divergent_environment_is_not_retried(monkeypatch):
+    calls = fake_mercadopago(monkeypatch, mode='live', searches=[preference(False)])
+    with pytest.raises(AppError):
+        MercadoPagoProvider()._verify_preference_mode('pref', 'p')
+    assert calls['search'] == 1 and not calls['waits']
+
+
+def test_test_user_credentials_are_accepted_in_test_mode(monkeypatch):
+    calls = fake_mercadopago(monkeypatch, mode='test', searches=[preference(True)], tags=['normal', 'test_user'])
+    provider = MercadoPagoProvider()
+    provider._verify_preference_mode('pref', 'p')
+    provider._check_mode({'live_mode': True})
+    assert calls['me'] == 1
+
+
+@pytest.mark.parametrize('tags', [[], ['normal']])
+def test_real_account_is_still_rejected_in_test_mode(monkeypatch, tags):
+    fake_mercadopago(monkeypatch, mode='test', searches=[preference(True)], tags=tags)
+    with pytest.raises(AppError) as error:
+        MercadoPagoProvider()._verify_preference_mode('pref', 'p')
+    assert error.value.code == 'mp_environment_mismatch'
+
+
+def test_unconfirmed_account_fails_closed(monkeypatch):
+    fake_mercadopago(monkeypatch, mode='test', searches=[preference(True)], tags=['test_user'], me_status=500)
+    with pytest.raises(AppError) as error:
+        MercadoPagoProvider()._check_mode({'live_mode': True})
+    assert error.value.code == 'mp_unreachable'
+
+    def offline(*args, **kwargs):
+        raise httpx.ConnectError('offline')
+
+    monkeypatch.setattr(payment_providers.httpx, 'get', offline)
+    with pytest.raises(AppError) as error:
+        MercadoPagoProvider()._check_mode({'live_mode': True})
+    assert error.value.code == 'mp_unreachable'
+
+
+def test_test_user_never_turns_live_mode_false_into_live(monkeypatch):
+    fake_mercadopago(monkeypatch, mode='live', searches=[preference(False)], tags=['test_user'])
+    with pytest.raises(AppError):
+        MercadoPagoProvider()._check_mode({'live_mode': False})
+
+
+@pytest.mark.parametrize('method,excluded', [
+    ('pix', {'credit_card', 'debit_card', 'prepaid_card', 'ticket', 'atm'}),
+    ('card', {'bank_transfer', 'ticket', 'atm'}),
+])
+def test_checkout_excludes_payment_types_by_method(monkeypatch, method, excluded):
+    """Saldo Mercado Pago (account_money) nunca é excluído: o MP não permite e é aceito pelo negócio."""
+    monkeypatch.setattr(settings, 'mp_env', 'test')
+    monkeypatch.setattr(settings, 'mp_access_token', 'mock')
+    sent = {}
+
+    def post(url, **kwargs):
+        sent.update(kwargs['json'])
+        return Response({'id': 'pref', 'init_point': 'https://example.invalid/checkout', 'live_mode': False}, 201)
+
+    monkeypatch.setattr(payment_providers.httpx, 'post', post)
+    MercadoPagoProvider().create_checkout(
+        {'id': 'p', 'amount_cents': 100, 'expires_at': datetime.now(timezone.utc), 'idempotency_key': 'i'},
+        {'id': 'r', 'minutes': 10}, 'Jogo', method)
+    assert {item['id'] for item in sent['payment_methods']['excluded_payment_types']} == excluded
