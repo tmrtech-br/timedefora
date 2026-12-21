@@ -19,7 +19,8 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1919, height: 10
     const player = page.locator('.player');
     const widthBefore = (await player.boundingBox())!.width;
     if (viewport.width === 1366 || viewport.width === 1536) {
-      expect(widthBefore).toBeCloseTo(Math.min(960, (viewport.height - 230) * 16 / 9), 0);
+      const available = (await page.locator('.play-area').boundingBox())!.width - 22;
+      expect(widthBefore).toBeCloseTo(Math.min(960, available, (viewport.height - 230) * 16 / 9), 0);
       const playerBox = (await player.boundingBox())!;
       const areaBox = (await page.locator('.play-area').boundingBox())!;
       expect(playerBox.x + playerBox.width / 2).toBeCloseTo(areaBox.x + areaBox.width / 2, 0);

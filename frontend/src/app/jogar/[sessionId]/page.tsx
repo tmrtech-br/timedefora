@@ -34,6 +34,7 @@ import { currentTuning, lockPointer } from '@/lib/tuning';
 import { computeVideoDiagnostic, isVideoDiagEnabled, type VideoDiagnostic } from '@/lib/video-diagnostics';
 import { canAutoRestoreProfile, requiresExplicitEntry, shouldAutoJoinOnLoad } from '@/lib/playerEntry';
 import { markReload, recordReconnectEvent, reloadCause } from '@/lib/reconnect-diagnostics';
+import SessionMetrics from '@/components/SessionMetrics';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   spectator_broadcast_allowed: boolean; platform_code?: string;
@@ -606,6 +607,7 @@ function Player() {
                   game={s.game}
                   consoleName={s.console}
                   onStaffReply={setUnread}
+                  streamMetrics={{ ...(s.metrics || {}), ...Object.fromEntries(Object.entries(vstats || {}).filter(([, v]) => v != null)) }}
                   sessionDiagnostic={{
                     sessionId,
                     reservationId: s.reservation_id,
@@ -625,6 +627,10 @@ function Player() {
                 />
               );
             })()}
+            {!s.reservation_id && side === 'support' && <aside className="support-panel" role="dialog" aria-label="Suporte durante a partida">
+              <header><b><Headphones size={16} aria-hidden /> Suporte</b><button className="icon-btn" onClick={() => { setSide(null); screen.current?.focus(); }} aria-label="Fechar suporte"><X size={18} /></button></header>
+              <div className="support-body"><SessionMetrics metrics={{ ...(s.metrics || {}), ...Object.fromEntries(Object.entries(vstats || {}).filter(([, v]) => v != null)) }} /></div>
+            </aside>}
             {side === 'controls' && (
               <aside className="support-panel controls-panel" role="dialog" aria-label="Comandos do jogo">
                 <header><div><b><Keyboard size={16} aria-hidden /> Comandos</b><small>{bindings.custom ? 'Seus controles personalizados' : 'Controles padrão do site'}</small></div>
@@ -643,11 +649,6 @@ function Player() {
             <SpectatorPreference key={s.reservation_id} reservationId={s.reservation_id}
               allowed={s.spectator_broadcast_allowed} onSaved={reload} />
           </section>}
-          <section className="card small"><h3>Métricas</h3>
-            {(() => { const m = { ...(s.metrics || {}), ...Object.fromEntries(Object.entries(vstats || {}).filter(([, v]) => v !== null)) } as Partial<VideoStats>;
-              const v = (x: number | null | undefined, unit: string) => (x === null || x === undefined ? 'não disponível' : `${x}${unit}`);
-              return <p>FPS: {v(m.fps, '')} · Atraso (RTT): {v(m.rtt_ms, ' ms')} · Jitter: {v(m.jitter_ms, ' ms')} · Taxa: {v(m.bitrate_kbps, ' kbps')} · Perda: {v(m.packet_loss_pct, '%')}</p>; })()}
-            <p className="dim">Valores medidos de verdade (pelo seu navegador na conexão de vídeo e pelo agente do console); sem medição aparece “não disponível”.</p></section>
         </>
       )}
 

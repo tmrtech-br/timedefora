@@ -139,6 +139,12 @@ test.describe('SupportPanel e diagnóstico da sessão', () => {
     await expect(panel).toBeVisible();
     await expect(panel.getByText('Diagnóstico em tempo real')).toBeVisible();
     await expect(panel.getByText('Simulador conectado')).toBeVisible();
+    const metrics = panel.getByRole('region', { name: 'Métricas da conexão' });
+    await expect(metrics).toContainText('60');
+    await expect(metrics).toContainText('6000 kbps');
+    await expect(metrics).toContainText('25 ms');
+    await expect(metrics).toContainText('3 ms');
+    await expect(metrics).toContainText('0%');
 
     // Aguarda a medição inicial concluir (compatível com StrictMode) antes de ativar a trava do ping.
     const refreshPingBtn = panel.getByRole('button', { name: 'Atualizar' });
@@ -209,6 +215,8 @@ test.describe('SupportPanel e diagnóstico da sessão', () => {
     expect(serializedCtx).not.toContain('input_token');
 
     await expect(panel.getByText('Imagem travando muito')).toBeVisible();
+    await expect(metrics).toContainText('6000 kbps');
+    await expect(metrics).toContainText('25 ms');
     const attachImg = panel.getByRole('img', { name: 'Anexo 1' });
     await expect(attachImg).toBeVisible();
     await expect.poll(() => attachImg.evaluate((el) => el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0)).toBe(true);

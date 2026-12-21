@@ -8,6 +8,8 @@ import { buildSessionDiagnostic, type SessionDiagnosticInput } from '@/lib/sessi
 import { videoDiagnosticToReportPayload } from '@/lib/video-diagnostics';
 import { Alert } from './ui';
 import styles from './SupportPanel.module.css';
+import SessionMetrics from './SessionMetrics';
+import type { VideoStats } from './ConsoleVideo';
 
 type Msg = { id: string; body: string; is_staff: boolean; author: string; created_at: string };
 type Attachment = { id: string; mime_type: string; size_bytes: number; created_at: string };
@@ -23,7 +25,7 @@ const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
  * fala com a equipe. Reaproveita o chamado aberto desta reserva; sem chamado, faz diagnóstico real e abre chamado
  * marcado como "Sessão" com contexto técnico obrigatório e até 3 imagens.
  */
-export default function SupportPanel({ open, onClose, reservationId, game, consoleName, onStaffReply, sessionDiagnostic }: {
+export default function SupportPanel({ open, onClose, reservationId, game, consoleName, onStaffReply, sessionDiagnostic, streamMetrics }: {
   open: boolean;
   onClose: () => void;
   reservationId?: string;
@@ -31,6 +33,7 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
   consoleName?: string;
   onStaffReply?: (count: number) => void;
   sessionDiagnostic?: SessionDiagnosticInput;
+  streamMetrics?: Partial<VideoStats>;
 }) {
   const subject = reservationId ? `Sessão: ${game} em ${consoleName}`.slice(0, 140) : 'Portal do proprietário';
   const features = useFeatures();
@@ -91,7 +94,7 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
     if (open) { seen.current = staff; onStaffReply?.(0); }
     else if (staff > seen.current) onStaffReply?.(staff - seen.current);
   }, [staff, open, onStaffReply]);
-  useEffect(() => { if (open && list.current) list.current.scrollTop = list.current.scrollHeight; }, [open, ticket?.messages?.length]);
+  useEffect(() => { if (open && list.current && ticket?.messages?.length) list.current.scrollTop = list.current.scrollHeight; }, [open, ticket?.messages?.length]);
 
   const diag = useMemo(() => {
     if (!reservationId) return null;
@@ -185,6 +188,17 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
 
   if (!open) return null;
   const formVisible = Boolean(ticket) || !reservationId || showForm;
+  // O diagnóstico existente já exibe algumas medições; acrescente apenas as ausentes.
+  const shown: (keyof VideoStats)[] = [];
+  if (loaded && !ticket && diag && streamMetrics) {
+    const network = diag.axes.find(a => a.key === 'rede')?.detail || '';
+    const video = diag.axes.find(a => a.key === 'video')?.detail || '';
+    if (streamMetrics.fps != null && video.includes(`${streamMetrics.fps} FPS`)) shown.push('fps');
+    if (streamMetrics.bitrate_kbps != null && video.includes(`${streamMetrics.bitrate_kbps} kbps`)) shown.push('bitrate_kbps');
+    if (streamMetrics.rtt_ms != null && network.includes(`latência ${streamMetrics.rtt_ms} ms`)) shown.push('rtt_ms');
+    if (streamMetrics.jitter_ms != null && network.includes(`variação ${streamMetrics.jitter_ms} ms`)) shown.push('jitter_ms');
+    if (streamMetrics.packet_loss_pct != null && network.includes(`perda ${streamMetrics.packet_loss_pct}%`)) shown.push('packet_loss_pct');
+  }
 
   return (
     <aside className={`support-panel${reservationId ? '' : ' owner-support-panel'}`} role="dialog" aria-label={reservationId ? 'Suporte durante a partida' : 'Suporte do proprietário'}>
@@ -194,6 +208,7 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
         <button className="icon-btn" onClick={onClose} aria-label="Fechar suporte"><X size={18} /></button>
       </header>
       <div className="support-body" ref={list}>
+        {streamMetrics && <SessionMetrics metrics={streamMetrics} shown={shown} />}
         {!loaded ? <p className="small muted">Carregando…</p> : ticket ? (
           <>
             {(ticket.messages || []).map((m) => (
