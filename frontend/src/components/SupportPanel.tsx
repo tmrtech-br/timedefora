@@ -188,17 +188,6 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
 
   if (!open) return null;
   const formVisible = Boolean(ticket) || !reservationId || showForm;
-  // O diagnóstico existente já exibe algumas medições; acrescente apenas as ausentes.
-  const shown: (keyof VideoStats)[] = [];
-  if (loaded && !ticket && diag && streamMetrics) {
-    const network = diag.axes.find(a => a.key === 'rede')?.detail || '';
-    const video = diag.axes.find(a => a.key === 'video')?.detail || '';
-    if (streamMetrics.fps != null && video.includes(`${streamMetrics.fps} FPS`)) shown.push('fps');
-    if (streamMetrics.bitrate_kbps != null && video.includes(`${streamMetrics.bitrate_kbps} kbps`)) shown.push('bitrate_kbps');
-    if (streamMetrics.rtt_ms != null && network.includes(`latência ${streamMetrics.rtt_ms} ms`)) shown.push('rtt_ms');
-    if (streamMetrics.jitter_ms != null && network.includes(`variação ${streamMetrics.jitter_ms} ms`)) shown.push('jitter_ms');
-    if (streamMetrics.packet_loss_pct != null && network.includes(`perda ${streamMetrics.packet_loss_pct}%`)) shown.push('packet_loss_pct');
-  }
 
   return (
     <aside className={`support-panel${reservationId ? '' : ' owner-support-panel'}`} role="dialog" aria-label={reservationId ? 'Suporte durante a partida' : 'Suporte do proprietário'}>
@@ -208,7 +197,7 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
         <button className="icon-btn" onClick={onClose} aria-label="Fechar suporte"><X size={18} /></button>
       </header>
       <div className="support-body" ref={list}>
-        {streamMetrics && <SessionMetrics metrics={streamMetrics} shown={shown} />}
+        {streamMetrics && <SessionMetrics metrics={streamMetrics} />}
         {!loaded ? <p className="small muted">Carregando…</p> : ticket ? (
           <>
             {(ticket.messages || []).map((m) => (

@@ -70,6 +70,64 @@ function makeActiveSession() {
 }
 
 test.describe('SupportPanel e diagnóstico da sessão', () => {
+  test('sessão não simulada mantém as cinco métricas no quadro e no diagnóstico', async ({ page }) => {
+    await page.addInitScript((sid) => {
+      sessionStorage.setItem(`lp_input_${sid}`, 'token-ficticio');
+      class Peer {
+        iceGatheringState = 'complete';
+        connectionState = 'connected';
+        localDescription = { type: 'offer', sdp: 'v=0' };
+        ontrack?: (event: { track: MediaStreamTrack; receiver: object }) => void;
+        createDataChannel() { return { readyState: 'open', bufferedAmount: 0, addEventListener() {}, removeEventListener() {}, send() {}, close() {} }; }
+        addTransceiver() {}
+        async createOffer() { return this.localDescription; }
+        async setLocalDescription() {}
+        async setRemoteDescription() {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 32;
+          const ctx = canvas.getContext('2d')!;
+          const draw = () => { ctx.fillStyle = `rgb(${Math.floor(performance.now() % 255)},0,0)`; ctx.fillRect(0, 0, 32, 32); requestAnimationFrame(draw); };
+          draw();
+          const track = canvas.captureStream(10).getVideoTracks()[0];
+          this.ontrack?.({ track, receiver: {} });
+        }
+        async getStats() {
+          const now = performance.now();
+          return new Map<string, object>([
+            ['video', { type: 'inbound-rtp', kind: 'video', framesPerSecond: 60, framesDecoded: Math.floor(now / 16), bytesReceived: Math.floor(now * 1500), packetsLost: 0, packetsReceived: Math.floor(now), jitter: 0.003 }],
+            ['pair', { type: 'candidate-pair', state: 'succeeded', nominated: true, currentRoundTripTime: 0.028 }],
+          ]);
+        }
+        close() {}
+      }
+      Object.defineProperty(window, 'RTCPeerConnection', { value: Peer });
+    }, SESSION_ID);
+    await page.route('**/api/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/maintenance') return route.fulfill({ json: { state: 'off' } });
+      if (path.endsWith('/me/session')) return route.fulfill({ json: { authenticated: true, user: makeUser() } });
+      if (path.endsWith('/features')) return route.fulfill({ json: FEATURES });
+      if (path.endsWith(`/sessions/${SESSION_ID}`)) return route.fulfill({ json: { ...makeActiveSession(), simulated: false, metrics: null } });
+      if (path.endsWith('/webrtc')) return route.fulfill({ json: { answer: { type: 'answer', sdp: 'v=0' } } });
+      if (path.endsWith('/net/ping')) return route.fulfill({ status: 204 });
+      return route.fulfill({ json: [] });
+    });
+    await page.goto(`/jogar/${SESSION_ID}`);
+    await page.getByRole('button', { name: 'Suporte' }).click();
+    const panel = page.getByRole('dialog', { name: 'Suporte durante a partida' });
+    const metrics = panel.getByRole('region', { name: 'Métricas da conexão' });
+    await expect(panel.getByText('Diagnóstico em tempo real')).toBeVisible();
+    await expect(panel.getByText(/latência 28 ms/)).toBeVisible({ timeout: 15000 });
+    await expect(panel.getByText(/variação 3 ms/)).toBeVisible();
+    await expect(panel.getByText(/60 FPS/)).toBeVisible();
+    await expect(panel.getByText(/perda 0%/)).toBeVisible();
+    for (const label of ['FPS', 'Atraso (RTT)', 'Jitter', 'Taxa', 'Perda']) await expect(metrics.getByText(label, { exact: true })).toBeVisible();
+    await expect(metrics).toContainText('60');
+    await expect(metrics).toContainText('28 ms');
+    await expect(metrics).toContainText('3 ms');
+    await expect(metrics).toContainText('kbps');
+    await expect(metrics).toContainText('0%');
+  });
   test('exibe diagnóstico, evita clique repetido no ping e envia chamado com contexto técnico e anexo', async ({ page }) => {
     let holdPing = false;
     let pingRelease!: () => void;
