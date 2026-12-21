@@ -10,6 +10,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
 
 import psycopg
+import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from fastapi.responses import StreamingResponse
 from psycopg.types.json import Jsonb
@@ -3328,6 +3329,45 @@ CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled',
                      'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
                      'psapp_link_enabled', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
                      'spectator_requires_screen_guard', 'checkout_connection_consent_enabled', 'checkout_connection_policy_version'}
+
+
+@router.get('/settings/payment-account')
+def payment_account(p: Principal = Depends(ADMIN)):
+    # Somente os campos explicitamente necessários saem do servidor.
+    account = None
+    if settings.payment_provider == 'mercadopago' and settings.mp_access_token:
+        try:
+            response = httpx.get('https://api.mercadopago.com/users/me',
+                                 headers={'Authorization': f'Bearer {settings.mp_access_token}'},
+                                 timeout=5, follow_redirects=False)
+            if response.status_code == 200:
+                data = response.json()
+                if isinstance(data, dict):
+                    nickname = data.get('nickname')
+                    email = data.get('email')
+                    account = {'nickname': nickname[:100] if isinstance(nickname, str) else None,
+                               'email_masked': _mask_payment_email(email)}
+        except (httpx.HTTPError, ValueError):
+            pass
+    with tx() as conn:
+        values = get_settings(conn)
+        last = one(conn, "select max(received_at) as received_at from webhook_events where provider = 'mercadopago'")
+    return jsonable({'account': account, 'provider': settings.payment_provider,
+                     'environment': settings.mp_env if settings.mp_env in ('test', 'live') else None,
+                     'token_configured': bool(settings.mp_access_token),
+                     'webhook_secret_configured': bool(settings.mp_webhook_secret),
+                     'webhook_url': settings.api_public_url.rstrip('/') + '/webhooks/mercadopago',
+                     'last_webhook': last['received_at'] if last else None,
+                     'payments_live': values.get('payments_live') is True})
+
+
+def _mask_payment_email(email):
+    if not isinstance(email, str) or email.count('@') != 1:
+        return None
+    local, domain = email.split('@')
+    if not local or not domain or len(email) > 254:
+        return None
+    return local[0] + '•••@•••'
 
 
 @router.get('/settings')
