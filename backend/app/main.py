@@ -257,7 +257,7 @@ def _record_capacity_rejection(path, error):
 @app.exception_handler(AppError)
 async def app_error(request: Request, exc: AppError):
     if exc.status == 503:
-        request.state.video_failure_origin = exc.code if exc.code in ('video_unavailable', 'db_pool_exhausted') else 'application'
+        request.state.video_failure_origin = exc.code if exc.code in ('video_unavailable', 'db_pool_exhausted', 'agent_restart_pending') else 'application'
     try:
         validate_text((exc.message, exc.code, exc.extra))
     except AppError:

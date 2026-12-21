@@ -33,7 +33,7 @@ export function connectionBannerText(opts: {
  * Texto do quadro de vídeo quando pausado ou em nova tentativa de conexão.
  */
 export function videoOverlayText(opts: {
-  mode: 'paused' | 'retrying';
+  mode: 'paused' | 'retrying' | 'recovering';
   hadVideo: boolean;
   reconnectSeconds?: number;
   attempt?: number;
@@ -55,6 +55,12 @@ export function videoOverlayText(opts: {
     return {
       title: 'Reconectando ao console',
       body: `Tentaremos reconectar por mais ${opts.reconnectSeconds} segundos. Os controles estão pausados.`,
+    };
+  }
+  if (opts.mode === 'recovering') {
+    return {
+      title: 'O serviço de vídeo está se recuperando…',
+      body: 'Estamos tentando de novo sozinhos. Se a imagem não voltar em alguns minutos, fale com o Suporte pelo botão Suporte.',
     };
   }
   if (!opts.hadVideo) {
