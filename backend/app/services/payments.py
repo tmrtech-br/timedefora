@@ -425,13 +425,18 @@ def dispatch_refunds(payment_id=None, *, limit=20):
                                  and (status='requested' or (status='processing' and attempt_until <= clock_timestamp()))
                                order by created_at limit %s''', (payment_id, payment_id, limit)).fetchall()
     for row in held:
-        with tx() as conn:
-            reservation = _lock_payment_reservation(conn, conn.execute(
-                'select payment_id from refunds where id=%s', (row['id'],)).fetchone()['payment_id'])
-            current = conn.execute("select 1 from refunds where id=%s and status='processing' and attempt_until is null",
-                                   (row['id'],)).fetchone()
-            if current and reservation and full_refund_pending(conn, reservation['id']):
-                _resolve_held_reservation(conn, reservation)
+        try:
+            with tx() as conn:
+                candidate = conn.execute('select payment_id from refunds where id=%s', (row['id'],)).fetchone()
+                if not candidate:
+                    continue
+                reservation = _lock_payment_reservation(conn, candidate['payment_id'])
+                current = conn.execute("select 1 from refunds where id=%s and status='processing' and attempt_until is null",
+                                       (row['id'],)).fetchone()
+                if current and reservation and full_refund_pending(conn, reservation['id']):
+                    _resolve_held_reservation(conn, reservation)
+        except Exception:
+            log.exception('Falha ao encaminhar estorno retido id=%s', row['id'])
     return sum(_dispatch_refund(row['id']) for row in rows)
 
 

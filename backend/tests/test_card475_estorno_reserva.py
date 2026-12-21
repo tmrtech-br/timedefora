@@ -307,6 +307,27 @@ def test_recusa_apos_encaminhamento_atualiza_nota_e_avisa(world, freeze, monkeyp
     assert any('recusado' in aviso['incidente'] for aviso in avisos)
 
 
+def test_falha_em_retido_nao_impede_envio_dos_demais(world, freeze, monkeypatch):
+    _, _, p = _paga(world, freeze, 'retidofalha475')
+    with tx() as conn:
+        rf = payments._request_refund(conn, p['id'], p['amount_cents'], 'Retido', None)
+        conn.execute("update refunds set status='processing', attempt_until=null where id=%s", (rf['id'],))
+    api = login(make_user('retidoseguinte475'))
+    reserva = reserve(api, world, 30, mode='scheduled', start_at=at(2, 9, 30))
+    assert reserva.status_code == 201
+    assert pay(api, reserva.json()['id']).status_code == 200
+    with tx() as conn:
+        outro = one(conn, 'select * from payments where reservation_id=%s', (reserva.json()['id'],))
+        pendente = payments._request_refund(conn, outro['id'], outro['amount_cents'], 'Enviar', None)
+    def falha(*args):
+        raise RuntimeError('falha no encaminhamento')
+    monkeypatch.setattr(payments, '_resolve_held_reservation', falha)
+    payments.dispatch_refunds()
+    with tx() as conn:
+        estado = one(conn, 'select status from refunds where id=%s', (pendente['id'],))
+    assert estado['status'] == 'completed'
+
+
 def test_estorno_durante_join_que_falha_nao_libera_entrada(world, freeze, monkeypatch):
     from app.gamebridge import AdapterError
     from app.services import sessions
@@ -372,3 +393,4 @@ def test_join_aguarda_estorno_concorrente(world, freeze):
             assert waiting, 'A entrada não ficou aguardando a trava da reserva'
         result = future.result(timeout=10)
     assert result.status_code == 409 and result.json()['code'] == 'refund_in_progress'
+
