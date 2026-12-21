@@ -332,7 +332,9 @@ def test_mp_webhook_database_work_runs_off_the_event_loop(monkeypatch):
         def __exit__(self, *exc):
             return False
 
+    from app.services.payment_config import EffectivePaymentConfig
     monkeypatch.setattr(play, 'tx', lambda *a, **kw: FakeTx())
+    monkeypatch.setattr(play, 'get_effective_mp_config', lambda conn: EffectivePaymentConfig('test', '', 's', 'nenhuma', 'env'))
     monkeypatch.setattr(play, 'verify_mp_signature', lambda *a, **kw: (True, 1))
     monkeypatch.setattr(play.payments, 'record_webhook', lambda *a, **kw: {'id': 'ev1'})
 
@@ -347,7 +349,7 @@ def test_mp_webhook_database_work_runs_off_the_event_loop(monkeypatch):
 
     loop_thread = threading.get_ident()
     assert asyncio.run(scenario()) == {'status': 'ignored'}
-    assert len(threads) == 2 and loop_thread not in threads   # registro + marcação, ambos em threads
+    assert len(threads) == 3 and loop_thread not in threads   # leitura config + registro + marcação, todos em threads
 
 
 def test_avatar_upload_database_work_runs_off_the_event_loop(monkeypatch, tmp_path):

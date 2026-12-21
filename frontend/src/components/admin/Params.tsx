@@ -2,6 +2,7 @@
 import { useMemo, useState } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
 import AdminHeader from './AdminHeader';
+import PaymentAccountSection, { type PaymentAccountData } from './PaymentAccountSection';
 import SpectatorSettings, { SPECTATOR_FIELDS, type SpectatorConsole } from './SpectatorSettings';
 import { useAuth } from '@/lib/auth';
 import { ApiError, put, safeErrorMessage } from '@/lib/api';
@@ -138,7 +139,7 @@ export default function Params() {
   const { me } = useAuth();
   const isSuper = !!me?.roles.includes('superadmin');
   const isAdmin = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin');
-  const paymentAccount = useApi<{ account: { nickname: string | null; email_masked: string | null } | null; provider: string; environment: string | null; token_configured: boolean; webhook_secret_configured: boolean; webhook_url: string; last_webhook: string | null; payments_live: boolean }>(isAdmin ? '/admin/settings/payment-account' : null);
+  const paymentAccount = useApi<PaymentAccountData>(isAdmin ? '/admin/settings/payment-account' : null);
   const { run, msg, busy } = useAction();
   const [pending, setPending] = useState<Pending | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
@@ -284,21 +285,14 @@ export default function Params() {
         return <div className="parameter-cards">
       {showPaymentAccount && <section className="card stack" aria-label="Conta de pagamentos e recebimentos" style={{ minWidth: 0 }}>
         {head('paymentAccount', 'Conta de pagamentos e recebimentos', 8)}
-        {!isClosed('paymentAccount') && <>
-        <p className="muted">A chave Pix que recebe as vendas é cadastrada no app ou site do Mercado Pago, na conta dona do Access Token. Não é cadastrada neste sistema nem pela URL do webhook.</p>
-        {paymentAccount.error && <p role="alert">Não foi possível carregar os dados da conta.</p>}
-        {!paymentAccount.data && !paymentAccount.error && <p>Carregando conta de pagamentos…</p>}
-        {paymentAccount.data && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 14, minWidth: 0 }}>
-          <div><strong>Conta conectada</strong><p>{paymentAccount.data.account?.nickname || 'Não disponível'}<br />{paymentAccount.data.account?.email_masked || 'E-mail não disponível'}</p></div>
-          <div><strong>Ambiente configurado</strong><p>{paymentAccount.data.provider !== 'mercadopago' ? 'Mercado Pago não selecionado' : paymentAccount.data.environment === 'live' ? 'Real' : paymentAccount.data.environment === 'test' ? 'Teste' : 'Não disponível'}</p></div>
-          <div><strong>Access Token configurado</strong><p>{paymentAccount.data.token_configured ? 'Sim' : 'Não'}</p></div>
-          <div><strong>Assinatura do webhook configurada</strong><p>{paymentAccount.data.webhook_secret_configured ? 'Sim' : 'Não'}</p></div>
-          <div><strong>Último aviso recebido</strong><p>{paymentAccount.data.last_webhook ? new Date(paymentAccount.data.last_webhook).toLocaleString('pt-BR') : 'Nenhum registrado'}</p></div>
-          <div><strong>Vendas reais</strong><p>{paymentAccount.data.payments_live ? 'Ligadas' : 'Desligadas'}</p></div>
-          <div><strong>Forma de repasse</strong><p>Manual</p></div>
-          <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}><strong>Endereço do webhook</strong><p>{paymentAccount.data.webhook_url}</p><button type="button" className="btn sm" onClick={() => { void navigator.clipboard.writeText(paymentAccount.data!.webhook_url); }}>Copiar endereço</button></div>
-        </div>}
-        </>}
+        {!isClosed('paymentAccount') && (
+          <PaymentAccountSection
+            data={paymentAccount.data}
+            error={paymentAccount.error}
+            me={me}
+            onRefresh={paymentAccount.refresh}
+          />
+        )}
       </section>}
 
           {nothing && <section className="card"><p className="muted" style={{ margin: 0 }}>Nenhum parâmetro encontrado com esses filtros.</p></section>}

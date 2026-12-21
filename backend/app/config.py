@@ -124,6 +124,8 @@ class Settings:
     # Pagamentos: simulated (somente desenvolvimento) ou mercadopago (sandbox/produção)
     payment_provider: str = field(default_factory=lambda: os.getenv('PAYMENT_PROVIDER', 'simulated'))
     mp_env: str = field(default_factory=lambda: os.getenv('MP_ENV', 'test'))
+    payment_secrets_keys: str = field(default_factory=lambda: os.getenv('PAYMENT_SECRETS_KEYS', ''), repr=False)
+    payment_secrets_key_version: str = field(default_factory=lambda: os.getenv('PAYMENT_SECRETS_KEY_VERSION', ''), repr=False)
     mp_access_token: str = field(default_factory=lambda: os.getenv('MP_ACCESS_TOKEN', ''))
     mp_webhook_secret: str = field(default_factory=lambda: os.getenv('MP_WEBHOOK_SECRET', ''))
     # Google OAuth

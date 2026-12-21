@@ -125,6 +125,7 @@ def clean(database, monkeypatch):
         c.execute('alter table audit_logs enable trigger audit_logs_no_update')
     with tx() as conn:
         seed.base(conn)
+        conn.execute('insert into payment_provider_config(id) values (1) on conflict do nothing')
     from app.gamebridge.registry import _ADAPTERS
     from app.services import scheduling
     scheduling.clear_availability_cache()

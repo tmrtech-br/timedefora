@@ -21,6 +21,7 @@ from ..core.deps import Principal, authorize_staff, client_ip, current_user as a
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..services import console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
+from ..services.payment_config import PaymentConfigError, get_effective_mp_config
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
 
@@ -410,6 +411,11 @@ def _mark_webhook_event(event_id, outcome: str, error: str | None = None) -> Non
                          (timeutil.now(), event_id))
 
 
+def _payment_config_snapshot():
+    with tx() as conn:
+        return get_effective_mp_config(conn)
+
+
 @router.post('/webhooks/mercadopago')
 async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_request_id: str = Header(default='')):
     try:
@@ -427,13 +433,20 @@ async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_
             raise bad_request('invalid_json', 'Payload inválido.')
         data_id = request.query_params.get('data.id') or str((payload.get('data') or {}).get('id') or '')
         topic = request.query_params.get('type') or payload.get('type') or payload.get('topic')
-        valid, ts = verify_mp_signature(x_signature, x_request_id, data_id, settings.mp_webhook_secret)
+        if not x_signature or not x_signature.strip():
+            raise AppError(401, 'invalid_signature', 'Assinatura inválida.')
+        try:
+            mp_config = await run_in_threadpool(_payment_config_snapshot)
+        except PaymentConfigError as exc:
+            raise AppError(503, 'payment_config_unavailable', str(exc)) from None
+        valid, ts = verify_mp_signature(x_signature, x_request_id, data_id, mp_config.webhook_secret)
         if not valid:
             raise AppError(401, 'invalid_signature', 'Assinatura inválida.')
-    except AppError:
-        # Só entradas rejeitadas consomem a cota: o IP pode ser de um proxy
-        # compartilhado (BUG-0043); notificações válidas não podem ser bloqueadas.
-        await run_in_threadpool(security.rate_limit, f'mp-webhook:{client_ip(request)}', 60, 60)
+    except AppError as exc:
+        if exc.code != 'payment_config_unavailable':
+            # Só entradas rejeitadas consomem a cota: o IP pode ser de um proxy
+            # compartilhado (BUG-0043); notificações válidas não podem ser bloqueadas.
+            await run_in_threadpool(security.rate_limit, f'mp-webhook:{client_ip(request)}', 60, 60)
         raise
     ev = await run_in_threadpool(_record_mp_webhook, f"{x_request_id or ''}:{data_id}:{payload.get('action', '')}",
                                  payload, valid, topic, data_id, ts)
@@ -443,7 +456,7 @@ async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_
         await run_in_threadpool(_mark_webhook_event, ev['id'], 'ignored')
         return {'status': 'ignored'}
     try:
-        status = await run_in_threadpool(payments.process_mp_notification, data_id, ev['id'])
+        status = await run_in_threadpool(payments.process_mp_notification, data_id, ev['id'], mp_config=mp_config)
     except AppError as e:
         await run_in_threadpool(_mark_webhook_event, ev['id'], 'failed', e.message)
         raise AppError(503, 'retry_later', 'Falha temporária; o Mercado Pago reenviará a notificação.')

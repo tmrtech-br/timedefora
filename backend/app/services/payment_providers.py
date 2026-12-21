@@ -52,7 +52,17 @@ class SimulatedProvider:
 class MercadoPagoProvider:
     name = 'mercadopago'
 
-    _test_account: bool | None = None
+    def __init__(self, config=None):
+        self.config = config
+        self._test_account = None
+
+    @property
+    def environment(self):
+        return self.config.environment if self.config is not None else settings.mp_env
+
+    @property
+    def access_token(self):
+        return self.config.access_token if self.config is not None else settings.mp_access_token
 
     def _is_test_account(self) -> bool:
         """O token pertence a um usuário de teste do Mercado Pago? Sem resposta confiável, recusa a operação."""
@@ -69,27 +79,27 @@ class MercadoPagoProvider:
 
     def _check_mode(self, data: dict) -> None:
         live = data.get('live_mode')
-        confirmed = settings.mp_env in ('test', 'live') and type(live) is bool and live == (settings.mp_env == 'live')
+        confirmed = self.environment in ('test', 'live') and type(live) is bool and live == (self.environment == 'live')
         # Credenciais de teste atuais (APP_USR) são de um usuário de teste, e o MP marca os objetos dele
         # com live_mode=true. Só o ambiente de teste aceita isso, e só com a conta confirmada pelo próprio MP.
-        if not confirmed and settings.mp_env == 'test' and live is True:
+        if not confirmed and self.environment == 'test' and live is True:
             confirmed = self._is_test_account()
         if not confirmed:
             log.error('Ambiente do Mercado Pago ausente ou divergente; operação recusada.')
             raise AppError(502, 'mp_environment_mismatch', 'O ambiente do Mercado Pago não foi confirmado.')
 
     def _headers(self, idem: str | None = None) -> dict:
-        if not settings.mp_access_token:
+        if not self.access_token:
             raise AppError(503, 'mp_not_configured', 'Mercado Pago não configurado (MP_ACCESS_TOKEN).')
-        h = {'Authorization': f'Bearer {settings.mp_access_token}'}
+        h = {'Authorization': f'Bearer {self.access_token}'}
         if idem:
             h['X-Idempotency-Key'] = idem
         return h
 
     def create_checkout(self, payment: dict, reservation: dict, game_title: str, method: str) -> dict:
-        if settings.mp_env == 'live' and not getattr(self, 'live_authorized', False):
+        if self.environment == 'live' and not getattr(self, 'live_authorized', False):
             raise AppError(503, 'mp_live_disabled', 'Pagamentos reais ainda não estão habilitados.')
-        if settings.mp_env == 'live' and self._is_test_account():
+        if self.environment == 'live' and (self.access_token.startswith('TEST-') or self._is_test_account()):
             raise AppError(503, 'mp_test_account', 'Conta de teste não pode receber pagamentos reais.')
         excluded = ([{'id': 'credit_card'}, {'id': 'debit_card'}, {'id': 'prepaid_card'}, {'id': 'ticket'}, {'id': 'atm'}] if method == 'pix'
                     else [{'id': 'ticket'}, {'id': 'atm'}, {'id': 'bank_transfer'}])
@@ -248,10 +258,18 @@ def verify_mp_signature(x_signature: str, x_request_id: str, data_id: str, secre
     return hmac.compare_digest(expected, v1) and fresh, ts_i
 
 
-def get_provider(name: str | None = None):
+def get_provider(name: str | None = None, config=None):
     name = name or settings.payment_provider
     if name == 'mercadopago':
-        return MercadoPagoProvider()
+        if config is None:
+            from ..core.db import tx
+            from .payment_config import PaymentConfigError, get_effective_mp_config
+            try:
+                with tx() as conn:
+                    config = get_effective_mp_config(conn)
+            except PaymentConfigError as exc:
+                raise AppError(503, 'payment_config_unavailable', str(exc)) from None
+        return MercadoPagoProvider(config)
     if name == 'simulated':
         return SimulatedProvider()
     raise AppError(500, 'invalid_provider', 'Provedor de pagamento inválido.')

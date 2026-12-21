@@ -59,6 +59,11 @@ def postgres():
                 create table game_sessions (reservation_id uuid, status text, first_connected_at timestamptz);
                 create table reservation_holds (reservation_id uuid, released_at timestamptz, release_reason text);
                 create table coupon_redemptions (reservation_id uuid, status text);
+                create table payment_provider_config (
+                    id smallint primary key, mp_env text, mp_access_token_enc text,
+                    mp_webhook_secret_enc text, key_version text
+                );
+                insert into payment_provider_config (id) values (1);
                 insert into games values (1, 'Jogo');
                 insert into consoles values (1, 'Console');
             """)
@@ -92,8 +97,8 @@ class PauseAfterFirstRowLock:
 def wait_for_lock(monitor, backend_pids):
     deadline = monotonic() + 5
     while not backend_pids or not monitor.execute(
-        "select 1 from pg_stat_activity where pid=%s and wait_event_type='Lock'",
-        (backend_pids[0],),
+        "select 1 from pg_stat_activity where pid = any(%s) and wait_event_type='Lock'",
+        (list(backend_pids),),
     ).fetchone():
         assert monotonic() < deadline, 'A operação concorrente não esperou pelo lock'
         sleep(.01)
@@ -146,7 +151,7 @@ def test_webhook_during_cancellation(postgres, monkeypatch, cancel_as_admin):
 
     monkeypatch.setattr(admin if cancel_as_admin else play, 'tx', cancel_transaction)
     monkeypatch.setattr(payments, 'tx', webhook_transaction)
-    monkeypatch.setattr(payments, 'get_provider', lambda name: SimpleNamespace(get_payment=lambda _: SimpleNamespace(
+    monkeypatch.setattr(payments, 'get_provider', lambda name, *args: SimpleNamespace(get_payment=lambda _: SimpleNamespace(
         external_reference=pid, status='approved', status_detail='accredited',
         provider_payment_id='simulado', amount_cents=100, method='pix', approved_at=None,
     )))
