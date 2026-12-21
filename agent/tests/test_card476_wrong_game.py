@@ -60,7 +60,7 @@ def test_proven_wrong_game_and_refused_reopen_is_not_released():
     assert run([GAME], ['different', 'unknown'], reopen=False) == ('wrong_game', ['reopen'])
 
 
-def worker(monkeypatch, presences, *, reopen=True):
+def worker(monkeypatch, presences, *, reopen=True, setup=None):
     """Roteiro completo do agente com presença simulada: nunca chama a Sony nem o console."""
     class Link:
         running = True
@@ -98,6 +98,8 @@ def worker(monkeypatch, presences, *, reopen=True):
     rt._screen_recovery = guard
     calls = []
     rt._reopen_ps5_on_request = lambda *a, **kw: calls.append(1) or reopen
+    if setup:
+        setup(rt, guard)
     rt._run_screen_recovery(guard, Image.new('RGB', (8, 8), 'red'))
     if guard.get('timer'):
         guard['timer'].cancel()
@@ -177,3 +179,49 @@ def test_deadline_while_the_player_is_away_does_not_skip_the_check(monkeypatch):
     guard['stop'].set()
     rt._screen_recovery_timeout(guard)
     assert guard['state'] == 'checking'
+
+
+def test_player_leaving_during_the_correction_does_not_end_the_session(monkeypatch):
+    rt, guard, _, _ = worker(monkeypatch, [CODE])
+    guard.update(state='reopening', title_required=True, title_ok=False, wrong_title=True)
+    guard['stop'].set()   # revoke: saiu ou recarregou a página no meio da reabertura
+    rt._screen_recovery_timeout(guard)
+    assert guard['state'] == 'reopening' and rt._title_report() == {}
+    started = []
+    monkeypatch.setattr(threading.Thread, 'start', lambda self: started.append(self.name))
+    monkeypatch.setattr(threading.Timer, 'start', lambda self: None)
+    rt._resume_title_check(guard)
+    assert started == ['ps5-screen-recovery'] and rt._screen_recovery['wrong_title'] is True
+
+
+def test_quick_return_waits_for_the_aborted_reopen_before_trying_again(monkeypatch):
+    seen = []
+
+    def setup(rt, guard):
+        rt._exit_reopening = True
+        def wait(seconds):
+            if seconds == 1:
+                rt._exit_reopening = False
+            return False
+        guard['stop'].wait = wait
+        rt._reopen_ps5_on_request = lambda *a, **kw: seen.append(rt._exit_reopening) or False
+
+    worker(monkeypatch, [WRONG], setup=setup)
+    assert seen == [False]
+
+
+def test_agent_metrics_endpoint_reports_wrong_game(monkeypatch):
+    from fastapi.testclient import TestClient
+    from consoleagent import server
+    from test_agent import H, cfg
+
+    class Stub(server.ConsoleRuntime):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.session_id = 's'
+            self._screen_recovery = {'session': 's', 'state': 'wrong_game'}
+
+    monkeypatch.setattr(server, 'ConsoleRuntime', Stub)
+    client = TestClient(server.create_app(cfg(ps5_recovery_ai_enabled=True, ps5_disconnect_events_enabled=True)))
+    response = client.post('/v1/consoles/x/metrics', json={'session_id': 's'}, headers=H)
+    assert response.status_code == 200 and response.json()['ps5_screen_recovery'] == 'wrong_game'

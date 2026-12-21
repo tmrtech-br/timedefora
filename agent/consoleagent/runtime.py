@@ -741,9 +741,9 @@ class ConsoleRuntime:
     def _screen_recovery_timeout(self, guard):
         with self._lock:
             if self._screen_recovery is guard and guard['state'] in ('checking', 'reopening'):
-                if (guard.get('title_required') and not guard.get('title_ok') and not guard.get('wrong_title')
-                        and guard['stop'].is_set()):
-                    return   # jogador fora e título por conferir: a volta retoma a conferência
+                if guard.get('title_required') and not guard.get('title_ok') and guard['stop'].is_set():
+                    # Jogador fora: a correção não terminou, mesmo com jogo errado já provado. A volta retoma.
+                    return
                 self._release_screen_recovery(guard)
                 self._job_event('ps5_screen_recovery.timeout', result=guard['state'])
 
@@ -778,8 +778,10 @@ class ConsoleRuntime:
             return guard['connected'].wait(120) and alive()
         def reopen():
             if guard.get('wrong_title'):
-                # O job da própria reconexão ainda rodando recusaria a reabertura.
-                while (getattr(self, 'job', None) and self.job.state == 'running'
+                # O job da própria reconexão, ou a tentativa abortada pela saída do jogador, ainda rodando
+                # recusaria a reabertura.
+                while ((getattr(self, '_exit_reopening', False)
+                        or (getattr(self, 'job', None) and self.job.state == 'running'))
                        and remaining() > 1 and settle(1)):
                     pass
                 with self._lock:
