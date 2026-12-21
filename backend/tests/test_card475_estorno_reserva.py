@@ -155,6 +155,17 @@ def test_sessao_conectada_continua_e_equipe_avisada(world, freeze, monkeypatch):
     assert any('sessão em andamento' in a[2]['incidente'] for a, _ in alerts)
 
 
+def test_reconexao_com_estorno_total_pendente(world, freeze):
+    api, rid, p = _paga(world, freeze, 'recon475')
+    freeze(at(2, 9, 1))
+    assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 200
+    with tx() as conn:
+        payments._request_refund(conn, p['id'], p['amount_cents'], 'Estorno pendente', None)
+    freeze(at(2, 9, 2))
+    response = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert response.status_code == 200, response.text
+
+
 def test_sessao_liberada_solicita_repouso(world, freeze, monkeypatch):
     from app.services import console_power
     _, rid, p = _paga(world, freeze, 'repouso')

@@ -160,7 +160,9 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         if r['status'] not in ('confirmed', 'active'):
             raise forbidden('Reserva sem pagamento confirmado ou já encerrada.', code='reservation_not_active')
         from .payments import full_refund_pending
-        if full_refund_pending(conn, r['id']):
+        already_connected = conn.execute("""select 1 from game_sessions where reservation_id=%s
+            and status='active' and first_connected_at is not null""", (r['id'],)).fetchone()
+        if not already_connected and full_refund_pending(conn, r['id']):
             raise conflict('refund_in_progress', 'O reembolso integral está em processamento. Aguarde a confirmação.')
         if n < r['starts_at']:
             raise AppError(409, 'too_early', 'Sua sessão ainda não começou.', {'starts_at': r['starts_at'].isoformat()})
