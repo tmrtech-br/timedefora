@@ -43,11 +43,13 @@ def start_cleanup_worker(root=None):
 
 
 class DisconnectObserver:
-    def __init__(self, enabled, capture, *, root=None):
+    def __init__(self, enabled, capture, *, root=None, memory_frames=False):
         self.enabled = enabled is True
         self.capture = capture is True and self.enabled
         self.root = Path(root) if root is not None else Path(tempfile.gettempdir()) / 'locaplay-ps5-capturas'
         self.last = None
+        self.memory_frames = memory_frames is True and self.enabled
+        self.event_frame = None
         self.down = False
         self.pending_capture = False
         self.directory = None
@@ -90,7 +92,7 @@ class DisconnectObserver:
                 if reconnected:
                     self.down = False
                     self.pending_capture = self.capture and self.directory is not None
-                if self.capture:
+                if self.capture or self.memory_frames:
                     image = self._frame(get_frame)
                     if self.pending_capture and image is not None:
                         self._save(image, 'depois.png')
@@ -100,6 +102,7 @@ class DisconnectObserver:
             if self.down:
                 return None
             self.down = True
+            self.event_frame = self.last if self.memory_frames else None
             self.pending_capture = False
             self.directory = None
             if self.capture and len(self.directories) < MAX_CAPTURE_EVENTS:
@@ -116,10 +119,17 @@ class DisconnectObserver:
                     log.warning('ps5_capture.directory_unavailable')
                 finally:
                     self.last = None
+            self.last = None
             return 'disconnected'
+
+    def take_event_frame(self):
+        with self._lock:
+            image, self.event_frame = self.event_frame, None
+            return image
 
     def _remove_captures(self):
         self.last = None
+        self.event_frame = None
         self.capture = False
         self.pending_capture = False
         if self.timer:

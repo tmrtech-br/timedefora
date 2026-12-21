@@ -31,6 +31,8 @@
   "video_h264_passthrough_low_seconds": 3.0,
   "remoteplay_native_ctr": false,
   "stream_audio": true,
+  "ps5_recovery_ai_enabled": false,
+  "ps5_controller_disconnect_trigger_enabled": false,
   "ps5_disconnect_events_enabled": false,
   "ps5_disconnect_capture_enabled": false,
   "ps5_reconnect_reopen_enabled": false,

@@ -739,7 +739,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return _discover(cfg, body, t, r, discover)
         if action == 'metrics':
             fps = hub.fps(console_id)            # quadros reais enviados ao navegador (medidos), senão ausente
-            return {'metrics': {'fps': fps} if fps is not None else {}}
+            result = {'metrics': {'fps': fps} if fps is not None else {}}
+            if (getattr(cfg, 'ps5_recovery_ai_enabled', False) is True and sid and sid == r.session_id):
+                state = r.stream_status().get('ps5_screen_recovery')
+                if state in ('checking', 'reopening', 'failed', 'released', 'confirmed'):
+                    result['ps5_screen_recovery'] = state
+            return result
         if action == 'pair':
             if isinstance(r.link, PsnLink):
                 return _job(r.start_job(t, 'connect'))

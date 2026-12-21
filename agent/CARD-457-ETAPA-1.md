@@ -23,3 +23,25 @@ mesmo identificador. A chamada é síncrona e a etapa 2 deve executá-la fora do
 A etapa seguinte precisa fornecer a decisão por IA, bloquear a entrada e avisar o
 jogador; esta etapa não implementa essas funções nem comprova comportamento em console
 físico.
+
+## Integração de análise da etapa 2
+
+`ps5_recovery_ai_enabled` é local e desliga por padrão; exige
+`ps5_disconnect_events_enabled` e também depende de `ps5_disconnect_ai_enabled` no
+backend. Quando a tela exige reabertura, `ps5_reconnect_reopen_enabled` e a abertura
+cloud devem estar habilitadas. Quadros usados na análise ficam somente em memória,
+a menos que a coleta local de diagnóstico seja habilitada separadamente.
+
+Na queda de vídeo, o controle é pausado durante a análise. Erro, dúvida ou término do
+prazo de 120 segundos encerram a análise, liberam o controle e exibem aviso; não
+comprovam que a tela voltou ao jogo. Sair e voltar à mesma sessão preserva a pausa
+somente até esse prazo. A abertura automática exige duas leituras consecutivas de
+outra tela com confiança alta, separadas por intervalo de estabilização. Antes da
+leitura após reabertura, há espera de estabilização e nova tentativa de captura se o
+quadro estiver indisponível.
+
+Enquanto `ps5_recovery_ai_enabled` estiver ligado, o vigia legado
+`exit_reopen_enabled` fica desativado, para evitar reabertura sem as duas leituras.
+O gatilho atual cobre perda de vídeo/Remote Play. A opção separada
+`ps5_controller_disconnect_trigger_enabled` permanece desligada e não pode ser
+ativada até haver um sinal confiável de desconexão isolada do controle virtual.
