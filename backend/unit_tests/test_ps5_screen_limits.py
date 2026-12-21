@@ -42,3 +42,26 @@ def test_route_uses_configured_limits(monkeypatch):
     assert calls[1][0].startswith('ps5-screen-day:')
     assert calls[1][1:] == (123, 86400)
 
+
+
+@pytest.mark.parametrize('stored,expected', [
+    ({}, (4, 60)),
+    ({'ps5_screen_limit_per_outage': None, 'ps5_screen_limit_per_day': '60'}, (4, 60)),
+    ({'ps5_screen_limit_per_outage': 0, 'ps5_screen_limit_per_day': -1}, (4, 60)),
+    ({'ps5_screen_limit_per_outage': 11, 'ps5_screen_limit_per_day': 1000000000}, (4, 60)),
+    ({'ps5_screen_limit_per_outage': True, 'ps5_screen_limit_per_day': 1.5}, (4, 60)),
+    ({'ps5_screen_limit_per_outage': 10, 'ps5_screen_limit_per_day': 1000}, (10, 1000)),
+    ({'ps5_screen_limit_per_outage': 1, 'ps5_screen_limit_per_day': 1}, (1, 1)),
+])
+def test_route_falls_back_to_default_limits(monkeypatch, stored, expected):
+    monkeypatch.setattr(play, 'tx', lambda: nullcontext(object()))
+    results = iter([{'id': uuid4()}, {'id': 'outage'}, {}])
+    monkeypatch.setattr(play, 'one', lambda *args: next(results))
+    monkeypatch.setattr(play, 'get_settings', lambda conn: {'ps5_disconnect_ai_enabled': True, **stored})
+    calls = []
+    monkeypatch.setattr(play.security, 'rate_limit', lambda *args: calls.append(args))
+    monkeypatch.setattr(ps5_screen_ai, 'prepare', lambda *args: 'image')
+    monkeypatch.setattr(ps5_screen_ai, 'classify_prepared', lambda *args: {'ok': True})
+    body = play.Ps5DisconnectScreenIn(session_id=uuid4(), agent_sequence=1, image_base64='x')
+    play.agent_ps5_disconnect_screen(body, authorization='Bearer test')
+    assert (calls[0][1], calls[1][1]) == expected

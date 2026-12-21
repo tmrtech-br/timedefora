@@ -7,6 +7,9 @@ import os
 import threading
 import time
 
+# Máximo aceito (mínimo 1) para os limites de leitura de tela do PS5.
+PS5_SCREEN_LIMIT_MAX = {'ps5_screen_limit_per_outage': 10, 'ps5_screen_limit_per_day': 1000}
+
 DEFAULTS = {
     'ps5_screen_limit_per_outage': 4,
     'ps5_screen_limit_per_day': 60,

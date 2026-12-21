@@ -1312,9 +1312,14 @@ def agent_ps5_disconnect_screen(body: Ps5DisconnectScreenIn, authorization: str 
     image = ps5_screen_ai.prepare(cfg, body.image_base64)
     # Cota persistente e atômica por evento e por dia UTC.
     # Erros do provedor também consomem cota; nenhuma resposta é registrada.
-    security.rate_limit(f"ps5-screen-event:{outage['id']}", screen_settings['ps5_screen_limit_per_outage'], 86400)
+    # Chave ausente ou valor inválido gravado direto no banco volta ao padrão.
+    limits = {}
+    for key, maximum in settings_store.PS5_SCREEN_LIMIT_MAX.items():
+        value = screen_settings.get(key)
+        limits[key] = value if type(value) is int and 1 <= value <= maximum else settings_store.DEFAULTS[key]
+    security.rate_limit(f"ps5-screen-event:{outage['id']}", limits['ps5_screen_limit_per_outage'], 86400)
     day = timeutil.now().strftime('%Y-%m-%d')
-    security.rate_limit(f'ps5-screen-day:{day}', screen_settings['ps5_screen_limit_per_day'], 86400)
+    security.rate_limit(f'ps5-screen-day:{day}', limits['ps5_screen_limit_per_day'], 86400)
     return ps5_screen_ai.classify_prepared(cfg, image)
 
 
