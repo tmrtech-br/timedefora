@@ -24,7 +24,7 @@ import { useAuth } from '@/lib/auth';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
 import { sessionSecondsLeft, sessionTimeWarning } from '@/lib/sessionClock';
-import { connectionBannerText, screenRecoveryText } from '@/lib/consoleConnectionText';
+import { connectionBannerText, SCREEN_COVER_MAX_MS, screenCoverActive, screenRecoveryText } from '@/lib/consoleConnectionText';
 import { installInputSafety, isPlayerButtonBlocked } from '@/lib/input-state';
 import { useFeatures } from '@/lib/features';
 import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keymap';
@@ -450,6 +450,18 @@ function Player() {
     return () => window.removeEventListener('keydown', shortcut);
   }, [confirmEnd, fullScreen, s?.status, takenOver, toggleSound, token]);
 
+  // Card 457: o menu do console não aparece enquanto a tela é conferida. O prazo conta por verificação.
+  const screenState = s?.console_connection?.screen_recovery;
+  const screenPending = screenCoverActive(screenState, false);
+  const [coverExpired, setCoverExpired] = useState(false);
+  useEffect(() => {
+    setCoverExpired(false);
+    if (!screenPending) return;
+    const timer = window.setTimeout(() => setCoverExpired(true), SCREEN_COVER_MAX_MS);
+    return () => window.clearTimeout(timer);
+  }, [screenPending, sessionId]);
+  const screenCovered = screenCoverActive(screenState, coverExpired);
+
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!s) return <Skeleton h={420} />;
   const unavailableSince = (reconnecting ? s.console_connection?.since : null) || (profilePaused ? s.profile_unavailable_since : null);
@@ -539,7 +551,7 @@ function Player() {
             {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
               {!s.simulated && token
-                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={!tabChecked || duplicateTab || (reconnecting && !playerConnecting) || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
+                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted || screenCovered} paused={!tabChecked || duplicateTab || (reconnecting && !playerConnecting) || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
                     awaitingVideo={playerConnecting} onVideoReady={reload} hadVideo={hadVideo}
                     videoGeneration={s.console_connection?.video_generation || 0} reconnectSeconds={reconnecting ? reconnectLeft : undefined}
                     diagVideo={diagVideo} reportVideoDiag={diagVideo && isStaff} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
@@ -548,6 +560,7 @@ function Player() {
                   {!token && <p role="status">{entryFailed ? 'Não foi possível abrir o jogo nesta tela. ' : manualEntryRequired ? 'Confirme para entrar no jogo nesta tela. ' : 'Preparando o jogo nesta tela. '}{s.status === 'active' && s.reservation_id
                     ? <button className="btn sm" disabled={reclaiming || profilePaused} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button>
                     : <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button>}</p>}</div>}
+              {screenCovered && <div className="screen-cover" aria-hidden><Gamepad2 size={48} /><p>{screenRecoveryMessage}</p></div>}
               {touchMode && !s.simulated && (
                 <TouchGamepad
                   send={send}

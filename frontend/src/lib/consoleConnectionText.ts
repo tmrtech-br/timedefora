@@ -77,3 +77,11 @@ export function screenRecoveryText(state?: string | null): string | null {
   if (state === 'reopening') return 'Estamos reabrindo seu jogo. O controle continua pausado até confirmarmos a imagem.';
   return 'Estamos conferindo a tela do console. O controle continua pausado até confirmarmos o jogo.';
 }
+
+/** O agente desiste da verificação em 120 s; o site espera um pouco mais e descobre o vídeo de qualquer forma. */
+export const SCREEN_COVER_MAX_MS = 135_000;
+
+/** Cobre o vídeo só enquanto há verificação em andamento e o prazo do site não acabou. */
+export function screenCoverActive(state: string | null | undefined, expired: boolean): boolean {
+  return !expired && (state === 'checking' || state === 'reopening');
+}
