@@ -33,6 +33,13 @@ def _drop_db(dbname: str):
         admin.execute(sql.SQL('drop database if exists {} with (force)').format(sql.Identifier(dbname)))
 
 
+def _run_up_to_122(monkeypatch, dsn: str):
+    files = migrate._files()
+    with monkeypatch.context() as patch:
+        patch.setattr(migrate, '_files', lambda: [p for p in files if p.name <= MIGRATION.name])
+        return migrate.migrate(dsn, verbose=False)
+
+
 def test_migration_122_publishes_versions_fills_defaults_and_preserves_history(monkeypatch):
     """Simula produção: 2.0/1.0 vigentes + v21 ligada + aceites antigos + company_legal_name vazio + support_email noreply."""
     dbname, dsn = _isolated_db(monkeypatch)
@@ -51,9 +58,9 @@ def test_migration_122_publishes_versions_fills_defaults_and_preserves_history(m
             conn.execute("insert into global_settings(key, value) values ('support_email', '\"nao-responda@timedefora.com.br\"'::jsonb) on conflict(key) do update set value=excluded.value")
             conn.commit()
 
-        applied = migrate.migrate(dsn, verbose=False)
+        applied = _run_up_to_122(monkeypatch, dsn)
         assert MIGRATION.name in applied
-        assert migrate.migrate(dsn, verbose=False) == []
+        assert _run_up_to_122(monkeypatch, dsn) == []
 
         with psycopg.connect(dsn, row_factory=psycopg.rows.dict_row) as conn:
             cur_owner = conn.execute("select version, title, body, is_current, requires_legal_review, published_at from policy_documents where kind='owner_terms' and is_current").fetchall()
@@ -103,7 +110,7 @@ def test_migration_122_preserves_existing_valid_supplier_settings(monkeypatch):
             conn.execute("insert into global_settings(key, value) values ('company_legal_name', %s)", (Jsonb('Operadora Real Ltda.'),))
             conn.execute("insert into global_settings(key, value) values ('support_email', %s)", (Jsonb('atendimento@operadora.com.br'),))
             conn.commit()
-        migrate.migrate(dsn, verbose=False)
+        _run_up_to_122(monkeypatch, dsn)
         with psycopg.connect(dsn, row_factory=psycopg.rows.dict_row) as conn:
             gs = {r['key']: r['value'] for r in conn.execute("select key, value from global_settings where key in ('company_legal_name','support_email')").fetchall()}
             assert gs['company_legal_name'] == 'Operadora Real Ltda.'
@@ -125,7 +132,7 @@ def test_migration_122_fails_atomically_on_invalid_settings(monkeypatch, bad_key
             conn.execute("insert into global_settings(key, value) values (%s, %s) on conflict(key) do update set value=excluded.value", (bad_key, Jsonb(bad_value)))
             conn.commit()
         with pytest.raises(psycopg.errors.RaiseException):
-            migrate.migrate(dsn, verbose=False)
+            _run_up_to_122(monkeypatch, dsn)
         with psycopg.connect(dsn, row_factory=psycopg.rows.dict_row) as conn:
             assert conn.execute("select version from policy_documents where kind='owner_terms' and is_current").fetchone()['version'] == '2.0'
             assert conn.execute("select version from policy_documents where kind='privacy' and is_current").fetchone()['version'] == '1.0'
@@ -136,20 +143,22 @@ def test_migration_122_fails_atomically_on_invalid_settings(monkeypatch, bad_key
 
 
 def test_runtime_serves_22_and_11_and_allows_owner_enrollment_with_provisional_name(world):
-    """Em execução, a API serve 2.2 e 1.1 e permite aceite mesmo com company_legal_name='Time de Fora'."""
+    """Em execução, a API serve as versões vigentes mais recentes (preservando 2.2/1.1) e permite aceite com nome provisório."""
     with tx() as conn:
         conn.execute("insert into global_settings(key, value) values ('company_legal_name', '\"Time de Fora\"'::jsonb) on conflict(key) do update set value=excluded.value")
         conn.execute("insert into global_settings(key, value) values ('support_email', '\"suporte@timedefora.com.br\"'::jsonb) on conflict(key) do update set value=excluded.value")
+        assert one(conn, "select 1 from policy_documents where kind='owner_terms' and version='2.2'") is not None
+        assert one(conn, "select 1 from policy_documents where kind='privacy' and version='1.1'") is not None
         doc = owner_terms.document(conn)
-        assert doc['version'] == '2.2'
+        assert doc['version'] == '2.3'
         priv = one(conn, "select version from policy_documents where kind='privacy' and is_current")
-        assert priv['version'] == '1.1'
+        assert priv['version'] == '1.2'
     user = make_user('dono_v22_provisorio')
     api = login(user)
     terms = api.get('/owner/program-terms').json()
-    assert terms['version'] == '2.2'
+    assert terms['version'] == '2.3'
     assert 'Time de Fora' in terms['body']
     assert 'suporte@timedefora.com.br' in terms['body']
-    assert 'O repasse é processado pela Plataforma por Pix' in terms['body']
+    assert 'exclusivamente por Pix' in terms['body']
     res = api.post('/owner/self-enroll', json=enrollment_payload(terms))
     assert res.status_code == 200, res.text
