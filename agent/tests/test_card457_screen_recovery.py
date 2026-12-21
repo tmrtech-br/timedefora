@@ -487,7 +487,7 @@ def test_runtime_worker_waits_longer_after_reopen(monkeypatch):
     rt, _ = runtime(monkeypatch)
     seen = {}
 
-    def fake(before, frame, classify, reopen, reconnect, alive, *, settle, remaining):
+    def fake(before, frame, classify, reopen, reconnect, alive, *, settle, remaining, check_title=None):
         seen['left'] = remaining()
         return 'failed'
 

@@ -73,6 +73,9 @@ def eligibility(conn, r: dict) -> dict | None:
     if minutes < 1:
         return None
     pay = _paid(conn, r)
+    if not pay and conn.execute("select 1 from payments where reservation_id=%s and status in ('refunded','charged_back') "
+                                "and not is_duplicate limit 1", (_root(conn, r)['id'],)).fetchone():
+        return None                                      # valor já devolvido: nada a remarcar nem estornar
     paid = pay['amount_cents'] if pay else 0
     refunded = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status in "
                             "('requested','processing','completed')", (pay['id'],)).fetchone()['s'] if pay else 0

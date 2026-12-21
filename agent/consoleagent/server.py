@@ -780,7 +780,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 state = r.stream_status().get('ps5_screen_recovery')
                 from .ps5_recovery import log_reported_state
                 log_reported_state(r, state)
-                if state in ('checking', 'reopening', 'failed', 'released', 'confirmed'):
+                if state in ('checking', 'reopening', 'failed', 'released', 'confirmed', 'wrong_game'):
                     result['ps5_screen_recovery'] = state
             return result
         if action == 'pair':
