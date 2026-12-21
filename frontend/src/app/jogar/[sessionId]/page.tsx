@@ -35,6 +35,7 @@ import { computeVideoDiagnostic, isVideoDiagEnabled, type VideoDiagnostic } from
 import { canAutoRestoreProfile, requiresExplicitEntry, shouldAutoJoinOnLoad } from '@/lib/playerEntry';
 import { markReload, recordReconnectEvent, reloadCause } from '@/lib/reconnect-diagnostics';
 import SessionMetrics from '@/components/SessionMetrics';
+import ForcedEndBanner from '@/components/ForcedEndBanner';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   spectator_broadcast_allowed: boolean; platform_code?: string;
@@ -42,7 +43,8 @@ type State = { id: string; status: string; game: string; slug?: string; console:
   profile_guard_enabled?: boolean; profile_generation?: number; profile_state?: string | null; profile_unavailable_since?: string | null;
   console_connection?: { state: string; since: string | null; deadline: string | null; video_generation: number;
     uncredited_seconds: number; recovery_available: boolean; reopening_game?: boolean; had_video?: boolean; screen_recovery?: string | null };
-  continued_by?: { reservation_id: string; session_id: string } | null; connection_id?: string | null };
+  continued_by?: { reservation_id: string; session_id: string } | null; connection_id?: string | null;
+  forced_end_at?: string | null; forced_end_cause?: string | null };
 const playerPollInterval = (state: State | null) => state?.status === 'active' &&
   (state.console_connection?.state === 'reconnecting' || state.console_connection?.state === 'player_connecting') ? 1250 : 5000;
 // Botões do controle (índices do "standard mapping") que nunca são enviados ao console.
@@ -488,7 +490,9 @@ function Player() {
   const banner = connectionBannerText({ hadVideo, reopeningGame: s.console_connection?.reopening_game, reconnectSeconds: reconnectLeft });
   const screenRecoveryMessage = screenRecoveryText(s.console_connection?.screen_recovery);
   const recoveryAvailable = s.console_connection?.recovery_available ?? s.end_reason === 'failure';
-  const warn = ended || reconnecting ? '' : sessionTimeWarning(left);
+  // Card 475: prazo de encerramento por estorno, medido no relógio do servidor.
+  const forcedLeft = s.forced_end_at && !ended ? Math.max(0, Math.ceil((Date.parse(s.forced_end_at) - now()) / 1000)) : null;
+  const warn = ended || reconnecting || forcedLeft !== null ? '' : sessionTimeWarning(left);
 
   async function endNow() {
     setEnding(true);
@@ -500,7 +504,8 @@ function Player() {
   return (
     <div className="stack">
       <div className="spread"><h1 style={{ margin: 0 }}>{s.game} <span className="small muted">· {s.console}</span></h1>
-        <SessionClock secondsLeft={left} ended={ended} /></div>
+        <SessionClock secondsLeft={forcedLeft === null ? left : Math.min(left, forcedLeft)} ended={ended} forced={forcedLeft !== null} /></div>
+      {forcedLeft !== null && <ForcedEndBanner secondsLeft={forcedLeft} cause={s.forced_end_cause} />}
       <RotateHint active={!ended} />
       {s.simulated && <Alert kind="warn">Sessão <b>SIMULADA</b>: não há vídeo de console real. Os comandos são validados pelo servidor e aceitos pelo simulador GameBridge.</Alert>}
       {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}
@@ -513,7 +518,18 @@ function Player() {
       {takenOver && <Alert kind="warn" dismissible={false}><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
         <button className="btn sm" disabled={reclaiming} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button></span></Alert>}
 
-      {ended && (continuing || s.continued_by) ? (
+      {ended && s.forced_end_cause ? (
+        <section className="card session-over">
+          <Gamepad2 size={44} aria-hidden />
+          <h2>Sessão encerrada</h2>
+          <p className="muted">{s.forced_end_cause === 'chargeback' ? 'O pagamento desta reserva foi revertido' : 'O pagamento desta reserva foi estornado'} e a sessão foi encerrada. O controle do console foi liberado.</p>
+          <div className="row session-over-actions">
+            <Link className="btn primary" href="/suporte"><Headphones size={16} aria-hidden />Falar com o suporte</Link>
+            <Link className="btn" href="/pagamentos">Ver pagamentos</Link>
+            <Link className="btn" href="/sessoes">Minhas sessões</Link>
+          </div>
+        </section>
+      ) : ended && (continuing || s.continued_by) ? (
         <section className="card session-over">
           <Gamepad2 size={44} aria-hidden />
           {continuationFailed ? <>
@@ -565,6 +581,7 @@ function Player() {
           <div className={`play-area${side ? ' with-support' : ''}${isMobile ? ' touch-device' : ''}${mobileFull ? ' mobile-full' : ''}`} ref={area}>
             {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
+              {forcedLeft !== null && <ForcedEndBanner secondsLeft={forcedLeft} cause={s.forced_end_cause} />}
               {!s.simulated && token
                 ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted || screenCovered} paused={!tabChecked || duplicateTab || (reconnecting && !playerConnecting) || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
                     awaitingVideo={playerConnecting} onVideoReady={reload} hadVideo={hadVideo}
@@ -652,7 +669,7 @@ function Player() {
         </>
       )}
 
-      {ended && recoveryAvailable && s.reservation_id && <RecoveryPanel reservationId={s.reservation_id} gameTitle={s.game} />}
+      {ended && !s.forced_end_cause && recoveryAvailable && s.reservation_id && <RecoveryPanel reservationId={s.reservation_id} gameTitle={s.game} />}
       {confirmEnd && (
         <Modal title="Encerrar a sessão agora?" onClose={() => setConfirmEnd(false)}>
           <div className="stack end-session-content">
