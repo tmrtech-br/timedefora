@@ -432,3 +432,25 @@ def test_revoke_preserves_original_behavior_with_flag_off(monkeypatch):
     rt._exit_target, rt._exit_title_id = target(), 'PPSA00001'
     rt.revoke('s')
     assert rt._detached_exit is None and rt._exit_target is None and rt._exit_title_id == ''
+
+
+def test_each_reading_and_stop_reason_is_logged_without_image(caplog):
+    caplog.set_level('INFO', logger='consoleagent.ps5_recovery')
+    decisions = iter([('game', 'high'), ('other', 'high'), ('other', 'high')])
+    result = verify_recovery('quadro-secreto', lambda: 'quadro-secreto', lambda _: next(decisions),
+                             lambda: False, lambda: True, lambda: True)
+    assert result == 'failed'
+    assert [r.getMessage() for r in caplog.records] == [
+        'event=ps5_screen_recovery.reading stage=before screen=game confidence=high',
+        'event=ps5_screen_recovery.reading stage=after_reconnect screen=other confidence=high',
+        'event=ps5_screen_recovery.reading stage=confirm_other screen=other confidence=high',
+        'event=ps5_screen_recovery.stopped reason=reopen_refused_or_unconfirmed',
+    ]
+
+
+def test_provider_without_answer_is_logged_as_none(caplog):
+    caplog.set_level('INFO', logger='consoleagent.ps5_recovery')
+    assert verify_recovery('before', lambda: 'frame', lambda _: None,
+                           lambda: True, lambda: True, lambda: True) == 'failed'
+    assert caplog.records[0].getMessage() == (
+        'event=ps5_screen_recovery.reading stage=before screen=none confidence=none')

@@ -3,50 +3,66 @@ from __future__ import annotations
 
 import base64
 import io
+import logging
 import time
 
 import httpx
 
+log = logging.getLogger(__name__)
+
 
 def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, alive, *, settle=lambda seconds: True):
-    """Reabertura exige prova positiva; falhas encerram a verificação."""
+    """Reabertura exige prova positiva; falhas encerram a verificação.
+
+    Registra só rótulos e motivos: nunca a imagem nem a resposta bruta do provedor.
+    """
+    def read(stage, image):
+        reading = classify(image)
+        screen, confidence = reading or ('none', 'none')
+        log.info('event=ps5_screen_recovery.reading stage=%s screen=%s confidence=%s', stage, screen, confidence)
+        return reading
+
+    def stop(reason):
+        log.info('event=ps5_screen_recovery.stopped reason=%s', reason)
+        return 'failed'
+
     try:
         if before is None or not alive():
-            return 'failed'
-        first = classify(before)
+            return stop('no_frame_before_or_cancelled')
+        first = read('before', before)
         if first not in (('game', 'high'), ('other', 'high')) or not alive():
-            return 'failed'
+            return stop('inconclusive_or_cancelled')
         if not wait_reconnected() or not alive():
-            return 'failed'
+            return stop('no_reconnection_or_cancelled')
         if not settle(3) or not alive():
-            return 'failed'
+            return stop('cancelled')
         frame = next_frame()
         if frame is None:
-            return 'failed'
-        reading = classify(frame)
+            return stop('no_frame')
+        reading = read('after_reconnect', frame)
         if not alive():
-            return 'failed'
+            return stop('cancelled')
         if reading == ('game', 'high'):
             return 'confirmed'
         if reading != ('other', 'high'):
-            return 'failed'
+            return stop('inconclusive_or_cancelled')
         if not settle(3) or not alive():
-            return 'failed'
+            return stop('cancelled')
         frame = next_frame()
-        if frame is None or classify(frame) != ('other', 'high') or not alive():
-            return 'failed'
+        if frame is None or read('confirm_other', frame) != ('other', 'high') or not alive():
+            return stop('other_not_confirmed')
         if not reopen() or not alive():
-            return 'failed'
+            return stop('reopen_refused_or_unconfirmed')
         if not settle(5) or not alive():
-            return 'failed'
+            return stop('cancelled')
         frame = next_frame()
         if frame is None and settle(1) and alive():
             frame = next_frame()
-        if frame is None or classify(frame) != ('game', 'high') or not alive():
-            return 'failed'
+        if frame is None or read('after_reopen', frame) != ('game', 'high') or not alive():
+            return stop('game_not_confirmed_after_reopen')
         return 'confirmed'
-    except Exception:
-        return 'failed'
+    except Exception as error:
+        return stop(type(error).__name__)
 
 
 def classify_frame(cfg, session_id, sequence, image, alive, *, request=httpx.post, sleep=time.sleep):
