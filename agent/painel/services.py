@@ -511,6 +511,15 @@ def used_services() -> tuple[str, ...]:
     return tuple(used)
 
 
+def agent_alert() -> dict | None:
+    """Card 468: alerta persistente gravado pelo agente enquanto o vídeo estiver preso."""
+    try:
+        row = json.loads((HOME / 'agente-alerta.json').read_text(encoding='utf-8'))
+        return {'nivel': 'erro', 'texto': f"{row['texto']} (desde {row['desde']})"}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def snapshot() -> dict:
     services = [service_state(s) for s in used_services()]
     sessao = session_state()
@@ -521,6 +530,7 @@ def snapshot() -> dict:
         summary = {'nivel': 'erro', 'texto': 'A API está parada: o site está fora do ar.'}
     else:
         summary = {'nivel': 'aviso', 'texto': 'Atenção: ' + '; '.join(f"{s['nome']} {_LABEL[s['estado']]}" for s in problems) + '.'}
+    summary = agent_alert() or summary
     return {'em': time.strftime('%H:%M:%S'), 'resumo': summary, 'servicos': services, 'sessao': sessao,
             'sistema': system_state(), 'ultima_acao': _last_action or None}
 
