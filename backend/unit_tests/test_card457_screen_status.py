@@ -28,3 +28,13 @@ def test_agent_metrics_carry_only_recognized_state(monkeypatch):
     monkeypatch.setattr(adapter, '_call', lambda *args: {'metrics': {}, 'ps5_screen_recovery': 'unexpected'})
     adapter.get_metrics(ref, 'session')
     assert ref.settings['_ps5_screen_recovery'] is None
+
+
+def test_wrong_game_keeps_video_covered_until_the_session_ends(monkeypatch):
+    from app.gamebridge.agent_client import AgentDelegatingAdapter
+    from app.gamebridge import ConsoleRef
+    adapter = AgentDelegatingAdapter()
+    ref = ConsoleRef(console_id='c', platform_code='PS5', method='test', settings={})
+    monkeypatch.setattr(adapter, '_call', lambda *args: {'metrics': {}, 'ps5_screen_recovery': 'wrong_game'})
+    adapter.get_metrics(ref, 'session')
+    assert ref.settings['_ps5_screen_recovery'] == 'reopening'

@@ -29,6 +29,8 @@ PSN_NO_SESSION_SECONDS = 45      # chiaki-ng aberto sem sessão nenhuma após is
 PSN_RETRY_GAP_SECONDS = 15
 PSN_CONNECT_BUDGET_SECONDS = 255
 SCREEN_RECOVERY_MAX_SECONDS = 120.0
+TITLE_CHECK_SECONDS = 60.0   # mínimo para conferir o título depois que o vídeo volta
+TITLE_RETRY_SECONDS = 3.0
 MEDIA_INCONCLUSIVE = ('Inconclusivo: sem quadro atual do console no agente. '
                       'Peça ao dono para conferir a rede/IP e o registro do console e refazer o preparo.')
 JOB_STOP_TIMEOUT_SECONDS = 5
@@ -606,6 +608,7 @@ class ConsoleRuntime:
                     'remote_connected': bool(self.link.running),
                     'reopening_game': bool(self.job and self.job.reopening_game and self.job.state == 'running') or self._exit_reopening,
                     **({'ps5_screen_recovery': self._screen_recovery['state']} if self._screen_recovery else {}),
+                    **self._title_report(),
                     **({'exit_reopen_failed': True} if self._exit_failed else {}),
                     'seconds_without_video': max(0.0, now - self._down_since) if self._down_since is not None else 0.0,
                     'last_video_age_seconds': max(0.0, now - (last or self._down_since or self._last_video_at or now)),
@@ -616,6 +619,18 @@ class ConsoleRuntime:
                     **({'screen_state': 'interrompida' if self._screen_interrupted else
                         ('confirmada' if self._profile_confirmed else 'inconclusiva'),
                         'profile_check': self._profile_check} if self.cfg.screen_guard_enabled else {})}
+
+    def _title_report(self):
+        """Avisos da conferência de título para a API; o de jogo errado vale mesmo sem jogador conectado."""
+        guard = self._screen_recovery
+        if not guard:
+            return {}
+        report = {}
+        if guard.get('state') == 'wrong_game':
+            report['ps5_wrong_game'] = guard['session']
+        if guard.get('unverified') and guard.get('session') == self.session_id:
+            report['ps5_title_unverified'] = True
+        return report
 
     def _monitor_session(self, session_id, stop):
         while not stop.wait(self.MONITOR_INTERVAL):
@@ -658,6 +673,9 @@ class ConsoleRuntime:
                 self._job_event('ps5_remote_play.' + change, result=change)
                 if change == 'disconnected' and getattr(self.cfg, 'ps5_recovery_ai_enabled', False) is True:
                     previous = self._screen_recovery
+                    if previous and previous.get('state') == 'wrong_game' and previous.get('session') == session_id:
+                        self._drop_pad()
+                        return  # A sessão vai ser encerrada: outra queda não reabre a liberação.
                     if previous:
                         previous['stop'].set()
                         previous['connected'].set()
@@ -667,6 +685,9 @@ class ConsoleRuntime:
                              'deadline': time.monotonic() + SCREEN_RECOVERY_MAX_SECONDS,
                              'stop': threading.Event(), 'connected': threading.Event(),
                              'target': self._exit_target, 'title': self._exit_title_id}
+                    guard['title_required'] = self._title_applies(guard['target'], guard['title'])
+                    if previous and previous.get('session') == session_id and previous.get('wrong_title'):
+                        guard['wrong_title'] = True
                     self._screen_recovery = guard
                     self._drop_pad()
                     try:
@@ -680,13 +701,38 @@ class ConsoleRuntime:
                         self._release_screen_recovery(guard)
                         log.warning('event=ps5_screen_recovery.worker_unavailable')
                 elif change == 'reconnected' and self._screen_recovery:
-                    self._screen_recovery['connected'].set()
+                    guard = self._screen_recovery
+                    guard['video_back'] = True
+                    guard['connected'].set()
+                    if (guard.get('title_required') and not guard.get('title_ok')
+                            and guard.get('state') in ('checking', 'reopening')):
+                        # Vídeo que volta no fim do prazo ainda precisa de tempo para conferir o título.
+                        self._extend_screen_recovery(guard, TITLE_CHECK_SECONDS)
+
+    def _extend_screen_recovery(self, guard, seconds):
+        """Chamador detém o lock. Só alonga o prazo, nunca encurta."""
+        deadline = time.monotonic() + seconds
+        if guard.get('deadline') is not None and deadline <= guard['deadline']:
+            return
+        guard['deadline'] = deadline
+        if guard.get('timer'):
+            guard['timer'].cancel()
+        timer = threading.Timer(seconds, self._screen_recovery_timeout, args=(guard,))
+        timer.daemon = True
+        guard['timer'] = timer
+        timer.start()
 
     def _release_screen_recovery(self, guard):
-        """Chamador detém o lock; cancela qualquer ação tardia e libera entrada."""
+        """Chamador detém o lock; cancela qualquer ação tardia e libera entrada.
+
+        Com outro jogo já provado pela presença, nada libera: fica em 'wrong_game' até a API encerrar.
+        """
         if self._screen_recovery is not guard:
             return
-        guard['state'] = 'released'
+        if (not guard.get('wrong_title') and guard.get('title_required') and not guard.get('title_ok')
+                and guard.get('video_back') and not guard['stop'].is_set()):
+            guard['unverified'] = True   # o prazo venceu sem conferir o título: o suporte é avisado
+        guard['state'] = 'wrong_game' if guard.get('wrong_title') else 'released'
         guard['stop'].set()
         guard['connected'].set()
         if guard.get('timer'):
@@ -695,8 +741,11 @@ class ConsoleRuntime:
     def _screen_recovery_timeout(self, guard):
         with self._lock:
             if self._screen_recovery is guard and guard['state'] in ('checking', 'reopening'):
+                if guard.get('title_required') and not guard.get('title_ok') and guard['stop'].is_set():
+                    # Jogador fora: a correção não terminou, mesmo com jogo errado já provado. A volta retoma.
+                    return
                 self._release_screen_recovery(guard)
-                self._job_event('ps5_screen_recovery.timeout', result='released')
+                self._job_event('ps5_screen_recovery.timeout', result=guard['state'])
 
     def _run_screen_recovery(self, guard, before):
         try:
@@ -728,6 +777,19 @@ class ConsoleRuntime:
         def reconnect():
             return guard['connected'].wait(120) and alive()
         def reopen():
+            if guard.get('wrong_title'):
+                # O job da própria reconexão, ou a tentativa abortada pela saída do jogador, ainda rodando
+                # recusaria a reabertura.
+                while ((getattr(self, '_exit_reopening', False)
+                        or (getattr(self, 'job', None) and self.job.state == 'running'))
+                       and remaining() > 1 and settle(1)):
+                    pass
+                with self._lock:
+                    pause = (60 - (time.monotonic() - self._reopen_last_at)
+                             if 0 < self._reopen_attempts < 2 else 0)
+                # Intervalo mínimo entre reaberturas: espera em vez de desistir e encerrar a sessão.
+                if 0 < pause < remaining() and not settle(pause):
+                    return False
             with self._lock:
                 if not alive():
                     return False
@@ -738,16 +800,91 @@ class ConsoleRuntime:
             return not guard['stop'].wait(seconds) and alive()
         def remaining():
             return guard.get('deadline', float('inf')) - time.monotonic()
-        result = verify_recovery(before, frame, classify, reopen, reconnect, alive, settle=settle, remaining=remaining)
+        result = verify_recovery(before, frame, classify, reopen, reconnect, alive, settle=settle, remaining=remaining,
+                                 check_title=self._title_check(guard, alive))
         with self._lock:
             if alive():
-                if result == 'confirmed':
-                    guard['state'] = 'confirmed'
+                if result in ('confirmed', 'wrong_game'):
+                    guard['state'] = result
                     if guard.get('timer'):
                         guard['timer'].cancel()
                 else:
                     self._release_screen_recovery(guard)
                 self._job_event('ps5_screen_recovery.finished', result=result)
+
+    def _resume_title_check(self, previous):
+        """Chamador detém o lock. O jogador saiu no meio da conferência: recomeça pelo título."""
+        if previous.get('timer'):
+            previous['timer'].cancel()
+        guard = {key: value for key, value in previous.items() if key != 'timer'}
+        guard.update(state='checking', stop=threading.Event(), connected=threading.Event(),
+                     deadline=time.monotonic() + SCREEN_RECOVERY_MAX_SECONDS)
+        guard['connected'].set()
+        self._screen_recovery = guard
+        timer = threading.Timer(SCREEN_RECOVERY_MAX_SECONDS, self._screen_recovery_timeout, args=(guard,))
+        timer.daemon = True
+        guard['timer'] = timer
+        timer.start()
+        threading.Thread(target=self._run_screen_recovery, args=(guard, None),
+                         name='ps5-screen-recovery', daemon=True).start()
+
+    def _title_applies(self, target, title_id):
+        """Há código na reserva e a presença PSN está configurada para compará-lo."""
+        from .presence import normalize_title
+        return bool(title_id and normalize_title(title_id) and getattr(target, 'psn_account_id', '')
+                    and getattr(self.cfg, 'ps5_app_presence_enabled', False) is True
+                    and self._cloud_enabled(target))
+
+    def _title_check(self, guard, alive):
+        """Comparação presença PSN x código da reserva; None quando não há o que comparar."""
+        target, title_id = guard.get('target'), guard.get('title')
+        if not self._title_applies(target, title_id):
+            return None
+        from .presence import normalize_title
+        from .presence_app import AppPresence
+        from .standard_flow import _app_read
+        code = normalize_title(title_id)
+
+        def check():
+            different = unknown = 0
+            try:
+                app = AppPresence(target.psn_account_id)
+            except Exception as error:
+                log.warning('event=ps5_screen_recovery.presence_unavailable reason=%s', type(error).__name__)
+                app = None
+            # 2 leituras provam outro jogo; 3 sem resposta (offline, 403/429, token) deixam como desconhecido.
+            while alive() and different < 2 and unknown < 3:
+                current = _app_read(app)
+                if current is None or current.online is not True:
+                    unknown += 1
+                    if unknown < 3:
+                        guard['stop'].wait(TITLE_RETRY_SECONDS)
+                elif current.title_id == code:
+                    break
+                else:
+                    different += 1
+            with self._lock:
+                if not alive():
+                    return 'unknown'
+                if different >= 2:
+                    self._hold_wrong_title(guard)
+                    return 'different'
+                if unknown >= 3:
+                    guard.update(title_ok=True, wrong_title=False, unverified=True)
+                    self._job_event('ps5_screen_recovery.title_unverified', result='unknown')
+                    return 'unknown'
+                guard['title_ok'], guard['wrong_title'] = True, False
+                return 'same'
+        return check
+
+    def _hold_wrong_title(self, guard):
+        """Chamador detém o lock. Outro jogo provado: dá um prazo inteiro para corrigir."""
+        guard['title_ok'] = False
+        if guard.get('wrong_title'):
+            return
+        guard['wrong_title'] = True
+        self._extend_screen_recovery(guard, SCREEN_RECOVERY_MAX_SECONDS)
+        self._job_event('ps5_screen_recovery.wrong_title', result='different')
 
     def _reopen_ps5_on_request(self, session_id, target, title_id, request_id, *, guard=None):
         """Ponto interno para uma decisão futura; nenhuma chamada automática nesta etapa."""
@@ -2182,7 +2319,10 @@ class ConsoleRuntime:
                     self._disconnect_observer = observer_candidate
                 guard = self._screen_recovery
                 if guard and guard.get('session') == session_id:
-                    if guard['state'] in ('checking', 'reopening') and time.monotonic() >= guard.get('deadline', 0):
+                    if (guard['state'] in ('checking', 'reopening') and guard.get('title_required')
+                            and not guard.get('title_ok') and guard['stop'].is_set()):
+                        self._resume_title_check(guard)   # sair e voltar não pula a conferência
+                    elif guard['state'] in ('checking', 'reopening') and time.monotonic() >= guard.get('deadline', 0):
                         self._release_screen_recovery(guard)
                 else:
                     if guard:
@@ -2244,8 +2384,8 @@ class ConsoleRuntime:
                 if guard and guard['state'] in ('checking', 'reopening'):
                     if time.monotonic() >= guard.get('deadline', float('inf')):
                         self._release_screen_recovery(guard)
-                    else:
-                        return  # Aguarda confirmação até o prazo limitado.
+                if guard and guard['state'] in ('checking', 'reopening', 'wrong_game'):
+                    return  # Aguarda confirmação; jogo errado não libera o controle.
                 if self.job and self.job.reconnect_session and self.job.state == 'running':
                     return  # O pad pertence ao roteiro; input do jogador não o fecha.
                 if not self.streaming:

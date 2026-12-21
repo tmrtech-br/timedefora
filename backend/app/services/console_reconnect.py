@@ -123,11 +123,72 @@ def used_seconds(conn, s, n):
     return max(0, int((end - s['first_connected_at']).total_seconds() - float(lost)))
 
 
+WRONG_GAME_REASON = 'Jogo diferente do contratado no console, sem correção: falha da plataforma.'
+
+
+def end_wrong_game(session_id):
+    """Card 476: o agente provou outro jogo e não conseguiu corrigir. Encerra como falha e devolve o valor.
+
+    Só a sessão ainda ativa entra aqui, sob os locks: repetição do status não gera segundo estorno.
+    """
+    from . import direct_test, owner_settlements, preparation, sessions
+    with tx() as conn:
+        s = lock_session(conn, session_id, skip_locked=True)
+        if not s or s['status'] != 'active':
+            return
+        r = conn.execute('select r.code, g.title from reservations r join games g on g.id=r.game_id where r.id=%s',
+                         (s['reservation_id'],)).fetchone()
+        log.warning('event=console.wrong_game acao=encerrar')
+        sessions._event(conn, s['id'], 'console_wrong_game', {})
+        if not conn.execute("select 1 from service_incidents where reservation_id=%s and kind='stream_failure'",
+                            (s['reservation_id'],)).fetchone():
+            insert(conn, 'service_incidents', {'console_id': s['console_id'], 'reservation_id': s['reservation_id'],
+                'kind': 'stream_failure', 'description': WRONG_GAME_REASON})
+        sessions.end_session(conn, s, 'failure')
+        refunded = direct_test.refund_failed_sale(conn, s['reservation_id'], reason=WRONG_GAME_REASON,
+            problem='jogo errado no console', dedupe='wrong-game-refund')
+        owner_settlements.refresh(conn, s['reservation_id'])
+        notifications.notify(conn, str(s['user_id']), 'wrong_game_ended', {
+            'jogo': r['title'], 'codigo': r['code'], 'devolucao': (
+                'O estorno do valor pago já foi solicitado.' if refunded
+                else 'Nossa equipe foi avisada e vai tratar a devolução.')},
+            dedupe=f"wrong_game:{s['id']}", link=f"/sessoes/{s['reservation_id']}")
+        preparation.notify_staff(conn, 'staff_incident', {
+            'incidente': 'Jogo errado no console: sessão encerrada',
+            'detalhe': f"Reserva {r['code']} ({r['title']}): o jogo aberto não era o contratado e não foi possível "
+                       f"corrigir. {'Estorno solicitado' if refunded else 'Sem estorno automático: conferir'}"},
+            dedupe=f"wrong-game:{s['id']}", link='/admin/reservas')
+
+
+def warn_title_unverified(session_id):
+    """Presença PSN indisponível: a sessão segue como antes e a equipe é avisada uma vez."""
+    from . import preparation, sessions
+    with tx() as conn:
+        if conn.execute("select 1 from session_events where session_id=%s and event_type='console_title_unverified'",
+                        (session_id,)).fetchone():
+            return
+        s = lock_session(conn, session_id, skip_locked=True)
+        if not s or s['status'] != 'active':
+            return
+        r = conn.execute('select code from reservations where id=%s', (s['reservation_id'],)).fetchone()
+        sessions._event(conn, s['id'], 'console_title_unverified', {})
+        preparation.notify_staff(conn, 'staff_incident', {
+            'incidente': 'Jogo não conferido após reconexão',
+            'detalhe': f"Reserva {r['code']}: a presença PSN não respondeu; a sessão foi liberada sem conferir o jogo"},
+            dedupe=f"title-unverified:{s['id']}", link='/admin/reservas')
+
+
 def apply_console_status(session_id, data, observed_at):
     """Inclui quedas já recuperadas entre duas consultas, sem repetir crédito."""
     from . import profile_guard
     from .console_error_guard import report_inconclusive
     report_inconclusive(session_id, data)
+    if isinstance(data, dict):
+        if data.get('ps5_wrong_game') == str(session_id):
+            end_wrong_game(session_id)
+            return
+        if data.get('ps5_title_unverified') is True and data.get('session_id') == str(session_id):
+            warn_title_unverified(session_id)
     with tx() as conn:
         if (isinstance(data, dict) and data.get('session_id') == str(session_id)
                 and data.get('session_active') is True and data.get('streaming') is True
