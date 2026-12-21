@@ -246,6 +246,18 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
         notifications.notify(conn, uid, 'payment_rejected', {'jogo': r['title'], 'codigo': r['code']},
                              dedupe=f"payment_rejected:{p['id']}:{new_status}", link=f"/checkout/{r['id']}")
     elif new_status in ('refunded', 'charged_back'):
+        if new_status == 'refunded' and r['status'] == 'needs_resolution' and not p['is_duplicate']:
+            refunds = conn.execute("""select * from refunds where payment_id=%s
+                and status in ('requested','processing','completed') order by created_at, id for update""",
+                                   (p['id'],)).fetchall()
+            # A confirmação do pagamento integral só identifica o conjunto de
+            # estornos quando os valores comprometidos somam exatamente o total.
+            if sum(refund['amount_cents'] for refund in refunds) == p['amount_cents']:
+                for refund in refunds:
+                    if refund['status'] != 'completed':
+                        _finish_refund(conn, r, {**p, 'status': 'refunded'}, refund, refund['provider_refund_id'])
+            conn.execute("update reservations set status='refunded' where id=%s and status='needs_resolution'", (r['id'],))
+            r = {**r, 'status': 'refunded'}
         if not p['is_duplicate']:
             r = {**r, 'status': _close_reversed_reservation(
                 conn, r, 'refunded' if new_status == 'refunded' else 'cancelled', f'Pagamento {new_status} no provedor')}

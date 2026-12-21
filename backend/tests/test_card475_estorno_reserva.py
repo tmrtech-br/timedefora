@@ -274,6 +274,19 @@ def test_mensagem_de_conciliacao_e_orientacao_equipe(world, freeze, monkeypatch)
     assert 'Mercado Pago' in avisos[0]['detalhe'] and 'cancele' in avisos[0]['detalhe']
 
 
+def test_webhook_refunded_resolve_reserva_e_estorno(world, freeze):
+    _, rid, p = _paga(world, freeze, 'webhook475')
+    with tx() as conn:
+        rf = payments._request_refund(conn, p['id'], p['amount_cents'], 'Pendente', None)
+        conn.execute("update refunds set status='processing', attempt_until=null where id=%s", (rf['id'],))
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (rid,))
+        payments.apply_status(conn, p['id'], 'refunded', 'webhook')
+    with tx() as conn:
+        refund = one(conn, 'select * from refunds where id=%s', (rf['id'],))
+    assert _estado(rid)['status'] == 'refunded'
+    assert refund['status'] == 'completed' and refund['completed_at'] is not None
+
+
 def test_estorno_durante_join_que_falha_nao_libera_entrada(world, freeze, monkeypatch):
     from app.gamebridge import AdapterError
     from app.services import sessions
