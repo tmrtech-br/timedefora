@@ -17,7 +17,7 @@ from ..core.errors import AppError, conflict, forbidden, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..gamebridge.contract import validate_command
 from .. import turn
-from . import agent_audit, console_power, direct_test, notifications, owner_settlements, preparation, scheduling, profile_guard
+from . import agent_audit, console_power, direct_test, forced_end, notifications, owner_settlements, preparation, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
 from .console_reconnect import (player_video_deadline, apply_console_status, resolve_console_outages, lock_session,
@@ -110,7 +110,7 @@ def _cancel_join_attempt(conn, session, connection_id, token, now):
                                     and id<>%s and disconnected_at is null''',
                                  (session['id'], connection_id)).fetchone()):
         conn.execute("""update game_sessions set status='ready',first_connected_at=null,last_connected_at=null,
-                        console_down_since=null,console_reconnect_deadline=null,console_agent_video_at=null
+                        console_down_since=null,console_reconnect_deadline=null,console_agent_video_at=null,forced_end_at=null
                         where id=%s""", (session['id'],))
         conn.execute('delete from session_console_outages where session_id=%s and ended_at is null',
                      (session['id'],))
@@ -193,7 +193,7 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
             raise conflict('console_busy', 'O aparelho físico está em uso por outra reserva.')
         r = conn.execute('select * from reservations where id=%s', (r['id'],)).fetchone()   # fim pode ter ganho o tempo extra
         s = conn.execute('select * from game_sessions where id=%s for update', (s['id'],)).fetchone()
-        if s['status'] not in ('ready', 'active'):
+        if s['status'] not in ('ready', 'active') or (s['forced_end_at'] and s['forced_end_at'] <= n):
             raise forbidden('Sessão encerrada.', code='session_over')
         # Revoga tokens anteriores (reconexão/outra aba): somente um controlador ativo.
         conn.execute("""update session_input_tokens set revoked_at=%s, revoke_reason='reconnected'
@@ -256,7 +256,8 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
                                      and revoked_at is null and expires_at>%s''',
                                   (s['id'], security.sha256(token), n)).fetchone()
         rejected = (not current or current['status'] not in ('ready', 'active') or not authorized
-                    or current['contract_ends_at'] <= n or current.get('profile_interrupted_at'))
+                    or current['contract_ends_at'] <= n or current.get('profile_interrupted_at')
+                    or (current['forced_end_at'] and current['forced_end_at'] <= n))
         if rejected:
             _cancel_join_attempt(conn, s, connection['id'], token, n)
         else:
@@ -279,7 +280,7 @@ def _token_session(conn, session_id, token: str, *, recovery=False) -> dict:
     s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
     media_recovery = (recovery and s.get('console_down_since') and s.get('console_agent_video_at')
                       and n <= player_video_deadline(s))
-    if t['revoked_at'] or t['s_status'] != 'active' or (
+    if t['revoked_at'] or t['s_status'] != 'active' or (s.get('forced_end_at') and s['forced_end_at'] <= n) or (
             not media_recovery and (t['expires_at'] <= n or t['contract_ends_at'] <= n)):
         raise forbidden('Controle revogado: sessão encerrada ou token expirado.', code='input_revoked')
     if s.get('profile_interrupted_at') or (s.get('profile_guard_enabled') and s.get('console_down_since') and not media_recovery):
@@ -499,7 +500,8 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     if nxt:
         _event(conn, s['id'], 'continued', {'reservation_id': str(nxt['reservation_id']), 'session_id': str(nxt['id'])})
     r = conn.execute('select r.code, g.title from reservations r join games g on g.id=r.game_id where r.id=%s', (s['reservation_id'],)).fetchone()
-    notifications.notify(conn, str(s['user_id']), 'session_ended', {'jogo': r['title'], 'motivo': {
+    refunded = reason == 'admin' and s.get('forced_end_at') and s['forced_end_at'] <= n
+    notifications.notify(conn, str(s['user_id']), 'session_ended', {'jogo': r['title'], 'motivo': 'pagamento estornado' if refunded else {
         'time_up': 'tempo contratado encerrado', 'user_ended': 'encerrada por você', 'admin': 'encerrada pela operação',
         'failure': 'falha operacional', 'no_show': 'ausência'}.get(reason, reason)},
         dedupe=f"session_ended:{s['id']}", link='/sessoes')
@@ -664,6 +666,15 @@ def session_state(user, session_id) -> dict:
             from . import recovery
             reservation = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
             recovery_available = bool(recovery.eligibility(conn, reservation))
+        # Card 475: prazo pendente, ou sessão que terminou por ele.
+        forced_end_at = s.get('forced_end_at')
+        if forced_end_at and s['status'] not in ('ready', 'active') and not (
+                s['end_reason'] == 'admin' and s['ended_at'] >= forced_end_at):
+            forced_end_at = None
+        forced_end_cause = None
+        if forced_end_at:
+            payment = forced_end.returned_payment(conn, s['reservation_id'])
+            forced_end_cause = 'chargeback' if payment and payment['status'] == 'charged_back' else 'refund'
     n = timeutil.now()
     adapter = get_adapter(ref.method)
     try:
@@ -693,6 +704,7 @@ def session_state(user, session_id) -> dict:
                                     'credited_seconds': last_outage['credited_seconds']} if last_outage else None),
                 'recovery_available': recovery_available},
             'input_device': s['input_device'], 'simulated': adapter.simulated, 'metrics': metrics, 'end_reason': s['end_reason'],
+            'forced_end_at': forced_end_at.isoformat() if forced_end_at else None, 'forced_end_cause': forced_end_cause,
             # Sessão contínua: a próxima reserva do jogador já foi liberada; a tela entra nela sozinha.
             'continued_by': cont['details'] if cont else None,
             # Conexão (aba/aparelho) que está com o controle agora: as outras mostram o aviso de transferência.

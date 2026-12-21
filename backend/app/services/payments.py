@@ -24,7 +24,7 @@ from ..config import settings
 from ..core import security, timeutil
 from ..core.db import after_commit, audit_event, insert, tx
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
-from . import legal, maintenance, notifications, owner_settlements, preparation, scheduling
+from . import forced_end, legal, maintenance, notifications, owner_settlements, preparation, scheduling
 from .payment_providers import get_provider
 from .payment_config import PaymentConfigError, get_effective_mp_config
 from .settings_store import get_settings, without_settings_snapshot
@@ -289,16 +289,10 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
         if not p['is_duplicate']:
             r = {**r, 'status': _close_reversed_reservation(
                 conn, r, 'refunded' if new_status == 'refunded' else 'cancelled', f'Pagamento {new_status} no provedor')}
+        if not p['is_duplicate']:
+            forced_end.sync(conn, p['reservation_id'], 'provider')   # Card 475: partida conectada encerra em 1 minuto
         owner_settlements.refresh(conn, r['id'])      # AUD-0003: o repasse não pode seguir com pagamento revertido
         audit_event(conn, f'payment.{new_status}', 'payments', p['id'])
-        if not p['is_duplicate'] and r['status'] == 'active':
-            # AUD-0007: a sessão em andamento NÃO é encerrada sozinha; a equipe decide (encerramento forçado existe no admin).
-            audit_event(conn, 'payment.reversed_active_session', 'payments', p['id'],
-                        details={'status': new_status, 'reservation_id': str(r['id'])})
-            preparation.notify_staff(conn, 'staff_incident', {
-                'incidente': f"Pagamento {'estornado' if new_status == 'refunded' else 'contestado (chargeback)'} com sessão em andamento",
-                'detalhe': f"Reserva {r['code']}. A sessão segue até o fim; confira e encerre pelo painel se for fraude."},
-                dedupe=f"payment-reversed-active:{p['id']}", link=f"/admin/sessoes")
         if new_status == 'charged_back':
             conn.execute('''update users set booking_blocked_at=%s, booking_block_reason=%s
                             where id=%s and booking_blocked_at is null''',
@@ -358,6 +352,8 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
                                   'incident_id': incident_id, 'intent_id': intent_id,
                                   'cancellation_request_id': cancellation_request_id})
     owner_settlements.refresh(conn, p['reservation_id'])
+    if not p['is_duplicate']:
+        forced_end.sync(conn, p['reservation_id'], 'incident' if incident_id else 'panel' if by_user else 'system', by_user)
     return rf
 
 
@@ -404,14 +400,9 @@ def _finish_refund(conn, reservation, p, rf, pid):
     if (reservation['status'] in ('pending_payment', 'confirmed', 'active')
             and amount_cents + done == p['amount_cents'] and not p['is_duplicate']):
         current = conn.execute('select * from reservations where id=%s', (reservation['id'],)).fetchone()
-        result = _close_reversed_reservation(conn, current, 'refunded', 'Estorno total do pagamento')
-        if result == 'active':
-            audit_event(conn, 'payment.reversed_active_session', 'payments', p['id'],
-                        details={'status': 'refunded', 'reservation_id': str(reservation['id'])})
-            preparation.notify_staff(conn, 'staff_incident', {
-                'incidente': 'Pagamento estornado com sessão em andamento',
-                'detalhe': f"Reserva {reservation['code']}. A sessão segue até o fim; confira pelo painel."},
-                dedupe=f"payment-reversed-active:{p['id']}", link='/admin/sessoes')
+        _close_reversed_reservation(conn, current, 'refunded', 'Estorno total do pagamento')
+    if not p['is_duplicate']:
+        forced_end.sync(conn, p['reservation_id'], 'refund_completed', by_user)   # rede de segurança; não reinicia o prazo
     owner_settlements.refresh(conn, reservation['id'])
     notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': reservation['code']},
                          dedupe=f"refund_completed:{rf['id']}", link='/pagamentos')
@@ -565,6 +556,8 @@ def _dispatch_refund(refund_id):
             ).fetchone()
             if error.code == 'mp_refund_error' and updated:
                 owner_settlements.refresh(conn, p['reservation_id'])
+                if reservation and not p['is_duplicate']:
+                    forced_end.sync(conn, p['reservation_id'], 'refund_rejected', rf['requested_by'])
                 if reservation and reservation['status'] == 'needs_resolution':
                     conn.execute("""update reservations set resolution_notes=%s
                         where id=%s and status='needs_resolution'""",

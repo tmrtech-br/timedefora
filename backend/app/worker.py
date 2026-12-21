@@ -16,7 +16,7 @@ from .core.db import close_pool, get_pool, insert, tx
 from .core.db_egress import observed
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
-from .services import console_power, console_profiles, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
+from .services import console_power, console_profiles, forced_end, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
 from .services.consoles import console_ref
 from .services.settings_store import get_settings, use_worker_settings_cache
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
@@ -406,6 +406,12 @@ def tick() -> dict:
 
         _step(out, 'resolve_maintenance_reservations', _run_maintenance)
 
+        def _run_forced_end():
+            with tx() as conn:
+                out['sessions_force_ended'] = forced_end.end_due(conn, n)
+
+        _step(out, 'end_refunded_sessions', _run_forced_end)
+
         def _run_end_sessions():
             with tx() as conn:
                 ended = _end_expired_sessions(conn, n)
@@ -562,7 +568,8 @@ class WorkerThread(threading.Thread):
                     tick()
                 except Exception:  # noqa: BLE001 — o worker não pode morrer; erro vai para o log
                     log.exception('Falha no ciclo do worker')
-                self._stopping.wait(settings.worker_interval_seconds)
+                forced_end.wake.wait(forced_end.wait_seconds(settings.worker_interval_seconds))
+                forced_end.wake.clear()
         finally:
             self._spectator_revocations.request_stop()
             self._spectator_revocations.join(timeout=1)
@@ -571,6 +578,7 @@ class WorkerThread(threading.Thread):
 
     def request_stop(self):
         self._stopping.set()
+        forced_end.wake.set()
         self._spectator_revocations.request_stop()
         self._console_status.request_stop()
         self._diagnostics.stop()

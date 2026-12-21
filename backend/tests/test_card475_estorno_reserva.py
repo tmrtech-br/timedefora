@@ -3,6 +3,8 @@
 Cada teste afirma o comportamento ESPERADO; hoje os marcados como reprodução falham.
 Os testes "controle_" registram o que já funciona. Não faz parte da suíte do repositório.
 """
+from datetime import timedelta
+
 from app import worker
 from app.core.db import one, tx
 from app.services import payments
@@ -22,10 +24,11 @@ def _paga(world, freeze, nome):
     return api, rid, p
 
 
-def _estorna_tudo(p):
+def _estorna_tudo(p, confirm=False):
     adm, _ = admin_api()
     r = adm.post(f"/admin/payments/{p['id']}/refund",
-                 json={'amount_cents': p['amount_cents'], 'reason': 'Estorno total em teste'})
+                 json={'amount_cents': p['amount_cents'], 'reason': 'Estorno total em teste',
+                       'confirm_active_session': confirm})
     assert r.status_code == 200, r.text
     assert r.json()['status'] == 'completed', r.text
     return adm
@@ -143,13 +146,13 @@ def test_estorno_pendente_bloqueia_e_recusa_restaura_acesso(world, freeze):
     assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 200
 
 
-def test_sessao_conectada_continua_e_equipe_avisada(world, freeze, monkeypatch):
+def test_sessao_conectada_ganha_um_minuto_e_equipe_avisada(world, freeze, monkeypatch):
     api, rid, p = _paga(world, freeze, 'jogando')
     freeze(at(2, 9, 1))
     assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 200
     alerts = []
     monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: alerts.append((a, kw)))
-    _estorna_tudo(p)
+    _estorna_tudo(p, confirm=True)
     assert _estado(rid)['status'] == 'active'
     assert _estado(rid)['session'] == 'active'
     assert any('sessão em andamento' in a[2]['incidente'] for a, _ in alerts)
@@ -161,7 +164,7 @@ def test_reconexao_com_estorno_total_pendente(world, freeze):
     assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 200
     with tx() as conn:
         payments._request_refund(conn, p['id'], p['amount_cents'], 'Estorno pendente', None)
-    freeze(at(2, 9, 2))
+    freeze(at(2, 9, 1) + timedelta(seconds=30))
     response = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
     assert response.status_code == 200, response.text
 
@@ -476,7 +479,7 @@ def test_estorno_durante_join_que_falha_nao_libera_entrada(world, freeze, monkey
             def __getattr__(self, name):
                 return getattr(adapter, name)
             def start_stream(self, ref, sid):
-                _estorna_tudo(p)
+                _estorna_tudo(p, confirm=True)
                 raise AdapterError('media_unconfirmed', 'falha')
         return Wrapper()
     monkeypatch.setattr(sessions, 'get_adapter', falho)

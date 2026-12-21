@@ -25,7 +25,7 @@ from ..core.errors import AppError, bad_request, conflict, forbidden, not_found,
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
+from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, without_settings_snapshot
@@ -2605,6 +2605,7 @@ class ResolveIncidentIn(BaseModel):
     refund_cents: int | None = None
     owner_fault: Literal['renter', 'console'] | None = None
     owner_approved_cents: int | None = Field(default=None, ge=0)
+    confirm_active_session: bool = False
 
 
 @router.post('/incidents/{iid}/resolve')
@@ -2643,6 +2644,7 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
                     ''', (pay['id'],))['amount']
                     amount = pay['amount_cents'] - refunded
                 if amount > 0:
+                    forced_end.require_confirmation(conn, pay['id'], amount, body.confirm_active_session)
                     refund = payments.create_refund(conn, pay['id'], amount, 'Compensação de incidente',
                                                     p.user_id, incident_id=iid)
         if refund is None or refund['status'] == 'completed':
@@ -2682,7 +2684,14 @@ def _record_incident_resolution(conn, iid, i, body, compensation, owned):
 @router.get('/payments')
 def admin_payments(status: str | None = None, view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(ADMIN)):
     q = '''select pm.id, pm.status, pm.method, pm.provider, pm.amount_cents, pm.created_at, pm.approved_at, pm.provider_payment_id,
-                  r.code reservation_code, u.username
+                  r.code reservation_code, u.username,
+                  (select coalesce(sum(x.amount_cents),0) from refunds x where x.payment_id=pm.id
+                   and x.status in ('requested','processing','completed')) refunded_cents,
+                  (select json_build_object('title', g.title, 'console_name', c.name, 'contract_ends_at', s.contract_ends_at,
+                                            'forced_end_at', s.forced_end_at)
+                   from game_sessions s join games g on g.id=r.game_id join consoles c on c.id=s.console_id
+                   where s.reservation_id=r.id and s.status='active' and s.first_connected_at is not null
+                   and not pm.is_duplicate limit 1) live_session
            from payments pm join reservations r on r.id=pm.reservation_id join users u on u.id=pm.user_id'''
     with tx() as conn:
         scope = _report_payment_scope('pm', view)
@@ -2694,11 +2703,15 @@ class RefundIn(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
     intent_id: uuid.UUID | None = None
     cancellation_request_id: uuid.UUID | None = None
+    confirm_active_session: bool = False
 
 
 @router.post('/payments/{pid}/refund')
 def admin_refund(pid: uuid.UUID, body: RefundIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
+        # Card 475: a reserva fica travada até o estorno ser gravado; ninguém conecta entre a checagem e o pedido.
+        payments._lock_payment_reservation(conn, pid)
+        forced_end.require_confirmation(conn, pid, body.amount_cents, body.confirm_active_session)
         refund = payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id, intent_id=body.intent_id, cancellation_request_id=body.cancellation_request_id)
     return jsonable(refund)
 
