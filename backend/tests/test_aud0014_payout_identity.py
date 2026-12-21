@@ -295,19 +295,23 @@ def test_password_account_cannot_substitute_email_code():
 
 
 @pytest.mark.parametrize('oauth', [False, True])
-def test_bank_destination_requires_identity(oauth):
+def test_bank_destination_is_rejected(oauth):
     api, user = owner(oauth=oauth)
     bank = {'kind': 'bank', 'bank_code': '001', 'branch': '1234', 'account_number': '987654-1',
             'account_type': 'checking', 'holder_document': '12345678909'}
     before = destination(user)
-    assert api.put('/owner/payout-destination', json=bank).status_code == 403
+    r_no_proof = api.put('/owner/payout-destination', json=bank)
+    assert r_no_proof.status_code == 422 and r_no_proof.json()['code'] == 'pix_only', r_no_proof.text
     assert destination(user) == before
     proof = {'confirmation_code': code(api, user)} if oauth else {'current_password': user['password']}
-    assert api.put('/owner/payout-destination', json={**bank, **proof}).status_code == 200
+    r_with_proof = api.put('/owner/payout-destination', json={**bank, **proof})
+    assert r_with_proof.status_code == 422 and r_with_proof.json()['code'] == 'pix_only', r_with_proof.text
+    assert 'Pix' in r_with_proof.json()['detail']
+    assert destination(user) == before
     notifications.process_deliveries(limit=100)
     with tx() as conn:
         delivery = one(conn, "select payload from notification_deliveries where user_id=%s and event_code='payout_destination_changed' and payload->>'tipo'='bank'", (user['id'],))
-    assert delivery and '987654' not in str(delivery['payload']) and '12345678909' not in str(delivery['payload'])
+    assert delivery is None
 
 
 @pytest.mark.parametrize('key,key_type', [('12345678909', 'phone'), ('dono@exemplo.com', 'cpf'), ('12345678909', 'cnpj'), ('+5511999998888', 'email'), ('550e8400-e29b-41d4-a716-446655440000', 'phone')])

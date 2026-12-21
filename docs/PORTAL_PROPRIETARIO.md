@@ -16,7 +16,7 @@ Em **Sessões e incidentes**, associe o incidente à reserva. Para locação de 
 
 Cadastre o console, a conta PSN e os jogos no portal. A conta PSN pode ser cadastrada primeiro. Depois que houver um PlayStation com agente autorizado, associe-o à conta e conclua o vínculo pelo login Sony. Selecione a conta para solicitar o vínculo com o console. Use um jogo publicado para cadastrar as janelas ou crie um rascunho para a equipe revisar. Cadastre a tarifa por minuto ou por hora. A equipe valida a conexão, revisa licenças e publica o console.
 
-Em **Recebimento**, cadastre PIX ou conta bancária. O portal exibe somente o destino mascarado. O dashboard apresenta tempo alugado, sessões realizadas, histórico e situação da apuração.
+Em **Configurações bancárias** (`#recebimento`), cadastre sua chave Pix (obrigatória para publicar o console). O portal exibe somente o destino mascarado. Destinos bancários cadastrados anteriormente continuam preservados e pagáveis pelo admin, mas novos cadastros aceitam somente Pix. O dashboard apresenta tempo alugado, sessões realizadas, histórico e situação da apuração.
 
 ## Contratos de API
 
@@ -32,7 +32,7 @@ Em **Recebimento**, cadastre PIX ou conta bancária. O portal exibe somente o de
 | `GET/POST /owner/consoles/{id}/games` | Lista jogos compatíveis e janelas ou recebe `game_id`, `starts_at` e `ends_at` com fuso. |
 | `GET/PUT /owner/consoles/{id}/availability` | Consulta ou grava `min_minutes`, `max_minutes`, `rate_unit` e `rate_cents`. |
 | `GET /owner/dashboard`, `GET /owner/settlements` e `GET /owner/settlements/{id}` | Retorna totais, histórico de sessões, listagem paginada e detalhe de apurações do titular. |
-| `GET/PUT /owner/payout-destination` | Consulta destino mascarado ou cadastra `kind` com chave PIX ou dados bancários. |
+| `GET/PUT /owner/payout-destination` | Consulta destino mascarado (incluindo conta bancária legada, se houver) ou cadastra chave Pix (`kind='pix'`; conta bancária é recusada com `422 pix_only`). |
 | `GET/PUT /admin/users/{id}/permissions` | Consulta catálogo e configurações individuais ou grava `version` e `overrides`. |
 | `GET /me/permissions` | Informa os papéis e as configurações individuais da sessão autenticada. |
 | `PUT /admin/console-onboardings/{id}/owner-agent` | Autoriza `agent_id` para o cadastro PSN pelo proprietário. |

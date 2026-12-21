@@ -15,7 +15,7 @@ type Payout = {
   game: string; session_ended_at: string; reservation_code: string; last_error: string | null;
 };
 export const PAYOUT_STATUS: Record<string, string> = {
-  scheduled: 'Agendado', waiting_destination: 'Sem Pix/conta cadastrados', awaiting_manual: 'Aguardando pagamento',
+  scheduled: 'Agendado', waiting_destination: 'Sem chave Pix cadastrada', awaiting_manual: 'Aguardando pagamento',
   processing: 'Enviando', paid: 'Pago', failed: 'Falhou', cancelled: 'Cancelado (apuração mudou)',
 };
 const ACCOUNT_TYPE: Record<string, string> = { checking: 'Corrente', savings: 'Poupança' };

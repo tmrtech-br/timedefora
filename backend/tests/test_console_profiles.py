@@ -13,7 +13,7 @@ from app.core import security, timeutil
 from app.core.db import insert, one, tx
 from app.core.errors import AppError
 from app.services import console_profiles as profiles, launch_scripts
-from conftest import enrollment_payload, TEST_DB, admin_api, login, make_user, reserve
+from conftest import add_pix, enrollment_payload, TEST_DB, admin_api, login, make_user, reserve
 from test_physical_console import sibling, book
 
 
@@ -29,6 +29,7 @@ def owned(world):
         account = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'owner_user_id': owner['id'],
                          'label': 'QA', 'account_id': 'KgAAAAAAAAA=', 'status': 'linked',
                          'sony_tested_at': timeutil.now()})
+        add_pix(conn, owner['id'])
     return {**world, 'owner': owner, 'account': account}
 
 

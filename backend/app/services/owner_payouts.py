@@ -1,4 +1,4 @@
-"""Repasse ao proprietário: agenda e envia o valor (Pix ou conta bancária cadastrados no portal).
+"""Repasse ao proprietário: agenda e envia o valor para a chave Pix cadastrada no portal (destinos bancários legados já gravados continuam pagáveis pelo admin).
 
 - Agendado `PAYOUT_DELAY` após o fim de uma sessão concluída sem problemas (apuração "eligible").
 - Enviado por um provedor configurável (parâmetro `payout_provider`). Hoje só existe "manual": o repasse fica
@@ -77,6 +77,13 @@ def destination(conn, owner_user_id) -> dict | None:
     if not d:
         return None
     return {'kind': d['kind'], 'masked': d['masked'], 'data': json.loads(security.decrypt(d['destination_enc']))}
+
+
+def has_pix_key(conn, owner_user_id) -> bool:
+    """Os repasses são por Pix: conta bancária não basta para publicar. A trava de leitura impede trocar o
+    destino enquanto a publicação é gravada."""
+    return conn.execute("select 1 from owner_payout_destinations where user_id=%s and kind='pix' for share",
+                        (owner_user_id,)).fetchone() is not None
 
 
 def schedule_due(conn, n=None) -> int:
@@ -206,7 +213,7 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
     if p['status'] == 'paid':
         raise conflict('already_paid', 'Este repasse já foi pago.')
     if p['status'] == 'waiting_destination':
-        raise conflict('no_destination', 'O proprietário ainda não cadastrou Pix ou conta bancária.')
+        raise conflict('no_destination', 'O proprietário ainda não cadastrou uma chave Pix.')
     if p['status'] == 'cancelled':
         raise conflict('payout_cancelled', 'Este repasse foi cancelado porque a apuração mudou.')
     ready = conn.execute(f'''select 1 from owner_settlements st join game_sessions s on s.id=st.session_id

@@ -5,7 +5,7 @@ import pytest
 from app.core import timeutil
 from app.core.db import insert, one, tx
 from app.services import game_offerings, scheduling
-from conftest import enrollment_payload, TEST_DB, admin_api, at, login, make_user, pay, reserve
+from conftest import add_pix, enrollment_payload, TEST_DB, admin_api, at, login, make_user, pay, reserve
 
 
 def recognition(conn, cid, gid, approved=True, title='CUSA00001', submitted=False, rejected=False):
@@ -47,6 +47,7 @@ def publisher(inventory, role):
                      (user['id'], timeutil.now(), timeutil.now(), cid))
         insert(conn, 'owner_console_rates', {'console_id': cid, 'min_minutes': 10, 'max_minutes': 120,
                                              'rate_unit': 'minute', 'rate_cents': 100})
+        add_pix(conn, user['id'])
     return owner, f'/owner/consoles/{cid}/publish'
 
 
