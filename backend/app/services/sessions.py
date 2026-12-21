@@ -356,7 +356,10 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
         raise AppError(status, 'video_unavailable', e.message)
     answer = (res.data or {}).get('answer') or {}
     if not res.ok or answer.get('type') != 'answer' or not answer.get('sdp'):
-        raise AppError(503, 'video_unavailable', res.message or 'O agente do console não conseguiu iniciar o vídeo.')
+        # Só este código do agente chega ao navegador: ele espera a recuperação em vez de culpar a rede.
+        restarting = (res.data or {}).get('code') == 'agent_restart_pending'
+        raise AppError(503, 'agent_restart_pending' if restarting else 'video_unavailable',
+                       res.message or 'O agente do console não conseguiu iniciar o vídeo.')
     return {'answer': {'type': 'answer', 'sdp': answer['sdp']}, 'message': res.message}
 
 

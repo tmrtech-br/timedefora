@@ -18,7 +18,7 @@ aiohttp>=3.9
 aiortc==1.17.0      # WebRTC (inclui PyAV). Fixo: video_encoder.py só adapta a 1.17.0; 1.17.1 quebrou 12 testes de mídia na CI
 # Pilha validada com DTLS 1.2 (card #341); atualizar junto com a regressão de mídia.
 pyOpenSSL==26.5.1
-aioice==0.15.1
+aioice==0.15.1      # aioice_compat.py limita o close() desta versão (card #470)
 pylibsrtp==1.1.0
 av==18.1.1
 numpy>=1.26

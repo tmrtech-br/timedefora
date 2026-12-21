@@ -220,3 +220,16 @@ def test_accumulated_report_never_passes_the_session_reservation(world, freeze, 
         row = one(conn, 'select reported_bytes, reserved_bytes from turn_session_usage where session_id=%s', (sid,))
         assert row['reported_bytes'] == row['reserved_bytes'] == reserved
         assert one(conn, "select bytes from turn_usage where month='2026-12-01'")['bytes'] == reserved
+
+
+@pytest.mark.parametrize('data,code', [({'code': 'agent_restart_pending'}, 'agent_restart_pending'),
+                                       ({'code': 'outro'}, 'video_unavailable'), ({}, 'video_unavailable')])
+def test_video_503_repassa_apenas_o_reinicio_pendente(world, freeze, monkeypatch, data, code):
+    api, _, sid = active(world, freeze)
+    adapter = Mock()
+    adapter.webrtc_offer.return_value = AdapterResult(ok=False, simulated=True, message='Aguardando.', data=data)
+    monkeypatch.setattr(sessions, 'get_adapter', lambda method: adapter)
+    response = api.post(f'/sessions/{sid}/webrtc', json={'offer': {'type': 'offer', 'sdp': 'fake'}},
+                        headers={'X-Input-Token': api.input_token})
+    assert response.status_code == 503
+    assert response.json()['code'] == code

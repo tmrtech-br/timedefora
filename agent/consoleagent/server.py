@@ -357,6 +357,15 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     app.state.restart_recovery = recovery
     hub.on_stuck = recovery.start
 
+    def admitted_video(console_id: str, action: str, body: dict) -> bool:
+        """Card 470: com o vídeo preso, só quem já joga neste console pode religar a imagem.
+
+        stream/start continua recusado, então nenhuma sessão nova chega a ser a do console.
+        """
+        r = runtimes.get(console_id)
+        sid = str(body.get('session_id') or '')
+        return action == 'stream/webrtc' and bool(sid) and r is not None and r.session_id == sid
+
     def existing_rt(console_id: str, body: dict) -> ConsoleRuntime | None:
         """Resolve a posse fisica existente sem criar transporte ou reautorizar abertura."""
         with runtime_lock:
@@ -703,6 +712,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             share_enabled = isinstance(policy, dict) and policy.get('share_button_enabled') is True
             on_input = r.bind_input_channel(sid, share_button_enabled=share_enabled,
                                             generation=generation if options else None)
+            if hub.stuck():
+                options['admitted'] = True      # sid conferido acima contra a sessão ativa
             answer, msg = await hub.answer(console_id, sid, offer, r.link,
                                            on_input=on_input, **options)
         except WebRtcUnavailable as e:
@@ -1029,7 +1040,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         target = body.get('target') or {}
         if not isinstance(target, dict):
             return _error(422, 'invalid_target', 'Destino inválido.')
-        if admission.blocked and is_admission(action, body):
+        if admission.blocked and is_admission(action, body) and not admitted_video(console_id, action, body):
             log.warning('comando %s recusado: agente aguardando reinício', action)
             return _result(False, REFUSAL, 'unavailable', {'code': 'agent_restart_pending'})
         grant = body.get('operational_lease')

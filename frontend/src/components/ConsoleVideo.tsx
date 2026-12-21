@@ -22,6 +22,7 @@ type FailureCause = 'controle_caiu' | 'capacidade_esgotada' | 'conexao_falhou' |
   'timeout_primeiro_quadro' | 'acesso_encerrado' | 'erro_sinalizacao';
 const MAX_AUTO = 8;          // Falhas consecutivas sem imagem, incluindo a tentativa inicial.
 const RETRY_MS = 6000;
+const RECOVERY_RETRY_MS = 10000; // agente se recuperando: sem contar tentativa (a API aceita 20 ofertas/min)
 const FIRST_FRAME_MS = 20000;   // conta a partir da resposta aplicada (quando o ICE realmente começa)
 const SIGNALING_MS = 35000;     // oferta/resposta pela API: leva ~8 s (até 12 s) mesmo no Wi-Fi
 const DIAG_REPORT_INTERVAL_MS = 10000; // amostragem da telemetria de diagnóstico (somente opt-in/admin)
@@ -127,19 +128,21 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   // Tentativas automáticas (console reconectando, rede oscilando). Sessão encerrada/acesso revogado não tenta de novo.
   const auto = useRef(0);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recovering = useRef(false);
   const pausedRef = useRef(paused);
   const previousEffect = useRef<{ attempt: number; paused: boolean; generation: number; sessionId: string; token: string } | null>(null);
   pausedRef.current = paused;
   const retryLater = useCallback((reason: string) => {
     if (pausedRef.current || retryTimer.current) return;
-    auto.current += 1;
+    if (!recovering.current) auto.current += 1;
     if (auto.current >= MAX_AUTO) {
       setPhase('failed');
       setError(`${reason} Limite de ${MAX_AUTO} tentativas atingido. Tente uma rede Wi-Fi e desligue a VPN ou a economia de dados. Depois, toque em Tentar de novo. Se continuar, procure o Suporte.`);
       return;
     }
     setPhase('retrying');
-    retryTimer.current = setTimeout(() => { retryTimer.current = null; setAttempt((x) => x + 1); }, RETRY_MS);
+    retryTimer.current = setTimeout(() => { retryTimer.current = null; setAttempt((x) => x + 1); },
+      recovering.current ? RECOVERY_RETRY_MS : RETRY_MS);
   }, []);
 
   useEffect(() => {
@@ -212,6 +215,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     const failAttempt = (reason: string, cause: FailureCause, terminal = false, includeDiagnostic = true) => {
       if (closed || attemptFailed) return;
       attemptFailed = true;
+      if (cause !== 'erro_sinalizacao') recovering.current = false;
       timing('falha', cause);
       recordReconnectEvent(sessionId, token, { event: 'falha', cause, attempt: Math.min(attemptNumber, 1000),
         duration_ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - startedAt))) });
@@ -252,6 +256,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         timing('primeiro_quadro');
         if (firstFrameTimer) clearTimeout(firstFrameTimer);
         auto.current = 0;
+        recovering.current = false;
         setVisibleMedia(mediaIdentity);
         setPhase('live');
       }
@@ -276,7 +281,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     };
     element?.addEventListener?.('loadeddata', legacyFrame);
     (async () => {
-      setPhase(auto.current ? 'retrying' : 'connecting'); setError(''); setFpsWarning('');
+      setPhase(auto.current || recovering.current ? 'retrying' : 'connecting'); setError(''); setFpsWarning('');
       try {
         const cfg = await call('webrtc-config', { signal: abort.signal });
         if (closed || attemptFailed) return;
@@ -395,7 +400,9 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         if (closed || attemptFailed) return;
         const err = e as Error & { status?: number; code?: string };
         if (err.status === 403) { failAttempt('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.', 'acesso_encerrado', true); return; }
-        failAttempt('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.', 'erro_sinalizacao');
+        recovering.current = err.code === 'agent_restart_pending';
+        failAttempt('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.', 'erro_sinalizacao',
+          false, !recovering.current);
       }
     })();
     return () => {
@@ -545,7 +552,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
             : phase === 'connecting' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Sua partida já vai começar! 🎮</p>
             <p className="small">Estamos ligando a imagem do console para você. Pegue o controle — leva só alguns segundos.</p></>
             : phase === 'retrying' ? (() => {
-              const t = videoOverlayText({ mode: 'retrying', hadVideo, attempt: auto.current, maxAttempts: MAX_AUTO });
+              const t = videoOverlayText({ mode: recovering.current ? 'recovering' : 'retrying', hadVideo, attempt: auto.current, maxAttempts: MAX_AUTO });
               return <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{t.title}</p>
                 <p className="small">{t.body}</p></>;
             })()
