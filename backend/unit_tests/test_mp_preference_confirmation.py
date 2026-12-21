@@ -1,4 +1,6 @@
 """Confirmação do ambiente do checkout: índice de busca atrasado e credenciais de usuário de teste."""
+from datetime import datetime, timezone
+
 import httpx
 import pytest
 
@@ -95,3 +97,24 @@ def test_test_user_never_turns_live_mode_false_into_live(monkeypatch):
     fake_mercadopago(monkeypatch, mode='live', searches=[preference(False)], tags=['test_user'])
     with pytest.raises(AppError):
         MercadoPagoProvider()._check_mode({'live_mode': False})
+
+
+@pytest.mark.parametrize('method,excluded', [
+    ('pix', {'credit_card', 'debit_card', 'prepaid_card', 'ticket', 'atm'}),
+    ('card', {'bank_transfer', 'ticket', 'atm'}),
+])
+def test_checkout_excludes_payment_types_by_method(monkeypatch, method, excluded):
+    """Saldo Mercado Pago (account_money) nunca é excluído: o MP não permite e é aceito pelo negócio."""
+    monkeypatch.setattr(settings, 'mp_env', 'test')
+    monkeypatch.setattr(settings, 'mp_access_token', 'mock')
+    sent = {}
+
+    def post(url, **kwargs):
+        sent.update(kwargs['json'])
+        return Response({'id': 'pref', 'init_point': 'https://example.invalid/checkout', 'live_mode': False}, 201)
+
+    monkeypatch.setattr(payment_providers.httpx, 'post', post)
+    MercadoPagoProvider().create_checkout(
+        {'id': 'p', 'amount_cents': 100, 'expires_at': datetime.now(timezone.utc), 'idempotency_key': 'i'},
+        {'id': 'r', 'minutes': 10}, 'Jogo', method)
+    assert {item['id'] for item in sent['payment_methods']['excluded_payment_types']} == excluded
