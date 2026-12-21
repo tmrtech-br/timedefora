@@ -269,3 +269,11 @@ def test_empty_provider_response_is_inconclusive(monkeypatch, answer):
     monkeypatch.setattr(ps5_screen_ai.security, 'decrypt', lambda _: 'secret')
     cfg = {'enabled': True, 'provider': 'openai', 'model': 'custom', 'endpoint': '', 'api_key_enc': 'sealed'}
     assert ps5_screen_ai.classify(cfg, sample()) == {'screen': 'uncertain', 'confidence': 'low'}
+
+
+def test_prompt_classifies_console_home_menu_as_other():
+    """Teste real de 21/12: menu inicial com arte do jogo foi lido como game/high."""
+    text = ps5_screen_ai.SYSTEM.lower()
+    other = text[text.index('other:'):text.index('uncertain:')]
+    for marker in ('menu inicial', 'arte', 'jogos', 'mídia'):
+        assert marker in other
