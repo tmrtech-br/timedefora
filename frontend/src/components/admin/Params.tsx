@@ -155,9 +155,8 @@ export default function Params() {
   function normalizeClosed(raw: unknown): Record<string, boolean> {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return ALL_CLOSED;
     const obj = raw as Record<string, unknown>;
-    if (Object.keys(ALL_CLOSED).every((id) => obj[id] === false)) return Object.fromEntries(Object.keys(ALL_CLOSED).map((id) => [id, false]));
-    const openId = Object.keys(ALL_CLOSED).find((id) => obj[id] === false);
-    return openId ? { ...ALL_CLOSED, [openId]: false } : ALL_CLOSED;
+    // Preserva o estado parcial (ex.: "Expandir tudo" e depois recolher uma); seção ausente começa recolhida.
+    return Object.fromEntries(Object.keys(ALL_CLOSED).map((id) => [id, obj[id] !== false]));
   }
   const [closed, setClosed] = useState<Record<string, boolean>>(() => {
     try { const saved = localStorage.getItem('lp_params_closed_v2'); return saved ? normalizeClosed(JSON.parse(saved)) : ALL_CLOSED; } catch { return ALL_CLOSED; }
@@ -171,7 +170,8 @@ export default function Params() {
   const isClosed = (id: string) => filtering ? Boolean(filterClosed[id]) : Boolean(closed[id]);
   function toggleSection(id: string) {
     if (filtering) { setFilterClosed((current) => ({ ...current, [id]: !current[id] })); return; }
-    saveClosed(closed[id] === false ? ALL_CLOSED : { ...ALL_CLOSED, [id]: false });
+    // Recolher afeta só a seção clicada; abrir mantém o acordeão (fecha as outras).
+    saveClosed(closed[id] === false ? { ...closed, [id]: true } : { ...ALL_CLOSED, [id]: false });
   }
   const norm = (x: string) => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const textOk = (...parts: string[]) => !q.trim() || norm(parts.join(' ')).includes(norm(q.trim()));
