@@ -153,8 +153,12 @@ def never_reached_player(conn, s) -> bool:
                         (s['reservation_id'],)).fetchone()['direct_join_attempt_at'] is not None
 
 
-def refund_failed_sale(conn, reservation_id) -> None:
-    """Devolve o que foi pago; se não der, a equipe é avisada e o encerramento segue."""
+def refund_failed_sale(conn, reservation_id, *, reason=REFUND_REASON,
+                       problem='conexão direta vendida não transmitiu', dedupe='direct-refund') -> bool:
+    """Devolve o que foi pago; se não der, a equipe é avisada e o encerramento segue.
+
+    True quando há estorno pedido ou já existente; nunca pede duas vezes o mesmo valor.
+    """
     import logging
     from . import payments, preparation, recovery
     r = conn.execute('select * from reservations where id=%s', (reservation_id,)).fetchone()
@@ -162,16 +166,18 @@ def refund_failed_sale(conn, reservation_id) -> None:
         with conn.transaction():
             paid = recovery._paid(conn, r)
             if not paid:
-                return
+                return False
             done = conn.execute("""select coalesce(sum(amount_cents),0) as n from refunds where payment_id=%s
                                    and status in ('requested','processing','completed')""", (paid['id'],)).fetchone()['n']
             root = recovery._root(conn, r)['minutes']
             amount = min(math.ceil(paid['amount_cents'] * r['minutes'] / root), paid['amount_cents'] - int(done))
             if amount > 0:
-                payments.create_refund(conn, paid['id'], amount, REFUND_REASON, None)
+                payments.create_refund(conn, paid['id'], amount, reason, None)
+        return amount > 0 or int(done) > 0
     except Exception:
         logging.getLogger(__name__).exception('Falha ao pedir o estorno da venda em modo direto.')
         preparation.notify_staff(conn, 'staff_incident', {
             'incidente': 'Estorno automático não saiu',
-            'detalhe': f"Reserva {r['code']}: conexão direta vendida não transmitiu. Estornar manualmente."},
-            dedupe=f'direct-refund:{reservation_id}', link='/admin/reservas')
+            'detalhe': f"Reserva {r['code']}: {problem}. Estornar manualmente."},
+            dedupe=f'{dedupe}:{reservation_id}', link='/admin/reservas')
+        return False

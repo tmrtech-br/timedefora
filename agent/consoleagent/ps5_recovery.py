@@ -24,13 +24,21 @@ def log_reported_state(runtime, state):
 
 
 def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, alive, *, settle=lambda seconds: True,
-                    remaining=lambda: float('inf')):
+                    remaining=lambda: float('inf'), check_title=None):
     """Reabertura exige prova positiva; falhas encerram a verificação.
+
+    check_title() compara a presença PSN com o código da reserva: 'same', 'different' (provado) ou
+    'unknown'. Com ela, só confirma com tela de jogo e presença igual ao código. Devolve 'wrong_game'
+    quando outro jogo foi provado e a reabertura não corrigiu (a sessão é encerrada). Com a presença
+    'unknown' vale a regra da tela, como antes.
 
     Registra só rótulos e motivos: nunca a imagem nem a resposta bruta do provedor.
     """
     def read(stage, image):
-        reading = classify(image)
+        try:
+            reading = classify(image)
+        except Exception:
+            reading = None
         screen, confidence = reading or ('none', 'none')
         log.info('event=ps5_screen_recovery.reading stage=%s screen=%s confidence=%s', stage, screen, confidence)
         return reading
@@ -39,16 +47,61 @@ def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, aliv
         log.info('event=ps5_screen_recovery.stopped reason=%s', reason)
         return 'failed'
 
+    def title_state():
+        if check_title is None:
+            return None
+        state = check_title()
+        log.info('event=ps5_screen_recovery.title state=%s', state or 'none')
+        return state
+
+    def after_reopen():
+        wait = max(REOPEN_SETTLE_MIN_SECONDS,
+                   min(REOPEN_SETTLE_SECONDS, remaining() - FINAL_READING_RESERVE_SECONDS))
+        if not settle(wait) or not alive():
+            return stop('cancelled')
+        frame = next_frame()
+        if frame is None and settle(1) and alive():
+            frame = next_frame()
+        reading = read('after_reopen', frame) if frame is not None else None
+        title = title_state()
+        if not alive():
+            return stop('cancelled')
+        if title == 'different':
+            return 'wrong_game'
+        if reading != ('game', 'high'):
+            return stop('game_not_confirmed_after_reopen')
+        return 'confirmed'
+
+    def correct_title():
+        """Outro jogo provado: reabre o código da reserva e confere de novo."""
+        reopened = reopen()
+        if not alive():
+            return stop('cancelled')
+        title = title_state()
+        if not alive():
+            return stop('cancelled')
+        if title == 'different' or (title == 'unknown' and not reopened):
+            return 'wrong_game'
+        return after_reopen()
+
     try:
-        if before is None or not alive():
+        if check_title is None and (before is None or not alive()):
             return stop('no_frame_before_or_cancelled')
-        first = read('before', before)
-        if first not in (('game', 'high'), ('other', 'high')) or not alive():
+        first = read('before', before) if before is not None and alive() else None
+        conclusive = first in (('game', 'high'), ('other', 'high'))
+        if not alive() or (check_title is None and not conclusive):
             return stop('inconclusive_or_cancelled')
         if not wait_reconnected() or not alive():
             return stop('no_reconnection_or_cancelled')
         if not settle(3) or not alive():
             return stop('cancelled')
+        title = title_state()
+        if not alive():
+            return stop('cancelled')
+        if title == 'different':
+            return correct_title()
+        if not conclusive:
+            return stop('inconclusive_or_cancelled')
         frame = next_frame()
         if frame is None:
             return stop('no_frame')
@@ -66,16 +119,7 @@ def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, aliv
             return stop('other_not_confirmed')
         if not reopen() or not alive():
             return stop('reopen_refused_or_unconfirmed')
-        wait = max(REOPEN_SETTLE_MIN_SECONDS,
-                   min(REOPEN_SETTLE_SECONDS, remaining() - FINAL_READING_RESERVE_SECONDS))
-        if not settle(wait) or not alive():
-            return stop('cancelled')
-        frame = next_frame()
-        if frame is None and settle(1) and alive():
-            frame = next_frame()
-        if frame is None or read('after_reopen', frame) != ('game', 'high') or not alive():
-            return stop('game_not_confirmed_after_reopen')
-        return 'confirmed'
+        return after_reopen()
     except Exception as error:
         return stop(type(error).__name__)
 

@@ -22,7 +22,7 @@ ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_c
                    'refund_completed', 'needs_resolution', 'console_failure', 'schedule_changed', 'new_login',
                    'console_not_ready', 'staff_incident', 'owner_sale_completed', 'owner_interest', 'owner_enrolled', 'profile_adequacy_expired',
                    'owner_profile_interrupted', 'staff_profile_interrupted',
-                   'profile_rejected'}
+                   'profile_rejected', 'wrong_game_ended'}
 OPTIONAL_EMAIL_PREF = {'queue_changed': 'email_queue_updates', 'turn_soon_15': 'email_reminders',
                        'turn_soon_10': 'email_reminders', 'turn_soon_1': 'email_reminders'}
 NO_EMAIL = {'session_ending', 'session_started', 'session_ended'}
@@ -53,6 +53,12 @@ def _template(conn, code: str, channel: str) -> dict | None:
             'Tipo: {tipo}. Destino: {destino}. '
             'Se não foi você, revise as sessões no seu perfil e entre em contato com o suporte imediatamente.'),
     }
+    if code == 'wrong_game_ended' and channel in ('email', 'in_app'):
+        body = ('O console não estava com {jogo}, o jogo da sua reserva {codigo}, e não conseguimos corrigir. '
+                'Encerramos a sessão. {devolucao}')
+        return {'subject': 'Sessão encerrada: não conseguimos abrir o seu jogo', 'body_text': 'Olá, {nome_usuario}! ' + body,
+                'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
+                             '</p><p><a href="{link}">Ver a reserva</a></p><p>Equipe Time de Fora</p></body></html>'}
     if code in payout_templates and channel in ('email', 'in_app'):
         subject, body = payout_templates[code]
         return {'subject': subject, 'body_text': body, 'body_html': (
