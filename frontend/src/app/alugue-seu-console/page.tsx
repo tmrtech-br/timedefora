@@ -18,13 +18,13 @@ const STEPS = [
   { icon: ShieldCheck, title: 'Aceite os termos', text: 'Leia cada cláusula, marque o aceite e confirme com a sua senha. O portal do proprietário é liberado.' },
   { icon: Plug, title: 'Cadastre o console', text: 'Informe o console, conecte a conta PSN, escolha os jogos, o preço e os horários livres.' },
   { icon: BadgeCheck, title: 'Aprovação e teste', text: 'A equipe confere tudo e faz um teste de conexão. Depois de aprovado, você publica.' },
-  { icon: Wallet, title: 'Receba por sessão', text: 'A cada sessão concluída, sua parte é apurada conforme o percentual vigente e paga manualmente pela equipe via Pix para a conta cadastrada, com acompanhamento no portal.' },
+  { icon: Wallet, title: 'Receba por sessão', text: 'A cada sessão concluída, sua parte é apurada conforme o percentual vigente e paga manualmente pela equipe para a chave Pix cadastrada, com acompanhamento no portal.' },
 ];
 
 const BENEFITS = [
   { icon: PiggyBank, title: 'Renda extra sem esforço', text: 'O console que ficaria desligado passa a gerar dinheiro nas horas em que você não joga.' },
   { icon: CalendarClock, title: 'Você manda na agenda', text: 'Escolha dias, horários e jogos. Precisa jogar? Pause a disponibilidade pelo portal.' },
-  { icon: Zap, title: 'Repasse por Pix', text: 'Apuração automática do seu percentual em cada sessão concluída e pagamento manual pela equipe para a chave Pix ou conta cadastrada.' },
+  { icon: Zap, title: 'Repasse por Pix', text: 'Apuração automática do seu percentual em cada sessão concluída e pagamento manual pela equipe para a chave Pix cadastrada.' },
   { icon: Headphones, title: 'Nós cuidamos dos clientes', text: 'Vendas, cobranças, reembolsos e suporte aos jogadores ficam com a timedefora.' },
   { icon: Lock, title: 'Sua conta protegida', text: 'O jogador nunca vê e-mail, senha ou pagamentos da conta. Telas sensíveis podem ser ocultadas conforme os controles disponíveis.' },
   { icon: Sparkles, title: 'Painel completo', text: 'Acompanhe sessões, ganhos, repasses e o status do console em tempo real.' },
@@ -35,7 +35,7 @@ const NEEDS = [
   { icon: Wifi, text: 'Internet estável (de preferência cabo), com teste de velocidade feito pelo portal' },
   { icon: Plug, text: 'Console ligado ou em repouso com “Permanecer conectado” nos horários disponíveis' },
   { icon: UserRoundCheck, text: 'Ser maior de 18 anos e manter conta PSN ativa (recomendamos conta dedicada ao aluguel)' },
-  { icon: Wallet, text: 'Chave Pix ou conta bancária em seu nome para receber os repasses' },
+  { icon: Wallet, text: 'Chave Pix em seu nome para receber os repasses (obrigatória para publicar o console)' },
 ];
 
 /** Barra do simulador: controle nativo (teclado e toque), com o valor em destaque e os limites embaixo. */
@@ -150,7 +150,7 @@ export default function RentYourConsole() {
           </dl>
           <p className="small muted">A parte da plataforma cobre taxas de pagamento, servidores, transmissão, atendimento aos jogadores e divulgação.
             O repasse é realizado {features?.owner_payout_sla_text || 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe'}.
-            Sem chave Pix ou conta cadastrada não há envio: os valores ficam identificados e disponíveis para regularização.</p>
+            Ter uma chave Pix cadastrada é obrigatório para publicar o console. Sem chave Pix cadastrada não há envio: os valores ficam identificados e disponíveis para regularização.</p>
         </div>
       </section>
 

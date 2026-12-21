@@ -172,3 +172,14 @@ test('Tela de recebimento retira conta bancária e pede Pix para conta bancária
   assert.ok(pixOk);
   assert.match(textOf(pixOk), /Atual: Pix/);
 });
+
+test('Página pública alugue-seu-console e status do admin refletem repasse só por Pix preservando destinos legados', () => {
+  const landing = fs.readFileSync(path.join(__dirname, '../src/app/alugue-seu-console/page.tsx'), 'utf8');
+  assert.doesNotMatch(landing, /conta bancária/i);
+  assert.doesNotMatch(landing, /chave Pix ou conta/i);
+  assert.match(landing, /obrigatóri[ao] para publicar/i);
+
+  const adminPayouts = fs.readFileSync(path.join(__dirname, '../src/components/admin/OwnerPayouts.tsx'), 'utf8');
+  assert.match(adminPayouts, /waiting_destination:\s*'Sem chave Pix cadastrada'/);
+  assert.match(adminPayouts, /Banco \{d\.bank_code\}/, 'admin deve continuar exibindo destinos bancários legados para pagamento');
+});

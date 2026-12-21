@@ -1,4 +1,4 @@
-"""Repasse ao proprietário: agenda e envia o valor (Pix ou conta bancária cadastrados no portal).
+"""Repasse ao proprietário: agenda e envia o valor para a chave Pix cadastrada no portal (destinos bancários legados já gravados continuam pagáveis pelo admin).
 
 - Agendado `PAYOUT_DELAY` após o fim de uma sessão concluída sem problemas (apuração "eligible").
 - Enviado por um provedor configurável (parâmetro `payout_provider`). Hoje só existe "manual": o repasse fica
@@ -213,7 +213,7 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
     if p['status'] == 'paid':
         raise conflict('already_paid', 'Este repasse já foi pago.')
     if p['status'] == 'waiting_destination':
-        raise conflict('no_destination', 'O proprietário ainda não cadastrou Pix ou conta bancária.')
+        raise conflict('no_destination', 'O proprietário ainda não cadastrou uma chave Pix.')
     if p['status'] == 'cancelled':
         raise conflict('payout_cancelled', 'Este repasse foi cancelado porque a apuração mudou.')
     ready = conn.execute(f'''select 1 from owner_settlements st join game_sessions s on s.id=st.session_id
