@@ -88,9 +88,34 @@ class MercadoPagoProvider:
         if r.status_code >= 300:
             raise AppError(502, 'mp_error', f'Mercado Pago recusou a criação do checkout (HTTP {r.status_code}).')
         d = r.json()
-        self._check_mode(d)
-        sandbox = settings.mp_env == 'test'
-        return {'preference_id': d['id'], 'checkout_url': d['sandbox_init_point'] if sandbox else d['init_point']}
+        if 'live_mode' in d:
+            self._check_mode(d)
+        else:
+            self._verify_preference_mode(str(d['id']), str(payment['id']))
+        return {'preference_id': d['id'], 'checkout_url': d['init_point']}
+
+    def _verify_preference_mode(self, preference_id: str, reference: str) -> None:
+        # A busca oficial de preferências documenta live_mode; a criação não.
+        for offset in range(0, 100, 20):
+            try:
+                response = httpx.get(f'{MP_API}/checkout/preferences/search',
+                    params={'external_reference': reference, 'limit': 20, 'offset': offset},
+                    headers=self._headers(), timeout=15)
+            except httpx.HTTPError:
+                raise AppError(502, 'mp_unreachable', 'Não foi possível verificar o ambiente do checkout.')
+            if response.status_code >= 300:
+                raise AppError(502, 'mp_error', 'Não foi possível verificar o ambiente do checkout.')
+            data = response.json()
+            elements = data.get('elements') if isinstance(data, dict) else None
+            if not isinstance(elements, list):
+                break
+            for item in elements:
+                if isinstance(item, dict) and str(item.get('id')) == preference_id and str(item.get('external_reference')) == reference:
+                    self._check_mode(item)
+                    return
+            if len(elements) < 20:
+                break
+        raise AppError(502, 'mp_environment_mismatch', 'O ambiente do Mercado Pago não foi confirmado.')
 
     def get_payment(self, provider_payment_id: str) -> ProviderPayment | None:
         try:
@@ -134,6 +159,8 @@ class MercadoPagoProvider:
                 self._check_mode(item)
                 ids.append(str(item['id']))
             offset += len(results)
+            if offset > 5 or paging['total'] > 5:
+                raise AppError(409, 'mp_search_too_large', 'Pagamento requer conciliação manual.')
             if offset >= paging['total']:
                 return list(dict.fromkeys(ids))
             if not results:

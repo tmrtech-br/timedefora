@@ -14,6 +14,7 @@ pagamento e estorno antes de chamar _finish_refund.
 """
 import logging
 import time
+from datetime import timedelta
 from functools import wraps
 
 from psycopg.errors import LockNotAvailable
@@ -150,6 +151,11 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
         new_status = 'rejected'
         details = {**(details or {}), 'reason': 'valor divergente'}
     if new_status == p['status'] or new_status not in ALLOWED.get(p['status'], set()):
+        if new_status == 'approved' and p['status'] == 'approved' and provider_payment_id and p['provider_payment_id'] and provider_payment_id != p['provider_payment_id']:
+            audit_event(conn, 'payment.multiple_provider_approvals', 'payments', p['id'])
+            preparation.notify_staff(conn, 'staff_incident',
+                {'incidente': 'Pagamento requer conciliação manual', 'detalhe': 'Há mais de uma aprovação para o mesmo pagamento.'},
+                dedupe=f"payment-multiple-approvals:{p['id']}", link='/admin/financeiro')
         if provider_payment_id and not p['provider_payment_id'] and p['provider'] == 'mercadopago':
             conn.execute('update payments set provider_payment_id=%s where id=%s', (provider_payment_id, p['id']))
         insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': p['status'], 'to_status': new_status,
@@ -521,23 +527,57 @@ def simulate_provider_notification(payment_id, outcome: str, user) -> str:
 
 def reconcile_payment(payment: dict) -> str:
     provider = get_provider('mercadopago')
-    ids = [payment['provider_payment_id']] if payment['provider_payment_id'] else provider.search_payment_ids(str(payment['id']))
-    if len(ids) > 1:
-        raise AppError(409, 'mp_ambiguous_payments', 'Mais de um pagamento encontrado; conciliação manual necessária.')
-    result = payment['status']
+    try:
+        ids = provider.search_payment_ids(str(payment['id']))
+    except AppError as exc:
+        if exc.code == 'mp_search_too_large':
+            with tx() as conn:
+                audit_event(conn, 'payment.reconciliation_review', 'payments', payment['id'])
+                preparation.notify_staff(conn, 'staff_incident',
+                    {'incidente': 'Pagamento requer conciliação manual', 'detalhe': 'Há muitas tentativas para o mesmo pagamento.'},
+                    dedupe=f"payment-reconciliation-review:{payment['id']}", link='/admin/financeiro')
+        raise
+    if payment['provider_payment_id'] and payment['provider_payment_id'] not in ids:
+        ids.append(payment['provider_payment_id'])
+    infos = []
     for provider_id in ids:
-        result = process_mp_notification(provider_id, expected_reference=payment['id'])
-    return result
+        info = provider.get_payment(provider_id)
+        if not info or str(info.external_reference) != str(payment['id']):
+            raise AppError(502, 'mp_invalid_response', 'Referência de pagamento não confere.')
+        infos.append(info)
+    approved = [info for info in infos if info.status == 'approved']
+    if len(approved) > 1:
+        with tx() as conn:
+            audit_event(conn, 'payment.multiple_provider_approvals', 'payments', payment['id'], details={'count': len(approved)})
+            preparation.notify_staff(conn, 'staff_incident',
+                {'incidente': 'Pagamento requer conciliação manual', 'detalhe': 'Há mais de uma aprovação para o mesmo pagamento.'},
+                dedupe=f"payment-multiple-approvals:{payment['id']}", link='/admin/financeiro')
+    # Uma aprovação tem prioridade sobre recusas anteriores. Múltiplas aprovações
+    # seguem para a equipe, pois não há registro local separado para cada uma.
+    candidates = approved or [info for info in infos if info.status == 'pending'] or infos
+    if not candidates:
+        return payment['status']
+    selected = sorted(candidates, key=lambda info: info.provider_payment_id)[0]
+    return process_mp_notification(selected.provider_payment_id, expected_reference=payment['id'])
 
 
 def reconcile_pending(limit: int = 20) -> int:
     """Conciliação: consulta no provedor pagamentos pendentes (Mercado Pago) com referência conhecida."""
     if settings.payment_provider != 'mercadopago' or not settings.mp_access_token:
         return 0
+    limit = max(0, min(int(limit), 20))
     with tx() as conn:
-        rows = conn.execute("""select id, provider_payment_id, status from payments where provider='mercadopago' and status in ('pending', 'expired')
-                               and updated_at < %s order by random() limit %s""",
-                            (timeutil.now() - __import__('datetime').timedelta(minutes=2), limit)).fetchall()
+        now = timeutil.now()
+        rows = conn.execute("""select id, provider_payment_id, status from payments
+                               where provider='mercadopago' and status in ('pending', 'rejected', 'expired')
+                               and created_at < %s and (last_reconciled_at is null or last_reconciled_at < %s)
+                               and (status='pending' or expires_at > %s)
+                               order by case when status='pending' then 0 else 1 end,
+                                        last_reconciled_at nulls first, created_at, id
+                               limit %s for update skip locked""",
+                            (now - timedelta(minutes=2), now - timedelta(minutes=2), now - timedelta(days=2), limit)).fetchall()
+        for row in rows:
+            conn.execute('update payments set last_reconciled_at=%s where id=%s', (now, row['id']))
     n = 0
     for r in rows:
         try:
