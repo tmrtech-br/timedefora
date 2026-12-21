@@ -2699,9 +2699,9 @@ def reconcile(pid: uuid.UUID, p: Principal = Depends(ADMIN)):
         pay = one(conn, 'select * from payments where id=%s', (pid,))
     if not pay:
         raise not_found()
-    if pay['provider'] != 'mercadopago' or not pay['provider_payment_id']:
-        return {'status': pay['status'], 'message': 'Nada a conciliar (sem identificador do provedor).'}
-    return {'status': payments.process_mp_notification(pay['provider_payment_id'])}
+    if pay['provider'] != 'mercadopago':
+        return {'status': pay['status'], 'message': 'Nada a conciliar.'}
+    return {'status': payments.reconcile_payment(pay)}
 
 
 @router.get('/refunds')

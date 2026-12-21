@@ -197,6 +197,20 @@ def test_valor_divergente_nao_confirma(world, freeze, mp):
     assert api.get(f"/reservations/{r['id']}").json()['status'] == 'pending_payment'
 
 
+def test_webhook_mp_nao_aprova_pagamento_simulado(world, freeze, mp):
+    freeze(at(2, 8))
+    api = login(make_user('origem_diferente'))
+    reservation = reserve(api, world, 30, 'scheduled', at(2, 9)).json()
+    checkout = api.post(f"/reservations/{reservation['id']}/checkout", json={'method': 'pix'}).json()
+    with tx() as conn:
+        amount = one(conn, 'select amount_cents from payments where id=%s', (checkout['payment_id'],))['amount_cents']
+    mp['771'] = ProviderPayment('771', 'approved', 'accredited', checkout['payment_id'], amount, 'pix')
+    response = Api().post('/webhooks/mercadopago?data.id=771&type=payment',
+                          json={'type': 'payment', 'data': {'id': '771'}}, headers=sign('771'))
+    assert response.status_code == 503
+    assert api.get(f"/reservations/{reservation['id']}").json()['status'] == 'pending_payment'
+
+
 def test_pagamento_tardio_com_horario_livre_reconfirma(world, freeze):
     freeze(at(2, 8))
     api = login(make_user())
@@ -289,6 +303,8 @@ def test_webhook_processa_pagamento_durante_manutencao(world, freeze, mp):
     checkout = api.post(f"/reservations/{r['id']}/checkout", json={'method': 'pix'})
     assert checkout.status_code == 200, checkout.text
     pid = checkout.json()['payment_id']
+    with tx() as conn:
+        conn.execute("update payments set provider='mercadopago' where id=%s", (pid,))
     scheduled = admin.put('/admin/maintenance', json={
         'starts_at': at(2, 7, 1).isoformat(), 'ends_at': at(2, 7, 30).isoformat(),
     })
@@ -316,6 +332,8 @@ def test_webhook_em_manutencao_atrasada_nao_confirma_reserva(world, freeze, mp, 
     checkout = api.post(f'/reservations/{rid}/checkout', json={'method': 'pix'})
     assert checkout.status_code == 200, checkout.text
     pid = checkout.json()['payment_id']
+    with tx() as conn:
+        conn.execute("update payments set provider='mercadopago' where id=%s", (pid,))
     assert admin.put('/admin/maintenance', json={'ends_at': at(2, 8).isoformat()}).status_code == 200
 
     freeze(at(2, 8, 30))
@@ -327,7 +345,7 @@ def test_webhook_em_manutencao_atrasada_nao_confirma_reserva(world, freeze, mp, 
             assert one(conn, 'select pg_try_advisory_xact_lock(50502026) as acquired')['acquired']
         return original(provider, provider_id, amount, key)
 
-    monkeypatch.setattr(payment_providers.SimulatedProvider, 'refund', refund)
+    monkeypatch.setattr(payment_providers.MercadoPagoProvider, 'refund', refund)
     mp['229'] = ProviderPayment('229', 'approved', 'accredited', pid, 5000, 'pix', approved_at=at(2, 7, 1))
     response = Api().post('/webhooks/mercadopago?data.id=229&type=payment',
                           json={'type': 'payment', 'data': {'id': '229'}}, headers=sign('229'))
@@ -456,6 +474,7 @@ def test_chamada_lenta_nao_bloqueia_manutencao_reserva_ou_webhook(world, freeze,
     with tx() as conn:
         payment = one(conn, 'select id, amount_cents from payments where reservation_id=%s', (rid,))
         pending_amount = one(conn, 'select amount_cents from payments where id=%s', (checkout['payment_id'],))['amount_cents']
+        conn.execute("update payments set provider='mercadopago' where id=%s", (checkout['payment_id'],))
     mp['230'] = ProviderPayment('230', 'approved', 'accredited', checkout['payment_id'], pending_amount, 'pix')
     started, release = Event(), Event()
 

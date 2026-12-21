@@ -158,6 +158,7 @@ def test_checkout_rechecks_after_provider_call():
         'tx': lambda: nullcontext(conn), 'maintenance': Mock(), 'scheduling': scheduling, 'legal': Mock(),
         'timeutil': SimpleNamespace(now=lambda: NOW), 'conflict': lambda code, *a: RuntimeError(code),
         'get_provider': lambda: provider, 'get_settings': Mock(), 'insert': Mock(return_value={'id': 'p'}),
+        'settings': SimpleNamespace(payment_provider='simulated', mp_env='test'),
     })
     with pytest.raises(RuntimeError, match='checkout_changed'):
         ns['start_checkout'](SimpleNamespace(user_id='u'), 'r', 'pix')

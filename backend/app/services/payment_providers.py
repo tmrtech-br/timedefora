@@ -2,6 +2,7 @@
 nunca passam pela timedefora. O provedor 'simulated' existe SOMENTE para desenvolvimento e é recusado em produção."""
 import hashlib
 import hmac
+import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -13,6 +14,7 @@ from ..config import settings
 from ..core.errors import AppError
 
 MP_API = 'https://api.mercadopago.com'
+log = logging.getLogger(__name__)
 MP_STATUS = {'pending': 'pending', 'in_process': 'pending', 'authorized': 'pending', 'approved': 'approved',
              'rejected': 'rejected', 'cancelled': 'cancelled', 'refunded': 'refunded', 'charged_back': 'charged_back',
              'in_mediation': 'pending'}
@@ -48,6 +50,11 @@ class SimulatedProvider:
 class MercadoPagoProvider:
     name = 'mercadopago'
 
+    def _check_mode(self, data: dict) -> None:
+        if settings.mp_env not in ('test', 'live') or type(data.get('live_mode')) is not bool or data['live_mode'] != (settings.mp_env == 'live'):
+            log.error('Ambiente do Mercado Pago ausente ou divergente; operação recusada.')
+            raise AppError(502, 'mp_environment_mismatch', 'O ambiente do Mercado Pago não foi confirmado.')
+
     def _headers(self, idem: str | None = None) -> dict:
         if not settings.mp_access_token:
             raise AppError(503, 'mp_not_configured', 'Mercado Pago não configurado (MP_ACCESS_TOKEN).')
@@ -57,6 +64,8 @@ class MercadoPagoProvider:
         return h
 
     def create_checkout(self, payment: dict, reservation: dict, game_title: str, method: str) -> dict:
+        if settings.mp_env == 'live':
+            raise AppError(503, 'mp_live_disabled', 'Pagamentos reais ainda não estão habilitados.')
         excluded = ([{'id': 'credit_card'}, {'id': 'debit_card'}, {'id': 'ticket'}, {'id': 'atm'}] if method == 'pix'
                     else [{'id': 'ticket'}, {'id': 'atm'}, {'id': 'bank_transfer'}])
         body = {
@@ -79,8 +88,34 @@ class MercadoPagoProvider:
         if r.status_code >= 300:
             raise AppError(502, 'mp_error', f'Mercado Pago recusou a criação do checkout (HTTP {r.status_code}).')
         d = r.json()
-        sandbox = settings.mp_access_token.startswith('TEST-')
-        return {'preference_id': d['id'], 'checkout_url': d['sandbox_init_point'] if sandbox else d['init_point']}
+        if 'live_mode' in d:
+            self._check_mode(d)
+        else:
+            self._verify_preference_mode(str(d['id']), str(payment['id']))
+        return {'preference_id': d['id'], 'checkout_url': d['init_point']}
+
+    def _verify_preference_mode(self, preference_id: str, reference: str) -> None:
+        # A busca oficial de preferências documenta live_mode; a criação não.
+        for offset in range(0, 100, 20):
+            try:
+                response = httpx.get(f'{MP_API}/checkout/preferences/search',
+                    params={'external_reference': reference, 'limit': 20, 'offset': offset},
+                    headers=self._headers(), timeout=15)
+            except httpx.HTTPError:
+                raise AppError(502, 'mp_unreachable', 'Não foi possível verificar o ambiente do checkout.')
+            if response.status_code >= 300:
+                raise AppError(502, 'mp_error', 'Não foi possível verificar o ambiente do checkout.')
+            data = response.json()
+            elements = data.get('elements') if isinstance(data, dict) else None
+            if not isinstance(elements, list):
+                break
+            for item in elements:
+                if isinstance(item, dict) and str(item.get('id')) == preference_id and str(item.get('external_reference')) == reference:
+                    self._check_mode(item)
+                    return
+            if len(elements) < 20:
+                break
+        raise AppError(502, 'mp_environment_mismatch', 'O ambiente do Mercado Pago não foi confirmado.')
 
     def get_payment(self, provider_payment_id: str) -> ProviderPayment | None:
         try:
@@ -92,6 +127,7 @@ class MercadoPagoProvider:
         if r.status_code >= 300:
             raise AppError(502, 'mp_error', f'Consulta ao Mercado Pago falhou (HTTP {r.status_code}).')
         d = r.json()
+        self._check_mode(d)
         ptype = d.get('payment_type_id') or ''
         try:
             approved = datetime.fromisoformat(d['date_approved']) if d.get('date_approved') else None
@@ -100,6 +136,35 @@ class MercadoPagoProvider:
         return ProviderPayment(str(d['id']), MP_STATUS.get(d.get('status'), 'pending'), d.get('status_detail') or '',
                                d.get('external_reference'), int(round(float(d.get('transaction_amount') or 0) * 100)),
                                'pix' if ptype == 'bank_transfer' else ('card' if 'card' in ptype else 'unknown'), approved)
+
+    def search_payment_ids(self, external_reference: str) -> list[str]:
+        """Procura todos os pagamentos da referência; nunca aceita uma resposta truncada."""
+        ids = []
+        offset = 0
+        while True:
+            try:
+                r = httpx.get(f'{MP_API}/v1/payments/search', params={'external_reference': external_reference, 'limit': 100, 'offset': offset}, headers=self._headers(), timeout=15)
+            except httpx.HTTPError:
+                raise AppError(502, 'mp_unreachable', 'Não foi possível consultar o Mercado Pago.')
+            if r.status_code >= 300:
+                raise AppError(502, 'mp_error', 'Consulta ao Mercado Pago falhou.')
+            data = r.json()
+            results = data.get('results')
+            paging = data.get('paging')
+            if not isinstance(results, list) or not isinstance(paging, dict) or type(paging.get('total')) is not int:
+                raise AppError(502, 'mp_invalid_response', 'Resposta de consulta inválida.')
+            for item in results:
+                if not isinstance(item, dict) or str(item.get('external_reference')) != str(external_reference) or not item.get('id'):
+                    raise AppError(502, 'mp_invalid_response', 'Resposta de consulta inválida.')
+                self._check_mode(item)
+                ids.append(str(item['id']))
+            offset += len(results)
+            if offset > 5 or paging['total'] > 5:
+                raise AppError(409, 'mp_search_too_large', 'Pagamento requer conciliação manual.')
+            if offset >= paging['total']:
+                return list(dict.fromkeys(ids))
+            if not results:
+                raise AppError(502, 'mp_invalid_response', 'Resposta de consulta incompleta.')
 
     def refund(self, provider_payment_id: str, amount_cents: int, idempotency_key: str) -> str:
         try:

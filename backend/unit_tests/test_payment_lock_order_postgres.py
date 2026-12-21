@@ -48,7 +48,7 @@ def postgres():
                 create table payments (
                     id uuid primary key, reservation_id uuid references reservations,
                     user_id uuid, status text, amount_cents integer, provider_payment_id text,
-                    approved_at timestamptz, method text, provider text,
+                    approved_at timestamptz, method text, provider text, provider_environment text,
                     is_duplicate boolean not null default false
                 );
                 create table refunds (
@@ -120,7 +120,7 @@ def test_webhook_during_cancellation(postgres, monkeypatch, cancel_as_admin):
         (rid, uid),
     )
     monitor.execute(
-        "insert into payments (id, reservation_id, user_id, status, amount_cents) values (%s,%s,%s,'pending',100)",
+        "insert into payments (id, reservation_id, user_id, status, amount_cents, provider) values (%s,%s,%s,'pending',100,'mercadopago')",
         (pid, rid, uid),
     )
     locked, resume = Event(), Event()
