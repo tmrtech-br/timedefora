@@ -13,13 +13,12 @@ import { DataTable, DropdownActions, useAction } from '@/components/admin/common
 import OwnerDashboard from '@/components/owner/OwnerDashboard';
 import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
-import BankSelect from '@/components/BankSelect';
 import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
 
 type Destination = { kind: 'pix' | 'bank'; masked: string; updated_at: string };
 type Payout = { id: string; amount_cents: number; status: string; destination_masked: string | null; paid_at: string | null; proof_url: string | null; owner_share_bps?: number; base_cents?: number; game: string };
-const PAYOUT_LABEL: Record<string, string> = { scheduled: 'Agendado', waiting_destination: 'Cadastre seu Pix/conta', awaiting_manual: 'Em pagamento',
+const PAYOUT_LABEL: Record<string, string> = { scheduled: 'Agendado', waiting_destination: 'Cadastre sua chave Pix', awaiting_manual: 'Em pagamento',
   processing: 'Enviando', paid: 'Pago', failed: 'Em análise pela equipe', cancelled: 'Cancelado' };
 
 const MENU = [
@@ -96,8 +95,20 @@ function Payments() {
   return <section className="stack" id="recebimento">
     <div className="card stack">
       <h2 style={{ margin: 0 }}>Onde receber</h2>
-      <p className="small muted" style={{ margin: 0 }}>Sua parte de cada sessão concluída sem problemas é apurada conforme o percentual vigente registrado na data da venda e o repasse é realizado {sla}. Sem chave Pix ou conta cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização.</p>
-      {destination.data && <Alert inline kind="ok">Atual: {destination.data.kind === 'pix' ? 'Pix' : 'Conta bancária'} · {destination.data.masked} (desde {dateTime(destination.data.updated_at)})</Alert>}
+      <p className="small muted" style={{ margin: 0 }}>Sua parte de cada sessão concluída sem problemas é apurada conforme o percentual vigente registrado na data da venda e o repasse é realizado {sla}. Os repasses são feitos apenas por Pix e ter uma chave Pix cadastrada é obrigatório para publicar um console. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização.</p>
+      {destination.data?.kind === 'pix' && (
+        <Alert inline kind="ok">Atual: Pix · {destination.data.masked} (desde {dateTime(destination.data.updated_at)})</Alert>
+      )}
+      {destination.data?.kind === 'bank' && (
+        <Alert inline kind="warn">
+          <b>Cadastre sua chave Pix.</b> Sua conta bancária anterior ({destination.data.masked}, desde {dateTime(destination.data.updated_at)}) foi mantida apenas para regularização, mas os repasses agora são feitos somente por Pix e publicar um console exige uma chave Pix cadastrada.
+        </Alert>
+      )}
+      {!destination.loading && !destination.error && !destination.data && (
+        <Alert inline kind="warn">
+          <b>Nenhuma chave Pix cadastrada.</b> Cadastre sua chave Pix abaixo para receber repasses e liberar a publicação do seu console.
+        </Alert>
+      )}
       <PayoutForm onSaved={destination.reload} />
     </div>
     <div className="card stack"><h2 style={{ margin: 0 }}>Meus repasses</h2>
@@ -113,6 +124,7 @@ const PAYOUT_ERRORS: Record<string, string> = {
   invalid_confirmation: 'Código inválido, expirado ou já utilizado. Solicite um novo código por e-mail.',
   rate_limited: 'Limite de tentativas atingido. Aguarde 15 minutos antes de tentar novamente.',
   invalid_pix_key: 'Informe uma chave PIX válida (CPF, CNPJ, e-mail, telefone ou chave aleatória).',
+  pix_only: 'Os repasses são feitos apenas por Pix. Cadastre uma chave Pix.',
 };
 
 const PIX_TYPES = {
@@ -131,7 +143,6 @@ function pixKeyValue(type: PixType, raw: string) {
 
 function PayoutForm({ onSaved }: { onSaved: () => void }) {
   const { me } = useAuth();
-  const [kind, setKind] = useState<'pix' | 'bank'>('pix');
   const [pixType, setPixType] = useState<PixType>('cpf');
   const { busy, msg, run } = useAction();
   const showPassword = me ? me.has_password : true;
@@ -152,13 +163,11 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
     event.preventDefault();
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form)) as Record<string, string>;
-    if (kind === 'pix') {
-      values.pix_key = pixKeyValue(pixType, values.pix_key);
-      values.pix_key_type = pixType === 'random' ? 'evp' : pixType;
-    }
+    values.pix_key = pixKeyValue(pixType, values.pix_key);
+    values.pix_key_type = pixType === 'random' ? 'evp' : pixType;
     void run(async () => {
       try {
-        await put('/owner/payout-destination', { kind, ...values });
+        await put('/owner/payout-destination', { kind: 'pix', ...values });
       } catch (err) {
         if (err instanceof ApiError && PAYOUT_ERRORS[err.code]) {
           throw new Error(PAYOUT_ERRORS[err.code]);
@@ -167,31 +176,18 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
       }
       form.reset();
       onSaved();
-    }, 'Dados de recebimento salvos.');
+    }, 'Chave Pix salva.');
   }}>
     {msg}
     <div className="grid2 payout-grid">
-      <Field label="Forma de recebimento"><select value={kind} onChange={(e) => setKind(e.target.value === 'bank' ? 'bank' : 'pix')}>
-        <option value="pix">Pix</option><option value="bank">Conta bancária</option></select></Field>
-      {kind === 'pix' && <>
-        <Field label="Tipo de chave"><select value={pixType} onChange={(e) => setPixType(e.target.value as PixType)}>
-          {Object.entries(PIX_TYPES).map(([id, t]) => <option key={id} value={id}>{t.label}</option>)}</select></Field>
-        <Field label="Chave Pix"><input key={pixType} name="pix_key" required minLength={5} maxLength={140} autoComplete="off"
-          inputMode={PIX_TYPES[pixType].mode} placeholder={PIX_TYPES[pixType].placeholder} pattern={PIX_TYPES[pixType].pattern} title={PIX_TYPES[pixType].title} /></Field>
-      </>}
+      <Field label="Tipo de chave Pix"><select value={pixType} onChange={(e) => setPixType(e.target.value as PixType)}>
+        {Object.entries(PIX_TYPES).map(([id, t]) => <option key={id} value={id}>{t.label}</option>)}</select></Field>
+      <Field label="Chave Pix"><input key={pixType} name="pix_key" required minLength={5} maxLength={140} autoComplete="off"
+        inputMode={PIX_TYPES[pixType].mode} placeholder={PIX_TYPES[pixType].placeholder} pattern={PIX_TYPES[pixType].pattern} title={PIX_TYPES[pixType].title} /></Field>
     </div>
-    {kind === 'bank' && <>
-      <div className="grid3">
-        <BankSelect name="bank_code" />
-        <Field label="Agência"><input name="branch" required pattern="[0-9]{1,8}" title="Somente números, até 8." inputMode="numeric" /></Field>
-        <Field label="Conta com dígito"><input name="account_number" required maxLength={18} autoComplete="off" /></Field>
-        <Field label="Tipo de conta"><select name="account_type"><option value="checking">Corrente</option><option value="savings">Poupança</option></select></Field>
-        <Field label="CPF ou CNPJ do titular"><input name="holder_document" required pattern="[0-9]{11}|[0-9]{14}" title="Informe os 11 números do CPF ou os 14 do CNPJ." inputMode="numeric" autoComplete="off" /></Field>
-      </div>
-    </>}
     {identityField}
-    <p className="small muted" style={{ margin: 0 }}>Você receberá um aviso por e-mail quando o destino for alterado.</p>
-    <div><button className="btn primary" disabled={busy}>Salvar dados de recebimento</button></div>
+    <p className="small muted" style={{ margin: 0 }}>Você receberá um aviso por e-mail quando a chave Pix for alterada.</p>
+    <div><button className="btn primary" disabled={busy}>Salvar chave Pix</button></div>
   </form>;
 }
 
@@ -209,7 +205,7 @@ function Support({ onSupport }: { onSupport: () => void }) {
       <ul>
         <li><CircleHelp size={18} aria-hidden /><span>Veja o passo a passo em <a className="link-purple" href="#ajuda">Ajuda</a>.</span></li>
         <li><MonitorSmartphone size={18} aria-hidden /><span>Cadastro recusado? Leia as observações da equipe em Cadastro de console, ajuste e envie de novo.</span></li>
-        <li><Landmark size={18} aria-hidden /><span>Repasse atrasado? Confira se o Pix ou a conta está cadastrado em Configurações bancárias.</span></li>
+        <li><Landmark size={18} aria-hidden /><span>Repasse atrasado? Confira se sua chave Pix está cadastrada em Configurações bancárias.</span></li>
       </ul></div>
   </section>;
 }

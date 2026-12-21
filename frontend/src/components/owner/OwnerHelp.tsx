@@ -10,7 +10,7 @@ const STEPS = [
   { icon: CalendarClock, color: '#5ee8a8', title: 'Defina os dias e horários', tag: 'Disponibilidade',
     text: 'Marque os dias da semana e os horários em que o console pode ser alugado.' },
   { icon: Landmark, color: '#f6c453', title: 'Informe onde receber', tag: 'Configurações bancárias',
-    text: 'Cadastre a chave Pix ou a conta bancária em seu nome. O repasse de cada sessão concluída é calculado pelo percentual vigente e processado manualmente pela equipe, com acompanhamento nesta aba.' },
+    text: 'Cadastre a chave Pix em seu nome. O repasse de cada sessão concluída é calculado pelo percentual vigente e processado manualmente pela equipe, com acompanhamento nesta aba.' },
   { icon: Send, color: '#a98bff', title: 'Envie para análise', tag: 'Revisão',
     text: 'Com tudo preenchido, clique em "Enviar para análise". A equipe confere o cadastro e as artes e vincula o console e a conta PSN ao agente.' },
   { icon: FlaskConical, color: '#f472d0', title: 'Teste a conexão', tag: 'Teste',
@@ -37,7 +37,7 @@ export default function OwnerHelp({ onSupport }: { onSupport: () => void }) {
     <section className="card how-rules">
       <h2>Bom saber</h2>
       <ul>
-        <li><CircleDollarSign size={18} aria-hidden /><span>Sua parte é calculada conforme o percentual vigente registrado em cada venda concluída sem problemas e paga manualmente pela equipe via Pix ou conta bancária cadastrada.</span></li>
+        <li><CircleDollarSign size={18} aria-hidden /><span>Sua parte é calculada conforme o percentual vigente registrado em cada venda concluída sem problemas e paga manualmente pela equipe via Pix.</span></li>
         <li><BadgeCheck size={18} aria-hidden /><span>Enquanto o console está em análise, a edição fica bloqueada; você pode cancelar o envio para editar.</span></li>
         <li><Send size={18} aria-hidden /><button className="btn" onClick={onSupport}>Falar com o suporte</button></li>
       </ul>

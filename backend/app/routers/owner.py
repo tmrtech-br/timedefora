@@ -742,14 +742,9 @@ def _pix_key_ok(key: str | None, key_type: str | None = None) -> str | None:
 
 
 class PayoutIn(BaseModel):
-    kind: Literal['pix', 'bank']
+    kind: str = Field(default='pix', max_length=16)
     pix_key: str | None = Field(default=None, max_length=140)
     pix_key_type: Literal['cpf', 'cnpj', 'email', 'phone', 'evp'] | None = None
-    bank_code: str | None = Field(default=None, pattern=r'^\d{3}$')
-    branch: str | None = Field(default=None, pattern=r'^\d{1,8}$')
-    account_number: str | None = Field(default=None, pattern=r'^\d{1,16}(-[0-9A-Za-z])?$')
-    account_type: Literal['checking', 'savings'] | None = None
-    holder_document: str | None = Field(default=None, pattern=r'^(\d{11}|\d{14})$')
     current_password: str = Field(default='', max_length=128)
     confirmation_code: str = Field(default='', max_length=128)
 
@@ -796,20 +791,19 @@ def payout_destination(p: Principal = Depends(enrolled_owner)):
 
 @router.put('/payout-destination')
 def save_payout_destination(body: PayoutIn, p: Principal = Depends(enrolled_owner)):
-    if body.kind == 'pix':
-        key = _pix_key_ok(body.pix_key, body.pix_key_type)
-        if not key:
-            raise unprocessable(
-                'invalid_pix_key',
-                'Informe uma chave PIX válida (CPF, CNPJ, e-mail, telefone ou chave aleatória).',
-            )
-        fields = {'pix_key': key}
-        masked = f'••••{key[-2:]}'
-    else:
-        fields = body.model_dump(include={'bank_code', 'branch', 'account_number', 'account_type', 'holder_document'})
-        if not all(fields.values()):
-            raise unprocessable('bank_details_required', 'Preencha todos os dados bancários.')
-        masked = f'Banco {body.bank_code} · ••••{body.account_number[-2:]}'
+    if body.kind != 'pix':
+        raise unprocessable(
+            'pix_only',
+            'Os repasses são feitos apenas por Pix. Cadastre uma chave Pix em Configurações bancárias.',
+        )
+    key = _pix_key_ok(body.pix_key, body.pix_key_type)
+    if not key:
+        raise unprocessable(
+            'invalid_pix_key',
+            'Informe uma chave PIX válida (CPF, CNPJ, e-mail, telefone ou chave aleatória).',
+        )
+    fields = {'pix_key': key}
+    masked = f'••••{key[-2:]}'
     security.rate_limit(f'payout-identity:{p.user_id}', 5, 900)
     with tx(p.user_id) as conn:
         user = one(conn, 'select password_hash, email from users where id=%s for update', (p.user_id,))

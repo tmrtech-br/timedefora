@@ -3,7 +3,7 @@ import pytest
 
 from app.core import timeutil
 from app.core.db import insert, one, tx
-from conftest import admin_api, make_user
+from conftest import add_pix, admin_api, make_user
 
 
 @pytest.mark.parametrize('route', ['consoles', 'console-onboardings'])
@@ -24,6 +24,7 @@ def test_direct_admin_api_enforces_owner_network(world, route, download, upload,
                      (owner['id'], download, upload, timeutil.now() if tested else None, cid))
         insert(conn, 'owner_console_rates', {'console_id': cid, 'min_minutes': 10, 'max_minutes': 120,
                                              'rate_unit': 'minute', 'rate_cents': 100})
+        add_pix(conn, owner['id'])
     response = api.post(f'/admin/{route}/{cid}/publish')
     assert response.status_code == (200 if allowed else 409), response.text
     if allowed:

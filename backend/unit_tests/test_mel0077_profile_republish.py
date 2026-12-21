@@ -36,6 +36,8 @@ def test_profile_rollback_checks_owner_internet(monkeypatch, owner, download, up
         alter table console_connection_configs add column control_validated_at text default 'ok';
         alter table console_connection_configs add column heartbeat_validated_at text default 'ok';
         insert into owner_console_rates values ('c',false);
+        create table owner_payout_destinations (user_id text, kind text);
+        insert into owner_payout_destinations values ('owner','pix');
     ''')
     db.execute('''update consoles set owner_user_id=%s, network_download_mbps=%s,
                   network_upload_mbps=%s, network_tested_at=%s''', (owner, download, upload, tested))

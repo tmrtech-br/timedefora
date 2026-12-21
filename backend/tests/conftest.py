@@ -193,6 +193,15 @@ def login(user: dict) -> Api:
     return api
 
 
+def add_pix(conn, user_id, kind='pix') -> None:
+    """Destino de repasse fictício (publicar console de proprietário exige chave Pix)."""
+    from app.core import security
+
+    conn.execute('''insert into owner_payout_destinations(user_id, kind, destination_enc, masked)
+                    values (%s,%s,%s,'••••99') on conflict (user_id) do update set kind=excluded.kind''',
+                 (user_id, kind, security.encrypt('{}')))
+
+
 def admin_api(username='chefe', role='superadmin') -> tuple[Api, dict]:
     u = make_user(username, roles=('client', role))
     api = login(u)
