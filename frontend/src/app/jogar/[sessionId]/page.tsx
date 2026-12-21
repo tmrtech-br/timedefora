@@ -33,6 +33,7 @@ import type { InputCommand, StreamMetrics } from '@/lib/gamebridge';
 import { currentTuning, lockPointer } from '@/lib/tuning';
 import { computeVideoDiagnostic, isVideoDiagEnabled, type VideoDiagnostic } from '@/lib/video-diagnostics';
 import { canAutoRestoreProfile, requiresExplicitEntry, shouldAutoJoinOnLoad } from '@/lib/playerEntry';
+import { markReload, recordReconnectEvent, reloadCause } from '@/lib/reconnect-diagnostics';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   spectator_broadcast_allowed: boolean; platform_code?: string;
@@ -41,6 +42,8 @@ type State = { id: string; status: string; game: string; slug?: string; console:
   console_connection?: { state: string; since: string | null; deadline: string | null; video_generation: number;
     uncredited_seconds: number; recovery_available: boolean; reopening_game?: boolean; had_video?: boolean; screen_recovery?: string | null };
   continued_by?: { reservation_id: string; session_id: string } | null; connection_id?: string | null };
+const playerPollInterval = (state: State | null) => state?.status === 'active' &&
+  (state.console_connection?.state === 'reconnecting' || state.console_connection?.state === 'player_connecting') ? 1250 : 5000;
 // Botões do controle (índices do "standard mapping") que nunca são enviados ao console.
 const BLOCKED_PAD: Record<number, string> = { 16: 'PS', 17: 'Touchpad' };
 // "standard mapping": axes[0..3] = analógico esquerdo X/Y, direito X/Y (Y negativo = para cima, igual ao DS4).
@@ -57,9 +60,16 @@ const END_REASON: Record<string, string> = { time_up: 'O tempo contratado termin
 function Player() {
   const { sessionId } = useParams<{ sessionId: string }>();
   const router = useRouter();
-  const { data: s, error, reload } = useApi<State>(`/sessions/${sessionId}`, 5000, 30000);
+  const { data: s, error, reload } = useApi<State>(`/sessions/${sessionId}`, 5000, 30000, playerPollInterval);
   const now = useServerClock(s?.server_time);
   const [token, setToken] = useState<string | null>(null);
+  const reloadLogged = useRef(false);
+  useEffect(() => {
+    if (!token || reloadLogged.current) return;
+    reloadLogged.current = true;
+    const cause = reloadCause();
+    if (cause) recordReconnectEvent(sessionId, token, { event: 'recarga', cause });
+  }, [sessionId, token]);
   const [inputStatus, setInputStatus] = useState('aguardando');
   const screen = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLDivElement>(null);       // vídeo + painel lateral (tela cheia leva os dois)
@@ -220,6 +230,7 @@ function Player() {
         { input_device: s.input_device === 'keyboard_mouse' ? 'keyboard_mouse' : 'gamepad' });
       try { sessionStorage.setItem(`lp_input_${j.session_id}`, j.input_token); sessionStorage.setItem(`lp_conn_${j.session_id}`, j.connection_id); } catch { /* */ }
       channel.current?.postMessage('joined');
+      markReload('play_here');
       window.location.reload();                       // reabre vídeo e controle nesta aba
     } catch { toast('error', 'Não foi possível retomar aqui. Tente de novo.'); setReclaiming(false); }
   }

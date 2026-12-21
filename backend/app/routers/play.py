@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import re
+import sys
 import uuid
 from datetime import date as DateType, datetime, timedelta
 from typing import Literal
@@ -24,6 +25,21 @@ from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
 
 router = APIRouter(tags=['jogador'])
+
+
+def _reconnect_logger():
+    logger = logging.getLogger('locaplay.reconnect')
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    if not any(getattr(handler, '_reconnect_handler', False) for handler in logger.handlers):
+        handler = logging.StreamHandler(sys.stdout)
+        handler._reconnect_handler = True
+        handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s', datefmt='%Y-%m-%d %H:%M:%S'))
+        logger.addHandler(handler)
+    return logger
+
+
+reconnect_log = _reconnect_logger()
 
 
 def current_user(p: Principal = Depends(authenticated_user)) -> Principal:
@@ -781,6 +797,29 @@ def session_webrtc_config(sid: uuid.UUID, response: Response, x_input_token: str
 class TurnUsageIn(BaseModel):
     via_relay: bool = Field(strict=True)
     bytes: int = Field(ge=0, le=10**12, strict=True)
+
+
+class ReconnectEventIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    event: Literal['falha', 'peer', 'recarga']
+    cause: Literal['controle_caiu', 'capacidade_esgotada', 'conexao_falhou', 'timeout_sinalizacao',
+                   'timeout_primeiro_quadro', 'acesso_encerrado', 'erro_sinalizacao', 'play_here',
+                   'chunk', 'page_error', 'manual_ou_desconhecida', 'inicial', 'dependencias']
+    attempt: int | None = Field(default=None, ge=0, le=1000, strict=True)
+    duration_ms: int | None = Field(default=None, ge=0, le=86400000, strict=True)
+    changes: int | None = Field(default=None, ge=0, le=15, strict=True)
+
+
+@router.post('/sessions/{sid}/reconnect-event')
+def session_reconnect_event(sid: uuid.UUID, body: ReconnectEventIn, x_input_token: str = Header(default='')):
+    """Registra somente códigos limitados, sem identificadores ou conteúdo do navegador."""
+    with tx() as conn:
+        sessions._token_session(conn, sid, x_input_token, recovery=True)
+    security.rate_limit(f'reconnect-event:{sid}', 60, 60)
+    reconnect_log.info(
+        'event=browser.reconnect etapa=%s causa=%s tentativa=%s duracao_ms=%s alteracoes=%s',
+        body.event, body.cause, body.attempt, body.duration_ms, body.changes)
+    return {'ok': True}
 
 
 _CODEC_RE = re.compile(r'^[A-Za-z0-9_./-]{2,32}$')

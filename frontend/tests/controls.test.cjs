@@ -11,6 +11,7 @@ function load(file, globals = {}, imports = {}) {
     if (name === '@/lib/ice-diagnostics') return load('lib/ice-diagnostics.ts');
     if (name === '@/lib/video-diagnostics') return load('lib/video-diagnostics.ts');
     if (name === '@/lib/consoleConnectionText') return load('lib/consoleConnectionText.ts');
+    if (name === '@/lib/reconnect-diagnostics') return { recordReconnectEvent() {} };
     if (name in imports) return imports[name];
     throw Error(`Unexpected import ${name}`);
   }, ...globals };

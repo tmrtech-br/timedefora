@@ -6,6 +6,7 @@ import { collectIceDiagnostic, collectTurnUsage, serializeBrowserIce, collectDec
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
 import { applyJitterTarget, currentTuning, nativeVideoSize, separateAudioMsid } from '@/lib/tuning';
 import { videoOverlayText } from '@/lib/consoleConnectionText';
+import { recordReconnectEvent } from '@/lib/reconnect-diagnostics';
 import {
   computeVideoDiagnostic,
   videoDiagnosticToReportPayload,
@@ -17,6 +18,8 @@ import {
 
 export type VideoStats = { fps: number | null; bitrate_kbps: number | null; rtt_ms: number | null; jitter_ms: number | null; packet_loss_pct: number | null };
 type Phase = 'connecting' | 'retrying' | 'live' | 'failed';
+type FailureCause = 'controle_caiu' | 'capacidade_esgotada' | 'conexao_falhou' | 'timeout_sinalizacao' |
+  'timeout_primeiro_quadro' | 'acesso_encerrado' | 'erro_sinalizacao';
 const MAX_AUTO = 8;          // Falhas consecutivas sem imagem, incluindo a tentativa inicial.
 const RETRY_MS = 6000;
 const FIRST_FRAME_MS = 20000;   // conta a partir da resposta aplicada (quando o ICE realmente começa)
@@ -125,6 +128,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const auto = useRef(0);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pausedRef = useRef(paused);
+  const previousEffect = useRef<{ attempt: number; paused: boolean; generation: number; sessionId: string; token: string } | null>(null);
   pausedRef.current = paused;
   const retryLater = useCallback((reason: string) => {
     if (pausedRef.current || retryTimer.current) return;
@@ -139,6 +143,12 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   }, []);
 
   useEffect(() => {
+    const previous = previousEffect.current;
+    const changes = previous ? (previous.attempt !== attempt ? 1 : 0) | (previous.paused !== paused ? 2 : 0) |
+      (previous.generation !== videoGeneration ? 4 : 0) | (previous.sessionId !== sessionId || previous.token !== token ? 8 : 0) : 0;
+    previousEffect.current = { attempt, paused, generation: videoGeneration, sessionId, token };
+    if (!paused) recordReconnectEvent(sessionId, token, { event: 'peer', cause: previous ? 'dependencias' : 'inicial',
+      attempt: Math.min(attempt, 1000), changes });
     let closed = false;
     const pc = { current: null as RTCPeerConnection | null };
     let unregisterControl: (() => void) | null = null;
@@ -199,10 +209,12 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         }
       } finally { sampling = false; }
     };
-    const failAttempt = (reason: string, cause: string, terminal = false, includeDiagnostic = true) => {
+    const failAttempt = (reason: string, cause: FailureCause, terminal = false, includeDiagnostic = true) => {
       if (closed || attemptFailed) return;
       attemptFailed = true;
       timing('falha', cause);
+      recordReconnectEvent(sessionId, token, { event: 'falha', cause, attempt: Math.min(attemptNumber, 1000),
+        duration_ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - startedAt))) });
       setVisibleMedia(null);
       if (video.current) {
         const stream = video.current.srcObject as MediaStream | null;
@@ -407,7 +419,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       controlRef.current = null;
       probe.current = { stamp: 0, sentAt: 0, receivedAt: 0, rtt: null };
     };
-  }, [call, attempt, retryLater, paused, videoGeneration]);
+  }, [call, attempt, retryLater, paused, videoGeneration, sessionId, token]);
 
   // Métricas reais do navegador, a cada 2 s.
   useEffect(() => {

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect } from 'react';
+import { markReload } from '@/lib/reconnect-diagnostics';
 
 const KEY = 'locaplay:chunk-reload-at';
 const isChunkError = (v: unknown) => {
@@ -20,6 +21,7 @@ export default function ChunkRecovery() {
       try { last = Number(sessionStorage.getItem(KEY) || 0); } catch { /* armazenamento indisponível */ }
       if (Date.now() - last < 30_000) return;
       try { sessionStorage.setItem(KEY, String(Date.now())); } catch { /* idem */ }
+      markReload('chunk');
       window.location.reload();
     };
     const onError = (e: ErrorEvent) => recover(e.error || e.message);
