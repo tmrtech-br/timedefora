@@ -32,13 +32,16 @@ backend. Quando a tela exige reabertura, `ps5_reconnect_reopen_enabled` e a aber
 cloud devem estar habilitadas. Quadros usados na análise ficam somente em memória,
 a menos que a coleta local de diagnóstico seja habilitada separadamente.
 
-Na queda de vídeo, o controle é pausado enquanto o agente consulta a API. Uma leitura
-ambígua, erro, prazo expirado ou falha de abertura mantém o controle pausado e informa
-que o jogador deve contatar o suporte. Para reabrir são necessárias duas leituras
-consecutivas de outra tela com confiança alta; para devolver o controle é necessária
-uma leitura de jogo com confiança alta depois da reconexão ou reabertura.
+Na queda de vídeo, o controle é pausado durante a análise. Erro, dúvida ou término do
+prazo de 120 segundos encerram a análise, liberam o controle e exibem aviso; não
+comprovam que a tela voltou ao jogo. Sair e voltar à mesma sessão preserva a pausa
+somente até esse prazo. A abertura automática exige duas leituras consecutivas de
+outra tela com confiança alta, separadas por intervalo de estabilização. Antes da
+leitura após reabertura, há espera de estabilização e nova tentativa de captura se o
+quadro estiver indisponível.
 
-O sinal existente cobre apenas perda de vídeo/Remote Play. A opção separada
-`ps5_controller_disconnect_trigger_enabled` permanece desligada e não pode ser ativada
-até que seja definido e integrado um sinal confiável de desconexão isolada de controle;
-a ausência de pacotes de entrada não comprova uma desconexão.
+Enquanto `ps5_recovery_ai_enabled` estiver ligado, o vigia legado
+`exit_reopen_enabled` fica desativado, para evitar reabertura sem as duas leituras.
+O gatilho atual cobre perda de vídeo/Remote Play. A opção separada
+`ps5_controller_disconnect_trigger_enabled` permanece desligada e não pode ser
+ativada até haver um sinal confiável de desconexão isolada do controle virtual.

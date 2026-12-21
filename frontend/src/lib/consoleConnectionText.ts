@@ -72,7 +72,8 @@ export function videoOverlayText(opts: {
 /** Aviso ao jogador enquanto a tela não foi confirmada após a queda. */
 export function screenRecoveryText(state?: string | null): string | null {
   if (!state || state === 'confirmed') return null;
-  if (state === 'failed') return 'Não conseguimos confirmar que o jogo voltou. O controle continua pausado; fale com o suporte.';
+  if (state === 'released') return 'Não conseguimos confirmar a tela. O controle foi liberado; fale com o suporte se precisar de ajuda.';
+  if (state === 'failed') return 'Não conseguimos confirmar a tela. Fale com o suporte se o controle não responder.';
   if (state === 'reopening') return 'Estamos reabrindo seu jogo. O controle continua pausado até confirmarmos a imagem.';
   return 'Estamos conferindo a tela do console. O controle continua pausado até confirmarmos o jogo.';
 }

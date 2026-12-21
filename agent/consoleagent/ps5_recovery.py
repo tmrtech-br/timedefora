@@ -8,8 +8,8 @@ import time
 import httpx
 
 
-def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, alive):
-    """Todas as leituras são prova positiva; erro sempre mantém o controle bloqueado."""
+def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, alive, *, settle=lambda seconds: True):
+    """Reabertura exige prova positiva; falhas encerram a verificação."""
     try:
         if before is None or not alive():
             return 'failed'
@@ -17,6 +17,8 @@ def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, aliv
         if first not in (('game', 'high'), ('other', 'high')) or not alive():
             return 'failed'
         if not wait_reconnected() or not alive():
+            return 'failed'
+        if not settle(3) or not alive():
             return 'failed'
         frame = next_frame()
         if frame is None:
@@ -28,12 +30,18 @@ def verify_recovery(before, next_frame, classify, reopen, wait_reconnected, aliv
             return 'confirmed'
         if reading != ('other', 'high'):
             return 'failed'
+        if not settle(3) or not alive():
+            return 'failed'
         frame = next_frame()
         if frame is None or classify(frame) != ('other', 'high') or not alive():
             return 'failed'
         if not reopen() or not alive():
             return 'failed'
+        if not settle(5) or not alive():
+            return 'failed'
         frame = next_frame()
+        if frame is None and settle(1) and alive():
+            frame = next_frame()
         if frame is None or classify(frame) != ('game', 'high') or not alive():
             return 'failed'
         return 'confirmed'

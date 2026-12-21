@@ -28,6 +28,7 @@ DIRECT_ROUTES = ('lan', 'internet_port_forward')
 PSN_NO_SESSION_SECONDS = 45      # chiaki-ng aberto sem sessão nenhuma após isso = tentativa perdida
 PSN_RETRY_GAP_SECONDS = 15
 PSN_CONNECT_BUDGET_SECONDS = 255
+SCREEN_RECOVERY_MAX_SECONDS = 120.0
 MEDIA_INCONCLUSIVE = ('Inconclusivo: sem quadro atual do console no agente. '
                       'Peça ao dono para conferir a rede/IP e o registro do console e refazer o preparo.')
 JOB_STOP_TIMEOUT_SECONDS = 5
@@ -245,6 +246,7 @@ class ConsoleRuntime:
         self._exit_failed = False
         self._disconnect_observer = None
         self._screen_recovery = None
+        self._detached_exit = None
         self._reopen_requests = set()
         self._reopen_attempts = 0
         self._reopen_last_at = 0.0
@@ -659,25 +661,55 @@ class ConsoleRuntime:
                     if previous:
                         previous['stop'].set()
                         previous['connected'].set()
+                        if previous.get('timer'):
+                            previous['timer'].cancel()
                     guard = {'session': session_id, 'sequence': self._outage_sequence, 'state': 'checking',
+                             'deadline': time.monotonic() + SCREEN_RECOVERY_MAX_SECONDS,
                              'stop': threading.Event(), 'connected': threading.Event(),
                              'target': self._exit_target, 'title': self._exit_title_id}
                     self._screen_recovery = guard
                     self._drop_pad()
                     try:
+                        timer = threading.Timer(SCREEN_RECOVERY_MAX_SECONDS, self._screen_recovery_timeout, args=(guard,))
+                        timer.daemon = True
+                        guard['timer'] = timer
+                        timer.start()
                         threading.Thread(target=self._run_screen_recovery, args=(guard, before),
                                          name='ps5-screen-recovery', daemon=True).start()
                     except RuntimeError:
-                        guard['state'] = 'failed'
+                        self._release_screen_recovery(guard)
                         log.warning('event=ps5_screen_recovery.worker_unavailable')
                 elif change == 'reconnected' and self._screen_recovery:
                     self._screen_recovery['connected'].set()
 
+    def _release_screen_recovery(self, guard):
+        """Chamador detém o lock; cancela qualquer ação tardia e libera entrada."""
+        if self._screen_recovery is not guard:
+            return
+        guard['state'] = 'released'
+        guard['stop'].set()
+        guard['connected'].set()
+        if guard.get('timer'):
+            guard['timer'].cancel()
+
+    def _screen_recovery_timeout(self, guard):
+        with self._lock:
+            if self._screen_recovery is guard and guard['state'] in ('checking', 'reopening'):
+                self._release_screen_recovery(guard)
+                self._job_event('ps5_screen_recovery.timeout', result='released')
+
     def _run_screen_recovery(self, guard, before):
-        from .ps5_recovery import classify_frame, verify_recovery
+        try:
+            from .ps5_recovery import classify_frame, verify_recovery
+        except Exception:
+            with self._lock:
+                self._release_screen_recovery(guard)
+            log.warning('event=ps5_screen_recovery.module_unavailable')
+            return
         def alive():
             with self._lock:
                 return (self._screen_recovery is guard and not guard['stop'].is_set()
+                        and time.monotonic() < guard.get('deadline', float('inf'))
                         and self.session_id == guard['session'] and not self.session_retired(guard['session']))
         last = [0.0]
         def frame():
@@ -702,10 +734,17 @@ class ConsoleRuntime:
                 guard['state'] = 'reopening'
             return self._reopen_ps5_on_request(guard['session'], guard['target'], guard['title'],
                                                uuid.uuid4().hex, guard=guard)
-        result = verify_recovery(before, frame, classify, reopen, reconnect, alive)
+        def settle(seconds):
+            return not guard['stop'].wait(seconds) and alive()
+        result = verify_recovery(before, frame, classify, reopen, reconnect, alive, settle=settle)
         with self._lock:
             if alive():
-                guard['state'] = result
+                if result == 'confirmed':
+                    guard['state'] = 'confirmed'
+                    if guard.get('timer'):
+                        guard['timer'].cancel()
+                else:
+                    self._release_screen_recovery(guard)
                 self._job_event('ps5_screen_recovery.finished', result=result)
 
     def _reopen_ps5_on_request(self, session_id, target, title_id, request_id, *, guard=None):
@@ -717,7 +756,8 @@ class ConsoleRuntime:
             if (getattr(self.cfg, 'ps5_reconnect_reopen_enabled', False) is not True
                     or target is None or not self._cloud_enabled(target) or not session_id or not title_id
                     or not isinstance(request_id, str) or not request_id.isalnum() or len(request_id) > 64
-                    or (guard is not None and (self._screen_recovery is not guard or guard['stop'].is_set()))
+                    or (guard is not None and (self._screen_recovery is not guard or guard['stop'].is_set()
+                        or time.monotonic() >= guard.get('deadline', float('inf'))))
                     or self._exit_reopening or self._exit_failed or self._exit_target != target or self._exit_title_id != title_id
                     or self.session_id != session_id or self.session_retired(session_id)
                     or not self.streaming or (self.job and self.job.state == 'running')
@@ -733,7 +773,8 @@ class ConsoleRuntime:
             def authorized():
                 with self._lock:
                     return (self.session_id == session_id and not self.session_retired(session_id)
-                            and (guard is None or (self._screen_recovery is guard and not guard['stop'].is_set()))
+                            and (guard is None or (self._screen_recovery is guard and not guard['stop'].is_set()
+                                and time.monotonic() < guard.get('deadline', float('inf'))))
                             and self._exit_target == target and self._exit_title_id == title_id
                             and not self._exit_failed and self.streaming
                             and not (self.job and self.job.state == 'running')
@@ -2137,10 +2178,22 @@ class ConsoleRuntime:
                 self._disconnect_observer = None
                 if self._target is not None and self._target.platform == 'PS5':
                     self._disconnect_observer = observer_candidate
-                self._screen_recovery = None
-                self._reopen_requests = set()
-                self._reopen_attempts = 0
-                self._reopen_last_at = 0.0
+                guard = self._screen_recovery
+                if guard and guard.get('session') == session_id:
+                    if guard['state'] in ('checking', 'reopening') and time.monotonic() >= guard.get('deadline', 0):
+                        self._release_screen_recovery(guard)
+                else:
+                    if guard:
+                        self._release_screen_recovery(guard)
+                    self._screen_recovery = None
+                same_session = bool(self._detached_exit and self._detached_exit[0] == session_id)
+                if same_session:
+                    _, self._exit_target, self._exit_title_id, self._exit_failed = self._detached_exit
+                else:
+                    self._reopen_requests = set()
+                    self._reopen_attempts = 0
+                    self._reopen_last_at = 0.0
+                self._detached_exit = None
             self.session_id = session_id
             if self._monitor_thread is None or not self._monitor_thread.is_alive() or self._monitor_stop.is_set():
                 self._monitor_stop = threading.Event()
@@ -2185,8 +2238,12 @@ class ConsoleRuntime:
                     if not self.media_allowed(session_id, generation):
                         self._drop_pad()
                         return
-                if self._screen_recovery and self._screen_recovery['state'] != 'confirmed':
-                    return  # Aguarda confirmação explícita da tela do jogo.
+                guard = self._screen_recovery
+                if guard and guard['state'] in ('checking', 'reopening'):
+                    if time.monotonic() >= guard.get('deadline', float('inf')):
+                        self._release_screen_recovery(guard)
+                    else:
+                        return  # Aguarda confirmação até o prazo limitado.
                 if self.job and self.job.reconnect_session and self.job.state == 'running':
                     return  # O pad pertence ao roteiro; input do jogador não o fecha.
                 if not self.streaming:
@@ -2231,6 +2288,11 @@ class ConsoleRuntime:
         observer = None
         with self._lock:
             self._retired_sessions[session_id] = None
+            if self._detached_exit and self._detached_exit[0] == session_id:
+                self._detached_exit = None
+            if self._screen_recovery and self._screen_recovery.get('session') == session_id:
+                self._release_screen_recovery(self._screen_recovery)
+                self._screen_recovery = None
             if self.session_id == session_id:
                 observer, self._disconnect_observer = self._disconnect_observer, None
                 if self._screen_recovery:
@@ -2276,10 +2338,19 @@ class ConsoleRuntime:
             self.session_id = None
             observer = self._disconnect_observer
             self._disconnect_observer = None
-            if self._screen_recovery:
-                self._screen_recovery['stop'].set()
-                self._screen_recovery['connected'].set()
-                self._screen_recovery = None
+            guard = self._screen_recovery
+            if guard:
+                guard['stop'].set()
+                guard['connected'].set()
+                if not session_id or guard.get('session') != session_id or session_id in self._retired_sessions:
+                    self._release_screen_recovery(guard)
+                    self._screen_recovery = None
+            if (guard and getattr(self.cfg, 'ps5_recovery_ai_enabled', False) is True
+                    and session_id and session_id not in self._retired_sessions):
+                if not self._detached_exit or self._detached_exit[0] != session_id:
+                    self._detached_exit = (session_id, self._exit_target, self._exit_title_id, self._exit_failed)
+            else:
+                self._detached_exit = None
             self._exit_watch = None
             self._exit_target, self._exit_title_id, self._exit_failed = None, '', False
             self._console_error = None

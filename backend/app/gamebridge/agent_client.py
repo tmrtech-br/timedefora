@@ -352,7 +352,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         payload = self._call(ref, 'metrics', {'session_id': session_id})
         if session_id is not None and ref.settings is not None:
             state = payload.get('ps5_screen_recovery')
-            ref.settings['_ps5_screen_recovery'] = state if state in ('checking', 'reopening', 'failed', 'confirmed') else None
+            ref.settings['_ps5_screen_recovery'] = state if state in ('checking', 'reopening', 'failed', 'released', 'confirmed') else None
         d = payload.get('metrics', {})
         allowed = StreamMetrics.__dataclass_fields__.keys()
         return StreamMetrics(**{k: v for k, v in d.items() if k in allowed})

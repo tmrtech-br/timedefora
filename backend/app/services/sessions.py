@@ -603,11 +603,11 @@ def disconnect(user, session_id) -> None:
         pass  # token já revogado no banco: o servidor continua sendo a autoridade
 
 
-def _screen_recovery_status(ref, metrics_available, enabled):
+def _screen_recovery_status(ref, metrics_available):
     if not metrics_available:
-        return 'failed' if enabled else None
+        return None
     value = (ref.settings or {}).get('_ps5_screen_recovery')
-    return value if value in ('checking', 'reopening', 'failed', 'confirmed') else None
+    return value if value in ('checking', 'reopening', 'failed', 'released', 'confirmed') else None
 
 
 def session_state(user, session_id) -> dict:
@@ -623,8 +623,6 @@ def session_state(user, session_id) -> dict:
         if str(s['user_id']) != user.user_id:
             authorize_staff(user, 'operator', 'GET', '/admin/sessions', require_mfa=True)
         ref = console_ref(conn, s['console_id'])
-        screen_ai_enabled = (s['platform_code'] == 'PS5' and s['status'] == 'active'
-                             and get_settings(conn).get('ps5_disconnect_ai_enabled') is True)
         live = conn.execute("""select id from session_connections where session_id=%s and disconnected_at is null
                                order by connected_at desc limit 1""", (session_id,)).fetchone()
         cont = conn.execute("""select details from session_events where session_id=%s and event_type='continued'
@@ -646,7 +644,7 @@ def session_state(user, session_id) -> dict:
         metrics = adapter.get_metrics(ref, str(session_id)).to_dict()
     except AdapterError:
         metrics = None
-    screen_recovery = _screen_recovery_status(ref, metrics is not None, screen_ai_enabled) if s['platform_code'] == 'PS5' else None
+    screen_recovery = _screen_recovery_status(ref, metrics is not None) if s['platform_code'] == 'PS5' else None
     return {'id': str(s['id']), 'status': s['status'], 'game': s['title'], 'slug': s['slug'], 'console': s['console_name'],
             'platform_code': s['platform_code'],
             'spectator_broadcast_allowed': s['spectator_broadcast_allowed'] and s['reservation_broadcast_allowed'],

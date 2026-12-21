@@ -55,5 +55,6 @@ test('screen recovery keeps the player informed until confirmation', () => {
   assert.match(screenRecoveryText('checking'), /controle continua pausado/i);
   assert.match(screenRecoveryText('reopening'), /reabrindo/i);
   assert.match(screenRecoveryText('failed'), /suporte/i);
+  assert.match(screenRecoveryText('released'), /controle foi liberado/i);
   assert.equal(screenRecoveryText('confirmed'), null);
 });
