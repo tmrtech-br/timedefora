@@ -118,6 +118,10 @@ def test_migration_124_publishes_all_four_documents_preserves_history_and_keeps_
             assert 'Zero Data Retention' not in pbody
             assert 'ZDR' not in pbody
             assert 'Resend' not in pbody
+            # MFA só onde o código exige: painel administrativo e vinculação PS App (portal do proprietário não exige).
+            assert 'MFA) no acesso administrativo e na vinculação de console pela PS App' in pbody
+            assert 'e de proprietários' not in pbody
+            assert 'adota os termos de proteção de dados' not in pbody
 
             # MEL-0015-v2 e checkout_connection_consent_enabled permanecem desligados.
             mel = conn.execute("select is_current, requires_legal_review from policy_documents where kind='cancellation' and version='MEL-0015-v2'").fetchone()
