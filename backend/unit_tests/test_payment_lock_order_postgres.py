@@ -56,9 +56,7 @@ def postgres():
                     amount_cents integer, requested_by uuid, reason text, attempt_until timestamptz,
                     provider_refund_id text, completed_at timestamptz, error text
                 );
-                create table game_sessions (
-                    id uuid, reservation_id uuid, status text, first_connected_at timestamptz, forced_end_at timestamptz
-                );
+                create table game_sessions (reservation_id uuid, status text, first_connected_at timestamptz);
                 create table reservation_holds (reservation_id uuid, released_at timestamptz, release_reason text);
                 create table coupon_redemptions (reservation_id uuid, status text);
                 create table payment_provider_config (
@@ -189,6 +187,7 @@ def test_webhook_during_cancellation(postgres, monkeypatch, cancel_as_admin):
 
 def test_refund_completion_during_admin_cancellation(postgres, monkeypatch):
     monitor, transaction = postgres
+    monitor.execute('alter table game_sessions add column id uuid, add column forced_end_at timestamptz')
     rid, pid, refund_id, uid = uuid4(), uuid4(), uuid4(), uuid4()
     monitor.execute(
         "insert into reservations (id, user_id, game_id, console_id, status, code) values (%s,%s,1,1,'needs_resolution','TESTE')",
