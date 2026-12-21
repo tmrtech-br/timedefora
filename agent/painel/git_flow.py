@@ -27,22 +27,31 @@ URL_CRED_RE = re.compile(r'(https?://)[^/@\s]+@', re.I)
 CARD_NUM_RE = re.compile(r'(?:card[-_\s]*|fase\d+/[a-z]+-)(\d{2,5})\b', re.I)
 CARD_GROUP_RE = re.compile(
     r'(?:(?<![A-Za-z0-9])cards?[-_\s#]*|(?<![A-Za-z0-9])fase\d+/[a-z]+-)'
-    r'(\d{2,5}(?![0-9])(?:(?:[-_/,+]+|\s+(?:e\s+)?)\d{2,5}(?![0-9]))*)',
+    r'(\d{2,5}(?![A-Za-z0-9])(?:(?:[-_/,+]+|\s*[/,+]\s*|\s+e\s+)\d{2,5}(?![A-Za-z0-9]))*)',
     re.I,
 )
 
 
+def _is_year_token(token: str) -> bool:
+    return len(token) == 4 and 2020 <= int(token) <= 2039
+
+
 def extract_card_numbers(*sources: str) -> list[str]:
-    """Extrai números de card a partir de branch, nome do worktree, título de PR ou commit."""
-    found: list[str] = []
+    """Extrai números de card da primeira fonte válida (nunca une fontes distintas)."""
     for src in sources:
         if not src:
             continue
+        found: list[str] = []
         for match in CARD_GROUP_RE.finditer(src):
-            for num in re.findall(r'\d{2,5}', match.group(1)):
+            tokens = re.findall(r'\d{2,5}', match.group(1))
+            for idx, num in enumerate(tokens):
+                if idx > 0 and _is_year_token(num):
+                    break
                 if num not in found:
                     found.append(num)
-    return found
+        if found:
+            return found
+    return []
 
 
 def _format_worktree_identity(
@@ -52,12 +61,18 @@ def _format_worktree_identity(
     wt_name: str,
     pr_info: dict | None,
     commit_subject: str,
+    own_commit_subject: str = '',
 ) -> dict:
-    """Monta identificação legível (card/PR ou fallback branch + último commit)."""
+    """Monta identificação legível (card/PR ou fallback branch + último commit).
+
+    O número do card vem de uma única fonte na ordem: branch, nome do worktree,
+    título do PR ou commit próprio da worktree (fora da main). Commits herdados
+    da main aparecem apenas como assunto de apoio, nunca como selo de card.
+    """
     pr_num = pr_info.get('numero') if pr_info else None
     pr_title = (pr_info.get('titulo') or '').strip() if pr_info else ''
     pr_state = (pr_info.get('estado') or '').strip() if pr_info else ''
-    card_nums = extract_card_numbers(branch, wt_name, pr_title, commit_subject)
+    card_nums = extract_card_numbers(branch, wt_name, pr_title, own_commit_subject)
     card_num_str = '/'.join(card_nums)
     card_prefix = (
         f'Card {card_nums[0]}' if len(card_nums) == 1
@@ -358,13 +373,31 @@ class GitFlowService:
             return ''
         return logs.redact(res.stdout.strip())[:160]
 
+    def _own_commit_subject(self, wt: Path, base: str = 'main') -> str:
+        """Lê o assunto do último commit próprio da worktree (fora de origin/main ou main)."""
+        for ref in (f'origin/{base}', base):
+            count_res = self._git(wt, 'rev-list', '--count', f'{ref}..HEAD', timeout=5)
+            if count_res.returncode != 0:
+                continue
+            try:
+                count = int((count_res.stdout or '').strip() or '0')
+            except ValueError:
+                return ''
+            if count <= 0:
+                return ''
+            subj_res = self._git(wt, 'log', '-1', '--format=%s', f'{ref}..HEAD', timeout=5)
+            if subj_res.returncode == 0:
+                return logs.redact(subj_res.stdout.strip())[:160]
+            return ''
+        return ''
+
     def _list_prs_by_branch(self, wt: Path) -> dict[str, dict]:
         """Consulta PRs somente leitura usando login `gh` já existente (nunca lê/grava token)."""
         res = self._gh(
             wt, 'pr', 'list',
             '--state', 'all',
             '--limit', '100',
-            '--json', 'number,title,headRefName,state',
+            '--json', 'number,title,headRefName,state,isCrossRepository',
             timeout=8,
         )
         if res.returncode != 0:
@@ -379,6 +412,8 @@ class GitFlowService:
         by_branch: dict[str, dict] = {}
         for item in data:
             if not isinstance(item, dict):
+                continue
+            if item.get('isCrossRepository') is True:
                 continue
             head = str(item.get('headRefName') or '').strip()
             number = item.get('number')
@@ -443,12 +478,18 @@ class GitFlowService:
             detached = bool(entry.get('detached'))
             commit_subject = self._last_commit_subject(resolved)
             pr_info = prs_by_branch.get(branch) if branch and branch.lower() not in FORBIDDEN_BRANCHES else None
+            pr_title = (pr_info.get('titulo') or '') if pr_info else ''
+            own_commit_subject = (
+                '' if extract_card_numbers(branch, resolved.name, pr_title)
+                else self._own_commit_subject(resolved)
+            )
             identity = _format_worktree_identity(
                 branch=branch,
                 detached=detached,
                 wt_name=resolved.name,
                 pr_info=pr_info,
                 commit_subject=commit_subject,
+                own_commit_subject=own_commit_subject,
             )
             valid.append({
                 'caminho': str(resolved),

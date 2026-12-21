@@ -11,6 +11,7 @@ from painel.git_flow import (
     CmdResult,
     GitFlowService,
     _default_run_cmd,
+    _format_worktree_identity,
     extract_card_numbers,
     sanitize_remote_url,
     validate_new_branch_name,
@@ -352,6 +353,14 @@ def test_card463_extract_card_numbers_from_branch_worktree_pr_and_commit():
     assert extract_card_numbers('Card 461: melhorias no menu Testes (#594)') == ['461']
     assert extract_card_numbers('orca/card-463-20261220') == ['463']
     assert extract_card_numbers('feat/ajuste-2026') == []
+    # RV600 achado 3: não capturar resoluções, anos ou tokens separados por espaço simples
+    assert extract_card_numbers('card-457-1080p') == ['457']
+    assert extract_card_numbers('card-463-2026-ajuste') == ['463']
+    assert extract_card_numbers('card-446 720p60') == ['446']
+    assert extract_card_numbers('card-446 720') == ['446']
+    assert extract_card_numbers('orca/card-463-revisao-pr-600') == ['463']
+    # RV600 achado 1: usa apenas a primeira fonte válida, nunca união entre fontes distintas
+    assert extract_card_numbers('orca/card-463-revisao-pr-600', 'wt-rev', '', 'Card 462: outra tarefa (#599)') == ['463']
 
 
 def test_card463_list_worktrees_shows_pr_or_card_and_falls_back_to_branch_commit_readonly(tmp_path):
@@ -478,3 +487,112 @@ def test_card463_list_worktrees_falls_back_when_gh_unavailable(tmp_path):
     assert item['pr_numero'] is None
     assert item['ultimo_commit'] == 'Ajusta fluxo offline'
     assert 'dev/sem-gh' in item['identificacao'] and 'Ajusta fluxo offline' in item['identificacao']
+
+
+def test_rv600_worktree_without_own_commit_never_inherits_main_card_and_ignores_fork_pr(tmp_path):
+    # 1) Teste direto da função de identidade com commit herdado da main (caso reproduzido na RV600)
+    id_with_branch_card = _format_worktree_identity(
+        branch='orca/card-463-revisao-pr-600',
+        detached=False,
+        wt_name='card-463-revisao-pr-600',
+        pr_info=None,
+        commit_subject='Card 462: correcao anterior (#599)',
+        own_commit_subject='',
+    )
+    assert id_with_branch_card['card_numero'] == '463'
+    assert '462' not in id_with_branch_card['card_numero']
+
+    id_no_branch_card = _format_worktree_identity(
+        branch='feat/sem-card',
+        detached=False,
+        wt_name='wt-sem-card',
+        pr_info=None,
+        commit_subject='Card 462: correcao anterior (#599)',
+        own_commit_subject='',
+    )
+    assert id_no_branch_card['card_numero'] == ''
+    assert id_no_branch_card['identificacao_fonte'] == 'commit'
+    assert 'feat/sem-card' in id_no_branch_card['identificacao']
+
+    # 2) Repositório Git real descartável com main no commit do Card 462 e 3 worktrees
+    base_wt, _ = _init_disposable_repo(tmp_path)
+    allowed = tmp_path / '_worktrees'
+    (base_wt / 'main_change.txt').write_text('main\n', encoding='utf-8')
+    subprocess.run(['git', '-C', str(base_wt), 'add', 'main_change.txt'], check=True)
+    subprocess.run(
+        ['git', '-C', str(base_wt), 'commit', '-m', 'Card 462: correcao anterior (#599)'],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(['git', '-C', str(base_wt), 'push', 'origin', 'main'], check=True, capture_output=True)
+
+    wt_rev = allowed / 'wt-rev-463'
+    wt_sem_card = allowed / 'wt-sem-card'
+    wt_com_commit = allowed / 'wt-com-commit'
+    subprocess.run(
+        ['git', '-C', str(base_wt), 'worktree', 'add', '-b', 'orca/card-463-revisao-pr-600', str(wt_rev), 'main'],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ['git', '-C', str(base_wt), 'worktree', 'add', '-b', 'feat/sem-card', str(wt_sem_card), 'main'],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ['git', '-C', str(base_wt), 'worktree', 'add', '-b', 'feat/proprio', str(wt_com_commit), 'main'],
+        check=True,
+        capture_output=True,
+    )
+    (wt_com_commit / 'proprio.txt').write_text('ok\n', encoding='utf-8')
+    subprocess.run(['git', '-C', str(wt_com_commit), 'add', 'proprio.txt'], check=True)
+    subprocess.run(
+        ['git', '-C', str(wt_com_commit), 'commit', '-m', 'Card 465: ajuste proprio da worktree'],
+        check=True,
+        capture_output=True,
+    )
+
+    # Inclui PR de fork (isCrossRepository=True) com mesmo headRefName para garantir que seja ignorado (achado 2)
+    prs_payload = [
+        {
+            'number': 999,
+            'title': 'PR de fork externo malicioso',
+            'headRefName': 'feat/sem-card',
+            'state': 'OPEN',
+            'isCrossRepository': True,
+        },
+        {
+            'number': 888,
+            'title': 'PR de fork externo que nao deve vencer',
+            'headRefName': 'orca/card-463-revisao-pr-600',
+            'state': 'OPEN',
+            'isCrossRepository': True,
+        },
+    ]
+
+    def runner(args, cwd, timeout=30):
+        if args[0] == 'gh' and args[1:3] == ['pr', 'list']:
+            assert 'isCrossRepository' in args[args.index('--json') + 1]
+            return CmdResult(0, json.dumps(prs_payload), '')
+        return _default_run_cmd(args, cwd, timeout)
+
+    svc = GitFlowService(default_worktree=base_wt, allowed_worktrees_root=allowed, run_cmd=runner)
+    res = svc.list_worktrees()
+    assert res['ok'] is True
+    by_name = {w['nome']: w for w in res['worktrees']}
+
+    # Branch com card 463 sem commit próprio -> só Card 463 (nunca 463/462), e ignora PR de fork #888
+    assert by_name['wt-rev-463']['card_numero'] == '463'
+    assert by_name['wt-rev-463']['pr_numero'] is None
+    assert by_name['wt-rev-463']['ultimo_commit'] == 'Card 462: correcao anterior (#599)'
+
+    # Branch sem card e sem commit próprio -> sem card (nunca herda 462 da main), e ignora PR de fork #999
+    assert by_name['wt-sem-card']['card_numero'] == ''
+    assert by_name['wt-sem-card']['pr_numero'] is None
+    assert by_name['wt-sem-card']['identificacao_fonte'] == 'commit'
+    assert 'feat/sem-card' in by_name['wt-sem-card']['identificacao']
+
+    # Branch sem card mas COM commit próprio fora da main -> extrai Card 465 do commit próprio
+    assert by_name['wt-com-commit']['card_numero'] == '465'
+    assert by_name['wt-com-commit']['identificacao_fonte'] == 'card'
+    assert 'Card 465' in by_name['wt-com-commit']['identificacao']
