@@ -478,3 +478,176 @@ def test_real_engine_verify_preview_and_full_orca_block_in_disposable_dir(tmp_pa
     hist = svc.history()
     assert hist['ok'] is True and len(hist['itens']) >= 3
     assert pwd not in json.dumps(hist)
+
+
+def test_card464_folder_resolves_newest_tdfbackup_and_preserves_restore_guards(tmp_path):
+    bak_dir = tmp_path / 'meus-backups'
+    bak_dir.mkdir()
+    older = bak_dir / 'TimeDeFora-sistema-20261219-100000.tdfbackup'
+    newer = bak_dir / 'TimeDeFora-sistema-20261220-100000.tdfbackup'
+    partial_tmp = bak_dir / 'TimeDeFora-sistema-20261220-120000.tdfbackup.partial'
+    other = bak_dir / 'leia-me.txt'
+
+    older.write_bytes(b'old-pack')
+    newer.write_bytes(b'new-pack')
+    partial_tmp.write_bytes(b'in-progress')
+    other.write_text('ignorar', encoding='utf-8')
+    os.utime(older, (1700000100, 1700000100))
+    os.utime(newer, (1700000200, 1700000200))
+    os.utime(partial_tmp, (1700000300, 1700000300))
+
+    seen_backups: list[Path] = []
+    session_state = {'status': 'idle'}
+    pwd = 'SenhaPastaBackupSuperSegura123!'
+
+    class FakeInstaller:
+        def __init__(self, config, hooks=None):
+            seen_backups.append(config.backup)
+            self.s = config
+            self.header = {'mode': config.scope, 'created': '2026-12-20T10:00:00-03:00', 'files': 5, 'partial': False}
+            self.packed = False
+            self.newer_files = []
+            self.newer_secrets = []
+
+        def preflight(self):
+            return None
+
+        def steps(self):
+            return [('Restaurar', lambda: None)]
+
+    svc = BackupService(
+        FakeInstaller,
+        lambda **kw: SimpleNamespace(**kw, missing=[], warnings=[], preserved_newer=[], report=''),
+        session_checker=lambda: {'status': session_state['status'], 'reasons': ['sessao'] if session_state['status'] != 'idle' else []},
+        history_dir=tmp_path / 'hist',
+        in_test_mode=True,
+    )
+
+    # 1) Verificar passando pasta escolhe o .tdfbackup mais novo (ignora .partial e .txt)
+    v = svc.verify(str(bak_dir), str(tmp_path / 'root'), pwd, 'sistema')
+    assert v['ok'] is True
+    assert v['resolvido_de_pasta'] is True
+    assert Path(v['arquivo']) == newer
+    assert seen_backups[-1] == newer
+    assert pwd not in json.dumps(v)
+
+    # 2) Conferir passando pasta vincula plano ao .tdfbackup mais novo
+    pv = svc.preview_restore(str(bak_dir), str(tmp_path / 'root'), pwd, 'sistema')
+    assert pv['ok'] is True and pv['plano_id']
+    assert pv['resolvido_de_pasta'] is True
+    assert Path(pv['arquivo']) == newer
+
+    # 3) Restaurar passando pasta continua exigindo confirmacao e sessao parada
+    r_unconf = svc.restore(str(bak_dir), str(tmp_path / 'root'), pwd, 'sistema', confirmed=False, plan_id=pv['plano_id'])
+    assert r_unconf['ok'] is False
+
+    session_state['status'] = 'active'
+    r_active = svc.restore(str(bak_dir), str(tmp_path / 'root'), pwd, 'sistema', confirmed=True, plan_id=pv['plano_id'])
+    assert r_active['ok'] is False and r_active.get('bloqueado') is True
+
+    # 4) Com sessao parada e confirmacao, restaura usando o mesmo .tdfbackup mais novo
+    session_state['status'] = 'idle'
+    r_ok = svc.restore(str(bak_dir), str(tmp_path / 'root'), pwd, 'sistema', confirmed=True, plan_id=pv['plano_id'])
+    assert r_ok['ok'] is True
+    assert r_ok['resolvido_de_pasta'] is True
+    assert Path(r_ok['arquivo']) == newer
+    assert seen_backups[-1] == newer
+    assert pwd not in json.dumps(r_ok)
+    assert pwd not in json.dumps(svc.history())
+
+    # 5) Se surgir um .tdfbackup mais novo na pasta apos conferir, o plano antigo e recusado
+    pv2 = svc.preview_restore(str(bak_dir), str(tmp_path / 'root'), pwd, 'sistema')
+    assert pv2['ok'] is True
+    newest = bak_dir / 'TimeDeFora-sistema-20261220-150000.tdfbackup'
+    newest.write_bytes(b'newest-pack')
+    os.utime(newest, (1700000400, 1700000400))
+    r_changed = svc.restore(str(bak_dir), str(tmp_path / 'root'), pwd, 'sistema', confirmed=True, plan_id=pv2['plano_id'])
+    assert r_changed['ok'] is False and 'mudaram' in r_changed['mensagem'].lower()
+
+    # 6) Pasta vazia sem .tdfbackup retorna erro claro
+    empty_dir = tmp_path / 'pasta-vazia'
+    empty_dir.mkdir()
+    r_empty = svc.verify(str(empty_dir), str(tmp_path / 'root'), pwd, 'sistema')
+    assert r_empty['ok'] is False and '.tdfbackup' in r_empty['mensagem']
+
+    # 7) Pasta legada com MANIFESTO.sha256 continua aceita sem tentar buscar .tdfbackup
+    legacy_dir = tmp_path / 'pasta-legada'
+    legacy_dir.mkdir()
+    (legacy_dir / 'MANIFESTO.sha256').write_text('', encoding='utf-8')
+    r_legacy = svc.verify(str(legacy_dir), str(tmp_path / 'root'), pwd, 'sistema')
+    assert r_legacy['ok'] is True and r_legacy['resolvido_de_pasta'] is False
+    assert Path(r_legacy['arquivo']) == legacy_dir
+
+
+def test_card464_partial_warnings_list_missing_part_names_without_leaking_password(tmp_path):
+    pwd = 'SenhaSecretaParcial999!'
+    bak_file = tmp_path / 'parcial.tdfbackup'
+    bak_file.write_bytes(b'pack')
+
+    class FakePartialInstaller:
+        def __init__(self, config, hooks=None):
+            self.s = config
+            self.header = {
+                'mode': config.scope,
+                'created': '2026-12-20T12:00:00-03:00',
+                'files': 12,
+                'partial': True,
+                'missing': [
+                    'Chaves SSH: nada encontrado',
+                    'Avatares e mídia: nada encontrado',
+                    f'Item com senha {pwd}',
+                ],
+            }
+            self.packed = False
+            self.newer_files = []
+            self.newer_secrets = []
+
+        def preflight(self):
+            return None
+
+        def save(self):
+            self.s.missing.extend([
+                'Chaves SSH: nada encontrado',
+                'Logins PSN: nada encontrado',
+                f'Segredo vazado {pwd}',
+            ])
+            self.s.warnings.append('Backup PARCIAL: 3 parte(s) ficaram fora.')
+            self.s.warnings.append('O banco de dados (Supabase, na nuvem) não entra neste backup.')
+            self.s.result = bak_file
+
+    svc = BackupService(
+        FakePartialInstaller,
+        lambda **kw: SimpleNamespace(**kw, missing=[], warnings=[], preserved_newer=[], report='', result=None),
+        history_dir=tmp_path / 'hist',
+        session_checker=lambda: {'status': 'idle', 'reasons': []},
+        in_test_mode=True,
+    )
+
+    # 1) save(): aviso parcial lista os nomes das partes que ficaram fora e não vaza senha
+    saved = svc.save(str(tmp_path), str(tmp_path / 'root'), pwd, 'sistema')
+    assert saved['ok'] is True and saved['parcial'] is True
+    assert saved['arquivo'] == str(bak_file)
+    assert 'Chaves SSH: nada encontrado' in saved['faltantes']
+    assert 'Logins PSN: nada encontrado' in saved['faltantes']
+    assert 'Chaves SSH: nada encontrado' in saved['mensagem']
+    assert 'Logins PSN: nada encontrado' in saved['mensagem']
+    assert any('Chaves SSH: nada encontrado' in w and 'Logins PSN: nada encontrado' in w for w in saved['avisos'])
+    assert not any(w.startswith('Backup PARCIAL:') for w in saved['avisos'])
+    assert pwd not in json.dumps(saved)
+    assert pwd not in json.dumps(svc.status())
+
+    # 2) verify(): aviso parcial lista as partes ausentes do cabeçalho sem vazar senha
+    verified = svc.verify(str(bak_file), str(tmp_path / 'root'), pwd, 'sistema')
+    assert verified['ok'] is True and verified['parcial'] is True
+    assert 'Chaves SSH: nada encontrado' in verified['faltantes']
+    assert 'Avatares e mídia: nada encontrado' in verified['faltantes']
+    assert 'Chaves SSH: nada encontrado' in verified['mensagem']
+    assert any('Avatares e mídia: nada encontrado' in w for w in verified['avisos'])
+    assert pwd not in json.dumps(verified)
+
+    # 3) preview_restore(): inclui faltantes e aviso parcial nomeado
+    pv = svc.preview_restore(str(bak_file), str(tmp_path / 'root'), pwd, 'sistema')
+    assert pv['ok'] is True and pv['parcial'] is True
+    assert 'Chaves SSH: nada encontrado' in pv['faltantes']
+    assert any('Chaves SSH: nada encontrado' in w for w in pv['avisos'])
+    assert pwd not in json.dumps(pv)
