@@ -204,7 +204,19 @@ def test_estorno_sem_resposta_encaminhado_ao_suporte(world, freeze, monkeypatch,
     assert refund['status'] == 'processing'
     assert (refund['attempt_until'] is None) == (code == 'mp_refund_unknown')
     assert _estado(rid)['status'] == 'needs_resolution'
-    assert alerts
+    assert len(alerts) == 2
+    detalhes = [a[2]['detalhe'].lower() for a in alerts]
+    if code == 'mp_unreachable':
+        for detalhe in detalhes:
+            assert 'continua tentando' in detalhe and 'queda do mercado pago' in detalhe
+            assert 'não estorne manualmente' in detalhe and 'duas vezes' in detalhe
+            assert 'estorne manualmente no mercado pago' not in detalhe
+    else:
+        for detalhe in detalhes:
+            assert 'sem retentativa automática' in detalhe
+            assert 'estorne manualmente no mercado pago' in detalhe
+            assert 'não estorne manualmente' not in detalhe
+        assert 'cancele a reserva no painel' in detalhes[1]
     freeze(at(2, 9, 1))
     response = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
     assert response.status_code == 409 and 'suporte' in response.json()['detail'].lower()
@@ -251,6 +263,9 @@ def test_indisponibilidade_prolongada_retomada(world, freeze, monkeypatch, cance
         assert refund['status'] == 'processing' and refund['attempt_until'] is not None
         conn.execute("update refunds set attempt_until=clock_timestamp()-interval '1 second' where id=%s", (rf['id'],))
     assert avisos
+    detalhe_aviso = avisos[0][0][2]['detalhe'].lower()
+    assert 'continua tentando' in detalhe_aviso and 'queda do mercado pago' in detalhe_aviso
+    assert 'não estorne manualmente' in detalhe_aviso and 'duas vezes' in detalhe_aviso
     payments.dispatch_refunds(p['id'])
     with tx() as conn:
         refund = one(conn, 'select * from refunds where id=%s', (rf['id'],))
@@ -264,6 +279,8 @@ def test_mensagem_de_conciliacao_e_orientacao_equipe(world, freeze, monkeypatch)
     avisos = []
     monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: avisos.append(a[2]))
     with tx() as conn:
+        rf = payments._request_refund(conn, p['id'], p['amount_cents'], 'Retido', None)
+        conn.execute("update refunds set status='processing', attempt_until=null where id=%s", (rf['id'],))
         r = one(conn, 'select * from reservations where id=%s', (rid,))
         payments.resolve_pending_refund_reservation(conn, r)
         delivery = one(conn, "select * from notification_deliveries where user_id=%s and template_code='refund_resolution'", (p['user_id'],))
@@ -271,7 +288,25 @@ def test_mensagem_de_conciliacao_e_orientacao_equipe(world, freeze, monkeypatch)
         texto = notifications.render(template['body_text'], delivery['payload'], False)
     assert 'suporte' in texto.lower() and r['code'] in texto
     assert 'expiração' not in texto.lower()
-    assert 'Mercado Pago' in avisos[0]['detalhe'] and 'cancele' in avisos[0]['detalhe']
+    detalhe_retido = avisos[0]['detalhe'].lower()
+    assert 'sem retentativa automática' in detalhe_retido
+    assert 'estorne manualmente no mercado pago' in detalhe_retido and 'cancele' in detalhe_retido
+
+    # Com retentativa ativa (ex.: queda do Mercado Pago), o aviso proíbe estorno manual.
+    api2 = login(make_user('mensagem475retry'))
+    res2 = reserve(api2, world, 30, mode='scheduled', start_at=at(2, 9, 30))
+    assert res2.status_code == 201 and pay(api2, res2.json()['id']).status_code == 200
+    rid2 = res2.json()['id']
+    with tx() as conn:
+        p2 = one(conn, 'select * from payments where reservation_id=%s', (rid2,))
+        rf2 = payments._request_refund(conn, p2['id'], p2['amount_cents'], 'Indisponível', None)
+        conn.execute("update refunds set status='processing', attempt_until=clock_timestamp()+interval '5 minutes' where id=%s", (rf2['id'],))
+        r2 = one(conn, 'select * from reservations where id=%s', (rid2,))
+        payments.resolve_pending_refund_reservation(conn, r2)
+    detalhe_retry = avisos[1]['detalhe'].lower()
+    assert 'continua tentando' in detalhe_retry and 'queda do mercado pago' in detalhe_retry
+    assert 'não estorne manualmente' in detalhe_retry and 'duas vezes' in detalhe_retry
+    assert 'estorne manualmente no mercado pago' not in detalhe_retry
 
 
 def test_webhook_refunded_resolve_reserva_e_estorno(world, freeze):
