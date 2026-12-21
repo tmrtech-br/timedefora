@@ -287,6 +287,26 @@ def test_webhook_refunded_resolve_reserva_e_estorno(world, freeze):
     assert refund['status'] == 'completed' and refund['completed_at'] is not None
 
 
+def test_recusa_apos_encaminhamento_atualiza_nota_e_avisa(world, freeze, monkeypatch):
+    from app.core.errors import AppError
+    from app.services import payment_providers
+    _, rid, p = _paga(world, freeze, 'recusa475')
+    with tx() as conn:
+        rf = payments._request_refund(conn, p['id'], p['amount_cents'], 'Pendente', None)
+        conn.execute("update reservations set status='needs_resolution', resolution_notes='em análise' where id=%s", (rid,))
+    def recusa(*args):
+        raise AppError(400, 'mp_refund_error', 'Recusado')
+    avisos = []
+    monkeypatch.setattr(payment_providers.SimulatedProvider, 'refund', recusa)
+    monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: avisos.append(a[2]))
+    payments.dispatch_refunds(p['id'])
+    with tx() as conn:
+        reserva = one(conn, 'select resolution_notes from reservations where id=%s', (rid,))
+        refund = one(conn, 'select status from refunds where id=%s', (rf['id'],))
+    assert refund['status'] == 'failed' and 'recusado' in reserva['resolution_notes']
+    assert any('recusado' in aviso['incidente'] for aviso in avisos)
+
+
 def test_estorno_durante_join_que_falha_nao_libera_entrada(world, freeze, monkeypatch):
     from app.gamebridge import AdapterError
     from app.services import sessions

@@ -511,6 +511,15 @@ def _dispatch_refund(refund_id):
             ).fetchone()
             if error.code == 'mp_refund_error' and updated:
                 owner_settlements.refresh(conn, p['reservation_id'])
+                if reservation and reservation['status'] == 'needs_resolution':
+                    conn.execute("""update reservations set resolution_notes=%s
+                        where id=%s and status='needs_resolution'""",
+                        ('O reembolso foi recusado pelo provedor. Fale com o suporte para remarcar ou solicitar reembolso.',
+                         reservation['id']))
+                    preparation.notify_staff(conn, 'staff_incident', {
+                        'incidente': 'Reembolso recusado pelo provedor',
+                        'detalhe': f"Reserva {reservation['code']}: confira a recusa e ajude o cliente a remarcar ou solicitar reembolso."},
+                        dedupe=f"refund-rejected:{rf['id']}", link='/admin/reservas')
             if error.code in ('mp_refund_unknown', 'mp_unreachable'):
                 # Falha de comunicação continua tentando com a mesma chave;
                 # resposta ambígua exige conciliação antes de outro envio.
