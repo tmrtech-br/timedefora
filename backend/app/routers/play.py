@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import re
+import sys
 import uuid
 from datetime import date as DateType, datetime, timedelta
 from typing import Literal
@@ -24,6 +25,21 @@ from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
 
 router = APIRouter(tags=['jogador'])
+
+
+def _reconnect_logger():
+    logger = logging.getLogger('locaplay.reconnect')
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    if not any(getattr(handler, '_reconnect_handler', False) for handler in logger.handlers):
+        handler = logging.StreamHandler(sys.stdout)
+        handler._reconnect_handler = True
+        handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s', datefmt='%Y-%m-%d %H:%M:%S'))
+        logger.addHandler(handler)
+    return logger
+
+
+reconnect_log = _reconnect_logger()
 
 
 def current_user(p: Principal = Depends(authenticated_user)) -> Principal:
@@ -800,7 +816,7 @@ def session_reconnect_event(sid: uuid.UUID, body: ReconnectEventIn, x_input_toke
     with tx() as conn:
         sessions._token_session(conn, sid, x_input_token, recovery=True)
     security.rate_limit(f'reconnect-event:{sid}', 60, 60)
-    logging.getLogger('locaplay.reconnect').info(
+    reconnect_log.info(
         'event=browser.reconnect etapa=%s causa=%s tentativa=%s duracao_ms=%s alteracoes=%s',
         body.event, body.cause, body.attempt, body.duration_ms, body.changes)
     return {'ok': True}
