@@ -14,6 +14,8 @@ from ..config import settings
 from ..core.errors import AppError
 
 MP_API = 'https://api.mercadopago.com'
+# A busca de preferências só enxerga a recém-criada alguns segundos depois (cerca de 3 s medidos).
+PREFERENCE_SEARCH_WAITS = (1, 2, 3, 5, 8)
 log = logging.getLogger(__name__)
 MP_STATUS = {'pending': 'pending', 'in_process': 'pending', 'authorized': 'pending', 'approved': 'approved',
              'rejected': 'rejected', 'cancelled': 'cancelled', 'refunded': 'refunded', 'charged_back': 'charged_back',
@@ -50,8 +52,29 @@ class SimulatedProvider:
 class MercadoPagoProvider:
     name = 'mercadopago'
 
+    _test_account: bool | None = None
+
+    def _is_test_account(self) -> bool:
+        """O token pertence a um usuário de teste do Mercado Pago? Sem resposta confiável, recusa a operação."""
+        if self._test_account is None:
+            try:
+                r = httpx.get(f'{MP_API}/users/me', headers=self._headers(), timeout=15)
+                tags = r.json().get('tags') if r.status_code == 200 else None
+            except (httpx.HTTPError, ValueError, AttributeError):
+                tags = None
+            if not isinstance(tags, list):
+                raise AppError(502, 'mp_unreachable', 'Não foi possível confirmar a conta no Mercado Pago.')
+            self._test_account = 'test_user' in tags
+        return self._test_account
+
     def _check_mode(self, data: dict) -> None:
-        if settings.mp_env not in ('test', 'live') or type(data.get('live_mode')) is not bool or data['live_mode'] != (settings.mp_env == 'live'):
+        live = data.get('live_mode')
+        confirmed = settings.mp_env in ('test', 'live') and type(live) is bool and live == (settings.mp_env == 'live')
+        # Credenciais de teste atuais (APP_USR) são de um usuário de teste, e o MP marca os objetos dele
+        # com live_mode=true. Só o ambiente de teste aceita isso, e só com a conta confirmada pelo próprio MP.
+        if not confirmed and settings.mp_env == 'test' and live is True:
+            confirmed = self._is_test_account()
+        if not confirmed:
             log.error('Ambiente do Mercado Pago ausente ou divergente; operação recusada.')
             raise AppError(502, 'mp_environment_mismatch', 'O ambiente do Mercado Pago não foi confirmado.')
 
@@ -96,6 +119,17 @@ class MercadoPagoProvider:
 
     def _verify_preference_mode(self, preference_id: str, reference: str) -> None:
         # A busca oficial de preferências documenta live_mode; a criação não.
+        for wait in (0, *PREFERENCE_SEARCH_WAITS):
+            if wait:
+                time.sleep(wait)
+            item = self._find_preference(preference_id, reference)
+            if item is not None:
+                self._check_mode(item)
+                return
+        log.error('Preferência não apareceu na busca do Mercado Pago; checkout recusado.')
+        raise AppError(502, 'mp_environment_mismatch', 'O ambiente do Mercado Pago não foi confirmado.')
+
+    def _find_preference(self, preference_id: str, reference: str) -> dict | None:
         for offset in range(0, 100, 20):
             try:
                 response = httpx.get(f'{MP_API}/checkout/preferences/search',
@@ -111,11 +145,10 @@ class MercadoPagoProvider:
                 break
             for item in elements:
                 if isinstance(item, dict) and str(item.get('id')) == preference_id and str(item.get('external_reference')) == reference:
-                    self._check_mode(item)
-                    return
+                    return item
             if len(elements) < 20:
                 break
-        raise AppError(502, 'mp_environment_mismatch', 'O ambiente do Mercado Pago não foi confirmado.')
+        return None
 
     def get_payment(self, provider_payment_id: str) -> ProviderPayment | None:
         try:
