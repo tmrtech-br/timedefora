@@ -1,9 +1,9 @@
 'use client';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
 import { Alert, Field, Modal } from '@/components/ui';
 import AdminHeader from './AdminHeader';
-import { post } from '@/lib/api';
+import { ApiError, post, safeErrorMessage } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { DataTable, DropdownActions, useAction } from './common';
@@ -14,12 +14,84 @@ type Payout = {
   destination?: Record<string, string> | null; scheduled_for: string; owner_username: string; owner_email: string;
   game: string; session_ended_at: string; reservation_code: string; last_error: string | null;
 };
+
+type ReviewOrigin = 'real' | 'test' | 'check';
+
+type SettlementReview = {
+  id: string;
+  reservation_id: string;
+  reservation_code: string;
+  owner_username: string;
+  game: string;
+  owner_cents: number;
+  base_cents: number;
+  status: string;
+  version: number;
+  cause: string;
+  hold_reason: string;
+  origin: ReviewOrigin;
+  payout_status: string | null;
+  can_release: boolean;
+  release_block_reason: string | null;
+  can_reject: boolean;
+  reject_block_reason: string | null;
+  session_ended_at: string | null;
+  updated_at: string;
+};
+
+type ReviewDecisionRecord = {
+  id: string;
+  settlement_id: string;
+  reservation_id: string;
+  action: 'release' | 'reject';
+  reason: string;
+  decided_cause: string;
+  origin_classification: ReviewOrigin;
+  amount_cents: number;
+  status_before: string;
+  status_after: string;
+  expected_version: number;
+  resulting_version: number;
+  created_at: string;
+  reservation_code: string;
+  owner_username: string;
+  actor_username: string;
+};
+
+type DecisionAction = 'release' | 'reject';
+
+type ActiveDecision = {
+  action: DecisionAction;
+  item: SettlementReview;
+  idempotencyKey: string;
+};
+
 export const PAYOUT_STATUS: Record<string, string> = {
   scheduled: 'Agendado', waiting_destination: 'Sem chave Pix cadastrada', awaiting_manual: 'Aguardando pagamento',
   processing: 'Enviando', paid: 'Pago', failed: 'Falhou', cancelled: 'Cancelado (apuração mudou)',
 };
+
+const ORIGIN_LABEL: Record<ReviewOrigin, string> = {
+  real: 'Pagamento real',
+  test: 'Teste e simulação',
+  check: 'Origem a conferir',
+};
+
+const ORIGIN_TONE: Record<ReviewOrigin, string> = {
+  real: 'green',
+  test: 'purple',
+  check: 'amber',
+};
+
 const ACCOUNT_TYPE: Record<string, string> = { checking: 'Corrente', savings: 'Poupança' };
 const DEFAULT_FILTERS = { search: '', status: 'open', date_from: '', date_to: '', view: 'real' };
+
+function makeIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `rev-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 function DestinationText({ d, kind }: { d: Record<string, string> | null | undefined; kind: string | null }) {
   if (!d) return <span className="muted">—</span>;
@@ -33,12 +105,111 @@ export default function OwnerPayouts() {
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''));
   const list = useApi<Payout[]>(`/admin/owner-payouts?${query}`, 30000);
-  const reviews = useApi<{ id: string; owner_cents: number; hold_reason: string; reservation_code: string; owner_username: string }[]>('/admin/owner-payouts/review', 30000);
+  const reviews = useApi<SettlementReview[]>('/admin/owner-payouts/review', 30000);
+  const decisions = useApi<ReviewDecisionRecord[]>('/admin/owner-payouts/review/decisions?limit=25', 30000);
   const [paying, setPaying] = useState<Payout | null>(null);
   const [proof, setProof] = useState('');
   const [notes, setNotes] = useState('');
   const { run, msg, busy } = useAction();
+
+  const [decision, setDecision] = useState<ActiveDecision | null>(null);
+  const [decisionReason, setDecisionReason] = useState('');
+  const [confirmDefinitive, setConfirmDefinitive] = useState(false);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const [reasonError, setReasonError] = useState<string | undefined>(undefined);
+  const [reviewNotice, setReviewNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [decisionBusy, setDecisionBusy] = useState(false);
+  const inFlightRef = useRef(false);
+
   const total = (list.data ?? []).filter((p) => p.status === 'awaiting_manual').reduce((s, p) => s + p.amount_cents, 0);
+
+  function openDecision(action: DecisionAction, item: SettlementReview) {
+    setReviewNotice(null);
+    setDecision({ action, item, idempotencyKey: makeIdempotencyKey() });
+    setDecisionReason('');
+    setConfirmDefinitive(false);
+    setDecisionError(null);
+    setReasonError(undefined);
+  }
+
+  function closeDecision() {
+    if (decisionBusy) return;
+    setDecision(null);
+    setDecisionReason('');
+    setConfirmDefinitive(false);
+    setDecisionError(null);
+    setReasonError(undefined);
+  }
+
+  async function submitDecision(event: React.FormEvent) {
+    event.preventDefault();
+    if (!decision || inFlightRef.current) return;
+    const trimmed = decisionReason.trim();
+    if (!trimmed) {
+      setReasonError('Informe o motivo da decisão.');
+      return;
+    }
+    if (decision.action === 'reject' && !confirmDefinitive) {
+      setDecisionError('Confirme expressamente que a rejeição é definitiva e não poderá ser reaberta.');
+      return;
+    }
+
+    inFlightRef.current = true;
+    setDecisionBusy(true);
+    setDecisionError(null);
+    setReasonError(undefined);
+
+    try {
+      const endpoint = `/admin/owner-payouts/review/${decision.item.id}/${decision.action}`;
+      const payload = decision.action === 'reject'
+        ? {
+          reason: trimmed,
+          expected_version: decision.item.version,
+          expected_owner_cents: decision.item.owner_cents,
+          expected_cause: decision.item.cause,
+          confirm_definitive: true,
+          idempotency_key: decision.idempotencyKey,
+        }
+        : {
+          reason: trimmed,
+          expected_version: decision.item.version,
+          expected_owner_cents: decision.item.owner_cents,
+          expected_cause: decision.item.cause,
+          idempotency_key: decision.idempotencyKey,
+        };
+
+      await post(endpoint, payload);
+      const code = decision.item.reservation_code;
+      const doneAction = decision.action;
+      setDecision(null);
+      setDecisionReason('');
+      setConfirmDefinitive(false);
+      setReviewNotice({
+        kind: 'ok',
+        text: doneAction === 'release'
+          ? `Apuração ${code} liberada para o fluxo normal de repasse (sem envio imediato de dinheiro).`
+          : `Apuração ${code} rejeitada definitivamente. O histórico foi preservado e o valor deixou de constar como pendente no portal.`,
+      });
+      reviews.reload();
+      decisions.reload();
+      list.reload();
+    } catch (err) {
+      const message = safeErrorMessage(err);
+      if (err instanceof ApiError && err.status === 409) {
+        setDecisionError(message);
+        setReviewNotice({ kind: 'error', text: message });
+        reviews.reload();
+        decisions.reload();
+        list.reload();
+      } else {
+        setDecisionError(message);
+      }
+    } finally {
+      inFlightRef.current = false;
+      setDecisionBusy(false);
+    }
+  }
+
   return (<div className={`stack ${styles.root}`}>
     <AdminHeader eyebrow="Financeiro" title="Repasses a proprietários" subtitle="Parte do proprietário de cada sessão concluída sem problemas." />
     <section className="card stack">
@@ -82,9 +253,161 @@ export default function OwnerPayouts() {
         </div>
       </Modal>}
     </section>
-    <section className="card stack"><h2>Apurações para revisão</h2>
-      <DataTable limit={10} rows={reviews.data} error={reviews.error?.message} empty="Nenhuma apuração para revisão."
-        cols={[[ 'Reserva', (r) => r.reservation_code ], [ 'Proprietário', (r) => r.owner_username ], [ 'Valor', (r) => money(r.owner_cents) ], [ 'Motivo', (r) => r.hold_reason ]]} />
+
+    <section className="card stack" aria-labelledby="review-settlements-heading">
+      <div className={styles.sectionHead}>
+        <div>
+          <h2 id="review-settlements-heading" style={{ margin: 0 }}>Apurações para revisão</h2>
+          <p className="small muted" style={{ margin: '4px 0 0' }}>Confira o motivo antes de decidir. A liberação não confirma o pagamento nem envia dinheiro.</p>
+        </div>
+        <button type="button" className="btn sm" onClick={() => { reviews.reload(); decisions.reload(); }}>Atualizar lista</button>
+      </div>
+      {reviewNotice && <Alert inline kind={reviewNotice.kind}>{reviewNotice.text}</Alert>}
+      {reviews.error && (
+        <Alert inline kind="error">
+          <span>{safeErrorMessage(reviews.error)} <button type="button" className="btn sm" onClick={reviews.reload} style={{ marginLeft: 8 }}>Tentar novamente</button></span>
+        </Alert>
+      )}
+      <div className={styles.reviewTable}>
+        <DataTable
+          limit={10}
+          rows={reviews.error ? [] : reviews.data}
+          empty={reviews.error ? 'Não foi possível carregar as apurações para revisão.' : 'Nenhuma apuração para revisão.'}
+          cols={[
+            ['Reserva', (r) => r.reservation_code],
+            ['Proprietário', (r) => r.owner_username],
+            ['Valor', (r) => <b>{money(r.owner_cents)}</b>],
+            ['Origem', (r) => <span className={`pill ${ORIGIN_TONE[r.origin] ?? ''}`}>{ORIGIN_LABEL[r.origin] ?? r.origin}</span>],
+            ['Motivo', (r) => (
+              <div className={styles.reasonCell}>
+                <span>{r.hold_reason}</span>
+                {!r.can_release && r.release_block_reason && (
+                  <small className="muted">{r.release_block_reason}</small>
+                )}
+              </div>
+            )],
+            ['Situação', (r) => <span className="pill amber">{r.status === 'held' ? 'Retida' : 'Em revisão'}</span>],
+            ['Ações', (r) => (
+              <div className={styles.reviewActions}>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={!r.can_release || decisionBusy}
+                  title={r.release_block_reason ?? 'Liberar apuração para o agendamento normal'}
+                  onClick={() => openDecision('release', r)}
+                >
+                  Liberar
+                </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={!r.can_reject || decisionBusy}
+                  title={r.reject_block_reason ?? 'Rejeitar apuração definitivamente'}
+                  onClick={() => openDecision('reject', r)}
+                >
+                  Rejeitar
+                </button>
+              </div>
+            )],
+          ]}
+        />
+      </div>
     </section>
+
+    <section className="card stack" aria-labelledby="review-decisions-heading">
+      <h2 id="review-decisions-heading" style={{ margin: 0 }}>Histórico de decisões de revisão</h2>
+      <p className="small muted" style={{ margin: 0 }}>Registro imutável de auditoria das liberações e rejeições realizadas pela equipe.</p>
+      {decisions.error && (
+        <Alert inline kind="error">
+          <span>{safeErrorMessage(decisions.error)} <button type="button" className="btn sm" onClick={decisions.reload} style={{ marginLeft: 8 }}>Tentar novamente</button></span>
+        </Alert>
+      )}
+      <div className={styles.reviewTable}>
+        <DataTable
+          limit={10}
+          rows={decisions.error ? [] : decisions.data}
+          empty={decisions.error ? 'Não foi possível carregar o histórico.' : 'Nenhuma decisão registrada ainda.'}
+          cols={[
+            ['Data', (d) => dateTime(d.created_at)],
+            ['Reserva', (d) => d.reservation_code],
+            ['Proprietário', (d) => d.owner_username],
+            ['Valor', (d) => money(d.amount_cents)],
+            ['Origem', (d) => <span className={`pill ${ORIGIN_TONE[d.origin_classification] ?? ''}`}>{ORIGIN_LABEL[d.origin_classification] ?? d.origin_classification}</span>],
+            ['Decisão', (d) => <span className={`pill ${d.action === 'release' ? 'green' : 'red'}`}>{d.action === 'release' ? 'Liberada' : 'Rejeitada'}</span>],
+            ['Administrador', (d) => d.actor_username],
+            ['Motivo', (d) => d.reason],
+          ]}
+        />
+      </div>
+    </section>
+
+    {decision && (
+      <Modal
+        compact
+        title={decision.action === 'release' ? 'Liberar apuração' : 'Rejeitar apuração'}
+        onClose={closeDecision}
+        showCloseButton={false}
+      >
+        <form className="stack" onSubmit={submitDecision} noValidate>
+          <p className={styles.modalSummary}>
+            <b>{decision.item.reservation_code}</b> · {decision.item.owner_username} · <b>{money(decision.item.owner_cents)}</b>
+            {' · '}
+            <span className="muted">{ORIGIN_LABEL[decision.item.origin] ?? decision.item.origin}</span>
+          </p>
+          <div className={styles.impactNote}>
+            {decision.action === 'release'
+              ? 'A apuração poderá seguir para o fluxo normal de repasse após as demais verificações e o prazo de 24 horas. A liberação não envia dinheiro e o valor continua pendente no portal até o pagamento.'
+              : 'Rejeição definitiva: esta apuração será encerrada sem pagamento e não poderá ser reaberta. O histórico será preservado e o valor deixará de constar como pendente no portal do proprietário.'}
+          </div>
+          <Field label="Motivo da decisão" required error={reasonError}>
+            <textarea
+              rows={4}
+              required
+              autoFocus
+              maxLength={500}
+              placeholder="Descreva o motivo para a auditoria"
+              value={decisionReason}
+              disabled={decisionBusy}
+              onChange={(e) => {
+                setDecisionReason(e.target.value);
+                if (reasonError && e.target.value.trim()) setReasonError(undefined);
+              }}
+            />
+          </Field>
+          {decision.action === 'reject' && (
+            <label className={styles.confirmCheck}>
+              <input
+                type="checkbox"
+                checked={confirmDefinitive}
+                disabled={decisionBusy}
+                onChange={(e) => {
+                  setConfirmDefinitive(e.target.checked);
+                  if (e.target.checked && decisionError) setDecisionError(null);
+                }}
+              />
+              <span>Confirmo que esta rejeição é definitiva e não poderá ser reaberta.</span>
+            </label>
+          )}
+          <p className="small muted" style={{ margin: 0 }}>
+            A decisão será registrada na auditoria com o administrador, data, valor, origem e motivo.
+          </p>
+          {decisionError && <Alert inline kind="error">{decisionError}</Alert>}
+          <div className="row">
+            <button
+              type="submit"
+              className={`btn ${decision.action === 'release' ? 'primary' : 'danger'}`}
+              disabled={decisionBusy || (decision.action === 'reject' && !confirmDefinitive)}
+            >
+              {decisionBusy
+                ? 'Confirmando…'
+                : decision.action === 'release'
+                  ? 'Confirmar liberação'
+                  : 'Confirmar rejeição'}
+            </button>
+            <button type="button" className="btn" disabled={decisionBusy} onClick={closeDecision}>Cancelar</button>
+          </div>
+        </form>
+      </Modal>
+    )}
   </div>);
 }

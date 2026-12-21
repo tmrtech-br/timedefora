@@ -21,6 +21,7 @@ from ..core.errors import conflict, forbidden, not_found, unprocessable
 from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_flow, psapp_inventory, psn_link_gates, profile_policy
 from ..services import catalog as catalog_service
 from ..services.owner_payouts import TEST_ONLY_SETTLEMENT
+from ..services.owner_settlements import owner_status_message
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -670,22 +671,30 @@ def dashboard(p: Principal = Depends(enrolled_owner)):
 @router.get('/settlements')
 def settlements(limit: int = 30, offset: int = 0, p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
-        return jsonable(all_(conn, f'''
-            select id, session_id, base_cents, owner_cents, status, updated_at
+        rows = all_(conn, f'''
+            select id, session_id, base_cents,
+                   case when status='rejected' then 0 else owner_cents end owner_cents,
+                   status, updated_at
             from owner_settlements st where owner_user_id=%s and not {TEST_ONLY_SETTLEMENT}
             order by updated_at desc, id limit %s offset %s
-        ''', (p.user_id, max(1, min(limit, 100)), max(0, offset))))
+        ''', (p.user_id, max(1, min(limit, 100)), max(0, offset)))
+    for row in rows:
+        row['status_message'] = owner_status_message(row['status'])
+    return jsonable(rows)
 
 
 @router.get('/settlements/{settlement_id}')
 def settlement(settlement_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
         row = one(conn, f'''
-            select id, session_id, base_cents, owner_share_bps, owner_cents, status, updated_at
+            select id, session_id, base_cents, owner_share_bps,
+                   case when status='rejected' then 0 else owner_cents end owner_cents,
+                   status, updated_at
             from owner_settlements st where id=%s and owner_user_id=%s and not {TEST_ONLY_SETTLEMENT}
         ''', (settlement_id, p.user_id))
     if not row:
         raise not_found()
+    row['status_message'] = owner_status_message(row['status'])
     return jsonable(row)
 
 
@@ -845,7 +854,7 @@ def my_payouts(p: Principal = Depends(enrolled_owner)):
                    st.owner_share_bps, st.base_cents, g.title game
             from owner_payouts po join owner_settlements st on st.id=po.settlement_id
             join reservations r on r.id=st.reservation_id join games g on g.id=r.game_id
-            where po.owner_user_id=%s and not {TEST_ONLY_SETTLEMENT} order by po.created_at desc limit 100''', (p.user_id,)))
+            where po.owner_user_id=%s and st.status<>'rejected' and not {TEST_ONLY_SETTLEMENT} order by po.created_at desc limit 100''', (p.user_id,)))
 
 
 # ------------------------------------------------------------------ validação pela equipe
@@ -1445,9 +1454,9 @@ def owner_report(date_from: str | None = None, date_to: str | None = None, conso
         rows = all_(conn, f'''
             select r.code, r.status, r.minutes, r.total_cents, r.starts_at, g.title game, c.name console,
                    (r.starts_at at time zone '{tz}')::date as day, s.seconds_used, s.end_reason,
-                   case when not {TEST_ONLY_SETTLEMENT} then st.owner_cents end owner_cents,
+                   case when not {TEST_ONLY_SETTLEMENT} and st.status<>'rejected' then st.owner_cents end owner_cents,
                    case when not {TEST_ONLY_SETTLEMENT} then st.status end settlement_status,
-                   case when not {TEST_ONLY_SETTLEMENT} then po.status end payout_status
+                   case when not {TEST_ONLY_SETTLEMENT} and st.status<>'rejected' then po.status end payout_status
             from reservations r join games g on g.id=r.game_id join consoles c on c.id=r.console_id
             left join game_sessions s on s.reservation_id=r.id
             left join owner_settlements st on st.reservation_id=r.id
@@ -1455,6 +1464,8 @@ def owner_report(date_from: str | None = None, date_to: str | None = None, conso
             where r.owner_user_id=%s and (r.starts_at at time zone '{tz}')::date between %s and %s
               and r.status not in ('pending_payment','expired'){extra}
             order by r.starts_at desc''', tuple(args))
+        for row in rows:
+            row['settlement_notice'] = owner_status_message(row['settlement_status']) if row['settlement_status'] in ('held', 'rejected') else None
         consoles = all_(conn, 'select id, name from consoles where owner_user_id=%s and deleted_at is null order by name', (p.user_id,))
     return jsonable({'date_from': d1.isoformat(), 'date_to': d2.isoformat(), 'consoles': consoles, 'rows': rows})
 

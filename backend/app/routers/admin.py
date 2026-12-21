@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 import psycopg
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
@@ -4040,16 +4040,85 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
 @router.get('/owner-payouts/review')
 def owner_payout_reviews(p: Principal = Depends(ADMIN)):
     """Retidas para revisão e, também, devidas sem repasse cuja origem não é real nem só de teste."""
-    from ..services import owner_payouts as op
     with tx() as conn:
-        return jsonable(all_(conn, f'''select st.id, st.owner_cents,
-            coalesce(st.hold_reason, 'Origem do pagamento a conferir') hold_reason, r.code reservation_code,
-            u.username owner_username from owner_settlements st join reservations r on r.id=st.reservation_id
-            join users u on u.id=st.owner_user_id
-            where (st.status='held' and st.hold_reason is not null)
-               or (st.status in ('held','eligible') and not {op.REAL_SETTLEMENT} and not {op.TEST_ONLY_SETTLEMENT}
-                   and not exists (select 1 from owner_payouts po where po.settlement_id=st.id and po.status<>'cancelled'))
-            order by st.updated_at desc limit 300'''))
+        return jsonable(owner_settlements.list_review_queue(conn))
+
+
+@router.get('/owner-payouts/review/decisions')
+def owner_payout_review_decisions(limit: int = Query(50, ge=1, le=200), p: Principal = Depends(ADMIN)):
+    """Histórico imutável de decisões de revisão de apurações retidas."""
+    with tx() as conn:
+        return jsonable(owner_settlements.list_review_decisions(conn, limit=limit))
+
+
+class SettlementReleaseIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reason: str = Field(..., min_length=1, max_length=500)
+    expected_version: int = Field(..., ge=1)
+    expected_owner_cents: int | None = Field(default=None, ge=0)
+    expected_cause: str | None = Field(default=None, max_length=80)
+    idempotency_key: str | None = Field(default=None, min_length=8, max_length=128)
+
+
+class SettlementRejectIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reason: str = Field(..., min_length=1, max_length=500)
+    expected_version: int = Field(..., ge=1)
+    expected_owner_cents: int | None = Field(default=None, ge=0)
+    expected_cause: str | None = Field(default=None, max_length=80)
+    confirm_definitive: bool = False
+    idempotency_key: str | None = Field(default=None, min_length=8, max_length=128)
+
+
+@router.post('/owner-payouts/review/{settlement_id}/release')
+def owner_payout_review_release(
+    settlement_id: uuid.UUID,
+    body: SettlementReleaseIn,
+    request: Request,
+    p: Principal = Depends(ADMIN),
+):
+    key = body.idempotency_key or (request.headers.get('Idempotency-Key') or '').strip()
+    if not key:
+        raise unprocessable('idempotency_key_required', 'Informe a chave de idempotência.')
+    with tx(p.user_id) as conn:
+        result = owner_settlements.decide_settlement(
+            conn,
+            settlement_id,
+            action='release',
+            actor_user_id=p.user_id,
+            reason=body.reason,
+            expected_version=body.expected_version,
+            idempotency_key=key,
+            expected_owner_cents=body.expected_owner_cents,
+            expected_cause=body.expected_cause,
+        )
+    return jsonable(result)
+
+
+@router.post('/owner-payouts/review/{settlement_id}/reject')
+def owner_payout_review_reject(
+    settlement_id: uuid.UUID,
+    body: SettlementRejectIn,
+    request: Request,
+    p: Principal = Depends(ADMIN),
+):
+    key = body.idempotency_key or (request.headers.get('Idempotency-Key') or '').strip()
+    if not key:
+        raise unprocessable('idempotency_key_required', 'Informe a chave de idempotência.')
+    with tx(p.user_id) as conn:
+        result = owner_settlements.decide_settlement(
+            conn,
+            settlement_id,
+            action='reject',
+            actor_user_id=p.user_id,
+            reason=body.reason,
+            expected_version=body.expected_version,
+            idempotency_key=key,
+            expected_owner_cents=body.expected_owner_cents,
+            expected_cause=body.expected_cause,
+            confirm_definitive=body.confirm_definitive,
+        )
+    return jsonable(result)
 
 
 class PayoutPaidIn(BaseModel):

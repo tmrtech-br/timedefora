@@ -105,6 +105,8 @@
     "owner.psn_account_deleted": 7,
     "owner.settlement_changed": 90,
     "owner.settlement_paid_refund_after": 90,
+    "owner.settlement_rejected": 90,
+    "owner.settlement_released": 90,
     "owner.terms_accepted": 7,
     "owner.terms_reaccepted": 7,
     "package.deleted": 7,
