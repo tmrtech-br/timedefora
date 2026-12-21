@@ -23,6 +23,7 @@ test('erro de termos do vínculo explica a recuperação', () => {
     'next/link': {}, 'next/navigation': {}, 'lucide-react': {},
     '@/components/DeviceArt': {}, '@/components/ui': {},
     '@/components/owner/OwnerActionRecovery': {},
+    '@/components/LinkVideoGuide': { default: () => null },
     '@/lib/api': { ApiError }, '@/components/Toaster': { toast() {} }, './PsAppLinkWizard.module.css': {},
   });
   assert.equal(wizard.friendlyError(new ApiError('owner_terms_outdated')),

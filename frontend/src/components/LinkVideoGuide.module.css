@@ -1,0 +1,209 @@
+.wrap {
+  border: 1px solid rgba(199, 178, 255, .42);
+  background: rgba(112, 69, 194, .16);
+  border-radius: 12px;
+  min-width: 0;
+}
+
+.trigger {
+  width: 100%;
+  min-height: 54px;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .16s ease;
+}
+
+.trigger:hover {
+  background: rgba(199, 178, 255, .08);
+}
+
+.playBadge {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--purple2);
+  color: #fff;
+  display: grid;
+  place-items: center;
+}
+
+.meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.subtitle {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.toggle {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--purple);
+}
+
+.media {
+  padding: 0 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.video {
+  width: 100%;
+  max-height: min(440px, 55dvh);
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #000;
+  display: block;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.caption {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  text-align: left !important;
+  hyphens: manual !important;
+  flex: 1 1 220px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 75, 92, .5);
+  background: rgba(255, 75, 92, .1);
+  color: #ffd3d8;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left !important;
+  hyphens: manual !important;
+}
+
+.zoomDialog {
+  width: min(1440px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line2);
+  background: var(--panel);
+  color: var(--text);
+  overflow: auto;
+}
+
+.zoomDialog::backdrop {
+  background: rgba(4, 2, 12, .84);
+}
+
+.zoomHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.zoomTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.zoomVideo {
+  width: 100%;
+  max-height: calc(100dvh - 110px);
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #000;
+  display: block;
+  object-fit: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trigger {
+    transition: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .trigger {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .playBadge {
+    width: 32px;
+    height: 32px;
+  }
+
+  .media {
+    padding: 0 12px 12px;
+  }
+
+  .actions {
+    width: 100%;
+  }
+
+  .actions :global(.btn) {
+    flex: 1 1 auto;
+    min-height: 38px;
+  }
+
+  .zoomDialog {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    padding: 10px;
+  }
+
+  .zoomVideo {
+    max-height: calc(100dvh - 104px);
+  }
+}

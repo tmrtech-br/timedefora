@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, ExternalLink, Gamepad2, Info, KeyRound, Lo
 import { ApiError, patch, post } from '@/lib/api';
 import { getLinkSteps, firstOpenStep, isExpiredLogin, isLinkComplete, type LinkAccount, type LinkStepKey } from '@/lib/psnLinkSteps';
 import PsAppLinkWizard from '@/components/PsAppLinkWizard';
+import LinkVideoGuide from '@/components/LinkVideoGuide';
 import styles from './PsnLinkWizard.module.css';
 
 export type WizardAccount = LinkAccount & { id: string; label: string; online_id?: string | null };
@@ -174,6 +175,7 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
       {view === 'sony' && <>
         {needsAgent && <p className={`${styles.feedback} ${styles.locked}`}><Lock size={16} aria-hidden="true" /> Associe um agente Windows à conta para vincular o login Sony.</p>}
         {disabledAccount && <p className={`${styles.feedback} ${styles.locked}`}><Lock size={16} aria-hidden="true" /> Esta conta está desativada. Reative-a para vincular.</p>}
+        <LinkVideoGuide key="sony" guideKey="sony" />
         {sonyDone ? <>
           <p className={`${styles.feedback} ${styles.ok}`} role="status"><CheckCircle2 size={18} aria-hidden="true" />
             <span>Conta Sony vinculada e testada{account.online_id ? <>: <b>{account.online_id}</b></> : ''}. Se a Sony pedir um novo login, refaça o vínculo abaixo.</span></p>
@@ -221,6 +223,7 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
         const appStatus = steps.find((s) => s.key === 'app')?.status;
         const reachable = sonyDone || appStatus === 'done' || appStatus === 'warn';   // desvincular/limpar nunca fica preso a uma Sony expirada
         return <>
+          <LinkVideoGuide key="app" guideKey="app" hint="O mesmo botão aparece dentro do assistente, no passo 3 (Obter o código)." />
           {!sonyDone && !reachable ? <p className={`${styles.feedback} ${styles.locked}`}><Lock size={16} aria-hidden="true" /> Conclua e teste o login Sony antes de vincular o PlayStation App.</p>
             : appStatus === 'done' ? <p className={`${styles.feedback} ${styles.ok}`} role="status"><CheckCircle2 size={18} aria-hidden="true" /><span>PlayStation App vinculado a esta conta.{!sonyDone ? ' O login Sony precisa ser refeito para continuar.' : ''}</span></p>
             : account.app_link_cleanup_pending ? <p className={`${styles.feedback} ${styles.fail}`} role="alert"><AlertTriangle size={18} aria-hidden="true" /><span>Há uma limpeza pendente no agente. Conclua a limpeza antes de vincular de novo.</span></p>
