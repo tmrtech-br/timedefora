@@ -8,6 +8,8 @@ import threading
 import time
 
 DEFAULTS = {
+    'ps5_screen_limit_per_outage': 4,
+    'ps5_screen_limit_per_day': 60,
     'ps5_disconnect_ai_enabled': False,  # análise pontual de tela somente em queda registrada
     'psapp_link_enabled': False,               # MEL-0074: ativação explícita após QA
     'ai_ticket_draft_enabled': False,          # MEL-0086 fase 3: botão de rascunho de resposta nos chamados

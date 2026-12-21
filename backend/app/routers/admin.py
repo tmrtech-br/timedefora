@@ -3381,6 +3381,10 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
        isinstance(default, int) and not isinstance(default, bool) and not isinstance(body.value, int) or \
        isinstance(default, list) and not isinstance(body.value, list) or isinstance(default, str) and not isinstance(body.value, str):
         raise unprocessable('validation_error', 'Tipo de valor inválido para esta configuração.')
+    if key in ('ps5_screen_limit_per_outage', 'ps5_screen_limit_per_day'):
+        maximum = 10 if key == 'ps5_screen_limit_per_outage' else 1000
+        if type(body.value) is not int or not 1 <= body.value <= maximum:
+            raise unprocessable('validation_error', f'Informe um número inteiro de 1 a {maximum}.')
     if key == 'booking_rate_cents_per_minute' and (type(body.value) is not int or not 0 <= body.value <= 49000):
         raise unprocessable('validation_error', 'Informe de 0 a 49000 centavos por minuto.')
     if key == 'payout_provider':
