@@ -144,6 +144,16 @@ def _lock_payment_reservation(conn, payment_id):
     ).fetchone()
 
 
+def full_refund_pending(conn, reservation_id):
+    """Reserva já travada: estornos comprometidos atingem o valor integral."""
+    return bool(conn.execute('''select 1 from payments p join refunds rf on rf.payment_id=p.id
+        where p.reservation_id=%s and not p.is_duplicate and p.status='approved'
+          and rf.status in ('requested','processing','completed')
+        group by p.id, p.amount_cents
+        having sum(rf.amount_cents) >= p.amount_cents
+           and bool_or(rf.status in ('requested','processing')) limit 1''', (reservation_id,)).fetchone())
+
+
 def apply_status(conn, payment_id, new_status: str, source: str, details: dict | None = None,
                  provider_payment_id: str | None = None, amount_cents: int | None = None, method: str | None = None,
                  approved_at=None) -> str:
@@ -219,12 +229,12 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
         notifications.notify(conn, uid, 'payment_rejected', {'jogo': r['title'], 'codigo': r['code']},
                              dedupe=f"payment_rejected:{p['id']}:{new_status}", link=f"/checkout/{r['id']}")
     elif new_status in ('refunded', 'charged_back'):
-        if not p['is_duplicate'] and r['status'] in ('confirmed', 'pending_payment'):
-            scheduling.release_reservation(conn, r, 'refunded' if new_status == 'refunded' else 'cancelled',
-                                           f'Pagamento {new_status} no provedor')
+        if not p['is_duplicate']:
+            r = {**r, 'status': _close_reversed_reservation(
+                conn, r, 'refunded' if new_status == 'refunded' else 'cancelled', f'Pagamento {new_status} no provedor')}
         owner_settlements.refresh(conn, r['id'])      # AUD-0003: o repasse não pode seguir com pagamento revertido
         audit_event(conn, f'payment.{new_status}', 'payments', p['id'])
-        if r['status'] == 'active':
+        if not p['is_duplicate'] and r['status'] == 'active':
             # AUD-0007: a sessão em andamento NÃO é encerrada sozinha; a equipe decide (encerramento forçado existe no admin).
             audit_event(conn, 'payment.reversed_active_session', 'payments', p['id'],
                         details={'status': new_status, 'reservation_id': str(r['id'])})
@@ -334,11 +344,40 @@ def _finish_refund(conn, reservation, p, rf, pid):
     if (reservation['status'] == 'needs_resolution' and not p['is_duplicate']
             and amount_cents + done == p['amount_cents']):
         conn.execute("update reservations set status='refunded' where id=%s", (reservation['id'],))
+    if (reservation['status'] in ('pending_payment', 'confirmed', 'active')
+            and amount_cents + done == p['amount_cents'] and not p['is_duplicate']):
+        current = conn.execute('select * from reservations where id=%s', (reservation['id'],)).fetchone()
+        result = _close_reversed_reservation(conn, current, 'refunded', 'Estorno total do pagamento')
+        if result == 'active':
+            audit_event(conn, 'payment.reversed_active_session', 'payments', p['id'],
+                        details={'status': 'refunded', 'reservation_id': str(reservation['id'])})
+            preparation.notify_staff(conn, 'staff_incident', {
+                'incidente': 'Pagamento estornado com sessão em andamento',
+                'detalhe': f"Reserva {reservation['code']}. A sessão segue até o fim; confira pelo painel."},
+                dedupe=f"payment-reversed-active:{p['id']}", link='/admin/sessoes')
     owner_settlements.refresh(conn, reservation['id'])
     notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': reservation['code']},
                          dedupe=f"refund_completed:{rf['id']}", link='/pagamentos')
     audit_event(conn, 'refund.completed', 'refunds', rf['id'], reason=reason)
     return {**rf, 'status': 'completed'}
+
+
+def _close_reversed_reservation(conn, r, new_status: str, reason: str) -> str:
+    """Pagamento devolvido por inteiro: reserva ainda não usada deixa de valer. Devolve o status resultante.
+    Sessão que o jogador já conectou não é encerrada sozinha (AUD-0007)."""
+    from . import console_power, sessions
+    if r['status'] not in ('pending_payment', 'confirmed', 'active'):
+        return r['status']
+    conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
+    s = conn.execute("select * from game_sessions where reservation_id=%s and status in ('ready','active') for update",
+                     (r['id'],)).fetchone()
+    if r['status'] == 'active' and (not s or s['first_connected_at']):
+        return r['status']
+    if s:
+        sessions.end_session(conn, s, 'admin')
+    scheduling.release_reservation(conn, r, new_status, reason)
+    after_commit(conn, lambda: console_power.standby_after_cancel(r['console_id'], r['id']))
+    return new_status
 
 
 def dispatch_refunds(payment_id=None, *, limit=20):
@@ -445,6 +484,7 @@ def _dispatch_refund(refund_id):
 def _complete_dispatched_refund(payment_id, rf, pid):
     """Repete só a conclusão em transação nova; não repete a chamada ao provedor."""
     with tx() as conn:
+        maintenance.lock(conn, shared=True)
         reservation = _lock_payment_reservation(conn, payment_id)
         if not reservation:
             return False

@@ -1,0 +1,188 @@
+"""Reprodução: estorno total pelo admin não encerra a reserva.
+
+Cada teste afirma o comportamento ESPERADO; hoje os marcados como reprodução falham.
+Os testes "controle_" registram o que já funciona. Não faz parte da suíte do repositório.
+"""
+from app import worker
+from app.core.db import one, tx
+from app.services import payments
+
+from conftest import admin_api, at, login, make_user, pay, reserve
+
+
+def _paga(world, freeze, nome):
+    freeze(at(2, 7))
+    api = login(make_user(nome))
+    r = reserve(api, world, 30, mode='scheduled', start_at=at(2, 9))
+    assert r.status_code == 201, r.text
+    rid = r.json()['id']
+    assert pay(api, rid).status_code == 200
+    with tx() as conn:
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+    return api, rid, p
+
+
+def _estorna_tudo(p):
+    adm, _ = admin_api()
+    r = adm.post(f"/admin/payments/{p['id']}/refund",
+                 json={'amount_cents': p['amount_cents'], 'reason': 'Estorno total em teste'})
+    assert r.status_code == 200, r.text
+    assert r.json()['status'] == 'completed', r.text
+    return adm
+
+
+def _estado(rid):
+    with tx() as conn:
+        return one(conn, '''select r.status, p.status payment, s.status session from reservations r
+                            join payments p on p.reservation_id=r.id
+                            left join game_sessions s on s.reservation_id=r.id where r.id=%s''', (rid,))
+
+
+def test_reserva_futura_deixa_de_valer(world, freeze):
+    _, rid, p = _paga(world, freeze, 'futura')
+    _estorna_tudo(p)
+    assert _estado(rid)['status'] in ('refunded', 'cancelled'), _estado(rid)
+
+
+def test_horario_volta_para_a_agenda(world, freeze):
+    _, rid, p = _paga(world, freeze, 'agenda1')
+    _estorna_tudo(p)
+    outro = login(make_user('agenda2'))
+    r = reserve(outro, world, 30, mode='scheduled', start_at=at(2, 9))
+    assert r.status_code == 201, r.text
+
+
+def test_cliente_nao_entra_na_sessao(world, freeze):
+    api, rid, p = _paga(world, freeze, 'entra')
+    _estorna_tudo(p)
+    freeze(at(2, 9, 1))
+    r = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert r.status_code >= 400, f'join {r.status_code} {_estado(rid)}'
+
+
+def test_worker_nao_libera_console(world, freeze):
+    _, rid, p = _paga(world, freeze, 'worker')
+    _estorna_tudo(p)
+    freeze(at(2, 9, 1))
+    worker.tick()
+    worker.tick()
+    assert _estado(rid)['session'] is None, _estado(rid)
+
+
+def test_sessao_liberada_sem_jogador_e_encerrada(world, freeze):
+    """Caso do teste de 21/12: sessão 'ready', reserva 'active', ninguém conectou."""
+    api, rid, p = _paga(world, freeze, 'pronta')
+    freeze(at(2, 9, 1))
+    worker.tick()
+    worker.tick()
+    assert _estado(rid) == {'status': 'active', 'payment': 'approved', 'session': 'ready'}
+    _estorna_tudo(p)
+    r = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert r.status_code >= 400, f'join {r.status_code} {_estado(rid)}'
+
+
+def test_incidente_com_estorno_total_encerra_reserva_futura(world, freeze):
+    _, rid, p = _paga(world, freeze, 'incid')
+    adm, _ = admin_api()
+    r = adm.post('/admin/incidents', json={'reservation_id': rid, 'description': 'Falha prevista no console'})
+    assert r.status_code == 201, r.text
+    r = adm.post(f"/admin/incidents/{r.json()['id']}/resolve", json={'compensation': 'refund'})
+    assert r.status_code == 200 and r.json()['ok'], r.text
+    assert _estado(rid)['payment'] == 'refunded'
+    assert _estado(rid)['status'] in ('refunded', 'cancelled'), _estado(rid)
+
+
+def test_controle_estorno_feito_no_provedor_libera_reserva_futura(world, freeze):
+    _, rid, p = _paga(world, freeze, 'prov')
+    with tx() as conn:
+        payments.apply_status(conn, p['id'], 'refunded', 'webhook')
+    assert _estado(rid)['status'] == 'refunded'
+
+
+def test_controle_estorno_parcial_mantem_reserva(world, freeze):
+    _, rid, p = _paga(world, freeze, 'parcial')
+    with tx() as conn:
+        payments.create_refund(conn, p['id'], p['amount_cents'] // 2, 'Cortesia em teste', None)
+    assert _estado(rid)['status'] == 'confirmed'
+
+
+import pytest
+
+
+@pytest.mark.parametrize('status', ['refunded', 'charged_back'])
+def test_reversao_no_provedor_com_sessao_liberada_sem_jogador(world, freeze, status):
+    api, rid, p = _paga(world, freeze, 'prov' + status[:4])
+    freeze(at(2, 9, 1))
+    worker.tick()
+    worker.tick()
+    with tx() as conn:
+        payments.apply_status(conn, p['id'], status, 'webhook')
+    r = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert r.status_code >= 400, f'join {r.status_code} {_estado(rid)}'
+
+
+def test_admin_nao_estorna_duas_vezes(world, freeze):
+    _, rid, p = _paga(world, freeze, 'contorno')
+    adm = _estorna_tudo(p)
+    r = adm.post(f'/admin/reservations/{rid}/cancel', json={'reason': 'Reserva já estornada', 'refund': True})
+    assert r.status_code >= 400, r.text
+    assert _estado(rid)['status'] == 'refunded'
+    with tx() as conn:
+        assert one(conn, 'select count(*) n from refunds where payment_id=%s', (p['id'],))['n'] == 1
+
+
+def test_estorno_pendente_bloqueia_e_recusa_restaura_acesso(world, freeze):
+    api, rid, p = _paga(world, freeze, 'pendente')
+    with tx() as conn:
+        rf = payments._request_refund(conn, p['id'], p['amount_cents'], 'Teste pendente', None)
+    freeze(at(2, 9, 1))
+    result = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert result.status_code == 409 and result.json()['code'] == 'refund_in_progress'
+    with tx() as conn:
+        conn.execute("update refunds set status='failed' where id=%s", (rf['id'],))
+    assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 200
+
+
+def test_sessao_conectada_continua_e_equipe_avisada(world, freeze, monkeypatch):
+    api, rid, p = _paga(world, freeze, 'jogando')
+    freeze(at(2, 9, 1))
+    assert api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 200
+    alerts = []
+    monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: alerts.append((a, kw)))
+    _estorna_tudo(p)
+    assert _estado(rid)['status'] == 'active'
+    assert _estado(rid)['session'] == 'active'
+    assert any('sessão em andamento' in a[2]['incidente'] for a, _ in alerts)
+
+
+def test_sessao_liberada_solicita_repouso(world, freeze, monkeypatch):
+    from app.services import console_power
+    _, rid, p = _paga(world, freeze, 'repouso')
+    freeze(at(2, 9, 1))
+    worker.tick()
+    worker.tick()
+    calls = []
+    monkeypatch.setattr(console_power, 'standby_after_cancel', lambda *a: calls.append(a))
+    _estorna_tudo(p)
+    assert _estado(rid)['session'] == 'ended'
+    assert any(str(args[1]) == rid for args in calls)
+
+
+def test_join_aguarda_estorno_concorrente(world, freeze):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    api, rid, p = _paga(world, freeze, 'corrida')
+    freeze(at(2, 9, 1))
+    worker.tick()
+    worker.tick()
+    started = Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with tx() as conn:
+            payments._request_refund(conn, p['id'], p['amount_cents'], 'Teste de corrida', None)
+            def join():
+                started.set()
+                return api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+            future = pool.submit(join)
+            assert started.wait(5)
+        result = future.result(timeout=10)
+    assert result.status_code == 409 and result.json()['code'] == 'refund_in_progress'

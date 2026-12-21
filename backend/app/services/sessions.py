@@ -159,6 +159,9 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
             raise AppError(409, 'console_unavailable', r['resolution_notes'] or 'Reserva em resolução pela equipe.')
         if r['status'] not in ('confirmed', 'active'):
             raise forbidden('Reserva sem pagamento confirmado ou já encerrada.', code='reservation_not_active')
+        from .payments import full_refund_pending
+        if full_refund_pending(conn, r['id']):
+            raise conflict('refund_in_progress', 'O reembolso integral está em processamento. Aguarde a confirmação.')
         if n < r['starts_at']:
             raise AppError(409, 'too_early', 'Sua sessão ainda não começou.', {'starts_at': r['starts_at'].isoformat()})
         if n >= r['ends_at']:
