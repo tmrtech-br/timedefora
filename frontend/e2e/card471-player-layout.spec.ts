@@ -1,0 +1,45 @@
+import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const css = readFileSync(resolve(__dirname, '../src/app/globals.css'), 'utf8');
+
+test('card 471: limites no desktop, cobertura, painel e exceções', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.setContent(`<style>${css}</style><div class="play-stage"><div class="play-rail"><button>ação</button></div><div class="play-area with-support"><div class="player" tabindex="0"><div class="screen-cover">aviso</div></div><aside class="support-panel">suporte</aside></div></div>`);
+  const player = page.locator('.player');
+  const area = page.locator('.play-area');
+  const cover = page.locator('.screen-cover');
+  const box = async () => (await player.boundingBox())!;
+  let p = await box();
+  expect(p.width).toBeCloseTo(960, 0);
+  expect(p.height).toBeCloseTo(540, 0);
+  const a = (await area.boundingBox())!;
+  expect(p.x + p.width / 2).toBeCloseTo(a.x + (a.width - 374) / 2, 0);
+  const c = (await cover.boundingBox())!;
+  expect(c.x).toBeCloseTo(p.x + 1, 0);
+  expect(c.y).toBeCloseTo(p.y + 1, 0);
+  expect(c.width).toBeCloseTo(p.width - 2, 0);
+  expect(c.height).toBeCloseTo(p.height - 2, 0);
+  expect((await page.locator('.support-panel').boundingBox())!.x).toBeGreaterThanOrEqual(p.x + p.width);
+  await player.focus();
+  await expect(player).toBeFocused();
+  await page.setViewportSize({ width: 1920, height: 400 });
+  p = await box();
+  expect(p.height).toBeLessThanOrEqual(400);
+  expect(p.width / p.height).toBeCloseTo(16 / 9, 2);
+  await page.evaluate(() => document.querySelector('.play-area')!.requestFullscreen());
+  await expect.poll(async () => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
+  expect((await box()).width).toBeGreaterThan(960);
+  await page.evaluate(() => document.exitFullscreen());
+  await area.evaluate(el => el.classList.remove('with-support'));
+  await page.locator('.support-panel').evaluate(el => el.remove());
+  await page.setViewportSize({ width: 1366, height: 768 });
+  p = await box();
+  expect(p.width).toBeCloseTo(960, 0);
+  const solo = (await area.boundingBox())!;
+  expect(p.x + p.width / 2).toBeCloseTo(solo.x + solo.width / 2, 0);
+  await page.locator('.play-area').evaluate(el => el.classList.add('touch-device'));
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  expect((await box()).width).toBeGreaterThan(960);
+});
