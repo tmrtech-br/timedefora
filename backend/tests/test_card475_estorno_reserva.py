@@ -185,6 +185,43 @@ def test_estorno_pendente_ao_termino_nao_e_ausencia(world, freeze, liberada):
     assert _estado(rid)['status'] == 'needs_resolution', _estado(rid)
 
 
+@pytest.mark.parametrize('code', ['mp_refund_unknown', 'mp_unreachable'])
+def test_estorno_sem_resposta_encaminhado_ao_suporte(world, freeze, monkeypatch, code):
+    from app.core.errors import AppError
+    from app.services import payment_providers
+    api, rid, p = _paga(world, freeze, 'retido' + code)
+    with tx() as conn:
+        rf = payments._request_refund(conn, p['id'], p['amount_cents'], 'Pendente', None)
+        conn.execute("update refunds set created_at=clock_timestamp()-interval '20 minutes' where id=%s", (rf['id'],))
+    def falha(*args, **kwargs):
+        raise AppError(502, code, 'Sem resposta')
+    alerts = []
+    monkeypatch.setattr(payment_providers.SimulatedProvider, 'refund', falha)
+    monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: alerts.append(a))
+    payments.dispatch_refunds()
+    with tx() as conn:
+        refund = one(conn, 'select * from refunds where id=%s', (rf['id'],))
+    assert refund['status'] == 'processing' and refund['attempt_until'] is None
+    assert _estado(rid)['status'] == 'needs_resolution'
+    assert alerts
+    freeze(at(2, 9, 1))
+    response = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert response.status_code == 409 and 'suporte' in response.json()['detail'].lower()
+
+
+def test_estorno_ja_retido_e_encaminhado_sem_reenvio(world, freeze, monkeypatch):
+    from app.services import payment_providers
+    _, rid, p = _paga(world, freeze, 'retidoantigo')
+    with tx() as conn:
+        rf = payments._request_refund(conn, p['id'], p['amount_cents'], 'Pendente', None)
+        conn.execute("update refunds set status='processing', attempt_until=null where id=%s", (rf['id'],))
+    def nao_reenviar(*args, **kwargs):
+        pytest.fail('Estorno retido não pode ser reenviado')
+    monkeypatch.setattr(payment_providers.SimulatedProvider, 'refund', nao_reenviar)
+    payments.dispatch_refunds()
+    assert _estado(rid)['status'] == 'needs_resolution'
+
+
 def test_sessao_liberada_solicita_repouso(world, freeze, monkeypatch):
     from app.services import console_power
     _, rid, p = _paga(world, freeze, 'repouso')

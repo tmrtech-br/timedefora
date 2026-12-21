@@ -398,11 +398,44 @@ def _close_reversed_reservation(conn, r, new_status: str, reason: str) -> str:
 
 def dispatch_refunds(payment_id=None, *, limit=20):
     with tx() as conn:
+        held = conn.execute('''select rf.id from refunds rf join payments p on p.id=rf.payment_id
+            join reservations r on r.id=p.reservation_id
+            where (%s::uuid is null or p.id=%s) and rf.status='processing' and rf.attempt_until is null
+              and p.status='approved' and not p.is_duplicate and r.status in ('confirmed','active')
+              and not exists (select 1 from game_sessions s where s.reservation_id=r.id
+                              and s.status='active' and s.first_connected_at is not null)
+              and (select coalesce(sum(x.amount_cents),0) from refunds x where x.payment_id=p.id
+                   and x.status in ('requested','processing','completed')) >= p.amount_cents
+            order by rf.created_at limit %s''', (payment_id, payment_id, limit)).fetchall()
         rows = conn.execute('''select id from refunds
                                where (%s::uuid is null or payment_id=%s)
                                  and (status='requested' or (status='processing' and attempt_until <= clock_timestamp()))
                                order by created_at limit %s''', (payment_id, payment_id, limit)).fetchall()
+    for row in held:
+        with tx() as conn:
+            reservation = _lock_payment_reservation(conn, conn.execute(
+                'select payment_id from refunds where id=%s', (row['id'],)).fetchone()['payment_id'])
+            current = conn.execute("select 1 from refunds where id=%s and status='processing' and attempt_until is null",
+                                   (row['id'],)).fetchone()
+            if current and reservation and full_refund_pending(conn, reservation['id']):
+                _resolve_held_reservation(conn, reservation)
     return sum(_dispatch_refund(row['id']) for row in rows)
+
+
+def _resolve_held_reservation(conn, reservation):
+    from . import sessions
+    conn.execute('select id from consoles where id=%s for update', (reservation['console_id'],))
+    session = conn.execute("""select * from game_sessions where reservation_id=%s
+        and status in ('ready','active') for update""", (reservation['id'],)).fetchone()
+    if session and session['first_connected_at']:
+        preparation.notify_staff(conn, 'staff_incident', {
+            'incidente': 'Reembolso sem confirmação em sessão em andamento',
+            'detalhe': f"Reserva {reservation['code']}: conferir reembolso; sessão continua."},
+            dedupe=f"refund-resolution:{reservation['id']}", link='/admin/sessoes')
+    else:
+        resolve_pending_refund_reservation(conn, reservation)
+        if session:
+            sessions.end_session(conn, session, 'admin')
 
 
 def _hold_reversed_refund(conn, p, rf, *, sent=False, pid=None, own_unsent=False):
@@ -457,8 +490,7 @@ def _dispatch_refund(refund_id):
         pid = provider.refund(p['provider_payment_id'] or str(p['id']), rf['amount_cents'], f"refund-{rf['id']}")
     except AppError as error:
         with tx() as conn:
-            if error.code == 'mp_refund_error':
-                _lock_payment_reservation(conn, p['id'])
+            reservation = _lock_payment_reservation(conn, p['id'])
             updated = conn.execute(
                 '''update refunds set status=%s, error=%s where id=%s and attempt_until=%s returning id''',
                 ('failed' if error.code == 'mp_refund_error' else 'processing',
@@ -466,7 +498,7 @@ def _dispatch_refund(refund_id):
             ).fetchone()
             if error.code == 'mp_refund_error' and updated:
                 owner_settlements.refresh(conn, p['reservation_id'])
-            if error.code == 'mp_refund_unknown':
+            if error.code in ('mp_refund_unknown', 'mp_unreachable'):
                 # Sem coluna nova: idade do compromisso limita os replays de
                 # respostas não confirmadas, preservando linha/chave/saldo.
                 held = conn.execute('''update refunds set attempt_until=null, error=%s
@@ -479,6 +511,8 @@ def _dispatch_refund(refund_id):
                     audit_event(conn, 'refund.reconciliation_required', 'refunds', rf['id'],
                                 reason='Resposta do provedor não confirmada; idade máxima excedida.',
                                 details={'max_age_minutes': 15, 'idempotency_key': f"refund-{rf['id']}"})
+                    if reservation and full_refund_pending(conn, reservation['id']):
+                        _resolve_held_reservation(conn, reservation)
         return False
 
     try:
