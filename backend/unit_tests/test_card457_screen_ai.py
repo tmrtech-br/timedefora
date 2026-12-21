@@ -34,7 +34,7 @@ def test_valid_image_and_no_image_persistence(monkeypatch):
     monkeypatch.setattr(ps5_screen_ai.security, 'decrypt', lambda _: 'secret')
     cfg = {'enabled': True, 'provider': 'anthropic', 'model': 'claude-haiku-5-5', 'api_key_enc': 'sealed', 'endpoint': ''}
     assert ps5_screen_ai.classify(cfg, sample()) == {'screen': 'game', 'confidence': 'high'}
-    assert sent[0]['max_tokens'] == 96
+    assert sent[0]['max_tokens'] == 700
 
 
 def test_disallowed_model_and_invalid_image_never_call_provider(monkeypatch):
@@ -204,3 +204,68 @@ def test_openai_configured_endpoint_and_model(monkeypatch):
     assert calls[0][0] == 'https://example.com/v1/chat/completions'
     assert calls[0][1]['json']['model'] == 'custom-model'
     assert calls[0][1]['json']['messages'][1]['content'][0]['image_url']['url'].startswith('data:image/jpeg;base64,')
+
+
+def test_anthropic_thinking_and_configured_endpoint(monkeypatch):
+    calls = []
+    def request(method, url, **kwargs):
+        calls.append((url, kwargs))
+        return type('Response', (), {'raise_for_status': lambda self: None,
+            'json': lambda self: {'content': [{'type': 'thinking', 'thinking': 'private'},
+                {'type': 'text', 'text': '{"screen":"game","confidence":"high"}'}]}})()
+    monkeypatch.setattr(ps5_screen_ai.endpoint_http, 'request', request)
+    monkeypatch.setattr(ps5_screen_ai.security, 'decrypt', lambda _: 'secret')
+    cfg = {'enabled': True, 'provider': 'anthropic', 'model': 'custom', 'endpoint': 'https://example.com', 'api_key_enc': 'sealed'}
+    assert ps5_screen_ai.classify(cfg, sample()) == {'screen': 'game', 'confidence': 'high'}
+    assert calls[0][0] == 'https://example.com/v1/messages'
+    assert calls[0][1]['json']['max_tokens'] == 700
+
+
+def test_openai_retry_shares_deadline_and_budget(monkeypatch):
+    calls = []
+    times = iter([100.0, 100.0, 104.0])
+    monkeypatch.setattr(ps5_screen_ai, 'monotonic', lambda: next(times))
+    def request(method, url, **kwargs):
+        calls.append((kwargs['timeout'], dict(kwargs['json'])))
+        if len(calls) == 1:
+            return type('Response', (), {'status_code': 400, 'text': 'max_tokens'})()
+        return type('Response', (), {'status_code': 200, 'raise_for_status': lambda self: None,
+            'json': lambda self: {'choices': [{'message': {'content': '{"screen":"other","confidence":"high"}'}}]}})()
+    monkeypatch.setattr(ps5_screen_ai.endpoint_http, 'request', request)
+    monkeypatch.setattr(ps5_screen_ai.security, 'decrypt', lambda _: 'secret')
+    cfg = {'enabled': True, 'provider': 'openai', 'model': 'custom', 'endpoint': '', 'api_key_enc': 'sealed'}
+    assert ps5_screen_ai.classify(cfg, sample()) == {'screen': 'other', 'confidence': 'high'}
+    assert calls[0][1]['max_tokens'] == 700
+    assert calls[1][1]['max_completion_tokens'] == 700
+    assert calls[1][0] < calls[0][0] < 12
+
+
+def test_markdown_json_response():
+    assert ps5_screen_ai.parse_answer('```json\n{"screen":"game","confidence":"high"}\n```') == {'screen': 'game', 'confidence': 'high'}
+
+
+def test_retry_is_not_sent_after_deadline(monkeypatch):
+    times = iter([100.0, 100.0, 109.1])
+    monkeypatch.setattr(ps5_screen_ai, 'monotonic', lambda: next(times))
+    calls = []
+    def request(*args, **kwargs):
+        calls.append(1)
+        return type('Response', (), {'status_code': 400, 'text': 'max_tokens'})()
+    monkeypatch.setattr(ps5_screen_ai.endpoint_http, 'request', request)
+    monkeypatch.setattr(ps5_screen_ai.security, 'decrypt', lambda _: 'secret')
+    cfg = {'enabled': True, 'provider': 'openai', 'model': 'custom', 'endpoint': '', 'api_key_enc': 'sealed'}
+    with pytest.raises(AppError) as error:
+        ps5_screen_ai.classify(cfg, sample())
+    assert error.value.code == 'screen_ai_unavailable'
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize('answer', [None, ''])
+def test_empty_provider_response_is_inconclusive(monkeypatch, answer):
+    def request(*args, **kwargs):
+        return type('Response', (), {'status_code': 200, 'raise_for_status': lambda self: None,
+            'json': lambda self: {'choices': [{'message': {'content': answer}}]}})()
+    monkeypatch.setattr(ps5_screen_ai.endpoint_http, 'request', request)
+    monkeypatch.setattr(ps5_screen_ai.security, 'decrypt', lambda _: 'secret')
+    cfg = {'enabled': True, 'provider': 'openai', 'model': 'custom', 'endpoint': '', 'api_key_enc': 'sealed'}
+    assert ps5_screen_ai.classify(cfg, sample()) == {'screen': 'uncertain', 'confidence': 'low'}
