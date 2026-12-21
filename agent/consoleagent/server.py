@@ -10,6 +10,8 @@ import hmac
 import weakref
 import asyncio
 import threading
+from .restart_guard import (AdmissionGate, AdmissionMiddleware, REFUSAL, RestartRecovery, RestartVigia,
+                            is_admission)
 from .telemetry import event, stage_context as lifecycle_context
 import importlib.util
 import logging
@@ -186,6 +188,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         import os
         os.environ['CONTROL_TRACE_ENABLED'] = 'true'
         os.environ['CONTROL_TRACE_SECONDS'] = str(cfg.control_trace_seconds)
+    admission = AdmissionGate()
+    app.state.admission = admission
+    app.add_middleware(AdmissionMiddleware, gate=admission)
     hub = WebRtcHub(
         cfg.ice_servers, int(cfg.video_max_width), bool(cfg.stream_audio), int(cfg.video_max_kbps),
         android_disable_n12_auto_video=cfg.android_disable_n12_auto_video,
@@ -334,6 +339,23 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             log.warning('espectador_falha acao=%s tipo=%s', action, type(exc).__name__)
             return _error(503, 'spectator_unavailable', 'Falha na negociação de espectador.')
     discover = deps.discover if deps else discover_fn
+
+    # Card 468: fechamento preso bloqueia admissões e pede reinício só quando nada estiver em uso.
+    def agent_idle():
+        for r in {id(r): r for r in list(runtimes.values())}.values():
+            job = r.job
+            if r.session_id or r.streaming or (job and job.thread and job.thread.is_alive()):
+                return False
+        stuck = set(hub.stuck())   # a concessão do console preso só espera uma limpeza que não vai terminar
+        if any(c not in stuck and lease_guard.live(c) for c in list(lease_guard.slots)):
+            return False
+        return not hub.peers and not spectator_hub.peers
+    vigia = RestartVigia.default() if deps is None else None
+    if vigia is not None and vigia.eligible:
+        vigia.alert(None)              # processo novo: o alerta anterior não vale mais
+    recovery = RestartRecovery(admission, hub.stuck, agent_idle, vigia)
+    app.state.restart_recovery = recovery
+    hub.on_stuck = recovery.start
 
     def existing_rt(console_id: str, body: dict) -> ConsoleRuntime | None:
         """Resolve a posse fisica existente sem criar transporte ou reautorizar abertura."""
@@ -732,7 +754,11 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 getattr(r.link,'video_quality_config_source','none'))
 
         if action == 'health':
-            return _health(cfg, r)
+            result = _health(cfg, r)
+            if admission.blocked:
+                result['message'] = f'{REFUSAL} {result["message"]}'
+                result.setdefault('data', {})['restart_pending'] = True
+            return result
         if action == 'discover':
             if isinstance(r.link, PsnLink):
                 return _job(r.start_job(t, 'connect'))
@@ -1001,6 +1027,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         target = body.get('target') or {}
         if not isinstance(target, dict):
             return _error(422, 'invalid_target', 'Destino inválido.')
+        if admission.blocked and is_admission(action, body):
+            log.warning('comando %s recusado: agente aguardando reinício', action)
+            return _result(False, REFUSAL, 'unavailable', {'code': 'agent_restart_pending'})
         grant = body.get('operational_lease')
         if grant is None:
             if lease_guard.conflicts(console_id, target.get('physical_device_id')):

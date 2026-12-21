@@ -22,6 +22,7 @@ from collections import deque
 from collections.abc import Callable
 
 from . import winutil
+from .restart_guard import REFUSAL
 from .media_telemetry import AudioTelemetry, VideoTelemetry, SourceTelemetry, trace_enabled, observe_sender, report_video, weak_callback, weak_owner
 
 log = logging.getLogger('consoleagent.webrtc')
@@ -843,6 +844,8 @@ async def n12_control(track, sender, context):
 class WebRtcHub:
     """Conexões WebRTC ativas: console_id → (session_id, conexão, faixas)."""
 
+    STUCK_SECONDS = 30            # card 468: acima disso o fechamento é considerado preso
+
     def __init__(self, ice_servers: list | None = None, max_width: int = 1280, audio: bool = True,
                  max_kbps: int = 6000, *, experimental_h264_passthrough: bool = False,
                  android_disable_n12_auto_video: bool = True,
@@ -889,6 +892,7 @@ class WebRtcHub:
         # Locais de answer mantêm o lock vivo, inclusive enquanto aguardam a vez.
         self._negotiating = weakref.WeakValueDictionary()
         self.max_kbps = max_kbps
+        self.on_stuck = None          # card 468: chamado quando um fechamento passa do limite
 
     async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None) -> tuple[dict, str]:
         """Uma negociação por console de cada vez.
@@ -921,6 +925,10 @@ class WebRtcHub:
                 host_sample = await n12_host_sample()
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())
         async with lock:
+            if self.stuck():
+                error = WebRtcUnavailable(REFUSAL)
+                error.code = 'agent_restart_pending'
+                raise error
             n12_context = None
             n12_slot = None
             if getattr(n12, 'enabled', False) is True:
@@ -1611,6 +1619,32 @@ class WebRtcHub:
         if len(self._closing[console_id]) > 1:
             log.warning('WebRTC: fechamentos pendentes acumulados quantidade=%s', len(self._closing[console_id]))
         e['closing_task'] = self._close_peer(console_id, e)
+        e['stuck_timer'] = asyncio.get_running_loop().call_later(self.STUCK_SECONDS, self._check_stuck, console_id, e)
+
+    def _check_stuck(self, console_id, entry):
+        """Card 468: limite do fechamento. Só marca e avisa: nada é cancelado nem liberado."""
+        if entry not in self._closing.get(console_id, []) or self._close_finished(entry):
+            return
+        entry['close_stuck'] = True
+        pc_task = entry.get('peer_close_task')
+        # aiortc fecha sozinho quando o DTLS encerra; o segundo close() só espera o primeiro.
+        internal = getattr(entry.get('pc'), '_RTCPeerConnection__closeTask', None)
+        log.error('event=webrtc.fechamento_preso console=%s limite_s=%s espera=%s espera_interna=%s '
+                  'resources_retained=true', console_id[:8], self.STUCK_SECONDS,
+                  _await_chain(pc_task), _await_chain(internal))
+        if self.on_stuck is not None:
+            self.on_stuck()
+
+    @staticmethod
+    def _close_finished(entry):
+        task = entry.get('peer_close_task')
+        return (not entry.get('peer_close_terminal') and not entry.get('transport_disposal_terminal')
+                and task is not None and task.done() and not task.cancelled() and task.exception() is None)
+
+    def stuck(self) -> list:
+        """Consoles com fechamento além do limite e ainda não concluído."""
+        return [console_id for console_id, rows in self._closing.items()
+                if any(e.get('close_stuck') and not self._close_finished(e) for e in rows)]
 
     def _close_peer(self, console_id, entry):
         async def close():
@@ -1724,6 +1758,9 @@ class WebRtcHub:
                     log.exception('event=n12.cleanup motivo=encoder_nao_encerrado recursos_preservados=true')
                     return
                 entry.get('n12_encoders', []).clear()
+                stuck_timer = entry.get('stuck_timer')
+                if stuck_timer is not None:
+                    stuck_timer.cancel()
                 n12_slot = entry.get('n12_slot')
                 if n12_slot is not None:
                     n12_slot.release()
@@ -1757,6 +1794,8 @@ class WebRtcHub:
                 raise RuntimeError('Fechamento WebRTC: peer em estado terminal; recursos preservados.')
             if entry.get('transport_disposal_terminal'):
                 raise RuntimeError('Fechamento WebRTC: descarte em estado terminal; recursos preservados.')
+            if entry.get('close_stuck') and not self._close_finished(entry):
+                raise RuntimeError('Fechamento WebRTC preso; recursos preservados até o reinício.')
             task = entry['closing_task']
             if task.done() and (task.cancelled() or task.exception() is not None):
                 # Retry explicito: conserva peer e lease, sem iniciar outra
@@ -1839,6 +1878,28 @@ class WebRtcHub:
             'device_family': entry.get('device_family'),
             'sampled_at': metrics.last_report_at,
         }
+
+
+def _await_chain(task) -> str:
+    """Onde a task está parada (arquivo:função:linha), sem dados da sessão. Nunca falha."""
+    try:
+        if task is None:
+            return 'sem_tarefa'
+        if task.done():
+            return 'concluida'
+        frames, waiting = [], task.get_coro()
+        while waiting is not None and len(frames) < 12:
+            frame = getattr(waiting, 'cr_frame', None)
+            if frame is None:
+                frames.append(type(waiting).__name__)
+                break
+            code = frame.f_code
+            name = code.co_filename.replace('\\', '/').rsplit('/', 1)[-1]
+            frames.append(f'{name}:{code.co_name}:{frame.f_lineno}')
+            waiting = waiting.cr_await
+        return '>'.join(frames) or 'indisponivel'
+    except Exception:
+        return 'indisponivel'
 
 
 def _control_trace_for_link(link):
