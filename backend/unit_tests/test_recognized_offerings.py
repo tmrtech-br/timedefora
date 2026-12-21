@@ -236,6 +236,7 @@ def publishers(inventory):
               catalog_service=SimpleNamespace(invalidate_after_commit=lambda conn: None),
               agent_capacity=SimpleNamespace(for_console=lambda *a: None, snapshot=lambda *a: None,
                                              validate=lambda *a, **kw: None),
+              owner_payouts=SimpleNamespace(has_pix_key=lambda conn, uid: True),
               psycopg=SimpleNamespace(errors=SimpleNamespace(CheckViolation=type('CheckViolation', (Exception,), {}))))
     functions('routers/admin.py', ['_publish_console', '_publish_console_in_transaction'], ns)
     owner_ns = {**ns, 'admin': SimpleNamespace(_publish_console=ns['_publish_console']),
