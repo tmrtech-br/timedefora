@@ -258,6 +258,22 @@ def test_indisponibilidade_prolongada_retomada(world, freeze, monkeypatch, cance
     assert len(chamadas) == 2 and chamadas[0] == chamadas[1]
 
 
+def test_mensagem_de_conciliacao_e_orientacao_equipe(world, freeze, monkeypatch):
+    from app.services import notifications
+    _, rid, p = _paga(world, freeze, 'mensagem475')
+    avisos = []
+    monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: avisos.append(a[2]))
+    with tx() as conn:
+        r = one(conn, 'select * from reservations where id=%s', (rid,))
+        payments.resolve_pending_refund_reservation(conn, r)
+        delivery = one(conn, "select * from notification_deliveries where user_id=%s and template_code='refund_resolution'", (p['user_id'],))
+        template = notifications._template(conn, delivery['template_code'], 'email')
+        texto = notifications.render(template['body_text'], delivery['payload'], False)
+    assert 'suporte' in texto.lower() and r['code'] in texto
+    assert 'expiração' not in texto.lower()
+    assert 'Mercado Pago' in avisos[0]['detalhe'] and 'cancele' in avisos[0]['detalhe']
+
+
 def test_estorno_durante_join_que_falha_nao_libera_entrada(world, freeze, monkeypatch):
     from app.gamebridge import AdapterError
     from app.services import sessions

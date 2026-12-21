@@ -163,10 +163,11 @@ def resolve_pending_refund_reservation(conn, r):
         return
     scheduling.recompute_queue(conn, r['console_id'])
     notifications.notify(conn, str(r['user_id']), 'needs_resolution', {'codigo': r['code']},
-                         dedupe=f"needs_resolution:{r['id']}", link='/suporte')
+                         dedupe=f"refund-needs-resolution:{r['id']}", link='/suporte', template='refund_resolution')
     preparation.notify_staff(conn, 'staff_incident', {
         'incidente': 'Reserva com reembolso pendente',
-        'detalhe': f"Reserva {r['code']}: necessário resolver o reembolso e o atendimento."},
+        'detalhe': f"Reserva {r['code']}: confira o reembolso no Mercado Pago; se não tiver sido feito, "
+                   'estorne no Mercado Pago. Após a confirmação, cancele a reserva no painel, se ainda necessário.'},
         dedupe=f"refund-resolution:{r['id']}", link='/admin/reservas')
 
 
