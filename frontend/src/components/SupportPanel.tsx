@@ -8,6 +8,8 @@ import { buildSessionDiagnostic, type SessionDiagnosticInput } from '@/lib/sessi
 import { videoDiagnosticToReportPayload } from '@/lib/video-diagnostics';
 import { Alert } from './ui';
 import styles from './SupportPanel.module.css';
+import SessionMetrics from './SessionMetrics';
+import type { VideoStats } from './ConsoleVideo';
 
 type Msg = { id: string; body: string; is_staff: boolean; author: string; created_at: string };
 type Attachment = { id: string; mime_type: string; size_bytes: number; created_at: string };
@@ -23,7 +25,7 @@ const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
  * fala com a equipe. Reaproveita o chamado aberto desta reserva; sem chamado, faz diagnóstico real e abre chamado
  * marcado como "Sessão" com contexto técnico obrigatório e até 3 imagens.
  */
-export default function SupportPanel({ open, onClose, reservationId, game, consoleName, onStaffReply, sessionDiagnostic }: {
+export default function SupportPanel({ open, onClose, reservationId, game, consoleName, onStaffReply, sessionDiagnostic, streamMetrics }: {
   open: boolean;
   onClose: () => void;
   reservationId?: string;
@@ -31,6 +33,7 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
   consoleName?: string;
   onStaffReply?: (count: number) => void;
   sessionDiagnostic?: SessionDiagnosticInput;
+  streamMetrics?: Partial<VideoStats>;
 }) {
   const subject = reservationId ? `Sessão: ${game} em ${consoleName}`.slice(0, 140) : 'Portal do proprietário';
   const features = useFeatures();
@@ -91,7 +94,7 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
     if (open) { seen.current = staff; onStaffReply?.(0); }
     else if (staff > seen.current) onStaffReply?.(staff - seen.current);
   }, [staff, open, onStaffReply]);
-  useEffect(() => { if (open && list.current) list.current.scrollTop = list.current.scrollHeight; }, [open, ticket?.messages?.length]);
+  useEffect(() => { if (open && list.current && ticket?.messages?.length) list.current.scrollTop = list.current.scrollHeight; }, [open, ticket?.messages?.length]);
 
   const diag = useMemo(() => {
     if (!reservationId) return null;
@@ -194,6 +197,7 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
         <button className="icon-btn" onClick={onClose} aria-label="Fechar suporte"><X size={18} /></button>
       </header>
       <div className="support-body" ref={list}>
+        {streamMetrics && <SessionMetrics metrics={streamMetrics} />}
         {!loaded ? <p className="small muted">Carregando…</p> : ticket ? (
           <>
             {(ticket.messages || []).map((m) => (
