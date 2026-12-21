@@ -90,6 +90,9 @@ def _start_due_sessions(n) -> int:
     count = 0
     for candidate in rows:
         try:
+            with tx() as conn:
+                if payments.full_refund_pending(conn, candidate['id']):
+                    continue
             if preparation.ensure_now(candidate['id']) != 'ready':
                 continue
             from .services import psapp_inventory
@@ -102,6 +105,8 @@ def _start_due_sessions(n) -> int:
                                     and r.starts_at <= %s and p.status='ready' for update of r skip locked""",
                                  (candidate['id'], candidate['console_id'], n)).fetchone()
                 if not r:
+                    continue
+                if payments.full_refund_pending(conn, r['id']):
                     continue
                 if preparation.blocked_by_maintenance(conn, r):
                     preparation.defer_for_maintenance(conn, r, n)
@@ -147,12 +152,24 @@ def _end_expired_sessions(conn, n) -> int:
             continue
         if defer_time_up(s, n):
             continue
+        if not s['first_connected_at'] and payments.full_refund_pending(conn, s['reservation_id']):
+            r = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
+            payments.resolve_pending_refund_reservation(conn, r)
+            sessions.end_session(conn, s, 'admin')
+            ended += 1
+            continue
         sessions.end_session(conn, s, 'time_up' if s['first_connected_at'] else 'no_show',
                              'expired' if s['first_connected_at'] else 'ended')
         ended += 1
     # Reserva confirmada cujo intervalo passou SEM sessão: com o console pronto, a sessão teria sido liberada (e a
     # ausência é tratada acima). Sem sessão = o console nunca ficou pronto → falha do sistema, não ausência do jogador.
     # (preparação ainda em andamento fica de fora: o tempo do cliente nem começou)
+    pending = conn.execute("""select * from reservations where status='confirmed' and ends_at <= %s
+                            order by id for update skip locked""", (n,)).fetchall()
+    for r in pending:
+        if payments.full_refund_pending(conn, r['id']):
+            payments.resolve_pending_refund_reservation(conn, r)
+            ended += 1
     unserved = conn.execute("""update reservations r set status='needs_resolution',
                                  resolution_notes='O console não foi preparado a tempo. Seu tempo não foi consumido: '
                                                   'a equipe vai remarcar ou reembolsar a reserva.'

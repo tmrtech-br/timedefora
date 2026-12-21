@@ -154,6 +154,22 @@ def full_refund_pending(conn, reservation_id):
            and bool_or(rf.status in ('requested','processing')) limit 1''', (reservation_id,)).fetchone())
 
 
+def resolve_pending_refund_reservation(conn, r):
+    """Encaminha reserva não utilizada à equipe, preservando o compromisso de estorno."""
+    note = 'O reembolso está em análise. Fale com o suporte para resolver sua reserva.'
+    changed = conn.execute("""update reservations set status='needs_resolution', resolution_notes=%s
+        where id=%s and status in ('confirmed','active') returning id""", (note, r['id'])).fetchone()
+    if not changed:
+        return
+    scheduling.recompute_queue(conn, r['console_id'])
+    notifications.notify(conn, str(r['user_id']), 'needs_resolution', {'codigo': r['code']},
+                         dedupe=f"needs_resolution:{r['id']}", link='/suporte')
+    preparation.notify_staff(conn, 'staff_incident', {
+        'incidente': 'Reserva com reembolso pendente',
+        'detalhe': f"Reserva {r['code']}: necessário resolver o reembolso e o atendimento."},
+        dedupe=f"refund-resolution:{r['id']}", link='/admin/reservas')
+
+
 def apply_status(conn, payment_id, new_status: str, source: str, details: dict | None = None,
                  provider_payment_id: str | None = None, amount_cents: int | None = None, method: str | None = None,
                  approved_at=None) -> str:

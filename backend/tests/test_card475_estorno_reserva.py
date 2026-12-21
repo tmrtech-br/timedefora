@@ -166,6 +166,25 @@ def test_reconexao_com_estorno_total_pendente(world, freeze):
     assert response.status_code == 200, response.text
 
 
+@pytest.mark.parametrize('liberada', [False, True])
+def test_estorno_pendente_ao_termino_nao_e_ausencia(world, freeze, liberada):
+    _, rid, p = _paga(world, freeze, 'fimrefund' + str(liberada))
+    freeze(at(2, 9, 1))
+    if liberada:
+        worker.tick()
+        worker.tick()
+        assert _estado(rid)['session'] == 'ready'
+    with tx() as conn:
+        payments._request_refund(conn, p['id'], p['amount_cents'], 'Pendente', None)
+    if not liberada:
+        worker._start_due_sessions(at(2, 9, 1))
+        assert _estado(rid)['session'] is None
+    freeze(at(2, 9, 45))
+    with tx() as conn:
+        worker._end_expired_sessions(conn, at(2, 9, 45))
+    assert _estado(rid)['status'] == 'needs_resolution', _estado(rid)
+
+
 def test_sessao_liberada_solicita_repouso(world, freeze, monkeypatch):
     from app.services import console_power
     _, rid, p = _paga(world, freeze, 'repouso')
