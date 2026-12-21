@@ -99,9 +99,13 @@ def _cancel_join_attempt(conn, session, connection_id, token, now):
                     where id=%s and disconnected_at is null""", (now, connection_id))
     # O próximo join grava 'replaced' sob o mesmo lock. A limpeza preserva esse
     # motivo para impedir que uma resposta atrasada reverta a entrada da nova aba.
-    if (session['first_connected_at'] is None and current and current['status'] == 'active'
+    initial = conn.execute("""select event_type from session_events where session_id=%s
+        and event_type in ('initial_stream_pending','initial_stream_confirmed','initial_stream_cancelled')
+        order by id desc limit 1""", (session['id'],)).fetchone()
+    if (((initial and initial['event_type'] == 'initial_stream_pending')
+         or (not initial and session['first_connected_at'] is None))
+            and current and current['status'] == 'active'
             and not current.get('profile_interrupted_at') and connection
-            and connection['disconnect_reason'] != 'replaced'
             and not conn.execute('''select 1 from session_connections where session_id=%s
                                     and id<>%s and disconnected_at is null''',
                                  (session['id'], connection_id)).fetchone()):
@@ -110,6 +114,7 @@ def _cancel_join_attempt(conn, session, connection_id, token, now):
                         where id=%s""", (session['id'],))
         conn.execute('delete from session_console_outages where session_id=%s and ended_at is null',
                      (session['id'],))
+        _event(conn, session['id'], 'initial_stream_cancelled')
         reversed_payment = conn.execute("""select status from payments where reservation_id=%s
             and not is_duplicate and status in ('refunded','charged_back') limit 1""",
             (session['reservation_id'],)).fetchone()
@@ -200,6 +205,8 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
                                               'console_id': r['console_id'], 'token_hash': security.sha256(token),
                                               'expires_at': r['ends_at']})
         connection = insert(conn, 'session_connections', {'session_id': s['id'], 'ip': ip, 'user_agent': (ua or '')[:300]})
+        if s['first_connected_at'] is None:
+            _event(conn, s['id'], 'initial_stream_pending')
         first_video_wait = s['first_connected_at'] is None and not get_adapter(s['adapter_method']).simulated
         if first_video_wait:
             deadline = n + timedelta(seconds=int(get_settings(conn)['console_reconnect_timeout_seconds']))
@@ -252,6 +259,8 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
                     or current['contract_ends_at'] <= n or current.get('profile_interrupted_at'))
         if rejected:
             _cancel_join_attempt(conn, s, connection['id'], token, n)
+        else:
+            _event(conn, s['id'], 'initial_stream_confirmed')
     # Confirma a limpeza antes de propagar o erro ao cliente.
     if rejected:
         raise conflict('input_revoked', 'Entrada substituída ou sessão encerrada durante a conexão.')

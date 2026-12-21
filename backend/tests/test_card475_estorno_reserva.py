@@ -328,6 +328,89 @@ def test_falha_em_retido_nao_impede_envio_dos_demais(world, freeze, monkeypatch)
     assert estado['status'] == 'completed'
 
 
+def test_dois_joins_sobrepostos_falham_sem_marcar_conexao(world, freeze, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+    from app.gamebridge import AdapterError
+    from app.services import sessions
+    api, rid, _ = _paga(world, freeze, 'doisjoins475')
+    freeze(at(2, 9, 1))
+    worker.tick()
+    worker.tick()
+    iniciado, liberar = Event(), Event()
+    trava, chamadas = Lock(), []
+    real = sessions.get_adapter
+    def adaptador(method):
+        base = real(method)
+        class Falho:
+            def __getattr__(self, name):
+                return getattr(base, name)
+            def start_stream(self, ref, sid):
+                with trava:
+                    chamadas.append(sid)
+                    primeira = len(chamadas) == 1
+                if primeira:
+                    iniciado.set()
+                    assert liberar.wait(10)
+                raise AdapterError('media_unconfirmed', 'falha')
+        return Falho()
+    monkeypatch.setattr(sessions, 'get_adapter', adaptador)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        primeira = pool.submit(api.post, f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+        try:
+            assert iniciado.wait(10)
+            segunda = pool.submit(api.post, f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+            assert segunda.result(timeout=10).status_code == 503
+        finally:
+            liberar.set()
+        assert primeira.result(timeout=10).status_code == 503
+    with tx() as conn:
+        sessao = one(conn, 'select status, first_connected_at from game_sessions where reservation_id=%s', (rid,))
+    assert sessao['status'] == 'ready' and sessao['first_connected_at'] is None
+
+
+def test_join_substituto_bem_sucedido_sobrevive_a_falha_anterior(world, freeze, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+    from app.gamebridge import AdapterError
+    from app.services import sessions
+    api, rid, _ = _paga(world, freeze, 'joinseguro475')
+    freeze(at(2, 9, 1))
+    worker.tick()
+    worker.tick()
+    iniciado, liberar = Event(), Event()
+    trava, chamadas = Lock(), []
+    real = sessions.get_adapter
+    def adaptador(method):
+        base = real(method)
+        class Intercalado:
+            def __getattr__(self, name):
+                return getattr(base, name)
+            def start_stream(self, ref, sid):
+                with trava:
+                    chamadas.append(sid)
+                    primeira = len(chamadas) == 1
+                if primeira:
+                    iniciado.set()
+                    assert liberar.wait(10)
+                    raise AdapterError('media_unconfirmed', 'falha')
+                return base.start_stream(ref, sid)
+        return Intercalado()
+    monkeypatch.setattr(sessions, 'get_adapter', adaptador)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        primeira = pool.submit(api.post, f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+        try:
+            assert iniciado.wait(10)
+            segunda = pool.submit(api.post, f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+            assert segunda.result(timeout=10).status_code == 200
+        finally:
+            liberar.set()
+        assert primeira.result(timeout=10).status_code == 503
+    with tx() as conn:
+        sessao = one(conn, 'select status, first_connected_at from game_sessions where reservation_id=%s', (rid,))
+    assert sessao['status'] == 'active' and sessao['first_connected_at'] is not None
+
+
 def test_estorno_durante_join_que_falha_nao_libera_entrada(world, freeze, monkeypatch):
     from app.gamebridge import AdapterError
     from app.services import sessions
