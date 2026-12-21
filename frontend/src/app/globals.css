@@ -711,6 +711,14 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .play-area.with-support { grid-template-columns: minmax(0, 1fr) 360px; }
 /* WebKit (iPhone/iPad): sem largura explícita, a caixa 16:9 sem conteúdo em fluxo encolhe para quase zero dentro do grid. */
 .play-area > .player { width: 100%; }
+/* No computador, mantenha o vídeo legível sem ocupar toda a janela. */
+.play-area:not(.touch-device):not(:fullscreen) > .player {
+  width: min(calc(100% - 22px), 960px, calc((100dvh - 230px) * 16 / 9));
+  justify-self: center;
+  align-self: start;
+  margin-block: 11px 23px;
+  box-shadow: 0 0 0 10px #292630, 0 12px 0 10px #292630, 0 0 0 11px #484351, 0 12px 0 11px #484351, 0 24px 24px 8px #0008;
+}
 .play-area:fullscreen { background: #000; padding: 12px; align-content: center; }
 .btn:has(.badge-dot) { position: relative; }
 .support-panel { display: flex; flex-direction: column; min-height: 0; max-height: 100%; border-radius: 14px; border: 1px solid rgba(41, 214, 240, .35);
@@ -1571,7 +1579,6 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .play-rail-button > span { position: absolute; z-index: 5; left: 54px; top: 50%; transform: translateY(-50%); padding: 6px 10px; border: 1px solid #444; border-radius: 8px; background: #000e; color: #fff; font-size: 13px; white-space: nowrap; opacity: 0; pointer-events: none; }
 .play-rail-button:hover > span, .play-rail-button:focus-visible > span { opacity: 1; }
 .play-rail-button .badge-dot { position: absolute; top: 2px; right: 2px; }
-@media (min-width: 1920px) { .play-stage .play-area:not(:fullscreen) { grid-template-columns: minmax(0, 1fr) 360px; } }
 @media (max-width: 600px) { .play-stage { flex-direction: column-reverse; } .play-stage .play-area { width: 100%; } .play-rail { flex-direction: row; flex-wrap: wrap; } .play-rail-button.end { margin-top: 0; } .play-rail-button > span { left: 50%; top: auto; bottom: 52px; transform: translateX(-50%); } }
 @media (max-width: 600px) { .play-rail-button > span { position: fixed; left: 50%; top: auto; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100vw - 24px); white-space: normal; } }
 .modal-shell:has(.end-session-content) { width: min(380px, calc(100vw - 32px)); }

@@ -18,13 +18,18 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1919, height: 10
     await expect(rail.getByRole('button', { name: 'Ver comandos' })).toBeVisible();
     const player = page.locator('.player');
     const widthBefore = (await player.boundingBox())!.width;
-    if (viewport.width === 1366) expect(widthBefore).toBeGreaterThanOrEqual(987);
-    if (viewport.width === 1536) expect(widthBefore).toBeGreaterThanOrEqual(1151);
+    if (viewport.width === 1366 || viewport.width === 1536) {
+      expect(widthBefore).toBeCloseTo(Math.min(960, (viewport.height - 230) * 16 / 9), 0);
+      const playerBox = (await player.boundingBox())!;
+      const areaBox = (await page.locator('.play-area').boundingBox())!;
+      expect(playerBox.x + playerBox.width / 2).toBeCloseTo(areaBox.x + areaBox.width / 2, 0);
+    }
     if (viewport.width > 600) {
       const railBox = (await rail.boundingBox())!;
       const playerBox = (await player.boundingBox())!;
       expect(railBox.x + railBox.width).toBeLessThanOrEqual(playerBox.x);
-      expect(Math.abs(railBox.y - playerBox.y)).toBeLessThanOrEqual(1);
+      const playerMargin = await player.evaluate(el => parseFloat(getComputedStyle(el).marginTop));
+      expect(Math.abs(railBox.y + playerMargin - playerBox.y)).toBeLessThanOrEqual(1);
       expect(railBox.y).toBeLessThan(viewport.height);
     }
     const support = rail.getByRole('button', { name: /Suporte/ });
