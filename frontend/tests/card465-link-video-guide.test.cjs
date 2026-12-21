@@ -36,17 +36,21 @@ test('Card 465: caminhos dos dois vídeos MP4 limpos e metadados iniciais', () =
   assert.equal(guides.LINK_VIDEO_GUIDES.sony.durationLabel, '15 segundos');
   assert.equal(guides.LINK_VIDEO_GUIDES.sony.title, 'Ver como fazer');
 
-  assert.equal(guides.LINK_VIDEO_GUIDES.app.src, '/assets/videos/vinculo-app.mp4');
+  assert.equal(guides.LINK_VIDEO_GUIDES.app.src, '/assets/videos/vinculo-app.mp4?v=2');
+  assert.equal(guides.LINK_VIDEO_GUIDES.app.fileName, 'vinculo-app.mp4');
   assert.equal(guides.LINK_VIDEO_GUIDES.app.durationSeconds, 42);
   assert.equal(guides.LINK_VIDEO_GUIDES.app.durationLabel, '42 segundos');
   assert.equal(guides.LINK_VIDEO_GUIDES.app.title, 'Ver como fazer');
 
-  // Os dois MP4 limpos aprovados pelo dono estão presentes e possuem cabeçalho ISO BMFF (ftyp).
+  // Os dois MP4 limpos aprovados pelo dono estão presentes, possuem cabeçalho ISO BMFF (ftyp) e faststart (moov antes de mdat).
   for (const key of ['sony', 'app']) {
-    const filePath = path.join(__dirname, '..', 'public', guides.LINK_VIDEO_GUIDES[key].src.replace(/^\//, ''));
+    const filePath = path.join(__dirname, '..', 'public', guides.LINK_VIDEO_GUIDES[key].src.split('?')[0].replace(/^\//, ''));
     assert.equal(fs.existsSync(filePath), true, `arquivo ${filePath} deve existir`);
-    const header = fs.readFileSync(filePath).subarray(4, 8).toString('ascii');
-    assert.equal(header, 'ftyp', `${filePath} deve ser um MP4 válido`);
+    const head = fs.readFileSync(filePath).subarray(0, 65536);
+    assert.equal(head.subarray(4, 8).toString('ascii'), 'ftyp', `${filePath} deve ser um MP4 válido`);
+    const moov = head.indexOf('moov');
+    const mdat = head.indexOf('mdat');
+    assert.ok(moov > 0 && mdat > 0 && moov < mdat, `${filePath} deve estar otimizado com faststart (moov antes de mdat)`);
   }
 });
 

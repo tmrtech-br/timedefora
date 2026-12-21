@@ -35,7 +35,7 @@ export const LINK_VIDEO_GUIDES: Record<LinkVideoKey, LinkVideoGuideConfig> = {
   },
   app: {
     key: 'app',
-    src: '/assets/videos/vinculo-app.mp4',
+    src: '/assets/videos/vinculo-app.mp4?v=2',
     fileName: 'vinculo-app.mp4',
     stepLabel: 'PlayStation App',
     title: 'Ver como fazer',
