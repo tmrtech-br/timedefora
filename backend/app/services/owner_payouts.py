@@ -39,6 +39,14 @@ TEST_ONLY_SETTLEMENT = """(exists (select 1 from payments pt where pt.reservatio
     and not exists (select 1 from payments pt where pt.reservation_id=st.reservation_id
         and not (pt.provider='simulated' or
                  (pt.provider='mercadopago' and coalesce(pt.provider_environment='test', false)))))"""
+# Cupom integral não tem pagamento no provedor: a plataforma custeia o repasse. Não é "pagamento real";
+# só vira obrigação por liberação humana auditada (card 467), que já recusou teste e simulação.
+COUPON_FUNDED_SETTLEMENT = """(exists (select 1 from owner_settlement_decisions dc where dc.settlement_id=st.id
+    and dc.action='release' and dc.origin_classification='coupon')
+    and not exists (select 1 from payments pc where pc.reservation_id=st.reservation_id))"""
+FUNDED_SETTLEMENT = f'(({REAL_SETTLEMENT}) or {COUPON_FUNDED_SETTLEMENT})'
+PAYABLE_SETTLEMENT = f'(({REAL_PAYABLE_SETTLEMENT}) or {COUPON_FUNDED_SETTLEMENT})'
+CANCELLABLE_SETTLEMENT = f'(({LIVE_ORIGIN_SETTLEMENT}) or {COUPON_FUNDED_SETTLEMENT})'
 
 
 class ManualProvider:
@@ -93,7 +101,7 @@ def schedule_due(conn, n=None) -> int:
         select st.id, st.owner_user_id, st.owner_cents, s.ended_at from owner_settlements st
         join game_sessions s on s.id=st.session_id
         where st.status='eligible' and st.owner_cents > 0 and s.ended_at <= %s
-          and {REAL_PAYABLE_SETTLEMENT}
+          and {PAYABLE_SETTLEMENT}
           and not exists (select 1 from owner_payouts p where p.settlement_id=st.id)
         for update of st skip locked''', (n - PAYOUT_DELAY,)).fetchall()
     for st in rows:
@@ -118,7 +126,7 @@ def cancel_stale(conn, n=None, *, settlement_id=None) -> int:
         from owner_settlements st
         where st.id=p.settlement_id and (%s::uuid is null or st.id=%s)
           and p.status in ('scheduled','waiting_destination','awaiting_manual','failed')
-          and (st.status<>'eligible' or st.owner_cents<=0) and {LIVE_ORIGIN_SETTLEMENT}
+          and (st.status<>'eligible' or st.owner_cents<=0) and {CANCELLABLE_SETTLEMENT}
         returning p.id, p.amount_cents, p.settlement_id""", (n, settlement_id, settlement_id)).fetchall()
     for r in cancelled:
         audit_event(conn, 'owner.payout_cancelled', 'owner_payouts', r['id'],
@@ -135,7 +143,7 @@ def cancel_stale(conn, n=None, *, settlement_id=None) -> int:
         where st.id=p.settlement_id and (%s::uuid is null or st.id=%s)
           and st.status='eligible' and st.owner_cents>0
           and p.status in ('scheduled','waiting_destination','awaiting_manual','failed','cancelled')
-          and (p.amount_cents<>st.owner_cents or p.status='cancelled') and {REAL_SETTLEMENT}
+          and (p.amount_cents<>st.owner_cents or p.status='cancelled') and {FUNDED_SETTLEMENT}
         returning p.id, p.amount_cents, p.status""", (n, n, settlement_id, settlement_id)).fetchall()
     for r in adjusted:
         audit_event(conn, 'owner.payout_adjusted', 'owner_payouts', r['id'],
@@ -154,11 +162,11 @@ def dispatch(conn, n=None) -> int:
     # Proprietário cadastrou o destino depois: o repasse volta para a fila de envio.
     conn.execute(f'''update owner_payouts p set status='scheduled', destination_kind=d.kind, destination_masked=d.masked, updated_at=%s
                     from owner_payout_destinations d, owner_settlements st where d.user_id=p.owner_user_id
-                    and st.id=p.settlement_id and p.status='waiting_destination' and {REAL_SETTLEMENT}''', (n,))
+                    and st.id=p.settlement_id and p.status='waiting_destination' and {FUNDED_SETTLEMENT}''', (n,))
     rows = conn.execute(f"""select p.* from owner_payouts p
         join owner_settlements st on st.id=p.settlement_id
         join game_sessions s on s.id=st.session_id
-        where p.status='scheduled' and p.scheduled_for <= %s and s.ended_at <= %s and {REAL_PAYABLE_SETTLEMENT}
+        where p.status='scheduled' and p.scheduled_for <= %s and s.ended_at <= %s and {PAYABLE_SETTLEMENT}
         for update of p skip locked""", (n, n - PAYOUT_DELAY)).fetchall()
     prov = provider(conn)
     for p in rows:
@@ -217,7 +225,7 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
     if p['status'] == 'cancelled':
         raise conflict('payout_cancelled', 'Este repasse foi cancelado porque a apuração mudou.')
     ready = conn.execute(f'''select 1 from owner_settlements st join game_sessions s on s.id=st.session_id
-                            where st.id=%s and s.ended_at <= %s and {REAL_PAYABLE_SETTLEMENT}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY)).fetchone()
+                            where st.id=%s and s.ended_at <= %s and {PAYABLE_SETTLEMENT}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY)).fetchone()
     if not ready:
         raise conflict('payout_unavailable', 'Repasse indisponível: confira a origem do pagamento e o prazo de 24 horas.')
     st = conn.execute('select status, owner_cents from owner_settlements where id=%s for update', (p['settlement_id'],)).fetchone()

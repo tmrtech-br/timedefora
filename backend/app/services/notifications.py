@@ -57,6 +57,10 @@ def _template(conn, code: str, channel: str) -> dict | None:
             'Olá, {nome_usuario}! O destino de repasse foi alterado em {quando}. '
             'Tipo: {tipo}. Destino: {destino}. '
             'Se não foi você, revise as sessões no seu perfil e entre em contato com o suporte imediatamente.'),
+        'owner_settlement_rejected': (
+            'Atualização sobre apuração de repasse',
+            'A apuração da reserva {codigo} foi encerrada sem repasse após revisão da equipe. '
+            'Em caso de dúvida, fale com o suporte.'),
     }
     if code == 'wrong_game_ended' and channel in ('email', 'in_app'):
         body = ('O console não estava com {jogo}, o jogo da sua reserva {codigo}, e não conseguimos corrigir. '

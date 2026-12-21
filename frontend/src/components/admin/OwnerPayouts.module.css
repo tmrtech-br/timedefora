@@ -36,6 +36,60 @@
   grid-column: 1 / -1;
 }
 
+.sectionHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.reasonCell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.reviewActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.modalSummary {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.impactNote {
+  background: rgba(134, 45, 226, 0.12);
+  border: 1px solid rgba(162, 74, 240, 0.28);
+  border-radius: 10px;
+  padding: 12px 14px;
+  color: var(--ink-soft, #d9cbea);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.confirmCheck {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  color: var(--ink, #f4f0ff);
+}
+
+.confirmCheck input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: #c84366;
+}
+
 .root :global(.table th),
 .root :global(.table td) {
   vertical-align: middle;
@@ -66,4 +120,13 @@
   .filters > :nth-child(2) {
     grid-column: 1 / -1;
   }
+}
+
+/* Card 467: nas tabelas de revisão, códigos, valores e cabeçalhos não quebram no meio. */
+@media (min-width: 900px) {
+  .reviewTable :global(.table th),
+  .reviewTable :global(.table td) { padding-left: 6px; padding-right: 6px; }
+  .reviewTable :global(.table th) { white-space: nowrap; letter-spacing: 0; }
+  .reviewTable :global(.table td) { text-align: left; }
+  .reviewTable :global(.table td:nth-child(-n+3)) { white-space: nowrap; }
 }

@@ -23,10 +23,13 @@ def financial(postgres, monkeypatch):
         create table service_incidents (reservation_id uuid, resolved_at timestamptz,
             owner_fault text, owner_approved_cents integer);
         create table cancellation_requests (id uuid, reservation_id uuid, status text, refund_cents integer);
+        create table owner_settlement_decisions (settlement_id uuid, action text,
+            origin_classification text);
         create table owner_settlements (id uuid primary key default gen_random_uuid(),
             session_id uuid, reservation_id uuid unique, owner_user_id uuid,
             base_cents integer, owner_share_bps integer, owner_cents integer,
-            status text, updated_at timestamptz, hold_reason text);
+            status text, updated_at timestamptz, hold_reason text,
+            version integer not null default 1, released_causes text[] not null default '{}');
         create table owner_payouts (id uuid primary key, settlement_id uuid unique,
             owner_user_id uuid, amount_cents integer check (amount_cents>0), status text,
             scheduled_for timestamptz, updated_at timestamptz, last_error text,

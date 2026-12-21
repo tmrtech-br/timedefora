@@ -10,7 +10,8 @@ import DateFilter from '@/components/DateFilter';
 import { BarList, Donut, Gauge, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from '@/components/admin/charts';
 
 type Row = { code: string; status: string; minutes: number; total_cents: number; starts_at: string; game: string; console: string; day: string;
-  seconds_used: number | null; end_reason: string | null; owner_cents: number | null; settlement_status: string | null; payout_status: string | null };
+  seconds_used: number | null; end_reason: string | null; owner_cents: number | null; settlement_status: string | null; payout_status: string | null;
+  settlement_notice?: string | null };
 type Report = { date_from: string; date_to: string; consoles: { id: string; name: string }[]; rows: Row[] };
 const STATUS: Record<string, string> = { confirmed: 'Na fila', active: 'Jogando', completed: 'Concluída', no_show: 'Ausência', cancelled: 'Cancelada',
   needs_resolution: 'Em resolução', refunded: 'Reembolsada' };
@@ -122,6 +123,12 @@ export default function OwnerDashboard() {
       <DataTable limit={10} rows={rep.data?.rows ?? null} error={rep.error?.message} empty="Nenhuma reserva no período."
         cols={[['Reserva', (r) => r.code], ['Jogo', (r) => r.game], ['Console', (r) => r.console], ['Início', (r) => dateTime(r.starts_at)],
           ['Tempo', (r) => `${r.minutes} min`], ['Situação', (r) => STATUS[r.status] ?? r.status], ['Valor', (r) => money(r.total_cents)],
-          ['Meu ganho', (r) => (r.owner_cents != null ? money(r.owner_cents) : '—')]]} /></div>
+          ['Meu ganho', (r) => (
+            r.settlement_status === 'rejected'
+              ? <span className="small muted">{r.settlement_notice ?? 'Apuração encerrada sem repasse após revisão.'}</span>
+              : r.owner_cents != null
+                ? <span>{money(r.owner_cents)}{r.settlement_status === 'held' && r.settlement_notice ? <><br /><small className="muted">{r.settlement_notice}</small></> : null}</span>
+                : '—'
+          )]]} /></div>
   </section>;
 }
