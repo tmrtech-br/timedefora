@@ -198,7 +198,7 @@ def test_unknown_response_stops_replay_after_max_age(dispatch, monkeypatch):
     assert payments._dispatch_refund(f.refund_id) is False
     rf = f.monitor.execute('select * from refunds').fetchone()
     assert rf['status'] == 'processing' and rf['attempt_until'] is None
-    assert 'conciliação' in rf['error'] and rf['completed_at'] is None
+    assert 'equipe deve conferir o estorno' in rf['error'] and rf['completed_at'] is None
     assert f.audits[-1][0] == 'refund.reconciliation_required'
     assert payments.dispatch_refunds(f.pid) == 0
     assert payments._dispatch_refund(f.refund_id) is False

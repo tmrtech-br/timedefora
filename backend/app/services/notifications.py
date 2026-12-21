@@ -39,6 +39,11 @@ def render(template: str, variables: dict, escape: bool) -> str:
 
 
 def _template(conn, code: str, channel: str) -> dict | None:
+    if code == 'refund_resolution' and channel in ('email', 'in_app'):
+        body = ('O reembolso da reserva {codigo} está em análise. '
+                'Entre em contato com o suporte para resolver sua reserva.')
+        return {'subject': 'Reembolso da reserva em análise', 'body_text': body,
+                'body_html': '<p>' + body + '</p><p><a href="{link}">Falar com o suporte</a></p>'}
     # Templates em código para disponibilizar a proteção sem migration/seed em produção.
     # Usam a mesma fila, renderização com escape e identidade dos e-mails transacionais.
     payout_templates = {
