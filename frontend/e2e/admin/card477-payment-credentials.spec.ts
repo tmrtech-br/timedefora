@@ -122,7 +122,7 @@ test.describe('Card 477: Credenciais do Mercado Pago em Parâmetros', () => {
     await expect(confirmBox).toContainText('Permanece DESLIGADO ao salvar');
 
     await page.getByLabel(/Motivo da alteração/i).fill('Troca programada das chaves do Mercado Pago para pré-lançamento');
-    await page.getByLabel(/Código 2FA/i).fill(fakeTotp);
+    await page.getByRole('textbox', { name: 'Dígito 1 de 6' }).fill(fakeTotp);
     await confirmBox.getByRole('checkbox').check();
     await page.getByRole('button', { name: 'Confirmar e salvar chaves' }).click();
 
@@ -191,7 +191,7 @@ test.describe('Card 477: Credenciais do Mercado Pago em Parâmetros', () => {
 
     // Validação local (motivo curto + 2FA incompleto + checkbox desmarcado)
     await page.getByLabel(/Motivo da alteração/i).fill('ok');
-    await page.getByLabel(/Código 2FA/i).fill('110');
+    await page.getByRole('textbox', { name: 'Dígito 1 de 6' }).fill('110');
     await page.getByRole('button', { name: 'Confirmar e salvar chaves' }).click();
     await expect(page.getByText('Informe um motivo com pelo menos 5 caracteres para a auditoria.')).toBeVisible();
     await expect(page.getByText('Informe o código de 6 dígitos do aplicativo autenticador.')).toBeVisible();
@@ -199,7 +199,7 @@ test.describe('Card 477: Credenciais do Mercado Pago em Parâmetros', () => {
 
     // Envia válido localmente e recebe erro 422 do servidor
     await page.getByLabel(/Motivo da alteração/i).fill('Troca autorizada para validação de erro');
-    await page.getByLabel(/Código 2FA/i).fill('110 204');
+    await page.getByRole('textbox', { name: 'Dígito 1 de 6' }).fill('110 204');
     await page.getByLabel('Etapa 2: Confirmação em duas etapas e motivo').getByRole('checkbox').check();
     await page.getByRole('button', { name: 'Confirmar e salvar chaves' }).click();
 

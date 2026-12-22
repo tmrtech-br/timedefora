@@ -1021,7 +1021,6 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .mp-summary-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
 .mp-summary-list li + li { padding-top: 6px; border-top: 1px dashed rgba(255, 255, 255, .08); }
 .mp-mfa-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; align-items: start; }
-.mp-totp-input { letter-spacing: .24em; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; max-width: 220px; }
 .mp-check-line { display: flex; align-items: flex-start; gap: 9px; font-size: 12.5px; color: #e4dff4; cursor: pointer; }
 .mp-check-line input { margin-top: 3px; width: 16px; height: 16px; padding: 0; background: transparent; border: 0; box-shadow: none; accent-color: var(--purple); flex: none; }
 .mp-readonly-note { padding: 12px 14px; border-radius: 10px; border: 1px dashed var(--line2); background: rgba(255, 255, 255, .02); color: var(--muted); font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
@@ -1031,7 +1030,6 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   .mp-creds-panel { padding: 13px; }
   .mp-confirm-box { padding: 12px; }
   .mp-form-grid, .mp-env-choice, .mp-mfa-row { grid-template-columns: minmax(0, 1fr); }
-  .mp-totp-input { max-width: 100%; }
   .mp-creds-panel .row > .btn, .mp-confirm-box .row > .btn { width: 100%; }
 }
 
