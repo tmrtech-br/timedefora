@@ -97,12 +97,18 @@ def test_integration_runs_every_file_once_in_a_single_parallel_job():
     # Um job só (um setup e um arredondamento de minuto), em paralelo dentro do runner.
     assert 'matrix' not in job
     command = re.search(r'(?m)^  INTEGRATION_CMD: (.+)$', workflow).group(1)
-    assert command.startswith('pytest ')
-    # A pasta inteira, sem lista de arquivos nem filtro: nenhum teste fica de fora.
-    assert ' backend/tests ' in command
-    assert not re.search(r'\s(-k|-m|--deselect|--ignore)', command)
+    # Comando inteiro: filtro, --collect-only ou "|| true" deixariam o `CI` verde sem cobrar os testes.
     # loadfile: testes do mesmo arquivo continuam em sequência no mesmo worker.
-    assert '-n logical --dist loadfile' in command
+    assert command == ('pytest -q --tb=short backend/tests -n logical --dist loadfile '
+                       '--durations=15 --junitxml=test-results/integration.xml')
+    assert '      - run: eval "$INTEGRATION_CMD"\n' in job
+    assert 'continue-on-error' not in job
+    # Sem isso o limite é de 6 h: um deadlock prenderia o PR.
+    assert re.search(r'(?m)^    timeout-minutes: 30$', job)
+    for ini in ('backend/pytest.ini', 'pytest.ini'):
+        path = ROOT / ini
+        assert not path.exists() or 'addopts' not in path.read_text(encoding='utf-8')
+    assert 'PYTEST_ADDOPTS' not in workflow
     assert 'pytest-xdist' in (ROOT / 'backend/requirements-dev.txt').read_text(encoding='utf-8')
 
 

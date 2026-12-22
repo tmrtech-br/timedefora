@@ -122,6 +122,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-latest
+    # A rodada leva ~10 min; o padrão do Actions (6 h) deixaria um travamento prender o PR.
+    timeout-minutes: 30
     services:
       postgres:
         image: public.ecr.aws/docker/library/postgres:16
