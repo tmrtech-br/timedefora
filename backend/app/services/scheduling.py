@@ -603,6 +603,20 @@ def check_new_coupon(conn, discount_type: str, value: int, game_id, min_minutes:
                             f'no máximo {timeutil.money(platform_cut(max(prices), share))}.')
 
 
+def coupon_state(coupon: dict, taken: int, now: datetime) -> str:
+    """Estado informado no admin, pelas mesmas condições com que apply_coupon recusa o cupom.
+    `taken` = reservas que ocupam o limite total (usadas ou aguardando pagamento)."""
+    if not coupon['active']:
+        return 'disabled'
+    if coupon['valid_until'] and coupon['valid_until'] <= now:
+        return 'expired'
+    if coupon['max_redemptions'] is not None and taken >= coupon['max_redemptions']:
+        return 'exhausted'
+    if coupon['valid_from'] and coupon['valid_from'] > now:
+        return 'scheduled'
+    return 'active'
+
+
 def apply_coupon(conn, code: str | None, user_id, game_id, minutes: int, price: int,
                  owner_share_bps: int | None = None) -> tuple[dict | None, int]:
     if not code:

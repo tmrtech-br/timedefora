@@ -2173,7 +2173,7 @@ def delete_package(pid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)
 
 class CouponIn(BaseModel):
     code: str
-    description: str = ''
+    description: str = Field(default='', max_length=200)
     discount_type: str
     discount_value: int = Field(gt=0)
     max_redemptions: int | None = Field(default=None, ge=1)
@@ -2190,11 +2190,41 @@ class CouponIn(BaseModel):
         return _must_be_future(v)
 
 
+class CouponPatch(BaseModel):
+    """Só campos que não mudam o preço de reservas existentes: código, tipo, valor, jogo e
+    duração mínima ficam como foram criados."""
+    model_config = ConfigDict(extra='forbid')
+
+    description: str = Field(default='', max_length=200)
+    max_redemptions: int | None = Field(default=None, ge=1)
+    per_user_limit: int = Field(default=1, ge=1)
+    valid_until: datetime | None = None
+    active: bool = True
+
+    @field_validator('valid_until')
+    @classmethod
+    def _future(cls, v):
+        return _must_be_future(v)
+
+
+def _with_coupon_state(row: dict, used: int = 0, pending: int = 0) -> dict:
+    return {**row, 'used': used, 'pending': pending,
+            'state': scheduling.coupon_state(row, used + pending, timeutil.now())}
+
+
+def _coupon_rows(conn, cid: uuid.UUID | None = None) -> list[dict]:
+    rows = all_(conn, '''select c.*, u.used, u.pending from coupons c
+                         cross join lateral (select count(*) filter (where r.status='redeemed') used,
+                                                    count(*) filter (where r.status='reserved') pending
+                                             from coupon_redemptions r where r.coupon_id=c.id) u
+                         where %s::uuid is null or c.id=%s order by c.created_at desc''', (cid, cid))
+    return [_with_coupon_state(row, row['used'], row['pending']) for row in rows]
+
+
 @router.get('/coupons')
 def coupons(p: Principal = Depends(OPERATOR)):
     with tx() as conn:
-        return jsonable(all_(conn, '''select c.*, (select count(*) from coupon_redemptions r where r.coupon_id=c.id and r.status='redeemed') used
-                                      from coupons c order by c.created_at desc'''))
+        return jsonable(_coupon_rows(conn))
 
 
 @router.post('/coupons', status_code=201)
@@ -2203,7 +2233,8 @@ def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
         with tx() as conn:
             with settings_snapshot():   # a validação só lê parâmetros: uma leitura basta
                 scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes)
-            return jsonable(insert(conn, 'coupons', {**body.model_dump(), 'code': body.code.strip().upper(), 'created_by': p.user_id}))
+            row = insert(conn, 'coupons', {**body.model_dump(), 'code': body.code.strip().upper(), 'created_by': p.user_id})
+            return jsonable(_with_coupon_state(row))
     except psycopg.errors.UniqueViolation:
         raise conflict('code_taken', 'Código de cupom já existe.')
     except psycopg.errors.CheckViolation:
@@ -2211,9 +2242,18 @@ def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
 
 
 @router.patch('/coupons/{cid}')
-def patch_coupon(cid: uuid.UUID, body: dict, p: Principal = Depends(ADMIN)):
+def patch_coupon(cid: uuid.UUID, body: CouponPatch, p: Principal = Depends(ADMIN)):
+    data = body.model_dump(exclude_unset=True)
     with tx() as conn:
-        return jsonable(_patch(conn, 'coupons', cid, body, {'description', 'active', 'valid_until', 'max_redemptions'}))
+        before = one(conn, 'select * from coupons where id=%s for update', (cid,))
+        if not before:
+            raise not_found('Cupom não encontrado.')
+        changed = {k: v for k, v in data.items() if before[k] != v}
+        if changed:
+            update(conn, 'coupons', cid, changed)
+            audit_event(conn, 'coupon.updated_by_admin', 'coupons', cid, details=jsonable(
+                {'before': {k: before[k] for k in changed}, 'after': changed}))
+        return jsonable(_coupon_rows(conn, cid)[0])
 
 
 @router.delete('/coupons/{cid}')

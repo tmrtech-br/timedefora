@@ -1,12 +1,71 @@
-"""Cupons no admin: criação sem consulta ao banco por jogo."""
+"""Cupons no admin: estado informado pelo servidor, edição segura e criação sem consulta por jogo."""
 import psycopg
 
 from app.core import timeutil
 from app.core.db import insert, one, tx
 from app.services import scheduling
 
-from conftest import admin_api, at, make_user
+from conftest import admin_api, at, login, make_user, reserve
 from test_repasses import _console_do_dono
+
+
+def _cupom(code, **extra):
+    with tx() as conn:
+        return insert(conn, 'coupons', {'code': code, 'discount_type': 'percent', 'discount_value': 10, **extra})
+
+
+def test_grade_informa_o_estado_de_cada_cupom(world, freeze):
+    api, _ = admin_api('chefe_estado')
+    _cupom('ATIVO')
+    _cupom('DESLIGADO', active=False, valid_until=at(1, 8))
+    _cupom('VENCIDO', valid_until=at(2, 6))
+    _cupom('FUTURO', valid_from=at(3, 8))
+    _cupom('ESGOTADO', max_redemptions=1)
+    player = login(make_user('jogador_estado'))
+    freeze(at(2, 8, 0))
+    assert reserve(player, world, 10, coupon_code='ESGOTADO').status_code == 201
+    rows = {r['code']: r for r in api.get('/admin/coupons').json()}
+    assert {code: r['state'] for code, r in rows.items()} == {
+        'ATIVO': 'active', 'DESLIGADO': 'disabled', 'VENCIDO': 'expired', 'FUTURO': 'scheduled', 'ESGOTADO': 'exhausted'}
+    # Reserva ainda não paga já ocupa o limite (mesma conta da aplicação), mas não é "uso".
+    assert (rows['ESGOTADO']['used'], rows['ESGOTADO']['pending']) == (0, 1)
+
+
+def test_edicao_valida_como_a_criacao_e_fica_auditada(world, freeze):
+    api, chefe = admin_api('chefe_edicao')
+    r = api.post('/admin/coupons', json={'code': 'EDITAR', 'discount_type': 'percent', 'discount_value': 10})
+    assert r.status_code == 201 and (r.json()['state'], r.json()['used'], r.json()['pending']) == ('active', 0, 0)
+    cid = r.json()['id']
+    path = f'/admin/coupons/{cid}'
+    for body in ({'max_redemptions': 0}, {'per_user_limit': 0}, {'per_user_limit': None}, {'active': None},
+                 {'valid_until': at(1, 8).isoformat()}, {'description': 'x' * 201},
+                 {'discount_value': 50}, {'discount_type': 'fixed'}, {'code': 'OUTRO'}, {'game_id': None}):
+        assert api.patch(path, json=body).status_code == 422, body
+    r = api.patch(path, json={'description': 'Lançamento', 'per_user_limit': 3, 'max_redemptions': 5,
+                              'valid_until': at(10, 8).isoformat(), 'active': False})
+    assert r.status_code == 200, r.text
+    assert (r.json()['state'], r.json()['per_user_limit'], r.json()['discount_value']) == ('disabled', 3, 10)
+    r = api.patch(path, json={'valid_until': None, 'max_redemptions': None, 'active': True})
+    assert (r.json()['state'], r.json()['valid_until'], r.json()['max_redemptions']) == ('active', None, None)
+    with tx() as conn:
+        event = one(conn, "select * from audit_logs where action='coupon.updated_by_admin' and record_id=%s order by id desc limit 1", (cid,))
+    assert str(event['actor_user_id']) == str(chefe['id'])
+    assert event['details']['before']['active'] is False and event['details']['after']['active'] is True
+    assert api.patch('/admin/coupons/00000000-0000-0000-0000-000000000000', json={'active': True}).status_code == 404
+    operador, _ = admin_api('operador_cupom', role='operator')
+    assert operador.patch(path, json={'active': False}).status_code == 403
+
+
+def test_edicao_nao_muda_o_preco_de_reserva_existente(world, freeze):
+    api, _ = admin_api('chefe_preco')
+    cid = _cupom('PRECO', discount_value=10)['id']
+    freeze(at(2, 8, 0))
+    r = reserve(login(make_user('jogador_preco')), world, 10, coupon_code='PRECO')
+    assert r.status_code == 201
+    assert api.patch(f'/admin/coupons/{cid}', json={'active': False, 'max_redemptions': 1}).status_code == 200
+    with tx() as conn:
+        res = one(conn, 'select discount_cents, total_cents from reservations where id=%s', (r.json()['id'],))
+    assert (res['discount_cents'], res['total_cents']) == (300, 2700)
 
 
 def test_criar_cupom_fixo_nao_consulta_o_banco_por_jogo(world, monkeypatch):

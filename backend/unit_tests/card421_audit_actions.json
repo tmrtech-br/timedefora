@@ -45,6 +45,7 @@
     "console.tests_cleared": 7,
     "control_adapter.deleted": 7,
     "coupon.deleted": 7,
+    "coupon.updated_by_admin": 7,
     "db.connections_released": 7,
     "feedback.hidden": 7,
     "feedback.unhidden": 7,
