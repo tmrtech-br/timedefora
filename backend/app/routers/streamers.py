@@ -17,11 +17,18 @@ from ..core.errors import conflict, unprocessable
 from ..services import streamer_arts, streamer_commissions, streamer_email, streamers
 from ..services.email_quota import ADDRESS
 from .admin import ADMIN, router
-from .common import DeleteIn, jsonable
+from .common import DeleteIn, Number, jsonable
 from .owner import _pix_key_ok
 
 Platform = Literal['twitch', 'youtube', 'kick', 'instagram', 'tiktok', 'facebook', 'other']
 PixType = Literal['cpf', 'cnpj', 'email', 'phone', 'evp']
+_PIX_ERRORS = {
+    'cpf': 'CPF inválido: informe os 11 números e confira os dígitos verificadores.',
+    'cnpj': 'CNPJ inválido: informe os 14 números e confira os dígitos verificadores.',
+    'email': 'Chave Pix de e-mail inválida: informe um e-mail completo.',
+    'phone': 'Telefone inválido: informe +55, DDD e número.',
+    'evp': 'Chave aleatória inválida: cole os 36 caracteres, com os hífens.',
+}
 
 
 class _StreamerFields(BaseModel):
@@ -54,17 +61,21 @@ class _StreamerFields(BaseModel):
 
     def pix(self) -> tuple[str, str] | None:
         if not self.pix_key:
+            if self.pix_key_type:       # trocar só o tipo era ignorado em silêncio
+                raise unprocessable('invalid_pix_key', 'Informe a chave Pix do tipo escolhido.')
             return None
-        key = _pix_key_ok(self.pix_key, self.pix_key_type) if self.pix_key_type else None
+        if not self.pix_key_type:
+            raise unprocessable('invalid_pix_key', 'Escolha o tipo da chave Pix.')
+        key = _pix_key_ok(self.pix_key, self.pix_key_type)
         if not key:
-            raise unprocessable('invalid_pix_key', 'Informe o tipo e uma chave Pix válida.')
+            raise unprocessable('invalid_pix_key', _PIX_ERRORS[self.pix_key_type])
         return self.pix_key_type, key
 
 
 class StreamerIn(_StreamerFields):
     name: str = Field(min_length=2, max_length=60)
     platforms: list[Platform] = Field(min_length=1, max_length=7)
-    commission_bps: int = Field(ge=0, le=10000)
+    commission_bps: Number = Field(ge=0, le=10000)
     contact: str = Field(default='', max_length=120)
     channel_url: str = Field(default='', max_length=200)
     notes: str = Field(default='', max_length=500)
@@ -77,7 +88,7 @@ class StreamerPatch(_StreamerFields):
     """Campo ausente não muda; `pix_key` vazio apaga a chave."""
     name: str = Field(default=None, min_length=2, max_length=60)
     platforms: list[Platform] = Field(default=None, min_length=1, max_length=7)
-    commission_bps: int = Field(default=None, ge=0, le=10000)
+    commission_bps: Number = Field(default=None, ge=0, le=10000)
     contact: str = Field(default=None, max_length=120)
     channel_url: str = Field(default=None, max_length=200)
     notes: str = Field(default=None, max_length=500)
@@ -89,7 +100,7 @@ class StreamerPatch(_StreamerFields):
 class StreamerPayoutIn(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 
-    expected_amount_cents: int = Field(gt=0, le=2_147_483_647)
+    expected_amount_cents: Number = Field(gt=0, le=2_147_483_647)
     paid_on: date | None = None
     proof_url: str | None = Field(default=None, max_length=500)
     notes: str = Field(default='', max_length=500)
