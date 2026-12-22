@@ -16,7 +16,8 @@ test('Card 383: coluna Conta PSN alinha à esquerda indicador Cloud vinculado co
   // Coluna Conta PSN usa console-psn-cell e StatusPill para status Cloud
   assert.match(consolesSrc, /\['Conta PSN',\s*\(r\)\s*=>/);
   assert.match(consolesSrc, /className="console-psn-cell"/);
-  assert.match(consolesSrc, /<StatusPill status=\{cb\.status\} map=\{CLOUD_STATUS_LABEL\} tone=\{CLOUD_STATUS_TONE\[cb\.status\]\} \/>/);
+  // Card 489 (QA do dono): a célula mostra só o status curto; o detalhe Cloud fica na dica.
+  assert.match(consolesSrc, /title=\{CLOUD_STATUS_LABEL\[cb\.status\]\}>\{cb\.psapp_ready \? 'Vinculada' : 'Sem vínculo'\}/);
 
   // CSS alinha à esquerda o indicador e impede que o pill estique na largura toda da coluna
   assert.match(adminCss, /\.console-psn-cell\s*\{[^}]*align-items:\s*flex-start;[^}]*text-align:\s*left;/);

@@ -2,7 +2,7 @@
 import { useDetectionRefresh } from '@/lib/detectionRefresh';
 import NativeConnection, { nativePayload, useNativeSelection } from '@/components/NativeConnection';
 import Ps5CloudBinding from '@/components/Ps5CloudBinding';
-import { CLOUD_STATUS_LABEL, CLOUD_STATUS_TONE, cloudMissingBanner, unifiedCloudFields, type CloudBindingSummary } from '@/lib/ps5Cloud';
+import { CLOUD_STATUS_LABEL, cloudMissingBanner, unifiedCloudFields, type CloudBindingSummary } from '@/lib/ps5Cloud';
 import { useFeatures } from '@/lib/features';
 import DateFilter from '@/components/DateFilter';
 import ConsoleHours from '@/components/admin/ConsoleHours';
@@ -1090,8 +1090,9 @@ export default function Consoles({ registration = false }: { registration?: bool
         }], ['PlayStation App', (r) => {
           const cb = r.cloud_binding as CloudBindingSummary | undefined;
           if (r.platform_code !== 'PS5' || !cb || cb.status === 'unsupported') return '—';
+          // Célula com o status curto do PlayStation App; o detalhe do vínculo cloud fica na dica.
           return <div className="console-psn-cell">
-            <StatusPill status={cb.status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[cb.status]} />
+            <span className={`pill ${cb.psapp_ready ? 'green' : 'amber'}`} title={CLOUD_STATUS_LABEL[cb.status]}>{cb.psapp_ready ? 'Vinculada' : 'Sem vínculo'}</span>
           </div>;
         }], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos', (r) => <button type="button" className="btn sm console-games" aria-label={`Visualizar jogos cadastrados em ${String(r.name)}`}
           onClick={() => setGamesOf(r as unknown as AdminConsole)}>Visualizar jogos cadastrados</button>],
