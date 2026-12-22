@@ -131,6 +131,13 @@ def test_queries_on_cluster_wide_views_are_limited_to_the_current_database():
     assert 'datname=current_database()' in activity
 
 
+def test_lock_wait_loop_refreshes_the_activity_snapshot():
+    """Sem pg_stat_clear_snapshot o laço relê o mesmo retrato e falha quando a espera demora a aparecer."""
+    source = (ROOT / 'backend/tests/test_aud0014_payout_identity.py').read_text(encoding='utf-8')
+    body = source.split('def test_reset_password_also_locks_user_before_token', 1)[1].split('\ndef ', 1)[0]
+    assert 'pg_stat_clear_snapshot()' in body
+
+
 def test_workflow_keeps_filter_and_gate_protections():
     workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
     changes = workflow.split('\n  changes:\n', 1)[1].split('\n  unit:\n', 1)[0]

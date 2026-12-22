@@ -175,6 +175,8 @@ def test_reset_password_also_locks_user_before_token(monkeypatch):
             while not one(conn, "select 1 from pg_stat_activity where application_name='aud0014-reset-lock' and wait_event_type='Lock' and pg_backend_pid()=any(pg_blocking_pids(pid))"):
                 assert monotonic() < deadline, 'reset não aguardou a trava do usuário'
                 sleep(0.01)
+                # A transação guarda o retrato de pg_stat_activity; sem limpar, o laço nunca vê a espera.
+                conn.execute('select pg_stat_clear_snapshot()')
             conn.execute('update password_reset_tokens set invalidated_at=%s where user_id=%s', (timeutil.now(), user['id']))
         # A invalidação concorrente vence; o reset deve revalidar o token após
         # obter users, sem deadlock nem aceitar o token invalidado.

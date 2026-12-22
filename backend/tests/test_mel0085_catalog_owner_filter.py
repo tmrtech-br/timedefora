@@ -6,6 +6,12 @@ from app.core import timeutil
 from conftest import Api, at, make_user
 
 
+def _genre(conn, name: str, slug: str):
+    # `genres` não é limpa entre testes: outro arquivo do mesmo banco pode já ter criado o slug.
+    return one(conn, """insert into genres(slug, name) values (%s, %s)
+                        on conflict (slug) do update set name=excluded.name returning *""", (slug, name))
+
+
 def _setup_owner_console(conn, *, owner_id, code: str, platform_id, agent_id, rate_cents: int = 100):
     now = timeutil.now()
     c = insert(
@@ -60,8 +66,8 @@ def test_catalog_owner_filter_one_and_multiple_owners_shared_game_and_empty_owne
         c_a = _setup_owner_console(conn, owner_id=owner_a['id'], code='OWN-A1', platform_id=ps5['id'], agent_id=agent_id, rate_cents=100)
         c_b = _setup_owner_console(conn, owner_id=owner_b['id'], code='OWN-B1', platform_id=ps4['id'], agent_id=agent_id, rate_cents=100)
 
-        genre_acao = insert(conn, 'genres', {'name': 'Ação', 'slug': 'acao'})
-        genre_corrida = insert(conn, 'genres', {'name': 'Corrida', 'slug': 'corrida'})
+        genre_acao = _genre(conn, 'Ação', 'acao')
+        genre_corrida = _genre(conn, 'Corrida', 'corrida')
 
         g_only_a = insert(conn, 'games', {'slug': 'jogo-alfa', 'title': 'Jogo Alfa', 'status': 'published', 'is_demo': True, 'min_minutes': 10, 'max_minutes': 120})
         insert(conn, 'game_platforms', {'game_id': g_only_a['id'], 'platform_id': ps5['id']})
