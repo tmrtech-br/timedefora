@@ -1,4 +1,5 @@
 """Confirmação do ambiente do checkout: índice de busca atrasado e credenciais de usuário de teste."""
+from copy import deepcopy
 from datetime import datetime, timezone
 
 import httpx
@@ -100,11 +101,11 @@ def test_test_user_never_turns_live_mode_false_into_live(monkeypatch):
 
 
 @pytest.mark.parametrize('method,excluded', [
-    ('pix', {'credit_card', 'debit_card', 'prepaid_card', 'ticket', 'atm'}),
+    ('pix', {'credit_card', 'debit_card', 'prepaid_card', 'ticket', 'atm', 'digital_currency', 'digital_wallet', 'account_money'}),
     ('card', {'bank_transfer', 'ticket', 'atm'}),
 ])
 def test_checkout_excludes_payment_types_by_method(monkeypatch, method, excluded):
-    """Saldo Mercado Pago (account_money) nunca é excluído: o MP não permite e é aceito pelo negócio."""
+    """Padrão: somente Pix (o saldo Mercado Pago também é pedido como excluído)."""
     monkeypatch.setattr(settings, 'mp_env', 'test')
     monkeypatch.setattr(settings, 'mp_access_token', 'mock')
     sent = {}
@@ -118,6 +119,71 @@ def test_checkout_excludes_payment_types_by_method(monkeypatch, method, excluded
         {'id': 'p', 'amount_cents': 100, 'expires_at': datetime.now(timezone.utc), 'idempotency_key': 'i'},
         {'id': 'r', 'minutes': 10}, 'Jogo', method)
     assert {item['id'] for item in sent['payment_methods']['excluded_payment_types']} == excluded
+
+def checkout_posts(monkeypatch, method, statuses, allow_account_money=False):
+    """Executa o checkout com o Mercado Pago respondendo os status informados, na ordem."""
+    monkeypatch.setattr(settings, 'mp_env', 'test')
+    monkeypatch.setattr(settings, 'mp_access_token', 'mock')
+    posts = []
+
+    def post(url, **kwargs):
+        posts.append((deepcopy(kwargs['json']), kwargs['headers']['X-Idempotency-Key']))
+        status = statuses[len(posts) - 1]
+        return Response({'id': 'pref', 'init_point': 'https://example.invalid', 'live_mode': False}, status)
+
+    monkeypatch.setattr(payment_providers.httpx, 'post', post)
+    provider = MercadoPagoProvider()
+    provider.allow_account_money = allow_account_money
+    provider.create_checkout(
+        {'id': 'p', 'amount_cents': 100, 'expires_at': datetime(2026, 1, 1, 12, 5, tzinfo=timezone.utc),
+         'idempotency_key': 'i'}, {'id': 'r', 'minutes': 10}, 'Jogo', method)
+    return posts
+
+
+def test_pix_code_expires_shortly_after_the_hold(monkeypatch):
+    # O padrão do Mercado Pago é 24 h; o mínimo aceito para Pix é 30 min.
+    [(body, _)] = checkout_posts(monkeypatch, 'pix', [201])
+    assert body['date_of_expiration'] == '2026-01-01T12:36:00.000+00:00'
+    assert body['expiration_date_to'] == '2026-01-01T12:05:00.000+00:00'
+
+
+def test_card_preference_keeps_default_payment_expiry(monkeypatch):
+    [(body, _)] = checkout_posts(monkeypatch, 'card', [201])
+    assert 'date_of_expiration' not in body
+
+
+def excluded_types(body):
+    return {item['id'] for item in body['payment_methods']['excluded_payment_types']}
+
+
+def test_account_money_setting_keeps_balance_available(monkeypatch):
+    [(body, _)] = checkout_posts(monkeypatch, 'pix', [201], allow_account_money=True)
+    assert 'account_money' not in excluded_types(body) and 'bank_transfer' not in excluded_types(body)
+    assert {'credit_card', 'ticket', 'atm'} <= excluded_types(body)
+
+
+def test_refused_balance_exclusion_keeps_the_other_restrictions(monkeypatch, caplog):
+    first, second = checkout_posts(monkeypatch, 'pix', [400, 201])
+    assert excluded_types(first[0]) - excluded_types(second[0]) == {'account_money'}
+    assert second[0]['date_of_expiration'] == first[0]['date_of_expiration']
+    assert first[1] != second[1]
+    assert 'sem a exclusão do saldo' in caplog.text
+
+
+def test_pix_checkout_falls_back_to_the_basic_preference(monkeypatch, caplog):
+    posts = checkout_posts(monkeypatch, 'pix', [400, 400, 201])
+    assert 'sem a validade curta do Pix' in caplog.text
+    assert 'date_of_expiration' not in posts[2][0]
+    assert excluded_types(posts[2][0]) == {'credit_card', 'debit_card', 'prepaid_card', 'ticket', 'atm'}
+    assert len({key for _, key in posts}) == 3
+
+
+@pytest.mark.parametrize('method,statuses', [('pix', [400, 400, 400]), ('card', [400]), ('pix', [500])])
+def test_checkout_refusal_is_still_an_error(monkeypatch, method, statuses):
+    with pytest.raises(AppError) as error:
+        checkout_posts(monkeypatch, method, statuses)
+    assert error.value.code == 'mp_error'
+
 
 @pytest.mark.parametrize('tags, status', [(['test_user'], 200), ([], 500)])
 def test_live_checkout_refuses_unconfirmed_or_test_account_before_post(monkeypatch, tags, status):

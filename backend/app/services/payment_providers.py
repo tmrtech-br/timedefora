@@ -5,7 +5,7 @@ import hmac
 import logging
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, DecimalException
 
 import httpx
@@ -16,6 +16,9 @@ from ..core.errors import AppError
 MP_API = 'https://api.mercadopago.com'
 # A busca de preferências só enxerga a recém-criada alguns segundos depois (cerca de 3 s medidos).
 PREFERENCE_SEARCH_WAITS = (1, 2, 3, 5, 8)
+PIX_EXTRA_EXCLUDED_TYPES = ('digital_currency', 'digital_wallet')   # Mercado Crédito e carteiras digitais
+# O MP exige ao menos 30 min entre a geração do Pix e o vencimento; o cliente pode gerá-lo até o fim da reserva.
+PIX_EXPIRY_AFTER_HOLD = timedelta(minutes=31)
 log = logging.getLogger(__name__)
 MP_STATUS = {'pending': 'pending', 'in_process': 'pending', 'authorized': 'pending', 'approved': 'approved',
              'rejected': 'rejected', 'cancelled': 'cancelled', 'refunded': 'refunded', 'charged_back': 'charged_back',
@@ -51,6 +54,7 @@ class SimulatedProvider:
 
 class MercadoPagoProvider:
     name = 'mercadopago'
+    allow_account_money = False   # parâmetro mp_account_money_enabled, definido pelo checkout
 
     def __init__(self, config=None):
         self.config = config
@@ -101,8 +105,8 @@ class MercadoPagoProvider:
             raise AppError(503, 'mp_live_disabled', 'Pagamentos reais ainda não estão habilitados.')
         if self.environment == 'live' and (self.access_token.startswith('TEST-') or self._is_test_account()):
             raise AppError(503, 'mp_test_account', 'Conta de teste não pode receber pagamentos reais.')
-        excluded = ([{'id': 'credit_card'}, {'id': 'debit_card'}, {'id': 'prepaid_card'}, {'id': 'ticket'}, {'id': 'atm'}] if method == 'pix'
-                    else [{'id': 'ticket'}, {'id': 'atm'}, {'id': 'bank_transfer'}])
+        excluded = [{'id': t} for t in (('credit_card', 'debit_card', 'prepaid_card', 'ticket', 'atm') if method == 'pix'
+                                        else ('ticket', 'atm', 'bank_transfer'))]
         body = {
             'items': [{'id': str(reservation['id']), 'title': f"timedefora — {game_title} ({reservation['minutes']} min)",
                        'quantity': 1, 'currency_id': 'BRL', 'unit_price': round(payment['amount_cents'] / 100, 2)}],
@@ -116,10 +120,10 @@ class MercadoPagoProvider:
             'payment_methods': {'excluded_payment_types': excluded, 'installments': 1},
             'statement_descriptor': 'TIMEDEFORA',
         }
-        try:
-            r = httpx.post(f'{MP_API}/checkout/preferences', json=body, headers=self._headers(payment['idempotency_key']), timeout=15)
-        except httpx.HTTPError:
-            raise AppError(502, 'mp_unreachable', 'Não foi possível contatar o Mercado Pago.')
+        if method == 'pix':
+            r = self._post_pix_preference(body, payment)
+        else:
+            r = self._post_preference(body, payment['idempotency_key'])
         if r.status_code >= 300:
             raise AppError(502, 'mp_error', f'Mercado Pago recusou a criação do checkout (HTTP {r.status_code}).')
         d = r.json()
@@ -128,6 +132,32 @@ class MercadoPagoProvider:
         else:
             self._verify_preference_mode(str(d['id']), str(payment['id']))
         return {'preference_id': d['id'], 'checkout_url': d['init_point']}
+
+    def _post_pix_preference(self, body: dict, payment: dict):
+        """Tenta a preferência mais restrita; a cada HTTP 400 afrouxa um degrau, para não derrubar a venda."""
+        base = body['payment_methods']['excluded_payment_types']
+        narrow = base + [{'id': t} for t in PIX_EXTRA_EXCLUDED_TYPES]
+        # Sem date_of_expiration o código Pix vale 24 h (expiration_date_to só limita a preferência).
+        short = {**body, 'date_of_expiration': (payment['expires_at'] + PIX_EXPIRY_AFTER_HOLD).isoformat(timespec='milliseconds')}
+        attempts = [('', short, narrow)]
+        if not self.allow_account_money:
+            attempts.insert(0, ('-pix-only', short, narrow + [{'id': 'account_money'}]))
+        attempts.append(('-basic', body, base))
+        for number, (suffix, candidate, excluded) in enumerate(attempts, start=1):
+            candidate = {**candidate, 'payment_methods': {**body['payment_methods'], 'excluded_payment_types': excluded}}
+            r = self._post_preference(candidate, payment['idempotency_key'] + suffix)
+            if r.status_code != 400 or number == len(attempts):
+                return r
+            if suffix == '-pix-only':
+                log.warning('Mercado Pago recusou a 1ª tentativa do checkout Pix (HTTP 400); repetindo sem a exclusão do saldo.')
+            else:
+                log.warning('Mercado Pago recusou o checkout Pix (HTTP 400); repetindo com o corpo básico, sem a validade curta do Pix.')
+
+    def _post_preference(self, body: dict, idempotency_key: str):
+        try:
+            return httpx.post(f'{MP_API}/checkout/preferences', json=body, headers=self._headers(idempotency_key), timeout=15)
+        except httpx.HTTPError:
+            raise AppError(502, 'mp_unreachable', 'Não foi possível contatar o Mercado Pago.')
 
     def _verify_preference_mode(self, preference_id: str, reference: str) -> None:
         # A busca oficial de preferências documenta live_mode; a criação não.
