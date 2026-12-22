@@ -6,11 +6,20 @@ from uuid import UUID
 
 from fastapi import Response
 from psycopg.types.range import Range
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, BeforeValidator, StringConstraints
 
 from ..config import settings
 from ..core.deps import CSRF_COOKIE, SESSION_COOKIE
 from ..core.security import new_token
+
+
+def _not_bool(value):
+    if isinstance(value, bool):      # o Pydantic aceitaria true como 1
+        raise ValueError('numero')
+    return value
+
+
+Number = Annotated[int, BeforeValidator(_not_bool)]
 
 
 class DeleteIn(BaseModel):

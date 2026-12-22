@@ -29,7 +29,7 @@ from ..services import forced_end, legal, notifications, owner_payouts, owner_se
 from ..services.connection_config import ConnectionIn
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, settings_snapshot, without_settings_snapshot
-from .common import DeleteIn, SupportMessageIn, jsonable
+from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_flow, ps5_cloud, title_catalog
 from ..services import catalog as catalog_service
@@ -2182,9 +2182,9 @@ class CouponIn(BaseModel):
     code: str
     description: str = Field(default='', max_length=200)
     discount_type: str
-    discount_value: int = Field(gt=0, le=PG_INT_MAX)
-    max_redemptions: int | None = Field(default=None, ge=1, le=PG_INT_MAX)
-    per_user_limit: int = Field(default=1, ge=1, le=PG_INT_MAX)
+    discount_value: Number = Field(gt=0, le=PG_INT_MAX)
+    max_redemptions: Number | None = Field(default=None, ge=1, le=PG_INT_MAX)
+    per_user_limit: Number = Field(default=1, ge=1, le=PG_INT_MAX)
     min_minutes: int | None = Field(default=None, ge=10, le=PG_INT_MAX)
     game_id: uuid.UUID | None = None
     valid_from: AwareDatetime | None = None
@@ -2204,8 +2204,8 @@ class CouponPatch(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     description: str = Field(default='', max_length=200)
-    max_redemptions: int | None = Field(default=None, ge=1, le=PG_INT_MAX)
-    per_user_limit: int = Field(default=1, ge=1, le=PG_INT_MAX)
+    max_redemptions: Number | None = Field(default=None, ge=1, le=PG_INT_MAX)
+    per_user_limit: Number = Field(default=1, ge=1, le=PG_INT_MAX)
     valid_until: AwareDatetime | None = None
     active: bool = True
 
