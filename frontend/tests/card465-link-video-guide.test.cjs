@@ -31,12 +31,12 @@ const readSrc = (rel) => fs.readFileSync(path.join(__dirname, '../src', rel), 'u
 
 test('Card 465: caminhos dos dois vídeos MP4 limpos e metadados iniciais', () => {
   assert.equal(guides.LINK_VIDEO_DIR, 'frontend/public/assets/videos');
-  assert.equal(guides.LINK_VIDEO_GUIDES.sony.src, '/assets/videos/vinculo-sony.mp4?v=2');
+  assert.equal(guides.LINK_VIDEO_GUIDES.sony.src, '/assets/videos/vinculo-sony.mp4?v=3');
   assert.equal(guides.LINK_VIDEO_GUIDES.sony.durationSeconds, 35);
   assert.equal(guides.LINK_VIDEO_GUIDES.sony.durationLabel, '35 segundos');
   assert.equal(guides.LINK_VIDEO_GUIDES.sony.title, 'Ver como fazer');
 
-  assert.equal(guides.LINK_VIDEO_GUIDES.app.src, '/assets/videos/vinculo-app.mp4?v=3');
+  assert.equal(guides.LINK_VIDEO_GUIDES.app.src, '/assets/videos/vinculo-app.mp4?v=4');
   assert.equal(guides.LINK_VIDEO_GUIDES.app.fileName, 'vinculo-app.mp4');
   assert.equal(guides.LINK_VIDEO_GUIDES.app.durationSeconds, 44);
   assert.equal(guides.LINK_VIDEO_GUIDES.app.durationLabel, '44 segundos');
@@ -51,6 +51,10 @@ test('Card 465: caminhos dos dois vídeos MP4 limpos e metadados iniciais', () =
     const moov = head.indexOf('moov');
     const mdat = head.indexOf('mdat');
     assert.ok(moov > 0 && mdat > 0 && moov < mdat, `${filePath} deve estar otimizado com faststart (moov antes de mdat)`);
+    // Os vídeos têm som: o índice (moov) declara uma faixa de áudio ('soun') em AAC ('mp4a').
+    const index = fs.readFileSync(filePath);
+    assert.ok(index.includes('soun') && index.includes('mp4a'), `${filePath} deve ter faixa de áudio AAC`);
+    assert.ok(index.length < 3 * 1024 * 1024, `${filePath} deve pesar menos de 3 MB`);
   }
 });
 
@@ -159,6 +163,7 @@ test('Card 465: integração nas abas Conta Sony e PlayStation App e no passo 3,
     assert.match(tag, /\bcontrols\b/);
     assert.match(tag, /\bplaysInline\b/);
     assert.doesNotMatch(tag, /\bautoPlay\b/i);
+    assert.doesNotMatch(tag, /\bmuted\b/i);
   }
   assert.match(videoGuide, /\{open && \(/);
   assert.match(videoGuide, /aria-expanded=\{open\}/);
