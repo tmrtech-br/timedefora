@@ -1,0 +1,22 @@
+# Monitor externo de disponibilidade (card 453). Só recursos do plano gratuito.
+# Segredos (ALERT_TO, ALERT_FROM) vão por `wrangler secret put`, nunca neste arquivo.
+name = "timedefora-monitor"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+# Sem endereço público: o Worker só roda pelo cron.
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[send_email]]
+name = "EMAIL"
+
+[[kv_namespaces]]
+binding = "MONITOR_STATE"
+# Trocar pelo id devolvido por `wrangler kv namespace create MONITOR_STATE` (não é segredo).
+id = "PREENCHER_ID_DO_KV"
+
+[observability]
+enabled = true
