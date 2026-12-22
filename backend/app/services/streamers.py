@@ -1,0 +1,274 @@
+"""Card 499: cadastro de streamers, visão financeira e repasse manual por Pix."""
+from __future__ import annotations
+
+import json
+
+from ..core import security, timeutil
+from ..core.db import all_, audit_event, insert, one, update
+from ..core.errors import AppError, conflict, not_found, unprocessable
+from . import owner_payouts, scheduling
+from .settings_store import get_settings
+from .streamer_commissions import PAYABLE
+
+_REFUND_IN_FLIGHT = '''exists (select 1 from refunds rf join payments p on p.id=rf.payment_id
+    where p.reservation_id=st.reservation_id and not p.is_duplicate and rf.status in ('requested','processing'))'''
+# Comissão que já pode ser paga: mesmo prazo de 24 h do repasse do proprietário. Parâmetro: agora - prazo.
+_AVAILABLE = f"""st.status='eligible' and st.amount_cents>0 and s.ended_at <= %(cutoff)s
+    and {PAYABLE} and not {_REFUND_IN_FLIGHT}"""
+
+
+def _cutoff():
+    return timeutil.now() - owner_payouts.PAYOUT_DELAY
+
+
+def _check_commission(conn, bps: int) -> None:
+    limit = 10000 - int(get_settings(conn)['owner_share_bps'])
+    if bps > limit:
+        raise unprocessable('invalid_commission', 'A comissão não pode passar da parte da plataforma '
+                            f'(máximo de {limit / 100:g}%).')
+
+
+def _name_free(conn, name: str, ignore=None) -> None:
+    if one(conn, 'select 1 from streamers where lower(btrim(name))=lower(%s) and (%s::uuid is null or id<>%s)',
+           (name, ignore, ignore)):
+        raise conflict('name_taken', 'Já existe um streamer com este nome.')
+
+
+def _pix_columns(key_type: str | None, key: str | None) -> dict:
+    if not key:
+        return {'pix_key_type': None, 'destination_enc': None, 'destination_masked': None}
+    return {'pix_key_type': key_type, 'destination_enc': security.encrypt(json.dumps({'pix_key': key})),
+            'destination_masked': f'••••{key[-2:]}'}
+
+
+def _check_coupon(conn, coupon: dict, commission_bps: int) -> None:
+    """Mesma regra da criação: desconto + comissão + proprietário não passam do preço."""
+    try:
+        scheduling.check_new_coupon(conn, coupon['discount_type'], coupon['discount_value'], coupon['game_id'],
+                                    coupon['min_minutes'], commission_bps)
+    except AppError as error:
+        raise unprocessable('coupon_exceeds_platform_cut',
+                            f"O cupom {coupon['code']} seria recusado no checkout com essa comissão. {error.message} "
+                            'Reduza a comissão ou desative o cupom.')
+
+
+def _check_active_coupons(conn, streamer_id, commission_bps: int) -> None:
+    for coupon in all_(conn, 'select * from coupons where streamer_id=%s and active', (streamer_id,)):
+        _check_coupon(conn, coupon, commission_bps)
+
+
+def check_coupon_reactivation(conn, coupon: dict) -> None:
+    streamer = one(conn, 'select status, commission_bps from streamers where id=%s for share', (coupon['streamer_id'],))
+    if streamer['status'] == 'archived':
+        raise conflict('streamer_archived', 'Streamer arquivado: reative o cadastro antes de ativar o cupom.')
+    _check_coupon(conn, coupon, streamer['commission_bps'])
+
+
+def public(row: dict) -> dict:
+    return {k: v for k, v in row.items() if k != 'destination_enc'}
+
+
+def create(conn, data: dict, pix: tuple[str, str] | None, by_user) -> dict:
+    _check_commission(conn, data['commission_bps'])
+    _name_free(conn, data['name'])
+    row = insert(conn, 'streamers', {**data, **_pix_columns(*(pix or (None, None))), 'created_by': by_user})
+    audit_event(conn, 'streamer.created', 'streamers', row['id'],
+                details={'commission_bps': row['commission_bps'], 'has_pix': bool(pix)})
+    return public(row)
+
+
+def _lock(conn, streamer_id) -> dict:
+    """Cupons antes do streamer: é a ordem em que a compra com cupom trava as duas linhas."""
+    conn.execute('select id from coupons where streamer_id=%s order by id for update', (streamer_id,)).fetchall()
+    row = one(conn, 'select * from streamers where id=%s for no key update', (streamer_id,))
+    if not row:
+        raise not_found('Streamer não encontrado.')
+    return row
+
+
+def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: bool) -> dict:
+    before = _lock(conn, streamer_id)
+    if 'name' in data:
+        _name_free(conn, data['name'], before['id'])
+    if 'commission_bps' in data and data['commission_bps'] != before['commission_bps']:
+        _check_commission(conn, data['commission_bps'])
+        _check_active_coupons(conn, before['id'], data['commission_bps'])
+    changed = {k: v for k, v in data.items() if before[k] != v}
+    if pix or clear_pix:
+        changed.update(_pix_columns(*(pix or (None, None))))
+    if not changed:
+        return public(before)
+    update(conn, 'streamers', before['id'], changed)
+    status = changed.get('status')
+    action = ('streamer.paused' if status == 'paused' else 'streamer.resumed' if status == 'active'
+              else 'streamer.updated')
+    audit_event(conn, action, 'streamers', before['id'], details={
+        'fields': sorted(k for k in changed if not k.startswith('destination')),
+        'commission_bps': {'before': before['commission_bps'], 'after': changed.get('commission_bps', before['commission_bps'])},
+        'pix_changed': bool(pix or clear_pix)})
+    return public(one(conn, 'select * from streamers where id=%s', (before['id'],)))
+
+
+def remove(conn, streamer_id, reason: str) -> dict:
+    """Sem movimento, apaga (com os cupons nunca usados); com histórico, arquiva e desativa os cupons."""
+    row = _lock(conn, streamer_id)
+    used = one(conn, '''select 1 where exists (select 1 from streamer_commissions where streamer_id=%(id)s)
+        or exists (select 1 from streamer_payouts where streamer_id=%(id)s)
+        or exists (select 1 from coupon_redemptions cr join coupons c on c.id=cr.coupon_id
+                   where cr.streamer_id=%(id)s or c.streamer_id=%(id)s)''', {'id': row['id']})
+    if used:
+        conn.execute('update coupons set active=false where streamer_id=%s', (row['id'],))
+        update(conn, 'streamers', row['id'], {'status': 'archived'})
+        audit_event(conn, 'streamer.archived', 'streamers', row['id'], reason=reason)
+    else:
+        conn.execute('delete from coupons where streamer_id=%s', (row['id'],))
+        conn.execute('delete from streamers where id=%s', (row['id'],))
+        audit_event(conn, 'streamer.deleted', 'streamers', row['id'], reason=reason)
+    return {'ok': True, 'archived': bool(used)}
+
+
+def _coupon_rows(conn, streamer_ids: list) -> dict:
+    out: dict = {sid: [] for sid in streamer_ids}
+    for row in all_(conn, '''select c.*, u.used, u.pending from coupons c
+            cross join lateral (select count(*) filter (where r.status='redeemed') used,
+                                       count(*) filter (where r.status='reserved') pending
+                                from coupon_redemptions r where r.coupon_id=c.id) u
+            where c.streamer_id = any(%s) order by c.active desc, c.created_at desc''', (streamer_ids,)):
+        row['state'] = scheduling.coupon_state(row, row['used'] + row['pending'], timeutil.now())
+        out[row['streamer_id']].append(row)
+    return out
+
+
+def _money(conn, streamer_ids: list) -> dict:
+    zero = {'available_cents': 0, 'pending_cents': 0, 'blocked_cents': 0, 'held_cents': 0, 'paid_cents': 0}
+    out = {sid: dict(zero) for sid in streamer_ids}
+    for row in all_(conn, f'''
+            select st.streamer_id,
+              coalesce(sum(st.amount_cents) filter (where {_AVAILABLE}), 0) available_cents,
+              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and s.ended_at > %(cutoff)s
+                  and not {owner_payouts.TEST_ONLY_SETTLEMENT}), 0) pending_cents,
+              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and s.ended_at <= %(cutoff)s
+                  and not {owner_payouts.TEST_ONLY_SETTLEMENT} and not ({PAYABLE} and not {_REFUND_IN_FLIGHT})), 0) blocked_cents,
+              coalesce(sum(st.amount_cents) filter (where st.status='held'), 0) held_cents,
+              coalesce(sum(st.amount_cents) filter (where st.status='paid'), 0) paid_cents
+            from streamer_commissions st join game_sessions s on s.id=st.session_id
+            where st.streamer_id = any(%(ids)s) group by st.streamer_id''',
+            {'cutoff': _cutoff(), 'ids': streamer_ids}):
+        out[row.pop('streamer_id')] = row
+    return out
+
+
+def _summaries(conn, rows: list[dict]) -> list[dict]:
+    ids = [r['id'] for r in rows]
+    coupons, money = _coupon_rows(conn, ids), _money(conn, ids)
+    out = []
+    for r in rows:
+        mine = coupons[r['id']]
+        live = next((c for c in mine if c['active']), None)
+        usable = bool(live) and r['status'] == 'active' and live['state'] in ('active', 'scheduled')
+        left = (None if usable and live['max_redemptions'] is None
+                else max(0, live['max_redemptions'] - live['used'] - live['pending']) if usable else 0)
+        m = money[r['id']]
+        out.append({**public(r), **m, 'receivable_cents': m['available_cents'] + m['pending_cents'],
+                    'has_active_coupon': usable, 'coupon_code': live['code'] if live else None,
+                    'coupon_state': live['state'] if live else None,
+                    'coupons_used': sum(c['used'] for c in mine), 'coupons_available': left})
+    return out
+
+
+def listing(conn, streamer_id=None, status: str | None = None) -> dict:
+    rows = all_(conn, f'''select * from streamers
+        where (%s::uuid is null or id=%s)
+          and (case when %s::text is null then status<>'archived' or %s::uuid is not null
+                    -- Arquivado com dinheiro em aberto continua na grade e nos totais.
+                    or exists (select 1 from streamer_commissions st
+                               where st.streamer_id=streamers.id and (st.status='held' or (st.status='eligible'
+                                   and not {owner_payouts.TEST_ONLY_SETTLEMENT})))
+               else status=%s end)
+        order by lower(name), id''', (streamer_id, streamer_id, status, streamer_id, status))
+    items = _summaries(conn, rows)
+    keys = ('receivable_cents', 'available_cents', 'pending_cents', 'blocked_cents', 'held_cents', 'paid_cents', 'coupons_used')
+    return {'items': items, 'totals': {k: sum(i[k] for i in items) for k in keys}}
+
+
+def detail(conn, streamer_id) -> dict:
+    row = one(conn, 'select * from streamers where id=%s', (streamer_id,))
+    if not row:
+        raise not_found('Streamer não encontrado.')
+    out = _summaries(conn, [row])[0]
+    out['pix_key'] = None
+    if row['destination_enc']:
+        out['pix_key'] = json.loads(security.decrypt(row['destination_enc']))['pix_key']
+        audit_event(conn, 'streamer.pix_viewed', 'streamers', row['id'])
+    out['coupons'] = _coupon_rows(conn, [row['id']])[row['id']]
+    out['redemptions'] = all_(conn, '''
+        select cr.id, cr.created_at, cr.status redemption_status, cr.discount_cents, cr.streamer_share_bps,
+               c.code coupon_code, r.code reservation_code, r.price_cents, r.total_cents, g.title game,
+               st.id commission_id, st.amount_cents commission_cents, st.status commission_status, st.hold_reason
+        from coupon_redemptions cr
+        join coupons c on c.id=cr.coupon_id
+        join reservations r on r.id=cr.reservation_id
+        join games g on g.id=r.game_id
+        left join streamer_commissions st on st.reservation_id=r.id
+        where cr.streamer_id=%s order by cr.created_at desc, cr.id limit 500''', (row['id'],))
+    out['payouts'] = all_(conn, '''select p.id, p.amount_cents, p.destination_masked, p.paid_on, p.proof_url, p.notes,
+               p.created_at, u.username paid_by_username
+        from streamer_payouts p join users u on u.id=p.paid_by
+        where p.streamer_id=%s order by p.created_at desc limit 500''', (row['id'],))
+    return out
+
+
+def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: str | None, notes: str,
+        idempotency_key: str, by_user) -> dict:
+    """Registra um Pix feito à mão, quitando todas as comissões já liberadas."""
+    streamer = one(conn, 'select * from streamers where id=%s for no key update', (streamer_id,))
+    if not streamer:
+        raise not_found('Streamer não encontrado.')
+    existing = one(conn, 'select * from streamer_payouts where streamer_id=%s and idempotency_key=%s',
+                   (streamer['id'], idempotency_key))
+    if existing:
+        if existing['amount_cents'] != expected_amount_cents:
+            raise conflict('idempotency_conflict', 'Esta chave de idempotência já foi utilizada com outros parâmetros.')
+        return {'ok': True, 'idempotent': True, 'payout': existing}
+    if not streamer['destination_enc']:
+        raise conflict('no_destination', 'Cadastre a chave Pix do streamer antes de registrar o repasse.')
+    rows = all_(conn, f'''select st.id, st.amount_cents from streamer_commissions st
+        join game_sessions s on s.id=st.session_id
+        where st.streamer_id=%(id)s and {_AVAILABLE} order by st.id for update of st''',
+        {'id': streamer['id'], 'cutoff': _cutoff()})
+    total = sum(r['amount_cents'] for r in rows)
+    if not total:
+        raise conflict('nothing_to_pay', 'Não há comissão liberada para repasse.')
+    if total != expected_amount_cents:
+        raise conflict('amount_changed', 'O valor liberado mudou. Atualize a tela e confira antes de pagar.',
+                       current_amount_cents=total)
+    payout = insert(conn, 'streamer_payouts', {
+        'streamer_id': streamer['id'], 'amount_cents': total, 'destination_masked': streamer['destination_masked'],
+        'paid_on': paid_on, 'proof_url': proof_url, 'notes': notes, 'paid_by': by_user,
+        'idempotency_key': idempotency_key})
+    conn.execute('''update streamer_commissions set status='paid', payout_id=%s, version=version+1
+                    where id = any(%s)''', (payout['id'], [r['id'] for r in rows]))
+    audit_event(conn, 'streamer.payout_paid', 'streamer_payouts', payout['id'],
+                details={'streamer_id': str(streamer['id']), 'amount_cents': total, 'commissions': len(rows)})
+    return {'ok': True, 'idempotent': False, 'payout': payout}
+
+
+def prepare_coupon(conn, streamer_id, active: bool) -> int:
+    """Valida o vínculo de um cupom novo e devolve a comissão. Cupom ativo já vencido ou esgotado é desativado."""
+    mine = all_(conn, 'select * from coupons where streamer_id=%s order by id for update', (streamer_id,))
+    streamer = one(conn, 'select * from streamers where id=%s for no key update', (streamer_id,))
+    if not streamer:
+        raise not_found('Streamer não encontrado.')
+    if streamer['status'] == 'archived':
+        raise conflict('streamer_archived', 'Streamer arquivado: reative o cadastro antes de criar cupom.')
+    if active:
+        for c in (c for c in mine if c['active']):
+            taken = one(conn, "select count(*) n from coupon_redemptions where coupon_id=%s and status<>'released'",
+                        (c['id'],))['n']
+            if scheduling.coupon_state(c, taken, timeutil.now()) in ('active', 'scheduled'):
+                raise conflict('streamer_has_active_coupon',
+                               f"Este streamer já tem um cupom ativo ({c['code']}). Desative-o antes.")
+            conn.execute('update coupons set active=false where id=%s', (c['id'],))
+            audit_event(conn, 'coupon.updated_by_admin', 'coupons', c['id'],
+                        details={'before': {'active': True}, 'after': {'active': False}})
+    return streamer['commission_bps']

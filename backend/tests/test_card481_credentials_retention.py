@@ -63,8 +63,13 @@ def test_other_retention_classes_do_not_change():
                    is distinct from public.audit_retention_days(t, a, f)""", (tables, actions)).fetchall()
         assert TABLE in tables
         assert changed
-        # Só a tabela nova muda, sempre para 90 (gatilho saía de 3; rótulos administrativos, de 7).
-        assert {(r['t'], r['after']) for r in changed} == {(TABLE, 90)}
+        # Só as tabelas novas mudam, sempre para 90 (gatilho saía de 3; rótulos administrativos, de 7):
+        # a desta migração e, desde a 127 (card 499), as quatro de streamers.
+        streamer_tables = ('streamers', 'streamer_commissions', 'streamer_commission_decisions', 'streamer_payouts')
+        # Os rótulos streamer.* valem 90 em qualquer tabela; fora deles, só as tabelas citadas mudam.
+        assert {r['after'] for r in changed if r['a'].startswith('streamer.')} == {90}
+        assert {(r['t'], r['after']) for r in changed if not r['a'].startswith('streamer.')} \
+            == {(t, 90) for t in (TABLE, *streamer_tables)}
         assert {r['before'] for r in changed if r['a'] in ('INSERT', 'UPDATE', 'DELETE')} == {3}
         assert {r['before'] for r in changed} == {3, 7}
 

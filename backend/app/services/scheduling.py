@@ -579,14 +579,15 @@ def highest_offer_cents(conn, games: list[dict], lowest: int) -> int | None:
     return highest
 
 
-def check_new_coupon(conn, discount_type: str, value: int, game_id, min_minutes: int | None) -> None:
+def check_new_coupon(conn, discount_type: str, value: int, game_id, min_minutes: int | None,
+                     commission_bps: int = 0) -> None:
     """Recusa na criação o cupom que ultrapassa a parte da plataforma (a aplicação confere o preço real)."""
     st = get_settings(conn)
-    share = int(st['owner_share_bps'])
+    share = int(st['owner_share_bps']) + commission_bps     # card 499: a comissão também sai da plataforma
     if discount_type == 'percent':
         if value * 100 > 10000 - share:
             raise unprocessable('invalid_coupon', 'O desconto não pode ser maior que a parte da plataforma: '
-                                f'no máximo {(10000 - share) // 100}%.')
+                                f'no máximo {max(0, 10000 - share) // 100}%.')
         return
     if discount_type != 'fixed':
         return
@@ -635,11 +636,21 @@ def apply_coupon(conn, code: str | None, user_id, game_id, minutes: int, price: 
         raise unprocessable('invalid_coupon', 'Cupom esgotado.')
     if mine >= c['per_user_limit']:
         raise unprocessable('invalid_coupon', 'Você já utilizou este cupom.')
+    commission_bps = 0
+    if c.get('streamer_id'):
+        streamer = conn.execute('select status, commission_bps from streamers where id=%s for share',
+                                (c['streamer_id'],)).fetchone()
+        if streamer['status'] != 'active':
+            raise unprocessable('invalid_coupon', 'Cupom inválido ou expirado.')
+        commission_bps = streamer['commission_bps']
+        c = {**c, 'streamer_share_bps': commission_bps}
     disc = price * c['discount_value'] // 100 if c['discount_type'] == 'percent' else c['discount_value']
     disc = min(price, disc)
-    if owner_share_bps is not None and disc > platform_cut(price, owner_share_bps):
-        raise unprocessable('invalid_coupon', 'Cupom não pode ser usado neste pacote: o desconto é maior que a parte da '
-                            f'plataforma (máximo de {timeutil.money(platform_cut(price, owner_share_bps))}).')
+    if owner_share_bps is not None or c.get('streamer_id'):
+        cut = platform_cut(price, owner_share_bps or 0) - (price * commission_bps + 5000) // 10000
+        if disc > cut:
+            raise unprocessable('invalid_coupon', 'Cupom não pode ser usado neste pacote: o desconto é maior que a parte da '
+                                f'plataforma (máximo de {timeutil.money(max(0, cut))}).')
     return c, disc
 
 
@@ -744,7 +755,8 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     insert(conn, 'reservation_holds', {'reservation_id': r['id'], 'expires_at': r['hold_expires_at']})
     if coupon:
         insert(conn, 'coupon_redemptions', {'coupon_id': coupon['id'], 'user_id': user.user_id, 'reservation_id': r['id'],
-                                            'discount_cents': discount})
+                                            'discount_cents': discount, 'streamer_id': coupon.get('streamer_id'),
+                                            'streamer_share_bps': coupon.get('streamer_share_bps')})
     cancel_doc = conn.execute("select id, version, title, body from policy_documents where kind='cancellation' and is_current").fetchone()
     if cancel_doc:
         legal.record_acceptance(conn, user.user_id, cancel_doc, 'checkout', ip, reservation_id=r['id'])
@@ -970,6 +982,9 @@ def release_reservation(conn, r: dict, new_status: str, reason: str, by_user=Non
     conn.execute("update reservation_holds set released_at=coalesce(released_at,%s), release_reason=coalesce(release_reason,'cancelled') where reservation_id=%s", (n, r['id']))
     conn.execute("update coupon_redemptions set status='released' where reservation_id=%s and status='reserved'", (r['id'],))
     conn.execute("update payments set status='cancelled' where reservation_id=%s and status in ('created','pending')", (r['id'],))
+    if r.get('rescheduled_from'):
+        from . import streamer_commissions
+        streamer_commissions.refresh(conn, r['id'])     # card 499: a remarcação caiu sem ser jogada
     recompute_queue(conn, r['console_id'])
     compact_queue(conn, r['console_id'])
 

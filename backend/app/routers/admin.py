@@ -25,7 +25,7 @@ from ..core.errors import AppError, bad_request, conflict, forbidden, not_found,
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
+from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, settings_snapshot, without_settings_snapshot
@@ -2186,6 +2186,7 @@ class CouponIn(BaseModel):
     valid_from: AwareDatetime | None = None
     valid_until: AwareDatetime | None = None
     active: bool = True
+    streamer_id: uuid.UUID | None = None     # card 499: cupom de parceria
 
     @field_validator('valid_until')
     @classmethod
@@ -2216,7 +2217,8 @@ def _with_coupon_state(row: dict, used: int = 0, pending: int = 0) -> dict:
 
 
 def _coupon_rows(conn, cid: uuid.UUID | None = None) -> list[dict]:
-    rows = all_(conn, '''select c.*, u.used, u.pending from coupons c
+    rows = all_(conn, '''select c.*, u.used, u.pending, sm.name streamer_name from coupons c
+                         left join streamers sm on sm.id=c.streamer_id
                          cross join lateral (select count(*) filter (where r.status='redeemed') used,
                                                     count(*) filter (where r.status='reserved') pending
                                              from coupon_redemptions r where r.coupon_id=c.id) u
@@ -2230,15 +2232,26 @@ def coupons(p: Principal = Depends(OPERATOR)):
         return jsonable(_coupon_rows(conn))
 
 
+def _require_finance(p: Principal, streamer_id) -> None:
+    """Cupom de streamer gera comissão: exige também o menu Financeiro (card 499)."""
+    if streamer_id and not is_allowed(p.permissions, menu_key('financeiro')):
+        raise forbidden()
+
+
 @router.post('/coupons', status_code=201)
 def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
+    _require_finance(p, body.streamer_id)
     try:
         with tx() as conn:
+            commission = streamers.prepare_coupon(conn, body.streamer_id, body.active) if body.streamer_id else 0
             with settings_snapshot():   # o snapshot cobre só a validação, que lê parâmetros e não os grava
-                scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes)
+                scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes,
+                                            commission)
             row = insert(conn, 'coupons', {**body.model_dump(), 'code': body.code.strip().upper(), 'created_by': p.user_id})
             return jsonable(_with_coupon_state(row))
-    except psycopg.errors.UniqueViolation:
+    except psycopg.errors.UniqueViolation as error:
+        if error.diag.constraint_name == 'coupons_streamer_active_uidx':
+            raise conflict('streamer_has_active_coupon', 'Este streamer já tem um cupom ativo.')
         raise conflict('code_taken', 'Código de cupom já existe.')
     except psycopg.errors.CheckViolation:
         raise unprocessable('validation_error', 'Cupom inválido (código A-Z/0-9, percentual até 100).')
@@ -2247,22 +2260,30 @@ def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
 @router.patch('/coupons/{cid}')
 def patch_coupon(cid: uuid.UUID, body: CouponPatch, p: Principal = Depends(ADMIN)):
     data = body.model_dump(exclude_unset=True)
-    with tx() as conn:
-        before = one(conn, 'select * from coupons where id=%s for update', (cid,))
-        if not before:
-            raise not_found('Cupom não encontrado.')
-        changed = {k: v for k, v in data.items() if before[k] != v}
-        if changed:
-            update(conn, 'coupons', cid, changed)
-            audit_event(conn, 'coupon.updated_by_admin', 'coupons', cid, details=jsonable(
-                {'before': {k: before[k] for k in changed}, 'after': changed}))
-        return jsonable(_coupon_rows(conn, cid)[0])
+    try:
+        with tx() as conn:
+            before = one(conn, 'select * from coupons where id=%s for update', (cid,))
+            if not before:
+                raise not_found('Cupom não encontrado.')
+            _require_finance(p, before['streamer_id'])
+            changed = {k: v for k, v in data.items() if before[k] != v}
+            if changed.get('active') and before['streamer_id']:
+                streamers.check_coupon_reactivation(conn, before)
+            if changed:
+                update(conn, 'coupons', cid, changed)
+                audit_event(conn, 'coupon.updated_by_admin', 'coupons', cid, details=jsonable(
+                    {'before': {k: before[k] for k in changed}, 'after': changed}))
+            return jsonable(_coupon_rows(conn, cid)[0])
+    except psycopg.errors.UniqueViolation:
+        raise conflict('streamer_has_active_coupon', 'Este streamer já tem um cupom ativo.')
 
 
 @router.delete('/coupons/{cid}')
 def delete_coupon(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
     try:
         with tx() as conn:
+            row = one(conn, 'select streamer_id from coupons where id=%s', (cid,))
+            _require_finance(p, row and row['streamer_id'])
             if not conn.execute('delete from coupons where id=%s', (cid,)).rowcount:
                 raise not_found('Cupom não encontrado.')
             audit_event(conn, 'coupon.deleted', 'coupons', cid, reason=body.reason)
@@ -2400,6 +2421,7 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTask
         if r['status'] == 'needs_resolution':
             conn.execute("update reservations set status='cancelled', cancel_reason=%s, cancelled_by=%s, cancelled_at=%s where id=%s",
                          (body.reason, p.user_id, timeutil.now(), rid))
+            owner_settlements.refresh(conn, rid)
         else:
             scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
         pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (rid,))
@@ -2718,7 +2740,8 @@ def _record_incident_resolution(conn, iid, i, body, compensation, owned):
           owner_fault=%s, owner_approved_cents=%s where id=%s
     ''', (timeutil.now(), compensation, body.compensation_notes, body.owner_fault if owned else None,
           body.owner_approved_cents if owned else None, iid))
-    if owned:
+    # Também em console da plataforma: a comissão do streamer depende do incidente resolvido (card 499).
+    if i['reservation_id']:
         owner_settlements.refresh(conn, i['reservation_id'])
     audit_event(conn, 'incident.resolved', 'service_incidents', iid, reason=body.compensation_notes,
                 details={'compensation': compensation, 'owner_fault': body.owner_fault})
@@ -4235,3 +4258,4 @@ def owner_payout_paid(pid: uuid.UUID, body: PayoutPaidIn, p: Principal = Depends
 
 # ================================================================== simulador de pagamentos
 from . import payment_lab  # noqa: E402,F401  (registra as rotas /admin/payment-lab no router acima)
+from . import streamers as streamer_routes  # noqa: E402,F401  (card 499: rotas /admin/streamers)
