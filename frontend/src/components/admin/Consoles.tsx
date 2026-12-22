@@ -1102,7 +1102,8 @@ export default function Consoles({ registration = false }: { registration?: bool
             { id: 'view', label: 'Ver', execute: () => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`))) },
             { id: 'edit', label: 'Editar', execute: () => openEdit(String(r.id)) },
             ...(isSuperadmin ? [{ id: 'release', label: 'Liberar console', execute: () => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) }) }] : []),
-            { id: 'delete', label: 'Excluir', execute: () => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) }) },
+            // Console de proprietário: a equipe só consulta; quem exclui é o dono (o servidor também recusa).
+            ...(r.owner_user_id ? [] : [{ id: 'delete', label: 'Excluir', execute: () => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) }) }]),
           ];
           const menu = (cloudAction: DropdownActionItem | null) => <DropdownActions label={`Ações de ${String(r.name)}`} disabled={busy} actions={cloudAction ? [...actions, cloudAction] : actions} />;
           const eligible = isSuperadmin && canHaveCloudSuspension(r as { platform_code?: unknown; connection?: Partial<Conn> | null });
@@ -1121,7 +1122,7 @@ export default function Consoles({ registration = false }: { registration?: bool
         onClose={() => { setSel(null); setDetail(null); setCreating(false); }}>
         <AdminConsoleWizard key={detail?.id ?? 'novo'} c={detail && detail.id === sel ? detail : null} onboarding={onboarding} publication={!registration}
           onCreated={(created) => { list.reload(); setOnboarding(true); setSel(created.id); setDetail(created); setCreating(false); }}
-          onChange={() => { if (detail) load(detail.id); list.reload(); }} onDelete={detail ? () => askDelete(detail) : undefined} />
+          onChange={() => { if (detail) load(detail.id); list.reload(); }} onDelete={detail && !detail.owner_user_id ? () => askDelete(detail) : undefined} />
       </Modal>}
       {delC && (
         <Modal title="Excluir console" onClose={() => setDelC(null)}>

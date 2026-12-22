@@ -1194,9 +1194,12 @@ def _release_agent_connection(ref) -> None:
 @router.delete('/consoles/{cid}')
 def delete_console(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        c = one(conn, 'select id from consoles where id=%s and deleted_at is null for update', (cid,))
+        c = one(conn, 'select id, owner_user_id from consoles where id=%s and deleted_at is null for update', (cid,))
         if not c:
             raise not_found('Console não encontrado.')
+        if c['owner_user_id'] is not None:
+            # Console de proprietário: só ele exclui (/owner/consoles/{id}). A equipe consulta, aprova e usa manutenção.
+            raise forbidden(OWNER_CONSOLE_MESSAGE)
         if one(conn, "select 1 from game_sessions where console_id=%s and status in ('ready','active')", (cid,)):
             raise conflict('active_session', 'Não é possível excluir: há uma sessão de jogo ativa neste console.')
         fut = _future_paid(conn, console_id=cid)
