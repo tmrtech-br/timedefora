@@ -359,7 +359,7 @@ def release(grant, *, confirmed, preparation=None):
             # Recibo, liberação de recursos e fence do preparo são atômicos.
             # Uma tentativa posterior já reivindicada mantém sua própria trava.
             conn.execute('''update console_preparations set attempt_until=null
-                where reservation_id=%s and console_id=%s and attempts=%s''',
+                where reservation_id=%s and console_id=%s and attempts=%s and attempt_until is not null''',
                 (preparation['reservation_id'], grant['console_id'], preparation['attempts']))
         conn.execute("update global_settings set value=value-%s where key='_operational_active_leases'",
                      (grant['console_id'],))
