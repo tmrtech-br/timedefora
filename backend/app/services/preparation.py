@@ -447,9 +447,11 @@ def _ensure_now(reservation_id) -> str:
     finally:
         # Release only our fence, including unexpected exceptions. A persisted
         # cloud pause or a newer attempt belongs to a different lifecycle.
+        # Sem trava a soltar, não escrever: o UPDATE vazio numa linha pronta dispara o gatilho do aparelho
+        # físico, que pede o console com o preparo preso (ordem inversa de quem prepara) → deadlock.
         with tx() as conn:
             conn.execute('''update console_preparations set attempt_until=null
-                where id=%s and attempts=%s and not
+                where id=%s and attempts=%s and attempt_until is not null and not
                   (coalesce(last_message, '') like %s and attempt_until>clock_timestamp())''',
                 (*attempt, CLOUD_PAUSED + '%'))
 
