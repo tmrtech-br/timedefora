@@ -1206,7 +1206,17 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
             if not cur:
                 info['last_free_minutes'] = _longest_free_from_data(c, nxt, setup, lead, maximum, hours, get_busy())
                 info['messages'].append(f"Próxima disponibilidade: {timeutil.fmt(nxt['starts_at'])}.")
-        if platform_rate:
+        # Tempo cobrado por minuto (plataforma ou proprietário): a tela aceita qualquer inteiro do intervalo;
+        # a lista de pacotes é só uma amostra de durações.
+        owner_rate = rates_by_console.get(c['id']) if offers and c['owner_user_id'] is not None else None
+        queue_cap = maximum if platform_rate else None
+        queue_floor = MINIMUM_BOOKING_MINUTES
+        if owner_rate:
+            queue_cap = 0
+            if not owner_rate['paused'] and owner_rate['min_minutes'] is not None:
+                queue_floor = max(queue_floor, game['min_minutes'], owner_rate['min_minutes'])
+                queue_cap = min(game['max_minutes'], owner_rate['max_minutes'], 480)
+        if queue_cap is not None:
             longest = 0
             if day_end > day_start:
                 for window in windows:
@@ -1216,9 +1226,12 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
                         continue
                     day_window = {'starts_at': max(window['starts_at'], day_start),
                                   'ends_at': min(window['ends_at'], day_end)}
-                    longest = _longest_free_from_data(c, day_window, setup, day_lead, maximum, hours, get_busy(), longest, bonus)
-                    if longest == maximum:
+                    longest = _longest_free_from_data(c, day_window, setup, day_lead, queue_cap, hours, get_busy(), longest, bonus)
+                    if longest >= queue_cap:
                         break
+            if owner_rate:
+                info['queue_min_minutes'] = queue_floor
+                longest = longest if longest >= queue_floor else 0
             info['queue_max_minutes'] = longest
         # A disponibilidade usa os mesmos intervalos para todas as durações.
         queue_windows = []
@@ -1233,7 +1246,6 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
             start = _ceil_minute(max(start, day_lead))
             if start < end:
                 queue_windows.append((start, end))
-        owner_rate = rates_by_console.get(c['id']) if offers and c['owner_user_id'] is not None else None
         busy_all = get_busy() if queue_windows else []
         for o in offers:
             minutes = o['minutes']

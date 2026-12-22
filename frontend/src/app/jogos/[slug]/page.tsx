@@ -25,7 +25,7 @@ import styles from './game-detail.module.css';
 type ConsoleAvail = { console_id: string; console_name: string; owner_label?: string | null; messages: string[]; queue_size: number; playing_now: string | null;
   current_window: { starts_at: string; ends_at: string; remaining_minutes: number } | null; next_window: { starts_at: string } | null;
   scheduled_windows?: { starts_at: string; ends_at: string }[];
-  last_free_minutes?: number; queue_max_minutes?: number; packages: { minutes: number; price_cents: number; fits: boolean; estimated_start_at: string | null; estimated_end_at: string | null }[];
+  last_free_minutes?: number; queue_min_minutes?: number; queue_max_minutes?: number; packages: { minutes: number; price_cents: number; fits: boolean; estimated_start_at: string | null; estimated_end_at: string | null }[];
   queue: QueueItem[] };
 type Detail = G & { rate_cents_per_minute: number; description: string; age_rating: string | null; requirements: string; min_minutes: number; max_minutes: number;
   packages: { minutes: number; price_cents: number; promotion: boolean }[]; availability: { server_time: string; notice: string; consoles: ConsoleAvail[] };
@@ -101,11 +101,14 @@ export default function GamePage() {
   const activeQueueDate = queueDate || todayDate;
   const maximum = Math.max(0, ...(g?.availability.consoles.map((c) => c.queue_max_minutes || 0) ?? []));
   const packageMinutes = [...new Set(g?.availability.consoles.flatMap((c) => c.packages.filter((p) => p.fits && validBookingMinutes(p.minutes)).map((p) => p.minutes)) ?? [])].sort((a, b) => a - b);
-  const hasQueueMax = Boolean(g?.availability.consoles.some((c) => c.queue_max_minutes !== undefined));
-  const byMinute = Boolean(g?.rate_cents_per_minute && hasQueueMax);
+  // Todos os consoles cobram por minuto (plataforma ou proprietário): campo livre em vez da lista de pacotes.
+  const byMinute = Boolean(g?.availability.consoles.length && g.availability.consoles.every((c) => c.queue_max_minutes !== undefined));
+  const ownerRated = Boolean(g?.availability.consoles.some((c) => c.queue_min_minutes !== undefined));
+  const queueFloors = g?.availability.consoles.filter((c) => c.queue_max_minutes).map((c) => c.queue_min_minutes ?? MINIMUM_BOOKING_MINUTES) ?? [];
+  const minimum = queueFloors.length ? Math.min(...queueFloors) : MINIMUM_BOOKING_MINUTES;
   const enteredMinutes = Number(minutes);
   const queueMinutesValid = validBookingMinutes(enteredMinutes)
-    && (byMinute ? enteredMinutes <= maximum : packageMinutes.includes(enteredMinutes));
+    && (byMinute ? enteredMinutes >= minimum && enteredMinutes <= maximum : packageMinutes.includes(enteredMinutes));
   const selectedMinutes = mode === 'queue' ? (queueMinutesValid ? enteredMinutes : 0) : mode === 'scheduled' && scheduledValid ? scheduledMinutes : 0;
   const quoteKey = mode && Number.isSafeInteger(selectedMinutes) && selectedMinutes > 0
     ? new URLSearchParams({
@@ -170,7 +173,7 @@ export default function GamePage() {
     </section>}
     <div role="status" aria-label="Carregando disponibilidade"><Skeleton h={240} /></div>
   </div>;
-  const total = quote?.available ? quote.price_cents : byMinute && selectedMinutes > 0
+  const total = quote?.available ? quote.price_cents : byMinute && !ownerRated && selectedMinutes > 0
     ? g.rate_cents_per_minute * selectedMinutes : undefined;
   const rate = total !== undefined && selectedMinutes > 0 ? total / selectedMinutes : undefined;
   const artwork = [g.cover_url, g.banner_url].find((url) => url && !failedArt.includes(url));
@@ -249,9 +252,9 @@ export default function GamePage() {
                   value={activeQueueDate}
                   onChange={(date) => { setQueueDate(!date || date === todayDate ? '' : date); setMinutes(''); }} />
                 <Field label="Quantidade de minutos"
-                  hint={byMinute ? (maximum > 0 ? `De 10 a ${maximum.toLocaleString('pt-BR')} minutos.` : '0 minutos disponíveis neste dia.') : undefined}
+                  hint={byMinute ? (maximum > 0 ? `De ${minimum} a ${maximum.toLocaleString('pt-BR')} minutos.` : '0 minutos disponíveis neste dia.') : undefined}
                   error={mode === 'queue' && minutes && !queueMinutesValid ? (enteredMinutes < MINIMUM_BOOKING_MINUTES ? MINIMUM_DURATION_MESSAGE : 'Informe uma quantidade inteira de minutos disponível.') : undefined}>
-                  {byMinute ? <input type="number" inputMode="numeric" min={MINIMUM_BOOKING_MINUTES} max={maximum} step={1} disabled={!maximum} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+                  {byMinute ? <input type="number" inputMode="numeric" min={minimum} max={maximum} step={1} disabled={!maximum} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
                     : <select disabled={!packageMinutes.length} value={minutes} onChange={(e) => setMinutes(e.target.value)}>
                       <option value="">Escolha uma duração</option>
                       {packageMinutes.map((value) => <option key={value} value={value}>{minutesLabel(value)}</option>)}
