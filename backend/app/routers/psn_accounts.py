@@ -385,6 +385,17 @@ def _deny_owner_account(account_id: uuid.UUID, p: Principal = Depends(ADMIN)) ->
 OWNER_ACCOUNT_READ_ONLY = [Depends(_deny_owner_account)]
 
 
+def _moderate_owner_account(conn, account_id, owner_user_id, p: Principal, action: str | None) -> None:
+    """Única exceção ao "só consulta": o superadministrador desativa, reativa ou recupera a conta do proprietário
+    (conter incidente e destravar conta desativada). `action` None = qualquer outra escrita. Fica auditado."""
+    if not owner_program.is_active_owner(conn, owner_user_id):
+        return
+    if action is None or not p.has('superadmin'):
+        raise forbidden('Esta conta PSN é do proprietário. A equipe só pode consultar.')
+    audit_event(conn, 'psn.account_owner_moderated', 'psn_accounts', account_id,
+                details={'action': action, 'owner_user_id': str(owner_user_id)})
+
+
 @router.get('')
 def list_accounts(p: Principal = Depends(OPERATOR)):
     with tx() as conn:
@@ -533,7 +544,7 @@ def create_account(body: NewAccount, p: Principal = Depends(ADMIN)):
         return _public_account(row)
 
 
-@router.patch('/{account_id}', dependencies=OWNER_ACCOUNT_READ_ONLY)
+@router.patch('/{account_id}')
 def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = Depends(ADMIN)):
     values = body.model_dump(exclude_unset=True, exclude_none=True)
     if 'status' in values and values['status'] not in ('disabled', 'pending'):
@@ -543,8 +554,10 @@ def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = De
         if len(values['label']) < 2:
             raise unprocessable('invalid_label', 'Informe um rótulo com pelo menos dois caracteres.')
     target = lease = None
-    with tx() as conn:
+    with tx(getattr(p, 'user_id', None)) as conn:
         row = _account(conn, account_id, lock=True, allow_operation='status' in values)
+        _moderate_owner_account(conn, account_id, row.get('owner_user_id'), p,
+                                values['status'] if set(values) == {'status'} else None)
         if 'label' in values and values['label'] != row['label']:
             if one(conn, 'select 1 from psn_accounts where agent_id=%s and lower(label)=lower(%s) and id<>%s',
                    (row['agent_id'], values['label'], account_id)):
@@ -568,8 +581,12 @@ def _save_account_change(conn, account_id, values):
     return _public_account(updated)
 
 
-@router.post('/{account_id}/recover', dependencies=OWNER_ACCOUNT_READ_ONLY)
+@router.post('/{account_id}/recover')
 def recover_account_operation(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        row = one(conn, 'select owner_user_id from psn_accounts where id=%s', (account_id,))
+        if row:
+            _moderate_owner_account(conn, account_id, row['owner_user_id'], p, 'recover')
     result = reconcile_account_action(account_id, grace_seconds=0, raise_on_error=True)
     return {'ok': True, **result}
 

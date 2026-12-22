@@ -10,7 +10,8 @@ import { Alert, Field, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { api, ApiError, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
-import { DataTable, NewRecord, useAction, useDelete } from './common';
+import { DataTable, NewRecord, useAction, useConfirm, useDelete } from './common';
+import { useAuth } from '@/lib/auth';
 import { dateTime } from '@/lib/format';
 import PsnLinkWizard from '@/components/PsnLinkWizard';
 import { APP_LINK_LABEL, APP_LINK_VERSION, friendlyError } from '@/components/PsAppLinkWizard';
@@ -264,6 +265,21 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
   const [newAccountId, setNewAccountId] = useState<string | null>(null);
   const { run, msg, busy } = useAction();
   const deletion = useDelete();
+  const [confirm, confirmDialog] = useConfirm();
+  const superadmin = useAuth().me?.roles.includes('superadmin') === true;
+  // Conta de proprietário: a equipe só consulta; o superadministrador desativa, reativa ou recupera (contenção de incidente).
+  const moderation = (a: Account) => {
+    const act = (request: () => Promise<unknown>, done: string) => run(async () => { try { await request(); } finally { await refresh(); } }, done);
+    const path = `/admin/psn-accounts/${a.id}`;
+    if (a.agent_action) return <button className="btn sm" disabled={busy} onClick={() => act(() => post(`${path}/recover`), 'Operação conferida no agente.')}>Recuperar operação</button>;
+    if (a.status === 'disabled') return <button className="btn sm" disabled={busy} onClick={() => act(() => patch(path, { status: 'pending' }), 'Conta reativada. O proprietário precisa refazer o login.')}>Reativar</button>;
+    return <button className="btn sm danger" disabled={busy} onClick={async () => {
+      if (await confirm({ title: 'Desativar conta do proprietário', danger: true, confirm: 'Desativar',
+        message: <>A conta <strong>{a.label}</strong> deixa de ser usada até ser reativada. A ação fica registrada na auditoria.</> })) {
+        await act(() => patch(path, { status: 'disabled' }), 'Conta desativada.');
+      }
+    }}>Desativar</button>;
+  };
   const refresh = async () => { await accounts.reload(); onAccountsChanged?.(); };
   const account = accounts.data?.find((item) => item.id === actionAccountId);
   const query = filters.search.trim().toLocaleLowerCase('pt-BR');
@@ -277,7 +293,7 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title="Contas PSN" subtitle="Vincule contas PlayStation aos agentes e consulte a autenticação de cada conta." />
-      {msg}{deletion.dialog}
+      {msg}{deletion.dialog}{confirmDialog}
       <NewRecord title="Nova conta PSN">{(close) => <>
         <div className="grid2">
           <Field label="Rótulo interno"><input maxLength={80} value={newLabel} onChange={(e) => setNewLabel(e.target.value)} /></Field>
@@ -325,7 +341,7 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
               Retome {a.agent_action === 'delete' ? 'a exclusão' : a.agent_action === 'disabled' ? 'a desvinculação' : 'a reativação'}.
               Confira a conexão do PC se o agente estiver indisponível.</Alert>}</div>],
           ['Última verificação', (a) => dateTime(a.last_check_at)],
-          ['Ações', (a) => a.owner_user_id && a.owner_active !== false ? <span className="small muted">Somente o proprietário altera</span> : <div className="row">
+          ['Ações', (a) => a.owner_user_id && a.owner_active !== false ? <div className="row"><span className="small muted">Somente o proprietário altera</span>{superadmin && moderation(a)}</div> : <div className="row">
             {a.agent_action && a.agent_action !== 'delete' ? <button className="btn sm" disabled={busy}
               onClick={() => run(async () => {
                 try { await patch(`/admin/psn-accounts/${a.id}`, { status: a.agent_action }); }

@@ -1,7 +1,7 @@
 """Equipe na área do proprietário: só consulta. Console e conta PSN de proprietário ativo não são alterados pela equipe."""
 import pytest
 
-from app.core.db import one, tx
+from app.core.db import all_, one, tx
 from conftest import add_pix, admin_api, login, make_user
 from test_card473_publicar_exige_pix import _owner_console, _published
 from test_owner import _create_existing_ps4_console, _owner
@@ -84,8 +84,9 @@ _STAFF_ACCOUNT_WRITES = [
 ]
 
 
-def test_equipe_nao_escreve_na_conta_psn_do_proprietario(world):
-    admin, _ = admin_api('chefe_psn_ro')
+@pytest.mark.parametrize('role', ['admin', 'superadmin'])
+def test_equipe_nao_escreve_na_conta_psn_do_proprietario(world, role):
+    admin, _ = admin_api('chefe_psn_ro', role=role)
     owner_api, user = _owner('dono_psn_ro')
     created = owner_api.post('/owner/psn-accounts', json={'label': 'Conta do dono'})
     assert created.status_code == 201, created.text
@@ -93,6 +94,8 @@ def test_equipe_nao_escreve_na_conta_psn_do_proprietario(world):
     row = next(a for a in admin.get('/admin/psn-accounts').json() if a['id'] == aid)   # consulta continua
     assert row['owner_active'] is True
     for method, suffix, body in _STAFF_ACCOUNT_WRITES:
+        if role == 'superadmin' and suffix == '/recover':
+            continue   # exceção do dono (contenção de incidente), coberta no teste próprio
         path = f"/admin/psn-accounts/{aid}{suffix.format(c=world['console']['id'])}"
         r = getattr(admin, method)(path, **({'json': body} if body is not None else {}))
         # corpo incompleto pode ser recusado antes (422); o que não pode é a escrita acontecer
@@ -119,3 +122,40 @@ def test_equipe_nao_cria_vinculo_em_console_de_proprietario_mas_cancela(world):
     with tx() as conn:
         conn.execute('update users set deleted_at=now() where id=%s', (user['id'],))
     assert admin.post('/admin/assignments', json=body).status_code == 201
+
+
+def test_superadmin_contem_incidente_na_conta_psn_do_proprietario(world):
+    superadmin, staff = admin_api('chefe_incidente')
+    admin, _ = admin_api('admin_incidente', role='admin')
+    owner_api, user = _owner('dono_incidente')
+    aid = owner_api.post('/owner/psn-accounts', json={'label': 'Conta do incidente'}).json()['id']
+    path = f'/admin/psn-accounts/{aid}'
+
+    def status():
+        with tx() as conn:
+            return one(conn, 'select status, label from psn_accounts where id=%s', (aid,))
+
+    # admin comum: nem desativar, nem reativar, nem recuperar
+    for r in (admin.patch(path, json={'status': 'disabled'}), admin.patch(path, json={'status': 'pending'}),
+              admin.post(f'{path}/recover')):
+        assert r.status_code == 403, r.text
+    # superadmin não edita dados (nem junto com o status), não exclui nem usa a conta
+    for r in (superadmin.patch(path, json={'label': 'Trocado'}), superadmin.patch(path, json={}),
+              superadmin.patch(path, json={'status': 'disabled', 'label': 'Trocado'}),
+              superadmin.delete(path), superadmin.post(f'{path}/login/start')):
+        assert r.status_code == 403, r.text
+    assert status() == {'status': 'pending', 'label': 'Conta do incidente'}
+
+    assert superadmin.patch(path, json={'status': 'disabled'}).status_code == 200
+    assert status()['status'] == 'disabled'
+    assert superadmin.post(f'{path}/recover').status_code == 200
+    assert superadmin.patch(path, json={'status': 'pending'}).status_code == 200
+    assert status()['status'] == 'pending'
+    assert owner_api.post(f'/owner/psn-accounts/{aid}/login/start').status_code == 200   # conta destravada para o dono
+
+    with tx() as conn:
+        rows = all_(conn, """select actor_user_id, details from audit_logs
+                             where action='psn.account_owner_moderated' and record_id=%s order by occurred_at, id""", (aid,))
+    assert [r['details']['action'] for r in rows] == ['disabled', 'recover', 'pending']
+    assert {str(r['actor_user_id']) for r in rows} == {str(staff['id'])}
+    assert {r['details']['owner_user_id'] for r in rows} == {str(user['id'])}

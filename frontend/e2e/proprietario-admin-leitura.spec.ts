@@ -106,6 +106,25 @@ test('admin: órfão pode ser excluído; conta PSN e vínculo novo de proprietá
 
   await page.goto('/admin/contas-psn');
   await expect(page.getByRole('row', { name: /Conta do dono/ })).toContainText('Somente o proprietário altera');
-  await expect(page.getByRole('row', { name: /Conta do dono/ }).getByRole('button')).toHaveCount(0);
+  // superadministrador: só desativar/reativar/recuperar (contenção de incidente)
+  await expect(page.getByRole('row', { name: /Conta do dono/ }).getByRole('button')).toHaveText(['Desativar']);
   await expect(page.getByRole('row', { name: /Conta da casa/ }).getByRole('button', { name: 'Excluir' })).toBeVisible();
 });
+
+for (const [role, buttons] of [['superadmin', ['Reativar']], ['admin', []]] as const) {
+  test(`conta desativada do proprietário: ${role}`, async ({ page }) => {
+    await installMockApi(page, makeUserSession([role]), async ({ route, path }) => {
+      if (path === '/api/admin/psn-accounts') {
+        await route.fulfill({ json: [{ id: 'a1', label: 'Conta do dono', agent_id: null, agent_name: null, status: 'disabled', online_id: null,
+          last_check_at: null, last_error: '', owner_user_id: OWNER.id, owner_active: true }] });
+        return true;
+      }
+      if (path === '/api/admin/psn-accounts/options') { await route.fulfill({ json: { chiaki_import_enabled: false } }); return true; }
+      return false;
+    });
+    await page.goto('/admin/contas-psn');
+    const row = page.getByRole('row', { name: /Conta do dono/ });
+    await expect(row).toContainText('Somente o proprietário altera');
+    await expect(row.getByRole('button')).toHaveText([...buttons]);
+  });
+}

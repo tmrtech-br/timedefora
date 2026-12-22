@@ -23,6 +23,9 @@ def test_publish_enforces_owner_network(world, download, upload, tested, allowed
         add_pix(conn, user['id'])
     response = owner.post(f'/owner/consoles/{cid}/publish')
     assert response.status_code == (200 if allowed else 409), response.text
+    if not allowed:
+        assert response.json()['code'] == 'network_too_slow'
+        assert '50 Mbps' in response.json()['detail'] and '15 Mbps' in response.json()['detail']
     with tx() as conn:
         console = one(conn, 'select is_published, agent_capacity_released from consoles where id=%s', (cid,))
         assert console['is_published'] is allowed
