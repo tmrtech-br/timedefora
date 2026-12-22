@@ -89,7 +89,46 @@ def test_workflow_keeps_required_check_and_full_push_run():
     assert workflow.count("!cancelled() && needs.changes.outputs.python != 'false'") == 2
     assert workflow.count("!cancelled() && needs.changes.outputs.frontend != 'false'") == 1
     assert 'tests -p test_mel0133_database.py' in workflow
-    assert 'shard: [1, 2, 3]' in workflow
+
+
+def test_integration_runs_every_file_once_in_a_single_parallel_job():
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    job = workflow.split('\n  integration:\n', 1)[1].split('\n  frontend:\n', 1)[0]
+    # Um job só (um setup e um arredondamento de minuto), em paralelo dentro do runner.
+    assert 'matrix' not in job
+    command = re.search(r'(?m)^  INTEGRATION_CMD: (.+)$', workflow).group(1)
+    assert command.startswith('pytest ')
+    # A pasta inteira, sem lista de arquivos nem filtro: nenhum teste fica de fora.
+    assert ' backend/tests ' in command
+    assert not re.search(r'\s(-k|-m|--deselect|--ignore)', command)
+    # loadfile: testes do mesmo arquivo continuam em sequência no mesmo worker.
+    assert '-n auto --dist loadfile' in command
+    assert 'pytest-xdist' in (ROOT / 'backend/requirements-dev.txt').read_text(encoding='utf-8')
+
+
+def load_xdist_db():
+    spec = importlib.util.spec_from_file_location('xdist_db', ROOT / 'backend/tests/xdist_db.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_each_xdist_worker_gets_its_own_database():
+    worker_url = load_xdist_db().worker_database_url
+    base = 'postgresql://postgres:postgres@localhost:5432/locaplay_test'
+    assert worker_url(base, None) == base
+    first, second = worker_url(base, 'gw0'), worker_url(base, 'gw1')
+    assert 'dbname=locaplay_test_gw0' in first and 'dbname=locaplay_test_gw1' in second
+    assert 'host=localhost' in first and 'port=5432' in first
+
+
+def test_queries_on_cluster_wide_views_are_limited_to_the_current_database():
+    """pg_locks e pg_stat_activity enxergam os bancos dos outros workers."""
+    tests = ROOT / 'backend/tests'
+    locks = (tests / 'test_card485_idas_ao_banco.py').read_text(encoding='utf-8')
+    assert 'database=(select oid from pg_database where datname=current_database())' in locks
+    activity = (tests / 'test_card475_estorno_reserva.py').read_text(encoding='utf-8')
+    assert 'datname=current_database()' in activity
 
 
 def test_workflow_keeps_filter_and_gate_protections():

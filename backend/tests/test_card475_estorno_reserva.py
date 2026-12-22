@@ -522,7 +522,7 @@ def test_join_aguarda_estorno_concorrente(world, freeze):
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 conn.execute('select pg_stat_clear_snapshot()')
-                waiting = one(conn, """select 1 from pg_stat_activity where pid <> pg_backend_pid()
+                waiting = one(conn, """select 1 from pg_stat_activity where pid <> pg_backend_pid() and datname=current_database()
                     and wait_event_type='Lock' and query ilike 'select * from reservations where id=%for update%'""")
                 if waiting:
                     break

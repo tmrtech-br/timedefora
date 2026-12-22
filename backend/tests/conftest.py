@@ -7,7 +7,11 @@ import psycopg
 import pyotp
 import pytest
 
-TEST_DB = os.getenv('TEST_DATABASE_URL', 'postgresql://postgres@/locaplay_test?host=/tmp')
+from xdist_db import create_worker_database, worker_database_url
+
+BASE_TEST_DB = os.getenv('TEST_DATABASE_URL', 'postgresql://postgres@/locaplay_test?host=/tmp')
+# Com pytest-xdist (-n), cada worker tem o seu banco; sem ele, é o próprio TEST_DATABASE_URL.
+TEST_DB = worker_database_url(BASE_TEST_DB, os.getenv('PYTEST_XDIST_WORKER'))
 
 
 def assert_safe_test_database(url: str) -> None:
@@ -22,6 +26,7 @@ def assert_safe_test_database(url: str) -> None:
                            '(localhost/127.0.0.1/socket) cujo nome contenha "test".')
 
 
+assert_safe_test_database(BASE_TEST_DB)
 assert_safe_test_database(TEST_DB)
 # Somente neste processo de testes: permita que a função de relógio instalada
 # abaixo preceda pg_catalog, inclusive nos triggers e nas conexões do pool.
@@ -57,6 +62,7 @@ def at(day: int, hour: int, minute: int = 0, month: int = 12, year: int = 2026) 
 
 @pytest.fixture(scope='session', autouse=True)
 def database():
+    create_worker_database(BASE_TEST_DB, TEST_DB)
     with psycopg.connect(TEST_DB, autocommit=True) as c:
         c.execute('drop schema if exists public cascade')
         c.execute('drop schema if exists extensions cascade')
