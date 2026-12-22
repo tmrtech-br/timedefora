@@ -800,9 +800,12 @@ def process_mp_notification(data_id: str, webhook_id=None, expected_reference=No
 
 
 @_retry_schedule_contention
-def simulate_provider_notification(payment_id, outcome: str, user) -> str:
+def simulate_provider_notification(payment_id, outcome: str, user, schedule_preparation=None) -> str:
     """SOMENTE DESENVOLVIMENTO: simula o provedor notificando o backend. Passa pelo mesmo registro de
-    webhook (idempotente) e pela mesma máquina de estados usada pelo Mercado Pago."""
+    webhook (idempotente) e pela mesma máquina de estados usada pelo Mercado Pago.
+
+    `schedule_preparation` recebe a reserva para preparar o console fora da requisição (Card 485);
+    sem ele o preparo roda aqui mesmo (seed). Se não rodar, o worker tenta no ciclo seguinte."""
     if settings.is_production:
         raise forbidden('Pagamento simulado desabilitado neste ambiente.')
     if outcome not in ('approved', 'rejected'):
@@ -825,7 +828,7 @@ def simulate_provider_notification(payment_id, outcome: str, user) -> str:
         conn.execute("update webhook_events set processing_status='processed', processed_at=%s where id=%s", (timeutil.now(), ev['id']))
     dispatch_refunds(payment_id)
     if res == 'approved':
-        preparation.refresh_due(p['reservation_id'])
+        (schedule_preparation or preparation.refresh_due)(p['reservation_id'])
     return res
 
 
