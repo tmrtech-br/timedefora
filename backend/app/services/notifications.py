@@ -143,7 +143,9 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
             "select * from notification_deliveries where status in ('pending','failed','sending') "
             "and (attempts < max_attempts or sent_at is not null or provider_message_id is not null) "
             "and next_attempt_at <= %s " + scope +
-            "order by next_attempt_at limit %s for update skip locked", params).fetchall()
+            # Adiados por cota vão para o fim: não podem tomar o limit=5 das rotas que mandam código de verificação.
+            "order by coalesce(starts_with(last_error, %s), false), next_attempt_at limit %s for update skip locked",
+            (*params[:-1], email_quota.DEFERRED_PREFIX, limit)).fetchall()
         for r in rows:
             r['attempts'] += 1
             conn.execute("update notification_deliveries set status='sending', attempts=%s, next_attempt_at=%s where id=%s",
@@ -185,7 +187,7 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
                 defer = pid is None and email_quota.should_defer(r, e)
                 if defer:   # devolve a tentativa e espera a cota liberar
                     attempts, backoff = r['attempts'] - 1, email_quota.RETRY_AFTER
-                    error = f'Limite diário da Brevo ou falha temporária; nova tentativa em 1 h. {error}'[:300]
+                    error = f'{email_quota.DEFERRED_PREFIX}; nova tentativa em 1 h. {error}'[:300]
                 with pool.connection() as conn:
                     # Recibo conhecido permite concluir sem reenviar, mesmo em SMTP.
                     # Se o banco continuar indisponível, o lease permanece recuperável.
