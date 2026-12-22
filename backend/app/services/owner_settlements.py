@@ -14,6 +14,8 @@ OPEN_INCIDENT_HOLD_REASON = 'Incidente aberto ou aguardando definição de respo
 PENDING_CANCEL_HOLD_REASON = 'Cancelamento ou estorno pendente de conclusão.'
 PENDING_REFUND_HOLD_REASON = 'Há estorno pendente ou com falha aguardando conclusão.'
 MISSING_PAYMENT_HOLD_REASON = 'Pagamento não identificado ou não aprovado.'
+FAILED_REFUND_HOLD_REASON = ('Estorno recusado pelo provedor: o valor pode não ter voltado ao jogador. '
+                             'Confira no Mercado Pago antes de liberar ou rejeitar.')
 ORIGIN_CHECK_HOLD_REASON = 'Origem do pagamento a conferir'
 ORIGIN_TEST_HOLD_REASON = 'Pagamento de teste ou simulação.'
 CHARGEBACK_HOLD_REASON = 'Pagamento contestado (chargeback).'
@@ -240,7 +242,15 @@ def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | No
     pending_refund = bool(one(conn, '''
         select 1 from refunds rf join payments p on p.id=rf.payment_id
         where p.reservation_id=%s and not p.is_duplicate
-          and rf.status in ('requested', 'processing', 'failed')
+          and rf.status in ('requested', 'processing')
+        limit 1
+    ''', (reservation_id,)))
+    # Card 482: recusa já coberta por estorno concluído depois (ou pagamento devolvido) não conta.
+    failed_refund = bool(one(conn, '''
+        select 1 from refunds rf join payments p on p.id=rf.payment_id
+        where p.reservation_id=%s and not p.is_duplicate and p.status<>'refunded' and rf.status='failed'
+          and not exists (select 1 from refunds ok where ok.payment_id=rf.payment_id and ok.status='completed'
+                          and ok.created_at>=rf.created_at and ok.amount_cents>=rf.amount_cents)
         limit 1
     ''', (reservation_id,)))
     has_chargeback = bool(one(conn, '''
@@ -275,6 +285,8 @@ def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | No
         cause, fallback_reason = 'pending_refund', PENDING_REFUND_HOLD_REASON
     elif has_chargeback:
         cause, fallback_reason = 'chargeback', CHARGEBACK_HOLD_REASON
+    elif failed_refund and 'failed_refund' not in released_causes:
+        cause, fallback_reason = 'failed_refund', FAILED_REFUND_HOLD_REASON
     elif is_full_coupon and 'full_coupon' not in released_causes:
         cause, fallback_reason = 'full_coupon', FULL_COUPON_HOLD_REASON
     elif not approved_payment and not is_full_coupon:
@@ -345,7 +357,7 @@ def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | No
 
     return {
         'cause': cause,
-        'hold_reason': st.get('hold_reason') or fallback_reason,
+        'hold_reason': fallback_reason if cause == 'failed_refund' else st.get('hold_reason') or fallback_reason,
         'origin': origin,
         'is_real_payable': is_real_payable,
         'approved_payment': approved_payment,
