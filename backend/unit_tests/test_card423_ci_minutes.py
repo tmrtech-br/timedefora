@@ -34,9 +34,9 @@ def test_truncated_file_list_runs_everything():
 
 
 def gate(event='pull_request', changes='success', python='true', frontend='true',
-         unit='success', integration='success', fe='success'):
+         unit='success', integration='success', fe='success', reuse=''):
     return load('ci_gate').problems(event, changes, python, frontend,
-                                    {'unit': unit, 'integration': integration, 'frontend': fe})
+                                    {'unit': unit, 'integration': integration, 'frontend': fe}, reuse)
 
 
 def test_gate_accepts_only_justified_skips():
@@ -85,7 +85,10 @@ def test_workflow_keeps_required_check_and_full_push_run():
     assert '    if: always()\n' in final
     assert 'needs: [changes, unit, integration, frontend]' in final
     assert 'python3 .github/scripts/ci_gate.py' in final
-    assert "if: github.event_name == 'pull_request'" in workflow.split('\n  changes:\n', 1)[1].split('\n  unit:\n')[0]
+    # No push da main o filtro só roda com a variável ligada; desligada, tudo roda como antes.
+    changes = workflow.split('\n  changes:\n', 1)[1].split('\n  unit:\n')[0]
+    assert re.search(r"(?m)^    if: github\.event_name == 'pull_request' \|\| "
+                     r"\(github\.event_name == 'push' && vars\.CI_REUSE_PR_RESULT == 'true'\)$", changes)
     assert workflow.count("!cancelled() && needs.changes.outputs.python != 'false'") == 2
     assert workflow.count("!cancelled() && needs.changes.outputs.frontend != 'false'") == 1
     assert 'tests -p test_mel0133_database.py' in workflow
@@ -97,12 +100,18 @@ def test_integration_runs_every_file_once_in_a_single_parallel_job():
     # Um job só (um setup e um arredondamento de minuto), em paralelo dentro do runner.
     assert 'matrix' not in job
     command = re.search(r'(?m)^  INTEGRATION_CMD: (.+)$', workflow).group(1)
-    assert command.startswith('pytest ')
-    # A pasta inteira, sem lista de arquivos nem filtro: nenhum teste fica de fora.
-    assert ' backend/tests ' in command
-    assert not re.search(r'\s(-k|-m|--deselect|--ignore)', command)
+    # Comando inteiro: filtro, --collect-only ou "|| true" deixariam o `CI` verde sem cobrar os testes.
     # loadfile: testes do mesmo arquivo continuam em sequência no mesmo worker.
-    assert '-n logical --dist loadfile' in command
+    assert command == ('pytest -q --tb=short backend/tests -n logical --dist loadfile '
+                       '--durations=15 --junitxml=test-results/integration.xml')
+    assert '      - run: eval "$INTEGRATION_CMD"\n' in job
+    assert 'continue-on-error' not in job
+    # Sem isso o limite é de 6 h: um deadlock prenderia o PR.
+    assert re.search(r'(?m)^    timeout-minutes: 30$', job)
+    for ini in ('backend/pytest.ini', 'pytest.ini'):
+        path = ROOT / ini
+        assert not path.exists() or 'addopts' not in path.read_text(encoding='utf-8')
+    assert 'PYTEST_ADDOPTS' not in workflow
     assert 'pytest-xdist' in (ROOT / 'backend/requirements-dev.txt').read_text(encoding='utf-8')
 
 
@@ -161,3 +170,95 @@ def test_summary_is_green_when_python_jobs_were_skipped_on_purpose(tmp_path):
     summary = load('junit_resumo').build_summary(
         tmp_path, {'unit': 'skipped', 'integration': 'skipped', 'frontend': 'success'}, '')
     assert 'verde' in summary and 'não rodaram' in summary
+
+
+# --- Fase 3: reaproveitar o resultado do PR no push da main ---
+
+TREE = 'a' * 40
+REPO = 'dono/repo'
+
+
+def reuse_api(artifacts=None, run=None, jobs=None):
+    """API falsa do GitHub com um PR verde que testou exatamente a árvore TREE."""
+    artifacts = [{'expired': False, 'workflow_run': {'id': 7}}] if artifacts is None else artifacts
+    base_run = {'event': 'pull_request', 'status': 'completed', 'conclusion': 'success',
+                'path': '.github/workflows/ci.yml', 'head_repository': {'full_name': REPO}}
+    base_jobs = {'Testes unitários': 'success', 'Testes de integração': 'success',
+                 'Lint e build da tela': 'success'}
+    base_run.update(run or {})
+    base_jobs.update(jobs or {})
+
+    def api(path):
+        if path == f'actions/artifacts?name=ci-tree-{TREE}&per_page=20':
+            return {'artifacts': artifacts}
+        if path == 'actions/runs/7':
+            return base_run
+        if path == 'actions/runs/7/jobs?per_page=100':
+            return {'jobs': [{'name': n, 'conclusion': c} for n, c in base_jobs.items()]}
+        raise AssertionError(path)
+    return api
+
+
+ALL = {'python': True, 'frontend': True}
+
+
+def test_reuse_skips_only_what_a_green_pr_run_covered_on_the_same_tree():
+    reuse = load('ci_reuse').decide
+    assert reuse(TREE, REPO, reuse_api()) == {'python': False, 'frontend': False}
+    assert reuse(TREE, REPO, reuse_api(jobs={'Testes unitários': 'skipped', 'Testes de integração': 'skipped'})) \
+        == {'python': True, 'frontend': False}
+    assert reuse(TREE, REPO, reuse_api(jobs={'Lint e build da tela': 'skipped'})) \
+        == {'python': False, 'frontend': True}
+    # Python só é dispensado com unitários E integração verdes.
+    assert reuse(TREE, REPO, reuse_api(jobs={'Testes de integração': 'skipped'}))['python'] is True
+
+
+@pytest.mark.parametrize('kwargs', [
+    {'artifacts': []},
+    {'artifacts': [{'expired': True, 'workflow_run': {'id': 7}}]},
+    {'run': {'conclusion': 'failure'}},
+    {'run': {'conclusion': 'cancelled'}},
+    {'run': {'status': 'in_progress', 'conclusion': None}},
+    {'run': {'event': 'workflow_dispatch'}},
+    {'run': {'path': '.github/workflows/outro.yml'}},
+    {'run': {'head_repository': {'full_name': 'fork/repo'}}},
+    {'run': {'head_repository': None}},
+])
+def test_reuse_runs_everything_without_proof(kwargs):
+    assert load('ci_reuse').decide(TREE, REPO, reuse_api(**kwargs)) == ALL
+
+
+def test_reuse_runs_everything_when_the_api_fails(monkeypatch, capsys):
+    module = load('ci_reuse')
+
+    def broken(*_):
+        raise OSError('sem rede')
+    monkeypatch.setattr(module, 'tested_tree', broken)
+    assert module.main() == 0
+    assert capsys.readouterr().out.split() == ['python=true', 'frontend=true']
+
+
+def test_gate_accepts_push_skips_only_with_reuse_turned_on():
+    skipped = {'event': 'push', 'python': 'false', 'frontend': 'false',
+               'unit': 'skipped', 'integration': 'skipped', 'fe': 'skipped'}
+    assert gate(**skipped, reuse='true') == []
+    assert gate(event='push', reuse='true') == []
+    assert gate(**skipped)
+    assert gate(**skipped, reuse='false')
+    assert gate(event='push', changes='failure', reuse='true')
+    assert gate(event='push', changes='skipped', python='', frontend='', reuse='true')
+    assert gate(event='push', reuse='true', python='true', unit='skipped')
+    assert gate(event='workflow_dispatch', changes='skipped', python='false', unit='skipped', reuse='true')
+
+
+def test_pr_run_records_the_tested_tree_only_after_the_gate_passed():
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    final = workflow.split('\n  ci:\n', 1)[1]
+    gate_at = final.index('run: python3 .github/scripts/ci_gate.py')
+    record = final.split('      - name: Registrar a arvore testada\n', 1)[1]
+    assert final.index('- name: Registrar a arvore testada') > gate_at
+    # `success()` implícito: sem always(), gate vermelho não registra nada.
+    assert re.search(r"(?m)^        if: github\.event_name == 'pull_request'$", record)
+    assert 'git rev-parse HEAD^{tree}' in final
+    assert 'name: ci-tree-${{ steps.tree.outputs.sha }}' in record
+    assert 'REUSE: ${{ vars.CI_REUSE_PR_RESULT }}' in final

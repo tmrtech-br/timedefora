@@ -4,7 +4,7 @@
 Só pula o que o PR não tem como afetar:
 - Python (unit, integração): pulado só se TODOS os arquivos estão em frontend/.
 - Tela (lint, testes, build): pulada só se nenhum arquivo está em frontend/ nem em .github/.
-Lista vazia ou truncada pela API roda tudo. Push na main não usa este script: roda tudo.
+Lista vazia ou truncada pela API roda tudo. Push na main não usa este script (ver ci_reuse.py).
 """
 import sys
 
