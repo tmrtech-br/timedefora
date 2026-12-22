@@ -1,7 +1,7 @@
 /* Card 475: confirmação de estorno integral quando há partida em andamento. */
 export type LiveSession = { username?: string; code?: string; title: string; console_name: string; contract_ends_at: string; forced_end_at?: string | null };
 
-export const LIVE_REFUND = { title: 'Há uma partida em andamento. Estornar?', confirm: 'Estornar e encerrar em 1 minuto', compact: true, danger: true } as const;
+export const LIVE_REFUND = { title: 'Há uma partida em andamento. Estornar?', confirm: 'Estornar e encerrar após a confirmação', compact: true, danger: true } as const;
 export const NEEDS_CONFIRMATION = 'active_session_confirmation_required';
 
 export function LiveRefundNotice({ session, amount, justification }: { session: LiveSession; amount?: string; justification?: string }) {

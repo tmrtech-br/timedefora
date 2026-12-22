@@ -82,8 +82,33 @@ def _has_open_full_refund(conn, reservation_id) -> bool:
         (reservation_id,)).fetchall())
 
 
+def _uncovered_failed_refunds(conn, reservation_id, released_causes) -> list[str]:
+    """Card 482: estornos recusados que ainda retêm o repasse.
+
+    Uma recusa sai da conta quando o admin a liberou (a liberação grava o id do estorno, então não vale para
+    recusas futuras) ou quando os estornos concluídos depois dela cobrem a SOMA das recusas. Pagamento
+    devolvido por inteiro não retém.
+    """
+    released = {c.split(':', 1)[1] for c in released_causes if c.startswith('failed_refund:')}
+    rows = conn.execute('''
+        select rf.id, rf.payment_id, rf.status, rf.amount_cents from refunds rf join payments p on p.id=rf.payment_id
+        where p.reservation_id=%s and not p.is_duplicate and p.status<>'refunded' and rf.status in ('failed','completed')
+        order by rf.created_at, (rf.status='completed'), rf.id''', (reservation_id,)).fetchall()
+    failed, completed, uncovered = {}, {}, []
+    for row in reversed(rows):   # do mais novo ao mais antigo: só conclusão posterior cobre
+        key = row['payment_id']
+        if row['status'] == 'completed':
+            completed[key] = completed.get(key, 0) + row['amount_cents']
+        elif str(row['id']) not in released:
+            failed[key] = failed.get(key, 0) + row['amount_cents']
+            if failed[key] > completed.get(key, 0):
+                uncovered.append(str(row['id']))
+    return uncovered
+
+
 def _compute_outcome(reservation, session, incidents: list[dict], pending_cancel: bool,
-                     payment: bool, refunded: int, released_causes: set[str]) -> tuple[int, int, str, str | None]:
+                     payment: bool, refunded: int, released_causes: set[str],
+                     failed_refund: bool = False) -> tuple[int, int, str, str | None]:
     base = settlement_base(reservation)
     total = reservation['total_cents']
     share = reservation['owner_share_bps']
@@ -127,6 +152,8 @@ def _compute_outcome(reservation, session, incidents: list[dict], pending_cancel
     if not total and base > 0 and status == 'eligible' and 'full_coupon' not in released_causes:
         status = 'held'
         hold_reason = FULL_COUPON_HOLD_REASON
+    if failed_refund and status == 'eligible':           # regra do dono: estorno falhou, repasse retido
+        status, hold_reason = 'held', FAILED_REFUND_HOLD_REASON
     return base, amount, status, hold_reason
 
 
@@ -183,7 +210,10 @@ def refresh(conn, reservation_id) -> None:
     released_causes = set(previous.get('released_causes') or ()) if previous else set()
     share = reservation['owner_share_bps']
     base, amount, status, hold_reason = _compute_outcome(
-        reservation, session, incidents, pending_cancel, bool(payment), refunded, released_causes)
+        reservation, session, incidents, pending_cancel, bool(payment), refunded, released_causes,
+        # Apuração já elegível não é puxada de volta por recusa de estorno (comportamento anterior).
+        (not previous or previous['status'] != 'eligible')
+        and bool(_uncovered_failed_refunds(conn, reservation_id, released_causes)))
     if previous and previous['status'] == status and previous['owner_cents'] == amount and previous.get('hold_reason') == hold_reason:
         owner_payouts.cancel_stale(conn, settlement_id=previous['id'])
         return
@@ -257,14 +287,6 @@ def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | No
           and rf.status in ('requested', 'processing')
         limit 1
     ''', (reservation_id,)))
-    # Card 482: recusa já coberta por estorno concluído depois (ou pagamento devolvido) não conta.
-    failed_refund = bool(one(conn, '''
-        select 1 from refunds rf join payments p on p.id=rf.payment_id
-        where p.reservation_id=%s and not p.is_duplicate and p.status<>'refunded' and rf.status='failed'
-          and not exists (select 1 from refunds ok where ok.payment_id=rf.payment_id and ok.status='completed'
-                          and ok.created_at>=rf.created_at and ok.amount_cents>=rf.amount_cents)
-        limit 1
-    ''', (reservation_id,)))
     has_chargeback = bool(one(conn, '''
         select 1 from payments p
         where p.reservation_id=%s and not p.is_duplicate and p.status='charged_back'
@@ -284,6 +306,7 @@ def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | No
     coupon_funded = bool(one(conn, f'''select 1 from owner_settlements st
         where st.id=%s and {owner_payouts.COUPON_FUNDED_SETTLEMENT}''', (st['id'],)))
     released_causes = set(st.get('released_causes') or ())
+    failed_refunds = _uncovered_failed_refunds(conn, reservation_id, released_causes)
     is_full_coupon = not reservation['total_cents'] and settlement_base(reservation) > 0
     has_processing_or_paid = any(p['status'] in ('processing', 'paid') for p in payouts)
     latest_payout_status = payouts[0]['status'] if payouts else None
@@ -297,7 +320,7 @@ def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | No
         cause, fallback_reason = 'pending_refund', PENDING_REFUND_HOLD_REASON
     elif has_chargeback:
         cause, fallback_reason = 'chargeback', CHARGEBACK_HOLD_REASON
-    elif failed_refund and 'failed_refund' not in released_causes:
+    elif failed_refunds:
         cause, fallback_reason = 'failed_refund', FAILED_REFUND_HOLD_REASON
     elif is_full_coupon and 'full_coupon' not in released_causes:
         cause, fallback_reason = 'full_coupon', FULL_COUPON_HOLD_REASON
@@ -370,6 +393,7 @@ def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | No
     return {
         'cause': cause,
         'hold_reason': fallback_reason if cause == 'failed_refund' else st.get('hold_reason') or fallback_reason,
+        'failed_refunds': failed_refunds,
         'origin': origin,
         'is_real_payable': is_real_payable,
         'approved_payment': approved_payment,
@@ -593,7 +617,9 @@ def decide_settlement(
                 current_owner_cents=st['owner_cents'],
                 current_cause=state['cause'],
             )
-        new_released = sorted({*(st.get('released_causes') or ()), state['cause']})
+        decided = ([f'failed_refund:{rid}' for rid in state['failed_refunds']]
+                   if state['cause'] == 'failed_refund' else [state['cause']])
+        new_released = sorted({*(st.get('released_causes') or ()), *decided})
         base, amount, new_status, new_hold_reason = _compute_outcome(
             reservation,
             session or {'ended_at': None, 'end_reason': None},
@@ -602,6 +628,7 @@ def decide_settlement(
             state['approved_payment'],
             state['refunded'],
             set(new_released),
+            bool(_uncovered_failed_refunds(conn, st['reservation_id'], new_released)),
         )
         updated = one(conn, '''
             update owner_settlements
