@@ -1887,6 +1887,11 @@ def list_assignments(console_id: uuid.UUID | None = None, game_id: uuid.UUID | N
 
 @router.post('/assignments', status_code=201)
 def create_assignment(body: AssignmentIn, p: Principal = Depends(ADMIN)):
+    # Janela nova estenderia a oferta sem o dono: só ele cria (/owner). Cancelar continua com a equipe (moderação).
+    with tx() as conn:
+        console = one(conn, 'select owner_user_id from consoles where id=%s and deleted_at is null', (body.console_id,))
+        if console and owner_program.is_active_owner(conn, console['owner_user_id']):
+            raise forbidden('Somente o proprietário cria vínculos no console dele.', 'owner_window_create')
     return register_assignment(body, p.user_id)
 
 

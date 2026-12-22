@@ -102,3 +102,20 @@ def test_equipe_nao_escreve_na_conta_psn_do_proprietario(world):
     # o proprietário continua mexendo na própria conta
     assert owner_api.post(f'/owner/psn-accounts/{aid}/login/start').status_code == 200
     assert owner_api.delete(f'/owner/psn-accounts/{aid}', json={'reason': 'teste'}).status_code == 200
+
+
+def test_equipe_nao_cria_vinculo_em_console_de_proprietario_mas_cancela(world):
+    admin, _ = admin_api('chefe_vinculo_ro')
+    _, user, cid = _owner_console(world, 'dono_vinculo_ro')
+    body = {'console_id': str(cid), 'game_id': str(world['game']['id']),
+            'starts_at': '2027-03-01T10:00:00-03:00', 'ends_at': '2027-03-01T23:00:00-03:00'}
+    r = admin.post('/admin/assignments', json=body)
+    assert r.status_code == 403 and r.json()['code'] == 'owner_window_create', r.text
+    with tx() as conn:
+        assert not one(conn, "select 1 from console_game_assignments where console_id=%s and starts_at='2027-03-01T10:00:00-03:00'", (cid,))
+    # cancelar (moderação) continua com a equipe
+    assert admin.post(f"/admin/assignments/{world['assignment']['id']}/cancel", json={'reason': 'moderacao'}).status_code == 200
+    # órfão deixa de ser protegido; console da plataforma também aceita vínculo novo
+    with tx() as conn:
+        conn.execute('update users set deleted_at=now() where id=%s', (user['id'],))
+    assert admin.post('/admin/assignments', json=body).status_code == 201

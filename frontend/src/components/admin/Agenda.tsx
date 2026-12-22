@@ -45,7 +45,7 @@ function checkWindow(v: { console_id?: string; game_id?: string; starts_at: stri
 
 export default function Agenda() {
   const games = useApi<{ id: string; title: string; platform_codes: string[] }[]>('/admin/games').data;
-  const consoles = useApi<{ id: string; name: string; platform_code: string }[]>('/admin/consoles').data;
+  const consoles = useApi<{ id: string; name: string; platform_code: string; owner_user_id?: string | null; owner_active?: boolean }[]>('/admin/consoles').data;
   const [day, setDay] = useState(() => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10));
   const from = new Date(day + 'T00:00:00-03:00'), to = new Date(from.getTime() + 864e5);
   const cal = useApi<Cal>(`/admin/calendar?date_from=${from.toISOString()}&date_to=${to.toISOString()}`, 5000);
@@ -77,6 +77,11 @@ export default function Agenda() {
   const nowPct = (Date.now() - from.getTime()) / 864e5 * 100;
   const consoleName = useMemo(() => Object.fromEntries((consoles || []).map((c) => [c.id, `${c.name} (${c.platform_code})`])), [consoles]);
   const consoleOptions = useMemo(() => consoles?.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.platform_code})</option>), [consoles]);
+  // Vínculo novo em console de proprietário é só dele; bloqueio/manutenção continua valendo para todos.
+  const linkOptions = consoles?.map((c) => {
+    const locked = Boolean(c.owner_user_id && c.owner_active !== false);
+    return <option key={c.id} value={c.id} disabled={locked}>{c.name} ({c.platform_code}){locked ? ' · somente o proprietário vincula' : ''}</option>;
+  });
   const selConsole = consoles?.find((c) => c.id === f.console_id);
   const gameOptions = (games || []).filter((g) => !selConsole || g.platform_codes.includes(selConsole.platform_code));
 
@@ -118,7 +123,7 @@ export default function Agenda() {
       {deletion.dialog}
       <NewRecord title="Novo vínculo">{(close) => <>
         <div className="grid3">
-          <Field label="Console" required error={fErr.console_id}><select value={f.console_id} onChange={(e) => setF({ ...f, console_id: e.target.value, game_id: '' })}><option value="">Selecione</option>{consoleOptions}</select></Field>
+          <Field label="Console" required error={fErr.console_id}><select value={f.console_id} onChange={(e) => setF({ ...f, console_id: e.target.value, game_id: '' })}><option value="">Selecione</option>{linkOptions}</select></Field>
           <Field label="Jogo" required error={fErr.game_id} hint={selConsole ? `Somente jogos de ${selConsole.platform_code}` : undefined}>
             <select value={f.game_id} onChange={(e) => setF({ ...f, game_id: e.target.value })}><option value="">Selecione</option>{gameOptions.map((g) => <option key={g.id} value={g.id}>{g.title} ({g.platform_codes.join('/')})</option>)}</select></Field>
           <Field label="Recorrência"><select value={f.repeat} onChange={(e) => setF({ ...f, repeat: e.target.value })}><option value="none">Sem recorrência</option><option value="daily">Diária</option><option value="weekly">Semanal</option></select></Field>

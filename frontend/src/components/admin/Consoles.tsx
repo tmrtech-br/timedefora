@@ -180,6 +180,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
     me.permission_overrides?.['level:admin'] !== false && me.permission_overrides?.['menu:agenda'] !== false &&
     me.permission_overrides?.['action:DELETE:/admin/assignments/{aid}'] !== false;
   const validWindow = window.starts_at.length === 16 && window.ends_at.length === 16 && window.starts_at < window.ends_at;
+  const ownerOnlyLinks = Boolean(c.owner_user_id && c.owner_active !== false);   // só o proprietário cria vínculo
   return <ConsoleSection group={group} title="Vínculo de jogos" summary={assignments.data?.length ? `${assignments.data.length} vínculo(s)` : 'Sem vínculos'}>
     {c.platform_code === 'PS5' && <Alert inline kind="info">1. Vincule o jogo. 2. Em Detectar jogo no console, detecte e aprove o reconhecimento.
       3. Libere o console. Aguardando detecção: o vínculo não libera reservas; pela PSN, o jogo também precisa constar no inventário recente.</Alert>}
@@ -200,7 +201,8 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
       existing={(games.data ?? []).filter((g) => g.platform_codes.includes(c.platform_code))}
       onClose={() => setRegisteringGame(null)}
       onDone={async () => { await Promise.all([inventory.reload(), games.reload()]); onChange(); }} />}
-    <form key={formKey} className="stack" onSubmit={async (e) => {
+    {ownerOnlyLinks && <Alert inline kind="info">Console de proprietário: somente o proprietário cria vínculos. A equipe pode cancelar ou excluir.</Alert>}
+    <fieldset disabled={ownerOnlyLinks} className="owner-readonly-fieldset"><form key={formKey} className="stack" onSubmit={async (e) => {
       e.preventDefault();
       if (!validWindow || linking) return;
       setLinking(true);
@@ -234,7 +236,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
       </div>
       <div><button className="btn primary" disabled={busy || linking || !window.game_id || !validWindow || (restricted && expired)}>Vincular jogo</button></div>
       {linkError && <Alert inline kind="error">{linkError}</Alert>}
-    </form>
+    </form></fieldset>
     <DataTable rows={assignments.data} error={assignments.error?.message ?? games.error?.message} empty="Nenhum vínculo na agenda."
       cols={[[ 'Jogo', (r) => <>{r.game_title}{c.platform_code === 'PS5' && <small className="muted"> · {r.detection_approved ? 'Detecção aprovada' : 'Aguardando detecção'}</small>}</> ], ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
         ['Ações', (r) => canDelete && <DropdownActions label={`Ações do vínculo de ${r.game_title} no console ${c.name}`} disabled={busy || linking} actions={[{ id: 'delete', label: 'Excluir vínculo', execute: async () => {

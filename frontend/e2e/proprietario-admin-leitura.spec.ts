@@ -70,3 +70,42 @@ test('admin: console de proprietário não oferece exclusão; o da plataforma co
   await expect(page.getByRole('menuitem', { name: 'Ver', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Excluir' })).toHaveCount(0);
 });
+
+test('admin: órfão pode ser excluído; conta PSN e vínculo novo de proprietário ficam só para consulta', async ({ page }) => {
+  const base = { platform_code: 'PS5', status: 'unconfigured', is_published: false, current_assignments: [], publication_games: null, tests: [] };
+  await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path }) => {
+    if (path === '/api/admin/consoles') {
+      await route.fulfill({ json: [
+        { ...base, id: CONSOLE.id, code: 'PS5-DONO', name: 'PS5 do dono', owner_user_id: OWNER.id, owner_active: true },
+        { ...base, id: '44444444-4444-4444-4444-444444444444', code: 'PS5-ORF', name: 'PS5 orfao', owner_user_id: OWNER.id, owner_active: false },
+      ] });
+      return true;
+    }
+    if (path === '/api/admin/calendar') { await route.fulfill({ json: { consoles: [], events: [] } }); return true; }
+    if (path === '/api/admin/psn-accounts') {
+      const account = { agent_id: null, agent_name: null, status: 'pending', online_id: null, last_check_at: null, last_error: '' };
+      await route.fulfill({ json: [
+        { ...account, id: 'a1', label: 'Conta do dono', owner_user_id: OWNER.id, owner_active: true },
+        { ...account, id: 'a2', label: 'Conta da casa', owner_user_id: null, owner_active: false },
+      ] });
+      return true;
+    }
+    if (path === '/api/admin/psn-accounts/options') { await route.fulfill({ json: { chiaki_import_enabled: false } }); return true; }
+    return false;
+  });
+
+  await page.goto('/admin/consoles');
+  await page.getByRole('button', { name: 'Ações de PS5 orfao' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Excluir' })).toBeVisible();
+
+  await page.goto('/admin/agenda');
+  await page.getByRole('button', { name: 'Novo cadastro' }).click();
+  const select = page.getByRole('dialog').getByRole('combobox', { name: 'Console' });
+  await expect(select.locator('option', { hasText: 'PS5 do dono' })).toBeDisabled();
+  await expect(select.locator('option', { hasText: 'PS5 orfao' })).toBeEnabled();
+
+  await page.goto('/admin/contas-psn');
+  await expect(page.getByRole('row', { name: /Conta do dono/ })).toContainText('Somente o proprietário altera');
+  await expect(page.getByRole('row', { name: /Conta do dono/ }).getByRole('button')).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /Conta da casa/ }).getByRole('button', { name: 'Excluir' })).toBeVisible();
+});
