@@ -22,8 +22,9 @@ env:
     grep -vE '^(vgamepad|pycaw)' agent/requirements.txt > "$RUNNER_TEMP/agent-requirements.txt" &&
     pip install -r backend/requirements-dev.txt -r "$RUNNER_TEMP/agent-requirements.txt"
   UNIT_CMD: pytest -q --tb=short backend/unit_tests agent/tests installer/tests/test_media_requirements.py --junitxml=test-results/unit.xml
-  # Cada bloco da integração roda uma parte dos arquivos de teste (ver SHARD_FILES no job), com banco próprio.
-  INTEGRATION_CMD: pytest -q --tb=short $SHARD_FILES --junitxml=test-results/integration-$SHARD.xml
+  # Integração: um job só, pasta inteira, em paralelo (1 worker por CPU lógica; "auto" contaria só os núcleos), cada worker com banco próprio
+  # (backend/tests/xdist_db.py). loadfile mantém os testes de um arquivo em sequência.
+  INTEGRATION_CMD: pytest -q --tb=short backend/tests -n logical --dist loadfile --durations=15 --junitxml=test-results/integration.xml
   LINT_CMD: npm run lint
   FRONTEND_TEST_CMD: npm run test:features
   BUILD_CMD: npm run build
@@ -117,14 +118,10 @@ jobs:
           if-no-files-found: warn
 
   integration:
-    name: Testes de integração (${{ matrix.shard }}/3)
+    name: Testes de integração
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     services:
       postgres:
         image: public.ecr.aws/docker/library/postgres:16
@@ -158,19 +155,12 @@ jobs:
               -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
           done
       - run: eval "$INSTALL_CMD"
-      - name: Escolher os arquivos deste bloco
-        run: |
-          # Rodízio sobre a lista ordenada: todo arquivo cai em exatamente um bloco e nenhum teste é removido.
-          files=$(ls backend/tests/test_*.py | sort | awk -v n="${{ matrix.shard }}" 'NR % 3 == n % 3')
-          echo "SHARD=${{ matrix.shard }}" >> "$GITHUB_ENV"
-          echo "SHARD_FILES=$(echo $files)" >> "$GITHUB_ENV"
-          echo "Bloco ${{ matrix.shard }}/3: $(echo $files | wc -w) arquivos"
       - run: eval "$INTEGRATION_CMD"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: junit-integration-${{ matrix.shard }}
-          path: test-results/integration-${{ matrix.shard }}.xml
+          name: junit-integration
+          path: test-results/integration.xml
           retention-days: 7
           if-no-files-found: warn
 

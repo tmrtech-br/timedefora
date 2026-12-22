@@ -488,11 +488,12 @@ def test_psapp_history_and_notice_remain_immutable(world):
         account = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'owner_user_id': user['id'],
             'label': 'Private label', 'online_id': 'PrivatePsn', 'account_id': '123', 'status': 'disabled'})
         insert(conn, 'psapp_links', {'psn_account_id': account['id'], 'confirmed_account_id': '123', 'confirmed_online_id': 'PrivatePsn'})
-        history = all_(conn, 'select * from psapp_link_history order by revision')
+        # Só o histórico deste vínculo: a tabela é imutável e guarda linhas de testes anteriores.
+        history = all_(conn, 'select * from psapp_link_history where psn_account_id=%s order by revision', (account['id'],))
         notice = all_(conn, 'select * from psapp_notices')
     request(user)
     with tx() as conn:
-        assert all_(conn, 'select * from psapp_link_history where revision=1 order by revision') == history
+        assert all_(conn, 'select * from psapp_link_history where psn_account_id=%s and revision=1', (account['id'],)) == history
         assert all_(conn, 'select * from psapp_notices') == notice
         link = one(conn, 'select * from psapp_links where psn_account_id=%s', (account['id'],))
         assert link['state'] == 'revoked' and link['confirmed_account_id'] is None and link['confirmed_online_id'] is None

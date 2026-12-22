@@ -1559,7 +1559,7 @@ def parse_junit_counts(xml_path: Path) -> tuple[int, int, int] | None:
 
 
 def select_integration_shards(repo_root: Path, shard: int, total_shards: int = 3) -> list[str]:
-    """Replica exatamente a divisao de blocos (shards) do .github/workflows/ci.yml."""
+    """Divide backend/tests em blocos seriais. Mesmos arquivos do ci.yml (que roda a pasta toda com pytest-xdist)."""
     files = sorted((repo_root / 'backend' / 'tests').glob('test_*.py'), key=lambda p: p.name)
     return [
         str(p.relative_to(repo_root).as_posix())

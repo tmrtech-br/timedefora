@@ -41,7 +41,8 @@ def test_perder_a_conexao_da_trava_nao_aborta_o_ciclo(world, monkeypatch, caplog
     refunds = []
 
     def killing_step(conn, n):
-        _kill(conn.execute("select pid from pg_locks where locktype='advisory' and objid=%s and granted",
+        _kill(conn.execute("select pid from pg_locks where locktype='advisory' and objid=%s and granted "
+                           "and database=(select oid from pg_database where datname=current_database())",
                            (worker.LOCK_KEY,)).fetchone()['pid'])
         return 0
 
