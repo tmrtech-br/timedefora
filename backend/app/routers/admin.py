@@ -1863,7 +1863,7 @@ def _check_platform(conn, console_id, game_id):
 @router.get('/assignments')
 def list_assignments(console_id: uuid.UUID | None = None, game_id: uuid.UUID | None = None,
                      date_from: datetime | None = None, date_to: datetime | None = None, p: Principal = Depends(OPERATOR)):
-    q = '''select a.*, g.title game_title, c.name console_name,
+    q = '''select a.*, g.title game_title, c.name console_name, c.owner_user_id is not null owner_console,
            (s.title_id is not null and s.detection_approved_at is not null) detection_approved
            from console_game_assignments a join games g on g.id=a.game_id
            join consoles c on c.id=a.console_id
@@ -1960,6 +1960,10 @@ def patch_assignment(aid: uuid.UUID, body: AssignmentPatch, p: Principal = Depen
             a = one(conn, "select * from console_game_assignments where id=%s and status='active' for update", (aid,))
             if not a:
                 raise not_found()
+            # O proprietário define a janela do console dele: a equipe não encurta nem estende o fim.
+            if body.ends_at and body.ends_at != a['ends_at'] and one(
+                    conn, 'select 1 from consoles where id=%s and owner_user_id is not null', (a['console_id'],)):
+                raise forbidden('O fim desta janela é definido pelo proprietário do console.', 'owner_window_end')
             s, e = body.starts_at or a['starts_at'], body.ends_at or a['ends_at']
             if s >= e:
                 raise unprocessable('validation_error', 'O início deve ser anterior ao fim.')
