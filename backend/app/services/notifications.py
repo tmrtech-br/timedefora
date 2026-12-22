@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from ..config import settings
 from ..core import timeutil
 from ..core.db import get_pool, tx
+from . import email_quota
 from .email_provider import EmailSendError, send_email
 
 log = logging.getLogger('locaplay.notifications')
@@ -189,4 +190,9 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
                         (error, timeutil.now() + backoff, pid, accepted_at, r['id'], r['attempts']))
             except Exception:
                 log.warning('Não foi possível persistir a falha da entrega %s; aguardando lease', r['id'])
+    if sent:
+        try:
+            email_quota.alert_if_needed()
+        except Exception as e:
+            log.warning('Falha ao verificar a cota de e-mail (%s)', type(e).__name__)
     return {'sent': sent, 'failed': failed}

@@ -123,6 +123,8 @@ class Settings:
     smtp_port: int = field(default_factory=lambda: int(os.getenv('SMTP_PORT', '587')))
     smtp_user: str = field(default_factory=lambda: os.getenv('SMTP_USER', ''))
     smtp_password: str = field(default_factory=lambda: os.getenv('SMTP_PASSWORD', ''))
+    # Destino do aviso de cota de e-mail (80% da Brevo); vazio = superadmin mais antigo.
+    alert_email: str = field(default_factory=lambda: os.getenv('ALERT_EMAIL', '').strip())
     resend_api_key: str = field(default_factory=lambda: os.getenv('RESEND_API_KEY', ''))
     # Pagamentos: simulated (somente desenvolvimento) ou mercadopago (sandbox/produção)
     payment_provider: str = field(default_factory=lambda: os.getenv('PAYMENT_PROVIDER', 'simulated'))
