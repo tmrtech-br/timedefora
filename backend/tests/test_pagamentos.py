@@ -266,7 +266,8 @@ def test_simulado_bloqueado_quando_provedor_real(world, freeze, monkeypatch):
     api = login(make_user())
     r = reserve(api, world, 10).json()
     co = api.post(f"/reservations/{r['id']}/checkout", json={'method': 'pix'}).json()
-    monkeypatch.setattr(settings, 'payment_provider', 'mercadopago')
+    with tx() as conn:   # o interruptor "Pagamentos reais" é quem define o provedor
+        conn.execute("insert into global_settings(key, value) values ('payments_live', 'true')")
     assert api.post(f"/payments/simulated/{co['payment_id']}/notify", json={'outcome': 'approved'}).status_code == 403
 
 

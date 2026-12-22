@@ -230,8 +230,9 @@ def demo_queue() -> None:
     """Cria jogadores demo e reservas pagas pelo provedor SIMULADO, usando o motor real de reservas."""
     from .core.deps import Principal
     from .services import payments, scheduling
-    if settings.payment_provider != 'simulated':
-        sys.exit('demo-queue exige PAYMENT_PROVIDER=simulated')
+    with tx() as conn:
+        if payments.live_mode_on(conn):
+            sys.exit('demo-queue exige "Pagamentos reais" desligado')
     names = ['PlayerAlpha', 'GamerBR', 'Player2026', 'NeonRider', 'RetroKid']
     with tx() as conn:
         g = one(conn, "select id from games where slug='gta-vi'")

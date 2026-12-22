@@ -180,7 +180,7 @@ test.describe('[Card 465] Passo a passo em vídeo no vínculo da conta (/proprie
     await wizard.getByRole('button', { name: /Etapa 1: Conta Sony/i }).click();
     const sonyToggle = wizard.getByRole('button', { name: /Ver como fazer/i });
     await expect(sonyToggle).toBeVisible();
-    await expect(sonyToggle).toContainText('15 segundos');
+    await expect(sonyToggle).toContainText('35 segundos');
     await expect(sonyToggle).toHaveAttribute('aria-expanded', 'false');
     await expect(wizard.locator('video')).toHaveCount(0);
     expect(requests.get).toEqual([]);
@@ -233,7 +233,7 @@ test.describe('[Card 465] Passo a passo em vídeo no vínculo da conta (/proprie
     await wizard.getByRole('button', { name: /Etapa 2: PlayStation App/i }).click();
     const appToggle = wizard.getByRole('button', { name: /Ver como fazer/i });
     await expect(appToggle).toBeVisible();
-    await expect(appToggle).toContainText('42 segundos');
+    await expect(appToggle).toContainText('44 segundos');
     await expect(appToggle).toHaveAttribute('aria-expanded', 'false');
     expect(requests.get.includes('/assets/videos/vinculo-app.mp4')).toBe(false);
 
@@ -246,7 +246,7 @@ test.describe('[Card 465] Passo a passo em vídeo no vínculo da conta (/proprie
       const url = new URL(el.currentSrc || el.src);
       return { w: el.videoWidth, h: el.videoHeight, pathname: url.pathname, search: url.search };
     });
-    expect(appProps).toEqual({ w: 1280, h: 690, pathname: '/assets/videos/vinculo-app.mp4', search: '?v=2' });
+    expect(appProps).toEqual({ w: 1280, h: 690, pathname: '/assets/videos/vinculo-app.mp4', search: '?v=3' });
     await wizard.getByRole('button', { name: /Fechar vídeo: PlayStation App/i }).click();
     await expect(appToggle).toHaveAttribute('aria-expanded', 'false');
 
@@ -266,7 +266,7 @@ test.describe('[Card 465] Passo a passo em vídeo no vínculo da conta (/proprie
 
     const step3Toggle = appModal.getByRole('button', { name: /Ver como fazer/i });
     await expect(step3Toggle).toBeVisible();
-    await expect(step3Toggle).toContainText('42 segundos');
+    await expect(step3Toggle).toContainText('44 segundos');
     await expect(step3Toggle).toHaveAttribute('aria-expanded', 'false');
     await step3Toggle.click();
     await expect(appModal.locator('[data-video-guide="app"] video')).toBeVisible();

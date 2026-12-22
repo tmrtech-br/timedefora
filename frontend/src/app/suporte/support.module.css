@@ -64,7 +64,7 @@
 .form .terms .termsOpen { justify-self: start; height: auto; min-height: 38px; white-space: normal; text-align: start; }
 .termsText { max-height: min(60dvh, 520px); overflow-y: auto; padding-right: 8px; line-height: 1.6; }
 .termsText h3 { margin: 18px 0 6px; font-size: 15px; }
-.termsText p { margin: 0 0 10px; color: var(--muted); }
+.termsText p { margin: 0 0 10px; color: var(--muted); text-align: justify; hyphens: auto; }
 
 .ticketScroll {
   --ticket-height: 4.1rem;

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useId, useState } from 'react';
+import DigitCodeField from '@/components/DigitCodeField';
 import { ApiError, get, put, safeErrorMessage } from '@/lib/api';
 import { money } from '@/lib/format';
 import type { Me } from '@/lib/types';
@@ -175,7 +176,7 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
     const token = accessToken.trim();
     const webhook = webhookSecret.trim();
     const cleanReason = reason.trim();
-    const cleanCode = totpCode.replace(/\s+/g, '');
+    const cleanCode = totpCode;
     const nextErrors: FieldErrors = {};
 
     if (!token || token.length > 1000 || /\s/.test(token)) {
@@ -311,9 +312,7 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
               )}
             </div>
             <span className="mp-status-sub">
-              {data.provider !== 'mercadopago'
-                ? `Provedor ativo: ${data.provider}`
-                : !data.token_configured
+              {!data.token_configured
                   ? `Padrão inicial: ${envText(data.environment)}`
                   : data.environment === 'live'
                     ? 'Credencial de conta real'
@@ -369,7 +368,9 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
                 {data.payments_live ? 'Ligadas' : 'Desligadas'}
               </span>
             </div>
-            <span className="mp-status-sub">Controle separado em Funções → Pagamentos reais</span>
+            <span className="mp-status-sub">
+              {data.payments_live ? 'Checkout cobra de verdade (Mercado Pago).' : 'Checkout simulado, sem cobrança, só para administradores.'} Controle em Funções → Pagamentos reais
+            </span>
           </div>
 
           <div className="mp-status-box">
@@ -669,27 +670,16 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
                         )}
                       </div>
 
-                      <div className={`field ${fieldErrors.totpCode ? 'invalid' : ''}`}>
-                        <label className="mp-field-label" htmlFor={`${idPrefix}-totp`}>Código 2FA (autenticador)</label>
-                        <input
-                          id={`${idPrefix}-totp`}
-                          className="mp-totp-input"
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="one-time-code"
-                          maxLength={7}
-                          value={totpCode}
-                          disabled={saving}
-                          aria-invalid={fieldErrors.totpCode ? true : undefined}
-                          placeholder="000 000"
-                          onChange={(e) => { setTotpCode(e.target.value.replace(/[^\d\s]/g, '')); setFieldErrors((prev) => ({ ...prev, totpCode: undefined })); }}
-                        />
-                        {fieldErrors.totpCode ? (
-                          <span className="mp-field-err" role="alert">{fieldErrors.totpCode}</span>
-                        ) : (
-                          <span className="mp-field-hint">Confirmação em duas etapas exigida para superadministrador.</span>
-                        )}
-                      </div>
+                      <DigitCodeField
+                        label="Código 2FA (autenticador)"
+                        autoComplete="one-time-code"
+                        value={totpCode}
+                        disabled={saving}
+                        error={fieldErrors.totpCode}
+                        hint="Confirmação em duas etapas exigida para superadministrador."
+                        onChange={(value) => { setTotpCode(value); setFieldErrors((prev) => ({ ...prev, totpCode: undefined })); }}
+                        onError={(totpError) => setFieldErrors((prev) => ({ ...prev, totpCode: totpError }))}
+                      />
                     </div>
 
                     <div className={`field ${fieldErrors.confirmed ? 'invalid' : ''}`}>

@@ -1,4 +1,4 @@
-"""CONF-01: com pagamentos reais ligados, o provedor simulado não sobe nem libera reserva."""
+"""CONF-01: com pagamentos reais ligados, pagamento simulado ou de teste não libera reserva."""
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
@@ -30,14 +30,6 @@ def _state(rid, pid):
                 one(conn, 'select status from payments where id=%s', (pid,))['status'])
 
 
-def test_startup_keeps_test_environment_and_refuses_simulated_when_live(world, monkeypatch):
-    monkeypatch.setattr(settings, 'env', 'staging')
-    payments.validate_payment_environment()          # ambiente atual: sobe normalmente
-    _go_live()
-    with pytest.raises(RuntimeError, match='PAYMENT_PROVIDER=mercadopago'):
-        payments.validate_payment_environment()
-
-
 @pytest.mark.parametrize('error', [PoolTimeout('sem conexão'), psycopg.OperationalError('banco fora')])
 def test_startup_stays_up_degraded_when_database_is_down(monkeypatch, caplog, error):
     def unavailable():
@@ -47,9 +39,8 @@ def test_startup_stays_up_degraded_when_database_is_down(monkeypatch, caplog, er
     assert 'a API sobe degradada' in caplog.text
 
 
-def test_startup_with_real_provider_and_incomplete_credentials_stays_up_and_logs(world, monkeypatch, caplog):
+def test_startup_live_with_incomplete_credentials_stays_up_and_logs(world, monkeypatch, caplog):
     _go_live()
-    monkeypatch.setattr(settings, 'payment_provider', 'mercadopago')
     monkeypatch.setattr(settings, 'mp_access_token', '')
     payments.validate_payment_environment()
     assert 'configuração incompleta' in caplog.text

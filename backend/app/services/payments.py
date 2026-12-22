@@ -33,6 +33,7 @@ from .settings_store import get_settings, without_settings_snapshot
 FINAL = {'approved', 'rejected', 'cancelled', 'expired', 'refunded', 'charged_back'}
 log = logging.getLogger(__name__)
 ENVIRONMENT_MISMATCH = 'O ambiente deste pagamento não foi confirmado.'
+LOCAL_ENVS = ('development', 'dev', 'local', 'test', 'qa')
 
 
 def _effective_mp_config(conn):
@@ -57,6 +58,26 @@ def live_mode_on(conn) -> bool:
         return get_settings(conn).get('payments_live') is True
 
 
+def live_mode_now() -> bool:
+    """Leitura própria para /health; com o banco fora, não anuncia cobrança real."""
+    try:
+        with tx() as conn:
+            return live_mode_on(conn)
+    except DatabaseError:
+        return False
+
+
+def active_provider(conn) -> str:
+    """O interruptor "Pagamentos reais" é o único que escolhe o provedor de cobranças novas."""
+    return 'mercadopago' if live_mode_on(conn) else 'simulated'
+
+
+def _require_simulated_access(user) -> None:
+    """Fora dos ambientes locais, só a administração paga de mentira: senão o público jogaria de graça."""
+    if settings.is_production or (settings.env.strip().lower() not in LOCAL_ENVS and not user.has('admin')):
+        raise AppError(503, 'payments_unavailable', 'Pagamentos indisponíveis no momento. Tente novamente mais tarde.')
+
+
 def is_real_payment(p) -> bool:
     return p['provider'] == 'mercadopago' and p.get('provider_environment') == 'live'
 
@@ -68,18 +89,14 @@ def require_real_credit(conn, payment) -> None:
 
 
 def validate_payment_environment() -> None:
-    """Inicialização: recusa subir com pagamentos reais ligados e provedor simulado.
+    """Inicialização: só avisa se os pagamentos reais estão ligados com configuração incompleta.
 
-    Só recusa quando consegue LER a chave ligada: com o banco fora, a API sobe degradada (as operações de
-    pagamento releem a chave a cada chamada). Credenciais incompletas com o provedor real também não derrubam
-    a API: o superadmin precisa dela no ar para corrigi-las pela tela."""
+    Nunca derruba a API: o superadmin precisa dela no ar para corrigir ou desligar pela tela, e as operações
+    de pagamento releem a chave e as credenciais a cada chamada."""
     try:
         with tx() as conn:
             if not live_mode_on(conn):
                 return
-            if settings.payment_provider != 'mercadopago':
-                raise RuntimeError('Pagamentos reais estão LIGADOS, mas PAYMENT_PROVIDER não é mercadopago. '
-                                   'A API não inicia com provedor simulado neste estado: defina PAYMENT_PROVIDER=mercadopago.')
             try:
                 config = get_effective_mp_config(conn)
             except PaymentConfigError as exc:
@@ -129,15 +146,23 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
         if r['total_cents'] == 0:
             outcome = scheduling.confirm_reservation(conn, r['id'], 'free')
             return {'free': True, 'status': outcome}
-        existing = conn.execute("""select * from payments where reservation_id=%s and method=%s and status in ('created','pending')
-                                   order by created_at desc limit 1""", (r['id'], method)).fetchone()
-        with without_settings_snapshot():
-            live_enabled = get_settings(conn).get('payments_live') is True
-        target_provider = existing['provider'] if existing else settings.payment_provider
-        mp_config = _effective_mp_config(conn) if target_provider == 'mercadopago' else None
-        is_live = target_provider == 'mercadopago' and mp_config.environment == 'live'
-        if is_live != live_enabled:
+        target_provider = active_provider(conn)
+        is_live = target_provider == 'mercadopago'
+        if not is_live:
+            _require_simulated_access(user)
+            # Cobrança real ainda pagável: liberar por simulação permitiria cobrar o cliente depois.
+            if conn.execute("""select 1 from payments where reservation_id=%s and provider='mercadopago'
+                               and coalesce(provider_environment,'live')='live' and status in ('pending','rejected') limit 1""",
+                            (r['id'],)).fetchone():
+                raise conflict('real_checkout_open', 'Há uma cobrança real aberta para esta reserva. '
+                               'Aguarde a confirmação ou faça uma nova reserva.')
+        mp_config = _effective_mp_config(conn) if is_live else None
+        if is_live and mp_config.environment != 'live':
             raise AppError(503, 'mp_live_disabled', 'O ambiente de pagamentos não corresponde à configuração ativa.')
+        # Só reaproveita cobrança do modo atual; a do modo anterior fica para webhook/conciliação.
+        existing = conn.execute("""select * from payments where reservation_id=%s and method=%s and provider=%s
+                                   and status in ('created','pending') order by created_at desc limit 1""",
+                                (r['id'], method, target_provider)).fetchone()
         if existing and existing['checkout_url']:
             if existing['provider'] == 'mercadopago' and existing.get('provider_environment') != mp_config.environment:
                 raise conflict('mp_environment_mismatch', 'O ambiente deste checkout não foi confirmado.')
@@ -148,7 +173,7 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
             provider = get_provider(p['provider'], mp_config) if mp_config else get_provider(p['provider'])
         else:
             attempt = conn.execute('select count(*) n from payments where reservation_id=%s', (r['id'],)).fetchone()['n']
-            provider = get_provider(target_provider, mp_config) if mp_config else get_provider()
+            provider = get_provider(target_provider, mp_config) if mp_config else get_provider(target_provider)
             p = insert(conn, 'payments', {
                 'reservation_id': r['id'], 'user_id': user.user_id, 'provider': provider.name, 'method': method,
                 'amount_cents': r['total_cents'], 'idempotency_key': f"res-{r['id']}-{method}-{attempt + 1}",
@@ -778,7 +803,7 @@ def process_mp_notification(data_id: str, webhook_id=None, expected_reference=No
 def simulate_provider_notification(payment_id, outcome: str, user) -> str:
     """SOMENTE DESENVOLVIMENTO: simula o provedor notificando o backend. Passa pelo mesmo registro de
     webhook (idempotente) e pela mesma máquina de estados usada pelo Mercado Pago."""
-    if settings.payment_provider != 'simulated' or settings.is_production:
+    if settings.is_production:
         raise forbidden('Pagamento simulado desabilitado neste ambiente.')
     if outcome not in ('approved', 'rejected'):
         raise bad_request('invalid_outcome', 'Resultado inválido.')
@@ -786,6 +811,7 @@ def simulate_provider_notification(payment_id, outcome: str, user) -> str:
         maintenance.lock(conn, shared=True)   # serializa com a ativação dos pagamentos reais
         if live_mode_on(conn):
             raise forbidden('Pagamento simulado desabilitado com pagamentos reais ligados.')
+        _require_simulated_access(user)
         p = conn.execute('select * from payments where id=%s', (payment_id,)).fetchone()
         if not p or p['provider'] != 'simulated' or (str(p['user_id']) != user.user_id and not user.has('admin')):
             raise not_found('Pagamento não encontrado.')
@@ -843,8 +869,6 @@ def reconcile_payment(payment: dict) -> str:
 
 def reconcile_pending(limit: int = 20) -> int:
     """Conciliação: consulta no provedor pagamentos pendentes (Mercado Pago) com referência conhecida."""
-    if settings.payment_provider != 'mercadopago':
-        return 0
     limit = max(0, min(int(limit), 20))
     with tx() as conn:
         try:

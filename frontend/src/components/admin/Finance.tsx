@@ -5,7 +5,7 @@ import { ExportButtons } from './AdminHeader';
 import { useState } from 'react';
 import { BadgePercent, CalendarRange, Clock3, CreditCard, Gamepad2, Monitor, ReceiptText, RotateCcw, ShieldAlert, TrendingUp, UserX, Wallet } from 'lucide-react';
 import { BarList, Donut, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from './charts';
-import { Alert, StatusPill } from '@/components/ui';
+import { Alert, Field, StatusPill } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { ApiError, get, post } from '@/lib/api';
 import { downloadReportPdf } from '@/lib/reportPdf';
@@ -72,9 +72,11 @@ export default function Finance() {
             }, 'Planilha gerada.')} />
         </div>
       </header>
-      <label>Origem dos relatórios <select value={view} onChange={(e) => setView(e.target.value as 'real' | 'test' | 'unpaid')}><option value="real">Pagamentos reais</option><option value="test">Teste e simulação</option><option value="unpaid">Sem pagamento no provedor</option></select></label>
       {msg}
       <div className="viz-filterbar">
+        <Field label="Origem dos relatórios"><select value={view} onChange={(e) => setView(e.target.value as 'real' | 'test' | 'unpaid')}>
+          <option value="real">Pagamentos reais</option><option value="test">Teste e simulação</option><option value="unpaid">Sem pagamento no provedor</option>
+        </select></Field>
         <DateFilter label="Data inicial" max={to || undefined} value={from} onChange={setFrom} />
         <DateFilter label="Data final" min={from || undefined} value={to} onChange={setTo} />
         <div className="viz-segment" role="group" aria-label="Períodos rápidos">

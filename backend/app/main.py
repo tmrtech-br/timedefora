@@ -369,8 +369,9 @@ def _health_diagnostics():
             c.execute('select 1')
     except Exception:  # noqa: BLE001
         db_ok = False
+    live = db_ok and payments.live_mode_now()
     return {'status': 'ok' if db_ok else 'degraded', 'database': db_ok, 'env': settings.env,
-            'payment_provider': settings.payment_provider, 'payments_simulated': settings.payment_provider == 'simulated',
+            'payment_provider': 'mercadopago' if live else 'simulated', 'payments_simulated': not live,
             'email_provider': settings.email_provider, 'gamebridge_contract': CONTRACT_VERSION,
             'real_consoles_validated': False}
 

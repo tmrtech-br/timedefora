@@ -363,6 +363,13 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .table td .console-actions > * { flex: none; width: 100%; }
 .table td .console-actions > .dropdown-actions { width: auto; max-width: 100%; }
 .table td .console-actions > .dropdown-actions .dropdown-actions-select { width: auto; max-width: 100%; }
+/* Card 489: com a coluna extra, o texto do botão quebra dentro dele em vez de vazar. */
+@media (min-width: 701px) {
+  .consoles-grid .table th, .consoles-grid .table td { padding-inline: 6px; letter-spacing: 0; }
+  .consoles-grid .console-psn-cell .pill { white-space: normal; max-width: 7.5rem; line-height: 1.3; }
+  .consoles-grid .btn.console-games { max-width: 7.5rem; }
+}
+.table td .btn.console-games { height: auto; min-height: 34px; padding-block: 4px; line-height: 1.3; text-align: center; }
 .console-psn-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; }
 .console-psn-cell .pill { width: fit-content; max-width: 100%; padding: 3px 10px; }
 .console-actions-buttons { gap: 8px; }
@@ -468,6 +475,10 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .console-games-summary li { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
 
 /* Card 413: duas listas de consoles liberados para espectadores. */
+/* Card 488: botões com o próprio tamanho, dentro do card (a grade de colunas fixas dos outros parâmetros os espremia). */
+.param-ctrl.spectator-ctrl { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.param-ctrl.spectator-ctrl input { width: 84px; }
+.spectator-ctrl .btn { white-space: nowrap; }
 .spectator-transfer { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; align-items: start; }
 .spectator-moves { display: grid; gap: 8px; align-self: center; }
 .spectator-list { min-width: 0; padding: 12px; }

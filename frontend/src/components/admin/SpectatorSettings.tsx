@@ -92,7 +92,7 @@ export default function SpectatorSettings({ values: v, consoles, error, editable
         <p>De 1 a 50 espectadores. Atual: {current}.</p>
         {highLimitWarning && <Alert inline kind="warn">{PERF_WARN}</Alert>}
       </div>
-      <div className="param-ctrl">
+      <div className="param-ctrl spectator-ctrl">
         <input className="btn sm" type="number" min={1} max={50} step={1} aria-label="Limite de espectadores por console" aria-invalid={invalid || undefined}
           value={value} disabled={locked} onChange={(e) => setLimit({ saved: current, value: e.target.value })} />
         <button className="btn sm" disabled={locked || invalid || parsedLimit === Number(current)}
@@ -111,7 +111,7 @@ export default function SpectatorSettings({ values: v, consoles, error, editable
           : !ps5 ? <p role="status">Carregando consoles…</p> : !ps5.length ? <p>Nenhum console PS5 cadastrado.</p>
             : <p>Liberados agora: {savedPs5.length ? savedPs5.map((c) => c.name || c.code).join(', ') : 'nenhum'}.</p>}
       </div>
-      <div className="param-ctrl">
+      <div className="param-ctrl spectator-ctrl">
         <button className="btn sm" disabled={!ps5?.length || !!error} onClick={open}>Gerenciar consoles</button>
       </div>
     </div>

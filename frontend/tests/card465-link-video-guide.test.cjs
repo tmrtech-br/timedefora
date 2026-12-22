@@ -31,15 +31,15 @@ const readSrc = (rel) => fs.readFileSync(path.join(__dirname, '../src', rel), 'u
 
 test('Card 465: caminhos dos dois vídeos MP4 limpos e metadados iniciais', () => {
   assert.equal(guides.LINK_VIDEO_DIR, 'frontend/public/assets/videos');
-  assert.equal(guides.LINK_VIDEO_GUIDES.sony.src, '/assets/videos/vinculo-sony.mp4');
-  assert.equal(guides.LINK_VIDEO_GUIDES.sony.durationSeconds, 15);
-  assert.equal(guides.LINK_VIDEO_GUIDES.sony.durationLabel, '15 segundos');
+  assert.equal(guides.LINK_VIDEO_GUIDES.sony.src, '/assets/videos/vinculo-sony.mp4?v=2');
+  assert.equal(guides.LINK_VIDEO_GUIDES.sony.durationSeconds, 35);
+  assert.equal(guides.LINK_VIDEO_GUIDES.sony.durationLabel, '35 segundos');
   assert.equal(guides.LINK_VIDEO_GUIDES.sony.title, 'Ver como fazer');
 
-  assert.equal(guides.LINK_VIDEO_GUIDES.app.src, '/assets/videos/vinculo-app.mp4?v=2');
+  assert.equal(guides.LINK_VIDEO_GUIDES.app.src, '/assets/videos/vinculo-app.mp4?v=3');
   assert.equal(guides.LINK_VIDEO_GUIDES.app.fileName, 'vinculo-app.mp4');
-  assert.equal(guides.LINK_VIDEO_GUIDES.app.durationSeconds, 42);
-  assert.equal(guides.LINK_VIDEO_GUIDES.app.durationLabel, '42 segundos');
+  assert.equal(guides.LINK_VIDEO_GUIDES.app.durationSeconds, 44);
+  assert.equal(guides.LINK_VIDEO_GUIDES.app.durationLabel, '44 segundos');
   assert.equal(guides.LINK_VIDEO_GUIDES.app.title, 'Ver como fazer');
 
   // Os dois MP4 limpos aprovados pelo dono estão presentes, possuem cabeçalho ISO BMFF (ftyp) e faststart (moov antes de mdat).

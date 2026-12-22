@@ -82,13 +82,14 @@ def test_checkout_rejects_rotation_during_provider_call(world, freeze, configure
     player = login(make_user('card477_player'))
     rid = reserve(player, world, 10, 'scheduled', at(2, 9)).json()['id']
     with tx() as conn:
-        payment_config.store_credentials(conn, environment='test', access_token='fake-before', webhook_secret='fake-hook', updated_by=None)
+        conn.execute("insert into global_settings(key,value) values ('payments_live', %s)", (Jsonb(True),))
+        payment_config.store_credentials(conn, environment='live', access_token='fake-before', webhook_secret='fake-hook', updated_by=None)
     def rotate(self, *args):
         assert self.access_token == 'fake-before'
         with tx() as conn:
             from app.services import maintenance
             maintenance.lock(conn)
-            payment_config.store_credentials(conn, environment='test', access_token='fake-after', webhook_secret=None, updated_by=None)
+            payment_config.store_credentials(conn, environment='live', access_token='fake-after', webhook_secret=None, updated_by=None)
         return {'preference_id': 'fake-pref', 'checkout_url': 'https://example.test/checkout'}
     monkeypatch.setattr(payment_providers.MercadoPagoProvider, 'create_checkout', rotate)
     response = player.post(f'/reservations/{rid}/checkout', json={'method':'pix'})
@@ -191,7 +192,8 @@ def test_webhook_uses_resolver_snapshot_and_rejects_midflight_rotation(world, fr
     player = login(make_user('card477_wh_player'))
     rid = reserve(player, world, 10, 'scheduled', at(2, 9)).json()['id']
     with tx() as conn:
-        payment_config.store_credentials(conn, environment='test', access_token='fake-tok-1', webhook_secret='screen-wh-1', updated_by=None)
+        conn.execute("insert into global_settings(key,value) values ('payments_live', %s)", (Jsonb(True),))
+        payment_config.store_credentials(conn, environment='live', access_token='fake-tok-1', webhook_secret='screen-wh-1', updated_by=None)
     monkeypatch.setattr(MercadoPagoProvider, 'create_checkout',
                         lambda self, *a: {'preference_id': 'pref-1', 'checkout_url': 'https://example.test/p1'})
     checkout = player.post(f'/reservations/{rid}/checkout', json={'method': 'pix'})
@@ -218,7 +220,7 @@ def test_webhook_uses_resolver_snapshot_and_rejects_midflight_rotation(world, fr
         assert self.access_token == 'fake-tok-1'
         with tx() as conn:
             maintenance.lock(conn)
-            payment_config.store_credentials(conn, environment='test', access_token='fake-tok-2', webhook_secret='screen-wh-2', updated_by=None)
+            payment_config.store_credentials(conn, environment='live', access_token='fake-tok-2', webhook_secret='screen-wh-2', updated_by=None)
         return ProviderPayment('mp1', 'approved', 'accredited', pid, amount, 'pix', at(2, 8))
 
     monkeypatch.setattr(MercadoPagoProvider, 'get_payment', rotate_during_get)

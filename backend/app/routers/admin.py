@@ -3363,7 +3363,7 @@ def payment_account(p: Principal = Depends(ADMIN)):
         row = one(conn, 'select updated_at from payment_provider_config where id=1')
         values = get_settings(conn)
         last = one(conn, "select max(received_at) as received_at from webhook_events where provider = 'mercadopago'")
-    if settings.payment_provider == 'mercadopago' and mp_config.access_token:
+    if mp_config.access_token:
         try:
             response = httpx.get('https://api.mercadopago.com/users/me',
                                  headers={'Authorization': f'Bearer {mp_config.access_token}'},
@@ -3378,7 +3378,7 @@ def payment_account(p: Principal = Depends(ADMIN)):
         except (httpx.HTTPError, ValueError):
             pass
     has_screen_config = mp_config.token_source == 'tela' or mp_config.webhook_source == 'tela'
-    return jsonable({'account': account, 'provider': settings.payment_provider,
+    return jsonable({'account': account, 'provider': 'mercadopago' if values.get('payments_live') is True else 'simulated',
                      'environment': mp_config.environment if mp_config.environment in ('test', 'live') else None,
                      'token_configured': bool(mp_config.access_token),
                      'webhook_secret_configured': bool(mp_config.webhook_secret),
@@ -3626,8 +3626,11 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
                     mp_config = payment_config.get_effective_mp_config(conn)
                 except payment_config.PaymentConfigError as exc:
                     raise AppError(503, 'payment_config_unavailable', str(exc)) from None
-                if settings.payment_provider != 'mercadopago' or mp_config.environment != 'live' or not mp_config.access_token or not mp_config.webhook_secret:
-                    raise conflict('payments_not_ready', 'O provedor real não está configurado.')
+                missing = [label for ok, label in (
+                    (mp_config.environment == 'live', 'ambiente Real'), (mp_config.access_token, 'Access Token de produção'),
+                    (mp_config.webhook_secret, 'assinatura do webhook de produção')) if not ok]
+                if missing:
+                    raise conflict('payments_not_ready', 'Para ligar, salve em Pagamentos: ' + ', '.join(missing) + '.')
                 active_test = one(conn, """select 1 from reservations r where r.status in ('pending_payment','confirmed','active')
                     and not exists (select 1 from payments pm where pm.reservation_id=r.id and pm.provider='mercadopago'
                       and pm.provider_environment='live' and pm.status='approved' and not pm.is_duplicate
