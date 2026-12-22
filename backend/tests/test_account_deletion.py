@@ -134,7 +134,7 @@ CASES = ([('reservations', s) for s in ('pending_payment','confirmed','active','
     + [('refunds', s) for s in ('requested','processing','failed')]
     + [('settlements', s) for s in ('held','eligible')]
     + [('payouts', s) for s in ('scheduled','waiting_destination','awaiting_manual','processing','failed')]
-    + [(k, '') for k in ('holds','leases','published_consoles','psn','pairings','console_integrations','shared_psn','email_sending')])
+    + [(k, '') for k in ('holds','leases','psn','pairings','console_integrations','shared_psn','email_sending')])
 
 
 def test_each_obligation_blocks_without_partial_deletion(world):
@@ -184,10 +184,10 @@ def _assert_obligation(world, kind, state):
         elif kind == 'leases':
             insert(conn, 'operational_leases', {'console_id': r['console_id'], 'agent_id': world['agent']['id'],
                 'owner_user_id': user['id'], 'binding': 'a' * 64, 'resources': ['test'], 'expires_at': timeutil.now()})
-        elif kind in ('published_consoles','pairings'):
+        elif kind == 'pairings':
             conn.execute('update consoles set owner_user_id=%s,is_published=%s where id=%s',
-                         (user['id'], kind == 'published_consoles', r['console_id']))
-            if kind == 'pairings': insert(conn, 'remote_play_pairings', {'console_id': r['console_id']})
+                         (user['id'], False, r['console_id']))
+            insert(conn, 'remote_play_pairings', {'console_id': r['console_id']})
         elif kind == 'psn':
             insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'owner_user_id': user['id'], 'label': 'Teste'})
         elif kind == 'console_integrations':

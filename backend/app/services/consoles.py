@@ -1,5 +1,6 @@
 """Ponte entre o banco e a GameBridge (monta ConsoleRef sem expor segredos ao cliente)."""
-from ..core import security
+from ..core import security, timeutil
+from ..core.db import audit_event
 from ..gamebridge import ConsoleRef
 
 
@@ -53,3 +54,31 @@ def console_ref(conn, console_id) -> ConsoleRef:
             where d.id=%s''', (row['physical_device_id'] if row else None,)).fetchone()
         ref.settings.update(screen_guard_enabled=True, **profile_target(profile), **profile_identity_target(profile))
     return ref
+
+
+def retire_console(conn, console_id) -> None:
+    """Tira do ar e arquiva o console na transação do chamador. Histórico, janelas e tarifa ficam guardados.
+
+    Quem chama já garantiu que não há reserva nem sessão pendente e cuida da liberação no agente após o commit.
+    """
+    from . import catalog, spectator_consoles
+    now = timeutil.now()
+    conn.execute("update consoles set deleted_at=%s, is_published=false, status='disabled' where id=%s", (now, console_id))
+    spectator_consoles.prune_deleted(conn)
+    conn.execute("""update console_game_assignments set status='archived' where console_id=%s
+                    and status in ('active','pending_review') and ends_at > %s""", (console_id, now))
+    # Libera a conta PSN e os dispositivos: senão a conta seguia "presa" ao console excluído.
+    conn.execute("""update console_connection_configs
+                    set capture_device_id=null, control_adapter_id=null, psn_account_id=null, psn_device_uid=null,
+                        connection_status='unconfigured', method='unconfigured'
+                    where console_id=%s""", (console_id,))
+    catalog.invalidate_after_commit(conn)
+
+
+def retire_owner_consoles(conn, owner_id: str, reason: str) -> None:
+    """Exclusão do proprietário (superadmin e Perfil): todos os consoles dele, tudo ou nada."""
+    rows = conn.execute('select id from consoles where owner_user_id=%s and deleted_at is null order by id for update',
+                        (owner_id,)).fetchall()
+    for row in rows:
+        retire_console(conn, row['id'])
+        audit_event(conn, 'console.deleted', 'consoles', row['id'], reason=reason)

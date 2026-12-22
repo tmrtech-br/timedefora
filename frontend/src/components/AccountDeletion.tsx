@@ -1,11 +1,11 @@
 'use client';
 import { useRef, useState } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
+import ImpedimentList, { type Impediment } from './ImpedimentList';
 import { ApiError, get, post } from '@/lib/api';
 import styles from './AccountDeletion.module.css';
 import settingsStyles from '../app/configuracoes/settings.module.css';
 
-type Impediment = { code: string; message: string };
 type Eligibility = { eligible: boolean; impediments: Impediment[]; has_password: boolean;
   mfa_required: boolean; retention_notice: string; protocol: string | null };
 
@@ -56,8 +56,8 @@ export default function AccountDeletion({ onDefinePassword }: { onDefinePassword
           <p className={styles.notice}>{data.retention_notice}</p>
           {data.impediments.length > 0 && <div role="status">
             <p><strong>A conclusão está bloqueada.</strong> Você pode registrar o pedido para acompanhamento. Não haverá cancelamento nem estorno automático.</p>
-            <ul>{data.impediments.map((item) => <li key={item.code}>{item.message}</li>)}</ul>
-            <p>Após resolver as pendências, volte ao perfil e confirme a operação novamente.</p>
+            <ImpedimentList impediments={data.impediments} />
+            <p>Após resolver as pendências, volte ao perfil e confirme a operação novamente. Se você tem consoles, eles serão retirados do ar e excluídos junto com a conta.</p>
           </div>}
           {data.protocol && <p role="status">Protocolo: <strong>{data.protocol}</strong></p>}
           {!data.has_password ? <>

@@ -22,7 +22,7 @@ from ..services import agent_capacity, game_offerings, notifications, owners as 
 from ..services import catalog as catalog_service
 from ..services.owner_payouts import TEST_ONLY_SETTLEMENT
 from ..services.owner_settlements import owner_status_message
-from ..services.consoles import console_ref
+from ..services.consoles import console_ref, retire_console
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
 
@@ -1340,20 +1340,8 @@ def delete_console(console_id: UUID, body: DeleteIn, p: Principal = Depends(enro
         if one(conn, """select 1 from reservations where console_id=%s and status in ('pending_payment','confirmed','active')
                         and ends_at > %s""", (console_id, timeutil.now())):
             raise conflict('has_reservations', 'Há reservas futuras neste console. Tire-o do ar e aguarde elas terminarem para excluir.')
-        n = timeutil.now()
         previous = console_ref(conn, console_id)
-        conn.execute("update consoles set deleted_at=%s, is_published=false, status='disabled' where id=%s", (n, console_id))
-        catalog_service.invalidate_after_commit(conn)
-        from ..services import spectator_consoles
-        spectator_consoles.prune_deleted(conn)
-        conn.execute("""update console_game_assignments set status='archived' where console_id=%s
-                        and status in ('active','pending_review') and ends_at > %s""", (console_id, n))
-        catalog_service.invalidate_after_commit(conn)
-        # Libera a conta PSN e os dispositivos: senão a conta seguia "presa" ao console excluído.
-        conn.execute('''update console_connection_configs
-                        set capture_device_id=null, control_adapter_id=null, psn_account_id=null, psn_device_uid=null,
-                            connection_status='unconfigured', method='unconfigured'
-                        where console_id=%s''', (console_id,))
+        retire_console(conn, console_id)
         audit_event(conn, 'owner.console_deleted', 'consoles', console_id, reason=body.reason)
     admin._release_agent_connection(previous)
     return {'ok': True}
