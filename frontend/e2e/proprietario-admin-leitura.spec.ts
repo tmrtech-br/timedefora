@@ -1,0 +1,72 @@
+import { expect, test, type Page } from '@playwright/test';
+import { installMockApi, makeUserSession } from './fixtures/mockApi';
+
+const OWNER = { id: '22222222-2222-2222-2222-222222222222', username: 'dono', full_name: 'Dono QA', email: 'dono@teste.local' };
+const CONSOLE = {
+  id: '11111111-1111-1111-1111-111111111111', code: 'PS5-DONO', name: 'PS5 do dono', platform_code: 'PS5', status: 'unconfigured',
+  is_published: false, review_status: 'rejected', review_notes: 'Ajuste a foto.',
+};
+
+async function openOwnerView(page: Page, writes: string[]) {
+  await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path, method }) => {
+    if (method !== 'GET') writes.push(`${method} ${path}`);
+    if (path === '/api/admin/users') { await route.fulfill({ json: [OWNER] }); return true; }
+    if (path === '/api/owner/consoles') { await route.fulfill({ json: [CONSOLE] }); return true; }
+    if (path === '/api/owner/payout-destination') { await route.fulfill({ json: null }); return true; }
+    return false;
+  });
+  await page.goto('/proprietario#cadastro');
+  await page.getByLabel('Visualizar como proprietário').selectOption(OWNER.id);
+}
+
+test('visão da equipe: cadastro, dados bancários e suporte são somente leitura', async ({ page }) => {
+  const writes: string[] = [];
+  await openOwnerView(page, writes);
+  const menu = page.getByRole('navigation', { name: 'Menu do proprietário' });
+  const notice = page.getByText('Visualização: somente o proprietário altera.');
+
+  await expect(page.getByRole('heading', { name: 'Meus cadastros' })).toBeVisible();
+  await expect(notice).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Novo cadastro' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ações de PS5 do dono' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Ver', exact: true })).toBeVisible();
+  for (const name of ['Editar', 'Continuar cadastro', 'Excluir']) await expect(page.getByRole('menuitem', { name })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: 'Ver motivo' }).click();
+  await expect(page.getByText('Ajuste a foto.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Corrigir cadastro' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await menu.getByRole('link', { name: 'Configurações bancárias' }).click();
+  await expect(notice).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Chave Pix', exact: true })).toBeDisabled();
+  await expect(page.getByRole('textbox', { name: 'Senha atual' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Salvar chave Pix' })).toBeDisabled();
+
+  await menu.getByRole('link', { name: 'Suporte' }).click();
+  await expect(notice).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Falar com o suporte' })).toBeDisabled();
+  await expect(page.getByRole('link', { name: 'Meus chamados' })).toHaveCount(0);
+
+  await menu.getByRole('link', { name: 'Ajuda' }).click();
+  await expect(page.getByRole('button', { name: 'Falar com o suporte' })).toBeDisabled();
+  expect(writes).toEqual([]);
+});
+
+test('admin: console de proprietário não oferece exclusão; o da plataforma continua', async ({ page }) => {
+  const base = { platform_code: 'PS5', status: 'unconfigured', is_published: false, current_assignments: [], publication_games: null, tests: [] };
+  await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path }) => {
+    if (path !== '/api/admin/consoles') return false;
+    await route.fulfill({ json: [
+      { ...base, id: CONSOLE.id, code: 'PS5-DONO', name: 'PS5 do dono', owner_user_id: OWNER.id },
+      { ...base, id: '33333333-3333-3333-3333-333333333333', code: 'PS5-CASA', name: 'PS5 da casa', owner_user_id: null },
+    ] });
+    return true;
+  });
+  await page.goto('/admin/consoles');
+  await page.getByRole('button', { name: 'Ações de PS5 da casa' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Excluir' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Ações de PS5 do dono' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Ver', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Excluir' })).toHaveCount(0);
+});
