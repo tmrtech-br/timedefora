@@ -6,24 +6,23 @@
   min-width: 0;
 }
 
+/* Card 492: grade compacta (três filtros em cima; datas e botões embaixo), alinhada pela base do controle. */
 .filters {
   display: grid;
-  grid-template-columns: minmax(180px, 1.6fr) minmax(145px, 1.1fr) repeat(2, minmax(135px, 1fr));
-  align-items: start;
-  gap: 12px;
-  margin-bottom: 4px;
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 8px;
 }
 
-.filters > :global(.field) {
+.filters > :global(.field),
+.filters > :global(.date-filter) {
   min-width: 0;
+  margin: 0;
 }
 
-/* Mantém rótulos e controles alinhados mesmo quando um campo tem contador/ajuda ou rótulo em 2 linhas. */
-.filters > :global(.field) > :global(.field-label),
-.filters > :global(.date-filter) > span:first-child {
-  display: flex;
-  align-items: flex-end;
-  min-height: 2.6em;
+/* O contador desalinhava a linha; a mensagem de erro continua visível. */
+.filters :global(.field-foot:not(:has(.err))) {
+  display: none;
 }
 
 .filters :is(input, select) {
@@ -32,8 +31,26 @@
   color-scheme: dark;
 }
 
-.filters > :last-child {
-  grid-column: 1 / -1;
+/* Botões na altura dos campos. */
+.filters > :last-child :global(.btn) {
+  height: 42px;
+}
+
+@media (max-width: 970px) {
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .filters > :first-child,
+  .filters > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 480px) {
+  .filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .sectionHead {
@@ -108,17 +125,6 @@
 @media (min-width: 701px) {
   .root :global(.table td:last-child .btn) {
     white-space: nowrap;
-  }
-}
-
-@media (max-width: 970px) {
-  .filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .filters > :nth-child(1),
-  .filters > :nth-child(2) {
-    grid-column: 1 / -1;
   }
 }
 
