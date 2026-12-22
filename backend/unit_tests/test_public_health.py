@@ -17,7 +17,7 @@ def health_client(monkeypatch):
 
     monkeypatch.setattr(main, 'get_pool', lambda: SimpleNamespace(connection=connection))
     monkeypatch.setattr(main, '_maintenance_status', lambda: {'state': 'off'})
-    monkeypatch.setattr(main.settings, 'payment_provider', 'simulated')
+    monkeypatch.setattr(main.payments, 'live_mode_now', lambda: False)
     monkeypatch.setattr(main.settings, 'email_provider', 'dev')
     monkeypatch.setattr(main.settings, 'require_admin_mfa', True)
     return TestClient(main.app)
@@ -99,6 +99,6 @@ def test_diagnostics_respects_explicit_permission_denial(health_client, monkeypa
 
 def test_real_provider_warning_boolean_stays_accurate(health_client, monkeypatch):
     monkeypatch.setattr(main.settings, 'env', 'production')
-    monkeypatch.setattr(main.settings, 'payment_provider', 'mercadopago')
+    monkeypatch.setattr(main.payments, 'live_mode_now', lambda: True)
     assert health_client.get('/health').json() == {
         'status': 'ok', 'database': True, 'payments_simulated': False}

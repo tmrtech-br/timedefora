@@ -277,9 +277,7 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
               )}
             </div>
             <span className="mp-status-sub">
-              {data.provider !== 'mercadopago'
-                ? `Provedor ativo: ${data.provider}`
-                : !data.token_configured
+              {!data.token_configured
                   ? `Padrão inicial: ${envText(data.environment)}`
                   : data.environment === 'live'
                     ? 'Credencial de conta real'
@@ -335,7 +333,9 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
                 {data.payments_live ? 'Ligadas' : 'Desligadas'}
               </span>
             </div>
-            <span className="mp-status-sub">Controle separado em Funções → Pagamentos reais</span>
+            <span className="mp-status-sub">
+              {data.payments_live ? 'Checkout cobra de verdade (Mercado Pago).' : 'Checkout simulado, sem cobrança, só para administradores.'} Controle em Funções → Pagamentos reais
+            </span>
           </div>
 
           <div className="mp-status-box">

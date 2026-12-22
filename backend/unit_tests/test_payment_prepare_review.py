@@ -48,7 +48,7 @@ def test_notification_dispatches_official_preparation_after_commit_and_deduplica
         attempts.append(rid)
         state['prepared'] = True
         return 'ready'
-    monkeypatch.setattr(payments, 'settings', SimpleNamespace(payment_provider='simulated', is_production=False))
+    monkeypatch.setattr(payments, 'settings', SimpleNamespace(payment_provider='simulated', is_production=False, env='test'))
     monkeypatch.setattr(payments, 'tx', payment_tx)
     monkeypatch.setattr(payments, 'live_mode_on', lambda conn: False)   # pagamentos reais desligados
     monkeypatch.setattr(payments.maintenance, 'lock', lambda *a, **kw: None)

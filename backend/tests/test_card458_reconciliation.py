@@ -35,6 +35,11 @@ def test_lost_approved_notification_is_recovered(world, freeze, monkeypatch):
         assert one(conn, 'select count(*) n from refunds where payment_id=%s', (pid,))['n'] == 0
 
 
+def _switch_on():
+    with tx() as conn:
+        conn.execute("insert into global_settings(key, value) values ('payments_live', 'true')")
+
+
 def test_existing_live_checkout_is_blocked(world, freeze, monkeypatch):
     freeze(at(2, 8))
     api = login(make_user('card458_live'))
@@ -44,7 +49,12 @@ def test_existing_live_checkout_is_blocked(world, freeze, monkeypatch):
     with tx() as conn:
         conn.execute("update payments set provider='mercadopago' where id=%s", (pid,))
     monkeypatch.setattr(settings, 'mp_env', 'live')
-    response = api.post(url, json={'method': 'pix'})
+    response = api.post(url, json={'method': 'pix'})   # desligado: não abre simulado sobre cobrança real
+    assert response.status_code == 409
+    assert response.json()['code'] == 'real_checkout_open'
+    _switch_on()
+    monkeypatch.setattr(settings, 'mp_env', 'test')
+    response = api.post(url, json={'method': 'pix'})   # ligado sem credencial Real
     assert response.status_code == 503
     assert response.json()['code'] == 'mp_live_disabled'
 
@@ -57,7 +67,8 @@ def test_checkout_with_unknown_environment_cannot_be_reused(world, freeze, monke
     pid = api.post(url, json={'method': 'pix'}).json()['payment_id']
     with tx() as conn:
         conn.execute("update payments set provider='mercadopago' where id=%s", (pid,))
-    monkeypatch.setattr(settings, 'mp_env', 'test')
+    _switch_on()
+    monkeypatch.setattr(settings, 'mp_env', 'live')
     response = api.post(url, json={'method': 'pix'})
     assert response.status_code == 409
     assert response.json()['code'] == 'mp_environment_mismatch'
