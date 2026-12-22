@@ -12,7 +12,7 @@ ADMIN_MENUS = {
     'queues': ('filas', 'Filas', 'operator'),
     'reservations': ('reservas', 'Reservas', 'operator'),
     'sessions incidents': ('sessoes', 'Sessões e incidentes', 'operator'),
-    'payments refunds webhooks reports cancellation-requests': ('financeiro', 'Financeiro e relatórios', 'admin'),
+    'payments refunds webhooks reports cancellation-requests streamers': ('financeiro', 'Financeiro e relatórios', 'admin'),
     'users permission-profiles': ('usuarios', 'Usuários e permissões', 'operator'),
     'notification-templates notification-deliveries': ('notificacoes', 'Notificações', 'admin'),
     'support': ('suporte', 'Suporte', 'operator'),

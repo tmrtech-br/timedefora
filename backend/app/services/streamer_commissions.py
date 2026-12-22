@@ -1,0 +1,192 @@
+"""Card 499: comissão do streamer sobre sessões compradas com o cupom dele.
+
+Regras: percentual sobre o preço cheio (o desconto e as taxas do provedor saem da parte da plataforma), liberada
+24 h depois da sessão concluída sem problema. Desistência (cancelamento pedido pelo cliente ou ausência) zera,
+reembolso reduz na proporção devolvida, e chargeback ou estorno feito no provedor retém para revisão.
+"""
+from __future__ import annotations
+
+from ..core import timeutil
+from ..core.db import all_, audit_event, insert, one
+from ..core.errors import conflict, not_found, unprocessable
+from . import owner_payouts
+
+CAUSE_MESSAGES = {
+    'open_incident': 'Incidente aberto ou aguardando definição de responsabilidade.',
+    'pending_cancellation': 'Cancelamento ou estorno pendente de conclusão.',
+    'chargeback': 'Pagamento contestado (chargeback).',
+    'provider_reversal': 'Pagamento estornado no provedor; confira antes de liberar ou rejeitar.',
+    'failed_refund': 'Estorno recusado pelo provedor: o valor pode não ter voltado ao jogador.',
+    'session_end_review': 'Sessão encerrada sem conclusão normal; revisão humana necessária.',
+    'missing_payment': 'Pagamento não identificado ou não aprovado.',
+}
+# Liberados pela revisão, estes dois deixam o pagamento fora do estado 'approved' e ainda assim devido.
+_REVERSAL_CAUSES = ('chargeback', 'provider_reversal')
+
+# Alias `st` = streamer_commissions, o mesmo usado pelas condições de origem do repasse do proprietário.
+PAYABLE = f"""(({owner_payouts.REAL_PAYABLE_SETTLEMENT})
+    or (st.released_causes && array['chargeback','provider_reversal']::text[] and {owner_payouts.REAL_SETTLEMENT}))"""
+
+
+def commission_cents(base: int, share_bps: int, total: int, refunded: int) -> int:
+    """Meio centavo arredonda para cima; o restante da venda fica com a plataforma, sem sobra perdida."""
+    kept, whole = (max(0, total - refunded), total) if total else (1, 1)
+    return (base * share_bps * kept + 5000 * whole) // (10000 * whole)
+
+
+def _facts(conn, reservation_id) -> dict:
+    from . import owner_settlements as os_
+    payments = all_(conn, 'select status from payments where reservation_id=%s and not is_duplicate', (reservation_id,))
+    return {
+        'statuses': {p['status'] for p in payments},
+        'refunded': one(conn, '''select coalesce(sum(rf.amount_cents),0) s from refunds rf
+            join payments p on p.id=rf.payment_id
+            where p.reservation_id=%s and not p.is_duplicate and rf.status='completed' ''', (reservation_id,))['s'],
+        'incidents': all_(conn, 'select resolved_at, owner_fault from service_incidents where reservation_id=%s',
+                          (reservation_id,)),
+        'pending_cancel': os_._has_pending_cancel(conn, reservation_id) or os_._has_open_full_refund(conn, reservation_id),
+        'withdrawn': one(conn, '''select 1 from cancellation_requests
+            where reservation_id=%s and status='approved' limit 1''', (reservation_id,)) is not None,
+    }
+
+
+def _outcome(reservation, session, facts: dict, share_bps: int, released: set[str],
+             failed_refund: bool) -> tuple[int, str, str | None]:
+    """(valor, status, causa da retenção)."""
+    total, refunded = reservation['total_cents'], facts['refunded']
+    amount = commission_cents(reservation['price_cents'], share_bps, total, refunded)
+    incidents, statuses = facts['incidents'], facts['statuses']
+    if (facts['withdrawn'] or session['end_reason'] == 'no_show' or (total and refunded >= total)
+            or any(i['resolved_at'] and i['owner_fault'] == 'renter' for i in incidents)):
+        return 0, 'cancelled', None
+    cause = None
+    if any(i['resolved_at'] is None for i in incidents):
+        cause = 'open_incident'
+    elif facts['pending_cancel']:
+        cause = 'pending_cancellation'
+    elif 'charged_back' in statuses and 'chargeback' not in released:
+        cause = 'chargeback'
+    elif 'refunded' in statuses and 'provider_reversal' not in released:
+        cause = 'provider_reversal'
+    elif failed_refund:
+        cause = 'failed_refund'
+    elif not incidents and session['end_reason'] in ('failure', 'admin') and 'session_end_review' not in released:
+        cause = 'session_end_review'
+    elif not statuses & {'approved', 'refunded', 'charged_back'}:
+        cause = 'missing_payment'
+    if not amount:
+        return 0, 'cancelled', None
+    return amount, 'held' if cause else 'eligible', cause
+
+
+def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
+    """Recalcula a comissão da reserva. Idempotente; chamado junto da apuração do proprietário."""
+    from . import owner_settlements as os_
+    links = conn.execute('''select streamer_id, streamer_share_bps from coupon_redemptions
+                            where reservation_id=%s and streamer_id is not null''', (reservation_id,)).fetchall()
+    if not links:
+        return
+    link = links[0]
+    reservation = one(conn, 'select * from reservations where id=%s for update', (reservation_id,))
+    session = one(conn, 'select id, ended_at, end_reason from game_sessions where reservation_id=%s', (reservation_id,))
+    if not reservation or not session or session['ended_at'] is None:
+        return
+    previous = one(conn, 'select * from streamer_commissions where reservation_id=%s for update', (reservation_id,))
+    facts = _facts(conn, reservation_id)
+    if previous and previous['status'] == 'paid':
+        if facts['refunded'] > 0 or facts['statuses'] & {'refunded', 'charged_back'}:
+            audit_event(conn, 'streamer.commission_paid_refund_after', 'streamer_commissions', previous['id'],
+                        details={'reservation_id': str(reservation_id), 'amount_cents': previous['amount_cents'],
+                                 'refunded_cents': facts['refunded']})
+        return
+    if previous and previous['status'] == 'rejected':
+        return                                              # rejeição é definitiva
+    released = set(previous['released_causes']) if previous else set()
+    failed = ((refund_refused or not previous or previous['status'] != 'eligible')
+              and bool(os_._uncovered_failed_refunds(conn, reservation_id, released)))
+    share = link['streamer_share_bps']
+    amount, status, cause = _outcome(reservation, session, facts, share, released, failed)
+    reason = CAUSE_MESSAGES.get(cause)
+    if previous and (previous['status'], previous['amount_cents'], previous['hold_reason']) == (status, amount, reason):
+        return
+    row = one(conn, '''
+        insert into streamer_commissions(streamer_id, reservation_id, session_id, base_cents, share_bps,
+                                         amount_cents, status, hold_reason)
+        values (%s,%s,%s,%s,%s,%s,%s,%s)
+        on conflict (reservation_id) do update
+        set amount_cents=excluded.amount_cents, status=excluded.status, hold_reason=excluded.hold_reason,
+            version=streamer_commissions.version + 1
+        returning id''', (link['streamer_id'], reservation_id, session['id'], reservation['price_cents'], share,
+                          amount, status, reason))
+    audit_event(conn, 'streamer.commission_changed', 'streamer_commissions', row['id'],
+                details={'reservation_id': str(reservation_id), 'from': previous['status'] if previous else None,
+                         'to': status, 'amount_cents': amount})
+
+
+def decide(conn, commission_id, *, action: str, actor_user_id: str, reason: str, expected_version: int,
+           idempotency_key: str) -> dict:
+    """Libera ou rejeita uma comissão retida. Rejeitar é definitivo."""
+    from . import owner_settlements as os_
+    if action not in ('release', 'reject'):
+        raise unprocessable('invalid_action', 'Ação de revisão inválida.')
+    reason, key = (reason or '').strip(), (idempotency_key or '').strip()
+    if not reason or len(reason) > 500:
+        raise unprocessable('reason_required', 'Informe o motivo da decisão (até 500 caracteres).')
+    if not 8 <= len(key) <= 128:
+        raise unprocessable('idempotency_key_required', 'Informe uma chave de idempotência válida.')
+    lookup = one(conn, 'select reservation_id from streamer_commissions where id=%s', (commission_id,))
+    if not lookup:
+        raise not_found('Comissão não encontrada.')
+    # Mesma ordem do refresh: reserva antes da comissão.
+    reservation = one(conn, 'select * from reservations where id=%s for update', (lookup['reservation_id'],))
+    row = one(conn, 'select * from streamer_commissions where id=%s for update', (commission_id,))
+    existing = one(conn, '''select * from streamer_commission_decisions
+                            where commission_id=%s and idempotency_key=%s''', (commission_id, key))
+    if existing:
+        if (existing['action'], str(existing['actor_user_id']), existing['reason']) != (action, str(actor_user_id), reason):
+            raise conflict('idempotency_conflict', 'Esta chave de idempotência já foi utilizada com outros parâmetros.')
+        return {'ok': True, 'idempotent': True, 'commission': row}
+    if row['version'] != expected_version:
+        raise conflict('commission_version_conflict', 'A comissão mudou. Atualize a lista antes de decidir.')
+    if row['status'] != 'held':
+        raise conflict('commission_not_held', 'Somente comissões retidas podem ser revisadas.')
+    session = one(conn, 'select id, ended_at, end_reason from game_sessions where id=%s', (row['session_id'],))
+    facts = _facts(conn, row['reservation_id'])
+    released = set(row['released_causes'])
+    failed = os_._uncovered_failed_refunds(conn, row['reservation_id'], released)
+    _, _, cause = _outcome(reservation, session, facts, row['share_bps'], released, bool(failed))
+    cause = cause or 'manual_hold'
+    if action == 'release':
+        if cause in ('open_incident', 'pending_cancellation'):
+            raise conflict('release_blocked', CAUSE_MESSAGES[cause])
+        released |= {f'failed_refund:{rid}' for rid in failed} if cause == 'failed_refund' else {cause}
+        failed = os_._uncovered_failed_refunds(conn, row['reservation_id'], released)
+        amount, status, next_cause = _outcome(reservation, session, facts, row['share_bps'], released, bool(failed))
+        hold = CAUSE_MESSAGES.get(next_cause)
+    else:
+        amount, status, hold = row['amount_cents'], 'rejected', row['hold_reason']
+    updated = one(conn, '''update streamer_commissions
+        set amount_cents=%s, status=%s, hold_reason=%s, released_causes=%s, version=version+1
+        where id=%s returning *''', (amount, status, hold, sorted(released), row['id']))
+    insert(conn, 'streamer_commission_decisions', {
+        'commission_id': row['id'], 'action': action, 'reason': reason, 'actor_user_id': actor_user_id,
+        'idempotency_key': key, 'expected_version': expected_version, 'decided_cause': cause,
+        'amount_cents': updated['amount_cents'], 'status_after': updated['status'], 'created_at': timeutil.now()})
+    audit_event(conn, 'streamer.commission_released' if action == 'release' else 'streamer.commission_rejected',
+                'streamer_commissions', row['id'], reason=reason,
+                details={'cause': cause, 'amount_cents': updated['amount_cents'], 'to': updated['status']})
+    return {'ok': True, 'idempotent': False, 'commission': updated}
+
+
+def review_queue(conn) -> list[dict]:
+    return all_(conn, '''
+        select st.id, st.streamer_id, sm.name streamer_name, st.reservation_id, r.code reservation_code,
+               g.title game, st.base_cents, st.amount_cents, st.status, st.hold_reason, st.version,
+               s.ended_at session_ended_at, st.updated_at
+        from streamer_commissions st
+        join streamers sm on sm.id=st.streamer_id
+        join reservations r on r.id=st.reservation_id
+        join games g on g.id=r.game_id
+        join game_sessions s on s.id=st.session_id
+        where st.status='held'
+        order by st.updated_at desc, st.id limit 300''')

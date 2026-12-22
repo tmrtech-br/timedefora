@@ -6,7 +6,7 @@ from psycopg.types.json import Jsonb
 from ..core import timeutil
 from ..core.db import all_, audit_event, one
 from ..core.errors import conflict, not_found, unprocessable
-from . import notifications, owner_payouts
+from . import notifications, owner_payouts, streamer_commissions
 
 FULL_COUPON_HOLD_REASON = 'Cupom integral, sem pagamento no provedor; revisão humana necessária.'
 SESSION_END_HOLD_REASON = 'Sessão encerrada sem conclusão normal; revisão humana necessária.'
@@ -172,6 +172,8 @@ def _compute_outcome(reservation, session, incidents: list[dict], pending_cancel
 
 
 def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
+    # Card 499: a comissão do streamer acompanha os mesmos eventos, inclusive em console da plataforma.
+    streamer_commissions.refresh(conn, reservation_id, refund_refused=refund_refused)
     reservation = one(conn, '''
         select * from reservations
         where id=%s and owner_user_id is not null for update
