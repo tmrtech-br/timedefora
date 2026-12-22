@@ -468,6 +468,10 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .console-games-summary li { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
 
 /* Card 413: duas listas de consoles liberados para espectadores. */
+/* Card 488: botões com o próprio tamanho, dentro do card (a grade de colunas fixas dos outros parâmetros os espremia). */
+.param-ctrl.spectator-ctrl { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.param-ctrl.spectator-ctrl input { width: 84px; }
+.spectator-ctrl .btn { white-space: nowrap; }
 .spectator-transfer { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; align-items: start; }
 .spectator-moves { display: grid; gap: 8px; align-self: center; }
 .spectator-list { min-width: 0; padding: 12px; }
