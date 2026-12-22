@@ -50,7 +50,7 @@ export type AdminConsole = { id: string; code: string; name: string; platform_co
   spectator_warning?: string | null;
   publication_games?: { offered_count: number; excluded_games: { game_id: string; title: string }[]; blocker?: string;
     detection?: { total_count: number; recognized_count: number } };
-  owner_user_id?: string | null; owner_onboarding_agent_id?: string | null; owner_requested_psn_account_id?: string | null;
+  owner_user_id?: string | null; owner_active?: boolean; owner_onboarding_agent_id?: string | null; owner_requested_psn_account_id?: string | null;
   location: string; description: string; connection: Conn; tests: { test_type: string; result: string; simulated: boolean; message: string; run_at: string }[];
   last_health: Record<string, unknown> | null; current_assignment: { title: string; ends_at: string } | null; current_assignments?: { title: string; ends_at: string }[]; active_session: { id: string } | null;
   pairing: { status: string } | null; method_history?: { id: string; from_method: string; to_method: string; reason: string; created_at: string }[];
@@ -185,7 +185,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
       3. Libere o console. Aguardando detecção: o vínculo não libera reservas; pela PSN, o jogo também precisa constar no inventário recente.</Alert>}
     {confirmDialog}
     {msg}
-    {accountId && (inventory.data || failed) && <InstalledGames scope="admin" accountId={accountId}
+    {accountId && (inventory.data || failed) && <InstalledGames scope="admin" accountId={accountId} readOnly={Boolean(c.owner_user_id)}
       inventory={inventory.data ?? { result: 'unavailable', games: [], pending: [] }} consoleId={c.id}
       allGames={(games.data ?? []).filter((g) => g.platform_codes.includes(c.platform_code))}
       onRegister={(item) => setRegisteringGame(item)}
@@ -788,8 +788,9 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
             : !!c.publication_games?.excluded_games.length && <p className="small muted" style={{ margin: 0 }}>
             Jogos ocultos ao cliente por falta de reconhecimento aprovado: {c.publication_games.excluded_games.map((g) => g.title).join(', ')}.
             {' '}Os demais jogos podem ser publicados. Reservas existentes são mantidas.</p>}
+          {ownerReadOnly && <p className="small muted" style={{ margin: 0 }}>Console de proprietário: somente o proprietário publica.</p>}
           <div className="row">
-          <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); void warnUnpublished(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>
+          {!ownerReadOnly && <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); void warnUnpublished(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>}
           {!c.is_published && cloudBanner && psappLinkEnabled && (
             <button type="button" className="btn" onClick={goToCloudBinding}>Ir para Conexão e transmissão</button>
           )}
@@ -1102,8 +1103,8 @@ export default function Consoles({ registration = false }: { registration?: bool
             { id: 'view', label: 'Ver', execute: () => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`))) },
             { id: 'edit', label: 'Editar', execute: () => openEdit(String(r.id)) },
             ...(isSuperadmin ? [{ id: 'release', label: 'Liberar console', execute: () => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) }) }] : []),
-            // Console de proprietário: a equipe só consulta; quem exclui é o dono (o servidor também recusa).
-            ...(r.owner_user_id ? [] : [{ id: 'delete', label: 'Excluir', execute: () => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) }) }]),
+            // Console de proprietário: só o dono exclui (o servidor também recusa). Órfão (dono excluído ou sem o papel) a equipe exclui.
+            ...(r.owner_user_id && r.owner_active !== false ? [] : [{ id: 'delete', label: 'Excluir', execute: () => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) }) }]),
           ];
           const menu = (cloudAction: DropdownActionItem | null) => <DropdownActions label={`Ações de ${String(r.name)}`} disabled={busy} actions={cloudAction ? [...actions, cloudAction] : actions} />;
           const eligible = isSuperadmin && canHaveCloudSuspension(r as { platform_code?: unknown; connection?: Partial<Conn> | null });
@@ -1122,7 +1123,7 @@ export default function Consoles({ registration = false }: { registration?: bool
         onClose={() => { setSel(null); setDetail(null); setCreating(false); }}>
         <AdminConsoleWizard key={detail?.id ?? 'novo'} c={detail && detail.id === sel ? detail : null} onboarding={onboarding} publication={!registration}
           onCreated={(created) => { list.reload(); setOnboarding(true); setSel(created.id); setDetail(created); setCreating(false); }}
-          onChange={() => { if (detail) load(detail.id); list.reload(); }} onDelete={detail && !detail.owner_user_id ? () => askDelete(detail) : undefined} />
+          onChange={() => { if (detail) load(detail.id); list.reload(); }} onDelete={detail && !(detail.owner_user_id && detail.owner_active !== false) ? () => askDelete(detail) : undefined} />
       </Modal>}
       {delC && (
         <Modal title="Excluir console" onClose={() => setDelC(null)}>

@@ -49,6 +49,13 @@ def current_terms(conn) -> dict:
     return {**result, 'text_hash': owner_terms.fingerprint(result)}
 
 
+def is_active_owner(conn, user_id) -> bool:
+    """O proprietário ainda existe (não excluído) e mantém o papel. Sem isso o console/conta está órfão e a equipe pode limpar."""
+    return user_id is not None and bool(one(conn, """select 1 from users u
+        join role_assignments ra on ra.user_id=u.id and ra.revoked_at is null
+        join roles r on r.id=ra.role_id and r.code='owner' where u.id=%s and u.deleted_at is null""", (user_id,)))
+
+
 def enroll(conn, p, policy_id, accepted_sections: list[int], password: str, ip: str, text_hash: str | None = None) -> dict:
     """Adesão: exige aceitar todas as cláusulas da versão vigente e confirmar a senha. Concede o papel de proprietário."""
     return _accept_terms(conn, p, policy_id, accepted_sections, password, ip, text_hash, renewal=False)

@@ -23,7 +23,7 @@ type Account = Record<string, unknown> & {
   id: string; agent_id: string | null; agent_name: string | null; label: string; status: string;
   online_id: string | null; last_check_at: string | null; last_error: string; platforms?: Platform[];
   agent_action?: 'pending' | 'disabled' | 'delete' | null; agent_action_until?: string | null; app_link_status?: string; app_link_cleanup_pending?: boolean;
-  sony_tested?: boolean; ps5_queried?: boolean;
+  sony_tested?: boolean; ps5_queried?: boolean; owner_user_id?: string | null; owner_active?: boolean;
 };
 type Agent = { id: string; name: string; is_simulated: boolean };
 type PsnDevice = { platform: string; duid: string; name: string; remoteplay_enabled: boolean };
@@ -325,7 +325,7 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
               Retome {a.agent_action === 'delete' ? 'a exclusão' : a.agent_action === 'disabled' ? 'a desvinculação' : 'a reativação'}.
               Confira a conexão do PC se o agente estiver indisponível.</Alert>}</div>],
           ['Última verificação', (a) => dateTime(a.last_check_at)],
-          ['Ações', (a) => <div className="row">
+          ['Ações', (a) => a.owner_user_id && a.owner_active !== false ? <span className="small muted">Somente o proprietário altera</span> : <div className="row">
             {a.agent_action && a.agent_action !== 'delete' ? <button className="btn sm" disabled={busy}
               onClick={() => run(async () => {
                 try { await patch(`/admin/psn-accounts/${a.id}`, { status: a.agent_action }); }

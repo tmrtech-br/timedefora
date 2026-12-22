@@ -1,6 +1,9 @@
-"""Equipe na área do proprietário: só consulta. Console de proprietário não é editado nem excluído pela equipe."""
+"""Equipe na área do proprietário: só consulta. Console e conta PSN de proprietário ativo não são alterados pela equipe."""
+import pytest
+
 from app.core.db import one, tx
-from conftest import admin_api, login, make_user
+from conftest import add_pix, admin_api, login, make_user
+from test_card473_publicar_exige_pix import _owner_console, _published
 from test_owner import _create_existing_ps4_console, _owner
 
 
@@ -32,3 +35,70 @@ def test_equipe_nao_troca_pix_nem_pede_codigo_pelo_proprietario(world):
         assert api.post('/owner/payout-destination/confirmation', headers=view).status_code == 403
     with tx() as conn:
         assert not one(conn, 'select 1 from owner_payout_destinations where user_id=%s', (user['id'],))
+
+
+@pytest.mark.parametrize('gone', ['usuario_excluido', 'sem_papel'])
+def test_equipe_exclui_console_orfao(world, gone):
+    admin, _ = admin_api('chefe_orfao')
+    _, user = _owner('dono_orfao')
+    cid = str(_create_existing_ps4_console(user['id'], 'OR-01', 'PS4 orfao')['id'])
+
+    def listed():
+        return next(c for c in admin.get('/admin/consoles').json() if c['id'] == cid)
+
+    assert listed()['owner_active'] is True
+    assert admin.delete(f'/admin/consoles/{cid}').status_code == 403
+    with tx() as conn:
+        if gone == 'usuario_excluido':
+            conn.execute('update users set deleted_at=now() where id=%s', (user['id'],))
+        else:
+            conn.execute("""update role_assignments set revoked_at=now() where user_id=%s
+                            and role_id=(select id from roles where code='owner')""", (user['id'],))
+    assert listed()['owner_active'] is False
+    r = admin.delete(f'/admin/consoles/{cid}', json={'reason': 'console orfao'})
+    assert r.status_code == 200, r.text
+    with tx() as conn:
+        assert one(conn, 'select deleted_at from consoles where id=%s', (cid,))['deleted_at']
+
+
+@pytest.mark.parametrize('route', ['consoles', 'console-onboardings'])
+def test_equipe_nao_publica_console_de_proprietario(world, route):
+    admin, _ = admin_api('chefe_publica_ro')
+    owner, user, cid = _owner_console(world, 'dono_publica_ro')
+    with tx() as conn:
+        add_pix(conn, user['id'])
+    r = admin.post(f'/admin/{route}/{cid}/publish')
+    assert r.status_code == 403, r.text
+    assert not _published(cid)
+    assert owner.post(f'/owner/consoles/{cid}/publish').status_code == 200
+    assert _published(cid)
+
+
+_STAFF_ACCOUNT_WRITES = [
+    ('patch', '', {'label': 'Trocado'}), ('delete', '', {'reason': 'teste de bloqueio'}), ('post', '/recover', None),
+    ('post', '/login/start', None), ('post', '/login/finish', {'redirect_url': 'https://exemplo.invalid/retorno'}),
+    ('post', '/test', None), ('post', '/import/chiaki', None), ('post', '/devices', None), ('post', '/devices/ps4-lan', None),
+    ('post', '/diagnose/ps4-psn', None), ('post', '/app-link/start', {}), ('post', '/app-link/identify', {}),
+    ('post', '/app-link/confirm', {}), ('post', '/app-link/revoke', {}), ('post', '/games/refresh?console_id={c}', None),
+    ('post', '/games/register?console_id={c}', {'code': 'PPSA11111'}),
+]
+
+
+def test_equipe_nao_escreve_na_conta_psn_do_proprietario(world):
+    admin, _ = admin_api('chefe_psn_ro')
+    owner_api, user = _owner('dono_psn_ro')
+    created = owner_api.post('/owner/psn-accounts', json={'label': 'Conta do dono'})
+    assert created.status_code == 201, created.text
+    aid = created.json()['id']
+    row = next(a for a in admin.get('/admin/psn-accounts').json() if a['id'] == aid)   # consulta continua
+    assert row['owner_active'] is True
+    for method, suffix, body in _STAFF_ACCOUNT_WRITES:
+        path = f"/admin/psn-accounts/{aid}{suffix.format(c=world['console']['id'])}"
+        r = getattr(admin, method)(path, **({'json': body} if body is not None else {}))
+        # corpo incompleto pode ser recusado antes (422); o que não pode é a escrita acontecer
+        assert r.status_code == 403 or (body == {} and r.status_code == 422), (method, suffix, r.status_code, r.text)
+    with tx() as conn:
+        assert one(conn, 'select label from psn_accounts where id=%s', (aid,))['label'] == 'Conta do dono'
+    # o proprietário continua mexendo na própria conta
+    assert owner_api.post(f'/owner/psn-accounts/{aid}/login/start').status_code == 200
+    assert owner_api.delete(f'/owner/psn-accounts/{aid}', json={'reason': 'teste'}).status_code == 200
