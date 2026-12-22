@@ -1,4 +1,5 @@
 """Provedores de e-mail transacional (adaptador). dev grava em dev_mailbox (nunca usar em produção)."""
+import base64
 import smtplib
 from email.message import EmailMessage
 
@@ -15,9 +16,13 @@ class EmailSendError(Exception):
         self.recipient_refused = recipient_refused   # recusa no RCPT: o problema é o endereço, não a conta
 
 
-def send_email(to: str, subject: str, text: str, html: str, *, idempotency_key: str | None = None) -> str | None:
+def send_email(to: str, subject: str, text: str, html: str, *, idempotency_key: str | None = None,
+               attachments: list[tuple[str, bytes, str]] | None = None) -> str | None:
+    """`attachments`: (nome do arquivo, conteúdo, tipo MIME)."""
     provider = settings.email_provider
     if provider == 'dev':
+        if attachments:
+            text += '\n\n[anexos: ' + ', '.join(name for name, _, _ in attachments) + ']'
         with get_pool().connection() as c:
             row = c.execute('insert into dev_mailbox(to_address, subject, body_text, body_html) values (%s,%s,%s,%s) returning id',
                             (to, subject, text, html)).fetchone()
@@ -29,6 +34,9 @@ def send_email(to: str, subject: str, text: str, html: str, *, idempotency_key: 
         msg['From'], msg['To'], msg['Subject'] = settings.email_from, to, subject
         msg.set_content(text)
         msg.add_alternative(html, subtype='html')
+        for name, content, mime in attachments or ():
+            maintype, subtype = mime.split('/', 1)
+            msg.add_attachment(content, maintype=maintype, subtype=subtype, filename=name)
         try:
             with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as s:
                 s.starttls()
@@ -52,7 +60,9 @@ def send_email(to: str, subject: str, text: str, html: str, *, idempotency_key: 
         try:
             r = httpx.post('https://api.resend.com/emails', timeout=15,
                            headers=headers,
-                           json={'from': settings.email_from, 'to': [to], 'subject': subject, 'text': text, 'html': html})
+                           json={'from': settings.email_from, 'to': [to], 'subject': subject, 'text': text, 'html': html,
+                                 **({'attachments': [{'filename': name, 'content': base64.b64encode(content).decode()}
+                                                     for name, content, _ in attachments]} if attachments else {})})
         except httpx.HTTPError as e:
             raise EmailSendError(f'Resend: {e.__class__.__name__}')
         if r.status_code >= 300:

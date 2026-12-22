@@ -1,19 +1,21 @@
 """Card 499: rotas de Financeiro > Streamers. Registradas no router do painel admin."""
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date
 from typing import Literal
 
 import psycopg
-from fastapi import Depends, Query
+from fastapi import Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..core import timeutil
-from ..core.db import tx
+from ..core import security, timeutil
+from ..core.db import audit_event, tx
 from ..core.deps import Principal
 from ..core.errors import conflict, unprocessable
-from ..services import streamer_commissions, streamers
+from ..services import streamer_arts, streamer_commissions, streamer_email, streamers
+from ..services.email_quota import ADDRESS
 from .admin import ADMIN, router
 from .common import DeleteIn, jsonable
 from .owner import _pix_key_ok
@@ -27,6 +29,16 @@ class _StreamerFields(BaseModel):
 
     pix_key_type: PixType | None = None
     pix_key: str | None = Field(default=None, max_length=140)
+    owner_user_id: uuid.UUID | None = None
+
+    @field_validator('email', check_fields=False)
+    @classmethod
+    def _email(cls, v):
+        if not v:
+            return None
+        if not ADDRESS.fullmatch(v):
+            raise ValueError('Informe um e-mail válido.')
+        return v.lower()
 
     @field_validator('platforms', check_fields=False)
     @classmethod
@@ -58,6 +70,7 @@ class StreamerIn(_StreamerFields):
     notes: str = Field(default='', max_length=500)
     started_on: date | None = None
     status: Literal['active', 'paused'] = 'active'
+    email: str | None = Field(default=None, max_length=254)
 
 
 class StreamerPatch(_StreamerFields):
@@ -70,6 +83,7 @@ class StreamerPatch(_StreamerFields):
     notes: str = Field(default=None, max_length=500)
     started_on: date | None = None
     status: Literal['active', 'paused'] = None
+    email: str | None = Field(default=None, max_length=254)
 
 
 class StreamerPayoutIn(BaseModel):
@@ -138,6 +152,33 @@ def release_streamer_commission(commission_id: uuid.UUID, body: CommissionDecisi
 @router.post('/streamers/commissions/{commission_id}/reject')
 def reject_streamer_commission(commission_id: uuid.UUID, body: CommissionDecisionIn, p: Principal = Depends(ADMIN)):
     return _decide(commission_id, 'reject', body, p)
+
+
+@router.get('/streamers/owner-accounts')
+def streamer_owner_accounts(p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return jsonable(streamers.owner_accounts(conn))
+
+
+@router.post('/streamers/{sid}/email')
+def send_streamer_email(sid: uuid.UUID, p: Principal = Depends(ADMIN)):
+    security.rate_limit(f'streamer-email:{sid}', 3, 3600)
+    return jsonable(streamer_email.send(sid, p.user_id))
+
+
+@router.get('/streamers/{sid}/arts/{kind}')
+def download_streamer_art(sid: uuid.UUID, kind: Literal['rodape', 'tela-cheia', 'banner-canal', 'vertical', 'quadrado', 'pacote'],
+                          p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        code, discount, valid = streamer_email.art_texts(conn, sid)
+        audit_event(conn, 'streamer.art_downloaded', 'streamers', sid, details={'kind': kind})
+    if kind == 'pacote':
+        name, media, content = f'artes-{code.lower()}.zip', 'application/zip', streamer_arts.pack(code, discount, valid)
+    else:
+        name, media = streamer_arts.filename(kind, code), 'image/png'
+        content = streamer_arts.render(kind, code, discount, valid)
+    return Response(content, media_type=media, headers={'Content-Disposition': f'attachment; filename="{name}"',
+                                                        'Cache-Control': 'no-store'})
 
 
 @router.get('/streamers/{sid}')

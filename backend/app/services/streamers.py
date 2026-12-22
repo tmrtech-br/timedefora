@@ -34,6 +34,38 @@ def _name_free(conn, name: str, ignore=None) -> None:
         raise conflict('name_taken', 'Já existe um streamer com este nome.')
 
 
+def _check_owner(conn, user_id) -> None:
+    if user_id and not one(conn, 'select 1 from users where id=%s', (user_id,)):
+        raise unprocessable('invalid_owner_account', 'Conta de proprietário não encontrada.')
+
+
+def owner_accounts(conn) -> list[dict]:
+    """Contas que têm console ou chave de repasse: as únicas que podem ser o "próprio" proprietário."""
+    return all_(conn, """select u.id, u.username, u.email from users u
+        where u.deleted_at is null and u.status<>'deleted'
+          and (exists (select 1 from consoles c where c.owner_user_id=u.id)
+               or exists (select 1 from owner_payout_destinations d where d.user_id=u.id))
+        order by lower(u.username), u.id limit 1000""")
+
+
+def _pix_of(token: str | None) -> str | None:
+    return json.loads(security.decrypt(token)).get('pix_key') if token else None
+
+
+def owns_console(conn, streamer: dict, owner_user_id) -> bool:
+    """O dono do console é o próprio streamer: conta vinculada, ou e-mail/chave Pix em comum."""
+    if not owner_user_id:
+        return False
+    if streamer['owner_user_id'] and str(streamer['owner_user_id']) == str(owner_user_id):
+        return True
+    mine = {v.lower() for v in (streamer['email'], _pix_of(streamer['destination_enc'])) if v}
+    if not mine:
+        return False
+    owner = one(conn, '''select u.email, d.destination_enc from users u
+        left join owner_payout_destinations d on d.user_id=u.id and d.kind='pix' where u.id=%s''', (owner_user_id,))
+    return bool(owner) and bool(mine & {v.lower() for v in (owner['email'], _pix_of(owner['destination_enc'])) if v})
+
+
 def _pix_columns(key_type: str | None, key: str | None) -> dict:
     if not key:
         return {'pix_key_type': None, 'destination_enc': None, 'destination_masked': None}
@@ -71,6 +103,7 @@ def public(row: dict) -> dict:
 def create(conn, data: dict, pix: tuple[str, str] | None, by_user) -> dict:
     _check_commission(conn, data['commission_bps'])
     _name_free(conn, data['name'])
+    _check_owner(conn, data.get('owner_user_id'))
     row = insert(conn, 'streamers', {**data, **_pix_columns(*(pix or (None, None))), 'created_by': by_user})
     audit_event(conn, 'streamer.created', 'streamers', row['id'],
                 details={'commission_bps': row['commission_bps'], 'has_pix': bool(pix)})
@@ -94,6 +127,10 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
         _check_commission(conn, data['commission_bps'])
         _check_active_coupons(conn, before['id'], data['commission_bps'])
     changed = {k: v for k, v in data.items() if before[k] != v}
+    if changed.get('owner_user_id'):
+        _check_owner(conn, changed['owner_user_id'])
+    if 'email' in changed:      # endereço novo ainda não recebeu as boas-vindas; o envio antigo fica na auditoria
+        changed.update(email_sent_at=None, email_sent_by=None)
     if pix or clear_pix:
         changed.update(_pix_columns(*(pix or (None, None))))
     if not changed:
@@ -103,7 +140,7 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
     action = ('streamer.paused' if status == 'paused' else 'streamer.resumed' if status == 'active'
               else 'streamer.updated')
     audit_event(conn, action, 'streamers', before['id'], details={
-        'fields': sorted(k for k in changed if not k.startswith('destination')),
+        'fields': sorted(k for k in changed if not k.startswith(('destination', 'email_sent'))),
         'commission_bps': {'before': before['commission_bps'], 'after': changed.get('commission_bps', before['commission_bps'])},
         'pix_changed': bool(pix or clear_pix)})
     return public(one(conn, 'select * from streamers where id=%s', (before['id'],)))
@@ -172,7 +209,8 @@ def _summaries(conn, rows: list[dict]) -> list[dict]:
         out.append({**public(r), **m, 'receivable_cents': m['available_cents'] + m['pending_cents'],
                     'has_active_coupon': usable, 'coupon_code': live['code'] if live else None,
                     'coupon_state': live['state'] if live else None,
-                    'coupons_used': sum(c['used'] for c in mine), 'coupons_available': left})
+                    'coupons_used': sum(c['used'] for c in mine), 'coupons_available': left,
+                    'email_sent': r['email_sent_at'] is not None})
     return out
 
 
@@ -201,6 +239,8 @@ def detail(conn, streamer_id) -> dict:
         out['pix_key'] = json.loads(security.decrypt(row['destination_enc']))['pix_key']
         audit_event(conn, 'streamer.pix_viewed', 'streamers', row['id'])
     out['coupons'] = _coupon_rows(conn, [row['id']])[row['id']]
+    sender = one(conn, 'select username from users where id=%s', (row['email_sent_by'],)) if row['email_sent_by'] else None
+    out['email_sent_by_username'] = sender['username'] if sender else None
     out['redemptions'] = all_(conn, '''
         select cr.id, cr.created_at, cr.status redemption_status, cr.discount_cents, cr.streamer_share_bps,
                c.code coupon_code, r.code reservation_code, r.price_cents, r.total_cents, g.title game,

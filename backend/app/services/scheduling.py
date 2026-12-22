@@ -619,7 +619,7 @@ def coupon_state(coupon: dict, taken: int, now: datetime) -> str:
 
 
 def apply_coupon(conn, code: str | None, user_id, game_id, minutes: int, price: int,
-                 owner_share_bps: int | None = None) -> tuple[dict | None, int]:
+                 owner_share_bps: int | None = None, owner_user_id=None) -> tuple[dict | None, int]:
     if not code:
         return None, 0
     n = timeutil.now()
@@ -638,10 +638,14 @@ def apply_coupon(conn, code: str | None, user_id, game_id, minutes: int, price: 
         raise unprocessable('invalid_coupon', 'Você já utilizou este cupom.')
     commission_bps = 0
     if c.get('streamer_id'):
-        streamer = conn.execute('select status, commission_bps from streamers where id=%s for share',
-                                (c['streamer_id'],)).fetchone()
+        streamer = conn.execute('''select status, commission_bps, owner_user_id, email, destination_enc
+                                   from streamers where id=%s for share''', (c['streamer_id'],)).fetchone()
         if streamer['status'] != 'active':
             raise unprocessable('invalid_coupon', 'Cupom inválido ou expirado.')
+        from .streamers import owns_console
+        if owns_console(conn, streamer, owner_user_id):
+            raise unprocessable('invalid_coupon', 'O cupom de parceria não vale no console do próprio streamer. '
+                                'Remova o cupom ou escolha outro console.')
         commission_bps = streamer['commission_bps']
         c = {**c, 'streamer_share_bps': commission_bps}
     disc = price * c['discount_value'] // 100 if c['discount_type'] == 'percent' else c['discount_value']
@@ -733,7 +737,8 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
                        explain_unavailable(conn, game['id'], minutes, mode, start_at,
                                            target_date=target_date, daily=(mode == 'queue')))
     coupon, discount = apply_coupon(conn, coupon_code, user.user_id, game['id'], minutes, pkg['price_cents'],
-                                    st['owner_share_bps'] if inventory['owner_user_id'] else None)
+                                    st['owner_share_bps'] if inventory['owner_user_id'] else None,
+                                    inventory['owner_user_id'])
     try:
         with conn.transaction():
             owner_terms.require_sale_acceptance(conn, inventory['owner_user_id'])
