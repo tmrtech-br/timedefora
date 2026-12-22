@@ -28,7 +28,7 @@ from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_
 from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services.consoles import console_ref
-from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, without_settings_snapshot
+from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, settings_snapshot, without_settings_snapshot
 from .common import DeleteIn, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_flow, ps5_cloud, title_catalog
@@ -2201,7 +2201,8 @@ def coupons(p: Principal = Depends(OPERATOR)):
 def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
     try:
         with tx() as conn:
-            scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes)
+            with settings_snapshot():   # a validação só lê parâmetros: uma leitura basta
+                scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes)
             return jsonable(insert(conn, 'coupons', {**body.model_dump(), 'code': body.code.strip().upper(), 'created_by': p.user_id}))
     except psycopg.errors.UniqueViolation:
         raise conflict('code_taken', 'Código de cupom já existe.')

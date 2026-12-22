@@ -514,13 +514,18 @@ def offered_minutes(conn, game: dict, consoles: list[dict] | None = None) -> lis
              and (valid_from is null or valid_from <= %s) and (valid_until is null or valid_until > %s)
            group by minutes order by minutes""",
         (game['id'], max(MINIMUM_BOOKING_MINUTES, game['min_minutes']), game['max_minutes'], n, n)).fetchall()
-    offers = {r['minutes']: dict(r) for r in rows}
     if consoles is None:
         consoles = eligible_consoles(conn, game['id'])
     owner_rates = conn.execute('''
         select min_minutes, max_minutes, rate_unit, rate_cents from owner_console_rates
         where not paused and console_id=any(%s)
     ''', ([console['id'] for console in consoles],)).fetchall() if consoles else []
+    return _merge_offers(game, rows, owner_rates)
+
+
+def _merge_offers(game: dict, packages: list[dict], owner_rates: list[dict]) -> list[dict]:
+    """Junta os pacotes (um por duração) com as tarifas dos proprietários, ficando o menor preço."""
+    offers = {r['minutes']: dict(r) for r in packages}
     for rate in owner_rates:
         low = max(MINIMUM_BOOKING_MINUTES, game['min_minutes'], rate['min_minutes'])
         high = min(game['max_minutes'], rate['max_minutes'], 480)
@@ -541,6 +546,39 @@ def platform_cut(price: int, owner_share_bps: int) -> int:
     return price - (price * owner_share_bps + 5000) // 10000
 
 
+def highest_offer_cents(conn, games: list[dict], lowest: int) -> int | None:
+    """Maior preço ofertado (>= lowest minutos) entre os jogos: o mesmo de offered_minutes jogo a jogo,
+    mas com um número fixo de consultas (cada ida ao banco custa dezenas de ms)."""
+    n = timeutil.now()
+    packages = conn.execute(
+        """select game_id, minutes, price_cents from price_packages
+           where active and (valid_from is null or valid_from <= %s) and (valid_until is null or valid_until > %s)""",
+        (n, n)).fetchall()
+    rates = conn.execute('select console_id, min_minutes, max_minutes, rate_unit, rate_cents '
+                         'from owner_console_rates where not paused').fetchall()
+    rates_by_game: dict = {}
+    consoles = eligible_consoles(conn, None) if rates else []
+    if consoles:
+        links = conn.execute(f"""select distinct a.game_id, a.console_id from console_game_assignments a
+            where a.console_id=any(%s) and a.status='active' and a.ends_at > %s and {game_offerings.recognized_sql()}""",
+            ([c['id'] for c in consoles], n)).fetchall()
+        for link in links:
+            rates_by_game.setdefault(link['game_id'], []).extend(
+                rate for rate in rates if rate['console_id'] == link['console_id'])
+    highest = None
+    for game in games:
+        low, high = max(MINIMUM_BOOKING_MINUTES, game['min_minutes']), game['max_minutes']
+        cheapest: dict = {}
+        for p in packages:
+            if p['game_id'] in (None, game['id']) and low <= p['minutes'] <= high:
+                if p['minutes'] not in cheapest or p['price_cents'] < cheapest[p['minutes']]['price_cents']:
+                    cheapest[p['minutes']] = p
+        for offer in _merge_offers(game, list(cheapest.values()), rates_by_game.get(game['id'], [])):
+            if offer['minutes'] >= lowest and (highest is None or offer['price_cents'] > highest):
+                highest = offer['price_cents']
+    return highest
+
+
 def check_new_coupon(conn, discount_type: str, value: int, game_id, min_minutes: int | None) -> None:
     """Recusa na criação o cupom que ultrapassa a parte da plataforma (a aplicação confere o preço real)."""
     st = get_settings(conn)
@@ -552,10 +590,12 @@ def check_new_coupon(conn, discount_type: str, value: int, game_id, min_minutes:
         return
     if discount_type != 'fixed':
         return
-    games = conn.execute('select * from games where %s::uuid is null or id=%s', (game_id, game_id)).fetchall()
+    games = conn.execute('select id, min_minutes, max_minutes from games where %s::uuid is null or id=%s',
+                         (game_id, game_id)).fetchall()
     lowest = max(MINIMUM_BOOKING_MINUTES, min_minutes or 0)
     per_minute = int(st['booking_rate_cents_per_minute'])
-    prices = [offer['price_cents'] for game in games for offer in offered_minutes(conn, game) if offer['minutes'] >= lowest]
+    offered = highest_offer_cents(conn, games, lowest)
+    prices = [] if offered is None else [offered]
     prices += [per_minute * game['max_minutes'] for game in games if per_minute and game['max_minutes'] >= lowest]
     # Sem preço cadastrado não há o que comparar.
     if prices and value > platform_cut(max(prices), share):
