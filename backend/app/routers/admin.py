@@ -14,7 +14,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
 
 from .. import turn
 from ..config import settings
@@ -28,7 +28,7 @@ from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_
 from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services.consoles import console_ref
-from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, without_settings_snapshot
+from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, settings_snapshot, without_settings_snapshot
 from .common import DeleteIn, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_flow, ps5_cloud, title_catalog
@@ -2171,17 +2171,20 @@ def delete_package(pid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)
     return {'ok': True}
 
 
+PG_INT_MAX = 2_147_483_647   # colunas integer: acima disso o banco devolveria erro 500
+
+
 class CouponIn(BaseModel):
     code: str
-    description: str = ''
+    description: str = Field(default='', max_length=200)
     discount_type: str
-    discount_value: int = Field(gt=0)
-    max_redemptions: int | None = Field(default=None, ge=1)
-    per_user_limit: int = Field(default=1, ge=1)
-    min_minutes: int | None = Field(default=None, ge=10)
+    discount_value: int = Field(gt=0, le=PG_INT_MAX)
+    max_redemptions: int | None = Field(default=None, ge=1, le=PG_INT_MAX)
+    per_user_limit: int = Field(default=1, ge=1, le=PG_INT_MAX)
+    min_minutes: int | None = Field(default=None, ge=10, le=PG_INT_MAX)
     game_id: uuid.UUID | None = None
-    valid_from: datetime | None = None
-    valid_until: datetime | None = None
+    valid_from: AwareDatetime | None = None
+    valid_until: AwareDatetime | None = None
     active: bool = True
 
     @field_validator('valid_until')
@@ -2190,19 +2193,51 @@ class CouponIn(BaseModel):
         return _must_be_future(v)
 
 
+class CouponPatch(BaseModel):
+    """Só campos que não mudam o preço de reservas existentes: código, tipo, valor, jogo e
+    duração mínima ficam como foram criados."""
+    model_config = ConfigDict(extra='forbid')
+
+    description: str = Field(default='', max_length=200)
+    max_redemptions: int | None = Field(default=None, ge=1, le=PG_INT_MAX)
+    per_user_limit: int = Field(default=1, ge=1, le=PG_INT_MAX)
+    valid_until: AwareDatetime | None = None
+    active: bool = True
+
+    @field_validator('valid_until')
+    @classmethod
+    def _future(cls, v):
+        return _must_be_future(v)
+
+
+def _with_coupon_state(row: dict, used: int = 0, pending: int = 0) -> dict:
+    return {**row, 'used': used, 'pending': pending,
+            'state': scheduling.coupon_state(row, used + pending, timeutil.now())}
+
+
+def _coupon_rows(conn, cid: uuid.UUID | None = None) -> list[dict]:
+    rows = all_(conn, '''select c.*, u.used, u.pending from coupons c
+                         cross join lateral (select count(*) filter (where r.status='redeemed') used,
+                                                    count(*) filter (where r.status='reserved') pending
+                                             from coupon_redemptions r where r.coupon_id=c.id) u
+                         where %s::uuid is null or c.id=%s order by c.created_at desc''', (cid, cid))
+    return [_with_coupon_state(row, row['used'], row['pending']) for row in rows]
+
+
 @router.get('/coupons')
 def coupons(p: Principal = Depends(OPERATOR)):
     with tx() as conn:
-        return jsonable(all_(conn, '''select c.*, (select count(*) from coupon_redemptions r where r.coupon_id=c.id and r.status='redeemed') used
-                                      from coupons c order by c.created_at desc'''))
+        return jsonable(_coupon_rows(conn))
 
 
 @router.post('/coupons', status_code=201)
 def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
     try:
         with tx() as conn:
-            scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes)
-            return jsonable(insert(conn, 'coupons', {**body.model_dump(), 'code': body.code.strip().upper(), 'created_by': p.user_id}))
+            with settings_snapshot():   # o snapshot cobre só a validação, que lê parâmetros e não os grava
+                scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes)
+            row = insert(conn, 'coupons', {**body.model_dump(), 'code': body.code.strip().upper(), 'created_by': p.user_id})
+            return jsonable(_with_coupon_state(row))
     except psycopg.errors.UniqueViolation:
         raise conflict('code_taken', 'Código de cupom já existe.')
     except psycopg.errors.CheckViolation:
@@ -2210,9 +2245,18 @@ def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
 
 
 @router.patch('/coupons/{cid}')
-def patch_coupon(cid: uuid.UUID, body: dict, p: Principal = Depends(ADMIN)):
+def patch_coupon(cid: uuid.UUID, body: CouponPatch, p: Principal = Depends(ADMIN)):
+    data = body.model_dump(exclude_unset=True)
     with tx() as conn:
-        return jsonable(_patch(conn, 'coupons', cid, body, {'description', 'active', 'valid_until', 'max_redemptions'}))
+        before = one(conn, 'select * from coupons where id=%s for update', (cid,))
+        if not before:
+            raise not_found('Cupom não encontrado.')
+        changed = {k: v for k, v in data.items() if before[k] != v}
+        if changed:
+            update(conn, 'coupons', cid, changed)
+            audit_event(conn, 'coupon.updated_by_admin', 'coupons', cid, details=jsonable(
+                {'before': {k: before[k] for k in changed}, 'after': changed}))
+        return jsonable(_coupon_rows(conn, cid)[0])
 
 
 @router.delete('/coupons/{cid}')

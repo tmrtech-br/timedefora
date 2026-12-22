@@ -57,7 +57,7 @@ export function useAction() {
     {msg.code === 'owner_terms_outdated' && <Link className="btn primary sm" href="/proprietario/termos">Ler e aceitar termos</Link>}
     {Array.isArray((msg.extra as { reservations?: unknown[] })?.reservations) &&
     <ul>{((msg.extra as { reservations: { code: string; starts_at: string }[] }).reservations).map((r) => <li key={r.code}>{r.code} — {new Date(r.starts_at).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}</li>)}</ul>}</div></Alert> : null;
-  return { run, msg: view, busy };
+  return { run, msg: view, busy, clear: () => setMsg(null) };
 }
 
 export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows, cols, empty = 'Nenhum registro encontrado.', error, limit = 10, mobileCards = true }: {

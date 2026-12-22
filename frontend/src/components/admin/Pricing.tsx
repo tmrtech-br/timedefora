@@ -3,6 +3,7 @@ import DateTimeField, { isLocalDateTime } from './DateTimeField';
 import { useState } from 'react';
 import { Field, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
+import Coupons from './Coupons';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
@@ -10,11 +11,9 @@ import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, nowLocalIn
 
 export default function Pricing() {
   const pk = useApi<Record<string, unknown>[]>('/admin/packages');
-  const cp = useApi<Record<string, unknown>[]>('/admin/coupons');
   const games = useApi<{ id: string; title: string; min_minutes: number; max_minutes: number }[]>('/admin/games').data;
   const deletion = useDelete();
   const [p, setP] = useState({ name: '', minutes: 10, price: '30', game_id: '', platform_code: '', is_promotion: false, local_start_time: '', local_end_time: '', valid_until: '' });
-  const [c, setC] = useState({ code: '', discount_type: 'percent', discount_value: 10, max_redemptions: '', per_user_limit: 1, valid_until: '', game_id: '' });
   const { run, msg } = useAction();
   const pkgGame = games?.find((g) => g.id === p.game_id);
   return (
@@ -53,30 +52,7 @@ export default function Pricing() {
             { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/packages/${r.id}`, `Excluir o pacote ${r.name}?`, (request) => run(async () => { await request(); pk.reload(); }, 'Pacote excluído.')) },
           ]} />]]} />
       </section>
-      <section className="card stack"><h2>Cupons</h2><NewRecord title="Novo cupom">{(close) => <><div className="grid3">
-        <Field label="Código"><input maxLength={30} value={c.code} onChange={(e) => setC({ ...c, code: e.target.value.toUpperCase() })} /></Field>
-        <Field label="Tipo"><select value={c.discount_type} onChange={(e) => setC({ ...c, discount_type: e.target.value })}><option value="percent">Percentual</option><option value="fixed">Valor fixo (centavos)</option></select></Field>
-        <Field label="Valor" hint={c.discount_type === 'percent' ? '1 a 100 (%)' : 'em centavos'}><input type="number" min={1} max={c.discount_type === 'percent' ? 100 : undefined} value={c.discount_value} onChange={(e) => setC({ ...c, discount_value: Number(e.target.value) })} /></Field>
-        <Field label="Limite total" hint="Vazio = sem limite"><input type="number" min={1} value={c.max_redemptions} onChange={(e) => setC({ ...c, max_redemptions: e.target.value.replace('-', '') })} /></Field>
-        <Field label="Limite por usuário"><input type="number" min={1} value={c.per_user_limit} onChange={(e) => setC({ ...c, per_user_limit: Number(e.target.value) })} /></Field>
-        </div>
-
-        <div className="pricing-validity"><DateTimeField label="Válido até (opcional)" min={nowLocalInput()} value={c.valid_until} onChange={(valid_until) => setC({ ...c, valid_until })} /></div>
-        <button className="btn primary" onClick={() => run(async () => {
-          need(/^[A-Z0-9]{3,30}$/.test(c.code), 'Código do cupom: 3 a 30 letras (A-Z) ou números, sem espaços.');
-          need(Number.isInteger(c.discount_value) && c.discount_value > 0, 'Informe um valor de desconto maior que zero.');
-          need(c.discount_type !== 'percent' || c.discount_value <= 100, 'Desconto percentual deve ser no máximo 100%.');
-          need(c.max_redemptions === '' || (Number.isInteger(Number(c.max_redemptions)) && Number(c.max_redemptions) >= 1), 'Limite total deve ser 1 ou mais (ou vazio para sem limite).');
-          need(Number.isInteger(c.per_user_limit) && c.per_user_limit >= 1, 'Limite por usuário deve ser 1 ou mais.');
-          need(!c.valid_until || (isLocalDateTime(c.valid_until) && c.valid_until > nowLocalInput()), '“Válido até” deve ser uma data futura.');
-          await post('/admin/coupons', { ...c, max_redemptions: c.max_redemptions ? Number(c.max_redemptions) : null, valid_until: fromLocalInput(c.valid_until), game_id: c.game_id || null }); cp.reload(); close(); }, 'Cupom criado.')}>Criar</button></>}</NewRecord>
-        <DataTable limit={5} rows={cp.data} error={cp.error?.message} cols={[['Código', (r) => String(r.code)], ['Desconto', (r) => (r.discount_type === 'percent' ? `${r.discount_value}%` : money(Number(r.discount_value)))],
-          ['Usos', (r) => `${r.used}/${r.max_redemptions ?? '∞'}`], ['Validade', (r) => dateTime(r.valid_until as string)],
-          ['', (r) => <DropdownActions label={`Ações do cupom ${String(r.code)}`} actions={[
-            { id: 'toggle', label: r.active ? 'Desativar' : 'Ativar', execute: () => run(async () => { await patch(`/admin/coupons/${r.id}`, { active: !r.active }); cp.reload(); }) },
-            { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/coupons/${r.id}`, `Excluir o cupom ${r.code}?`, (request) => run(async () => { await request(); cp.reload(); }, 'Cupom excluído.')) },
-          ]} />]]} />
-      </section>
+      <Coupons games={games} />
     </div>
   );
 }
