@@ -1,0 +1,91 @@
+"""Card 501: avisos em popup para admin e superadmin (incidente, reserva, console e jogo para aprovar).
+
+O painel consulta a cada 30 s só o que apareceu depois do cursor da consulta anterior. É uma única
+ida ao banco (o parâmetro vem na mesma consulta) e, sem novidade, a resposta tem poucos bytes.
+"""
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import AwareDatetime
+
+from ..core import timeutil
+from ..core.db import one, tx
+from ..core.deps import Principal, require_role
+from ..core.permissions import is_allowed, menu_key
+from .common import jsonable
+
+router = APIRouter(prefix='/admin', tags=['admin'])
+ADMIN = require_role('admin')
+
+LOOKBACK = timedelta(hours=24)    # quem ficou fora vê no máximo o último dia
+OVERLAP = timedelta(minutes=2)    # linha gravada antes e confirmada depois do cursor; o painel ignora repetidas
+LIMIT = 20
+
+INCIDENT_KINDS = {'console_failure': 'Falha no console', 'stream_failure': 'Falha na transmissão',
+                  'agent_offline': 'Agente desconectado', 'platform_delay': 'Atraso na plataforma', 'other': 'Ocorrência'}
+
+# Cada fonte só entra na consulta se a pessoa tiver o menu correspondente liberado.
+# Todas devolvem (kind, key, at, a, b), nesta ordem (os nomes vêm do alias da união), e recebem %(since)s.
+SOURCES = {
+    'sessoes': ["""
+        select 'incident', i.id::text, i.created_at, i.kind, c.name
+        from service_incidents i left join consoles c on c.id=i.console_id
+        where i.created_at > %(since)s"""],
+    'reservas': ["""
+        select 'reservation', r.id::text, r.created_at, g.title, c.name
+        from reservations r join games g on g.id=r.game_id join consoles c on c.id=r.console_id
+        where r.created_at > %(since)s and r.rescheduled_from is null"""],
+    'aprovacoes': ["""
+        select 'console', c.id::text || ':' || extract(epoch from c.owner_submitted_at)::bigint,
+               c.owner_submitted_at, c.name, null::text
+        from consoles c
+        where c.owner_review_status='submitted' and c.deleted_at is null and c.owner_submitted_at > %(since)s""", """
+        select 'game', a.console_id::text || ':' || a.game_id::text, max(a.created_at), g.title, c.name
+        from console_game_assignments a
+        join consoles c on c.id=a.console_id join games g on g.id=a.game_id
+        where a.status='pending_review' and a.created_at > %(since)s and c.deleted_at is null and g.deleted_at is null
+        group by a.console_id, a.game_id, g.title, c.name""", """
+        select 'game', r.revision_id::text, r.submitted_at, g.title, c.name
+        from owner_game_revisions r join games g on g.id=r.game_id join consoles c on c.id=r.console_id
+        where r.status='pending' and r.submitted_at > %(since)s and c.deleted_at is null and g.deleted_at is null""", """
+        select 'game', s.console_id::text || ':' || s.game_id::text || ':' || extract(epoch from s.detection_submitted_at)::bigint,
+               s.detection_submitted_at, g.title, c.name
+        from game_launch_scripts s join consoles c on c.id=s.console_id join games g on g.id=s.game_id
+        where s.detection_submitted_at > %(since)s and s.detection_approved_at is null and s.title_id is not null
+          and c.owner_user_id is not null and c.deleted_at is null and g.deleted_at is null"""],
+}
+
+
+def _alert(row: dict) -> dict:
+    kind, a, b = row['kind'], row['a'], row['b']
+    if kind == 'incident':
+        title, link = 'Novo incidente', '/admin/sessoes'
+        text = INCIDENT_KINDS.get(a, 'Ocorrência') + (f' em {b}' if b else '')
+    elif kind == 'reservation':
+        title, link, text = 'Novo pedido de aluguel', '/admin/reservas', f'{a} em {b}'
+    elif kind == 'console':
+        title, link, text = 'Console para aprovar', '/admin/aprovacoes', a
+    else:
+        title, link, text = 'Jogo para aprovar', '/admin/aprovacoes', f'{a} em {b}'
+    return {'id': f'{kind}:{row["key"]}', 'kind': kind, 'title': title, 'text': text, 'link': link, 'at': row['at']}
+
+
+@router.get('/popup-alerts')
+def popup_alerts(since: AwareDatetime | None = Query(None), p: Principal = Depends(ADMIN)):
+    now = timeutil.now()
+    parts = []
+    # Sem cursor (primeiro acesso neste navegador) nada antigo é despejado na tela.
+    if since is not None:
+        since = max(min(since, now), now - LOOKBACK) - OVERLAP
+        for section, queries in SOURCES.items():
+            if is_allowed(p.permissions, menu_key(section)):
+                parts.extend(queries)
+    items = (f"""(select coalesce(jsonb_agg(x order by x."at"), '[]'::jsonb)
+                  from (select * from ({' union all '.join(parts)}) u(kind, "key", "at", a, b)
+                        order by "at" desc limit {LIMIT}) x)"""
+             if parts else "'[]'::jsonb")
+    with tx() as conn:
+        row = one(conn, f"""select {items} items,
+                            (select value from global_settings where key='admin_popup_sticky') sticky""",
+                  {'since': since} if parts else None)
+    return jsonable({'now': now, 'sticky': row['sticky'] is True, 'items': [_alert(r) for r in row['items']]})
