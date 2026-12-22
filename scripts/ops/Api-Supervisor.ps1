@@ -46,6 +46,19 @@ function Write-ApiSupervisorEvent {
     }
 }
 
+function Get-AlertEmail {
+    param([string]$Path)
+    # Opcional: nunca interrompe a partida. Sem valor, a API avisa o superadmin mais antigo. Nao loga o conteudo.
+    try {
+        $value = "$(Get-Content -LiteralPath $Path -Raw -ErrorAction Stop)".Trim()
+        if ($value -match '^[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+$') { return $value }
+        Write-Warning 'alert-email.txt vazio ou invalido; aviso de cota vai para o superadmin.'
+    } catch {
+        Write-Warning 'alert-email.txt ausente ou ilegivel; aviso de cota vai para o superadmin.'
+    }
+    return $null
+}
+
 function Invoke-ApiSupervisor {
     param([scriptblock]$Initialize, [scriptblock]$StartChild, [switch]$Watch,
         [int]$ReplaceProcessId, [int]$Port = 8000,

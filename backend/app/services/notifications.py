@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from ..config import settings
 from ..core import timeutil
 from ..core.db import get_pool, tx
+from . import email_quota
 from .email_provider import EmailSendError, send_email
 
 log = logging.getLogger('locaplay.notifications')
@@ -142,7 +143,9 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
             "select * from notification_deliveries where status in ('pending','failed','sending') "
             "and (attempts < max_attempts or sent_at is not null or provider_message_id is not null) "
             "and next_attempt_at <= %s " + scope +
-            "order by next_attempt_at limit %s for update skip locked", params).fetchall()
+            # Adiados por cota vão para o fim: não podem tomar o limit=5 das rotas que mandam código de verificação.
+            "order by coalesce(starts_with(last_error, %s), false), next_attempt_at limit %s for update skip locked",
+            (*params[:-1], email_quota.DEFERRED_PREFIX, limit)).fetchall()
         for r in rows:
             r['attempts'] += 1
             conn.execute("update notification_deliveries set status='sending', attempts=%s, next_attempt_at=%s where id=%s",
@@ -179,14 +182,24 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
                                 for frame in traceback.extract_tb(e.__traceback__))
             log.warning('Falha na entrega %s (%s) frames=%s', r['id'], type(e).__name__, frames)
             backoff = timedelta(seconds=30 * (2 ** min(r['attempts'] - 1, 10)))
+            attempts = r['attempts']
             try:
+                defer = pid is None and email_quota.should_defer(r, e)
+                if defer:   # devolve a tentativa e espera a cota liberar
+                    attempts, backoff = r['attempts'] - 1, email_quota.RETRY_AFTER
+                    error = f'{email_quota.DEFERRED_PREFIX}; nova tentativa em 1 h. {error}'[:300]
                 with pool.connection() as conn:
                     # Recibo conhecido permite concluir sem reenviar, mesmo em SMTP.
                     # Se o banco continuar indisponível, o lease permanece recuperável.
                     conn.execute("""update notification_deliveries set status='failed', last_error=%s,
-                        next_attempt_at=%s, provider_message_id=%s, sent_at=%s
+                        next_attempt_at=%s, provider_message_id=%s, sent_at=%s, attempts=%s
                         where id=%s and status='sending' and attempts=%s""",
-                        (error, timeutil.now() + backoff, pid, accepted_at, r['id'], r['attempts']))
+                        (error, timeutil.now() + backoff, pid, accepted_at, attempts, r['id'], r['attempts']))
             except Exception:
                 log.warning('Não foi possível persistir a falha da entrega %s; aguardando lease', r['id'])
+    if sent:
+        try:
+            email_quota.alert_if_needed()
+        except Exception as e:
+            log.warning('Falha ao verificar a cota de e-mail (%s)', type(e).__name__)
     return {'sent': sent, 'failed': failed}
