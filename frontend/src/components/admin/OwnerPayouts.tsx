@@ -180,7 +180,7 @@ export default function OwnerPayouts() {
           idempotency_key: decision.idempotencyKey,
         };
 
-      await post(endpoint, payload);
+      const result = await post<{ settlement?: { status?: string } }>(endpoint, payload);
       const code = decision.item.reservation_code;
       const doneAction = decision.action;
       setDecision(null);
@@ -189,7 +189,9 @@ export default function OwnerPayouts() {
       setReviewNotice({
         kind: 'ok',
         text: doneAction === 'release'
-          ? `Apuração ${code} liberada para o fluxo normal de repasse (sem envio imediato de dinheiro).`
+          ? (result?.settlement?.status === 'held'
+            ? `Primeira retenção da apuração ${code} liberada, mas ela continua retida por outro motivo. Confira o motivo na lista e decida de novo.`
+            : `Apuração ${code} liberada para o fluxo normal de repasse (sem envio imediato de dinheiro).`)
           : `Apuração ${code} rejeitada definitivamente. O histórico foi preservado e o valor deixou de constar como pendente no portal.`,
       });
       reviews.reload();

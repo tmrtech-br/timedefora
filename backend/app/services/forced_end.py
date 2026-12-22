@@ -1,4 +1,5 @@
 """Card 475: pagamento devolvido por inteiro (painel, incidente ou provedor) encerra a partida conectada.
+Card 483: o minuto só começa quando o provedor confirma a devolução (ou a contestação).
 
 O prazo fica em game_sessions.forced_end_at, então sobrevive a reinício da API. Quem encerra é o worker;
 o servidor também recusa controle e reentrada depois do prazo. Estorno parcial e pagamento duplicado não agendam.
@@ -45,7 +46,7 @@ def _open_sessions(conn, reservation_id):
 
 
 def sync(conn, reservation_id, source: str, by_user=None) -> None:
-    """Agenda o encerramento quando o valor foi todo devolvido; desfaz se o provedor recusou dentro do prazo.
+    """Agenda o encerramento quando a devolução total é confirmada. Estorno só pedido ou sem resposta não agenda.
 
     O chamador já travou a reserva. Repetir a chamada não reinicia o minuto.
     """
@@ -56,10 +57,8 @@ def sync(conn, reservation_id, source: str, by_user=None) -> None:
         now = timeutil.now()
         payment = returned_payment(conn, s['reservation_id'])
         connected = s['status'] == 'active' and s['first_connected_at'] is not None
-        if payment and connected and s['forced_end_at'] is None:
+        if payment and payment['status'] != 'approved' and connected and s['forced_end_at'] is None:
             _schedule(conn, s, payment, source, by_user, now + DELAY)
-        elif not payment and s['forced_end_at'] is not None and s['forced_end_at'] > now:
-            _cancel(conn, s, source, by_user)
 
 
 def _schedule(conn, s, payment, source, by_user, deadline) -> None:
@@ -76,18 +75,6 @@ def _schedule(conn, s, payment, source, by_user, deadline) -> None:
         'detalhe': f'Reserva {code}. O jogador foi avisado e a sessão será encerrada em 1 minuto'},
         dedupe=f"payment-reversed-active:{payment['id']}:{int(deadline.timestamp())}", link='/admin/sessoes')
     after_commit(conn, wake.set)
-
-
-def _cancel(conn, s, source, by_user) -> None:
-    conn.execute('update game_sessions set forced_end_at=null where id=%s', (s['id'],))
-    conn.execute("insert into session_events(session_id, event_type) values (%s,'refund_end_cancelled')", (s['id'],))
-    audit_event(conn, 'session.refund_end_cancelled', 'game_sessions', s['id'],
-                details={'source': source, 'requested_by': str(by_user) if by_user else None})
-    code = conn.execute('select code from reservations where id=%s', (s['reservation_id'],)).fetchone()['code']
-    preparation.notify_staff(conn, 'staff_incident', {
-        'incidente': 'Estorno recusado: sessão em andamento mantida',
-        'detalhe': f'Reserva {code}. O encerramento agendado foi cancelado e a partida continua'},
-        dedupe=f"refund-end-cancelled:{s['id']}:{int(s['forced_end_at'].timestamp())}", link='/admin/financeiro')
 
 
 def require_confirmation(conn, payment_id, amount_cents: int, confirmed: bool) -> None:
@@ -111,7 +98,7 @@ def require_confirmation(conn, payment_id, amount_cents: int, confirmed: bool) -
         limit 1""", (p['reservation_id'],)).fetchone()
     if live:
         raise conflict('active_session_confirmation_required',
-                       'Há uma partida em andamento. Confirme que o estorno vai encerrá-la em 1 minuto.',
+                       'Há uma partida em andamento. Confirme que o estorno vai encerrá-la 1 minuto depois de confirmado.',
                        session={**live, 'contract_ends_at': live['contract_ends_at'].isoformat()})
 
 

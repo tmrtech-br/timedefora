@@ -3390,6 +3390,34 @@ def payment_account(p: Principal = Depends(ADMIN)):
                      'payments_live': values.get('payments_live') is True})
 
 
+def _require_credentials_owner(p: Principal) -> None:
+    if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin') or not p.mfa_enabled or not p.mfa_verified:
+        raise forbidden('Somente superadministrador com MFA confirmado pode alterar credenciais.')
+
+
+def _payment_pendencies(conn) -> dict:
+    """Card 480: o que ficaria preso na conta/ambiente atual do Mercado Pago depois de uma troca."""
+    rows = all_(conn, """
+        select 'payment' kind, r.code reservation_code, p.amount_cents, p.status, p.created_at
+          from payments p join reservations r on r.id=p.reservation_id
+         where p.provider='mercadopago' and p.status in ('created','pending')
+        union all
+        select 'refund', r.code, rf.amount_cents, rf.status, rf.created_at
+          from refunds rf join payments p on p.id=rf.payment_id join reservations r on r.id=p.reservation_id
+         where p.provider='mercadopago' and rf.status in ('requested','processing')
+         order by 5 desc""")
+    return {'pending_payments': sum(r['kind'] == 'payment' for r in rows),
+            'open_refunds': sum(r['kind'] == 'refund' for r in rows),
+            'items': rows[:20]}
+
+
+@router.get('/settings/payment-account/pendencies')
+def payment_account_pendencies(p: Principal = Depends(ADMIN)):
+    _require_credentials_owner(p)
+    with tx() as conn:
+        return jsonable(_payment_pendencies(conn))
+
+
 class PaymentCredentialsIn(BaseModel):
     model_config = ConfigDict(extra='ignore')
     environment: Literal['test', 'live']
@@ -3397,12 +3425,12 @@ class PaymentCredentialsIn(BaseModel):
     webhook_secret: SecretStr | None = None
     totp_code: SecretStr
     reason: str = Field(min_length=5, max_length=500)
+    confirm_pending: bool = False
 
 
 @router.put('/settings/payment-account')
 def update_payment_account(body: PaymentCredentialsIn, p: Principal = Depends(ADMIN)):
-    if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin') or not p.mfa_enabled or not p.mfa_verified:
-        raise forbidden('Somente superadministrador com MFA confirmado pode alterar credenciais.')
+    _require_credentials_owner(p)
     reason = body.reason.strip()
     token = body.access_token.get_secret_value().strip()
     webhook = body.webhook_secret.get_secret_value().strip() if body.webhook_secret is not None else None
@@ -3414,6 +3442,12 @@ def update_payment_account(body: PaymentCredentialsIn, p: Principal = Depends(AD
         raise unprocessable('validation_error', 'O motivo não deve conter credenciais ou código de autenticação.')
     if not payment_config.master_key_configured():
         raise AppError(503, 'payment_master_key_missing', 'Configure a chave mestra de pagamentos no servidor.')
+    if not body.confirm_pending:   # antes do 2FA, para não gastar o código
+        with tx() as conn:
+            pending = _payment_pendencies(conn)
+        if pending['items']:
+            raise conflict('payment_pending_confirmation_required',
+                           'Há pagamentos ou estornos pendentes na conta atual. Confira a lista e confirme a troca.')
     with auth_service._mfa_attempt(p.user_id, 'payment_credentials') as conn:
         factor = one(conn, 'select * from mfa_factors where user_id=%s and confirmed_at is not null and disabled_at is null for update', (p.user_id,))
         if not factor or not auth_service._check_totp(conn, factor, code):

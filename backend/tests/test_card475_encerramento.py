@@ -163,7 +163,8 @@ def test_incidente_exige_confirmacao_e_encerra(world, freeze):
     assert _sessao(rid)['forced_end_at'] == _seg(60)
 
 
-def test_recusa_do_provedor_dentro_do_minuto_cancela(world, freeze, monkeypatch):
+def test_recusa_do_provedor_nao_agenda_e_nova_tentativa_agenda(world, freeze, monkeypatch):
+    # Card 483: sem confirmação do provedor não há prazo, então a recusa não tem o que cancelar.
     api, rid, p, entrada = _jogando(world, freeze, 'fe_recusa')
     real = payments.get_provider
 
@@ -180,10 +181,8 @@ def test_recusa_do_provedor_dentro_do_minuto_cancela(world, freeze, monkeypatch)
     freeze(_seg(61))
     worker.tick()
     assert _sessao(rid)['status'] == 'active'
-    assert _conta("select count(*) n from audit_logs where action='session.refund_end_cancelled' and record_id::text=%s",
-                  str(_sessao(rid)['id'])) == 1
     monkeypatch.setattr(payments, 'get_provider', real)
-    assert _estorna(adm, p).status_code == 200            # nova tentativa agenda de novo
+    assert _estorna(adm, p).status_code == 200            # confirmado: agora agenda
     assert _sessao(rid)['forced_end_at'] == _seg(121)
 
 

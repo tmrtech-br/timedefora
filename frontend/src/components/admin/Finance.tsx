@@ -178,7 +178,9 @@ export default function Finance() {
               }
               pays.reload(); refunds.reload();
               if (result.status === 'failed') throw new Error(ending ? 'O provedor recusou o estorno; a partida continua.' : 'O provedor recusou o estorno.');
-              done = ending ? `Reembolso processado. O jogador foi avisado; a sessão de ${ending.username} encerra em 1 minuto.` : 'Reembolso processado.';
+              done = !ending ? 'Reembolso processado.'
+                : result.status === 'completed' ? `Reembolso processado. O jogador foi avisado; a sessão de ${ending.username} encerra em 1 minuto.`
+                  : `Estorno aguardando o Mercado Pago. A sessão de ${ending.username} só encerra 1 minuto depois da confirmação.`;
             });
             if (done) toast('ok', done);
           } }] : []),
