@@ -23,7 +23,7 @@ export const LINK_VIDEO_DIR = 'frontend/public/assets/videos';
 export const LINK_VIDEO_GUIDES: Record<LinkVideoKey, LinkVideoGuideConfig> = {
   sony: {
     key: 'sony',
-    src: '/assets/videos/vinculo-sony.mp4?v=2',
+    src: '/assets/videos/vinculo-sony.mp4?v=3',
     fileName: 'vinculo-sony.mp4',
     stepLabel: 'Conta Sony',
     title: 'Ver como fazer',
@@ -35,7 +35,7 @@ export const LINK_VIDEO_GUIDES: Record<LinkVideoKey, LinkVideoGuideConfig> = {
   },
   app: {
     key: 'app',
-    src: '/assets/videos/vinculo-app.mp4?v=3',
+    src: '/assets/videos/vinculo-app.mp4?v=4',
     fileName: 'vinculo-app.mp4',
     stepLabel: 'PlayStation App',
     title: 'Ver como fazer',

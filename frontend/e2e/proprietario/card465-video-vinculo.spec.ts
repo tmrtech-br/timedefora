@@ -199,6 +199,8 @@ test.describe('[Card 465] Passo a passo em vídeo no vínculo da conta (/proprie
       autoplay: el.autoplay,
       playsInline: el.playsInline,
       paused: el.paused,
+      muted: el.muted,
+      volume: el.volume,
       videoWidth: el.videoWidth,
       videoHeight: el.videoHeight,
       src: new URL(el.currentSrc || el.src).pathname,
@@ -208,10 +210,19 @@ test.describe('[Card 465] Passo a passo em vídeo no vínculo da conta (/proprie
       autoplay: false,
       playsInline: true,
       paused: true,
+      muted: false,
+      volume: 1,
       videoWidth: 1280,
       videoHeight: 690,
       src: '/assets/videos/vinculo-sony.mp4',
     });
+
+    // Ao tocar, o navegador decodifica a faixa de áudio (o vídeo tem som)
+    await inlineSonyVideo.evaluate((el: HTMLVideoElement) => el.play());
+    await expect
+      .poll(() => inlineSonyVideo.evaluate((el) => (el as HTMLVideoElement & { webkitAudioDecodedByteCount: number }).webkitAudioDecodedByteCount))
+      .toBeGreaterThan(0);
+    await inlineSonyVideo.evaluate((el: HTMLVideoElement) => el.pause());
 
     // Amplia e fecha só o diálogo de ampliação com Esc (sem fechar o assistente)
     const enlargeBtn = wizard.getByRole('button', { name: /Ampliar vídeo: Conta Sony/i });
@@ -246,7 +257,7 @@ test.describe('[Card 465] Passo a passo em vídeo no vínculo da conta (/proprie
       const url = new URL(el.currentSrc || el.src);
       return { w: el.videoWidth, h: el.videoHeight, pathname: url.pathname, search: url.search };
     });
-    expect(appProps).toEqual({ w: 1280, h: 690, pathname: '/assets/videos/vinculo-app.mp4', search: '?v=3' });
+    expect(appProps).toEqual({ w: 1280, h: 690, pathname: '/assets/videos/vinculo-app.mp4', search: '?v=4' });
     await wizard.getByRole('button', { name: /Fechar vídeo: PlayStation App/i }).click();
     await expect(appToggle).toHaveAttribute('aria-expanded', 'false');
 
