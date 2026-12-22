@@ -155,7 +155,9 @@ def eligibility(user_id: str) -> dict:
                                and confirmed_at is not null and disabled_at is null''', (user_id,)))
         request = one(conn, '''select id from data_subject_requests where user_id=%s and request_type='deletion'
                               and status in ('open','in_progress')''', (user_id,))
-    return {'eligible': not blocks, 'impediments': blocks, 'has_password': bool(u and u['password_hash']),
+        owned = [c['name'] for c in all_(conn, '''select name from consoles where owner_user_id=%s
+                                                  and deleted_at is null order by name''', (user_id,))]
+    return {'owned_consoles': owned, 'eligible': not blocks, 'impediments': blocks, 'has_password': bool(u and u['password_hash']),
             'mfa_required': mfa, 'retention_notice': RETENTION_NOTICE,
             'protocol': str(request['id']) if request else None}
 

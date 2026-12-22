@@ -7,7 +7,7 @@ import styles from './AccountDeletion.module.css';
 import settingsStyles from '../app/configuracoes/settings.module.css';
 
 type Eligibility = { eligible: boolean; impediments: Impediment[]; has_password: boolean;
-  mfa_required: boolean; retention_notice: string; protocol: string | null };
+  mfa_required: boolean; retention_notice: string; protocol: string | null; owned_consoles?: string[] };
 
 export default function AccountDeletion({ onDefinePassword }: { onDefinePassword: () => void }) {
   const [open, setOpen] = useState(false);
@@ -19,6 +19,7 @@ export default function AccountDeletion({ onDefinePassword }: { onDefinePassword
   const [confirmed, setConfirmed] = useState(false);
   const key = useRef('');
   const submitting = useRef(false);
+  const consoles = data?.owned_consoles ?? [];
   function close() { if (!busy) { setOpen(false); setPassword(''); setCode(''); } }
   async function show() {
     setOpen(true); setBusy(true); setError(''); setData(null);
@@ -54,10 +55,13 @@ export default function AccountDeletion({ onDefinePassword }: { onDefinePassword
         {error && <Alert kind="error">{error}</Alert>}
         {data && <>
           <p className={styles.notice}>{data.retention_notice}</p>
+          {consoles.length > 0 && <Alert kind="info">{consoles.length === 1
+            ? 'Seu console será retirado do ar e excluído'
+            : `Seus ${consoles.length} consoles serão retirados do ar e excluídos`} ({consoles.join(', ')}).</Alert>}
           {data.impediments.length > 0 && <div role="status">
             <p><strong>A conclusão está bloqueada.</strong> Você pode registrar o pedido para acompanhamento. Não haverá cancelamento nem estorno automático.</p>
             <ImpedimentList impediments={data.impediments} />
-            <p>Após resolver as pendências, volte ao perfil e confirme a operação novamente. Se você tem consoles, eles serão retirados do ar e excluídos junto com a conta.</p>
+            <p>Após resolver as pendências, volte ao perfil e confirme a operação novamente.</p>
           </div>}
           {data.protocol && <p role="status">Protocolo: <strong>{data.protocol}</strong></p>}
           {!data.has_password ? <>

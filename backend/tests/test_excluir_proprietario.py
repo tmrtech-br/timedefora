@@ -246,3 +246,9 @@ def test_lista_de_usuarios_informa_consoles_do_proprietario(owned):
     admin, _ = admin_api()
     rows = admin.get('/admin/users?q=dono_excluir').json()
     assert rows[0]['owned_consoles'] == ['PS5 nº 01']
+
+
+def test_perfil_informa_consoles_mesmo_sem_pendencia(owned):
+    body = login(owned['owner']).get('/me/deletion-eligibility').json()
+    assert body['eligible'] is True, body
+    assert body['owned_consoles'] == ['PS5 nº 01']
