@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from ..config import settings
 from ..core import timeutil
 from ..core.db import tx
-from .email_provider import send_email
+from .email_provider import EmailSendError, send_email
 
 log = logging.getLogger('locaplay.email_quota')
 
@@ -22,10 +22,30 @@ ALERT_ABOVE = 240          # 80% do limite
 WINDOW = timedelta(hours=24)
 ALERT_KEY = '_brevo_quota_alert_at'
 
+NEAR_LIMIT = 290           # perto do teto, qualquer recusa é tratada como cota (a Brevo pode contar um pouco mais)
+TEMPORARY_CODES = {421, 450, 451, 452}
+RETRY_AFTER = timedelta(hours=1)
+DEFER_FOR = timedelta(hours=24)
+# Perdem o sentido (ou o código expira) em minutos: seguem o backoff normal em vez de gastar cota no dia seguinte.
+URGENT_EVENTS = {'verify_email', 'email_change', 'password_reset', 'payout_destination_confirmation',
+                 'turn_ready', 'turn_soon_1', 'turn_soon_5', 'turn_soon_10', 'turn_soon_15'}
+
 
 def sent_last_24h(conn) -> int:
     return conn.execute('select count(*) as n from notification_deliveries where sent_at > %s',
                         (timeutil.now() - WINDOW,)).fetchone()['n']
+
+
+def should_defer(delivery: dict, error: Exception) -> bool:
+    """Recusa por cota/temporária não pode esgotar as tentativas (5 em ~15 min) e perder o e-mail."""
+    if settings.email_provider != 'smtp' or not isinstance(error, EmailSendError):
+        return False
+    if delivery['event_code'] in URGENT_EVENTS or timeutil.now() - delivery['created_at'] >= DEFER_FOR:
+        return False
+    if error.smtp_code in TEMPORARY_CODES:
+        return True
+    with tx() as conn:
+        return sent_last_24h(conn) >= NEAR_LIMIT
 
 
 def _recipient(conn) -> str | None:

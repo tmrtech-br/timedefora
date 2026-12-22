@@ -8,6 +8,7 @@ from app.config import settings
 from app.core import timeutil
 from app.core.db import insert, tx
 from app.services import email_quota, notifications
+from app.services.email_provider import EmailSendError
 
 from conftest import make_user
 
@@ -85,3 +86,62 @@ def test_sem_alert_email_vai_para_o_superadmin(outbox, monkeypatch):
     _sent(boss, 241, 'cheio')
     email_quota.alert_if_needed()
     assert _alerts(outbox) == [boss['email']]
+
+
+def _linha(chave):
+    with tx() as conn:
+        return conn.execute('select status, attempts, next_attempt_at, last_error from notification_deliveries '
+                            'where dedupe_key=%s', (chave,)).fetchone()
+
+
+def _recusa_smtp(monkeypatch, code):
+    def recusa(*a, **kw):
+        raise EmailSendError(f'SMTP: SMTPDataError {code}', smtp_code=code)
+    monkeypatch.setattr(notifications, 'send_email', recusa)
+
+
+@pytest.mark.parametrize('ja_enviados,code', [(300, 554), (0, 421)])
+def test_recusa_por_cota_fica_na_fila_e_nao_gasta_tentativa(outbox, monkeypatch, ja_enviados, code):
+    user = make_user('estourou')
+    _sent(user, ja_enviados, 'cheio')
+    _deliveries(user, 1, 'recibo', event_code='payment_approved', attempts=4, created_at=timeutil.now())
+    _recusa_smtp(monkeypatch, code)
+    notifications.process_deliveries()
+    linha = _linha('recibo:0')
+    assert linha['status'] == 'failed' and linha['attempts'] == 4          # não queimou a última tentativa
+    assert linha['next_attempt_at'] == timeutil.now() + timedelta(hours=1)
+    assert 'Limite diário' in linha['last_error'] and str(code) in linha['last_error']
+    timeutil.set_now(timeutil.now() + timedelta(hours=25))
+    monkeypatch.setattr(notifications, 'send_email', lambda *a, **kw: None)
+    notifications.process_deliveries()
+    assert _linha('recibo:0')['status'] == 'sent'
+
+
+@pytest.mark.parametrize('evento,idade,code', [('turn_ready', 0, 421), ('payment_approved', 25, 421), ('payment_approved', 0, 550)])
+def test_sem_adiamento_para_aviso_urgente_antigo_ou_erro_definitivo(outbox, monkeypatch, evento, idade, code):
+    user = make_user('normal')
+    _deliveries(user, 1, 'x', event_code=evento, created_at=timeutil.now() - timedelta(hours=idade))
+    _recusa_smtp(monkeypatch, code)
+    notifications.process_deliveries()
+    linha = _linha('x:0')
+    assert linha['attempts'] == 1 and linha['next_attempt_at'] == timeutil.now() + timedelta(seconds=30)
+
+
+def test_erro_smtp_informa_o_codigo(monkeypatch):
+    import smtplib
+
+    from app.services import email_provider
+
+    class Recusa:
+        def __init__(self, *a, **kw): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def starttls(self): pass
+        def login(self, *a): pass
+        def send_message(self, msg): raise smtplib.SMTPDataError(421, b'quota de a@exemplo.com')
+    monkeypatch.setattr(settings, 'email_provider', 'smtp')
+    monkeypatch.setattr(settings, 'smtp_host', 'smtp.invalid')
+    monkeypatch.setattr(smtplib, 'SMTP', Recusa)
+    with pytest.raises(EmailSendError) as e:
+        email_provider.send_email('a@exemplo.com', 's', 't', 'h')
+    assert e.value.smtp_code == 421 and str(e.value) == 'SMTP: SMTPDataError 421'

@@ -9,7 +9,9 @@ from ..core.db import get_pool
 
 
 class EmailSendError(Exception):
-    pass
+    def __init__(self, message: str, smtp_code: int | None = None):
+        super().__init__(message)
+        self.smtp_code = smtp_code
 
 
 def send_email(to: str, subject: str, text: str, html: str, *, idempotency_key: str | None = None) -> str | None:
@@ -33,7 +35,9 @@ def send_email(to: str, subject: str, text: str, html: str, *, idempotency_key: 
                     s.login(settings.smtp_user, settings.smtp_password)
                 s.send_message(msg)
         except (OSError, smtplib.SMTPException) as e:
-            raise EmailSendError(f'SMTP: {e.__class__.__name__}')
+            # Só o código numérico: a resposta do servidor pode repetir o endereço do destinatário.
+            code = getattr(e, 'smtp_code', None)
+            raise EmailSendError(f'SMTP: {e.__class__.__name__}' + (f' {code}' if code else ''), smtp_code=code)
         return None
     if provider == 'resend':
         if not settings.resend_api_key:

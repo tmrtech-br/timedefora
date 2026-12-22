@@ -180,14 +180,19 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
                                 for frame in traceback.extract_tb(e.__traceback__))
             log.warning('Falha na entrega %s (%s) frames=%s', r['id'], type(e).__name__, frames)
             backoff = timedelta(seconds=30 * (2 ** min(r['attempts'] - 1, 10)))
+            attempts = r['attempts']
             try:
+                defer = pid is None and email_quota.should_defer(r, e)
+                if defer:   # devolve a tentativa e espera a cota liberar
+                    attempts, backoff = r['attempts'] - 1, email_quota.RETRY_AFTER
+                    error = f'Limite diário da Brevo ou falha temporária; nova tentativa em 1 h. {error}'[:300]
                 with pool.connection() as conn:
                     # Recibo conhecido permite concluir sem reenviar, mesmo em SMTP.
                     # Se o banco continuar indisponível, o lease permanece recuperável.
                     conn.execute("""update notification_deliveries set status='failed', last_error=%s,
-                        next_attempt_at=%s, provider_message_id=%s, sent_at=%s
+                        next_attempt_at=%s, provider_message_id=%s, sent_at=%s, attempts=%s
                         where id=%s and status='sending' and attempts=%s""",
-                        (error, timeutil.now() + backoff, pid, accepted_at, r['id'], r['attempts']))
+                        (error, timeutil.now() + backoff, pid, accepted_at, attempts, r['id'], r['attempts']))
             except Exception:
                 log.warning('Não foi possível persistir a falha da entrega %s; aguardando lease', r['id'])
     if sent:
