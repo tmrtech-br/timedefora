@@ -98,3 +98,15 @@ def test_teto_do_cupom_fixo_igual_ao_maior_preco_ofertado(world, freeze):
                             if o['minutes'] >= lowest), default=None)
             assert scheduling.highest_offer_cents(conn, games, lowest) == expected, lowest
     assert timeutil.now() == at(2, 8, 0)
+
+
+def test_entrada_fora_do_formato_responde_422(world):
+    api, _ = admin_api('chefe_formato')
+    novo = {'code': 'FORMATO', 'discount_type': 'percent', 'discount_value': 10}
+    huge = 3_000_000_000
+    invalid = ({'valid_until': '2027-01-01T10:00:00'}, {'max_redemptions': huge}, {'per_user_limit': huge})
+    for body in (*invalid, {'valid_from': '2027-01-01T10:00:00'}, {'min_minutes': huge}, {'discount_value': huge}):
+        assert api.post('/admin/coupons', json={**novo, **body}).status_code == 422, body
+    path = f"/admin/coupons/{_cupom('FORMATOOK')['id']}"
+    for body in invalid:
+        assert api.patch(path, json=body).status_code == 422, body

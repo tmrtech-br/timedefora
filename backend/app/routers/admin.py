@@ -14,7 +14,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
 
 from .. import turn
 from ..config import settings
@@ -2171,17 +2171,20 @@ def delete_package(pid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)
     return {'ok': True}
 
 
+PG_INT_MAX = 2_147_483_647   # colunas integer: acima disso o banco devolveria erro 500
+
+
 class CouponIn(BaseModel):
     code: str
     description: str = Field(default='', max_length=200)
     discount_type: str
-    discount_value: int = Field(gt=0)
-    max_redemptions: int | None = Field(default=None, ge=1)
-    per_user_limit: int = Field(default=1, ge=1)
-    min_minutes: int | None = Field(default=None, ge=10)
+    discount_value: int = Field(gt=0, le=PG_INT_MAX)
+    max_redemptions: int | None = Field(default=None, ge=1, le=PG_INT_MAX)
+    per_user_limit: int = Field(default=1, ge=1, le=PG_INT_MAX)
+    min_minutes: int | None = Field(default=None, ge=10, le=PG_INT_MAX)
     game_id: uuid.UUID | None = None
-    valid_from: datetime | None = None
-    valid_until: datetime | None = None
+    valid_from: AwareDatetime | None = None
+    valid_until: AwareDatetime | None = None
     active: bool = True
 
     @field_validator('valid_until')
@@ -2196,9 +2199,9 @@ class CouponPatch(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     description: str = Field(default='', max_length=200)
-    max_redemptions: int | None = Field(default=None, ge=1)
-    per_user_limit: int = Field(default=1, ge=1)
-    valid_until: datetime | None = None
+    max_redemptions: int | None = Field(default=None, ge=1, le=PG_INT_MAX)
+    per_user_limit: int = Field(default=1, ge=1, le=PG_INT_MAX)
+    valid_until: AwareDatetime | None = None
     active: bool = True
 
     @field_validator('valid_until')
@@ -2231,7 +2234,7 @@ def coupons(p: Principal = Depends(OPERATOR)):
 def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
     try:
         with tx() as conn:
-            with settings_snapshot():   # a validação só lê parâmetros: uma leitura basta
+            with settings_snapshot():   # o snapshot cobre só a validação, que lê parâmetros e não os grava
                 scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes)
             row = insert(conn, 'coupons', {**body.model_dump(), 'code': body.code.strip().upper(), 'created_by': p.user_id})
             return jsonable(_with_coupon_state(row))

@@ -164,8 +164,9 @@ def without_settings_snapshot():
 
 @contextmanager
 def settings_snapshot():
-    """Lê os parâmetros uma vez só dentro do bloco. Apenas para leituras públicas que
-    consultam o mesmo valor dezenas de vezes (listagem do catálogo); nunca em escritas."""
+    """Lê os parâmetros uma vez só dentro do bloco, para trechos que consultam o mesmo valor
+    várias vezes (catálogo, validação de cupom). O bloco só pode ler parâmetros: nunca envolva
+    quem os grava."""
     # Nested read helpers reuse the outer read operation, never extend its lifetime.
     if _snapshot.get() is not None:
         yield
