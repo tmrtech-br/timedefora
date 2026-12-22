@@ -76,14 +76,70 @@ test('criar cupom insere na grade sem buscar a lista de novo', async ({ page }) 
   expect(calls.filter((c) => c.method === 'GET')).toHaveLength(before);
 });
 
-test('API ainda sem o estado (publicação antes do reinício) não quebra a grade', async ({ page }) => {
+test('API ainda sem o estado (publicação antes do reinício): grade e edição não enganam', async ({ page }) => {
   assertNotProduction('card-cupons');
-  await installMockApi(page, makeUserSession(['admin']), ({ route, path }) => {
-    if (path !== '/api/admin/coupons') return false;
-    route.fulfill({ json: [{ id: 'v1', code: 'ANTIGO', discount_type: 'percent', discount_value: 5, max_redemptions: null, per_user_limit: 1, active: false, used: 0 }] });
+  // Formato da API anterior: sem state/pending, e o PATCH descarta per_user_limit sem erro.
+  const old = { discount_type: 'percent', discount_value: 5, description: '', max_redemptions: null, per_user_limit: 5, valid_until: null, active: true, used: 0 };
+  const rows = [
+    { ...old, id: 'v1', code: 'ANTIGO' },
+    { ...old, id: 'v2', code: 'PARADO', active: false },
+    { ...old, id: 'v3', code: 'PASSADO', valid_until: '2026-01-01T12:00:00Z' },
+    { ...old, id: 'v4', code: 'CHEIO', max_redemptions: 2, used: 2 },
+  ];
+  const patches: unknown[] = [];
+  await installMockApi(page, makeUserSession(['admin']), ({ route, path, method }) => {
+    if (!path.startsWith('/api/admin/coupons')) return false;
+    if (method === 'GET') route.fulfill({ json: rows });
+    else {
+      const body = route.request().postDataJSON();
+      patches.push(body);
+      route.fulfill({ json: { ...rows[0], ...body, per_user_limit: 5 } });
+    }
     return true;
   });
   await page.goto('/admin/precos');
-  const row = page.getByRole('region', { name: 'Cupons' }).getByRole('row').filter({ hasText: 'ANTIGO' });
-  await expect(row.getByText('Desativado', { exact: true })).toBeVisible();
+  const section = page.getByRole('region', { name: 'Cupons' });
+  for (const [code, label] of [['ANTIGO', 'Ativado'], ['PARADO', 'Desativado'], ['PASSADO', 'Vencido'], ['CHEIO', 'Esgotado']])
+    await expect(section.getByRole('row').filter({ hasText: code }).getByText(label, { exact: true })).toBeVisible();
+
+  await section.getByRole('button', { name: 'Ações do cupom ANTIGO' }).click();
+  await page.getByRole('menuitem', { name: 'Editar' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Editar cupom ANTIGO' });
+  await expect(dialog.getByLabel('Limite por usuário')).toBeDisabled();
+  await expect(dialog.getByText('Indisponível até a API ser reiniciada.')).toBeVisible();
+  await dialog.getByLabel('Descrição (opcional)').fill('Campanha');
+  await dialog.getByRole('button', { name: 'Salvar alterações' }).click();
+  await expect(dialog).toBeHidden();
+  expect(patches).toEqual([{ description: 'Campanha' }]);
+});
+
+test('erro de uma janela não aparece na outra nem ao reabrir', async ({ page }) => {
+  assertNotProduction('card-cupons');
+  await open(page);
+  const section = page.getByRole('region', { name: 'Cupons' });
+  const error = page.getByText('Limite por usuário deve ser 1 ou mais.');
+  const openEdit = async () => {
+    await section.getByRole('button', { name: 'Ações do cupom ATIVO' }).click();
+    await page.getByRole('menuitem', { name: 'Editar' }).click();
+  };
+  const dialog = page.getByRole('dialog', { name: 'Editar cupom ATIVO' });
+  await openEdit();
+  await dialog.getByLabel('Limite por usuário').fill('0');
+  await dialog.getByRole('button', { name: 'Salvar alterações' }).click();
+  await expect(error).toBeVisible();
+  await dialog.getByRole('button', { name: 'Fechar', exact: true }).click();
+
+  await section.getByRole('button', { name: 'Novo cadastro' }).click();
+  const create = page.getByRole('dialog', { name: 'Novo cupom' });
+  await expect(create).toBeVisible();
+  await expect(error).toBeHidden();
+  await create.getByRole('button', { name: 'Criar' }).click();
+  const codeError = page.getByText(/Código do cupom: 3 a 30/);
+  await expect(codeError).toBeVisible();
+  await create.getByRole('button', { name: 'Fechar', exact: true }).click();
+
+  await openEdit();
+  await expect(dialog).toBeVisible();
+  await expect(codeError).toBeHidden();
+  await expect(error).toBeHidden();
 });

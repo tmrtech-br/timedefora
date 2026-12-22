@@ -10,7 +10,7 @@ import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, nowLocalIn
 type Coupon = {
   id: string; code: string; description: string; discount_type: 'percent' | 'fixed'; discount_value: number;
   max_redemptions: number | null; per_user_limit: number; min_minutes: number | null; game_id: string | null;
-  valid_until: string | null; active: boolean; used: number; pending: number;
+  valid_from: string | null; valid_until: string | null; active: boolean; used: number; pending: number;
   state: 'active' | 'disabled' | 'expired' | 'exhausted' | 'scheduled';
 };
 
@@ -23,8 +23,17 @@ const STATES: Record<Coupon['state'], { label: string; tone: string; hint: strin
   scheduled: { label: 'Agendado', tone: 'cyan', hint: 'A validade ainda não começou.' },
 };
 
-/** A tela é publicada antes de a API local reiniciar: sem `state`, vale o que o cupom já informa. */
-const stateOf = (c: Coupon) => STATES[c.state] ?? STATES[c.active ? 'active' : 'disabled'];
+/** A tela é publicada antes de a API local reiniciar. A API anterior não manda `state`: deriva do que ela já
+ *  informa (reservas ainda não pagas não vêm nela, então não entram na conta). */
+function legacyState(c: Coupon): Coupon['state'] {
+  if (!c.active) return 'disabled';
+  if (c.valid_until && new Date(c.valid_until).getTime() <= Date.now()) return 'expired';
+  if (c.max_redemptions != null && c.used >= c.max_redemptions) return 'exhausted';
+  if (c.valid_from && new Date(c.valid_from).getTime() > Date.now()) return 'scheduled';
+  return 'active';
+}
+
+const stateOf = (c: Coupon) => STATES[c.state ?? legacyState(c)];
 
 const discount = (c: Pick<Coupon, 'discount_type' | 'discount_value'>) =>
   c.discount_type === 'percent' ? `${c.discount_value}%` : money(c.discount_value);
@@ -37,11 +46,11 @@ function checkLimits(form: Limits, validUntilChanged: boolean) {
   need(!validUntilChanged || !form.valid_until || (isLocalDateTime(form.valid_until) && form.valid_until > nowLocalInput()), '“Válido até” deve ser uma data futura.');
 }
 
-function LimitFields<T extends Limits>({ form, onChange }: { form: T; onChange: (form: T) => void }) {
+function LimitFields<T extends Limits>({ form, onChange, perUserLocked }: { form: T; onChange: (form: T) => void; perUserLocked?: boolean }) {
   return <>
     <div className="grid3">
       <Field label="Limite total" hint="Vazio = sem limite"><input type="number" min={1} value={form.max_redemptions} onChange={(e) => onChange({ ...form, max_redemptions: e.target.value.replace('-', '') })} /></Field>
-      <Field label="Limite por usuário"><input type="number" min={1} value={form.per_user_limit} onChange={(e) => onChange({ ...form, per_user_limit: Number(e.target.value) })} /></Field>
+      <Field label="Limite por usuário" hint={perUserLocked ? 'Indisponível até a API ser reiniciada.' : undefined}><input type="number" min={1} disabled={perUserLocked} value={form.per_user_limit} onChange={(e) => onChange({ ...form, per_user_limit: Number(e.target.value) })} /></Field>
     </div>
     <Field label="Descrição (opcional)" hint="Anotação interna"><input maxLength={200} value={form.description} onChange={(e) => onChange({ ...form, description: e.target.value })} /></Field>
     <div className="pricing-validity"><DateTimeField label="Válido até (opcional)" min={nowLocalInput()} value={form.valid_until} onChange={(valid_until) => onChange({ ...form, valid_until })} /></div>
@@ -54,14 +63,16 @@ export default function Coupons({ games }: { games: { id: string; title: string 
   const cp = useApi<Coupon[]>('/admin/coupons');
   const deletion = useDelete();
   const page = useAction();
-  const form = useAction(); // erros aparecem dentro da janela aberta, não atrás dela
+  // Erros aparecem dentro da janela aberta, não atrás dela; cada janela tem os seus.
+  const creating = useAction();
+  const editing = useAction();
   const [c, setC] = useState(EMPTY);
   const [edit, setEdit] = useState<(Limits & { coupon: Coupon; active: boolean }) | null>(null);
   // A API devolve o cupom gravado: a grade é atualizada sem buscar a lista de novo.
   const replace = (row: Coupon) => cp.setData((rows) => rows?.map((item) => (item.id === row.id ? { ...item, ...row } : item)) ?? null);
   const done = (message: string) => page.run(async () => {}, message);
 
-  const create = (close: () => void) => form.run(async () => {
+  const create = (close: () => void) => creating.run(async () => {
     need(/^[A-Z0-9]{3,30}$/.test(c.code), 'Código do cupom: 3 a 30 letras (A-Z) ou números, sem espaços.');
     need(Number.isInteger(c.discount_value) && c.discount_value > 0, 'Informe um valor de desconto maior que zero.');
     need(c.discount_type !== 'percent' || c.discount_value <= 100, 'Desconto percentual deve ser no máximo 100%.');
@@ -71,7 +82,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
     setC(EMPTY); close(); done('Cupom criado.');
   });
 
-  const save = () => form.run(async () => {
+  const save = () => editing.run(async () => {
     if (!edit) return;
     const before = edit.coupon;
     const validUntilChanged = edit.valid_until !== toLocalInput(before.valid_until);
@@ -89,8 +100,8 @@ export default function Coupons({ games }: { games: { id: string; title: string 
     setEdit(null); done('Cupom atualizado.');
   });
 
-  const openEdit = (coupon: Coupon) => setEdit({ coupon, description: coupon.description ?? '', max_redemptions: String(coupon.max_redemptions ?? ''),
-    per_user_limit: coupon.per_user_limit, valid_until: toLocalInput(coupon.valid_until), active: coupon.active });
+  const openEdit = (coupon: Coupon) => { editing.clear(); setEdit({ coupon, description: coupon.description ?? '', max_redemptions: String(coupon.max_redemptions ?? ''),
+    per_user_limit: coupon.per_user_limit, valid_until: toLocalInput(coupon.valid_until), active: coupon.active }); };
 
   const game = (id: string | null) => (id ? games?.find((g) => g.id === id)?.title ?? 'Um jogo específico' : 'Todos os jogos');
 
@@ -98,13 +109,13 @@ export default function Coupons({ games }: { games: { id: string; title: string 
     <section className="card stack" aria-label="Cupons"><h2>Cupons</h2>
       {page.msg}
       {deletion.dialog}
-      <NewRecord title="Novo cupom">{(close) => <>{form.msg}<div className="grid3">
+      <NewRecord title="Novo cupom" onClose={creating.clear}>{(close) => <>{creating.msg}<div className="grid3">
         <Field label="Código"><input maxLength={30} value={c.code} onChange={(e) => setC({ ...c, code: e.target.value.toUpperCase() })} /></Field>
         <Field label="Tipo"><select value={c.discount_type} onChange={(e) => setC({ ...c, discount_type: e.target.value })}><option value="percent">Percentual</option><option value="fixed">Valor fixo (centavos)</option></select></Field>
         <Field label="Valor" hint={c.discount_type === 'percent' ? '1 a 100 (%)' : 'em centavos'}><input type="number" min={1} max={c.discount_type === 'percent' ? 100 : undefined} value={c.discount_value} onChange={(e) => setC({ ...c, discount_value: Number(e.target.value) })} /></Field>
       </div>
       <LimitFields form={c} onChange={setC} />
-      <button className="btn primary" disabled={form.busy} aria-busy={form.busy} onClick={() => create(close)}>{form.busy ? 'Criando…' : 'Criar'}</button></>}</NewRecord>
+      <button className="btn primary" disabled={creating.busy} aria-busy={creating.busy} onClick={() => create(close)}>{creating.busy ? 'Criando…' : 'Criar'}</button></>}</NewRecord>
       <DataTable limit={5} rows={cp.data} error={cp.error?.message} cols={[
         ['Código', (r) => <><strong>{r.code}</strong>{r.description && <div className="small muted">{r.description}</div>}</>],
         ['Status', (r) => <span className={`pill ${stateOf(r).tone}`} title={stateOf(r).hint}>{stateOf(r).label}</span>],
@@ -119,11 +130,11 @@ export default function Coupons({ games }: { games: { id: string; title: string 
         ]} />],
       ]} />
       {edit && <Modal compact title={`Editar cupom ${edit.coupon.code}`} onClose={() => setEdit(null)}><div className="stack">
-        {form.msg}
+        {editing.msg}
         <p className="small muted">{discount(edit.coupon)} de desconto · {game(edit.coupon.game_id)}{edit.coupon.min_minutes ? ` · mínimo de ${edit.coupon.min_minutes} min` : ''}. Código, desconto e jogo não mudam: para outro desconto, crie um novo cupom. Reservas já feitas mantêm o preço.</p>
         <Switch label="Cupom ativado" checked={edit.active} onChange={(active) => setEdit({ ...edit, active })} />
-        <LimitFields form={edit} onChange={setEdit} />
-        <button className="btn primary" disabled={form.busy} aria-busy={form.busy} onClick={save}>{form.busy ? 'Salvando…' : 'Salvar alterações'}</button>
+        <LimitFields form={edit} onChange={setEdit} perUserLocked={!edit.coupon.state} />
+        <button className="btn primary" disabled={editing.busy} aria-busy={editing.busy} onClick={save}>{editing.busy ? 'Salvando…' : 'Salvar alterações'}</button>
       </div></Modal>}
     </section>
   );
