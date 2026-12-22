@@ -144,7 +144,7 @@ function Checkout() {
           {waiting ? (
             <StatusPanel kind="warn" title="Reserva provisória: conclua o pagamento">
               <p className={styles.timer}><Timer size={18} aria-hidden />Tempo para pagar <strong className={styles.clock}>{duration(left)}</strong></p>
-              <p className="small muted">Depois disso, o horário é liberado.</p>
+              <p className="small muted">Depois disso, o horário é liberado. Pague o Pix dentro deste prazo, mesmo que o Mercado Pago mostre um prazo maior: pagamento atrasado pode ser devolvido.</p>
               {refused && <p><b>O último pagamento foi recusado.</b> Você pode tentar novamente.</p>}
             </StatusPanel>
           ) : expired ? (
