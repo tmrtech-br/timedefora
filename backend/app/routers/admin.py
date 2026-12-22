@@ -2421,6 +2421,7 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTask
         if r['status'] == 'needs_resolution':
             conn.execute("update reservations set status='cancelled', cancel_reason=%s, cancelled_by=%s, cancelled_at=%s where id=%s",
                          (body.reason, p.user_id, timeutil.now(), rid))
+            owner_settlements.refresh(conn, rid)
         else:
             scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
         pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (rid,))

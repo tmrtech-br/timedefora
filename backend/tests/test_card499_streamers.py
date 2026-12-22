@@ -1,4 +1,6 @@
 """Card 499: parcerias com streamers (cupom, comissão sobre o preço cheio, retenção e repasse manual)."""
+import threading
+import time
 import uuid
 
 import pytest
@@ -401,3 +403,144 @@ def test_documento_da_migracao_exige_autorizacao_backup_e_ordem():
     doc = (migrate.MIGRATIONS_DIR / '127_parcerias_streamers.md').read_text(encoding='utf-8')
     for needed in ('autorização do dono', 'backup', 'antes de atualizar o código', 'dev.py', 'sem sessão ativa'):
         assert needed in doc, needed
+
+
+def _fail_and_reschedule(world, freeze, *, owned=False):
+    """Sessão cai por falha, o cliente remarca; o incidente da original segue aberto."""
+    admin, streamer = _setup(world, freeze, owned=owned)
+    player, rid, _ = _buy(world, freeze)
+    _real_sale(rid)
+    worker.tick()
+    j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
+    freeze(at(2, 8, 2))
+    with tx() as conn:
+        sessions.end_session(conn, one(conn, 'select * from game_sessions where id=%s', (j['session_id'],)), 'failure')
+    freeze(at(2, 8, 15))
+    r = player.post(f'/reservations/{rid}/reschedule', json={})
+    assert r.status_code in (200, 201), r.text
+    with tx() as conn:
+        new = str(one(conn, 'select id from reservations where rescheduled_from=%s', (rid,))['id'])
+    return admin, streamer, player, rid, new
+
+
+def _resolve(admin, rid, **resolution):
+    with tx() as conn:
+        iid = one(conn, 'select id from service_incidents where reservation_id=%s', (rid,))['id']
+    r = admin.post(f'/admin/incidents/{iid}/resolve', json={'compensation': 'none', **resolution})
+    assert r.status_code == 200 and r.json()['ok'], r.text
+
+
+def _play_replacement(freeze, player, new):
+    worker.tick()
+    r = player.post(f'/reservations/{new}/join', json={'input_device': 'gamepad'})
+    assert r.status_code == 200, r.text
+    freeze(at(2, 8, 25))
+    assert player.post(f"/sessions/{r.json()['session_id']}/end").status_code == 200
+
+
+def test_remarcada_ainda_nao_jogada_nao_libera_nem_paga(world, freeze):
+    admin, streamer, player, rid, new = _fail_and_reschedule(world, freeze)
+    _resolve(admin, rid)
+    st = _commission(rid)
+    assert st['status'] == 'held' and st['hold_reason'] == 'Aguardando a sessão remarcada.'
+    r = admin.post(f"/admin/streamers/commissions/{st['id']}/release",
+                   json={'reason': 'adiantar', 'expected_version': st['version'], 'idempotency_key': 'chave-n1-01'})
+    assert r.status_code == 409 and r.json()['code'] == 'release_blocked', r.text
+    freeze(at(3, 9, 0))                                        # passou de 24 h da sessão que falhou
+    assert admin.get(f"/admin/streamers/{streamer['id']}").json()['available_cents'] == 0
+
+
+def test_remarcada_jogada_libera(world, freeze):
+    admin, _, player, rid, new = _fail_and_reschedule(world, freeze)
+    _resolve(admin, rid)
+    _play_replacement(freeze, player, new)
+    st = _commission(rid)
+    assert (st['amount_cents'], st['status'], st['hold_reason']) == (300, 'eligible', None)
+
+
+@pytest.mark.parametrize('by_admin', [True, False])
+def test_remarcada_cancelada_sem_jogar_fica_retida(world, freeze, by_admin):
+    admin, _, player, rid, new = _fail_and_reschedule(world, freeze)
+    _resolve(admin, rid)
+    if by_admin:
+        r = admin.post(f'/admin/reservations/{new}/cancel', json={'reason': 'cliente pediu', 'refund': False})
+    else:
+        # Perto do horário o pedido vai para análise; o admin aprova sem devolução.
+        assert player.post(f'/reservations/{new}/cancel', json={'reason': 'não vou jogar'}).status_code == 200
+        assert _commission(rid)['status'] == 'held'
+        with tx() as conn:
+            crid = one(conn, 'select id from cancellation_requests where reservation_id=%s', (new,))['id']
+        r = admin.post(f'/admin/cancellation-requests/{crid}/decide',
+                       json={'approve': True, 'notes': 'aprovado', 'refund_cents': 0})
+    assert r.status_code == 200, r.text
+    with tx() as conn:
+        assert one(conn, 'select status from reservations where id=%s', (new,))['status'] == 'cancelled'
+    st = _commission(rid)
+    assert st['status'] == 'held' and 'não foi jogada' in st['hold_reason'], st
+
+
+def test_ausencia_na_remarcada_zera(world, freeze):
+    admin, _, player, rid, new = _fail_and_reschedule(world, freeze)
+    _resolve(admin, rid)
+    worker.tick()
+    with tx() as conn:
+        sessions.end_session(conn, one(conn, 'select * from game_sessions where reservation_id=%s', (new,)), 'no_show')
+    assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (0, 'cancelled')
+
+
+@pytest.mark.parametrize('approved', [0, 150])
+def test_valor_aprovado_na_falha_nao_reduz_venda_entregue_na_remarcada(world, freeze, approved):
+    admin, _, player, rid, new = _fail_and_reschedule(world, freeze, owned=True)
+    _play_replacement(freeze, player, new)
+    _resolve(admin, rid, owner_fault='console', owner_approved_cents=approved, compensation_notes='falha do console')
+    assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (100, 'eligible')
+
+
+def test_valor_aprovado_zero_na_propria_remarcada_zera(world, freeze):
+    admin, _, player, rid, new = _fail_and_reschedule(world, freeze, owned=True)
+    _play_replacement(freeze, player, new)
+    _resolve(admin, rid, owner_fault='console', owner_approved_cents=150, compensation_notes='falha do console')
+    r = admin.post('/admin/incidents', json={'reservation_id': new, 'kind': 'other', 'description': 'caiu de novo'})
+    assert r.status_code == 201, r.text
+    _resolve(admin, new, owner_fault='console', owner_approved_cents=0, compensation_notes='falha do console')
+    assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (0, 'cancelled')
+
+
+def test_primeira_comissao_pela_remarcada_nao_trava_com_evento_na_original(world, freeze):
+    _setup(world, freeze)
+    player, rid, _ = _buy(world, freeze)
+    with tx() as conn:
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (rid,))
+    freeze(at(2, 8, 15))
+    assert player.post(f'/reservations/{rid}/reschedule', json={}).status_code in (200, 201)
+    with tx() as conn:
+        new = str(one(conn, 'select id from reservations where rescheduled_from=%s', (rid,))['id'])
+    worker.tick()
+    j = player.post(f'/reservations/{new}/join', json={'input_device': 'gamepad'}).json()
+    with tx() as conn:                                          # sessão encerrada, comissão ainda não criada
+        conn.execute("update game_sessions set status='ended', ended_at=%s, end_reason='time_up' where id=%s",
+                     (at(2, 8, 25), j['session_id']))
+        conn.execute("update reservations set status='completed' where id=%s", (new,))
+    errors = []
+
+    def from_replacement():
+        try:
+            with tx() as conn:
+                streamer_commissions.refresh(conn, new)
+        except Exception as error:                              # noqa: BLE001 - o teste confere abaixo
+            errors.append(error)
+
+    thread = threading.Thread(target=from_replacement)
+    with tx() as payment:
+        payment.execute('select 1 from reservations where id=%s for update', (rid,))
+        thread.start()
+        for _ in range(100):
+            with tx() as watcher:
+                if one(watcher, """select 1 from pg_stat_activity where datname=current_database()
+                                   and wait_event_type='Lock'""", ()):
+                    break
+            time.sleep(0.05)
+        streamer_commissions.refresh(payment, rid)
+    thread.join(10)
+    assert not thread.is_alive() and not errors, errors
+    assert _commission(rid)['status'] == 'eligible'

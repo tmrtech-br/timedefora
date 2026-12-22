@@ -982,6 +982,9 @@ def release_reservation(conn, r: dict, new_status: str, reason: str, by_user=Non
     conn.execute("update reservation_holds set released_at=coalesce(released_at,%s), release_reason=coalesce(release_reason,'cancelled') where reservation_id=%s", (n, r['id']))
     conn.execute("update coupon_redemptions set status='released' where reservation_id=%s and status='reserved'", (r['id'],))
     conn.execute("update payments set status='cancelled' where reservation_id=%s and status in ('created','pending')", (r['id'],))
+    if r.get('rescheduled_from'):
+        from . import streamer_commissions
+        streamer_commissions.refresh(conn, r['id'])     # card 499: a remarcação caiu sem ser jogada
     recompute_queue(conn, r['console_id'])
     compact_queue(conn, r['console_id'])
 

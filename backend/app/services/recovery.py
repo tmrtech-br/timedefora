@@ -15,7 +15,7 @@ import psycopg
 from ..core import timeutil
 from ..core.db import audit_event, insert
 from ..core.errors import conflict, not_found
-from . import notifications, payments, scheduling
+from . import notifications, payments, scheduling, streamer_commissions
 from .settings_store import get_settings
 
 MAX_RECOVERY_OPTIONS = 12
@@ -164,6 +164,7 @@ def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_star
         raise
     conn.execute("""update reservations set status=case when status='needs_resolution' then 'cancelled' else status end,
                     resolution_notes=%s where id=%s""", (f"Remarcada para {new['code']} (sem custo).", r['id']))
+    streamer_commissions.refresh(conn, new['id'])          # card 499: a comissão espera a sessão remarcada
     scheduling.recompute_queue(conn, s.console_id)
     audit_event(conn, 'reservation.rescheduled', 'reservations', r['id'], details={'new': str(new['id']), 'minutes': el['minutes']})
     notifications.notify(conn, str(r['user_id']), 'queue_changed',
