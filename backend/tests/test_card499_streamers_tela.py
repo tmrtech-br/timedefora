@@ -6,7 +6,8 @@ import pytest
 from PIL import Image
 
 from app import worker
-from app.core.db import all_, one, tx
+from app.core import timeutil
+from app.core.db import all_, insert, one, tx
 from app.services import email_provider, email_quota, sessions, streamer_arts, streamer_email
 
 from conftest import admin_api, at, login, make_user, reserve
@@ -20,6 +21,27 @@ SIZES = {'rodape': (1920, 150), 'tela-cheia': (1920, 1080), 'banner-canal': (256
 def _checkout(world, freeze, coupon='FULANA10'):
     freeze(at(2, 8, 0))
     return reserve(login(make_user('cliente_st')), world, 10, coupon_code=coupon)
+
+
+def _platform_console(world, code):
+    with tx() as conn:
+        n = timeutil.now()
+        agent = insert(conn, 'console_agents', {'name': 'sim-2', 'host_name': 'sim2', 'is_simulated': True, 'status': 'online'})
+        c = insert(conn, 'consoles', {'code': code, 'name': code, 'platform_id': world['platform']['id'], 'status': 'online',
+                                      'agent_id': agent['id']})
+        insert(conn, 'console_connection_configs', {
+            'console_id': c['id'], 'method': 'simulated', 'agent_id': agent['id'], 'connection_status': 'online',
+            'video_validated_at': n, 'audio_validated_at': n, 'control_validated_at': n, 'heartbeat_validated_at': n,
+            'validated_at': n})
+        conn.execute('update consoles set is_published=true where id=%s', (c['id'],))
+        insert(conn, 'console_game_assignments', {'console_id': c['id'], 'game_id': world['game']['id'],
+                                                  'starts_at': at(2, 8), 'ends_at': at(2, 10)})
+    return str(c['id'])
+
+
+def _console_of(response):
+    with tx() as conn:
+        return str(one(conn, 'select console_id from reservations where id=%s', (response.json()['id'],))['console_id'])
 
 
 def _patch(admin, streamer, **body):
@@ -43,6 +65,24 @@ def test_cupom_recusado_no_console_do_proprio_streamer(world, freeze, match):
         assert not all_(conn, 'select 1 from coupon_redemptions')
     player = login(make_user('outro_cliente'))
     assert reserve(player, world, 10).status_code == 201       # sem cupom, a compra segue
+
+
+def test_cupom_usa_outro_console_quando_o_primeiro_livre_e_do_streamer(world, freeze):
+    admin, streamer = _setup(world, freeze, owned=True)
+    with tx() as conn:
+        owner = one(conn, "select id from users where username='dono_st'")
+        own = one(conn, 'select * from consoles where id=%s', (world['console']['id'],))
+    _patch(admin, streamer, owner_user_id=str(owner['id']))
+    # segundo console, da plataforma, com código posterior: sem cupom o primeiro livre continua sendo o do streamer
+    other = _platform_console(world, own['code'] + 'Z')
+    freeze(at(2, 8, 0))
+    player = login(make_user('sem_cupom'))
+    plain = reserve(player, world, 10)
+    assert plain.status_code == 201 and _console_of(plain) == str(own['id']), plain.text
+    assert player.post(f"/reservations/{plain.json()['id']}/cancel", json={'reason': 'liberar o horario'}).status_code == 200
+    r = reserve(login(make_user('cliente_st')), world, 10, coupon_code='FULANA10')
+    assert r.status_code == 201, r.text
+    assert _console_of(r) == other
 
 
 def test_cupom_vale_no_console_de_outra_pessoa(world, freeze):
