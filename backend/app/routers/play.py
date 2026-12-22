@@ -392,8 +392,11 @@ def payment_status(pid: uuid.UUID, p: Principal = Depends(current_user)):
 
 
 @router.post('/payments/simulated/{pid}/notify')
-def simulated_notify(pid: uuid.UUID, body: SimOutcomeIn, p: Principal = Depends(current_user)):
-    return {'status': payments.simulate_provider_notification(pid, body.outcome, p), 'simulated': True}
+def simulated_notify(pid: uuid.UUID, body: SimOutcomeIn, background: BackgroundTasks,
+                     p: Principal = Depends(current_user)):
+    status = payments.simulate_provider_notification(
+        pid, body.outcome, p, lambda rid: background.add_task(preparation.refresh_due, rid))
+    return {'status': status, 'simulated': True}
 
 
 def _record_mp_webhook(event_key, payload, valid, topic, data_id, ts):
