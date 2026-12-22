@@ -32,6 +32,7 @@ from .settings_store import get_settings, without_settings_snapshot
 
 FINAL = {'approved', 'rejected', 'cancelled', 'expired', 'refunded', 'charged_back'}
 log = logging.getLogger(__name__)
+ENVIRONMENT_MISMATCH = 'O ambiente deste pagamento não foi confirmado.'
 
 
 def _effective_mp_config(conn):
@@ -556,6 +557,25 @@ def _hold_reversed_refund(conn, p, rf, *, sent=False, pid=None, own_unsent=False
                          'idempotency_key': f"refund-{rf['id']}"})
 
 
+def _delay_other_environment_refund(conn, reservation, previous, rf):
+    """Card 479: o pagamento é de outro ambiente do Mercado Pago. Só a restauração resolve, então a espera
+    cresce com a idade do pedido (5 minutos a 1 hora) e a equipe é avisada na primeira vez."""
+    conn.execute('''update refunds set attempt_until=clock_timestamp()
+                        + least(greatest(clock_timestamp() - created_at, interval '5 minutes'), interval '1 hour')
+                    where id=%s''', (rf['id'],))
+    if previous['error'] == ENVIRONMENT_MISMATCH:
+        return
+    audit_event(conn, 'refund.reconciliation_required', 'refunds', rf['id'],
+                reason='Pagamento de outro ambiente do Mercado Pago.', details={'idempotency_key': f"refund-{rf['id']}"})
+    preparation.notify_staff(conn, 'staff_incident', {
+        'incidente': 'Estorno parado: ambiente do Mercado Pago diferente',
+        'detalhe': (f"Reserva {reservation['code']}: o estorno {rf['id']} é de um pagamento feito em outro ambiente. "
+                    'O superadministrador deve restaurar as credenciais do ambiente original em Parâmetros; o sistema '
+                    'tenta de novo sozinho, com intervalo de até 1 hora. Não estorne manualmente enquanto houver '
+                    'retentativa automática, porque isso pode devolver o valor duas vezes.')},
+        dedupe=f"refund-env-mismatch:{rf['id']}", link='/admin/financeiro')
+
+
 def _dispatch_refund(refund_id):
     with tx() as conn:
         candidate = conn.execute('select payment_id from refunds where id=%s', (refund_id,)).fetchone()
@@ -589,7 +609,7 @@ def _dispatch_refund(refund_id):
                 return False
             mp_config = _effective_mp_config(conn) if p['provider'] == 'mercadopago' else None
             if mp_config is not None and p.get('provider_environment') not in (None, mp_config.environment):
-                raise AppError(409, 'mp_environment_mismatch', 'O ambiente deste pagamento não foi confirmado.')
+                raise AppError(409, 'mp_environment_mismatch', ENVIRONMENT_MISMATCH)
         # Nenhuma conexão/lock (inclusive advisory compartilhado) durante HTTP.
         # Reversão após esta checagem é inevitável sem atomicidade com o MP;
         # a conclusão revalida e retém o compromisso para conciliação.
@@ -616,6 +636,8 @@ def _dispatch_refund(refund_id):
                         'incidente': 'Reembolso recusado pelo provedor',
                         'detalhe': f"Reserva {reservation['code']}: confira a recusa e ajude o cliente a remarcar ou solicitar reembolso."},
                         dedupe=f"refund-rejected:{rf['id']}", link='/admin/reservas')
+            if error.code == 'mp_environment_mismatch' and updated:
+                _delay_other_environment_refund(conn, reservation, current, rf)
             if error.code in ('mp_refund_unknown', 'mp_unreachable'):
                 # Falha de comunicação continua tentando com a mesma chave;
                 # resposta ambígua exige conciliação antes de outro envio.
