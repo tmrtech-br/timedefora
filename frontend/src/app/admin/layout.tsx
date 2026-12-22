@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import {
   Bell, Bot, CalendarDays, FlaskConical, ClipboardList, CreditCard, FileCheck, Gamepad2, Headphones,
   ChevronDown, LayoutDashboard, ListOrdered, Menu, Monitor, Network,
-  ListChecks, Radio, Server, Settings2, Shield, Star, SlidersHorizontal, Tags, UserCheck, Users, type LucideIcon,
+  ListChecks, Megaphone, Radio, Server, Settings2, Shield, Star, SlidersHorizontal, Tags, UserCheck, Users, type LucideIcon,
 } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import RequireAuth from '@/components/RequireAuth';
@@ -25,6 +25,7 @@ const SECTIONS: [string, string, string][] = [
   ['auditoria', 'Auditoria', 'admin'], ['parametros', 'Parâmetros', 'admin'], ['configuracoes', 'Políticas', 'admin'],
   ['aprovacoes', 'Aprovação de consoles', 'admin'], ['repasses', 'Repasses a proprietários', 'admin'],
   ['roteiros', 'Roteiros de abertura', 'operator'], ['simulador-pagamentos', 'Simulador de pagamentos', 'admin'],
+  ['streamers', 'Streamers', 'admin'],
   ['ia', 'Assistente de IA', 'superadmin'],
 ];
 // Ficam soltas no topo do menu; as demais entram no grupo do seu assunto.
@@ -33,10 +34,12 @@ const GROUPS: [string, string[]][] = [
   ['Operação', ['filas', 'reservas', 'sessoes', 'transmissoes', 'agenda']],
   ['Consoles', ['agentes', 'aprovacoes', 'contas-psn', 'roteiros']],
   ['Catálogo', ['jogos', 'precos']],
-  ['Financeiro', ['financeiro', 'repasses', 'simulador-pagamentos']],
+  ['Financeiro', ['financeiro', 'streamers', 'repasses', 'simulador-pagamentos']],
   ['Atendimento', ['suporte', 'avaliacoes', 'lgpd']],
   ['Sistema', ['usuarios', 'parametros', 'configuracoes', 'notificacoes', 'auditoria', 'ia']],
 ];
+// Telas que seguem a permissão de outro menu (a API de streamers exige o menu Financeiro).
+const MENU_KEY: Record<string, string> = { streamers: 'financeiro' };
 const groupOf = (section: string) => GROUPS.find(([, keys]) => keys.includes(section))?.[0];
 const RANK: Record<string, number> = { client: 0, operator: 1, admin: 2, superadmin: 3 };
 
@@ -45,7 +48,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   jogos: Gamepad2, agenda: CalendarDays, agentes: Server, precos: Tags, filas: ListOrdered,
   reservas: ClipboardList, sessoes: Monitor, transmissoes: Radio, financeiro: CreditCard,
   usuarios: Users, notificacoes: Bell, suporte: Headphones, avaliacoes: Star, lgpd: Shield,
-  auditoria: FileCheck, parametros: SlidersHorizontal, configuracoes: Settings2, aprovacoes: UserCheck, repasses: CreditCard, roteiros: ListChecks, 'simulador-pagamentos': FlaskConical, ia: Bot,
+  auditoria: FileCheck, parametros: SlidersHorizontal, configuracoes: Settings2, aprovacoes: UserCheck, repasses: CreditCard, roteiros: ListChecks, 'simulador-pagamentos': FlaskConical, ia: Bot, streamers: Megaphone,
 };
 
 function Guard({ children }: { children: React.ReactNode }) {
@@ -101,7 +104,7 @@ function Guard({ children }: { children: React.ReactNode }) {
   if (me!.admin_mfa_required !== false && !me!.mfa_enabled) return <Alert inline kind="warn"><span>Ative a autenticação em dois fatores em <Link className="link-purple" href="/configuracoes">Configurações</Link> para acessar o painel.</span></Alert>;
   if (me!.admin_mfa_required !== false && !me!.mfa_verified) return <Alert inline kind="warn"><span>Confirme o segundo fator: <Link className="link-purple" href={`/mfa?proximo=${path}`}>verificar código</Link>.</span></Alert>;
   const sections = SECTIONS.filter(([section, , minimum]) =>
-    rank >= RANK[minimum] && overrides[`level:${minimum}`] !== false && overrides[`menu:${section || 'overview'}`] !== false);
+    rank >= RANK[minimum] && overrides[`level:${minimum}`] !== false && overrides[`menu:${MENU_KEY[section] || section || 'overview'}`] !== false);
   const current = path.split('/')[2] ?? '';
   const denied = SECTIONS.some(([section]) => section === current) && !sections.some(([section]) => section === current);
   const hasReviewError = isApprovalsPage ? syncError : !!reviewError;
