@@ -2,10 +2,11 @@
 import uuid
 
 import pytest
+from psycopg.types.json import Jsonb
 
-from app import worker
+from app import migrate, worker
 from app.core.db import all_, insert, one, tx
-from app.services import payments, streamer_commissions
+from app.services import payments, sessions, streamer_commissions
 
 from conftest import admin_api, at, login, make_user, pay, reserve
 from test_repasses import _console_do_dono, _real_sale
@@ -108,17 +109,105 @@ def test_reembolso_parcial_e_total(world, freeze, refund, amount, status):
     assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (amount, status)
 
 
-def test_desistencia_zera_a_comissao(world, freeze):
-    _setup(world, freeze)
+def _approve_cancellation(admin, player, rid, refund_cents):
+    r = player.post(f'/reservations/{rid}/cancel', json={'reason': 'desisti da compra'})
+    assert r.status_code == 200, r.text
+    with tx() as conn:
+        crid = one(conn, 'select id from cancellation_requests where reservation_id=%s', (rid,))['id']
+    r = admin.post(f'/admin/cancellation-requests/{crid}/decide',
+                   json={'approve': True, 'notes': 'aprovado', 'refund_cents': refund_cents})
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize(('refund_cents', 'amount', 'status'), [
+    (90, 90, 'eligible'),          # devolução parcial: proporcional ao que ficou
+    (0, 100, 'eligible'),          # nada devolvido: comissão cheia
+    (None, 0, 'cancelled'),        # devolução total
+])
+def test_cancelamento_aprovado_segue_o_dinheiro(world, freeze, refund_cents, amount, status):
+    admin, _ = _setup(world, freeze, owned=True)
+    player, rid, _ = _buy(world, freeze)
+    _play(freeze, player, rid)                   # encerrada antes do fim por conta própria: comissão cheia
+    assert _commission(rid)['amount_cents'] == 100
+    _approve_cancellation(admin, player, rid, refund_cents)
+    assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (amount, status)
+
+
+def _incident(admin, rid, **resolution):
+    r = admin.post('/admin/incidents', json={'reservation_id': rid, 'kind': 'other', 'description': 'queda de imagem'})
+    assert r.status_code == 201, r.text
+    assert _commission(rid)['status'] == 'held'
+    r = admin.post(f"/admin/incidents/{r.json()['id']}/resolve", json={'compensation': 'none', **resolution})
+    assert r.status_code == 200 and r.json()['ok'], r.text
+
+
+def test_incidente_resolvido_em_console_da_plataforma_libera_a_comissao(world, freeze):
+    admin, _ = _setup(world, freeze)
     player, rid, _ = _buy(world, freeze)
     _play(freeze, player, rid)
-    assert _commission(rid)['amount_cents'] == 300
+    _incident(admin, rid)
+    st = _commission(rid)
+    assert (st['amount_cents'], st['status'], st['hold_reason']) == (300, 'eligible', None)
+
+
+@pytest.mark.parametrize(('approved', 'amount', 'status'), [(150, 50, 'eligible'), (0, 0, 'cancelled')])
+def test_valor_aprovado_no_incidente_reduz_a_comissao_na_mesma_proporcao(world, freeze, approved, amount, status):
+    admin, _ = _setup(world, freeze, owned=True)
+    player, rid, _ = _buy(world, freeze)
+    _play(freeze, player, rid)
+    _incident(admin, rid, owner_fault='console', owner_approved_cents=approved, compensation_notes='falha do console')
+    assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (amount, status)
+
+
+def _reschedule_and_play(freeze, player, rid):
+    r = player.post(f'/reservations/{rid}/reschedule', json={})
+    assert r.status_code in (200, 201), r.text
     with tx() as conn:
-        r = one(conn, 'select user_id from reservations where id=%s', (rid,))
-        insert(conn, 'cancellation_requests', {'reservation_id': rid, 'user_id': r['user_id'], 'reason': 'desisti',
-                                               'status': 'approved'})
-        streamer_commissions.refresh(conn, rid)
-    assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (0, 'cancelled')
+        new = str(one(conn, 'select id from reservations where rescheduled_from=%s', (rid,))['id'])
+    worker.tick()
+    r = player.post(f'/reservations/{new}/join', json={'input_device': 'gamepad'})
+    assert r.status_code == 200, r.text
+    freeze(at(2, 8, 25))
+    assert player.post(f"/sessions/{r.json()['session_id']}/end").status_code == 200
+    return new
+
+
+def test_remarcacao_antes_de_jogar_mantem_a_comissao_da_venda(world, freeze):
+    _setup(world, freeze)
+    player, rid, _ = _buy(world, freeze)
+    with tx() as conn:
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (rid,))
+    freeze(at(2, 8, 15))
+    new = _reschedule_and_play(freeze, player, rid)
+    st = _commission(rid)
+    assert (st['base_cents'], st['amount_cents'], st['status']) == (3000, 300, 'eligible')
+    with tx() as conn:
+        leaf = one(conn, 'select id from game_sessions where reservation_id=%s', (new,))
+        assert one(conn, 'select count(*) n from streamer_commissions', ())['n'] == 1
+    assert st['session_id'] == leaf['id']
+
+
+def test_remarcacao_depois_de_falha_leva_a_comissao_para_a_nova_sessao(world, freeze):
+    admin, _ = _setup(world, freeze)
+    player, rid, _ = _buy(world, freeze)
+    worker.tick()
+    j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
+    freeze(at(2, 8, 2))
+    with tx() as conn:
+        session = one(conn, 'select * from game_sessions where id=%s', (j['session_id'],))
+        sessions.end_session(conn, session, 'failure')
+    assert _commission(rid)['status'] == 'held'
+    freeze(at(2, 8, 15))
+    new = _reschedule_and_play(freeze, player, rid)
+    assert _commission(rid)['status'] == 'held'          # o incidente da falha continua aberto
+    with tx() as conn:
+        iid = one(conn, 'select id from service_incidents where reservation_id=%s', (rid,))['id']
+    r = admin.post(f'/admin/incidents/{iid}/resolve', json={'compensation': 'none'})
+    assert r.status_code == 200, r.text
+    st = _commission(rid)
+    assert (st['amount_cents'], st['status']) == (300, 'eligible')
+    with tx() as conn:
+        assert st['session_id'] == one(conn, 'select id from game_sessions where reservation_id=%s', (new,))['id']
 
 
 def test_ausencia_nao_gera_comissao(world, freeze):
@@ -264,3 +353,51 @@ def test_rls_nas_tabelas_novas():
         rows = all_(conn, """select relrowsecurity from pg_class where relnamespace='public'::regnamespace
                              and relkind='r' and relname like 'streamer%%'""")
     assert len(rows) == 4 and all(r['relrowsecurity'] for r in rows)
+
+
+def test_editar_comissao_e_reativar_cupom_revalidam_os_100_por_cento(world, freeze):
+    admin, streamer = _setup(world, freeze, value=60)
+    url = f"/admin/streamers/{streamer['id']}"
+    r = admin.patch(url, json={'commission_bps': 7000})
+    assert r.status_code == 422 and r.json()['code'] == 'coupon_exceeds_platform_cut', r.text
+    coupon = admin.get('/admin/coupons').json()[0]
+    assert admin.patch(f"/admin/coupons/{coupon['id']}", json={'active': False}).status_code == 200
+    assert admin.patch(url, json={'commission_bps': 7000}).status_code == 200
+    r = admin.patch(f"/admin/coupons/{coupon['id']}", json={'active': True})
+    assert r.status_code == 422 and r.json()['code'] == 'coupon_exceeds_platform_cut', r.text
+
+
+def test_arquivado_com_saldo_fica_na_grade_e_cupom_dele_nao_reativa(world, freeze):
+    admin, streamer = _setup(world, freeze)
+    player, rid, _ = _buy(world, freeze)
+    _play(freeze, player, rid)
+    _real_sale(rid)
+    assert admin.delete(f"/admin/streamers/{streamer['id']}").json()['archived'] is True
+    listing = admin.get('/admin/streamers').json()
+    assert [(i['status'], i['receivable_cents']) for i in listing['items']] == [('archived', 300)]
+    assert listing['totals']['receivable_cents'] == 300
+    coupon = admin.get('/admin/coupons').json()[0]
+    r = admin.patch(f"/admin/coupons/{coupon['id']}", json={'active': True})
+    assert r.status_code == 409 and r.json()['code'] == 'streamer_archived', r.text
+
+
+def test_cupom_de_streamer_exige_permissao_financeira(world, freeze):
+    freeze(at(2, 7, 0))
+    admin, _ = admin_api('chefe_perm')
+    streamer = _streamer(admin)
+    assert _coupon(admin, streamer).status_code == 201
+    limited, user = admin_api('precos_apenas', role='admin')
+    with tx() as conn:
+        insert(conn, 'user_permissions', {'user_id': user['id'], 'overrides': Jsonb({'menu:financeiro': False})})
+    coupon = limited.get('/admin/coupons').json()[0]
+    assert _coupon(limited, streamer, code='NAOPODE', active=False).status_code == 403
+    assert limited.patch(f"/admin/coupons/{coupon['id']}", json={'active': False}).status_code == 403
+    assert limited.delete(f"/admin/coupons/{coupon['id']}").status_code == 403
+    assert limited.post('/admin/coupons', json={'code': 'COMUM', 'discount_type': 'percent',
+                                                'discount_value': 5}).status_code == 201
+
+
+def test_documento_da_migracao_exige_autorizacao_backup_e_ordem():
+    doc = (migrate.MIGRATIONS_DIR / '127_parcerias_streamers.md').read_text(encoding='utf-8')
+    for needed in ('autorização do dono', 'backup', 'antes de atualizar o código', 'dev.py', 'sem sessão ativa'):
+        assert needed in doc, needed

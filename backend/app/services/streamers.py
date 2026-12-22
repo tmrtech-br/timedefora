@@ -5,7 +5,7 @@ import json
 
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, update
-from ..core.errors import conflict, not_found, unprocessable
+from ..core.errors import AppError, conflict, not_found, unprocessable
 from . import owner_payouts, scheduling
 from .settings_store import get_settings
 from .streamer_commissions import PAYABLE
@@ -41,6 +41,29 @@ def _pix_columns(key_type: str | None, key: str | None) -> dict:
             'destination_masked': f'••••{key[-2:]}'}
 
 
+def _check_coupon(conn, coupon: dict, commission_bps: int) -> None:
+    """Mesma regra da criação: desconto + comissão + proprietário não passam do preço."""
+    try:
+        scheduling.check_new_coupon(conn, coupon['discount_type'], coupon['discount_value'], coupon['game_id'],
+                                    coupon['min_minutes'], commission_bps)
+    except AppError as error:
+        raise unprocessable('coupon_exceeds_platform_cut',
+                            f"O cupom {coupon['code']} seria recusado no checkout com essa comissão. {error.message} "
+                            'Reduza a comissão ou desative o cupom.')
+
+
+def _check_active_coupons(conn, streamer_id, commission_bps: int) -> None:
+    for coupon in all_(conn, 'select * from coupons where streamer_id=%s and active', (streamer_id,)):
+        _check_coupon(conn, coupon, commission_bps)
+
+
+def check_coupon_reactivation(conn, coupon: dict) -> None:
+    streamer = one(conn, 'select status, commission_bps from streamers where id=%s for share', (coupon['streamer_id'],))
+    if streamer['status'] == 'archived':
+        raise conflict('streamer_archived', 'Streamer arquivado: reative o cadastro antes de ativar o cupom.')
+    _check_coupon(conn, coupon, streamer['commission_bps'])
+
+
 def public(row: dict) -> dict:
     return {k: v for k, v in row.items() if k != 'destination_enc'}
 
@@ -69,6 +92,7 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
         _name_free(conn, data['name'], before['id'])
     if 'commission_bps' in data and data['commission_bps'] != before['commission_bps']:
         _check_commission(conn, data['commission_bps'])
+        _check_active_coupons(conn, before['id'], data['commission_bps'])
     changed = {k: v for k, v in data.items() if before[k] != v}
     if pix or clear_pix:
         changed.update(_pix_columns(*(pix or (None, None))))
@@ -153,9 +177,14 @@ def _summaries(conn, rows: list[dict]) -> list[dict]:
 
 
 def listing(conn, streamer_id=None, status: str | None = None) -> dict:
-    rows = all_(conn, '''select * from streamers
+    rows = all_(conn, f'''select * from streamers
         where (%s::uuid is null or id=%s)
-          and (case when %s::text is null then status<>'archived' or %s::uuid is not null else status=%s end)
+          and (case when %s::text is null then status<>'archived' or %s::uuid is not null
+                    -- Arquivado com dinheiro em aberto continua na grade e nos totais.
+                    or exists (select 1 from streamer_commissions st
+                               where st.streamer_id=streamers.id and (st.status='held' or (st.status='eligible'
+                                   and not {owner_payouts.TEST_ONLY_SETTLEMENT})))
+               else status=%s end)
         order by lower(name), id''', (streamer_id, streamer_id, status, streamer_id, status))
     items = _summaries(conn, rows)
     keys = ('receivable_cents', 'available_cents', 'pending_cents', 'blocked_cents', 'held_cents', 'paid_cents', 'coupons_used')

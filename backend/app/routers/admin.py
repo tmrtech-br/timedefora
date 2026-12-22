@@ -2232,8 +2232,15 @@ def coupons(p: Principal = Depends(OPERATOR)):
         return jsonable(_coupon_rows(conn))
 
 
+def _require_finance(p: Principal, streamer_id) -> None:
+    """Cupom de streamer gera comissão: exige também o menu Financeiro (card 499)."""
+    if streamer_id and not is_allowed(p.permissions, menu_key('financeiro')):
+        raise forbidden()
+
+
 @router.post('/coupons', status_code=201)
 def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
+    _require_finance(p, body.streamer_id)
     try:
         with tx() as conn:
             commission = streamers.prepare_coupon(conn, body.streamer_id, body.active) if body.streamer_id else 0
@@ -2258,7 +2265,10 @@ def patch_coupon(cid: uuid.UUID, body: CouponPatch, p: Principal = Depends(ADMIN
             before = one(conn, 'select * from coupons where id=%s for update', (cid,))
             if not before:
                 raise not_found('Cupom não encontrado.')
+            _require_finance(p, before['streamer_id'])
             changed = {k: v for k, v in data.items() if before[k] != v}
+            if changed.get('active') and before['streamer_id']:
+                streamers.check_coupon_reactivation(conn, before)
             if changed:
                 update(conn, 'coupons', cid, changed)
                 audit_event(conn, 'coupon.updated_by_admin', 'coupons', cid, details=jsonable(
@@ -2272,6 +2282,8 @@ def patch_coupon(cid: uuid.UUID, body: CouponPatch, p: Principal = Depends(ADMIN
 def delete_coupon(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
     try:
         with tx() as conn:
+            row = one(conn, 'select streamer_id from coupons where id=%s', (cid,))
+            _require_finance(p, row and row['streamer_id'])
             if not conn.execute('delete from coupons where id=%s', (cid,)).rowcount:
                 raise not_found('Cupom não encontrado.')
             audit_event(conn, 'coupon.deleted', 'coupons', cid, reason=body.reason)
@@ -2727,7 +2739,8 @@ def _record_incident_resolution(conn, iid, i, body, compensation, owned):
           owner_fault=%s, owner_approved_cents=%s where id=%s
     ''', (timeutil.now(), compensation, body.compensation_notes, body.owner_fault if owned else None,
           body.owner_approved_cents if owned else None, iid))
-    if owned:
+    # Também em console da plataforma: a comissão do streamer depende do incidente resolvido (card 499).
+    if i['reservation_id']:
         owner_settlements.refresh(conn, i['reservation_id'])
     audit_event(conn, 'incident.resolved', 'service_incidents', iid, reason=body.compensation_notes,
                 details={'compensation': compensation, 'owner_fault': body.owner_fault})
