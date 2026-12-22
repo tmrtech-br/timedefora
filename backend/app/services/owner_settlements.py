@@ -1,8 +1,6 @@
 """Apuração do proprietário após o encerramento da sessão e revisão administrativa de apurações retidas."""
 from __future__ import annotations
 
-from uuid import UUID
-
 from psycopg.types.json import Jsonb
 
 from ..core import timeutil
@@ -88,21 +86,14 @@ def _has_open_full_refund(conn, reservation_id) -> bool:
         (reservation_id,)).fetchall())
 
 
-def _uuid(value) -> UUID:
-    return value if isinstance(value, UUID) else UUID(str(value))
-
-
-def _refund_rows(conn, reservation_ids: list) -> dict:
-    """Estornos concluídos/recusados por reserva, do mais antigo ao mais novo (uma consulta para todas)."""
-    out: dict = {rid: [] for rid in reservation_ids}
-    for row in conn.execute('''
+def _refund_rows(conn, condition: str, param) -> list[dict]:
+    """Estornos concluídos/recusados, do mais antigo ao mais novo. `condition` é fixa no código (nunca entrada)."""
+    return conn.execute(f'''
         select p.reservation_id, rf.id, rf.payment_id, rf.status, rf.amount_cents
         from refunds rf join payments p on p.id=rf.payment_id
-        where p.reservation_id = any(%s) and not p.is_duplicate and p.status<>'refunded'
+        where {condition} and not p.is_duplicate and p.status<>'refunded'
           and rf.status in ('failed','completed')
-        order by rf.created_at, (rf.status='completed'), rf.id''', (reservation_ids,)).fetchall():
-        out[row['reservation_id']].append(row)
-    return out
+        order by rf.created_at, (rf.status='completed'), rf.id''', (param,)).fetchall()
 
 
 def _uncovered_from_rows(rows: list, released_causes) -> list[str]:
@@ -126,8 +117,7 @@ def _uncovered_failed_refunds(conn, reservation_id, released_causes) -> list[str
     recusas futuras) ou quando os estornos concluídos depois dela cobrem a SOMA das recusas. Pagamento
     devolvido por inteiro não retém.
     """
-    rows = _refund_rows(conn, [_uuid(reservation_id)])
-    return _uncovered_from_rows(rows[_uuid(reservation_id)], released_causes)
+    return _uncovered_from_rows(_refund_rows(conn, 'p.reservation_id=%s', reservation_id), released_causes)
 
 
 def _compute_outcome(reservation, session, incidents: list[dict], pending_cancel: bool,
@@ -314,7 +304,9 @@ def _review_facts(conn, settlement_ids: list) -> dict:
         where reservation_id = any(%s)
     ''', (reservation_ids,)):
         incidents[i.pop('reservation_id')].append(i)
-    refunds = _refund_rows(conn, reservation_ids)
+    refunds: dict = {rid: [] for rid in reservation_ids}
+    for row in _refund_rows(conn, 'p.reservation_id = any(%s)', reservation_ids):
+        refunds[row['reservation_id']].append(row)
     return {row['id']: {**row, 'incidents': incidents[row['reservation_id']],
                         'refund_rows': refunds[row['reservation_id']]} for row in rows}
 
