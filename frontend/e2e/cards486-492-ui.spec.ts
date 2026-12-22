@@ -37,6 +37,7 @@ const handler: ApiHandler = async ({ route, path: p }) => {
   if (p.startsWith('/api/policies/')) return json({ title: 'Termos de Uso', body: BODY, version: '2.0', published_at: '2026-12-01T12:00:00Z', requires_legal_review: false });
   if (p === '/api/owner/program-terms') return json({ id: 't1', version: '2.3', title: 'Termos do proprietário', body: BODY, published_at: '2026-12-01T12:00:00Z', sections: [], accepted_at: null, is_owner: false, is_staff: false });
   if (p === '/api/admin/settings') return json({ values: { spectator_mode_enabled: false, spectator_max_per_console: 1, spectator_console_ids: [] }, defaults: {}, critical: [] });
+  if (p === '/api/admin/settings/payment-account/pendencies') return json({ pending_payments: 0, open_refunds: 0, items: [] });
   if (p === '/api/admin/settings/payment-account') return json({ account: { nickname: 'Loja Exemplo', email_masked: 'l•••@•••' }, provider: 'mercadopago', environment: 'test', token_configured: true, webhook_secret_configured: true, webhook_url: 'https://api.exemplo.com/webhooks/mercadopago', last_webhook: null, payments_live: false });
   if (p === '/api/admin/consoles') return json(consoles);
   if (p === '/api/admin/psn-accounts') return json(accounts);
@@ -124,9 +125,43 @@ for (const vp of VIEWPORTS) {
       await expect(table.getByText('PS5 Sala 01')).toBeVisible();
       await shot(page, '489-consoles', vp.name);
       const row = table.locator('tbody tr', { hasText: 'PS5 Sala 02' });
-      await expect(row.locator('td[data-label="PlayStation App"]')).toHaveText('Falta PlayStation App');
+      const psapp = (name: string) => table.locator('tbody tr', { hasText: name }).locator('td[data-label="PlayStation App"]');
+      await expect(psapp('PS5 Sala 01')).toHaveText('Vinculada');
+      await expect(psapp('PS5 Sala 02')).toHaveText('Sem vínculo');
+      await expect(psapp('PS4 Sala 03')).toHaveText('—');
       await expect(row.locator('td[data-label="Conta PSN"]')).toHaveText('Sem vínculo');
-      await expect(table.locator('tbody tr', { hasText: 'PS4 Sala 03' }).locator('td[data-label="PlayStation App"]')).toHaveText('—');
+      // O detalhe do vínculo cloud fica só na dica; o status não quebra linha.
+      for (const [name, detail] of [['PS5 Sala 01', 'Cloud vinculado'], ['PS5 Sala 02', 'Falta PlayStation App']]) {
+        const pill = psapp(name).locator('.pill');
+        await expect(pill).toHaveAttribute('title', detail);
+        expect(await pill.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe('nowrap');
+        expect((await pill.boundingBox())!.height).toBeLessThanOrEqual(30);
+      }
+      if (vp.width > 700) {
+        // A coluna não faz a linha crescer: PS5 com status tem a mesma altura com ou sem a célula.
+        for (const name of ['PS5 Sala 01', 'PS5 Sala 02']) {
+          const line = table.locator('tbody tr', { hasText: name });
+          const before = (await line.boundingBox())!.height;
+          await psapp(name).evaluate((el) => { el.dataset.html = el.innerHTML; el.textContent = '—'; });
+          const without = (await line.boundingBox())!.height;
+          await psapp(name).evaluate((el) => { el.innerHTML = el.dataset.html!; });
+          expect(before).toBeCloseTo(without, 0);
+        }
+        // Título "Jogos" e botão centralizados na mesma coluna.
+        const header = table.locator('thead th', { hasText: 'Jogos' });
+        // Mede o texto de fato: a tabela usa text-align-last, que anula um text-align simples.
+        const offset = await header.evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const text = range.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          return Math.abs(text.x + text.width / 2 - (box.x + box.width / 2));
+        });
+        expect(offset).toBeLessThanOrEqual(2);
+        const cell = (await row.locator('td[data-label="Jogos"]').boundingBox())!;
+        const button = (await row.locator('.console-games').boundingBox())!;
+        expect(Math.abs(button.x + button.width / 2 - (cell.x + cell.width / 2))).toBeLessThanOrEqual(2);
+      }
       if (vp.width >= 1280) expect(await fits(table)).toBeLessThanOrEqual(0);
       await noSideScroll(page);
     });

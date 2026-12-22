@@ -363,15 +363,16 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .table td .console-actions > * { flex: none; width: 100%; }
 .table td .console-actions > .dropdown-actions { width: auto; max-width: 100%; }
 .table td .console-actions > .dropdown-actions .dropdown-actions-select { width: auto; max-width: 100%; }
-/* Card 489: com a coluna extra, o texto do botão quebra dentro dele em vez de vazar. */
+/* Card 489: com a coluna extra, o texto do botão quebra dentro dele em vez de vazar.
+   A 9ª coluna é "Jogos": título e botão centralizados. */
 @media (min-width: 701px) {
   .consoles-grid .table th, .consoles-grid .table td { padding-inline: 6px; letter-spacing: 0; }
-  .consoles-grid .console-psn-cell .pill { white-space: normal; max-width: 7.5rem; line-height: 1.3; }
+  .consoles-grid .table th:nth-child(9), .consoles-grid .table td[data-label="Jogos"] { text-align: center; text-align-last: center; }
   .consoles-grid .btn.console-games { max-width: 7.5rem; }
 }
-.table td .btn.console-games { height: auto; min-height: 34px; padding-block: 4px; line-height: 1.3; text-align: center; }
+.table td .btn.console-games { height: auto; min-height: 34px; padding-block: 4px; line-height: 1.3; text-align: center; text-align-last: center; }
 .console-psn-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; }
-.console-psn-cell .pill { width: fit-content; max-width: 100%; padding: 3px 10px; }
+.console-psn-cell .pill { width: fit-content; max-width: 100%; padding: 3px 10px; white-space: nowrap; }
 .console-actions-buttons { gap: 8px; }
 .console-cloud-suspension {
   display: flex;
