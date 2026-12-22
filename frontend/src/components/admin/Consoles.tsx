@@ -1082,18 +1082,18 @@ export default function Consoles({ registration = false }: { registration?: bool
       {!delC && del_.msg}
       {!releaseC && release_.msg}
       <div><button type="button" className="btn primary" onClick={() => { setCreating(true); setSel(null); setDetail(null); }}>Novo cadastro</button></div>
-      <section className="card"><h2>Consoles cadastrados</h2><DataTable error={list.error?.message} rows={list.data as unknown as Record<string, unknown>[] | null} cols={[
+      <section className="card consoles-grid"><h2>Consoles cadastrados</h2><DataTable error={list.error?.message} rows={list.data as unknown as Record<string, unknown>[] | null} cols={[
         ['Nome', (r) => String(r.name)], ['Modelo', (r) => String(r.model || '—')], ['Plataforma', (r) => String(r.platform_code)],
         ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />],
         ['Conta PSN', (r) => {
+          return (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo';
+        }], ['PlayStation App', (r) => {
           const cb = r.cloud_binding as CloudBindingSummary | undefined;
-          const psnLabel = (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo';
-          const showCloud = r.platform_code === 'PS5' && !!cb && cb.status !== 'unsupported';
+          if (r.platform_code !== 'PS5' || !cb || cb.status === 'unsupported') return '—';
           return <div className="console-psn-cell">
-            <span>{psnLabel}</span>
-            {showCloud && <StatusPill status={cb.status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[cb.status]} />}
+            <StatusPill status={cb.status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[cb.status]} />
           </div>;
-        }], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos', (r) => <button type="button" className="btn sm" aria-label={`Visualizar jogos cadastrados em ${String(r.name)}`}
+        }], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos', (r) => <button type="button" className="btn sm console-games" aria-label={`Visualizar jogos cadastrados em ${String(r.name)}`}
           onClick={() => setGamesOf(r as unknown as AdminConsole)}>Visualizar jogos cadastrados</button>],
         ['Ações', (r) => {
           const actions: DropdownActionItem[] = [
