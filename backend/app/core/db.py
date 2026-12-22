@@ -1,5 +1,5 @@
 """Acesso ao PostgreSQL/Supabase com pool e transações que registram o ator na auditoria."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 import logging
 import sys
@@ -187,6 +187,22 @@ def table_exists(conn, table: str, probe: Callable[[], bool]) -> bool:
 
 
 @contextmanager
+def _begin_with_next_statement(conn, scope: ExitStack) -> Iterator[None]:
+    """Card 485: abre a transação em `scope` e envia o BEGIN na mesma ida da consulta feita neste bloco.
+
+    Erro do BEGIN ou da consulta aparece ao sair do bloco, e `scope` desfaz a transação. Usa
+    psycopg.Transaction direto porque conn.transaction() dentro de um pipeline abre outros pipelines em
+    volta do corpo. Sem suporte a pipeline (libpq antiga ou conexão substituta), abre como antes."""
+    if isinstance(conn, psycopg.Connection) and psycopg.Pipeline.is_supported():
+        with conn.pipeline():
+            scope.enter_context(psycopg.Transaction(conn))
+            yield
+    else:
+        scope.enter_context(conn.transaction())
+        yield
+
+
+@contextmanager
 def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
        exclusive_lifecycle: bool = False, idle_timeout_ms: int | None = None,
        lock_timeout_ms: int | None = None) -> Iterator[psycopg.Connection]:
@@ -217,16 +233,17 @@ def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
                     _open_txs[key] = entry
                 _ensure_watchdog()
             try:
-                with conn.transaction():
+                with ExitStack() as scope:
                     # Antes de qualquer lock de usuário/console/sessão. Operações normais
                     # compartilham a barreira; só a transação curta de exclusão é exclusiva.
                     lock = 'pg_advisory_xact_lock' if exclusive_lifecycle else 'pg_advisory_xact_lock_shared'
-                    # Mesma consulta do set_config: a barreira não acrescenta ida ao banco por transação.
-                    conn.execute(
-                        f"select {lock}(1052026), set_config('app.actor_id', %s, true), set_config('app.actor_ip', %s, true), "
-                        "set_config('app.request_id', %s, true)" + guard_sql,
-                        (str(actor_id or actor_id_var.get() or ''), actor_ip_var.get() or '', request_id_var.get() or '',
-                         *guard_params))
+                    with _begin_with_next_statement(conn, scope):
+                        # Mesma consulta do set_config: a barreira não acrescenta ida ao banco por transação.
+                        conn.execute(
+                            f"select {lock}(1052026), set_config('app.actor_id', %s, true), "
+                            "set_config('app.actor_ip', %s, true), set_config('app.request_id', %s, true)" + guard_sql,
+                            (str(actor_id or actor_id_var.get() or ''), actor_ip_var.get() or '',
+                             request_id_var.get() or '', *guard_params))
                     token = _commit_actions.set((conn, actions))
                     try:
                         yield conn
