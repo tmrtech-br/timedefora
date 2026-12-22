@@ -130,6 +130,15 @@ for (const vp of VIEWPORTS) {
       await expect(psapp('PS5 Sala 02')).toHaveText('Sem vínculo');
       await expect(psapp('PS4 Sala 03')).toHaveText('—');
       await expect(row.locator('td[data-label="Conta PSN"]')).toHaveText('Sem vínculo');
+      // Botão curto na tela, nome completo para leitor de tela e dica; uma linha só.
+      const games = row.getByRole('button', { name: 'Visualizar jogos cadastrados em PS5 Sala 02' });
+      await expect(games).toHaveText('Jogos cad.');
+      await expect(games).toHaveAttribute('title', 'Visualizar jogos cadastrados');
+      expect(await games.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return new Set([...range.getClientRects()].map((r) => Math.round(r.y))).size;
+      })).toBe(1);
       // O detalhe do vínculo cloud fica só na dica; o status não quebra linha.
       for (const [name, detail] of [['PS5 Sala 01', 'Cloud vinculado'], ['PS5 Sala 02', 'Falta PlayStation App']]) {
         const pill = psapp(name).locator('.pill');
