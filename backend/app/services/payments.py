@@ -17,6 +17,7 @@ import time
 from datetime import timedelta
 from functools import wraps
 
+from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
@@ -47,6 +48,48 @@ ALLOWED = {
     'expired': {'approved'},       # pagamento tardio (tratado por confirm_reservation)
     'refunded': set(), 'charged_back': set(),
 }
+
+
+def live_mode_on(conn) -> bool:
+    """"Pagamentos reais" ligado (só superadmin). Lido sempre do banco, sem cache."""
+    with without_settings_snapshot():
+        return get_settings(conn).get('payments_live') is True
+
+
+def is_real_payment(p) -> bool:
+    return p['provider'] == 'mercadopago' and p.get('provider_environment') == 'live'
+
+
+def require_real_credit(conn, payment) -> None:
+    """CONF-01: com pagamentos reais, crédito pago em teste não confirma reserva."""
+    if payment and live_mode_on(conn) and not is_real_payment(payment):
+        raise conflict('test_payment_credit', 'Este pagamento é de teste e não libera reservas com pagamentos reais ligados.')
+
+
+def validate_payment_environment() -> None:
+    """Inicialização: recusa subir com pagamentos reais ligados e provedor simulado.
+
+    Só recusa quando consegue LER a chave ligada: com o banco fora, a API sobe degradada (as operações de
+    pagamento releem a chave a cada chamada). Credenciais incompletas com o provedor real também não derrubam
+    a API: o superadmin precisa dela no ar para corrigi-las pela tela."""
+    try:
+        with tx() as conn:
+            if not live_mode_on(conn):
+                return
+            if settings.payment_provider != 'mercadopago':
+                raise RuntimeError('Pagamentos reais estão LIGADOS, mas PAYMENT_PROVIDER não é mercadopago. '
+                                   'A API não inicia com provedor simulado neste estado: defina PAYMENT_PROVIDER=mercadopago.')
+            try:
+                config = get_effective_mp_config(conn)
+            except PaymentConfigError as exc:
+                log.error('Pagamentos reais ligados com configuração inválida: %s Cobranças serão recusadas.', exc)
+                return
+            if config.environment != 'live' or not config.access_token or not config.webhook_secret:
+                log.error('Pagamentos reais ligados com configuração incompleta (ambiente live, token e segredo do '
+                          'webhook são obrigatórios). Corrija em Pagamentos no painel.')
+    except DatabaseError as exc:   # inclui PoolTimeout; não registrar a mensagem (pode conter a conexão)
+        log.warning('Banco indisponível na inicialização (%s): pagamentos reais não verificados; a API sobe degradada.',
+                    type(exc).__name__)
 
 
 def _retry_schedule_contention(fn):
@@ -216,6 +259,12 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
         audit_event(conn, 'payment.amount_mismatch', 'payments', p['id'], details={'expected': p['amount_cents'], 'got': amount_cents})
         new_status = 'rejected'
         details = {**(details or {}), 'reason': 'valor divergente'}
+    if new_status == 'approved' and p['status'] != 'approved' and live_mode_on(conn) and not is_real_payment(p):
+        # CONF-01: com pagamentos reais, só a confirmação do Mercado Pago real libera reserva.
+        audit_event(conn, 'payment.test_approval_blocked', 'payments', p['id'])
+        insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': p['status'], 'to_status': new_status,
+                                        'source': source, 'details': Jsonb({**(details or {}), 'ignored': True})})
+        return p['status']
     if new_status == p['status'] or new_status not in ALLOWED.get(p['status'], set()):
         if new_status == 'approved' and p['status'] == 'approved' and provider_payment_id and p['provider_payment_id'] and provider_payment_id != p['provider_payment_id']:
             audit_event(conn, 'payment.multiple_provider_approvals', 'payments', p['id'])
@@ -701,6 +750,9 @@ def simulate_provider_notification(payment_id, outcome: str, user) -> str:
     if outcome not in ('approved', 'rejected'):
         raise bad_request('invalid_outcome', 'Resultado inválido.')
     with tx() as conn:
+        maintenance.lock(conn, shared=True)   # serializa com a ativação dos pagamentos reais
+        if live_mode_on(conn):
+            raise forbidden('Pagamento simulado desabilitado com pagamentos reais ligados.')
         p = conn.execute('select * from payments where id=%s', (payment_id,)).fetchone()
         if not p or p['provider'] != 'simulated' or (str(p['user_id']) != user.user_id and not user.has('admin')):
             raise not_found('Pagamento não encontrado.')

@@ -68,9 +68,12 @@ def _trusted_proxy_ips(raw: str) -> list[str]:
     return result
 
 
+APP_ENVS = ('development', 'dev', 'local', 'test', 'qa', 'staging', 'production')
+
+
 @dataclass
 class Settings:
-    env: str = field(default_factory=lambda: os.getenv('APP_ENV', 'development'))
+    env: str = field(default_factory=lambda: os.getenv('APP_ENV', 'development').strip().lower())
     database_url: str = field(default_factory=lambda: os.getenv('DATABASE_URL', 'postgresql://postgres@localhost:5432/locaplay'))
     # Tamanho máximo do pool de conexões PostgreSQL (psycopg_pool.ConnectionPool).
     # Padrão 10; ajuste via DB_POOL_MAX_SIZE conforme o limite de conexões do banco/pooler.
@@ -162,6 +165,11 @@ class Settings:
         return self.env == 'production'
 
     def validate(self) -> None:
+        # CONF-01: um valor digitado errado (ex.: APP_ENV=prod) não pode cair calado no modo de testes.
+        if self.env not in APP_ENVS:
+            raise RuntimeError(f'APP_ENV inválido. Use um destes: {", ".join(APP_ENVS)}.')
+        if self.payment_provider not in ('simulated', 'mercadopago'):
+            raise RuntimeError('PAYMENT_PROVIDER inválido. Use simulated ou mercadopago.')
         if self.mp_env not in ('test', 'live'):
             raise RuntimeError('MP_ENV deve ser test ou live.')
         if len(self.secret_key) < 32:

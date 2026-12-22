@@ -2383,6 +2383,7 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
         if not r or r['status'] not in ('confirmed', 'needs_resolution'):
             raise conflict('not_reschedulable', 'Reserva não pode ser remarcada neste estado.')
         payment = recovery._paid(conn, r)
+        payments.require_real_credit(conn, payment)
         if payment and one(conn, """select 1 from refunds where payment_id=%s
                                    and status in ('requested','processing','completed') limit 1""", (payment['id'],)):
             raise conflict('refund_in_progress', 'Um estorno já comprometeu o crédito desta reserva.')
@@ -3591,7 +3592,7 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
                     mp_config = payment_config.get_effective_mp_config(conn)
                 except payment_config.PaymentConfigError as exc:
                     raise AppError(503, 'payment_config_unavailable', str(exc)) from None
-                if settings.payment_provider != 'mercadopago' or mp_config.environment != 'live' or not mp_config.access_token:
+                if settings.payment_provider != 'mercadopago' or mp_config.environment != 'live' or not mp_config.access_token or not mp_config.webhook_secret:
                     raise conflict('payments_not_ready', 'O provedor real não está configurado.')
                 active_test = one(conn, """select 1 from reservations r where r.status in ('pending_payment','confirmed','active')
                     and not exists (select 1 from payments pm where pm.reservation_id=r.id and pm.provider='mercadopago'

@@ -62,6 +62,7 @@ def test_startup_warns_once_without_inspecting_agents(monkeypatch, caplog):
     monkeypatch.setattr(main.settings, 'validate', lambda: None)
     monkeypatch.setattr(main.settings, 'run_worker', False)
     monkeypatch.setattr(main, 'get_pool', lambda: None)
+    monkeypatch.setattr(main.payments, 'validate_payment_environment', lambda: None)   # sem banco
     monkeypatch.setattr(main, 'close_pool', lambda: None)
     monkeypatch.setattr(main, 'tx', lambda: pytest.fail('startup must not inspect agent records'))
     async def start():

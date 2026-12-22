@@ -118,6 +118,7 @@
     "payment.profile_resolution_required": 90,
     "payment.reconciliation_review": 90,
     "payment.reversed_active_session": 90,
+    "payment.test_approval_blocked": 90,
     "payment_lab.*": 90,
     "payment_lab.created": 90,
     "permission_profile.changed": 7,

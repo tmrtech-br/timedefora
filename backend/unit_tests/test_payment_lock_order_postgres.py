@@ -156,6 +156,7 @@ def test_webhook_during_cancellation(postgres, monkeypatch, cancel_as_admin):
         provider_payment_id='simulado', amount_cents=100, method='pix', approved_at=None,
     )))
     monkeypatch.setattr(payments.maintenance, 'lock', no_effect)
+    monkeypatch.setattr(payments, 'live_mode_on', lambda conn: False)   # pagamentos reais desligados
     monkeypatch.setattr(payments, 'insert', no_effect)
     monkeypatch.setattr(payments, 'dispatch_refunds', no_effect)
     monkeypatch.setattr(payments.preparation, 'refresh_due', no_effect)

@@ -133,6 +133,7 @@ def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_star
         if console_id is not None or expected_starts_at is not None:
             raise conflict('recovery_slot_changed', 'Esta vaga mudou. Confira as sugestões atualizadas e escolha novamente.')
         raise not_found('Jogo indisponível.')
+    payments.require_real_credit(conn, _paid(conn, r))
     st = get_settings(conn)
     scheduling.expire_stale_holds(conn)
     slots = scheduling.find_slots(conn, game['id'], el['minutes'], 'queue', console_id=console_id, lock=True)
