@@ -81,3 +81,11 @@ def test_email_usa_o_layout_dos_demais_e_escapa_o_cadastro():
     for part in ('ZE10', '10% de desconto', '12,5%', '24 horas', 'suporte@timedefora.com.br', 'ZIP'):
         assert part in text, part
     assert '<' not in text.replace('<b>Zé & "Cia"</b>', '')
+
+
+@pytest.mark.parametrize('paid_on', ['2999-01-01', '2026-02-31', '2026-12'])
+def test_repasse_recusa_data_futura_ou_inexistente(admin, paid_on):
+    streamer = _streamer(admin)
+    r = admin.post(f"/admin/streamers/{streamer['id']}/payouts",
+                   json={'expected_amount_cents': 100, 'paid_on': paid_on, 'idempotency_key': 'data-invalida-1'})
+    assert (r.status_code, r.json()['code']) == (422, 'validation_error'), r.text

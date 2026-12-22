@@ -23,7 +23,10 @@ function parse(text: string) {
 }
 
 /** Campo de data: digitável (dd/mm/aaaa) ou escolhida no calendário, com troca rápida de mês e ano. */
-export default function DateFilter({ label, value, onChange, min, max, isDateDisabled, disabled = false }: {
+export default function DateFilter({ label, value, onChange, min, max, isDateDisabled, disabled = false, onProblem }: {
+  /** Para quem grava a data (ex.: pagamento): o texto recusado fica no campo, em vez de voltar ao último valor
+   *  aceito, e o motivo é informado aqui ('' = sem problema) para o envio ser bloqueado. */
+  onProblem?: (problem: string) => void;
   label: string; value: string; onChange: (value: string) => void; min?: string; max?: string; isDateDisabled?: (date: string) => boolean; disabled?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -84,23 +87,28 @@ export default function DateFilter({ label, value, onChange, min, max, isDateDis
   }
   function pick(iso: string) {
     setText(display(iso)); setError('');
+    onProblem?.('');
     onChange(iso);
   }
   function typed(raw: string) {
     const next = mask(raw);
     setText(next);
-    if (!next) { setError(''); if (value) onChange(''); return; }
-    if (next.length < 10) { setError(''); return; }
+    if (!next) { setError(''); onProblem?.(''); if (value) onChange(''); return; }
+    if (next.length < 10) { setError(''); onProblem?.('Data incompleta (dd/mm/aaaa)'); return; }
     const iso = parse(next);
-    if (!iso) { setError('Data inválida'); return; }
-    if (blocked(iso)) { setError(min && iso < min ? `A partir de ${display(min)}` : max && iso > max ? `Até ${display(max)}` : 'Data indisponível'); return; }
-    setError('');
+    const problem = !iso ? 'Data inválida'
+      : !blocked(iso) ? '' : min && iso < min ? `A partir de ${display(min)}` : max && iso > max ? `Até ${display(max)}` : 'Data indisponível';
+    setError(problem);
+    onProblem?.(problem);
+    if (!iso || problem) return;
     setMonth(new Date(iso + 'T12:00:00'));
     if (iso !== value) onChange(iso);
   }
   function blur() {
-    // Data incompleta ou inválida volta para o último valor aceito.
-    if (text && (text.length < 10 || error)) { setText(display(value)); setError(''); }
+    // Data incompleta ou inválida volta para o último valor aceito, salvo quando quem usa precisa barrar o envio.
+    if (!text || (text.length === 10 && !error)) return;
+    if (onProblem) { if (text.length < 10) setError('Data incompleta (dd/mm/aaaa)'); return; }
+    setText(display(value)); setError('');
   }
 
   return <div className={`field date-filter${error ? ' invalid' : ''}`} ref={container} onKeyDown={(e) => {

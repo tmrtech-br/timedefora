@@ -293,6 +293,33 @@ test('editar mostra o Pix salvo, mantém sem alterar e troca só quando pedido',
   expect(patches()[1].body).toMatchObject({ pix_key_type: 'cpf', pix_key: '529.982.247-25' });
 });
 
+for (const [typed, problem] of [['01012999', 'Até '], ['31022026', 'Data inválida'], ['0512', 'Data incompleta'], ['', '']]) {
+  test(`repasse não é enviado com a data do Pix "${typed || 'vazia'}"`, async ({ page }) => {
+    assertNotProduction('card-499');
+    const calls = await open(page);
+    await action(page, 'Fulana', 'Ver');
+    await page.getByRole('button', { name: 'Registrar repasse Pix' }).click();
+    const pay = page.getByRole('dialog', { name: 'Repasse Pix para Fulana' });
+    const date = pay.getByRole('textbox', { name: 'Data do Pix' });
+    const shown = typed.replace(/^(\d{2})(\d{2})/, '$1/$2/').replace(/\/$/, '');
+    await date.fill('');
+    await date.pressSequentially(typed);
+    // clica direto, sem sair do campo antes: foi assim que a data voltava para hoje
+    const send = pay.getByRole('button', { name: 'Marcar como pago' });
+    await send.click();
+    await send.click();
+    await expect(page.getByText('Informe a data do Pix, que não pode ser futura.')).toBeVisible();
+    await expect(date).toHaveValue(shown);
+    if (problem) await expect(pay.getByRole('alert').filter({ hasText: problem })).toBeVisible();
+    expect(calls.filter((c) => c.path.endsWith('/payouts'))).toHaveLength(0);
+    // corrigida a data, o envio volta a valer com a data digitada
+    await date.fill('15/01/2026');
+    await send.click();
+    await expect(pay).toBeHidden();
+    expect(calls.find((c) => c.path.endsWith('/payouts'))!.body).toMatchObject({ paid_on: '2026-01-15' });
+  });
+}
+
 test('data de início usa o campo de data do sistema', async ({ page }) => {
   assertNotProduction('card-499');
   const calls = await open(page);

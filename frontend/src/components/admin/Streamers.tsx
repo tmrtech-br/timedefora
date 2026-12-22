@@ -150,10 +150,11 @@ function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: 
   const [key] = useState(newKey);
   const today = nowLocalInput().slice(0, 10);      // data de Fortaleza, a mesma que o servidor aceita
   const [paidOn, setPaidOn] = useState(today);
+  const [dateProblem, setDateProblem] = useState('');   // texto recusado no campo: paidOn ainda é o valor anterior
   const [proof, setProof] = useState('');
   const [notes, setNotes] = useState('');
   const pay = () => run(async () => {
-    need(paidOn && paidOn <= today, 'Informe a data do Pix, que não pode ser futura.');
+    need(!dateProblem && paidOn && paidOn <= today, 'Informe a data do Pix, que não pode ser futura.');
     need(!proof.trim() || proof.trim().toLowerCase().startsWith('https://'), 'Informe o link do comprovante com https://.');
     await post(`/admin/streamers/${streamer.id}/payouts`, { expected_amount_cents: streamer.available_cents, paid_on: paidOn, proof_url: proof.trim() || null, notes: notes.trim(), idempotency_key: key });
     onPaid();
@@ -162,7 +163,7 @@ function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: 
     {msg}
     <p>Faça o Pix de <strong>{money(streamer.available_cents)}</strong> no banco e depois registre aqui.</p>
     <p className="small">Chave Pix: <b>{streamer.pix_key}</b></p>
-    <DateFilter label="Data do Pix" max={today} value={paidOn} onChange={setPaidOn} />
+    <DateFilter label="Data do Pix" max={today} value={paidOn} onChange={setPaidOn} onProblem={setDateProblem} />
     <Field label="Link do comprovante (opcional)"><input type="url" maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
     <Field label="Observações (opcional)"><textarea rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
     <button type="button" className="btn primary" disabled={busy} aria-busy={busy} onClick={pay}>{busy ? 'Registrando…' : 'Marcar como pago'}</button>
