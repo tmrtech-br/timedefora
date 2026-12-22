@@ -1,4 +1,4 @@
-"""Parâmetro "Saldo ou cartões salvos no Mercado Pago": padrão só Pix, alteração auditada."""
+"""Parâmetro "Saldo do Mercado Pago": padrão só Pix, alteração auditada."""
 import pytest
 
 from app.config import settings

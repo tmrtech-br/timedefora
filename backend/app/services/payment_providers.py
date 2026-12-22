@@ -149,9 +149,9 @@ class MercadoPagoProvider:
             if r.status_code != 400 or number == len(attempts):
                 return r
             if suffix == '-pix-only':
-                log.warning('Mercado Pago não permitiu excluir o saldo (account_money); o checkout Pix vai oferecê-lo.')
+                log.warning('Mercado Pago recusou a 1ª tentativa do checkout Pix (HTTP 400); repetindo sem a exclusão do saldo.')
             else:
-                log.warning('Mercado Pago recusou as restrições extras do checkout Pix; repetindo sem elas.')
+                log.warning('Mercado Pago recusou o checkout Pix (HTTP 400); repetindo com o corpo básico, sem a validade curta do Pix.')
 
     def _post_preference(self, body: dict, idempotency_key: str):
         try:

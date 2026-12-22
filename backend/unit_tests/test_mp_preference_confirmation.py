@@ -167,11 +167,12 @@ def test_refused_balance_exclusion_keeps_the_other_restrictions(monkeypatch, cap
     assert excluded_types(first[0]) - excluded_types(second[0]) == {'account_money'}
     assert second[0]['date_of_expiration'] == first[0]['date_of_expiration']
     assert first[1] != second[1]
-    assert 'account_money' in caplog.text
+    assert 'sem a exclusão do saldo' in caplog.text
 
 
-def test_pix_checkout_falls_back_to_the_basic_preference(monkeypatch):
+def test_pix_checkout_falls_back_to_the_basic_preference(monkeypatch, caplog):
     posts = checkout_posts(monkeypatch, 'pix', [400, 400, 201])
+    assert 'sem a validade curta do Pix' in caplog.text
     assert 'date_of_expiration' not in posts[2][0]
     assert excluded_types(posts[2][0]) == {'credit_card', 'debit_card', 'prepaid_card', 'ticket', 'atm'}
     assert len({key for _, key in posts}) == 3
