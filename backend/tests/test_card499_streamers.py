@@ -479,8 +479,10 @@ def test_remarcada_cancelada_sem_jogar_fica_retida(world, freeze, by_admin):
     assert st['status'] == 'held' and 'não foi jogada' in st['hold_reason'], st
 
 
-def test_ausencia_na_remarcada_zera(world, freeze):
+def test_ausencia_na_remarcada_de_falha_total_zera(world, freeze):
     admin, _, player, rid, new = _fail_and_reschedule(world, freeze)
+    with tx() as conn:                                          # falha total: nada foi jogado
+        conn.execute('update game_sessions set seconds_used=0, first_connected_at=null where reservation_id=%s', (rid,))
     _resolve(admin, rid)
     worker.tick()
     with tx() as conn:
@@ -544,3 +546,33 @@ def test_primeira_comissao_pela_remarcada_nao_trava_com_evento_na_original(world
     thread.join(10)
     assert not thread.is_alive() and not errors, errors
     assert _commission(rid)['status'] == 'eligible'
+
+
+@pytest.mark.parametrize(('owned', 'full'), [(False, 300), (True, 100)])
+def test_ausencia_na_reposicao_de_queda_parcial_mantem_a_comissao_cheia(world, freeze, owned, full):
+    admin, _ = _setup(world, freeze, owned=owned)
+    player, rid, _ = _buy(world, freeze)
+    _real_sale(rid)
+    worker.tick()
+    j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
+    freeze(at(2, 8, 10))
+    with tx() as conn:                                          # 8 min jogados, 2 perdidos por queda
+        conn.execute('update game_sessions set uncredited_seconds=120 where id=%s', (j['session_id'],))
+        sessions.end_session(conn, one(conn, 'select * from game_sessions where id=%s', (j['session_id'],)), 'time_up')
+        conn.execute('update game_sessions set seconds_used=480 where id=%s', (j['session_id'],))
+    freeze(at(2, 8, 15))
+    r = player.post(f'/reservations/{rid}/reschedule', json={})
+    assert r.status_code in (200, 201), r.text
+    with tx() as conn:
+        new = str(one(conn, 'select id from reservations where rescheduled_from=%s', (rid,))['id'])
+        assert one(conn, 'select minutes from reservations where id=%s', (new,))['minutes'] == 2
+    _resolve(admin, rid, **({'owner_fault': 'console', 'compensation_notes': 'queda'} if owned else {}))
+    worker.tick()
+    with tx() as conn:
+        sessions.end_session(conn, one(conn, 'select * from game_sessions where reservation_id=%s', (new,)), 'no_show')
+    st = _commission(rid)
+    assert (st['amount_cents'], st['status'], st['session_id']) == (full, 'eligible', uuid.UUID(j['session_id']))
+    if owned:
+        with tx() as conn:
+            assert one(conn, 'select owner_cents from owner_settlements where reservation_id=%s',
+                       (rid,))['owner_cents'] == 300

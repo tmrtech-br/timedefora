@@ -45,9 +45,21 @@ def _chain(conn, root_id) -> list:
         select id from tree''', (root_id,)).fetchall()]
 
 
-def _last_session(conn, chain: list):
+def _delivered_session(conn, chain: list):
+    """Última sessão da cadeia em que o cliente usou o que comprou (falha sem um segundo jogado não conta)."""
     return one(conn, '''select id, reservation_id, ended_at, end_reason from game_sessions
+        where reservation_id = any(%s) and ended_at is not null and end_reason<>'no_show'
+          and (end_reason in ('time_up','user_ended') or coalesce(seconds_used,0) > 0)
+        order by ended_at desc, id limit 1''', (chain,))
+
+
+def _evaluated_session(conn, chain: list):
+    """A sessão que decide a comissão: a última, salvo ausência numa reposição de venda já entregue."""
+    last = one(conn, '''select id, reservation_id, ended_at, end_reason from game_sessions
         where reservation_id = any(%s) and ended_at is not null order by ended_at desc, id limit 1''', (chain,))
+    if last and last['end_reason'] == 'no_show':
+        return _delivered_session(conn, chain) or last
+    return last
 
 
 def _replacement_state(conn, root_id, chain: list) -> str | None:
@@ -62,7 +74,10 @@ def _replacement_state(conn, root_id, chain: list) -> str | None:
         return None
     if leaf['status'] in ('pending_payment', 'confirmed', 'active', 'needs_resolution'):
         return 'awaiting'
-    return 'no_show' if leaf['status'] == 'no_show' else 'undelivered'
+    if leaf['status'] != 'no_show':
+        return 'undelivered'
+    # Ausência só zera quando nada foi entregue antes: sem devolução, a comissão segue o dinheiro.
+    return None if _delivered_session(conn, chain) else 'no_show'
 
 
 def _lock_sale(conn, root_id) -> None:
@@ -162,7 +177,7 @@ def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
     _lock_sale(conn, root_id)
     reservation = one(conn, 'select * from reservations where id=%s', (root_id,))
     chain = _chain(conn, root_id)
-    session = _last_session(conn, chain)
+    session = _evaluated_session(conn, chain)
     if not reservation or not session:
         return
     previous = one(conn, 'select * from streamer_commissions where reservation_id=%s for update', (root_id,))
