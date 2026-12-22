@@ -23,7 +23,8 @@ Não pede cartão nem plano pago. Se o painel pedir, **pare**: não contrate.
 
 Antes, no painel da Cloudflare:
 
-1. Compute (Workers) → conferir que a conta tem menos de 5 Cron Triggers em uso.
+1. Compute (Workers) → abrir a página uma vez (cria o subdomínio `workers.dev`, sem o
+   qual o cron não é registrado) e conferir menos de 5 Cron Triggers em uso.
 2. Domínio `timedefora.com.br` → Email Routing: deve estar ativo (o MX já aponta
    para a Cloudflare) e o e-mail que receberá os avisos deve constar como
    endereço de destino **verificado**. Não altere registros MX.
@@ -32,7 +33,7 @@ Nesta pasta:
 
 ```sh
 npx wrangler@4 login
-npx wrangler@4 kv namespace create MONITOR_STATE   # copiar o id para wrangler.toml
+npx wrangler@4 kv namespace create MONITOR_STATE   # só na primeira vez; id já está no wrangler.toml
 npx wrangler@4 deploy
 npx wrangler@4 secret put ALERT_TO                 # e-mail verificado
 npx wrangler@4 secret put ALERT_FROM               # ex.: monitor@timedefora.com.br
