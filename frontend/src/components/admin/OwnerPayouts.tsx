@@ -87,6 +87,7 @@ const ORIGIN_TONE: Record<ReviewOrigin, string> = {
 
 const ACCOUNT_TYPE: Record<string, string> = { checking: 'Corrente', savings: 'Poupança' };
 const DEFAULT_FILTERS = { search: '', status: 'open', date_from: '', date_to: '', view: 'real' };
+const REVIEW_POLL_MS = 120_000;
 
 function makeIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -107,8 +108,9 @@ export default function OwnerPayouts() {
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''));
   const list = useApi<Payout[]>(`/admin/owner-payouts?${query}`, 30000);
-  const reviews = useApi<SettlementReview[]>('/admin/owner-payouts/review', 30000);
-  const decisions = useApi<ReviewDecisionRecord[]>('/admin/owner-payouts/review/decisions?limit=25', 30000);
+  // Card 484: consulta pesada e de baixa urgência; há o botão "Atualizar lista" (useApi pausa com a aba oculta e não sobrepõe).
+  const reviews = useApi<SettlementReview[]>('/admin/owner-payouts/review', REVIEW_POLL_MS);
+  const decisions = useApi<ReviewDecisionRecord[]>('/admin/owner-payouts/review/decisions?limit=25', REVIEW_POLL_MS);
   const [paying, setPaying] = useState<Payout | null>(null);
   const [proof, setProof] = useState('');
   const [notes, setNotes] = useState('');

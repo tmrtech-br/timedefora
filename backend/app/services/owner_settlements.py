@@ -1,6 +1,8 @@
 """Apuração do proprietário após o encerramento da sessão e revisão administrativa de apurações retidas."""
 from __future__ import annotations
 
+from uuid import UUID
+
 from psycopg.types.json import Jsonb
 
 from ..core import timeutil
@@ -42,10 +44,8 @@ def settlement_base(reservation) -> int:
     return reservation['price_cents'] if reservation.get('coupon_id') else reservation['total_cents']
 
 
-def _has_pending_cancel(conn, reservation_id) -> bool:
-    return bool(conn.execute('''
-        select 1 from cancellation_requests cr
-        where cr.reservation_id=%s and (
+# Condição sobre `cancellation_requests cr`, compartilhada entre o recálculo e a fila de revisão.
+_PENDING_CANCEL_CONDITION = '''(
             cr.status='requested' or (cr.status='approved' and (
                 exists (select 1 from refunds rf join payments p on p.id=rf.payment_id
                     where p.reservation_id=cr.reservation_id and not p.is_duplicate
@@ -67,7 +67,13 @@ def _has_pending_cancel(conn, reservation_id) -> bool:
                 )
                 )
             ))
-        ) limit 1
+        )'''
+
+
+def _has_pending_cancel(conn, reservation_id) -> bool:
+    return bool(conn.execute(f'''
+        select 1 from cancellation_requests cr
+        where cr.reservation_id=%s and {_PENDING_CANCEL_CONDITION} limit 1
     ''', (reservation_id,)).fetchall())
 
 
@@ -82,18 +88,25 @@ def _has_open_full_refund(conn, reservation_id) -> bool:
         (reservation_id,)).fetchall())
 
 
-def _uncovered_failed_refunds(conn, reservation_id, released_causes) -> list[str]:
-    """Card 482: estornos recusados que ainda retêm o repasse.
+def _uuid(value) -> UUID:
+    return value if isinstance(value, UUID) else UUID(str(value))
 
-    Uma recusa sai da conta quando o admin a liberou (a liberação grava o id do estorno, então não vale para
-    recusas futuras) ou quando os estornos concluídos depois dela cobrem a SOMA das recusas. Pagamento
-    devolvido por inteiro não retém.
-    """
+
+def _refund_rows(conn, reservation_ids: list) -> dict:
+    """Estornos concluídos/recusados por reserva, do mais antigo ao mais novo (uma consulta para todas)."""
+    out: dict = {rid: [] for rid in reservation_ids}
+    for row in conn.execute('''
+        select p.reservation_id, rf.id, rf.payment_id, rf.status, rf.amount_cents
+        from refunds rf join payments p on p.id=rf.payment_id
+        where p.reservation_id = any(%s) and not p.is_duplicate and p.status<>'refunded'
+          and rf.status in ('failed','completed')
+        order by rf.created_at, (rf.status='completed'), rf.id''', (reservation_ids,)).fetchall():
+        out[row['reservation_id']].append(row)
+    return out
+
+
+def _uncovered_from_rows(rows: list, released_causes) -> list[str]:
     released = {c.split(':', 1)[1] for c in released_causes if c.startswith('failed_refund:')}
-    rows = conn.execute('''
-        select rf.id, rf.payment_id, rf.status, rf.amount_cents from refunds rf join payments p on p.id=rf.payment_id
-        where p.reservation_id=%s and not p.is_duplicate and p.status<>'refunded' and rf.status in ('failed','completed')
-        order by rf.created_at, (rf.status='completed'), rf.id''', (reservation_id,)).fetchall()
     failed, completed, uncovered = {}, {}, []
     for row in reversed(rows):   # do mais novo ao mais antigo: só conclusão posterior cobre
         key = row['payment_id']
@@ -104,6 +117,17 @@ def _uncovered_failed_refunds(conn, reservation_id, released_causes) -> list[str
             if failed[key] > completed.get(key, 0):
                 uncovered.append(str(row['id']))
     return uncovered
+
+
+def _uncovered_failed_refunds(conn, reservation_id, released_causes) -> list[str]:
+    """Card 482: estornos recusados que ainda retêm o repasse.
+
+    Uma recusa sai da conta quando o admin a liberou (a liberação grava o id do estorno, então não vale para
+    recusas futuras) ou quando os estornos concluídos depois dela cobrem a SOMA das recusas. Pagamento
+    devolvido por inteiro não retém.
+    """
+    rows = _refund_rows(conn, [_uuid(reservation_id)])
+    return _uncovered_from_rows(rows[_uuid(reservation_id)], released_causes)
 
 
 def _compute_outcome(reservation, session, incidents: list[dict], pending_cancel: bool,
@@ -234,79 +258,81 @@ def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
     owner_payouts.cancel_stale(conn, settlement_id=row['id'])
 
 
-def _coupon_origin(conn, settlement_id) -> str:
+def _coupon_origin(row: dict) -> str:
     """Origem de um cupom integral, que não gera pagamento. Nunca 'real': 'coupon' (custeado pela
     plataforma) exige sessão não simulada e reserva feita depois do início dos pagamentos reais."""
-    row = one(conn, """
-        select s.adapter_method,
-               r.created_at >= coalesce((select (value #>> '{}')::timestamptz from global_settings
-                   where key='payments_real_since'), 'infinity'::timestamptz) after_real_since
-        from owner_settlements st
-        join reservations r on r.id=st.reservation_id
-        join game_sessions s on s.id=st.session_id
-        where st.id=%s and r.coupon_id is not null and r.total_cents=0 and r.price_cents>0
-          and not exists (select 1 from payments p where p.reservation_id=r.id)
-    """, (settlement_id,))
-    if not row:
+    if not row['is_coupon_candidate']:
         return 'check'
     if row['adapter_method'] == 'simulated':
         return 'test'
     return 'coupon' if row['after_real_since'] else 'check'
 
 
-def _settlement_origin(conn, settlement_id) -> tuple[str, bool]:
-    row = one(conn, f'''
-        select ({owner_payouts.REAL_SETTLEMENT}) is_real,
-               ({owner_payouts.REAL_PAYABLE_SETTLEMENT}) is_real_payable,
-               ({owner_payouts.TEST_ONLY_SETTLEMENT}) is_test
-        from owner_settlements st
-        where st.id=%s
-    ''', (settlement_id,))
-    if not row:
-        return 'check', False
+def _settlement_origin(row: dict) -> tuple[str, bool]:
     if row['is_real']:
         return 'real', bool(row['is_real_payable'])
     if row['is_test']:
         return 'test', False
-    return _coupon_origin(conn, settlement_id), False
+    return _coupon_origin(row), False
 
 
-def _evaluate_review_state(conn, st: dict, reservation: dict, session: dict | None,
-                           payouts: list[dict]) -> dict:
-    reservation_id = st['reservation_id']
-    incidents = all_(conn, '''
-        select resolved_at, owner_fault, owner_approved_cents from service_incidents
-        where reservation_id=%s
-    ''', (reservation_id,))
+def _review_facts(conn, settlement_ids: list) -> dict:
+    """Card 484: tudo o que a revisão precisa de várias apurações em três consultas, sem consulta por linha."""
+    if not settlement_ids:
+        return {}
+    rows = all_(conn, f'''
+        select st.id, st.reservation_id,
+               exists (select 1 from cancellation_requests cr
+                   where cr.reservation_id=st.reservation_id and {_PENDING_CANCEL_CONDITION}) pending_cancel,
+               exists (select 1 from refunds rf join payments p on p.id=rf.payment_id
+                   where p.reservation_id=st.reservation_id and not p.is_duplicate
+                     and rf.status in ('requested', 'processing')) pending_refund,
+               exists (select 1 from payments p where p.reservation_id=st.reservation_id
+                   and not p.is_duplicate and p.status='charged_back') has_chargeback,
+               exists (select 1 from payments p where p.reservation_id=st.reservation_id
+                   and not p.is_duplicate and p.status='approved') approved_payment,
+               (select coalesce(sum(rf.amount_cents),0) from refunds rf join payments p on p.id=rf.payment_id
+                   where p.reservation_id=st.reservation_id and not p.is_duplicate and rf.status='completed') refunded,
+               ({owner_payouts.REAL_SETTLEMENT}) is_real,
+               ({owner_payouts.REAL_PAYABLE_SETTLEMENT}) is_real_payable,
+               ({owner_payouts.TEST_ONLY_SETTLEMENT}) is_test,
+               ({owner_payouts.COUPON_FUNDED_SETTLEMENT}) coupon_funded,
+               (s.id is not null and r.coupon_id is not null and r.total_cents=0 and r.price_cents>0
+                   and not exists (select 1 from payments p where p.reservation_id=r.id)) is_coupon_candidate,
+               s.adapter_method,
+               r.created_at >= coalesce((select (value #>> '{{}}')::timestamptz from global_settings
+                   where key='payments_real_since'), 'infinity'::timestamptz) after_real_since
+        from owner_settlements st
+        join reservations r on r.id=st.reservation_id
+        left join game_sessions s on s.id=st.session_id
+        where st.id = any(%s)
+    ''', (settlement_ids,))
+    reservation_ids = [row['reservation_id'] for row in rows]
+    incidents: dict = {rid: [] for rid in reservation_ids}
+    for i in all_(conn, '''
+        select reservation_id, resolved_at, owner_fault, owner_approved_cents from service_incidents
+        where reservation_id = any(%s)
+    ''', (reservation_ids,)):
+        incidents[i.pop('reservation_id')].append(i)
+    refunds = _refund_rows(conn, reservation_ids)
+    return {row['id']: {**row, 'incidents': incidents[row['reservation_id']],
+                        'refund_rows': refunds[row['reservation_id']]} for row in rows}
+
+
+def _evaluate_review_state(st: dict, reservation: dict, session: dict | None,
+                           payouts: list[dict], facts: dict) -> dict:
+    incidents = facts['incidents']
     has_open_incident = any(i['resolved_at'] is None or i['owner_fault'] is None for i in incidents)
     has_renter_fault = any(i['resolved_at'] and i['owner_fault'] == 'renter' for i in incidents)
-    pending_cancel = _has_pending_cancel(conn, reservation_id)
-    pending_refund = bool(one(conn, '''
-        select 1 from refunds rf join payments p on p.id=rf.payment_id
-        where p.reservation_id=%s and not p.is_duplicate
-          and rf.status in ('requested', 'processing')
-        limit 1
-    ''', (reservation_id,)))
-    has_chargeback = bool(one(conn, '''
-        select 1 from payments p
-        where p.reservation_id=%s and not p.is_duplicate and p.status='charged_back'
-        limit 1
-    ''', (reservation_id,)))
-    approved_payment = bool(one(conn, '''
-        select 1 from payments p
-        where p.reservation_id=%s and not p.is_duplicate and p.status='approved'
-        limit 1
-    ''', (reservation_id,)))
-    refunded = one(conn, '''
-        select coalesce(sum(rf.amount_cents),0) refunded_cents
-        from refunds rf join payments p on p.id=rf.payment_id
-        where p.reservation_id=%s and not p.is_duplicate and rf.status='completed'
-    ''', (reservation_id,))['refunded_cents']
-    origin, is_real_payable = _settlement_origin(conn, st['id'])
-    coupon_funded = bool(one(conn, f'''select 1 from owner_settlements st
-        where st.id=%s and {owner_payouts.COUPON_FUNDED_SETTLEMENT}''', (st['id'],)))
+    pending_cancel = facts['pending_cancel']
+    pending_refund = facts['pending_refund']
+    has_chargeback = facts['has_chargeback']
+    approved_payment = facts['approved_payment']
+    refunded = facts['refunded']
+    origin, is_real_payable = _settlement_origin(facts)
+    coupon_funded = facts['coupon_funded']
     released_causes = set(st.get('released_causes') or ())
-    failed_refunds = _uncovered_failed_refunds(conn, reservation_id, released_causes)
+    failed_refunds = _uncovered_from_rows(facts['refund_rows'], released_causes)
     is_full_coupon = not reservation['total_cents'] and settlement_base(reservation) > 0
     has_processing_or_paid = any(p['status'] in ('processing', 'paid') for p in payouts)
     latest_payout_status = payouts[0]['status'] if payouts else None
@@ -434,12 +460,17 @@ def list_review_queue(conn) -> list[dict]:
                and not exists (select 1 from owner_payouts po where po.settlement_id=st.id and po.status<>'cancelled'))
         order by st.updated_at desc, st.id limit 300
     ''')
+    ids = [row['id'] for row in rows]
+    facts = _review_facts(conn, ids)
+    payouts_by_settlement: dict = {sid: [] for sid in ids}
+    if ids:
+        for po in all_(conn, '''
+            select settlement_id, id, status, amount_cents from owner_payouts
+            where settlement_id = any(%s) order by updated_at desc, created_at desc
+        ''', (ids,)):
+            payouts_by_settlement[po.pop('settlement_id')].append(po)
     out = []
     for row in rows:
-        payouts = all_(conn, '''
-            select id, status, amount_cents from owner_payouts
-            where settlement_id=%s order by updated_at desc, created_at desc
-        ''', (row['id'],))
         reservation = {
             'price_cents': row['price_cents'],
             'total_cents': row['total_cents'],
@@ -447,7 +478,7 @@ def list_review_queue(conn) -> list[dict]:
             'owner_share_bps': row['owner_share_bps'],
         }
         session = {'ended_at': row['session_ended_at'], 'end_reason': row['session_end_reason']} if row['session_id'] else None
-        state = _evaluate_review_state(conn, row, reservation, session, payouts)
+        state = _evaluate_review_state(row, reservation, session, payouts_by_settlement[row['id']], facts[row['id']])
         out.append({
             'id': row['id'],
             'reservation_id': row['reservation_id'],
@@ -573,7 +604,7 @@ def decide_settlement(
         }
 
     session = one(conn, 'select id, ended_at, end_reason from game_sessions where id=%s', (st['session_id'],))
-    state = _evaluate_review_state(conn, st, reservation, session, payouts)
+    state = _evaluate_review_state(st, reservation, session, payouts, _review_facts(conn, [st['id']])[st['id']])
 
     # Validação de versão, valor e causa: protege contra decisões concorrentes ou dados desatualizados.
     if st['version'] != expected_version:
