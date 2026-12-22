@@ -30,8 +30,11 @@ const MENU = [
 ] as const;
 type Tab = typeof MENU[number]['id'];
 
+/** Visão da equipe sobre o portal de outra pessoa: consultar pode, alterar ou enviar não. */
+const ReadOnlyNotice = () => <Alert inline kind="info">Visualização: somente o proprietário altera.</Alert>;
+
 /** Portal do proprietário: um menu por assunto (o console escolhido é compartilhado entre os menus). */
-export default function OwnerInventory() {
+export default function OwnerInventory({ readOnly = false }: { readOnly?: boolean }) {
   const consoles = useApi<OwnerConsole[]>('/owner/consoles');
   const accounts = useApi<PsnAccount[]>('/owner/psn-accounts');
   const [tab, setTab] = useState<Tab>('dashboard');
@@ -75,18 +78,19 @@ export default function OwnerInventory() {
     <div className="stack">
       {tab !== 'dashboard' && <h2 className="owner-title">{title}</h2>}
       {consoles.error && <Alert inline kind="error">{consoles.error.message}</Alert>}
+      {readOnly && ['cadastro', 'recebimento', 'suporte'].includes(tab) && <ReadOnlyNotice />}
       {tab === 'dashboard' && <OwnerDashboard />}
       {tab === 'cadastro' && me && <OwnerConsoles key={me.id} ownerId={me.id} consoles={consoles.data} accounts={accounts.data}
-        reload={consoles.reload} reloadAccounts={accounts.reload} onSupport={openSupport} />}
-      {tab === 'recebimento' && <Payments />}
-      {tab === 'suporte' && <Support onSupport={openSupport} />}
-      {tab === 'ajuda' && <OwnerHelp onSupport={openSupport} />}
+        reload={consoles.reload} reloadAccounts={accounts.reload} onSupport={openSupport} readOnly={readOnly} />}
+      {tab === 'recebimento' && <Payments readOnly={readOnly} />}
+      {tab === 'suporte' && <Support onSupport={openSupport} readOnly={readOnly} />}
+      {tab === 'ajuda' && <OwnerHelp onSupport={readOnly ? undefined : openSupport} />}
     </div>
-    <SupportPanel open={supportOpen} onClose={() => setSupportOpen(false)} />
+    {!readOnly && <SupportPanel open={supportOpen} onClose={() => setSupportOpen(false)} />}
   </div>;
 }
 
-function Payments() {
+function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
   const destination = useApi<Destination>('/owner/payout-destination');
   const payouts = useApi<Payout[]>('/owner/payouts', 60000);
   const features = useFeatures();
@@ -109,7 +113,9 @@ function Payments() {
           <b>Nenhuma chave Pix cadastrada.</b> Cadastre sua chave Pix abaixo para receber repasses e liberar a publicação do seu console.
         </Alert>
       )}
-      <PayoutForm onSaved={destination.reload} />
+      <fieldset disabled={readOnly} className="owner-readonly-fieldset">
+        <PayoutForm onSaved={destination.reload} />
+      </fieldset>
     </div>
     <div className="card stack"><h2 style={{ margin: 0 }}>Meus repasses</h2>
       <DataTable limit={10} rows={payouts.data} error={payouts.error?.message} empty="Nenhum repasse ainda."
@@ -191,14 +197,15 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
   </form>;
 }
 
-function Support({ onSupport }: { onSupport: () => void }) {
+function Support({ onSupport, readOnly }: { onSupport: () => void; readOnly: boolean }) {
   return <section className="stack" id="suporte">
     <div className="card stack">
       <h2 style={{ margin: 0 }}>Falar com a equipe</h2>
       <p className="muted" style={{ margin: 0 }}>Abra um chamado e acompanhe as respostas pelo site e por e-mail. Informe o nome do console no assunto para agilizar.</p>
       <div className="row">
-        <button className="btn primary" onClick={onSupport}><LifeBuoy size={16} aria-hidden />Falar com o suporte</button>
-        <Link className="btn" href="/suporte">Meus chamados</Link>
+        <button className="btn primary" onClick={onSupport} disabled={readOnly}><LifeBuoy size={16} aria-hidden />Falar com o suporte</button>
+        {/* "Meus chamados" é de quem está logado, não do proprietário visualizado. */}
+        {!readOnly && <Link className="btn" href="/suporte">Meus chamados</Link>}
       </div>
     </div>
     <div className="card how-rules"><h2>Antes de abrir um chamado</h2>

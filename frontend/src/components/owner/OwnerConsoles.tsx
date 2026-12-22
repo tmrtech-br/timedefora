@@ -19,9 +19,9 @@ function registrationStatus(console: OwnerConsole): keyof typeof LABELS {
   return console.approved_at || console.status === 'disabled' ? 'inactive' : 'draft';
 }
 
-export default function OwnerConsoles({ consoles, accounts, reload, reloadAccounts, ownerId, onSupport }: {
+export default function OwnerConsoles({ consoles, accounts, reload, reloadAccounts, ownerId, onSupport, readOnly = false }: {
   consoles: OwnerConsole[] | null; accounts: PsnAccount[] | null; reload: () => Promise<void>; reloadAccounts: () => Promise<void>;
-  ownerId: string; onSupport: () => void;
+  ownerId: string; onSupport: () => void; readOnly?: boolean;
 }) {
   const storageKey = `lp-owner-registration:${ownerId}`;
   const [drafts, setDrafts] = useState<RegistrationDrafts>(() => readRegistrationDrafts(storageKey));
@@ -54,18 +54,19 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
     return write(next);
   }
 
-  if (open) return <OwnerRegistration
+  if (open && !readOnly) return <OwnerRegistration
     key={open.id} initial={consoles?.find((item) => item.id === open.id)} records={consoles} accounts={accounts}
     draft={drafts[open.id]} draftKey={open.id} startAt={open.step} reload={reload} reloadAccounts={reloadAccounts}
     onSave={save} onClose={() => { setOpen(undefined); void reload(); }} onSupport={onSupport} />;
 
-  const localDrafts = Object.entries(drafts).filter(([key]) => key.startsWith('draft-'));
+  // Rascunhos ficam no navegador de quem os criou: na visão da equipe não há o que mostrar.
+  const localDrafts = readOnly ? [] : Object.entries(drafts).filter(([key]) => key.startsWith('draft-'));
   const viewConsole = view && (consoles?.find((item) => item.id === view.id) ?? view);
   const reasonConsole = reason && (consoles?.find((item) => item.id === reason.id) ?? reason);
   return <section className="card stack owner-registration-grid" aria-labelledby="owner-registrations-title">
     <div className="spread">
       <h2 id="owner-registrations-title">Meus cadastros</h2>
-      <button className="btn primary" onClick={() => setOpen({ id: `draft-${crypto.randomUUID()}` })}><Plus size={17} aria-hidden /> Novo cadastro</button>
+      {!readOnly && <button className="btn primary" onClick={() => setOpen({ id: `draft-${crypto.randomUUID()}` })}><Plus size={17} aria-hidden /> Novo cadastro</button>}
     </div>
     {msg}{deletion.dialog}
     {consoles?.filter((item) => item.pending?.connection).map((item) => (
@@ -74,7 +75,7 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
         consoleName={`${item.name} (${item.code})`}
         pending={item.pending!.connection as ConnectionSettings}
         reviewStatus={item.review_status}
-        onGoToTest={() => setOpen({ id: item.id, step: 7 })}
+        onGoToTest={readOnly ? undefined : () => setOpen({ id: item.id, step: 7 })}
       />
     ))}
     {localDrafts.map(([key, draft]) => {
@@ -91,24 +92,24 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
       ['Status', (item) => <StatusPill status={registrationStatus(item)} map={LABELS} />],
       ['Ações', (item) => <DropdownActions label={`Ações de ${item.name}`} actions={[
         { id: 'view', label: 'Ver', execute: () => setView(item) },
-        ...(item.review_status !== 'submitted' ? [{ id: 'edit', label: 'Editar', execute: () => setOpen({ id: item.id, step: 0 }) }] : []),
-        ...(registrationStatus(item) !== 'published' ? [{ id: 'continue', label: 'Continuar cadastro', execute: () => setOpen({ id: item.id }) }] : []),
+        ...(!readOnly && item.review_status !== 'submitted' ? [{ id: 'edit', label: 'Editar', execute: () => setOpen({ id: item.id, step: 0 }) }] : []),
+        ...(!readOnly && registrationStatus(item) !== 'published' ? [{ id: 'continue', label: 'Continuar cadastro', execute: () => setOpen({ id: item.id }) }] : []),
         ...(item.review_status === 'rejected' ? [{ id: 'reason', label: 'Ver motivo', execute: () => setReason(item) }] : []),
-        { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/consoles/${item.id}`, `Excluir o console ${item.name}?`,
+        ...(!readOnly ? [{ id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/consoles/${item.id}`, `Excluir o console ${item.name}?`,
           (request) => run(async () => { await request(); removeDraft(item.id); await reload(); }, 'Console excluído.'),
-          'O console sai do ar e do portal. A exclusão só é possível sem reservas futuras.') },
+          'O console sai do ar e do portal. A exclusão só é possível sem reservas futuras.') }] : []),
       ]} />],
     ]} />
     {viewConsole && <Modal title={viewConsole.name} onClose={() => setView(undefined)} allowEscape>
       <div className="stack"><div><StatusPill status={registrationStatus(viewConsole)} map={LABELS} /></div>
         <RegistrationSummary console={viewConsole} accounts={accounts} />
         <OwnerConsoleHistory consoleId={viewConsole.id} />
-        {viewConsole.is_published && <div><button className="btn" onClick={() => { setView(undefined); setOpen({ id: viewConsole.id, step: 7 }); }}>Ver testes e publicação</button></div>}
+        {!readOnly && viewConsole.is_published && <div><button className="btn" onClick={() => { setView(undefined); setOpen({ id: viewConsole.id, step: 7 }); }}>Ver testes e publicação</button></div>}
       </div>
     </Modal>}
     {reasonConsole && <Modal title="Motivo da reprovação" onClose={() => setReason(undefined)} allowEscape>
       <p style={{ whiteSpace: 'pre-wrap' }}>{reasonConsole.review_notes || 'A equipe não registrou observações.'}</p>
-      <button className="btn primary" onClick={() => { setOpen({ id: reasonConsole.id, step: 0 }); setReason(undefined); }}>Corrigir cadastro</button>
+      {!readOnly && <button className="btn primary" onClick={() => { setOpen({ id: reasonConsole.id, step: 0 }); setReason(undefined); }}>Corrigir cadastro</button>}
     </Modal>}
     {discard && <Modal title="Excluir o rascunho?" onClose={() => setDiscard(undefined)} allowEscape>
       <p>Os dados preenchidos neste navegador serão apagados.</p>

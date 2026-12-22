@@ -50,7 +50,7 @@ export type AdminConsole = { id: string; code: string; name: string; platform_co
   spectator_warning?: string | null;
   publication_games?: { offered_count: number; excluded_games: { game_id: string; title: string }[]; blocker?: string;
     detection?: { total_count: number; recognized_count: number } };
-  owner_user_id?: string | null; owner_onboarding_agent_id?: string | null; owner_requested_psn_account_id?: string | null;
+  owner_user_id?: string | null; owner_active?: boolean; owner_onboarding_agent_id?: string | null; owner_requested_psn_account_id?: string | null;
   location: string; description: string; connection: Conn; tests: { test_type: string; result: string; simulated: boolean; message: string; run_at: string }[];
   last_health: Record<string, unknown> | null; current_assignment: { title: string; ends_at: string } | null; current_assignments?: { title: string; ends_at: string }[]; active_session: { id: string } | null;
   pairing: { status: string } | null; method_history?: { id: string; from_method: string; to_method: string; reason: string; created_at: string }[];
@@ -180,12 +180,13 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
     me.permission_overrides?.['level:admin'] !== false && me.permission_overrides?.['menu:agenda'] !== false &&
     me.permission_overrides?.['action:DELETE:/admin/assignments/{aid}'] !== false;
   const validWindow = window.starts_at.length === 16 && window.ends_at.length === 16 && window.starts_at < window.ends_at;
+  const ownerOnlyLinks = Boolean(c.owner_user_id && c.owner_active !== false);   // só o proprietário cria vínculo
   return <ConsoleSection group={group} title="Vínculo de jogos" summary={assignments.data?.length ? `${assignments.data.length} vínculo(s)` : 'Sem vínculos'}>
     {c.platform_code === 'PS5' && <Alert inline kind="info">1. Vincule o jogo. 2. Em Detectar jogo no console, detecte e aprove o reconhecimento.
       3. Libere o console. Aguardando detecção: o vínculo não libera reservas; pela PSN, o jogo também precisa constar no inventário recente.</Alert>}
     {confirmDialog}
     {msg}
-    {accountId && (inventory.data || failed) && <InstalledGames scope="admin" accountId={accountId}
+    {accountId && (inventory.data || failed) && <InstalledGames scope="admin" accountId={accountId} readOnly={Boolean(c.owner_user_id)}
       inventory={inventory.data ?? { result: 'unavailable', games: [], pending: [] }} consoleId={c.id}
       allGames={(games.data ?? []).filter((g) => g.platform_codes.includes(c.platform_code))}
       onRegister={(item) => setRegisteringGame(item)}
@@ -200,7 +201,8 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
       existing={(games.data ?? []).filter((g) => g.platform_codes.includes(c.platform_code))}
       onClose={() => setRegisteringGame(null)}
       onDone={async () => { await Promise.all([inventory.reload(), games.reload()]); onChange(); }} />}
-    <form key={formKey} className="stack" onSubmit={async (e) => {
+    {ownerOnlyLinks && <Alert inline kind="info">Console de proprietário: somente o proprietário cria vínculos. A equipe pode cancelar ou excluir.</Alert>}
+    <fieldset disabled={ownerOnlyLinks} className="owner-readonly-fieldset"><form key={formKey} className="stack" onSubmit={async (e) => {
       e.preventDefault();
       if (!validWindow || linking) return;
       setLinking(true);
@@ -234,7 +236,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
       </div>
       <div><button className="btn primary" disabled={busy || linking || !window.game_id || !validWindow || (restricted && expired)}>Vincular jogo</button></div>
       {linkError && <Alert inline kind="error">{linkError}</Alert>}
-    </form>
+    </form></fieldset>
     <DataTable rows={assignments.data} error={assignments.error?.message ?? games.error?.message} empty="Nenhum vínculo na agenda."
       cols={[[ 'Jogo', (r) => <>{r.game_title}{c.platform_code === 'PS5' && <small className="muted"> · {r.detection_approved ? 'Detecção aprovada' : 'Aguardando detecção'}</small>}</> ], ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
         ['Ações', (r) => canDelete && <DropdownActions label={`Ações do vínculo de ${r.game_title} no console ${c.name}`} disabled={busy || linking} actions={[{ id: 'delete', label: 'Excluir vínculo', execute: async () => {
@@ -788,8 +790,9 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
             : !!c.publication_games?.excluded_games.length && <p className="small muted" style={{ margin: 0 }}>
             Jogos ocultos ao cliente por falta de reconhecimento aprovado: {c.publication_games.excluded_games.map((g) => g.title).join(', ')}.
             {' '}Os demais jogos podem ser publicados. Reservas existentes são mantidas.</p>}
+          {ownerReadOnly && <p className="small muted" style={{ margin: 0 }}>Console de proprietário: somente o proprietário publica.</p>}
           <div className="row">
-          <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); void warnUnpublished(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>
+          {!ownerReadOnly && <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); void warnUnpublished(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>}
           {!c.is_published && cloudBanner && psappLinkEnabled && (
             <button type="button" className="btn" onClick={goToCloudBinding}>Ir para Conexão e transmissão</button>
           )}
@@ -1102,7 +1105,8 @@ export default function Consoles({ registration = false }: { registration?: bool
             { id: 'view', label: 'Ver', execute: () => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`))) },
             { id: 'edit', label: 'Editar', execute: () => openEdit(String(r.id)) },
             ...(isSuperadmin ? [{ id: 'release', label: 'Liberar console', execute: () => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) }) }] : []),
-            { id: 'delete', label: 'Excluir', execute: () => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) }) },
+            // Console de proprietário: só o dono exclui (o servidor também recusa). Órfão (dono excluído ou sem o papel) a equipe exclui.
+            ...(r.owner_user_id && r.owner_active !== false ? [] : [{ id: 'delete', label: 'Excluir', execute: () => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) }) }]),
           ];
           const menu = (cloudAction: DropdownActionItem | null) => <DropdownActions label={`Ações de ${String(r.name)}`} disabled={busy} actions={cloudAction ? [...actions, cloudAction] : actions} />;
           const eligible = isSuperadmin && canHaveCloudSuspension(r as { platform_code?: unknown; connection?: Partial<Conn> | null });
@@ -1121,7 +1125,7 @@ export default function Consoles({ registration = false }: { registration?: bool
         onClose={() => { setSel(null); setDetail(null); setCreating(false); }}>
         <AdminConsoleWizard key={detail?.id ?? 'novo'} c={detail && detail.id === sel ? detail : null} onboarding={onboarding} publication={!registration}
           onCreated={(created) => { list.reload(); setOnboarding(true); setSel(created.id); setDetail(created); setCreating(false); }}
-          onChange={() => { if (detail) load(detail.id); list.reload(); }} onDelete={detail ? () => askDelete(detail) : undefined} />
+          onChange={() => { if (detail) load(detail.id); list.reload(); }} onDelete={detail && !(detail.owner_user_id && detail.owner_active !== false) ? () => askDelete(detail) : undefined} />
       </Modal>}
       {delC && (
         <Modal title="Excluir console" onClose={() => setDelC(null)}>

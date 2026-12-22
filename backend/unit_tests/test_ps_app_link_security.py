@@ -298,6 +298,8 @@ def test_admin_endpoint_authentication_and_safe_response(env, monkeypatch, roles
     env.user['roles'] = list(roles)
     monkeypatch.setattr(main, 'load_principal', lambda _: env.p)
     monkeypatch.setattr(main, '_maintenance_status', lambda: {'state': 'inactive'})
+    from app.routers import psn_accounts   # posse da conta usa o banco real; é testada na integração
+    monkeypatch.setitem(main.app.dependency_overrides, psn_accounts._deny_owner_account, lambda: None)
     client = TestClient(main.app)
     client.cookies.set('lp_session', 'synthetic-session')
     client.cookies.set('lp_csrf', 'synthetic-csrf')

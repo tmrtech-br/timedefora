@@ -21,7 +21,7 @@ from ..core import security
 from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, conflict, forbidden, not_found, unprocessable
-from ..services import psn_link_gates, psn_oauth, ps_app_link, psapp_flow, psapp_inventory
+from ..services import owners as owner_program, psn_link_gates, psn_oauth, ps_app_link, psapp_flow, psapp_inventory
 from .common import DeleteIn, jsonable
 
 router = APIRouter(prefix='/admin/psn-accounts', tags=['admin-psn'])
@@ -374,6 +374,28 @@ def _send_agent(target: tuple[str, str], suffix: str, payload: dict | None = Non
     return data
 
 
+def _deny_owner_account(account_id: uuid.UUID, p: Principal = Depends(ADMIN)) -> None:
+    """Conta PSN de proprietário: a equipe só consulta. Quem escreve é o dono, pelas rotas /owner."""
+    with tx() as conn:
+        row = one(conn, 'select owner_user_id from psn_accounts where id=%s', (account_id,))
+        if row and owner_program.is_active_owner(conn, row['owner_user_id']):
+            raise forbidden('Esta conta PSN é do proprietário. A equipe só pode consultar.')
+
+
+OWNER_ACCOUNT_READ_ONLY = [Depends(_deny_owner_account)]
+
+
+def _moderate_owner_account(conn, account_id, owner_user_id, p: Principal, action: str | None) -> None:
+    """Única exceção ao "só consulta": o superadministrador desativa, reativa ou recupera a conta do proprietário
+    (conter incidente e destravar conta desativada). `action` None = qualquer outra escrita. Fica auditado."""
+    if not owner_program.is_active_owner(conn, owner_user_id):
+        return
+    if action is None or not p.has('superadmin'):
+        raise forbidden('Esta conta PSN é do proprietário. A equipe só pode consultar.')
+    audit_event(conn, 'psn.account_owner_moderated', 'psn_accounts', account_id,
+                details={'action': action, 'owner_user_id': str(owner_user_id)})
+
+
 @router.get('')
 def list_accounts(p: Principal = Depends(OPERATOR)):
     with tx() as conn:
@@ -386,6 +408,9 @@ def list_accounts(p: Principal = Depends(OPERATOR)):
                                     coalesce(l.state,'incomplete') app_link_status,
                                     coalesce(l.cleanup_pending,false) app_link_cleanup_pending,
                                     (p.sony_tested_at is not null) sony_tested,
+                                    exists(select 1 from users u join role_assignments ra on ra.user_id=u.id and ra.revoked_at is null
+                                           join roles r on r.id=ra.role_id and r.code='owner'
+                                           where u.id=p.owner_user_id and u.deleted_at is null) owner_active,
                                     ''' + psn_link_gates.recorded_sql('p', 'l') + ''',
                                     array(select distinct pl.code from console_connection_configs cfg
                                           join consoles c on c.id=cfg.console_id and c.deleted_at is null
@@ -403,7 +428,7 @@ def app_link_notice(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     return psapp_flow.notice_for(p, account_id)
 
 
-@router.post('/{account_id}/app-link/start')
+@router.post('/{account_id}/app-link/start', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def start_app_link(account_id: uuid.UUID, body: ps_app_link.StartIn, p: Principal = Depends(ADMIN)):
     return psapp_flow.start(p, account_id, body)
 
@@ -413,7 +438,7 @@ def account_games(account_id: uuid.UUID, console_id: uuid.UUID, p: Principal = D
     return jsonable(psapp_inventory.games(p, account_id, console_id))
 
 
-@router.post('/{account_id}/games/refresh')
+@router.post('/{account_id}/games/refresh', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def refresh_account_games(account_id: uuid.UUID, console_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     return jsonable(psapp_inventory.games(p, account_id, console_id, refresh=True))
 
@@ -443,7 +468,7 @@ class RegisterGameIn(BaseModel):
     genres: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=30)
 
 
-@router.post('/{account_id}/games/register', status_code=201)
+@router.post('/{account_id}/games/register', status_code=201, dependencies=OWNER_ACCOUNT_READ_ONLY)
 def register_installed_game(account_id: uuid.UUID, console_id: uuid.UUID, body: RegisterGameIn,
                             p: Principal = Depends(ADMIN)):
     """Jogo instalado sem cadastro: cria o jogo completo (rascunho) ou usa um existente e grava o código no console."""
@@ -481,17 +506,17 @@ def register_installed_game(account_id: uuid.UUID, console_id: uuid.UUID, body: 
         ))
 
 
-@router.post('/{account_id}/app-link/identify')
+@router.post('/{account_id}/app-link/identify', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def identify_app_link(account_id: uuid.UUID, body: psapp_flow.IdentifyIn, p: Principal = Depends(ADMIN)):
     return jsonable(psapp_flow.identify(p, account_id, body))
 
 
-@router.post('/{account_id}/app-link/confirm')
+@router.post('/{account_id}/app-link/confirm', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def confirm_app_link(account_id: uuid.UUID, body: psapp_flow.ConfirmIn, p: Principal = Depends(ADMIN)):
     return jsonable(psapp_flow.confirm(p, account_id, body))
 
 
-@router.post('/{account_id}/app-link/revoke')
+@router.post('/{account_id}/app-link/revoke', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def revoke_app_link(account_id: uuid.UUID, body: psapp_flow.ProofIn, p: Principal = Depends(ADMIN)):
     return jsonable(psapp_flow.revoke(p, account_id, body))
 
@@ -529,8 +554,10 @@ def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = De
         if len(values['label']) < 2:
             raise unprocessable('invalid_label', 'Informe um rótulo com pelo menos dois caracteres.')
     target = lease = None
-    with tx() as conn:
+    with tx(getattr(p, 'user_id', None)) as conn:
         row = _account(conn, account_id, lock=True, allow_operation='status' in values)
+        _moderate_owner_account(conn, account_id, row.get('owner_user_id'), p,
+                                values['status'] if set(values) == {'status'} else None)
         if 'label' in values and values['label'] != row['label']:
             if one(conn, 'select 1 from psn_accounts where agent_id=%s and lower(label)=lower(%s) and id<>%s',
                    (row['agent_id'], values['label'], account_id)):
@@ -556,11 +583,15 @@ def _save_account_change(conn, account_id, values):
 
 @router.post('/{account_id}/recover')
 def recover_account_operation(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        row = one(conn, 'select owner_user_id from psn_accounts where id=%s', (account_id,))
+        if row:
+            _moderate_owner_account(conn, account_id, row['owner_user_id'], p, 'recover')
     result = reconcile_account_action(account_id, grace_seconds=0, raise_on_error=True)
     return {'ok': True, **result}
 
 
-@router.delete('/{account_id}')
+@router.delete('/{account_id}', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def remove_account(account_id: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
     return remove_account_record(account_id, body.reason)
 
@@ -610,7 +641,7 @@ def clear_deleted_console_bindings(conn, account_id):
                     where cfg.console_id=c.id and c.deleted_at is not null and cfg.psn_account_id=%s''', (account_id,))
 
 
-@router.post('/{account_id}/login/start')
+@router.post('/{account_id}/login/start', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def start_login(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     return start_account_login(account_id)
 
@@ -687,7 +718,7 @@ def push_server_credentials(account_id) -> bool:
     return True
 
 
-@router.post('/{account_id}/login/finish')
+@router.post('/{account_id}/login/finish', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def finish_login(account_id: uuid.UUID, body: FinishLogin, p: Principal = Depends(ADMIN)):
     return finish_account_login(account_id, body)
 
@@ -716,7 +747,7 @@ def finish_account_login(account_id: uuid.UUID, body: FinishLogin, owner_user_id
         return _public_account(updated)
 
 
-@router.post('/{account_id}/test')
+@router.post('/{account_id}/test', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def test_account(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     return test_account_login(account_id)
 
@@ -771,7 +802,7 @@ def import_options(p: Principal = Depends(ADMIN)):
     return {'chiaki_import_enabled': settings.psn_chiaki_import_enabled}
 
 
-@router.post('/{account_id}/import/chiaki')
+@router.post('/{account_id}/import/chiaki', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def import_chiaki(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     if not settings.psn_chiaki_import_enabled:
         raise forbidden('A importação do Chiaki está desabilitada.', code='chiaki_import_disabled')
@@ -789,7 +820,7 @@ def import_chiaki(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     return {'ok': response.get('ok', False), 'message': response.get('message', '')}
 
 
-@router.post('/{account_id}/devices')
+@router.post('/{account_id}/devices', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def list_devices(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         row = _account(conn, account_id)
@@ -860,7 +891,7 @@ def query_ps5_devices(account_id, owner_user_id: str, console_id=None) -> dict:
     return {'devices': found, 'queried': queried}
 
 
-@router.post('/{account_id}/devices/ps4-lan')
+@router.post('/{account_id}/devices/ps4-lan', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def discover_ps4(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         row = _account(conn, account_id)
@@ -868,7 +899,7 @@ def discover_ps4(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     return _send_agent(target, '/devices/ps4-lan')
 
 
-@router.post('/{account_id}/diagnose/ps4-psn')
+@router.post('/{account_id}/diagnose/ps4-psn', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def diagnose_ps4_psn(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         row = _account(conn, account_id)

@@ -120,10 +120,10 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
 }
 
 /** Painel "Jogos instalados neste PS5" (admin e proprietário): lista com data/hora, expiração, sem cadastro e atualizar com espera. */
-export default function InstalledGames({ inventory, consoleId, onRefreshed, scope = 'owner', accountId, allGames = [], onRegister }: {
+export default function InstalledGames({ inventory, consoleId, onRefreshed, scope = 'owner', accountId, allGames = [], onRegister, readOnly = false }: {
   inventory: Inventory; consoleId: string; onRefreshed: () => Promise<void> | void; scope?: Scope; accountId?: string;
   allGames?: { id: string; title: string }[];
-  onRegister?: (item: PendingInstalledGame) => void;
+  onRegister?: (item: PendingInstalledGame) => void; readOnly?: boolean;
 }) {
   const { busy, msg, run } = useAction();
   const [now, setNow] = useState(() => Date.now());
@@ -171,7 +171,7 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
   }, [scrollable, inventory]);
   return <div className="stack installed-games" style={{ gap: 8 }}>
     <div className="spread"><strong>Jogos instalados neste PS5</strong>
-      {account && <button type="button" className={expired ? 'btn sm primary' : 'btn sm'} disabled={busy || wait > 0}
+      {account && !readOnly && <button type="button" className={expired ? 'btn sm primary' : 'btn sm'} disabled={busy || wait > 0}
         onClick={() => void run(async () => {
           const result = await post<Inventory>(refreshPath(scope, account, consoleId), {});
           await onRefreshed();
@@ -194,7 +194,7 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
           className="installed-pending-cover" referrerPolicy="no-referrer"
           onError={() => setBrokenCovers((prev) => ({ ...prev, [p.code]: true }))} />}
         <span title={p.name}>{p.name && <><strong>{p.name}</strong> · </>}<code>{p.code}</code> — {REASON[p.reason]}</span>
-        {account && !expired && <button type="button" className="btn sm" onClick={() => (onRegister ? onRegister(p) : setRegistering(p))}>
+        {account && !expired && !readOnly && <button type="button" className="btn sm" onClick={() => (onRegister ? onRegister(p) : setRegistering(p))}>
           <PackagePlus size={14} aria-hidden /> {admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>}
       </li>)}</ul>
       {unregistered.some((p) => !p.name) && <p className="small muted" style={{ margin: 0 }}>

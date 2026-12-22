@@ -20,7 +20,7 @@ const STEPS = [
 ];
 
 /** Passo a passo do cadastro do console (cartões em zigue-zague ligados por setas, como na referência). */
-export default function OwnerHelp({ onSupport }: { onSupport: () => void }) {
+export default function OwnerHelp({ onSupport }: { onSupport?: () => void }) {
   return <section className="stack justify-text" id="ajuda">
     <ol className="zigzag" aria-label="Passo a passo do cadastro do console">
       {STEPS.map((s, i) => (
@@ -39,7 +39,7 @@ export default function OwnerHelp({ onSupport }: { onSupport: () => void }) {
       <ul>
         <li><CircleDollarSign size={18} aria-hidden /><span>Sua parte é calculada conforme o percentual vigente registrado em cada venda concluída sem problemas e paga manualmente pela equipe via Pix.</span></li>
         <li><BadgeCheck size={18} aria-hidden /><span>Enquanto o console está em análise, a edição fica bloqueada; você pode cancelar o envio para editar.</span></li>
-        <li><Send size={18} aria-hidden /><button className="btn" onClick={onSupport}>Falar com o suporte</button></li>
+        <li><Send size={18} aria-hidden /><button className="btn" onClick={onSupport} disabled={!onSupport}>Falar com o suporte</button></li>
       </ul>
     </section>
   </section>;

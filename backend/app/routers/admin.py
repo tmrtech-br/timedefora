@@ -27,6 +27,7 @@ from ..services import connection_config, agent_capacity, console_power, game_of
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
 from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
+from ..services import owners as owner_program
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, settings_snapshot, without_settings_snapshot
 from .common import DeleteIn, Number, SupportMessageIn, jsonable
@@ -933,6 +934,7 @@ def _console_view(conn, c: dict) -> dict:
     owner = one(conn, 'select btrim(username) username from users where id=%s and deleted_at is null',
                 (c['owner_user_id'],)) if c.get('owner_user_id') else None
     out['owner_name'] = owner['username'] if owner else None
+    out['owner_active'] = owner_program.is_active_owner(conn, c.get('owner_user_id'))
     cfg = one(conn, '''select cfg.*, ag.name agent_name from console_connection_configs cfg
                        left join console_agents ag on ag.id=cfg.agent_id where cfg.console_id=%s''', (c['id'],))
     out['platform_code'] = one(conn, 'select code from platforms where id=%s', (c['platform_id'],))['code']
@@ -1194,9 +1196,12 @@ def _release_agent_connection(ref) -> None:
 @router.delete('/consoles/{cid}')
 def delete_console(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        c = one(conn, 'select id from consoles where id=%s and deleted_at is null for update', (cid,))
+        c = one(conn, 'select id, owner_user_id from consoles where id=%s and deleted_at is null for update', (cid,))
         if not c:
             raise not_found('Console não encontrado.')
+        if owner_program.is_active_owner(conn, c['owner_user_id']):
+            # Console de proprietário: só ele exclui (/owner/consoles/{id}). Órfão (dono excluído ou sem o papel) a equipe exclui.
+            raise forbidden(OWNER_CONSOLE_MESSAGE)
         if one(conn, "select 1 from game_sessions where console_id=%s and status in ('ready','active')", (cid,)):
             raise conflict('active_session', 'Não é possível excluir: há uma sessão de jogo ativa neste console.')
         fut = _future_paid(conn, console_id=cid)
@@ -1700,6 +1705,7 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
 
 @router.post('/consoles/{cid}/publish')
 def publish_console(cid: uuid.UUID, p: Principal = Depends(ADMIN)):
+    _deny_owner_console(cid)   # só o proprietário coloca o console dele à venda (/owner/consoles/{id}/publish)
     return _publish_console(cid)
 
 
@@ -1708,6 +1714,7 @@ def publish_onboarding(cid: uuid.UUID, p: Principal = Depends(SUPER)):
     if not is_allowed(p.permissions, 'level:admin', 'menu:consoles',
                       action_key('POST', '/admin/consoles/{cid}/publish')):
         raise forbidden()
+    _deny_owner_console(cid)
     return _publish_console(cid, require_assignment=True)
 
 
@@ -1880,6 +1887,11 @@ def list_assignments(console_id: uuid.UUID | None = None, game_id: uuid.UUID | N
 
 @router.post('/assignments', status_code=201)
 def create_assignment(body: AssignmentIn, p: Principal = Depends(ADMIN)):
+    # Janela nova estenderia a oferta sem o dono: só ele cria (/owner). Cancelar continua com a equipe (moderação).
+    with tx() as conn:
+        console = one(conn, 'select owner_user_id from consoles where id=%s and deleted_at is null', (body.console_id,))
+        if console and owner_program.is_active_owner(conn, console['owner_user_id']):
+            raise forbidden('Somente o proprietário cria vínculos no console dele.', 'owner_window_create')
     return register_assignment(body, p.user_id)
 
 

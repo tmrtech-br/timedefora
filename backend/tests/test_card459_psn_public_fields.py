@@ -228,10 +228,8 @@ def test_owner_psn_flow_and_server_login_never_expose_credentials_enc(monkeypatc
 
     # 4. Admin PATCH na conta do proprietario (que possui credentials_enc no banco!)
     admin_patch = admin.patch(f'/admin/psn-accounts/{aid}', json={'label': 'Conta Dono Editada'})
-    assert admin_patch.status_code == 200, admin_patch.text
-    _assert_public_account_payload(admin_patch.json())
+    assert admin_patch.status_code == 403, admin_patch.text   # conta do proprietário: a equipe só consulta
     _assert_no_secrets_in_response(admin_patch, secrets)
-    assert admin_patch.json()['label'] == 'Conta Dono Editada'
 
     # 5. GET /admin/psn-accounts e GET /admin/owner-reviews e GET /admin/audit
     admin_list = admin.get('/admin/psn-accounts')
