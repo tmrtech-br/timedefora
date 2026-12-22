@@ -92,6 +92,25 @@ def test_workflow_keeps_required_check_and_full_push_run():
     assert 'shard: [1, 2, 3]' in workflow
 
 
+def test_workflow_keeps_filter_and_gate_protections():
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    changes = workflow.split('\n  changes:\n', 1)[1].split('\n  unit:\n', 1)[0]
+    # Sem previous_filename, renomear do backend para a tela pularia os testes Python.
+    assert '.filename, (.previous_filename // empty)' in changes
+    # Sem pipefail, erro no script do filtro seria escondido pelo `tee`.
+    assert re.search(r'(?m)^          set -o pipefail$', changes)
+
+    final = workflow.split('\n  ci:\n', 1)[1]
+    job_header, steps = final.split('\n    steps:\n', 1)
+    assert 'continue-on-error' not in job_header
+    gate_step = steps.split('      - name: Conferir resultado dos jobs\n', 1)[1]
+    gate_step = re.split(r'(?m)^      [-#] ', gate_step, maxsplit=1)[0]
+    # Nada pode ignorar, pular ou engolir o resultado do gate: senão `CI` fica sempre verde.
+    assert re.search(r'(?m)^        run: python3 \.github/scripts/ci_gate\.py$', gate_step)
+    assert 'continue-on-error' not in gate_step
+    assert not re.search(r'(?m)^        if:', gate_step)
+
+
 def test_summary_is_green_when_python_jobs_were_skipped_on_purpose(tmp_path):
     summary = load('junit_resumo').build_summary(
         tmp_path, {'unit': 'skipped', 'integration': 'skipped', 'frontend': 'success'}, '')
