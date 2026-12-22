@@ -400,6 +400,9 @@ def _finish(conn, r, p, adapter, res, error, n):
     return 'pending'
 
 
+_ALREADY_READY = object()
+
+
 def ensure_now(reservation_id) -> str:
     from . import operational_leases
     with tx() as conn:
@@ -418,10 +421,14 @@ def ensure_now(reservation_id) -> str:
             log.exception('Falha ao recuperar limpeza de preparo')
 
     recover()
+    state = None
     try:
-        return _ensure_now(reservation_id)
+        state = _ensure_now(reservation_id)
+        return 'ready' if state is _ALREADY_READY else state
     finally:
-        recover()
+        # Card 485: console já pronto não teve tentativa nenhuma desde a recuperação acima.
+        if state is not _ALREADY_READY:
+            recover()
 
 
 def _ensure_now(reservation_id) -> str:
@@ -433,7 +440,7 @@ def _ensure_now(reservation_id) -> str:
         # Outro cadastro ganhou o claim físico entre a leitura e a escrita.
         return 'pending'
     if isinstance(claim, str):
-        return claim
+        return _ALREADY_READY if claim == 'ready' else claim
     original, adapter, ref, payload, attempt = claim
     try:
         return _execute_attempt(reservation_id, original, adapter, ref, payload, attempt)

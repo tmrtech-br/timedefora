@@ -173,6 +173,46 @@ def _tx_guard_sql(idle_ms: int | None, lock_ms: int | None) -> tuple[str, list[s
     return sql_parts, params
 
 
+# Conexão que o fluxo já segura (hoje, a da trava do ciclo do worker) e que as próximas transações reutilizam.
+_shared_conn: ContextVar[tuple[int, psycopg.Connection] | None] = ContextVar('shared_conn', default=None)
+
+
+@contextmanager
+def shared_connection() -> Iterator[psycopg.Connection]:
+    """Segura uma conexão do pool principal e a oferece a `tx()`/`pooled_connection()` da mesma thread."""
+    with get_pool().connection() as conn:
+        token = _shared_conn.set((threading.get_ident(), conn))
+        try:
+            yield conn
+        finally:
+            _shared_conn.reset(token)
+
+
+@contextmanager
+def pooled_connection() -> Iterator[psycopg.Connection]:
+    """Reutiliza a conexão compartilhada quando está ociosa; senão pega outra no pool."""
+    held = _shared_conn.get()
+    if (held and held[0] == threading.get_ident() and not held[1].closed
+            and held[1].info.transaction_status == psycopg.pq.TransactionStatus.IDLE):
+        yield held[1]
+        return
+    with get_pool().connection() as conn:
+        yield conn
+
+
+def table_exists(conn, table: str, probe: Callable[[], bool]) -> bool:
+    """Tabelas vêm de migrations e não somem em execução: guarda só o "existe", por conexão, e poupa uma ida."""
+    known = getattr(conn, '_tdf_tables', None)
+    if isinstance(known, set) and table in known:
+        return True
+    found = probe()
+    if found:
+        if not isinstance(known, set):
+            known = conn._tdf_tables = set()
+        known.add(table)
+    return found
+
+
 @contextmanager
 def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
        exclusive_lifecycle: bool = False, idle_timeout_ms: int | None = None,
@@ -193,7 +233,7 @@ def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
     entry = _OpenTx(_caller_site()) if watch else None
     key = id(actions)
     try:
-        with pool.connection() as conn:
+        with (pool.connection() if heartbeat else pooled_connection()) as conn:
             entered = True
             wait_ms = (time.monotonic() - wait_start) * 1000
             if wait_ms >= _POOL_WAIT_WARN_MS:

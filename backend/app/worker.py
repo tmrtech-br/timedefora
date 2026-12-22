@@ -12,7 +12,7 @@ from datetime import timedelta
 from . import turn
 from .config import settings
 from .core import timeutil
-from .core.db import close_pool, get_pool, insert, tx
+from .core.db import close_pool, insert, shared_connection, tx
 from .core.db_egress import observed
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
@@ -28,6 +28,12 @@ log = logging.getLogger('locaplay.worker')
 LOCK_KEY = 815_2026
 SLOW_STEP_MS = 1000.0
 SLOW_TICK_MS = 2000.0
+# Card 485: com o banco remoto quase todo ciclo passa de SLOW_TICK_MS. Sem erro e abaixo do alerta, um aviso a
+# cada SLOW_TICK_LOG_SECONDS (com a contagem dos omitidos) em vez de um por ciclo.
+SLOW_TICK_ALERT_MS = 10_000.0
+SLOW_TICK_LOG_SECONDS = 300.0
+_slow_tick_logged = float('-inf')
+_slow_ticks_suppressed = 0
 METRICS_LOG_INTERVAL_SECONDS = 300.0
 _METRICS_MAX_STEPS = 64
 _metrics_lock = threading.Lock()
@@ -250,7 +256,8 @@ def _console_health(conn, n) -> None:
 
 @contextmanager
 def _tick_lock():
-    with get_pool().connection() as conn:
+    # A conexão da trava é reutilizada pelas etapas: o ciclo ocupa uma vaga do pool, não duas.
+    with shared_connection() as conn:
         acquired = conn.execute('select pg_try_advisory_lock(%s) ok', (LOCK_KEY,)).fetchone()['ok']
         try:
             yield acquired
@@ -285,6 +292,20 @@ def _format_top_steps(durations: dict[str, float], limit: int = 5) -> str:
     return ','.join(f'{name}={ms:.2f}ms' for name, ms in ranked) or 'nenhuma'
 
 
+def _log_slow_tick(total_ms: float, steps: int, errors: int, top: str) -> None:
+    global _slow_tick_logged, _slow_ticks_suppressed
+    now = time.monotonic()
+    with _metrics_lock:
+        if not errors and total_ms < SLOW_TICK_ALERT_MS and now - _slow_tick_logged < SLOW_TICK_LOG_SECONDS:
+            _slow_ticks_suppressed += 1
+            level, suppressed = logging.DEBUG, _slow_ticks_suppressed
+        else:
+            level, suppressed = logging.WARNING, _slow_ticks_suppressed
+            _slow_tick_logged, _slow_ticks_suppressed = now, 0
+    log.log(level, 'event=worker.tick_slow total_ms=%.2f steps=%d errors=%d suppressed=%d top=%s',
+            total_ms, steps, errors, suppressed, top)
+
+
 def _finalize_tick_metrics(out: dict, tick_started: float) -> None:
     global _metrics_started, _metrics_ticks, _metrics_tick_total_ms, _metrics_tick_max_ms
     total_ms = round(max(0.0, (time.perf_counter() - tick_started) * 1000.0), 2)
@@ -293,8 +314,7 @@ def _finalize_tick_metrics(out: dict, tick_started: float) -> None:
     error_count = sum(1 for key, value in out.items() if key.endswith('_error') and value is True)
     top = _format_top_steps(durations)
     if total_ms >= SLOW_TICK_MS:
-        log.warning('event=worker.tick_slow total_ms=%.2f steps=%d errors=%d top=%s',
-                    total_ms, len(durations), error_count, top)
+        _log_slow_tick(total_ms, len(durations), error_count, top)
     else:
         log.debug('event=worker.tick total_ms=%.2f steps=%d errors=%d top=%s',
                   total_ms, len(durations), error_count, top)
@@ -362,7 +382,9 @@ def step_metrics_snapshot() -> dict:
 
 def reset_step_metrics() -> None:
     global _metrics_started, _metrics_ticks, _metrics_tick_total_ms, _metrics_tick_max_ms
+    global _slow_tick_logged, _slow_ticks_suppressed
     with _metrics_lock:
+        _slow_tick_logged, _slow_ticks_suppressed = float('-inf'), 0
         _metrics_started = time.monotonic()
         _metrics_ticks = 0
         _metrics_tick_total_ms = 0.0

@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 
 from ..config import settings
 from ..core import timeutil
-from ..core.db import get_pool, tx
+from ..core.db import pooled_connection, tx
 from .email_provider import EmailSendError, send_email
 
 log = logging.getLogger('locaplay.notifications')
@@ -124,7 +124,6 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
     mantêm semântica at-least-once; dedupe_key só deduplica o enfileiramento.
     """
     sent = failed = 0
-    pool = get_pool()
     with tx() as conn:
         now = timeutil.now()
         scope = "and id=%s " if only_id else ''
@@ -180,7 +179,7 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
             log.warning('Falha na entrega %s (%s) frames=%s', r['id'], type(e).__name__, frames)
             backoff = timedelta(seconds=30 * (2 ** min(r['attempts'] - 1, 10)))
             try:
-                with pool.connection() as conn:
+                with pooled_connection() as conn:
                     # Recibo conhecido permite concluir sem reenviar, mesmo em SMTP.
                     # Se o banco continuar indisponível, o lease permanece recuperável.
                     conn.execute("""update notification_deliveries set status='failed', last_error=%s,
