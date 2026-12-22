@@ -54,6 +54,7 @@ class SimulatedProvider:
 
 class MercadoPagoProvider:
     name = 'mercadopago'
+    allow_account_money = False   # parâmetro mp_account_money_enabled, definido pelo checkout
 
     def __init__(self, config=None):
         self.config = config
@@ -104,10 +105,8 @@ class MercadoPagoProvider:
             raise AppError(503, 'mp_live_disabled', 'Pagamentos reais ainda não estão habilitados.')
         if self.environment == 'live' and (self.access_token.startswith('TEST-') or self._is_test_account()):
             raise AppError(503, 'mp_test_account', 'Conta de teste não pode receber pagamentos reais.')
-        # account_money (saldo Mercado Pago) nunca entra: o MP recusa a preferência inteira.
-        types = (('credit_card', 'debit_card', 'prepaid_card', 'ticket', 'atm', *PIX_EXTRA_EXCLUDED_TYPES)
-                 if method == 'pix' else ('ticket', 'atm', 'bank_transfer'))
-        excluded = [{'id': t} for t in types]
+        excluded = [{'id': t} for t in (('credit_card', 'debit_card', 'prepaid_card', 'ticket', 'atm') if method == 'pix'
+                                        else ('ticket', 'atm', 'bank_transfer'))]
         body = {
             'items': [{'id': str(reservation['id']), 'title': f"timedefora — {game_title} ({reservation['minutes']} min)",
                        'quantity': 1, 'currency_id': 'BRL', 'unit_price': round(payment['amount_cents'] / 100, 2)}],
@@ -122,16 +121,9 @@ class MercadoPagoProvider:
             'statement_descriptor': 'TIMEDEFORA',
         }
         if method == 'pix':
-            # Sem isto o código Pix vale 24 h. expiration_date_to só limita a preferência.
-            body['date_of_expiration'] = (payment['expires_at'] + PIX_EXPIRY_AFTER_HOLD).isoformat(timespec='milliseconds')
-        r = self._post_preference(body, payment['idempotency_key'])
-        if method == 'pix' and r.status_code == 400:
-            # As restrições extras do Pix não podem derrubar a venda: repete com o corpo básico.
-            log.warning('Mercado Pago recusou as restrições extras do checkout Pix; repetindo sem elas.')
-            del body['date_of_expiration']
-            body['payment_methods']['excluded_payment_types'] = [
-                item for item in excluded if item['id'] not in PIX_EXTRA_EXCLUDED_TYPES]
-            r = self._post_preference(body, f"{payment['idempotency_key']}-basic")
+            r = self._post_pix_preference(body, payment)
+        else:
+            r = self._post_preference(body, payment['idempotency_key'])
         if r.status_code >= 300:
             raise AppError(502, 'mp_error', f'Mercado Pago recusou a criação do checkout (HTTP {r.status_code}).')
         d = r.json()
@@ -140,6 +132,26 @@ class MercadoPagoProvider:
         else:
             self._verify_preference_mode(str(d['id']), str(payment['id']))
         return {'preference_id': d['id'], 'checkout_url': d['init_point']}
+
+    def _post_pix_preference(self, body: dict, payment: dict):
+        """Tenta a preferência mais restrita; a cada HTTP 400 afrouxa um degrau, para não derrubar a venda."""
+        base = body['payment_methods']['excluded_payment_types']
+        narrow = base + [{'id': t} for t in PIX_EXTRA_EXCLUDED_TYPES]
+        # Sem date_of_expiration o código Pix vale 24 h (expiration_date_to só limita a preferência).
+        short = {**body, 'date_of_expiration': (payment['expires_at'] + PIX_EXPIRY_AFTER_HOLD).isoformat(timespec='milliseconds')}
+        attempts = [('', short, narrow)]
+        if not self.allow_account_money:
+            attempts.insert(0, ('-pix-only', short, narrow + [{'id': 'account_money'}]))
+        attempts.append(('-basic', body, base))
+        for number, (suffix, candidate, excluded) in enumerate(attempts, start=1):
+            candidate = {**candidate, 'payment_methods': {**body['payment_methods'], 'excluded_payment_types': excluded}}
+            r = self._post_preference(candidate, payment['idempotency_key'] + suffix)
+            if r.status_code != 400 or number == len(attempts):
+                return r
+            if suffix == '-pix-only':
+                log.warning('Mercado Pago não permitiu excluir o saldo (account_money); o checkout Pix vai oferecê-lo.')
+            else:
+                log.warning('Mercado Pago recusou as restrições extras do checkout Pix; repetindo sem elas.')
 
     def _post_preference(self, body: dict, idempotency_key: str):
         try:

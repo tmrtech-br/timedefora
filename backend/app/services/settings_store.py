@@ -72,6 +72,7 @@ DEFAULTS = {
     'support_tickets_enabled': True,          # abertura de novos chamados (mensagens em chamados abertos continuam)
     'share_button_enabled': False,            # botão Share do controle (compartilhar/transmitir pela conta do console)
     'card_payments_enabled': False,
+    'mp_account_money_enabled': False,        # saldo/cartões salvos do Mercado Pago no checkout Pix
     'payments_live': False,
     'payments_real_since': '',
     'payout_provider': 'manual',              # envio do repasse ao proprietário ('manual' = equipe paga e marca como pago)           # pagamento com cartão (desligado: só Pix, estorno sem custo)

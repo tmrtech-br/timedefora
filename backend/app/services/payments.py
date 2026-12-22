@@ -148,6 +148,7 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
             return {'free': True, 'status': outcome}
         target_provider = active_provider(conn)
         is_live = target_provider == 'mercadopago'
+        allow_account_money = get_settings(conn).get('mp_account_money_enabled') is True
         if not is_live:
             _require_simulated_access(user)
             # Cobrança real ainda pagável: liberar por simulação permitiria cobrar o cliente depois.
@@ -180,6 +181,7 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
                 'expires_at': r['hold_expires_at']})
         if is_live:
             provider.live_authorized = True
+            provider.allow_account_money = allow_account_money
         claim = conn.execute('''update payments set checkout_attempt_until=clock_timestamp() + interval '60 seconds'
                                 where id=%s and status='created'
                                   and (checkout_attempt_until is null or checkout_attempt_until <= clock_timestamp())
