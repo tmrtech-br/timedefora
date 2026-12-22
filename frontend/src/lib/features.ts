@@ -185,3 +185,5 @@ export function useFeaturesState(): FeaturesState & { reload: () => Promise<void
 export function useFeatures(): Features | null {
   return useFeaturesState().data;
 }
+
+// teste temporario do filtro de CI (card 423)
