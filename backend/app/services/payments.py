@@ -151,7 +151,7 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
             _require_simulated_access(user)
             # Cobrança real ainda pagável: liberar por simulação permitiria cobrar o cliente depois.
             if conn.execute("""select 1 from payments where reservation_id=%s and provider='mercadopago'
-                               and provider_environment='live' and status in ('pending','rejected') limit 1""",
+                               and coalesce(provider_environment,'live')='live' and status in ('pending','rejected') limit 1""",
                             (r['id'],)).fetchone():
                 raise conflict('real_checkout_open', 'Há uma cobrança real aberta para esta reserva. '
                                'Aguarde a confirmação ou faça uma nova reserva.')

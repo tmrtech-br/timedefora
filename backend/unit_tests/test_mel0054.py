@@ -140,7 +140,7 @@ def test_checkout_rechecks_after_provider_call():
     def execute(sql, params=()):
         queries.append(sql)
         result = Mock()
-        if 'select * from payments' in sql:
+        if 'from payments' in sql and 'count(*)' not in sql:
             result.fetchone.return_value = None
         elif 'count(*)' in sql:
             result.fetchone.return_value = {'n': 0}
@@ -157,9 +157,10 @@ def test_checkout_rechecks_after_provider_call():
     ns = load('payments.py', ['start_checkout'], {
         'tx': lambda: nullcontext(conn), 'maintenance': Mock(), 'scheduling': scheduling, 'legal': Mock(),
         'timeutil': SimpleNamespace(now=lambda: NOW), 'conflict': lambda code, *a: RuntimeError(code),
-        'get_provider': lambda: provider, 'get_settings': Mock(), 'insert': Mock(return_value={'id': 'p'}),
+        'get_provider': lambda *a: provider, 'get_settings': Mock(), 'insert': Mock(return_value={'id': 'p'}),
         'settings': SimpleNamespace(payment_provider='simulated', mp_env='test'),
         'without_settings_snapshot': nullcontext,
+        'active_provider': lambda conn: 'simulated', '_require_simulated_access': lambda user: None,
     })
     with pytest.raises(RuntimeError, match='checkout_changed'):
         ns['start_checkout'](SimpleNamespace(user_id='u'), 'r', 'pix')

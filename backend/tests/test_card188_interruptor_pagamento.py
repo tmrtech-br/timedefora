@@ -58,7 +58,7 @@ def test_off_on_server_allows_simulated_only_to_administration(world, freeze, mo
     assert response.status_code == 503, response.text
 
     admin, _ = admin_api('c188_admin')
-    admin_rid = reserve(admin, world, 10, 'scheduled', at(2, 10)).json()['id']
+    admin_rid = reserve(admin, world, 10, 'scheduled', at(2, 9, 30)).json()['id']
     response = _checkout(admin, admin_rid)
     assert response.status_code == 200 and response.json()['simulated'] is True, response.text
     response = admin.post(f"/payments/simulated/{response.json()['payment_id']}/notify", json={'outcome': 'approved'})
@@ -105,7 +105,7 @@ def test_activation_says_what_is_missing_without_env_provider(world, freeze, mon
     body = {'value': True, 'reason': 'ativação autorizada'}
     monkeypatch.setattr(settings, attr, '')
     response = admin.put('/admin/settings/payments_live', json=body)
-    assert response.status_code == 409 and label in response.json()['message'], response.text
+    assert response.status_code == 409 and label in response.json()['detail'], response.text
     _live_credentials(monkeypatch)
     response = admin.put('/admin/settings/payments_live', json=body)
     assert response.status_code == 200, response.text
