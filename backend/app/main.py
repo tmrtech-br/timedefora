@@ -30,7 +30,7 @@ from .core.security import consteq, PASSWORD_MAX_LENGTH, PASSWORD_MAX_LENGTH_MES
 from .gamebridge import CONTRACT_VERSION
 from .routers import admin, ai_admin, ai_chat as ai_chat_routes, auth, catalog, console_profiles, db_connections as db_connections_routes, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts, title_suggestions
 from .routers.me import MEDIA_DIR
-from .services import maintenance
+from .services import maintenance, payments
 
 log = logging.getLogger('locaplay')
 
@@ -84,6 +84,7 @@ async def lifespan(app: FastAPI):
                 'origem e CIDR explícitos em AGENT_ENDPOINT_ALLOWLIST no ambiente do backend; '
                 'confirme a configuração antes do rollout. Consulte backend/docs/CONF05_ROLLOUT.md.')
     get_pool()
+    payments.validate_payment_environment()
     if settings.threadpool_max_threads:
         import anyio.to_thread
         anyio.to_thread.current_default_thread_limiter().total_tokens = settings.threadpool_max_threads
