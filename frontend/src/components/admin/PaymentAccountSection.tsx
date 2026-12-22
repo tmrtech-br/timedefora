@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useId, useState } from 'react';
-import { ApiError, put, safeErrorMessage } from '@/lib/api';
+import { ApiError, get, put, safeErrorMessage } from '@/lib/api';
+import { money } from '@/lib/format';
 import type { Me } from '@/lib/types';
 
 export type PaymentAccountData = {
@@ -18,6 +19,12 @@ export type PaymentAccountData = {
   payments_live: boolean;
 };
 
+type Pendencies = {
+  pending_payments: number;
+  open_refunds: number;
+  items: { kind: 'payment' | 'refund'; reservation_code: string; amount_cents: number; status: string; created_at: string }[];
+};
+
 type Props = {
   data: PaymentAccountData | null;
   error: ApiError | Error | null;
@@ -32,6 +39,7 @@ type FieldErrors = {
   reason?: string;
   totpCode?: string;
   confirmed?: string;
+  pending?: string;
 };
 
 function formatDateTime(iso: string | null | undefined): string | null {
@@ -83,6 +91,9 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
   const [topError, setTopError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [pendencies, setPendencies] = useState<Pendencies | null>(null);
+  const [pendingSeen, setPendingSeen] = useState(false);
+  const [pendingLookupFailed, setPendingLookupFailed] = useState(false);
 
   useEffect(() => {
     if (!envTouched && data?.environment && (data.environment === 'test' || data.environment === 'live')) {
@@ -109,6 +120,9 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
     setFormEnv(data?.environment === 'live' ? 'live' : 'test');
     setFieldErrors({});
     setTopError(null);
+    setPendencies(null);
+    setPendingSeen(false);
+    setPendingLookupFailed(false);
     if (!keepNotice) setSavedNotice(null);
   }
 
@@ -119,6 +133,18 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
       window.setTimeout(() => setCopied(false), 1200);
     } catch {
       /* área de transferência indisponível */
+    }
+  }
+
+  // Card 480: o que ficaria preso na conta atual aparece antes da confirmação.
+  async function loadPendencies() {
+    setPendingSeen(false);
+    setPendingLookupFailed(false);
+    try {
+      setPendencies(await get<Pendencies>('/admin/settings/payment-account/pendencies'));
+    } catch {
+      setPendencies(null);
+      setPendingLookupFailed(true);
     }
   }
 
@@ -142,6 +168,7 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
     setSavedNotice(null);
     if (Object.keys(nextErrors).length > 0) return;
     setStep(2);
+    void loadPendencies();
   }
 
   async function handleSubmit() {
@@ -172,6 +199,9 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
     if (!confirmed) {
       nextErrors.confirmed = 'Marque a confirmação antes de salvar as chaves.';
     }
+    if (pendencies?.items.length && !pendingSeen) {
+      nextErrors.pending = 'Confirme que conferiu as pendências antes de trocar.';
+    }
     if (data?.payments_live && formEnv !== 'live') {
       nextErrors.environment = 'Desligue "Pagamentos reais" em Funções antes de selecionar o ambiente Teste.';
     }
@@ -189,6 +219,7 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
         webhook_secret: webhook ? webhook : null,
         totp_code: cleanCode,
         reason: cleanReason,
+        confirm_pending: pendingSeen,
       });
       await onRefresh();
       resetForm(true);
@@ -207,6 +238,9 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
       } else if (apiErr?.code === 'mp_environment_mismatch') {
         errMap.environment = 'Incompatível com o token informado.';
         errMap.accessToken = `A conta do token informado não corresponde ao ambiente ${envText(formEnv)}.`;
+      } else if (apiErr?.code === 'payment_pending_confirmation_required') {
+        void loadPendencies();
+        errMap.pending = 'Há pendências na conta atual. Confira a lista e confirme.';
       } else if (apiErr?.code === 'payments_live_enabled') {
         errMap.environment = 'Desligue "Pagamentos reais" antes de selecionar Teste.';
       }
@@ -582,6 +616,38 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
                         </strong>
                       </li>
                     </ul>
+
+                    {pendingLookupFailed && (
+                      <div className="alert warn" role="alert">
+                        <span aria-hidden="true">⚠</span>
+                        <div>Não foi possível consultar pagamentos e estornos pendentes. <button type="button" className="btn sm" onClick={() => void loadPendencies()}>Tentar de novo</button></div>
+                      </div>
+                    )}
+
+                    {!!pendencies?.items.length && (
+                      <div className="alert warn" role="alert">
+                        <span aria-hidden="true">⚠</span>
+                        <div>
+                          <strong>Há pendências na conta atual do Mercado Pago: {pendencies.pending_payments} pagamento(s) e {pendencies.open_refunds} estorno(s).</strong>
+                          <p style={{ margin: '4px 0' }}>Se o novo token for de outra conta ou de outro ambiente, o sistema deixa de consultar esses pagamentos e de concluir esses estornos. Resolva-os antes, se puder.</p>
+                          <ul style={{ margin: '4px 0', paddingLeft: 18 }}>
+                            {pendencies.items.map((item, i) => (
+                              <li key={i}>
+                                {item.kind === 'payment' ? 'Pagamento pendente' : 'Estorno em aberto'} · reserva {item.reservation_code} · {money(item.amount_cents)} · {formatDateTime(item.created_at)}
+                              </li>
+                            ))}
+                          </ul>
+                          {pendencies.pending_payments + pendencies.open_refunds > pendencies.items.length && (
+                            <p style={{ margin: '4px 0' }}>Mostrando os {pendencies.items.length} mais recentes.</p>
+                          )}
+                          <label className="mp-check-line">
+                            <input type="checkbox" checked={pendingSeen} disabled={saving} onChange={(e) => { setPendingSeen(e.target.checked); setFieldErrors((prev) => ({ ...prev, pending: undefined })); }} />
+                            <span>Conferi as pendências e quero trocar mesmo assim.</span>
+                          </label>
+                          {fieldErrors.pending && <span className="mp-field-err" role="alert">{fieldErrors.pending}</span>}
+                        </div>
+                      </div>
+                    )}
 
                     <div className="mp-mfa-row">
                       <div className={`field ${fieldErrors.reason ? 'invalid' : ''}`}>
