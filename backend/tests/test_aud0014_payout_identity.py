@@ -146,6 +146,7 @@ def test_payout_confirmation_dispatches_after_commit(monkeypatch):
 def test_reset_password_also_locks_user_before_token(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import contextmanager
+    from threading import Event
     from time import monotonic, sleep
     from app.core import security
     from app.core.db import insert
@@ -158,11 +159,15 @@ def test_reset_password_also_locks_user_before_token(monkeypatch):
         insert(conn, 'password_reset_tokens', {'user_id': user['id'], 'token_hash': security.sha256(token),
                                               'expires_at': timeutil.now() + timedelta(minutes=30)})
 
+    reset_pid = []
+    connected = Event()
+
     @contextmanager
     def observed_tx():
         with tx() as conn:
-            conn.execute("set local application_name='aud0014-reset-lock'")
             conn.execute("set local lock_timeout='5s'")
+            reset_pid.append(conn.info.backend_pid)
+            connected.set()
             yield conn
 
     monkeypatch.setattr(auth, 'tx', observed_tx)
@@ -171,9 +176,12 @@ def test_reset_password_also_locks_user_before_token(monkeypatch):
             conn.execute("set local lock_timeout='5s'")
             conn.execute('select id from users where id=%s for update', (user['id'],))
             result = pool.submit(auth.reset_password, token, 'NovaSenhaForte456', 'NovaSenhaForte456')
+            assert connected.wait(5), 'reset não abriu a transação'
+            # pg_blocking_pids lê as travas ao vivo. pg_stat_activity não serve aqui: é um
+            # retrato tirado na primeira leitura e mantido até o fim desta transação.
             deadline = monotonic() + 5
-            while not one(conn, "select 1 from pg_stat_activity where application_name='aud0014-reset-lock' and wait_event_type='Lock' and pg_backend_pid()=any(pg_blocking_pids(pid))"):
-                assert monotonic() < deadline, 'reset não aguardou a trava do usuário'
+            while not one(conn, 'select 1 where pg_backend_pid()=any(pg_blocking_pids(%s))', (reset_pid[0],)):
+                assert not result.done() and monotonic() < deadline, 'reset não aguardou a trava do usuário'
                 sleep(0.01)
                 # A transação guarda o retrato de pg_stat_activity; sem limpar, o laço nunca vê a espera.
                 conn.execute('select pg_stat_clear_snapshot()')
