@@ -32,9 +32,14 @@ env:
 jobs:
   changes:
     name: Arquivos alterados
-    # Só em PR. No push da main este job é pulado e todos os outros rodam completos.
-    if: github.event_name == 'pull_request'
+    # Em PR filtra por arquivo. No push da main só roda com a variável CI_REUSE_PR_RESULT=true (card 423):
+    # dispensa o que um PR verde já testou na mesma árvore. Desligada, este job é pulado e tudo roda completo.
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && vars.CI_REUSE_PR_RESULT == 'true')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     outputs:
       python: ${{ steps.filter.outputs.python }}
       frontend: ${{ steps.filter.outputs.frontend }}
@@ -46,6 +51,10 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -o pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            python3 .github/scripts/ci_reuse.py | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # previous_filename: renomear do backend para a tela também roda o backend.
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
             --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
@@ -204,7 +213,25 @@ jobs:
           RESULT_UNIT: ${{ needs.unit.result }}
           RESULT_INTEGRATION: ${{ needs.integration.result }}
           RESULT_FRONTEND: ${{ needs.frontend.result }}
+          REUSE: ${{ vars.CI_REUSE_PR_RESULT }}
         run: python3 .github/scripts/ci_gate.py
+      # Prova para o push da main: qual árvore esta rodada verde testou (no PR, o merge com a main).
+      - name: Arvore testada
+        id: tree
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          echo "sha=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+          echo "$GITHUB_RUN_ID" > ci-tree.txt
+      - name: Registrar a arvore testada
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-tree-${{ steps.tree.outputs.sha }}
+          path: ci-tree.txt
+          retention-days: 7
+          overwrite: true
       # O resumo no PR só informa: falha nele não muda o resultado do check.
       - uses: actions/download-artifact@v4
         if: ${{ always() && github.event_name == 'pull_request' }}
