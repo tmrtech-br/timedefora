@@ -1,44 +1,55 @@
-"""Card 485: menos idas ao banco e uma conexão por ciclo, sem esconder erros do worker."""
+"""Card 485: menos idas ao banco sem enfraquecer a trava do ciclo nem esconder erros do worker."""
 import logging
-import threading
 
 import pytest
 
 from app import worker
-from app.core import db
 from app.core.db import get_pool, table_exists, tx
-from app.core.db_pool import held_connections
 from app.services import preparation
 
 
-def test_tx_reutiliza_a_conexao_compartilhada_quando_ociosa():
-    with db.shared_connection() as held:
-        with tx() as conn:
-            assert conn is held and held_connections.get() == 1
-            with tx() as nested:                     # já em transação: precisa de outra
-                assert nested is not held
-        with tx() as conn:
-            assert conn is held
-        seen = []
-
-        def other():
-            with tx() as conn:
-                seen.append(conn is held)
-
-        thread = threading.Thread(target=other)
-        thread.start()
-        thread.join()
-        assert seen == [False]
-    assert held_connections.get() == 0
+def _kill(pid):
+    with get_pool().connection() as other:
+        other.execute('select pg_terminate_backend(%s)', (pid,))
 
 
-def test_etapas_do_worker_nao_pegam_segunda_conexao(monkeypatch):
-    with worker._tick_lock() as acquired:
-        assert acquired
-        before = get_pool().get_stats().get('requests_num', 0)
-        with tx() as conn:
-            assert conn.execute('select 1 x').fetchone()['x'] == 1
-        assert get_pool().get_stats().get('requests_num', 0) == before
+def _lock_is_free() -> bool:
+    with get_pool().connection() as conn:
+        free = conn.execute('select pg_try_advisory_lock(%s) ok', (worker.LOCK_KEY,)).fetchone()['ok']
+        if free:
+            conn.execute('select pg_advisory_unlock(%s)', (worker.LOCK_KEY,))
+    return free
+
+
+def test_etapa_que_derruba_a_propria_conexao_nao_solta_a_trava_nem_aborta_o_ciclo(world, monkeypatch):
+    lock_free, refunds = [], []
+
+    def killing_step(conn, n):
+        try:
+            conn.execute('select pg_terminate_backend(pg_backend_pid())')
+        finally:
+            lock_free.append(_lock_is_free())
+
+    monkeypatch.setattr(worker.forced_end, 'end_due', killing_step)
+    monkeypatch.setattr(worker.payments, 'dispatch_refunds', lambda *a, **k: refunds.append(1))
+    out = worker.tick()
+    assert out['end_refunded_sessions_error'] is True
+    assert lock_free == [False] and refunds == [1]
+
+
+def test_perder_a_conexao_da_trava_nao_aborta_o_ciclo(world, monkeypatch, caplog):
+    refunds = []
+
+    def killing_step(conn, n):
+        _kill(conn.execute("select pid from pg_locks where locktype='advisory' and objid=%s and granted",
+                           (worker.LOCK_KEY,)).fetchone()['pid'])
+        return 0
+
+    monkeypatch.setattr(worker.forced_end, 'end_due', killing_step)
+    monkeypatch.setattr(worker.payments, 'dispatch_refunds', lambda *a, **k: refunds.append(1))
+    worker.tick()
+    assert refunds == [1]
+    assert any('worker.lock_lost' in r.getMessage() for r in caplog.records)
 
 
 @pytest.fixture

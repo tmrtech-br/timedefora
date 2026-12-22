@@ -9,10 +9,12 @@ import time
 from contextlib import contextmanager
 from datetime import timedelta
 
+import psycopg
+
 from . import turn
 from .config import settings
 from .core import timeutil
-from .core.db import close_pool, insert, shared_connection, tx
+from .core.db import close_pool, get_pool, insert, tx
 from .core.db_egress import observed
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
@@ -256,14 +258,18 @@ def _console_health(conn, n) -> None:
 
 @contextmanager
 def _tick_lock():
-    # A conexão da trava é reutilizada pelas etapas: o ciclo ocupa uma vaga do pool, não duas.
-    with shared_connection() as conn:
+    # Conexão dedicada à trava: nenhuma etapa a usa, então uma etapa que derrube a própria conexão não solta a trava.
+    with get_pool().connection() as conn:
         acquired = conn.execute('select pg_try_advisory_lock(%s) ok', (LOCK_KEY,)).fetchone()['ok']
         try:
             yield acquired
         finally:
             if acquired:
-                conn.execute('select pg_advisory_unlock(%s)', (LOCK_KEY,))
+                try:
+                    conn.execute('select pg_advisory_unlock(%s)', (LOCK_KEY,))
+                except psycopg.Error as exc:
+                    # Conexão perdida já soltou a trava no servidor; o restante do ciclo (estornos etc.) segue.
+                    log.warning('event=worker.lock_lost type=%s', type(exc).__name__)
 
 
 def _record_step_duration(out: dict, name: str, started: float) -> float:
