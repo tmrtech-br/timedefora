@@ -55,8 +55,7 @@ if (Test-Path -LiteralPath $smtpKeyPath) {
     $env:EMAIL_PROVIDER = 'smtp'
 }
 # Destino do aviso de cota de e-mail; arquivo fora do repositorio (sem ele, vai para o superadmin mais antigo).
-$alertPath = Join-Path $PSScriptRoot 'alert-email.txt'
-if (Test-Path -LiteralPath $alertPath) { $env:ALERT_EMAIL = (Get-Content -LiteralPath $alertPath -Raw).Trim() }
+$env:ALERT_EMAIL = Get-AlertEmail (Join-Path $PSScriptRoot 'alert-email.txt')
 $googleIdPath = Join-Path $PSScriptRoot 'google-client-id.txt'
 $googleSecretPath = Join-Path $PSScriptRoot 'google-client-secret.dpapi'
 if ((Test-Path -LiteralPath $googleIdPath) -and (Test-Path -LiteralPath $googleSecretPath)) {
