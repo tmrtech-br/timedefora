@@ -17,6 +17,7 @@ import time
 from datetime import timedelta
 from functools import wraps
 
+from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
@@ -68,22 +69,27 @@ def require_real_credit(conn, payment) -> None:
 def validate_payment_environment() -> None:
     """Inicialização: recusa subir com pagamentos reais ligados e provedor simulado.
 
-    Credenciais incompletas com o provedor real não derrubam a API: o superadmin precisa dela no ar para
-    corrigi-las pela tela, e checkout/webhook já recusam nesse estado."""
-    with tx() as conn:
-        if not live_mode_on(conn):
-            return
-        if settings.payment_provider != 'mercadopago':
-            raise RuntimeError('Pagamentos reais estão LIGADOS, mas PAYMENT_PROVIDER não é mercadopago. '
-                               'A API não inicia com provedor simulado neste estado: defina PAYMENT_PROVIDER=mercadopago.')
-        try:
-            config = get_effective_mp_config(conn)
-        except PaymentConfigError as exc:
-            log.error('Pagamentos reais ligados com configuração inválida: %s Cobranças serão recusadas.', exc)
-            return
-        if config.environment != 'live' or not config.access_token or not config.webhook_secret:
-            log.error('Pagamentos reais ligados com configuração incompleta (ambiente live, token e segredo do '
-                      'webhook são obrigatórios). Corrija em Pagamentos no painel.')
+    Só recusa quando consegue LER a chave ligada: com o banco fora, a API sobe degradada (as operações de
+    pagamento releem a chave a cada chamada). Credenciais incompletas com o provedor real também não derrubam
+    a API: o superadmin precisa dela no ar para corrigi-las pela tela."""
+    try:
+        with tx() as conn:
+            if not live_mode_on(conn):
+                return
+            if settings.payment_provider != 'mercadopago':
+                raise RuntimeError('Pagamentos reais estão LIGADOS, mas PAYMENT_PROVIDER não é mercadopago. '
+                                   'A API não inicia com provedor simulado neste estado: defina PAYMENT_PROVIDER=mercadopago.')
+            try:
+                config = get_effective_mp_config(conn)
+            except PaymentConfigError as exc:
+                log.error('Pagamentos reais ligados com configuração inválida: %s Cobranças serão recusadas.', exc)
+                return
+            if config.environment != 'live' or not config.access_token or not config.webhook_secret:
+                log.error('Pagamentos reais ligados com configuração incompleta (ambiente live, token e segredo do '
+                          'webhook são obrigatórios). Corrija em Pagamentos no painel.')
+    except DatabaseError as exc:   # inclui PoolTimeout; não registrar a mensagem (pode conter a conexão)
+        log.warning('Banco indisponível na inicialização (%s): pagamentos reais não verificados; a API sobe degradada.',
+                    type(exc).__name__)
 
 
 def _retry_schedule_contention(fn):

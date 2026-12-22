@@ -121,5 +121,6 @@ def test_duplicate_is_marked_before_refund(monkeypatch, profile_resolution):
     monkeypatch.setattr(payments, 'insert', lambda *a, **k: None)
     monkeypatch.setattr(payments, 'audit_event', lambda *a, **k: None)
     monkeypatch.setattr(payments, '_request_refund', lambda *a: actions.append('refund'))
+    monkeypatch.setattr(payments, 'live_mode_on', lambda conn: False)   # pagamentos reais desligados
     payments.apply_status(SimpleNamespace(execute=execute), 'p', 'approved', 'webhook')
     assert actions == ['marked', 'refund']

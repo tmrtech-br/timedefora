@@ -1,6 +1,8 @@
 """CONF-01: com pagamentos reais ligados, o provedor simulado não sobe nem libera reserva."""
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
+from psycopg_pool import PoolTimeout
 
 from app.config import Settings, settings
 from app.core.db import one, tx
@@ -34,6 +36,15 @@ def test_startup_keeps_test_environment_and_refuses_simulated_when_live(world, m
     _go_live()
     with pytest.raises(RuntimeError, match='PAYMENT_PROVIDER=mercadopago'):
         payments.validate_payment_environment()
+
+
+@pytest.mark.parametrize('error', [PoolTimeout('sem conexão'), psycopg.OperationalError('banco fora')])
+def test_startup_stays_up_degraded_when_database_is_down(monkeypatch, caplog, error):
+    def unavailable():
+        raise error
+    monkeypatch.setattr(payments, 'tx', unavailable)
+    payments.validate_payment_environment()
+    assert 'a API sobe degradada' in caplog.text
 
 
 def test_startup_with_real_provider_and_incomplete_credentials_stays_up_and_logs(world, monkeypatch, caplog):

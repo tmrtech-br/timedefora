@@ -50,6 +50,7 @@ def test_approval_waits_for_cancellation_before_locking_payment(monkeypatch):
         return 'needs_resolution'
 
     monkeypatch.setattr(payments.maintenance, 'lock', lambda *a, **kw: None)
+    monkeypatch.setattr(payments, 'live_mode_on', lambda conn: False)   # pagamentos reais desligados
     monkeypatch.setattr(payments, 'insert', lambda conn, table, event: events.append(event))
     monkeypatch.setattr(payments.scheduling, 'confirm_reservation', confirm)
     monkeypatch.setattr(payments, '_request_refund', lambda conn, pid, amount, *args: refunds.append((pid, amount)))

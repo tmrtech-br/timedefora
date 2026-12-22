@@ -145,6 +145,7 @@ async def test_lifespan_closes_pool_when_body_fails(monkeypatch):
     monkeypatch.setattr(settings, 'run_worker', False)
     monkeypatch.setattr(settings, 'validate', lambda: None)
     monkeypatch.setattr(main, 'get_pool', lambda: None)
+    monkeypatch.setattr(main.payments, 'validate_payment_environment', lambda: None)   # sem banco
     monkeypatch.setattr(main, 'close_pool', lambda: events.append('closed'))
     monkeypatch.setattr(main, 'flush_egress_metrics', lambda: events.append('flushed'))
     with pytest.raises(ValueError):
