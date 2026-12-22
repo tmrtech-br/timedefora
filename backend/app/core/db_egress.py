@@ -229,6 +229,8 @@ class EgressConnection(psycopg.Connection):
             return (yield from super()._exec_command(command, result_format))
         failed = False
         result = None
+        # Em pipeline o comando só entra na fila e viaja com a consulta seguinte: sem ida própria (Card 485).
+        queued = getattr(self, '_pipeline', None) is not None
         try:
             result = yield from super()._exec_command(command, result_format)
             return result
@@ -241,7 +243,7 @@ class EgressConnection(psycopg.Connection):
                 verb = parts[0].upper() if parts else b''
                 if isinstance(verb, str):
                     verb = verb.encode('ascii', errors='ignore')
-                counters = Counters(command_cycles=1, errors=int(failed),
+                counters = Counters(command_cycles=int(not queued), errors=int(failed),
                                     transactions_started=int(verb == b'BEGIN'),
                                     transaction_commands=int(verb in (
                                         b'BEGIN', b'COMMIT', b'ROLLBACK', b'SAVEPOINT', b'RELEASE')))
