@@ -98,6 +98,27 @@ test('e-mail pede confirmação e a coluna passa para Sim', async ({ page }) => 
   await expect(page.getByRole('menuitem', { name: 'E-mail' })).toBeDisabled();
 });
 
+test('enquanto o e-mail é enviado o menu da linha fica ocupado, mesmo trocando o filtro', async ({ page }) => {
+  assertNotProduction('card-499');
+  await open(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let sends = 0;
+  await page.route('**/api/admin/streamers/s1/email', async (route) => { sends += 1; await held; await route.fulfill({ json: { ok: true } }); });
+  await action(page, 'Fulana', 'E-mail');
+  await page.getByRole('dialog', { name: 'Enviar e-mail para Fulana?' }).getByRole('button', { name: 'Enviar' }).click();
+  const menu = page.getByRole('button', { name: 'Ações de Fulana' });
+  await expect(menu).toBeDisabled();
+  await expect(page.getByRole('status', { name: 'Enviando e-mail…' })).toBeVisible();
+  await page.getByLabel('Streamer', { exact: true }).selectOption('s2');
+  await expect(menu).toHaveCount(0);
+  await page.getByLabel('Streamer', { exact: true }).selectOption('');
+  await expect(menu).toBeDisabled();
+  release();
+  await expect(menu).toBeEnabled();
+  expect(sends).toBe(1);
+});
+
 test('cadastro novo já abre o cupom ligado ao streamer', async ({ page }) => {
   assertNotProduction('card-499');
   const calls = await open(page);
@@ -142,9 +163,19 @@ test('filtro, pausar, excluir, repasse e decisão de comissão retida', async ({
   await page.getByRole('button', { name: 'Registrar repasse Pix' }).click();
   const pay = page.getByRole('dialog', { name: 'Repasse Pix para Fulana' });
   await expect(pay.getByText('streamer@exemplo.com')).toBeVisible();
+  // a data vem preenchida com hoje, não aceita futuro e vai no envio
+  const date = pay.getByLabel('Data do Pix');
+  const today = await date.inputValue();
+  expect(today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  await expect(date).toHaveAttribute('max', today);
+  await date.fill('2999-01-01');
+  await pay.getByRole('button', { name: 'Marcar como pago' }).click();
+  await expect(page.getByText('Informe a data do Pix, que não pode ser futura.')).toBeVisible();
+  expect(calls.filter((c) => c.path.endsWith('/payouts'))).toHaveLength(0);
+  await date.fill('2026-01-15');
   await pay.getByRole('button', { name: 'Marcar como pago' }).click();
   await expect(pay).toBeHidden();
-  expect(calls.find((c) => c.path.endsWith('/payouts'))!.body).toMatchObject({ expected_amount_cents: 300 });
+  expect(calls.find((c) => c.path.endsWith('/payouts'))!.body).toMatchObject({ expected_amount_cents: 300, paid_on: '2026-01-15' });
   await page.getByRole('dialog', { name: 'Fulana' }).getByRole('button', { name: 'Fechar', exact: true }).click();
 
   await page.getByRole('button', { name: 'Decidir comissão LP-RETIDA' }).click();

@@ -1,12 +1,12 @@
 'use client';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
 import { del, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import AdminHeader from './AdminHeader';
 import { useNewCoupon } from './Coupons';
-import { DataTable, DropdownActions, MultiSelect, need, useAction, useAsk, useConfirm } from './common';
+import { DataTable, DropdownActions, MultiSelect, need, nowLocalInput, useAction, useAsk, useConfirm } from './common';
 
 const PLATFORMS = [
   { value: 'twitch', label: 'Twitch' }, { value: 'youtube', label: 'YouTube' }, { value: 'kick', label: 'Kick' },
@@ -124,17 +124,21 @@ function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: 
   const { run, msg, busy } = useAction();
   // A mesma chave em um novo clique: o servidor não registra o pagamento duas vezes.
   const [key] = useState(newKey);
+  const today = nowLocalInput().slice(0, 10);      // data de Fortaleza, a mesma que o servidor aceita
+  const [paidOn, setPaidOn] = useState(today);
   const [proof, setProof] = useState('');
   const [notes, setNotes] = useState('');
   const pay = () => run(async () => {
+    need(paidOn && paidOn <= today, 'Informe a data do Pix, que não pode ser futura.');
     need(!proof.trim() || proof.trim().toLowerCase().startsWith('https://'), 'Informe o link do comprovante com https://.');
-    await post(`/admin/streamers/${streamer.id}/payouts`, { expected_amount_cents: streamer.available_cents, proof_url: proof.trim() || null, notes: notes.trim(), idempotency_key: key });
+    await post(`/admin/streamers/${streamer.id}/payouts`, { expected_amount_cents: streamer.available_cents, paid_on: paidOn, proof_url: proof.trim() || null, notes: notes.trim(), idempotency_key: key });
     onPaid();
   });
   return <Modal compact title={`Repasse Pix para ${streamer.name}`} onClose={onClose}><div className="stack">
     {msg}
     <p>Faça o Pix de <strong>{money(streamer.available_cents)}</strong> no banco e depois registre aqui.</p>
     <p className="small">Chave Pix: <b>{streamer.pix_key}</b></p>
+    <Field label="Data do Pix" required><input type="date" max={today} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} /></Field>
     <Field label="Link do comprovante (opcional)"><input type="url" maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
     <Field label="Observações (opcional)"><textarea rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
     <button type="button" className="btn primary" disabled={busy} aria-busy={busy} onClick={pay}>{busy ? 'Registrando…' : 'Marcar como pago'}</button>
@@ -216,13 +220,19 @@ export default function Streamers() {
   const [seeing, setSeeing] = useState<string | null>(null);
   const [couponFor, setCouponFor] = useState<{ id: string; name: string } | null>(null);
   const [version, setVersion] = useState(0);
+  // Fica na tela (e não no menu) para a linha continuar ocupada mesmo se o filtro redesenhar a grade.
+  const [sending, setSending] = useState<string[]>([]);
+  const inFlight = useRef(new Set<string>());
   const reload = () => { void all.reload(); void list.reload(); void held.reload(); };
   const done = (message: string) => { reload(); void page.run(async () => {}, message); };
 
   const sendEmail = async (s: Streamer) => {
     const ok = await confirm({ title: `Enviar e-mail para ${s.name}?`, confirm: 'Enviar', compact: true,
       message: `As boas-vindas, o cupom, a comissão, as regras de recebimento e as artes vão para ${s.email}.${s.email_sent_at ? ` Já houve um envio em ${dateTime(s.email_sent_at)}.` : ''}` });
-    if (ok) await page.run(async () => { await post(`/admin/streamers/${s.id}/email`, {}); reload(); }, 'E-mail enviado.');
+    if (!ok || inFlight.current.has(s.id)) return;
+    inFlight.current.add(s.id); setSending((ids) => [...ids, s.id]);
+    try { await page.run(async () => { await post(`/admin/streamers/${s.id}/email`, {}); reload(); }, 'E-mail enviado.'); }
+    finally { inFlight.current.delete(s.id); setSending((ids) => ids.filter((id) => id !== s.id)); }
   };
   const remove = async (s: Streamer) => {
     const reason = await ask({ title: `Excluir ${s.name}?`, label: 'Motivo da exclusão', danger: true, confirm: 'Excluir',
@@ -269,7 +279,7 @@ export default function Streamers() {
         ['Usados / disponíveis', (s) => couponsUsage(s)],
         ['A receber', (s) => money(s.receivable_cents)],
         ['E-mail', (s) => <span className={`pill ${s.email_sent ? 'green' : ''}`} title={s.email_sent_at ? `Enviado em ${dateTime(s.email_sent_at)}` : undefined}>{s.email_sent ? 'Sim' : 'Não'}</span>],
-        ['', (s) => <DropdownActions label={`Ações de ${s.name}`} actions={[
+        ['', (s) => <DropdownActions label={`Ações de ${s.name}`} loading={sending.includes(s.id)} loadingLabel="Enviando e-mail…" actions={[
           { id: 'view', label: 'Ver', execute: () => setSeeing(s.id) },
           { id: 'edit', label: 'Editar', execute: () => setForm({ editing: s }) },
           { id: 'email', label: 'E-mail', disabled: !s.email || !s.has_active_coupon, execute: () => { void sendEmail(s); } },
