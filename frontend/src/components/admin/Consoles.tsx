@@ -1095,7 +1095,7 @@ export default function Consoles({ registration = false }: { registration?: bool
             <span className={`pill ${cb.psapp_ready ? 'green' : 'amber'}`} title={CLOUD_STATUS_LABEL[cb.status]}>{cb.psapp_ready ? 'Vinculada' : 'Sem vínculo'}</span>
           </div>;
         }], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos', (r) => <button type="button" className="btn sm console-games" aria-label={`Visualizar jogos cadastrados em ${String(r.name)}`}
-          onClick={() => setGamesOf(r as unknown as AdminConsole)}>Visualizar jogos cadastrados</button>],
+          title="Visualizar jogos cadastrados" onClick={() => setGamesOf(r as unknown as AdminConsole)}>Jogos cad.</button>],
         ['Ações', (r) => {
           const actions: DropdownActionItem[] = [
 
