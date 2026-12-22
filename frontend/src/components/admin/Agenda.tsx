@@ -11,7 +11,7 @@ import { DataTable, DropdownActions, fromLocalInput, NewRecord, toLocalInput, us
 
 type Ev = { id: string; console_id: string; starts_at: string; ends_at: string; title: string; kind: 'assignment' | 'reservation' | 'blackout'; status?: string; cancel_requested?: boolean };
 type Cal = { consoles: { id: string; code: string; name: string; status: string; is_published: boolean }[]; events: Ev[] };
-type A = { id: string; console_name: string; game_title: string; starts_at: string; ends_at: string; recurrence_group_id: string | null; notes: string };
+type A = { id: string; console_name: string; game_title: string; starts_at: string; ends_at: string; recurrence_group_id: string | null; notes: string; owner_console?: boolean };
 type Dialog = { kind: 'end'; a: A; ends_at: string; reason: string } | { kind: 'cancel'; a: A; refund: boolean; reason: string };
 
 const KIND_LABEL: Record<Ev['kind'], string> = { assignment: 'Jogo vinculado', reservation: 'Reserva', blackout: 'Manutenção/bloqueio' };
@@ -191,11 +191,11 @@ export default function Agenda() {
         <DataTable limit={5} rows={assigns.data ? groups.flatMap(([day, rows]) => rows.map((row) => ({ ...row, day }))) : null}
           error={assigns.error?.message} empty="Nenhum vínculo futuro." cols={[
             ['Dia', (r) => r.day], ['Console', (r) => r.console_name], ['Jogo', (r) => r.game_title],
-            ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
+            ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => <>{dateTime(r.ends_at)}{r.owner_console && <small className="dim" style={{ display: 'block' }}>definido pelo proprietário</small>}</>],
             ['Duração', (r) => minutesLabel(mins(r.starts_at, r.ends_at))],
             ['Recorrência', (r) => r.recurrence_group_id ? 'recorrente' : 'única'],
             ['Ações', (r) => <DropdownActions label={`Ações do vínculo de ${r.game_title}`} actions={[
-              { id: 'end', label: 'Alterar fim', execute: () => { setDlgErr(''); setDlg({ kind: 'end', a: r, ends_at: toLocalInput(r.ends_at), reason: '' }); } },
+              { id: 'end', label: r.owner_console ? 'Alterar fim (definido pelo proprietário)' : 'Alterar fim', disabled: r.owner_console, execute: () => { setDlgErr(''); setDlg({ kind: 'end', a: r, ends_at: toLocalInput(r.ends_at), reason: '' }); } },
               { id: 'cancel', label: 'Cancelar', execute: () => { setDlgErr(''); setDlg({ kind: 'cancel', a: r, refund: false, reason: '' }); } },
             ]} />],
           ]} />
