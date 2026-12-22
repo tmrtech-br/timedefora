@@ -150,3 +150,32 @@ def test_recusa_antes_da_apuracao_existir_tambem_retem(world, freeze):
     with tx() as conn:
         owner_settlements.refresh(conn, rid)
         assert one(conn, 'select status from owner_settlements where reservation_id=%s', (rid,))['status'] == 'held'
+
+
+def test_recusa_parcial_em_apuracao_ja_elegivel_retem_ate_o_admin_liberar(world, freeze, monkeypatch):
+    admin, _ = admin_api('adm482p', role='admin')
+    _, _, rid, st = _make_held_real_session(world, freeze, 'c482parcial', end_reason='time_up')
+    with tx() as conn:
+        owner_payouts.schedule_due(conn, at(9, 9))
+        assert _status(st['id'])['status'] == 'eligible'
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        payments._request_refund(conn, p['id'], p['amount_cents'] // 2, 'Cortesia', None)
+
+    class Recusa:
+        def refund(self, *args):
+            raise AppError(502, 'mp_refund_error', 'Estorno recusado em teste.')
+
+    monkeypatch.setattr(settings, 'mp_env', 'live')
+    monkeypatch.setattr(payments, 'get_provider', lambda *a, **kw: Recusa())
+    assert _status(st['id'])['status'] == 'eligible'
+    payments.dispatch_refunds(p['id'])
+    state = _status(st['id'])
+    assert state['status'] == 'held' and 'recusado' in state['hold_reason'].lower(), state
+    with tx() as conn:
+        owner_settlements.refresh(conn, rid)
+        assert one(conn, """select count(*) n from owner_payouts where settlement_id=%s
+                            and status<>'cancelled'""", (st['id'],))['n'] == 0
+    item = _item(admin, st['id'])
+    assert item['cause'] == 'failed_refund' and item['can_release'], item
+    r = _release(admin, item)
+    assert r.status_code == 200 and r.json()['settlement']['status'] == 'eligible', r.text

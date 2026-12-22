@@ -437,7 +437,7 @@ def test_failed_refund_recalculates_owner_settlement(monkeypatch):
                 return SimpleNamespace(fetchone=lambda: {'id': 'rf-1'})
             return SimpleNamespace(fetchone=lambda: None)
 
-    monkeypatch.setattr(payments.owner_settlements, 'refresh', lambda conn, rid: events.append(('refresh', rid)))
+    monkeypatch.setattr(payments.owner_settlements, 'refresh', lambda conn, rid, **kw: events.append(('refresh', rid)))
     monkeypatch.setattr(payments, 'audit_event', lambda conn, action, *a, **k: events.append(('audit', action)))
     payments._hold_reversed_refund(
         FakeConn(),

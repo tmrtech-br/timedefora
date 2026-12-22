@@ -662,7 +662,7 @@ def _dispatch_refund(refund_id):
                  error.message, rf['id'], rf['attempt_until']),
             ).fetchone()
             if error.code == 'mp_refund_error' and updated:
-                owner_settlements.refresh(conn, p['reservation_id'])
+                owner_settlements.refresh(conn, p['reservation_id'], refund_refused=True)
                 if reservation and reservation['status'] == 'needs_resolution':
                     conn.execute("""update reservations set resolution_notes=%s
                         where id=%s and status='needs_resolution'""",

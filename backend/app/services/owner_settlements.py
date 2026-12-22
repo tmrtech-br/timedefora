@@ -157,7 +157,7 @@ def _compute_outcome(reservation, session, incidents: list[dict], pending_cancel
     return base, amount, status, hold_reason
 
 
-def refresh(conn, reservation_id) -> None:
+def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
     reservation = one(conn, '''
         select * from reservations
         where id=%s and owner_user_id is not null for update
@@ -211,8 +211,8 @@ def refresh(conn, reservation_id) -> None:
     share = reservation['owner_share_bps']
     base, amount, status, hold_reason = _compute_outcome(
         reservation, session, incidents, pending_cancel, bool(payment), refunded, released_causes,
-        # Apuração já elegível não é puxada de volta por recusa de estorno (comportamento anterior).
-        (not previous or previous['status'] != 'eligible')
+        # Apuração já elegível só é retida no momento da recusa; recálculos não reavaliam falhas antigas.
+        (refund_refused or not previous or previous['status'] != 'eligible')
         and bool(_uncovered_failed_refunds(conn, reservation_id, released_causes)))
     if previous and previous['status'] == status and previous['owner_cents'] == amount and previous.get('hold_reason') == hold_reason:
         owner_payouts.cancel_stale(conn, settlement_id=previous['id'])
