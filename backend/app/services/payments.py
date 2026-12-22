@@ -340,6 +340,7 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
             r = {**r, 'status': _close_reversed_reservation(
                 conn, r, 'refunded' if new_status == 'refunded' else 'cancelled', f'Pagamento {new_status} no provedor')}
         if not p['is_duplicate']:
+            _close_rescheduled_reservations(conn, p['reservation_id'], new_status)
             forced_end.sync(conn, p['reservation_id'], 'provider')   # Card 475: partida conectada encerra em 1 minuto
         owner_settlements.refresh(conn, r['id'])      # AUD-0003: o repasse não pode seguir com pagamento revertido
         audit_event(conn, f'payment.{new_status}', 'payments', p['id'])
@@ -476,6 +477,18 @@ def _close_reversed_reservation(conn, r, new_status: str, reason: str) -> str:
     scheduling.release_reservation(conn, r, new_status, reason)
     after_commit(conn, lambda: console_power.standby_after_cancel(r['console_id'], r['id']))
     return new_status
+
+
+def _close_rescheduled_reservations(conn, reservation_id, payment_status: str) -> None:
+    """Card 483: a reserva remarcada é paga pela de origem. Revertido o pagamento, a ainda não conectada cai junto."""
+    rows = conn.execute("""with recursive tree as (
+            select id from reservations where rescheduled_from=%s
+            union select r.id from reservations r join tree t on r.rescheduled_from=t.id)
+        select * from reservations where id in (select id from tree)
+            and status in ('pending_payment','confirmed','active') order by id for update""", (reservation_id,)).fetchall()
+    for r in rows:
+        _close_reversed_reservation(conn, r, 'refunded' if payment_status == 'refunded' else 'cancelled',
+                                    f'Pagamento {payment_status} no provedor (reserva remarcada)')
 
 
 def dispatch_refunds(payment_id=None, *, limit=20):
@@ -625,8 +638,6 @@ def _dispatch_refund(refund_id):
             ).fetchone()
             if error.code == 'mp_refund_error' and updated:
                 owner_settlements.refresh(conn, p['reservation_id'])
-                if reservation and not p.get('is_duplicate'):
-                    forced_end.sync(conn, p['reservation_id'], 'refund_rejected', rf.get('requested_by'))
                 if reservation and reservation['status'] == 'needs_resolution':
                     conn.execute("""update reservations set resolution_notes=%s
                         where id=%s and status='needs_resolution'""",

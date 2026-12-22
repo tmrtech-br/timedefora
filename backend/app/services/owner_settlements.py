@@ -71,6 +71,17 @@ def _has_pending_cancel(conn, reservation_id) -> bool:
     ''', (reservation_id,)).fetchall())
 
 
+def _has_open_full_refund(conn, reservation_id) -> bool:
+    """Mesmo critério de payments.full_refund_pending: estornos comprometidos somam o total e falta confirmação."""
+    return bool(conn.execute('''select 1 from payments p join refunds rf on rf.payment_id=p.id
+        where p.reservation_id=%s and not p.is_duplicate and p.status='approved'
+          and rf.status in ('requested','processing','completed')
+        group by p.id, p.amount_cents
+        having sum(rf.amount_cents) >= p.amount_cents
+           and sum(case when rf.status in ('requested','processing') then 1 else 0 end) > 0''',
+        (reservation_id,)).fetchall())
+
+
 def _compute_outcome(reservation, session, incidents: list[dict], pending_cancel: bool,
                      payment: bool, refunded: int, released_causes: set[str]) -> tuple[int, int, str, str | None]:
     base = settlement_base(reservation)
@@ -164,7 +175,8 @@ def refresh(conn, reservation_id) -> None:
         select resolved_at, owner_fault, owner_approved_cents from service_incidents
         where reservation_id=%s
     ''', (reservation_id,))
-    pending_cancel = _has_pending_cancel(conn, reservation_id)
+    # Card 483: estorno total pedido e ainda sem resposta do provedor retém a apuração até a confirmação.
+    pending_cancel = _has_pending_cancel(conn, reservation_id) or _has_open_full_refund(conn, reservation_id)
     payment = one(conn, '''
         select 1 from payments where reservation_id=%s and not is_duplicate and status='approved'
     ''', (reservation_id,))

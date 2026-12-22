@@ -34,6 +34,7 @@ def test_webhook_reversal_only_releases_when_no_valid_payment(monkeypatch, statu
     monkeypatch.setattr(payments.scheduling, 'release_reservation', lambda *a: releases.append(a))
     monkeypatch.setattr(payments, 'after_commit', lambda *a: None)
     monkeypatch.setattr(payments.forced_end, 'sync', lambda *a, **k: None)   # banco simulado: sem sessões
+    monkeypatch.setattr(payments, '_close_rescheduled_reservations', lambda *a: None)   # sem reserva remarcada
     payments.apply_status(SimpleNamespace(execute=execute), 'p', status, 'webhook')
     assert bool(releases) is not duplicate
 
