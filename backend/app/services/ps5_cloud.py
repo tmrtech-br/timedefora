@@ -9,7 +9,7 @@ from psycopg import IntegrityError
 from psycopg.errors import DeadlockDetected, SerializationFailure
 
 from ..core import security
-from ..core.db import all_, audit_event, one, tx
+from ..core.db import all_, audit_event, one, table_exists, tx
 from ..core.errors import AppError, conflict, not_found, unprocessable
 from . import ps5_cloud_discovery as discovery
 from .profile_policy import normalize_account
@@ -23,6 +23,10 @@ log = logging.getLogger(__name__)
 
 def _table_exists(conn) -> bool:
     """Compatível com PostgreSQL (produção/CI) e esquemas mínimos de testes unitários."""
+    return table_exists(conn, 'ps5_cloud_bindings', lambda: _probe_table(conn))
+
+
+def _probe_table(conn) -> bool:
     try:
         row = conn.execute("select to_regclass('public.ps5_cloud_bindings') tbl").fetchone()
         return bool(row and row.get('tbl'))

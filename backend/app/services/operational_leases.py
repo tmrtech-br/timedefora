@@ -11,7 +11,7 @@ from datetime import timedelta
 from ..core import security, timeutil
 from ..core.context import actor_id_var
 from psycopg.types.json import Jsonb
-from ..core.db import one, tx
+from ..core.db import one, table_exists, tx
 from ..core.errors import conflict
 from .settings_store import get_settings
 
@@ -77,7 +77,7 @@ def cleanup_preparation(generation, reservation_id):
     from ..gamebridge.contract import AdapterError
 
     with tx() as conn:
-        if not one(conn, "select to_regclass('public.operational_leases') ledger")['ledger']:
+        if not _ledger_exists(conn):
             return True
         candidates = _preparation_candidates(conn, generation=generation, reservation_id=reservation_id)
         if not candidates:
@@ -110,7 +110,7 @@ def recover_preparations(console_id=None):
         _next_preparation_recovery = time.monotonic() + 30
     try:
         with tx() as conn:
-            if not one(conn, "select to_regclass('public.operational_leases') ledger")['ledger']:
+            if not _ledger_exists(conn):
                 return True
             pending = _preparation_candidates(conn, console_id)
         recovered = True
@@ -144,7 +144,7 @@ def cleanup_diagnostic(run_id):
     from ..gamebridge.contract import AdapterError
 
     with tx() as conn:
-        if not one(conn, "select to_regclass('public.operational_leases') ledger")['ledger']:
+        if not _ledger_exists(conn):
             return True
         lease = one(conn, '''select l.* from operational_leases l
             join console_diagnostic_runs d on d.id=l.diagnostic_run_id
@@ -182,7 +182,7 @@ def recover_diagnostics(console_id=None):
             return True
         _next_diagnostic_recovery = time.monotonic() + 30
     with tx() as conn:
-        if not one(conn, "select to_regclass('public.operational_leases') ledger")['ledger']:
+        if not _ledger_exists(conn):
             return True
         pending = conn.execute('''select l.diagnostic_run_id from operational_leases l
             join console_diagnostic_runs d on d.id=l.diagnostic_run_id
@@ -211,7 +211,7 @@ def recover_orphans(console_id=None, *, waiting_reservation_id=None):
     from ..gamebridge.contract import AdapterError
 
     with tx() as conn:
-        if not one(conn, "select to_regclass('public.operational_leases') ledger")['ledger']:
+        if not _ledger_exists(conn):
             return True
         pending = conn.execute('''select l.* from operational_leases l
             where l.released_at is null and l.expires_at<=clock_timestamp()
@@ -255,6 +255,11 @@ def recover_orphans(console_id=None, *, waiting_reservation_id=None):
     return recovered
 
 
+def _ledger_exists(conn) -> bool:
+    return table_exists(conn, 'operational_leases', lambda: bool(
+        one(conn, "select to_regclass('public.operational_leases') ledger")['ledger']))
+
+
 def _envelope(row):
     return {k: str(row[k]) if k in ('console_id', 'agent_id') else row[k]
             for k in ('generation', 'console_id', 'agent_id', 'binding', 'resources')} | {
@@ -269,8 +274,8 @@ def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
     """
     with tx() as conn:
         enabled = get_settings(conn).get('ps5_psn_enabled') is True
-        ledger = one(conn, "select to_regclass('public.operational_leases') ledger")
-        if not ledger['ledger']:
+        ledger = _ledger_exists(conn)
+        if not ledger:
             if enabled:
                 raise _busy('operation_storage_unavailable')
             return None

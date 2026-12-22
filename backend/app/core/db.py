@@ -173,6 +173,19 @@ def _tx_guard_sql(idle_ms: int | None, lock_ms: int | None) -> tuple[str, list[s
     return sql_parts, params
 
 
+def table_exists(conn, table: str, probe: Callable[[], bool]) -> bool:
+    """Tabelas vêm de migrations e não somem em execução: guarda só o "existe", por conexão, e poupa uma ida."""
+    known = getattr(conn, '_tdf_tables', None)
+    if isinstance(known, set) and table in known:
+        return True
+    found = probe()
+    if found:
+        if not isinstance(known, set):
+            known = conn._tdf_tables = set()
+        known.add(table)
+    return found
+
+
 @contextmanager
 def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
        exclusive_lifecycle: bool = False, idle_timeout_ms: int | None = None,
