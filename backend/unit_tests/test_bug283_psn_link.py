@@ -102,6 +102,7 @@ def test_login_agent_rejection_does_not_change_browser_session(monkeypatch, agen
     app.include_router(psn_accounts.router)
     app.add_exception_handler(AppError, app_error)
     app.dependency_overrides[psn_accounts.ADMIN] = lambda: object()
+    app.dependency_overrides[psn_accounts._deny_owner_account] = lambda: None   # sem banco: posse é testada na integração
     monkeypatch.setattr(psn_accounts, '_ready_account', lambda *args: (
         {'label': 'teste'}, ('https://agent.invalid', 'ficticio')))
     transport = httpx.MockTransport(lambda request: httpx.Response(
