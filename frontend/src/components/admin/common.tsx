@@ -264,7 +264,7 @@ export function MultiSelect({ options, value, onChange, placeholder = 'Selecione
 }
 
 type AskOpts = { title: string; label: string; message?: React.ReactNode; confirm?: string; danger?: boolean; minLength?: number;
-  defaultValue?: string; placeholder?: string; inputMode?: 'text' | 'decimal'; validate?: (v: string) => string | null };
+  defaultValue?: string; placeholder?: string; inputMode?: 'text' | 'decimal'; validate?: (v: string) => string | null; compact?: boolean };
 
 /** Diálogo do sistema para pedir um texto (motivo, observação, valor) — substitui o prompt() do navegador.
  *  Uso: const [ask, askDialog] = useAsk(); const motivo = await ask({...}); if (motivo === null) return; e renderize {askDialog}. */
@@ -283,7 +283,7 @@ export function useAsk(): [(o: AskOpts) => Promise<string | null>, React.ReactNo
     close(v);
   };
   const dialog = state ? (
-    <Modal title={state.o.title} onClose={() => close(null)}>
+    <Modal title={state.o.title} compact={state.o.compact} onClose={() => close(null)}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         {state.o.message && <div className="small muted">{state.o.message}</div>}
         <Field label={state.o.label} required error={err || undefined}>

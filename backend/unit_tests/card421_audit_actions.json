@@ -163,6 +163,8 @@
     "reservation.needs_resolution": 7,
     "reservation.rescheduled": 7,
     "session.admin_terminated": 7,
+    "session.refund_end_cancelled": 3,
+    "session.refund_end_scheduled": 3,
     "settings.changed": 7,
     "spectator.preference": 0,
     "support.owner_terms_read": 3,

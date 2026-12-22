@@ -187,6 +187,7 @@ def test_webhook_during_cancellation(postgres, monkeypatch, cancel_as_admin):
 
 def test_refund_completion_during_admin_cancellation(postgres, monkeypatch):
     monitor, transaction = postgres
+    monitor.execute('alter table game_sessions add column id uuid, add column forced_end_at timestamptz')
     rid, pid, refund_id, uid = uuid4(), uuid4(), uuid4(), uuid4()
     monitor.execute(
         "insert into reservations (id, user_id, game_id, console_id, status, code) values (%s,%s,1,1,'needs_resolution','TESTE')",

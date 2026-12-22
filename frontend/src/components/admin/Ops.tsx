@@ -3,12 +3,14 @@ import LimitedScroll from '@/components/LimitedScroll';
 import { useEffect, useRef, useState } from 'react';
 import { Empty, ErrorBox, Field, Loading, Modal, StatusPill, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
-import { patch, post } from '@/lib/api';
+import { toast } from '@/components/Toaster';
+import { ApiError, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
 import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
-import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, useAction, useAsk, useDelete } from './common';
+import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, useAction, useAsk, useConfirm, useDelete } from './common';
+import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
 
 type R = Record<string, unknown>;
 const INPUT_LABEL: Record<string, string> = { gamepad: 'Controle', keyboard_mouse: 'Teclado e mouse' };
@@ -199,6 +201,7 @@ export function Sessions() {
   const [ask, askDialog] = useAsk();
   const [i, setI] = useState({ description: '', kind: 'other', reservationId: '' });
   const [res, setRes] = useState<{ id: string; label: string; compensation: string; notes: string; ownerRental: boolean; fault: string; ownerCents: string } | null>(null);
+  const [confirm, confirmDialog] = useConfirm();
   return (
     <div className="stack">
       <AdminHeader eyebrow="Operação" title="Sessões ativas e incidentes" />
@@ -306,20 +309,29 @@ export function Sessions() {
                 const ok = await run(async () => {
                   need(!res.ownerRental || res.fault, 'Informe a causa do incidente.');
                   need((!res.ownerRental && res.compensation === 'none') || res.notes.trim().length >= 5, 'Justifique a decisão (mínimo 5 caracteres).');
-                  const result = await post<{ ok: boolean; message?: string }>(`/admin/incidents/${res.id}/resolve`, {
+                  const send = (confirmed: boolean) => post<{ ok: boolean; message?: string }>(`/admin/incidents/${res.id}/resolve`, {
                     compensation: res.compensation, compensation_notes: res.notes.trim(),
                     owner_fault: res.fault || null,
                     owner_approved_cents: res.fault === 'console' && res.ownerCents ? Number(res.ownerCents) : null,
+                    confirm_active_session: confirmed,
                   });
+                  let result: { ok: boolean; message?: string };
+                  try { result = await send(false); }
+                  catch (e) {
+                    if (!(e instanceof ApiError) || e.code !== NEEDS_CONFIRMATION) throw e;
+                    if (!await confirm({ ...LIVE_REFUND, message: <LiveRefundNotice session={e.data.session as LiveSession} justification={res.notes.trim()} /> })) return false;
+                    result = await send(true);
+                  }
                   need(result.ok, result.message || 'O incidente permanece aberto.');
                   inc.reload(); all.reload(); return true;
-                }, 'Incidente resolvido.');
-                if (ok) setRes(null);
+                });
+                if (ok) { toast('ok', 'Incidente resolvido.'); setRes(null); }
               }}>Resolver incidente</button>
               <button className="btn" onClick={() => setRes(null)}>Voltar</button>
             </div>
           </div>
         </Modal>)}
+      {confirmDialog}
     </div>
   );
 }

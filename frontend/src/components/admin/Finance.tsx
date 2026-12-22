@@ -6,11 +6,13 @@ import { useState } from 'react';
 import { BadgePercent, CalendarRange, Clock3, CreditCard, Gamepad2, Monitor, ReceiptText, RotateCcw, ShieldAlert, TrendingUp, UserX, Wallet } from 'lucide-react';
 import { BarList, Donut, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from './charts';
 import { Alert, StatusPill } from '@/components/ui';
-import { get, post } from '@/lib/api';
+import { toast } from '@/components/Toaster';
+import { ApiError, get, post } from '@/lib/api';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money, PAYMENT_STATUS } from '@/lib/format';
 import { DataTable, DropdownActions, useAction, useAsk } from './common';
+import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
 
 type R = Record<string, unknown>;
 type Sum = { daily?: { day: string; gross_cents: number; refunds_cents: number }[]; payments_by_status?: { status: string; count: number; amount_cents: number }[];
@@ -139,7 +141,7 @@ export default function Finance() {
         </>;
       })()}
       <section className="card"><h2>Pagamentos</h2><DataTable limit={5} rows={pays.data} error={pays.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Usuário', (r) => String(r.username)],
-        ['Provedor', (r) => label_of(PROVIDER, r.provider)], ['Valor', (r) => money(Number(r.amount_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={PAYMENT_STATUS} />],
+        ['Provedor', (r) => label_of(PROVIDER, r.provider)], ['Valor', (r) => money(Number(r.amount_cents))], ['Status', (r) => <><StatusPill status={String(r.status)} map={PAYMENT_STATUS} />{r.live_session ? <>{' '}<span className="pill amber">{(r.live_session as LiveSession).forced_end_at ? 'Encerrando' : 'Em partida'}</span></> : null}</>],
         ['', (r) => r.status === 'approved' || r.provider === 'mercadopago' ? <DropdownActions label={`Ações do pagamento ${String(r.reservation_code)}`} actions={[
           ...(r.status === 'approved' ? [{ id: 'refund', label: 'Reembolsar', execute: async () => {
             const max = Number(r.amount_cents) / 100;
@@ -147,8 +149,36 @@ export default function Finance() {
               defaultValue: max.toFixed(2).replace('.', ','), confirm: 'Continuar', message: `Pago: ${money(Number(r.amount_cents))}. O reembolso integral cancela a reserva ainda não usada. Para reembolso parcial, informe um valor menor.`,
               validate: (x) => { const n = Number(x.replace(',', '.')); return !Number.isFinite(n) || n <= 0 ? 'Informe um valor maior que zero.' : n > max ? `O máximo é ${money(Number(r.amount_cents))}.` : null; } });
             if (v === null) return;
-            const reason = await ask({ title: 'Motivo do reembolso', label: 'Motivo (registrado na auditoria)', danger: true, confirm: `Reembolsar R$ ${v}` });
-            if (reason) { const intent_id = crypto.randomUUID(); run(async () => { await post(`/admin/payments/${r.id}/refund`, { amount_cents: Math.round(Number(v.replace(',', '.')) * 100), reason, intent_id }); pays.reload(); refunds.reload(); }, 'Reembolso processado.'); }
+            const cents = Math.round(Number(v.replace(',', '.')) * 100);
+            const partial = cents + Number(r.refunded_cents || 0) < Number(r.amount_cents);
+            const live = !partial && r.live_session && !(r.live_session as LiveSession).forced_end_at
+              ? { ...(r.live_session as LiveSession), username: String(r.username), code: String(r.reservation_code) } : null;
+            const askReason = (session: LiveSession | null, previous = '') => ask(session
+              ? { ...LIVE_REFUND, label: 'Motivo (registrado na auditoria)', defaultValue: previous, message: <LiveRefundNotice session={session} amount={`${money(cents)} (integral)`} /> }
+              : { title: 'Motivo do reembolso', label: 'Motivo (registrado na auditoria)', danger: true, confirm: `Reembolsar R$ ${v}`,
+                message: partial && r.live_session ? 'Reembolso parcial: a partida em andamento continua.' : undefined });
+            const reason = await askReason(live);
+            if (!reason) return;
+            const intent_id = crypto.randomUUID();
+            let done = '';
+            await run(async () => {
+              const send = (why: string, confirmed: boolean) => post<{ status: string }>(`/admin/payments/${r.id}/refund`, { amount_cents: cents, reason: why, intent_id, confirm_active_session: confirmed });
+              let ending: LiveSession | null = live;
+              let result: { status: string };
+              try { result = await send(reason, Boolean(live)); }
+              catch (e) {
+                // A partida começou depois que a tabela foi carregada.
+                if (!(e instanceof ApiError) || e.code !== NEEDS_CONFIRMATION) throw e;
+                ending = e.data.session as LiveSession;
+                const again = await askReason(ending, reason);
+                if (!again) return;
+                result = await send(again, true);
+              }
+              pays.reload(); refunds.reload();
+              if (result.status === 'failed') throw new Error(ending ? 'O provedor recusou o estorno; a partida continua.' : 'O provedor recusou o estorno.');
+              done = ending ? `Reembolso processado. O jogador foi avisado; a sessão de ${ending.username} encerra em 1 minuto.` : 'Reembolso processado.';
+            });
+            if (done) toast('ok', done);
           } }] : []),
           ...(r.provider === 'mercadopago' ? [{ id: 'reconcile', label: 'Conciliar', execute: () => run(async () => { await post(`/admin/payments/${r.id}/reconcile`); pays.reload(); }, 'Conciliado.') }] : []),
         ]} /> : null]]} /></section>

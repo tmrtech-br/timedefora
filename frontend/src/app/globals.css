@@ -1648,3 +1648,17 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .end-session-content { text-align: center; }
 .end-session-icon { display: grid; place-items: center; width: 58px; height: 58px; margin: 0 auto; border-radius: 50%; color: #ff6b7d; background: #3a1620; }
 .end-session-content .row { justify-content: center; }
+
+/* Card 475: estorno integral com partida em andamento. */
+.refund-live { display: grid; gap: 4px; font-size: 13px; }
+.refund-live-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px; }
+.refund-live-row b { color: var(--text); overflow-wrap: anywhere; }
+.forced-end { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(255, 75, 92, .6); background: rgba(120, 10, 30, .45); color: #ffd5d9; }
+.forced-end b { display: block; font-size: 15px; color: #fff; }
+.forced-end-count { margin-left: auto; font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; }
+/* Dentro da imagem, só em tela cheia: fora dela o aviso de cima já aparece. */
+.player > .forced-end { display: none; }
+.play-area:fullscreen .player > .forced-end, .play-area.mobile-full .player > .forced-end { display: flex; position: absolute; left: 12px; right: 12px; top: 12px; z-index: 30; background: rgba(60, 6, 18, .92); pointer-events: none; }
+@media (max-width: 600px) {
+  .forced-end { gap: 8px; padding: 8px 10px; font-size: 12px; } .forced-end b { font-size: 13px; } .forced-end-count { font-size: 22px; }
+}
