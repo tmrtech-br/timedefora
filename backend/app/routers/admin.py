@@ -1759,9 +1759,6 @@ def _publish_console_in_transaction(conn, cid, require_assignment=False, owner_v
                            from consoles where id=%s and deleted_at is null for update''', (cid,))
     if not console:
         raise not_found()
-    if console['owner_user_id'] and one(conn, 'select 1 from users where id=%s and deleted_at is not null',
-                                        (console['owner_user_id'],)):
-        raise conflict('owner_deleted', 'O proprietário deste console foi excluído. O console não pode ser publicado.')
     if console['owner_user_id']:
         # Importação local: owner usa os contratos de admin durante a inicialização.
         from .owner import require_network_test

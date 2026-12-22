@@ -238,8 +238,12 @@ def test_11_equipe_exclui_console_orfao(owned):
 def test_12_console_orfao_nao_pode_ser_publicado(owned):
     _orphan(owned)
     admin, _ = admin_api()
-    response = admin.post(f"/admin/consoles/{owned['cid']}/publish")
-    assert response.status_code == 409 and response.json()['code'] == 'owner_deleted', response.text
+    # Regra do #655: a equipe nunca publica console de proprietário, órfão ou não; ela só pode excluí-lo (test_11).
+    for route in ('consoles', 'console-onboardings'):
+        response = admin.post(f"/admin/{route}/{owned['cid']}/publish")
+        assert response.status_code == 403, response.text
+    with tx() as conn:
+        assert one(conn, 'select is_published from consoles where id=%s', (owned['cid'],))['is_published'] is False
 
 
 def test_lista_de_usuarios_informa_consoles_do_proprietario(owned):
