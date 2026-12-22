@@ -49,11 +49,15 @@ def one_line(text):
 def build_summary(folder, jobs, run_url):
     total, skipped, failures, unreadable = read_reports(folder)
     bad_jobs = {name: result for name, result in jobs.items() if result not in ('success', 'skipped')}
-    green = total > 0 and not failures and not bad_jobs and not unreadable
+    # PR só de tela pula os jobs Python (ci_changes.py): não há JUnit e isso é esperado.
+    python_skipped = jobs.get('unit') == jobs.get('integration') == 'skipped'
+    green = (total > 0 or python_skipped) and not failures and not bad_jobs and not unreadable
 
     lines = [f"### CI: {'✅ verde' if green else '❌ vermelha'}",
              f'Testes: {total} | falhas: {len(failures)} | pulados: {skipped}']
-    if total == 0:
+    if python_skipped:
+        lines.append('Testes Python não rodaram: o PR só altera `frontend/`.')
+    elif total == 0:
         lines.append('⚠️ Nenhum teste encontrado nos relatórios JUnit.')
     if unreadable:
         lines.append('⚠️ Relatórios ilegíveis: ' + ', '.join(unreadable))

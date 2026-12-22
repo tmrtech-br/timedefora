@@ -29,8 +29,32 @@ env:
   BUILD_CMD: npm run build
 
 jobs:
+  changes:
+    name: Arquivos alterados
+    # Só em PR. No push da main este job é pulado e todos os outros rodam completos.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.filter.outputs.python }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -o pipefail
+          # previous_filename: renomear do backend para a tela também roda o backend.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
+          python3 .github/scripts/ci_changes.py < files.txt | tee -a "$GITHUB_OUTPUT"
+
   unit:
     name: Testes unitários
+    needs: changes
+    # Se o filtro falhar ou for pulado, roda (saída vazia != 'false').
+    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-latest
     env:
       PYTHONPATH: backend:agent
@@ -48,6 +72,15 @@ jobs:
         ports: ['55492:5432']
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+      # Autoridade distribuida de espectadores (MEL-0133): banco exclusivo, no mesmo job para não pagar outro runner.
+      postgres_espectador:
+        image: public.ecr.aws/docker/library/postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mel0133_ci_test
+        ports: ['55439:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -57,19 +90,36 @@ jobs:
           cache-dependency-path: |
             backend/requirements-dev.txt
             agent/requirements.txt
+      # Banco descartável do job: sem fsync, como no teste local (scripts/ci_local.py). Não muda o que é testado.
+      - name: PostgreSQL descartavel sem fsync
+        run: |
+          for id in ${{ job.services.postgres.id }} ${{ job.services.postgres_espectador.id }}; do
+            docker exec "$id" psql -U postgres -v ON_ERROR_STOP=1 \
+              -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' \
+              -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
+          done
       - name: Instalar referencia independente FEC
         run: sudo apt-get update && sudo apt-get install -y libjerasure-dev
       - run: eval "$INSTALL_CMD"
       - run: eval "$UNIT_CMD"
+      - name: Autoridade distribuida de espectadores
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONPATH: backend:agent
+          MEL0133_TEST_DSN: postgresql://postgres:postgres@127.0.0.1:55439/mel0133_ci_test
+        run: python -m unittest discover -s tests -p test_mel0133_database.py -v
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: junit-unit
           path: test-results/unit.xml
+          retention-days: 7
           if-no-files-found: warn
 
   integration:
     name: Testes de integração (${{ matrix.shard }}/3)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -99,6 +149,14 @@ jobs:
           cache-dependency-path: |
             backend/requirements-dev.txt
             agent/requirements.txt
+      # Banco descartável do job: sem fsync, como no teste local (scripts/ci_local.py). Não muda o que é testado.
+      - name: PostgreSQL descartavel sem fsync
+        run: |
+          for id in ${{ job.services.postgres.id }}; do
+            docker exec "$id" psql -U postgres -v ON_ERROR_STOP=1 \
+              -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' \
+              -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
+          done
       - run: eval "$INSTALL_CMD"
       - name: Escolher os arquivos deste bloco
         run: |
@@ -113,34 +171,13 @@ jobs:
         with:
           name: junit-integration-${{ matrix.shard }}
           path: test-results/integration-${{ matrix.shard }}.xml
+          retention-days: 7
           if-no-files-found: warn
-
-  spectator-database:
-    name: Autoridade distribuida de espectadores
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: mel0133_ci_test
-        ports: ['55439:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
-    env:
-      PYTHONPATH: backend:agent
-      # Database owned exclusively by this disposable CI service.
-      MEL0133_TEST_DSN: postgresql://postgres:postgres@127.0.0.1:55439/mel0133_ci_test
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - run: pip install -r backend/requirements-dev.txt
-      - run: python -m unittest discover -s tests -p test_mel0133_database.py -v
 
   frontend:
     name: Lint e build da tela
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -159,42 +196,43 @@ jobs:
         run: node --test tests/spectator-session.test.cjs
       - run: eval "$BUILD_CMD"
 
-  resumo:
-    name: Resumo no PR
-    needs: [unit, integration, frontend, spectator-database]
-    if: always() && github.event_name == 'pull_request'
+  ci:
+    name: CI
+    needs: [changes, unit, integration, frontend]
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Conferir resultado dos jobs
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_PYTHON: ${{ needs.changes.outputs.python }}
+          RUN_FRONTEND: ${{ needs.changes.outputs.frontend }}
+          RESULT_UNIT: ${{ needs.unit.result }}
+          RESULT_INTEGRATION: ${{ needs.integration.result }}
+          RESULT_FRONTEND: ${{ needs.frontend.result }}
+        run: python3 .github/scripts/ci_gate.py
+      # O resumo no PR só informa: falha nele não muda o resultado do check.
       - uses: actions/download-artifact@v4
+        if: ${{ always() && github.event_name == 'pull_request' }}
         continue-on-error: true
         with:
           pattern: junit-*
           path: test-results
           merge-multiple: true
       - name: Montar resumo
+        if: ${{ always() && github.event_name == 'pull_request' }}
+        continue-on-error: true
         env:
-          JOBS: unit=${{ needs.unit.result }},integration=${{ needs.integration.result }},frontend=${{ needs.frontend.result }},spectator-database=${{ needs.spectator-database.result }}
+          JOBS: unit=${{ needs.unit.result }},integration=${{ needs.integration.result }},frontend=${{ needs.frontend.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 .github/scripts/junit_resumo.py --jobs "$JOBS" --run-url "$RUN_URL" > ci-resumo.md
           cat ci-resumo.md >> "$GITHUB_STEP_SUMMARY"
       - uses: marocchino/sticky-pull-request-comment@v2
+        if: ${{ always() && github.event_name == 'pull_request' }}
+        continue-on-error: true
         with:
           header: ci-resumo
           path: ci-resumo.md
-
-  ci:
-    name: CI
-    needs: [unit, integration, frontend, spectator-database]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: Conferir resultado dos jobs
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "Resultados: $RESULTS"
-          for result in $RESULTS; do
-            [ "$result" = "success" ] || exit 1
-          done

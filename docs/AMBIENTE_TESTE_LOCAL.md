@@ -61,7 +61,7 @@ O ambiente de teste mantém sua própria árvore fora da produção (`TDF_TEST_H
 | `unit` (`backend/unit_tests`, `agent/tests`, `installer/tests/test_media_requirements.py`) | **Coberta** (inclui `bug261_test` e `SEC-297` com `PG_BIN`) | Roda em Python 3.12 com `Cryptodome` (`pycryptodomex`) |
 | `unit` → referência independente FEC (`libjerasure-dev`, `REQUIRE_JERASURE=1`) | **NAO COBERTA** (nunca aparece como `PASSOU`) | `libjerasure-dev` é biblioteca nativa Linux (`apt-get`); `test_ctypes_jerasure` e `test_ctypes_jerasure_stream` são validados pelo CI Linux no GitHub Actions |
 | `integration` (blocos 1/3, 2/3, 3/3 de `backend/tests/test_*.py`) | **Coberta** (sequencial em 3 bancos descartáveis `locaplay_test_s1..3`, `PGTZ=America/Fortaleza`) | Mesma divisão por módulo 3 do `ci.yml` |
-| `spectator-database` (`tests/test_mel0133_database.py`) | **Coberta** (banco descartável `mel0133_local_test` em porta != 5432) | Valida autoridade distribuída de espectadores |
+| `unit` → espectadores (`tests/test_mel0133_database.py`) | **Coberta** (banco descartável `mel0133_local_test` em porta != 5432) | Valida autoridade distribuída de espectadores |
 | `frontend` (`npm ci`, `npm run lint`, `npm run test:features`, `node --test tests/spectator-session.test.cjs`, `npm run build`) | **Coberta** (instala `node_modules` apenas no worktree atual) | Não toca `E:\LocadoraOnline\locaplay\frontend` |
 
 ### Diferenças Windows × Linux observadas na prova real (i5-10300H, 16 GB, Windows 11)
