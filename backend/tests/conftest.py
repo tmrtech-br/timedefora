@@ -26,8 +26,8 @@ def assert_safe_test_database(url: str) -> None:
                            '(localhost/127.0.0.1/socket) cujo nome contenha "test".')
 
 
-assert_safe_test_database(BASE_TEST_DB)
 assert_safe_test_database(TEST_DB)
+assert_safe_test_database(BASE_TEST_DB)
 # Somente neste processo de testes: permita que a função de relógio instalada
 # abaixo preceda pg_catalog, inclusive nos triggers e nas conexões do pool.
 os.environ['PGOPTIONS'] = os.environ.get('PGOPTIONS', '') + ' -c search_path=public,pg_catalog'

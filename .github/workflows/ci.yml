@@ -22,9 +22,9 @@ env:
     grep -vE '^(vgamepad|pycaw)' agent/requirements.txt > "$RUNNER_TEMP/agent-requirements.txt" &&
     pip install -r backend/requirements-dev.txt -r "$RUNNER_TEMP/agent-requirements.txt"
   UNIT_CMD: pytest -q --tb=short backend/unit_tests agent/tests installer/tests/test_media_requirements.py --junitxml=test-results/unit.xml
-  # Integração: um job só, pasta inteira, em paralelo (1 worker por CPU), cada worker com banco próprio
+  # Integração: um job só, pasta inteira, em paralelo (1 worker por CPU lógica; "auto" contaria só os núcleos), cada worker com banco próprio
   # (backend/tests/xdist_db.py). loadfile mantém os testes de um arquivo em sequência.
-  INTEGRATION_CMD: pytest -q --tb=short backend/tests -n auto --dist loadfile --durations=15 --junitxml=test-results/integration.xml
+  INTEGRATION_CMD: pytest -q --tb=short backend/tests -n logical --dist loadfile --durations=15 --junitxml=test-results/integration.xml
   LINT_CMD: npm run lint
   FRONTEND_TEST_CMD: npm run test:features
   BUILD_CMD: npm run build

@@ -102,7 +102,7 @@ def test_integration_runs_every_file_once_in_a_single_parallel_job():
     assert ' backend/tests ' in command
     assert not re.search(r'\s(-k|-m|--deselect|--ignore)', command)
     # loadfile: testes do mesmo arquivo continuam em sequência no mesmo worker.
-    assert '-n auto --dist loadfile' in command
+    assert '-n logical --dist loadfile' in command
     assert 'pytest-xdist' in (ROOT / 'backend/requirements-dev.txt').read_text(encoding='utf-8')
 
 
