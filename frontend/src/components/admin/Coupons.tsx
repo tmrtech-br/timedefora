@@ -59,28 +59,43 @@ function LimitFields<T extends Limits>({ form, onChange, perUserLocked }: { form
 
 const EMPTY = { code: '', discount_type: 'percent', discount_value: 10, description: '', max_redemptions: '', per_user_limit: 1, valid_until: '', game_id: '' };
 
-export default function Coupons({ games }: { games: { id: string; title: string }[] | null }) {
-  const cp = useApi<Coupon[]>('/admin/coupons');
-  const deletion = useDelete();
-  const page = useAction();
-  // Erros aparecem dentro da janela aberta, não atrás dela; cada janela tem os seus.
+/** Cadastro de cupom usado em Preços e em Financeiro > Streamers (lá o cupom já nasce ligado ao streamer).
+ *  O estado fica em quem chama: fechar a janela não apaga o que foi digitado. */
+export function useNewCoupon(onCreated: (row: Coupon) => void, streamerId?: string) {
   const creating = useAction();
-  const editing = useAction();
   const [c, setC] = useState(EMPTY);
-  const [edit, setEdit] = useState<(Limits & { coupon: Coupon; active: boolean }) | null>(null);
-  // A API devolve o cupom gravado: a grade é atualizada sem buscar a lista de novo.
-  const replace = (row: Coupon) => cp.setData((rows) => rows?.map((item) => (item.id === row.id ? { ...item, ...row } : item)) ?? null);
-  const done = (message: string) => page.run(async () => {}, message);
 
   const create = (close: () => void) => creating.run(async () => {
     need(/^[A-Z0-9]{3,30}$/.test(c.code), 'Código do cupom: 3 a 30 letras (A-Z) ou números, sem espaços.');
     need(Number.isInteger(c.discount_value) && c.discount_value > 0, 'Informe um valor de desconto maior que zero.');
     need(c.discount_type !== 'percent' || c.discount_value <= 100, 'Desconto percentual deve ser no máximo 100%.');
     checkLimits(c, true);
-    const row = await post<Coupon>('/admin/coupons', { ...c, max_redemptions: c.max_redemptions ? Number(c.max_redemptions) : null, valid_until: fromLocalInput(c.valid_until), game_id: c.game_id || null });
-    cp.setData((rows) => [{ ...row, used: row.used ?? 0 }, ...(rows ?? [])]);
-    setC(EMPTY); close(); done('Cupom criado.');
+    const row = await post<Coupon>('/admin/coupons', { ...c, max_redemptions: c.max_redemptions ? Number(c.max_redemptions) : null, valid_until: fromLocalInput(c.valid_until), game_id: c.game_id || null, ...(streamerId && { streamer_id: streamerId }) });
+    setC(EMPTY); close(); onCreated(row);
   });
+
+  const form = (close: () => void) => <>{creating.msg}<div className="grid3">
+    <Field label="Código"><input maxLength={30} value={c.code} onChange={(e) => setC({ ...c, code: e.target.value.toUpperCase() })} /></Field>
+    <Field label="Tipo"><select value={c.discount_type} onChange={(e) => setC({ ...c, discount_type: e.target.value })}><option value="percent">Percentual</option><option value="fixed">Valor fixo (centavos)</option></select></Field>
+    <Field label="Valor" hint={c.discount_type === 'percent' ? '1 a 100 (%)' : 'em centavos'}><input type="number" min={1} max={c.discount_type === 'percent' ? 100 : undefined} value={c.discount_value} onChange={(e) => setC({ ...c, discount_value: Number(e.target.value) })} /></Field>
+  </div>
+  <LimitFields form={c} onChange={setC} />
+  <button type="button" className="btn primary" disabled={creating.busy} aria-busy={creating.busy} onClick={() => create(close)}>{creating.busy ? 'Criando…' : 'Criar'}</button></>;
+
+  return { form, clear: creating.clear };
+}
+
+export default function Coupons({ games }: { games: { id: string; title: string }[] | null }) {
+  const cp = useApi<Coupon[]>('/admin/coupons');
+  const deletion = useDelete();
+  const page = useAction();
+  // Erros aparecem dentro da janela aberta, não atrás dela; cada janela tem os seus.
+  const editing = useAction();
+  const [edit, setEdit] = useState<(Limits & { coupon: Coupon; active: boolean }) | null>(null);
+  // A API devolve o cupom gravado: a grade é atualizada sem buscar a lista de novo.
+  const replace = (row: Coupon) => cp.setData((rows) => rows?.map((item) => (item.id === row.id ? { ...item, ...row } : item)) ?? null);
+  const done = (message: string) => page.run(async () => {}, message);
+  const newCoupon = useNewCoupon((row) => { cp.setData((rows) => [{ ...row, used: row.used ?? 0 }, ...(rows ?? [])]); done('Cupom criado.'); });
 
   const save = () => editing.run(async () => {
     if (!edit) return;
@@ -109,13 +124,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
     <section className="card stack" aria-label="Cupons"><h2>Cupons</h2>
       {page.msg}
       {deletion.dialog}
-      <NewRecord title="Novo cupom" onClose={creating.clear}>{(close) => <>{creating.msg}<div className="grid3">
-        <Field label="Código"><input maxLength={30} value={c.code} onChange={(e) => setC({ ...c, code: e.target.value.toUpperCase() })} /></Field>
-        <Field label="Tipo"><select value={c.discount_type} onChange={(e) => setC({ ...c, discount_type: e.target.value })}><option value="percent">Percentual</option><option value="fixed">Valor fixo (centavos)</option></select></Field>
-        <Field label="Valor" hint={c.discount_type === 'percent' ? '1 a 100 (%)' : 'em centavos'}><input type="number" min={1} max={c.discount_type === 'percent' ? 100 : undefined} value={c.discount_value} onChange={(e) => setC({ ...c, discount_value: Number(e.target.value) })} /></Field>
-      </div>
-      <LimitFields form={c} onChange={setC} />
-      <button className="btn primary" disabled={creating.busy} aria-busy={creating.busy} onClick={() => create(close)}>{creating.busy ? 'Criando…' : 'Criar'}</button></>}</NewRecord>
+      <NewRecord title="Novo cupom" onClose={newCoupon.clear}>{newCoupon.form}</NewRecord>
       <DataTable limit={5} rows={cp.data} error={cp.error?.message} cols={[
         ['Código', (r) => <><strong>{r.code}</strong>{r.description && <div className="small muted">{r.description}</div>}</>],
         ['Status', (r) => <span className={`pill ${stateOf(r).tone}`} title={stateOf(r).hint}>{stateOf(r).label}</span>],

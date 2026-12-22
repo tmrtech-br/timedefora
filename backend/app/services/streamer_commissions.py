@@ -49,7 +49,7 @@ def _delivered_session(conn, chain: list):
     """Última sessão da cadeia em que o cliente usou o que comprou (falha sem um segundo jogado não conta)."""
     return one(conn, '''select id, reservation_id, ended_at, end_reason from game_sessions
         where reservation_id = any(%s) and ended_at is not null and end_reason<>'no_show'
-          and (end_reason in ('time_up','user_ended') or coalesce(seconds_used,0) > 0)
+          and (end_reason='user_ended' or coalesce(seconds_used,0) > 0)
         order by ended_at desc, id limit 1''', (chain,))
 
 

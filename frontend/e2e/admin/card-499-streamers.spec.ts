@@ -1,0 +1,193 @@
+import { expect, test, type Page } from '@playwright/test';
+import { installMockApi, makeUserSession } from '../fixtures/mockApi';
+import { assertNotProduction } from '../helpers/env';
+
+const fulana = {
+  id: 's1', name: 'Fulana', platforms: ['twitch', 'kick'], commission_bps: 1000, status: 'active', pix_key_type: 'email', destination_masked: '••••om',
+  contact: '', channel_url: '', notes: '', started_on: null, email: 'canal@exemplo.com', owner_user_id: null, email_sent: false, email_sent_at: null,
+  has_active_coupon: true, coupon_code: 'FULANA10', coupons_used: 3, coupons_available: null,
+  receivable_cents: 350, available_cents: 300, pending_cents: 50, blocked_cents: 0, held_cents: 100, paid_cents: 0,
+};
+const beltrano = { ...fulana, id: 's2', name: 'Beltrano', email: null, has_active_coupon: false, coupon_code: null, coupons_used: 0, coupons_available: 0,
+  receivable_cents: 0, available_cents: 0, pending_cents: 0, held_cents: 0 };
+
+type Call = { method: string; path: string; query: string; body: any };
+
+async function open(page: Page, overrides: Record<string, unknown> = {}) {
+  const calls: Call[] = [];
+  const items = [{ ...fulana }, { ...beltrano }];
+  const totals = { receivable_cents: 350, available_cents: 300, pending_cents: 50, blocked_cents: 0, held_cents: 100, paid_cents: 0, coupons_used: 3 };
+  const session = makeUserSession(['admin']);
+  Object.assign(session.user, overrides);
+  await installMockApi(page, session, ({ route, path, method }) => {
+    if (!path.startsWith('/api/admin/streamers') && !path.startsWith('/api/admin/coupons')) return false;
+    const body = route.request().postDataJSON?.() ?? null;
+    const query = new URL(route.request().url()).search;
+    calls.push({ method, path, query, body });
+    if (path.endsWith('/owner-accounts')) route.fulfill({ json: [{ id: 'u1', username: 'dono', email: 'dono@exemplo.com' }] });
+    else if (path.endsWith('/commissions/review')) route.fulfill({ json: [{ id: 'h1', streamer_id: 's1', streamer_name: 'Fulana', reservation_code: 'LP-RETIDA', game: 'Jogo', amount_cents: 100, hold_reason: 'Contestação do pagamento', version: 2 }] });
+    else if (path.endsWith('/release')) route.fulfill({ json: { ok: true } });
+    else if (path.endsWith('/email')) { Object.assign(items[0], { email_sent: true, email_sent_at: '2026-12-22T15:00:00Z' }); route.fulfill({ json: { ok: true } }); }
+    else if (path.endsWith('/payouts')) route.fulfill({ status: 201, json: { ok: true } });
+    else if (path === '/api/admin/coupons') route.fulfill({ status: 201, json: { id: 'c9', ...body } });
+    else if (method === 'GET' && path === '/api/admin/streamers') route.fulfill({ json: { items: query.includes('streamer_id=s2') ? [items[1]] : items, totals } });
+    else if (method === 'GET') route.fulfill({ json: { ...items[0], pix_key: 'streamer@exemplo.com', email_sent_by_username: null,
+      coupons: [{ id: 'c1', code: 'FULANA10', active: true, state: 'active', used: 3, max_redemptions: null }],
+      redemptions: [{ id: 'r1', created_at: '2026-12-20T12:00:00Z', redemption_status: 'redeemed', coupon_code: 'FULANA10', reservation_code: 'LP-AAAAAA', game: 'Jogo',
+        price_cents: 1000, total_cents: 900, commission_cents: 100, commission_status: 'eligible', hold_reason: null }],
+      payouts: [] } });
+    else if (method === 'POST') { items.push({ ...fulana, ...body, id: 's3' }); route.fulfill({ status: 201, json: items[2] }); }
+    else if (method === 'DELETE') route.fulfill({ json: { ok: true, archived: true } });
+    else route.fulfill({ json: { ...items[0], ...body } });
+    return true;
+  });
+  await page.goto('/admin/streamers');
+  return calls;
+}
+
+const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+const action = async (page: Page, name: string, item: string) => {
+  await page.getByRole('button', { name: `Ações de ${name}` }).click();
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
+};
+
+for (const width of [1440, 820, 390]) {
+  test(`grade, ver e cadastro em ${width}px`, async ({ page }) => {
+    assertNotProduction('card-499');
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    const row = page.getByRole('row').filter({ hasText: 'Fulana' }).first();
+    await expect(row.getByText('Twitch, Kick')).toBeVisible();
+    await expect(row.getByText('3 / ∞')).toBeVisible();
+    await expect(row.getByText('Não', { exact: true })).toBeVisible();          // e-mail ainda não enviado
+    expect(await fits(page)).toBe(true);
+    await page.screenshot({ path: `test-results/streamers-${width}.png`, fullPage: true });
+
+    await action(page, 'Fulana', 'Ver');
+    const see = page.getByRole('dialog', { name: 'Fulana' });
+    await expect(see.getByText('LP-AAAAAA')).toBeVisible();
+    await expect(see.getByRole('link', { name: 'Banner 2560×1440' })).toHaveAttribute('href', '/api/admin/streamers/s1/arts/banner-canal');
+    expect(await fits(page)).toBe(true);
+    await page.screenshot({ path: `test-results/streamers-ver-${width}.png` });
+    await see.getByRole('button', { name: 'Fechar', exact: true }).click();
+
+    await page.getByRole('button', { name: 'Cadastrar novo' }).click();
+    const form = page.getByRole('dialog', { name: 'Cadastrar streamer' });
+    await expect(form.getByLabel('Nome')).toHaveAttribute('maxlength', '60');
+    await expect(form.getByLabel('Observações')).toHaveAttribute('maxlength', '500');
+    expect(await fits(page)).toBe(true);
+    await page.screenshot({ path: `test-results/streamers-cadastro-${width}.png` });
+  });
+}
+
+test('e-mail pede confirmação e a coluna passa para Sim', async ({ page }) => {
+  assertNotProduction('card-499');
+  const calls = await open(page);
+  const sends = () => calls.filter((c) => c.path.endsWith('/email')).length;
+  await action(page, 'Fulana', 'E-mail');
+  const confirm = page.getByRole('dialog', { name: 'Enviar e-mail para Fulana?' });
+  await expect(confirm.getByText('canal@exemplo.com')).toBeVisible();
+  await confirm.getByRole('button', { name: 'Voltar' }).click();
+  expect(sends()).toBe(0);
+  await action(page, 'Fulana', 'E-mail');
+  await confirm.getByRole('button', { name: 'Enviar' }).click();
+  await expect(page.getByText('E-mail enviado.')).toBeVisible();
+  expect(sends()).toBe(1);
+  await expect(page.getByRole('row').filter({ hasText: 'Fulana' }).first().getByTitle(/Enviado em/)).toHaveText('Sim');
+  await page.getByRole('button', { name: 'Ações de Beltrano' }).click();
+  await expect(page.getByRole('menuitem', { name: 'E-mail' })).toBeDisabled();
+});
+
+test('enquanto o e-mail é enviado o menu da linha fica ocupado, mesmo trocando o filtro', async ({ page }) => {
+  assertNotProduction('card-499');
+  await open(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let sends = 0;
+  await page.route('**/api/admin/streamers/s1/email', async (route) => { sends += 1; await held; await route.fulfill({ json: { ok: true } }); });
+  await action(page, 'Fulana', 'E-mail');
+  await page.getByRole('dialog', { name: 'Enviar e-mail para Fulana?' }).getByRole('button', { name: 'Enviar' }).click();
+  const menu = page.getByRole('button', { name: 'Ações de Fulana' });
+  await expect(menu).toBeDisabled();
+  await expect(page.getByRole('status', { name: 'Enviando e-mail…' })).toBeVisible();
+  await page.getByLabel('Streamer', { exact: true }).selectOption('s2');
+  await expect(menu).toHaveCount(0);
+  await page.getByLabel('Streamer', { exact: true }).selectOption('');
+  await expect(menu).toBeDisabled();
+  release();
+  await expect(menu).toBeEnabled();
+  expect(sends).toBe(1);
+});
+
+test('cadastro novo já abre o cupom ligado ao streamer', async ({ page }) => {
+  assertNotProduction('card-499');
+  const calls = await open(page);
+  await page.getByRole('button', { name: 'Cadastrar novo' }).click();
+  const form = page.getByRole('dialog', { name: 'Cadastrar streamer' });
+  await form.getByLabel('Nome').fill('Ciclana');
+  await form.getByRole('button', { name: 'Cadastrar novo cupom do streamer' }).click();
+  await expect(page.getByText('Escolha ao menos uma plataforma.')).toBeVisible();
+  await form.getByRole('button', { name: 'Plataformas' }).click();
+  await form.getByRole('option', { name: 'YouTube' }).getByRole('checkbox').check();
+  await form.getByLabel('Comissão (%)').fill('12,5');
+  await form.getByLabel('Tipo da chave Pix').selectOption('email');
+  await form.getByLabel('Chave Pix', { exact: true }).fill('ciclana@exemplo.com');
+  await form.getByLabel('Conta de proprietário').selectOption('u1');
+  await form.getByRole('button', { name: 'Cadastrar novo cupom do streamer' }).click();
+  const coupon = page.getByRole('dialog', { name: 'Novo cupom de Ciclana' });
+  await coupon.getByLabel('Código').fill('CICLANA10');
+  await coupon.getByRole('button', { name: 'Criar' }).click();
+  await expect(coupon).toBeHidden();
+  const posts = calls.filter((c) => c.method === 'POST');
+  expect(posts[0].body).toMatchObject({ name: 'Ciclana', platforms: ['youtube'], commission_bps: 1250, owner_user_id: 'u1', pix_key: 'ciclana@exemplo.com', status: 'active' });
+  expect(posts[1]).toMatchObject({ path: '/api/admin/coupons', body: { code: 'CICLANA10', streamer_id: 's3' } });
+});
+
+test('filtro, pausar, excluir, repasse e decisão de comissão retida', async ({ page }) => {
+  assertNotProduction('card-499');
+  const calls = await open(page);
+  await page.getByLabel('Streamer', { exact: true }).selectOption('s2');
+  await expect(page.getByRole('button', { name: 'Ações de Fulana' })).toHaveCount(0);
+  await page.getByLabel('Streamer', { exact: true }).selectOption('');
+
+  await action(page, 'Fulana', 'Pausar');
+  await expect.poll(() => calls.find((c) => c.method === 'PATCH')?.body).toEqual({ status: 'paused' });
+
+  await action(page, 'Fulana', 'Excluir');
+  const del = page.getByRole('dialog', { name: 'Excluir Fulana?' });
+  await del.getByLabel('Motivo da exclusão').fill('fim da parceria');
+  await del.getByRole('button', { name: 'Excluir' }).click();
+  await expect.poll(() => calls.find((c) => c.method === 'DELETE')?.body).toEqual({ reason: 'fim da parceria' });
+
+  await action(page, 'Fulana', 'Ver');
+  await page.getByRole('button', { name: 'Registrar repasse Pix' }).click();
+  const pay = page.getByRole('dialog', { name: 'Repasse Pix para Fulana' });
+  await expect(pay.getByText('streamer@exemplo.com')).toBeVisible();
+  // a data vem preenchida com hoje, não aceita futuro e vai no envio
+  const date = pay.getByLabel('Data do Pix');
+  const today = await date.inputValue();
+  expect(today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  await expect(date).toHaveAttribute('max', today);
+  await date.fill('2999-01-01');
+  await pay.getByRole('button', { name: 'Marcar como pago' }).click();
+  await expect(page.getByText('Informe a data do Pix, que não pode ser futura.')).toBeVisible();
+  expect(calls.filter((c) => c.path.endsWith('/payouts'))).toHaveLength(0);
+  await date.fill('2026-01-15');
+  await pay.getByRole('button', { name: 'Marcar como pago' }).click();
+  await expect(pay).toBeHidden();
+  expect(calls.find((c) => c.path.endsWith('/payouts'))!.body).toMatchObject({ expected_amount_cents: 300, paid_on: '2026-01-15' });
+  await page.getByRole('dialog', { name: 'Fulana' }).getByRole('button', { name: 'Fechar', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Decidir comissão LP-RETIDA' }).click();
+  await page.getByRole('menuitem', { name: 'Liberar' }).click();
+  const why = page.getByRole('dialog', { name: /Liberar comissão/ });
+  await why.getByLabel('Motivo').fill('conferido no provedor');
+  await why.getByRole('button', { name: 'Liberar' }).click();
+  await expect.poll(() => calls.find((c) => c.path.endsWith('/release'))?.body).toMatchObject({ reason: 'conferido no provedor', expected_version: 2 });
+});
+
+test('sem a permissão do Financeiro a tela não aparece', async ({ page }) => {
+  assertNotProduction('card-499');
+  await open(page, { permission_overrides: { 'menu:financeiro': false } });
+  await expect(page.getByText('Você não tem acesso a esta seção.')).toBeVisible();
+});
