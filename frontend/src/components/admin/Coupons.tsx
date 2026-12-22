@@ -23,6 +23,9 @@ const STATES: Record<Coupon['state'], { label: string; tone: string; hint: strin
   scheduled: { label: 'Agendado', tone: 'cyan', hint: 'A validade ainda não começou.' },
 };
 
+/** A tela é publicada antes de a API local reiniciar: sem `state`, vale o que o cupom já informa. */
+const stateOf = (c: Coupon) => STATES[c.state] ?? STATES[c.active ? 'active' : 'disabled'];
+
 const discount = (c: Pick<Coupon, 'discount_type' | 'discount_value'>) =>
   c.discount_type === 'percent' ? `${c.discount_value}%` : money(c.discount_value);
 
@@ -55,7 +58,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
   const [c, setC] = useState(EMPTY);
   const [edit, setEdit] = useState<(Limits & { coupon: Coupon; active: boolean }) | null>(null);
   // A API devolve o cupom gravado: a grade é atualizada sem buscar a lista de novo.
-  const replace = (row: Coupon) => cp.setData((rows) => rows?.map((item) => (item.id === row.id ? row : item)) ?? null);
+  const replace = (row: Coupon) => cp.setData((rows) => rows?.map((item) => (item.id === row.id ? { ...item, ...row } : item)) ?? null);
   const done = (message: string) => page.run(async () => {}, message);
 
   const create = (close: () => void) => form.run(async () => {
@@ -64,7 +67,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
     need(c.discount_type !== 'percent' || c.discount_value <= 100, 'Desconto percentual deve ser no máximo 100%.');
     checkLimits(c, true);
     const row = await post<Coupon>('/admin/coupons', { ...c, max_redemptions: c.max_redemptions ? Number(c.max_redemptions) : null, valid_until: fromLocalInput(c.valid_until), game_id: c.game_id || null });
-    cp.setData((rows) => [row, ...(rows ?? [])]);
+    cp.setData((rows) => [{ ...row, used: row.used ?? 0 }, ...(rows ?? [])]);
     setC(EMPTY); close(); done('Cupom criado.');
   });
 
@@ -76,7 +79,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
     const max = edit.max_redemptions ? Number(edit.max_redemptions) : null;
     // Só o que mudou: um cupom já vencido continua editável sem exigir nova data.
     const changes = {
-      ...(edit.description !== before.description && { description: edit.description }),
+      ...(edit.description !== (before.description ?? '') && { description: edit.description }),
       ...(max !== before.max_redemptions && { max_redemptions: max }),
       ...(edit.per_user_limit !== before.per_user_limit && { per_user_limit: edit.per_user_limit }),
       ...(validUntilChanged && { valid_until: fromLocalInput(edit.valid_until) }),
@@ -86,7 +89,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
     setEdit(null); done('Cupom atualizado.');
   });
 
-  const openEdit = (coupon: Coupon) => setEdit({ coupon, description: coupon.description, max_redemptions: String(coupon.max_redemptions ?? ''),
+  const openEdit = (coupon: Coupon) => setEdit({ coupon, description: coupon.description ?? '', max_redemptions: String(coupon.max_redemptions ?? ''),
     per_user_limit: coupon.per_user_limit, valid_until: toLocalInput(coupon.valid_until), active: coupon.active });
 
   const game = (id: string | null) => (id ? games?.find((g) => g.id === id)?.title ?? 'Um jogo específico' : 'Todos os jogos');
@@ -104,14 +107,14 @@ export default function Coupons({ games }: { games: { id: string; title: string 
       <button className="btn primary" disabled={form.busy} aria-busy={form.busy} onClick={() => create(close)}>{form.busy ? 'Criando…' : 'Criar'}</button></>}</NewRecord>
       <DataTable limit={5} rows={cp.data} error={cp.error?.message} cols={[
         ['Código', (r) => <><strong>{r.code}</strong>{r.description && <div className="small muted">{r.description}</div>}</>],
-        ['Status', (r) => <span className={`pill ${STATES[r.state].tone}`} title={STATES[r.state].hint}>{STATES[r.state].label}</span>],
+        ['Status', (r) => <span className={`pill ${stateOf(r).tone}`} title={stateOf(r).hint}>{stateOf(r).label}</span>],
         ['Desconto', (r) => discount(r)],
         ['Usos', (r) => <>{r.used}/{r.max_redemptions ?? '∞'}{r.pending > 0 && <div className="small muted">+{r.pending} aguardando pagamento</div>}</>],
         ['Por usuário', (r) => r.per_user_limit],
         ['Validade', (r) => dateTime(r.valid_until)],
         ['', (r) => <DropdownActions label={`Ações do cupom ${r.code}`} actions={[
-          { id: 'edit', label: 'Editar', execute: () => openEdit(r) },
           { id: 'toggle', label: r.active ? 'Desativar' : 'Ativar', execute: () => page.run(async () => { replace(await patch<Coupon>(`/admin/coupons/${r.id}`, { active: !r.active })); }) },
+          { id: 'edit', label: 'Editar', execute: () => openEdit(r) },
           { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/coupons/${r.id}`, `Excluir o cupom ${r.code}?`, (request) => page.run(async () => { await request(); cp.setData((rows) => rows?.filter((item) => item.id !== r.id) ?? null); }, 'Cupom excluído.')) },
         ]} />],
       ]} />

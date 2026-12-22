@@ -75,3 +75,15 @@ test('criar cupom insere na grade sem buscar a lista de novo', async ({ page }) 
   await expect(section.getByRole('row').filter({ hasText: 'NOVO10' })).toBeVisible();
   expect(calls.filter((c) => c.method === 'GET')).toHaveLength(before);
 });
+
+test('API ainda sem o estado (publicação antes do reinício) não quebra a grade', async ({ page }) => {
+  assertNotProduction('card-cupons');
+  await installMockApi(page, makeUserSession(['admin']), ({ route, path }) => {
+    if (path !== '/api/admin/coupons') return false;
+    route.fulfill({ json: [{ id: 'v1', code: 'ANTIGO', discount_type: 'percent', discount_value: 5, max_redemptions: null, per_user_limit: 1, active: false, used: 0 }] });
+    return true;
+  });
+  await page.goto('/admin/precos');
+  const row = page.getByRole('region', { name: 'Cupons' }).getByRole('row').filter({ hasText: 'ANTIGO' });
+  await expect(row.getByText('Desativado', { exact: true })).toBeVisible();
+});
