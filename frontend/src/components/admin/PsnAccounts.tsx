@@ -312,7 +312,7 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
             <button className="btn" type="button" onClick={() => { setDraft(FILTERS); setFilters(FILTERS); }}>Limpar filtros</button>
           </div>
         </form>
-        <DataTable<Account> rows={rows} error={accounts.error?.message} cols={[
+        <div className={styles.states}><DataTable<Account> rows={rows} error={accounts.error?.message} cols={[
           ['Rótulo', (a) => <b>{a.label}</b>], ['Agente', (a) => a.agent_name ?? 'Aguardando agente'],
           ['PSN ID', (a) => a.online_id || '—'], ['Plataforma', (a) => a.platforms?.join(', ') || '—'],
           ...(appLinkOn ? [['PlayStation App', (a: Account) => a.platforms?.includes('PS5')
@@ -338,7 +338,7 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
               `Os tokens da conta ${a.label} serão eliminados do agente.`,
             )}>{a.agent_action === 'delete' ? 'Retomar exclusão' : 'Excluir'}</button>
           </div>],
-        ]} />
+        ]} /></div>
         {rows?.filter((a) => a.last_error).map((a) => <div className="small muted" key={a.id}>{a.label}: {a.last_error}</div>)}
       </section>
       {account && <AccountActions key={account.id} account={account} initialPlatform={account.id === newAccountId ? 'PS5' : filters.platform || initialPlatform}

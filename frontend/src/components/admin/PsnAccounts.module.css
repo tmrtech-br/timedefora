@@ -354,3 +354,11 @@
   .consoleMeta { flex: 1 1 100%; }
   .consoleMeta { flex-direction: column; align-items: stretch; }
 }
+
+/* Card 490: estados com a mesma largura e texto centrado, alinhados nas duas bordas (à esquerda como no card 394). */
+.states :global(.table .pill) { justify-content: center; width: 6.75rem; max-width: 100%; }
+.states :global(.table td .stack) { align-items: flex-start; }
+@media (min-width: 701px) {
+  .states :global(.table th),
+  .states :global(.table td) { padding-inline: 6px; letter-spacing: 0; }
+}
