@@ -1,9 +1,11 @@
 'use client';
 import { useRef, useState } from 'react';
+import DateFilter from '@/components/DateFilter';
 import { Alert, Field, Modal } from '@/components/ui';
 import { del, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
+import { maskPix, PIX_TYPES, pixApiType, pixError, pixKeyValue, pixTypeFromApi, type PixType } from '@/lib/pix';
 import AdminHeader from './AdminHeader';
 import { useNewCoupon } from './Coupons';
 import { DataTable, DropdownActions, MultiSelect, need, nowLocalInput, useAction, useAsk, useConfirm } from './common';
@@ -14,7 +16,13 @@ const PLATFORMS = [
   { value: 'other', label: 'Outra' },
 ];
 const platformNames = (codes: string[]) => codes.map((c) => PLATFORMS.find((p) => p.value === c)?.label ?? c).join(', ');
-const PIX_TYPES: [string, string][] = [['cpf', 'CPF'], ['cnpj', 'CNPJ'], ['email', 'E-mail'], ['phone', 'Telefone (+55)'], ['evp', 'Chave aleatória']];
+const COUPON_STATES: Record<string, [string, string]> = {
+  active: ['Ativado', 'green'], scheduled: ['Agendado', 'cyan'], expired: ['Vencido', 'amber'], exhausted: ['Esgotado', 'red'], disabled: ['Desativado', ''],
+};
+/** Cupom ativo de streamer pausado ou arquivado não é aceito no checkout. */
+const couponStatus = (s: Streamer): [string, string] => !s.coupon_state ? ['Sem cupom', '']
+  : s.status !== 'active' && (s.coupon_state === 'active' || s.coupon_state === 'scheduled') ? ['Suspenso', 'amber']
+  : COUPON_STATES[s.coupon_state] ?? [s.coupon_state, ''];
 const STATUS: Record<string, [string, string]> = { active: ['Ativo', 'green'], paused: ['Pausado', 'amber'], archived: ['Arquivado', ''] };
 const COMMISSION_STATUS: Record<string, string> = { held: 'Retida', eligible: 'Liberada', cancelled: 'Sem comissão', paid: 'Paga', rejected: 'Rejeitada' };
 const ARTS: [string, string][] = [
@@ -26,7 +34,7 @@ type Streamer = {
   id: string; name: string; platforms: string[]; commission_bps: number; status: 'active' | 'paused' | 'archived';
   pix_key_type: string | null; destination_masked: string | null; contact: string; channel_url: string; notes: string;
   started_on: string | null; email: string | null; owner_user_id: string | null; email_sent: boolean; email_sent_at: string | null;
-  has_active_coupon: boolean; coupon_code: string | null; coupons_used: number; coupons_available: number | null;
+  has_active_coupon: boolean; coupon_code: string | null; coupon_state: string | null; coupons_used: number; coupons_available: number | null;
   receivable_cents: number; available_cents: number; pending_cents: number; blocked_cents: number; held_cents: number; paid_cents: number;
 };
 type Listing = { items: Streamer[]; totals: Record<'receivable_cents' | 'available_cents' | 'pending_cents' | 'blocked_cents' | 'held_cents' | 'paid_cents' | 'coupons_used', number> };
@@ -45,27 +53,34 @@ const percent = (bps: number) => `${(bps / 100).toLocaleString('pt-BR')}%`;
 const newKey = () => (typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `stm-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
 const couponsUsage = (s: Streamer) => `${s.coupons_used} / ${s.coupons_available ?? '∞'}`;
 
-const EMPTY = { name: '', platforms: [] as string[], commission: '10', pix_key_type: '', pix_key: '', email: '', contact: '', channel_url: '', started_on: '', status: 'active', owner_user_id: '', notes: '' };
+const EMPTY = { name: '', platforms: [] as string[], commission: '10', pix_type: '' as PixType | '', pix_key: '', email: '', contact: '', channel_url: '', started_on: '', status: 'active', owner_user_id: '', notes: '' };
 type Form = typeof EMPTY;
 
 const formOf = (s: Streamer): Form => ({
-  name: s.name, platforms: s.platforms, commission: String(s.commission_bps / 100).replace('.', ','), pix_key_type: s.pix_key_type ?? '', pix_key: '',
+  name: s.name, platforms: s.platforms, commission: String(s.commission_bps / 100).replace('.', ','), pix_type: pixTypeFromApi(s.pix_key_type), pix_key: '',
   email: s.email ?? '', contact: s.contact, channel_url: s.channel_url, started_on: s.started_on ?? '', status: s.status, owner_user_id: s.owner_user_id ?? '', notes: s.notes,
 });
 
-function payload(f: Form, editing: Streamer | null) {
+function payload(f: Form, editing: Streamer | null, keepPix: boolean) {
   need(f.name.trim().length >= 2, 'Informe o nome (2 a 60 caracteres).');
   need(f.platforms.length, 'Escolha ao menos uma plataforma.');
   const commission = Number(f.commission.replace(',', '.'));
   need(f.commission.trim() && Number.isFinite(commission) && commission >= 0 && commission <= 100, 'Comissão: um percentual de 0 a 100.');
-  need(!f.pix_key.trim() || f.pix_key_type, 'Escolha o tipo da chave Pix.');
+  // chave salva e não alterada: nada de Pix vai no envio, e o servidor mantém a atual
+  const sendPix = !keepPix && Boolean(f.pix_type || f.pix_key.trim());
+  if (sendPix) {
+    need(f.pix_type, 'Escolha o tipo da chave Pix.');
+    need(f.pix_key.trim(), 'Informe a chave Pix do tipo escolhido.');
+    const problem = pixError(f.pix_type, f.pix_key);
+    need(!problem, problem ?? '');
+  }
   return {
     name: f.name.trim(), platforms: f.platforms, commission_bps: Math.round(commission * 100), email: f.email.trim() || null,
     contact: f.contact.trim(), channel_url: f.channel_url.trim(), started_on: f.started_on || null, notes: f.notes.trim(),
     owner_user_id: f.owner_user_id || null,
     // arquivado continua arquivado até a pessoa escolher outra situação
     ...((!editing || f.status !== editing.status) && { status: f.status }),
-    ...(f.pix_key.trim() && { pix_key_type: f.pix_key_type, pix_key: f.pix_key.trim() }),
+    ...(sendPix && f.pix_type && { pix_key_type: pixApiType(f.pix_type), pix_key: pixKeyValue(f.pix_type, f.pix_key) }),
   };
 }
 
@@ -74,8 +89,13 @@ function StreamerForm({ editing, accounts, onSaved, onClose }: {
   const [f, setF] = useState<Form>(editing ? formOf(editing) : EMPTY);
   const { run, msg, busy } = useAction();
   const set = (changes: Partial<Form>) => setF((current) => ({ ...current, ...changes }));
+  const saved = editing?.pix_key_type ? editing.destination_masked : null;      // só a máscara vem para a tela
+  const [changePix, setChangePix] = useState(false);
+  const keepPix = Boolean(saved) && !changePix;
+  const pix = f.pix_type ? PIX_TYPES[f.pix_type] : null;
+  const pixProblem = !keepPix && f.pix_type && f.pix_key ? pixError(f.pix_type, f.pix_key) : null;
   const save = (withCoupon: boolean) => run(async () => {
-    const body = payload(f, editing);
+    const body = payload(f, editing, keepPix);
     const row = editing ? await patch<Streamer>(`/admin/streamers/${editing.id}`, body) : await post<Streamer>('/admin/streamers', body);
     onSaved(row, withCoupon);
   });
@@ -86,19 +106,23 @@ function StreamerForm({ editing, accounts, onSaved, onClose }: {
         <Field label="Nome" required><input maxLength={60} value={f.name} onChange={(e) => set({ name: e.target.value })} /></Field>
         <div className="field"><div className="field-label"><span>Plataformas<span className="req" aria-hidden> *</span></span></div>
           <MultiSelect label="Plataformas" options={PLATFORMS} value={f.platforms} onChange={(platforms) => set({ platforms })} /></div>
-        <Field label="Comissão (%)" required hint="Sobre o preço cheio"><input inputMode="decimal" maxLength={6} value={f.commission} onChange={(e) => set({ commission: e.target.value })} /></Field>
+        <Field label="Comissão (%)" required hint="Sobre o preço cheio"><input inputMode="decimal" maxLength={6} value={f.commission} onChange={(e) => { if (/^\d{0,3}([.,]\d{0,2})?$/.test(e.target.value)) set({ commission: e.target.value }); }} /></Field>
       </div>
       <div className="grid3">
-        <Field label="Tipo da chave Pix"><select value={f.pix_key_type} onChange={(e) => set({ pix_key_type: e.target.value })}>
-          <option value="">Selecione</option>{PIX_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
-        <Field label="Chave Pix" hint={editing?.destination_masked ? `Vazio mantém a atual (${editing.destination_masked})` : 'Obrigatória para o repasse'}>
-          <input maxLength={140} autoComplete="off" value={f.pix_key} onChange={(e) => set({ pix_key: e.target.value })} /></Field>
+        <Field label="Tipo da chave Pix"><select value={f.pix_type} disabled={keepPix} onChange={(e) => set({ pix_type: e.target.value as PixType | '', pix_key: '' })}>
+          <option value="">Selecione</option>{Object.entries(PIX_TYPES).map(([v, t]) => <option key={v} value={v}>{t.label}</option>)}</select></Field>
+        <div>
+          <Field label="Chave Pix" hint={keepPix ? 'Cadastrada; é mantida ao salvar' : 'Obrigatória para o repasse'} error={pixProblem && f.pix_key.length >= (pix?.placeholder.length ?? 0) ? pixProblem : undefined}>
+            <input maxLength={140} autoComplete="off" readOnly={keepPix} inputMode={pix?.mode} placeholder={pix?.placeholder} value={keepPix ? saved ?? '' : f.pix_key}
+              onChange={(e) => set({ pix_key: f.pix_type ? maskPix(f.pix_type, e.target.value) : e.target.value })} /></Field>
+          {saved && <button type="button" className="btn sm" onClick={() => { setChangePix(keepPix); set({ pix_type: pixTypeFromApi(editing?.pix_key_type), pix_key: '' }); }}>{keepPix ? 'Alterar chave' : 'Manter a atual'}</button>}
+        </div>
         <Field label="E-mail" hint="Recebe as boas-vindas"><input type="email" maxLength={254} autoComplete="off" value={f.email} onChange={(e) => set({ email: e.target.value })} /></Field>
       </div>
       <div className="grid3">
         <Field label="Contato"><input maxLength={120} value={f.contact} onChange={(e) => set({ contact: e.target.value })} /></Field>
         <Field label="Link do canal"><input type="url" maxLength={200} placeholder="https://" value={f.channel_url} onChange={(e) => set({ channel_url: e.target.value })} /></Field>
-        <Field label="Data de início"><input type="date" value={f.started_on} onChange={(e) => set({ started_on: e.target.value })} /></Field>
+        <DateFilter label="Data de início" value={f.started_on} onChange={(started_on) => set({ started_on })} />
       </div>
       <div className="grid3">
         <Field label="Situação"><select value={f.status} onChange={(e) => set({ status: e.target.value })}>
@@ -138,7 +162,7 @@ function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: 
     {msg}
     <p>Faça o Pix de <strong>{money(streamer.available_cents)}</strong> no banco e depois registre aqui.</p>
     <p className="small">Chave Pix: <b>{streamer.pix_key}</b></p>
-    <Field label="Data do Pix" required><input type="date" max={today} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} /></Field>
+    <DateFilter label="Data do Pix" max={today} value={paidOn} onChange={setPaidOn} />
     <Field label="Link do comprovante (opcional)"><input type="url" maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
     <Field label="Observações (opcional)"><textarea rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
     <button type="button" className="btn primary" disabled={busy} aria-busy={busy} onClick={pay}>{busy ? 'Registrando…' : 'Marcar como pago'}</button>
@@ -254,11 +278,10 @@ export default function Streamers() {
 
   const t = list.data?.totals;
   return <div className="stack">
-    <AdminHeader eyebrow="Financeiro" title="Streamers" subtitle="Parcerias, cupom de cada canal, comissão e repasse por Pix.">
-      <button type="button" className="btn primary" onClick={() => setForm({ editing: null })}>Cadastrar novo</button>
-    </AdminHeader>
+    <AdminHeader eyebrow="Financeiro" title="Streamers" subtitle="Parcerias, cupom de cada canal, comissão e repasse por Pix." />
     {page.msg}{askDialog}{confirmDialog}
-    <section className="card stack" aria-label="Resumo">
+    <section className="card stack" aria-label="Parceiros"><h2>Parceiros</h2>
+      <div><button type="button" className="btn" onClick={() => setForm({ editing: null })}>Cadastrar novo</button></div>
       <div className="grid3">
         <Field label="Streamer"><select value={only} onChange={(e) => setOnly(e.target.value)}>
           <option value="">Todos</option>{all.data?.items.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
@@ -273,10 +296,12 @@ export default function Streamers() {
         <span>Cupons usados <strong>{t.coupons_used}</strong></span>
       </div>}
       <DataTable limit={10} rows={list.data?.items ?? null} error={list.error?.message} empty="Nenhum streamer encontrado." cols={[
-        ['Nome', (s) => <><strong>{s.name}</strong> {s.status !== 'active' && <span className={`pill ${STATUS[s.status][1]}`}>{STATUS[s.status][0]}</span>}</>],
+        ['Nome', (s) => <strong>{s.name}</strong>],
         ['Plataformas', (s) => platformNames(s.platforms)],
+        ['Status', (s) => <span className={`pill ${STATUS[s.status][1]}`}>{STATUS[s.status][0]}</span>],
         ['Cupom ativo', (s) => s.has_active_coupon ? <><span className="pill green">Sim</span><div className="small muted">{s.coupon_code}</div></> : <span className="pill">Não</span>],
-        ['Usados / disponíveis', (s) => couponsUsage(s)],
+        ['Status do\u00a0cupom', (s) => <span className={`pill ${couponStatus(s)[1]}`}>{couponStatus(s)[0]}</span>],
+        ['Usados /\u00a0disponíveis', (s) => couponsUsage(s)],
         ['A receber', (s) => money(s.receivable_cents)],
         ['E-mail', (s) => <span className={`pill ${s.email_sent ? 'green' : ''}`} title={s.email_sent_at ? `Enviado em ${dateTime(s.email_sent_at)}` : undefined}>{s.email_sent ? 'Sim' : 'Não'}</span>],
         ['', (s) => <DropdownActions label={`Ações de ${s.name}`} loading={sending.includes(s.id)} loadingLabel="Enviando e-mail…" actions={[
