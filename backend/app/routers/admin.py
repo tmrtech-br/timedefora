@@ -2165,6 +2165,18 @@ def packages(p: Principal = Depends(OPERATOR)):
                                       left join platforms pl on pl.id=pp.platform_id order by pp.active desc, pp.minutes, pp.price_cents'''))
 
 
+@router.get('/packages/owner-rates')
+def package_owner_rates(p: Principal = Depends(OPERATOR)):
+    """Card 503 (A20): o que vale acima dos pacotes (preço geral por minuto e preço de cada proprietário). Só leitura."""
+    with tx() as conn:
+        rates = all_(conn, '''select c.id console_id, c.name console_name, u.username owner_username,
+                                     r.rate_unit, r.rate_cents, r.min_minutes, r.max_minutes, r.paused
+                              from consoles c join users u on u.id=c.owner_user_id
+                              left join owner_console_rates r on r.console_id=c.id
+                              where c.deleted_at is null order by c.name''')
+        return {'per_minute_cents': get_settings(conn)['booking_rate_cents_per_minute'], 'rates': jsonable(rates)}
+
+
 @router.post('/packages', status_code=201)
 def create_package(body: PackageIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
