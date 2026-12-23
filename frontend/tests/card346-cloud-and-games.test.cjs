@@ -105,6 +105,7 @@ test('card 346: Ps5CloudBinding fica recolhido quando ativo e protege contra age
     },
     '@/lib/api': { ApiError: class ApiError extends Error {}, del: async () => {}, post: async () => {}, put: async () => {}, safeErrorMessage: (e) => String(e) },
     '@/lib/features': { useFeatures: () => ({ psapp_link_enabled: false }) },
+    '@/lib/format': { dateTime: String },
     '@/lib/ps5Cloud': cloud,
   }).default;
 

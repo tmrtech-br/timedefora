@@ -195,13 +195,14 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
     }, 'Chave Pix salva.');
   }}>
     {msg}
-    <div className="grid2 payout-grid">
+    <div className="payout-grid owner-payout-fields">
       <Field label="Tipo de chave Pix"><select value={pixType} onChange={(e) => setPixType(e.target.value as PixType)}>
         {Object.entries(PIX_TYPES).map(([id, t]) => <option key={id} value={id}>{t.label}</option>)}</select></Field>
       <Field label="Chave Pix"><input key={pixType} name="pix_key" required minLength={5} maxLength={140} autoComplete="off"
         inputMode={PIX_TYPES[pixType].mode} placeholder={PIX_TYPES[pixType].placeholder} pattern={PIX_TYPES[pixType].pattern} title={PIX_TYPES[pixType].title} /></Field>
+      {showPassword && identityField}
     </div>
-    {identityField}
+    {!showPassword && identityField}
     <p className="small muted" style={{ margin: 0 }}>Você receberá um aviso por e-mail quando a chave Pix for alterada.</p>
     <div><button className="btn primary" disabled={busy}>Salvar chave Pix</button></div>
   </form>;

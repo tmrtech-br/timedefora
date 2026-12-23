@@ -245,7 +245,7 @@ function Room() {
           {['confirmed', 'active'].includes(r.status) ? (startIn > 0 ? <>
             <p className="muted">{r.mode === 'queue' ? 'Início estimado em' : 'Começa em'}</p>
             <div className="countdown" aria-live="polite">{duration(startIn)}</div>
-            <p>{dateTime(r.starts_at)} – {time(r.ends_at)} · {r.minutes} min</p>
+            <p>{shortRange(r.starts_at, r.ends_at)} · {minutesLabel(r.minutes)}</p>
             {startIn <= 300 && <Alert inline kind="info">Sua vez está chegando! Prepare controle ou teclado/mouse e verifique sua conexão.</Alert>}
           </> : prepExpired ? <>
             <Alert inline kind="warn">O prazo para preparar o console terminou. Seus minutos de jogo não começaram. Você já pode sair da sala.</Alert>
@@ -300,7 +300,7 @@ function Room() {
         <SpectatorVideo key={r.id} ref={spectator} reservationId={r.id} state={r.spectator} onSaved={reload}
           onSavingChange={setSavingBroadcast}
           publicStream={publicStream} title={r.game.title} sharePath={`/jogos/${r.game.slug}`} canJoin={r.can_join} />
-        <section className="card small waiting-card-policy">
+        <section className="card small waiting-card-policy waiting-card-reservation">
           <div className="waiting-section">
             <h3 className={detailStyles.title}><Ticket aria-hidden size={18} />Sua reserva</h3>
             <div className={detailStyles.rows}>

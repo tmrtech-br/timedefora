@@ -46,7 +46,8 @@ function QueueCard({ reservation, onQueue }: { reservation: QueuedReservation; o
         <ul className={styles.meta}>
           <li title={reservation.console_name}><MonitorPlay aria-hidden size={15} />{reservation.console_name}</li>
           <li><Hash aria-hidden size={15} />{reservation.code}</li>
-          <li><CalendarClock aria-hidden size={15} />{reservation.mode === 'queue' ? 'Estimativa' : 'Horário reservado'} · {dateTime(reservation.starts_at)}–{time(reservation.ends_at)} · {reservation.minutes} min</li>
+          {/* Na fila, o horário já está na linha em destaque: aqui fica só a duração. */}
+          <li><CalendarClock aria-hidden size={15} />{reservation.mode === 'queue' ? `${reservation.minutes} min` : `Horário reservado · ${dateTime(reservation.starts_at)}–${time(reservation.ends_at)} · ${reservation.minutes} min`}</li>
         </ul>
       </div>
       <div className={styles.actions}>

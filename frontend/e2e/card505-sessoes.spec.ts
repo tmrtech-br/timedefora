@@ -120,3 +120,53 @@ test.describe('celular (toque)', () => {
     await page.screenshot({ path: 'test-results/card505-sala-controle-390.png', fullPage: true });
   });
 });
+
+test.describe('sugestões da auditoria no celular', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('sala: reserva antes da transmissão, botões do controle recolhidos, um só formato de data', async ({ page }) => {
+    await mock(page);
+    await page.goto('/sessoes/sala');
+    const reserva = (await page.getByRole('heading', { name: 'Sua reserva' }).boundingBox())!;
+    const live = (await page.getByRole('heading', { name: /ao vivo/i }).boundingBox())!;
+    expect(reserva.y).toBeLessThan(live.y);
+    await expect(page.locator('.waiting-card-countdown')).not.toContainText(/\d\d\/\d\d\/\d{4}/);
+    await page.getByRole('heading', { name: 'Prepare-se' }).click();
+    await expect(page.locator('.gamepad-vis')).toBeHidden();
+    await page.getByText('Ver os botões do controle').click();
+    await expect(page.locator('.gamepad-vis')).toBeVisible();
+  });
+
+  test('jogar: aviso não cobre o relógio, "Encerrar" separado e relógio na tela cheia', async ({ page }) => {
+    await openPlayer(page);
+    const clock = (await page.getByTestId('session-clock').boundingBox())!;
+    const notice = (await page.locator('.toaster .alert').first().boundingBox())!;
+    expect(notice.y).toBeGreaterThanOrEqual(clock.y + clock.height);
+    const end = (await page.getByRole('button', { name: 'Encerrar sessão', exact: true }).boundingBox())!;
+    const leave = (await page.getByRole('button', { name: 'Sair (posso voltar)' }).boundingBox())!;
+    expect(end.x - (leave.x + leave.width) > 16 || end.y >= leave.y + leave.height).toBe(true);
+    await page.locator('.play-mobile-guide').getByRole('button', { name: 'Tela cheia' }).click();
+    const full = page.getByTestId('session-clock-full');
+    await expect(full).toBeVisible();
+    await expect(full).toContainText(/\d\d:\d\d/);
+    await expect(full).toBeInViewport();
+    const guide = (await page.locator('.play-rotate-guide').boundingBox())!;
+    expect((await full.boundingBox())!.y).toBeGreaterThanOrEqual(guide.y + guide.height);
+    await page.screenshot({ path: 'test-results/card505-tela-cheia.png' });
+  });
+});
+
+test.describe('celular deitado', () => {
+  test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+
+  test('tela cheia mostra o relógio sem cobrir os botões do controle na tela', async ({ page }) => {
+    await openPlayer(page);
+    await page.getByRole('button', { name: 'Tela cheia', exact: true }).first().click();
+    const clock = (await page.getByTestId('session-clock-full').boundingBox())!;
+    for (const button of await page.locator('.play-area .tg-btn:visible').all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.x + box.width <= clock.x || box.x >= clock.x + clock.width || box.y >= clock.y + clock.height).toBe(true);
+    }
+    await page.screenshot({ path: 'test-results/card505-tela-cheia-deitado.png' });
+  });
+});

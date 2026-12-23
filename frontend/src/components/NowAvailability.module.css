@@ -1,10 +1,10 @@
-.block { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* Card 509: o cartão tem a altura do conteúdo, sem esticar até o fim da reserva. */
+.block { display: flex; flex-direction: column; align-self: start; gap: 10px; min-width: 0; }
 .block > h2, .block > p { margin: 0; }
 .block { --state: var(--green); }
 .block[data-state='busy'] { --state: var(--amber); }
 .block[data-state='off'] { --state: var(--red); }
-/* A caixa do estado cresce para os dois cartões terminarem juntos, sem sobra embaixo. */
-.panel { flex: 1 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 14px; border: 1px solid var(--line2); border-radius: 10px; background: rgba(255, 255, 255, .02); }
+.panel { display: flex; flex-direction: column; gap: 14px; padding: 14px; border: 1px solid var(--line2); border-radius: 10px; background: rgba(255, 255, 255, .02); }
 .panel p { margin: 0; }
 .percent { color: var(--state); font-size: 13px; font-weight: 600; }
 .panel .bar { margin-block: 6px; }

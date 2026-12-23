@@ -74,13 +74,16 @@ export default function InputTester({ mode }: { mode: 'keyboard_mouse' | 'gamepa
       </div>
     );
   }
+  const buttons = (
+    <div className="gamepad-vis">{NAMES.map((n, i) => (
+      <span key={n} className={pressed[i] ? 'on' : ''} title={BUTTON_PT[n].label}>
+        <span className={`sym ${n}`} aria-hidden>{BUTTON_PT[n].sym}</span><span className="lbl">{BUTTON_PT[n].label}</span>
+      </span>))}</div>
+  );
   return (
     <div className="stack small">
       {pads.length ? <p>Controle detectado: <b>{pads[0]}</b></p> : <p className="muted">Conecte o controle USB/Bluetooth e pressione qualquer botão para detectá-lo.</p>}
-      <div className="gamepad-vis">{NAMES.map((n, i) => (
-        <span key={n} className={pressed[i] ? 'on' : ''} title={BUTTON_PT[n].label}>
-          <span className={`sym ${n}`} aria-hidden>{BUTTON_PT[n].sym}</span><span className="lbl">{BUTTON_PT[n].label}</span>
-        </span>))}</div>
+      {pads.length ? buttons : <details className="gamepad-collapse"><summary>Ver os botões do controle</summary>{buttons}</details>}
       <p className="small dim" style={{ margin: 0 }}>Por segurança, os botões <b>PS</b>, <b>Touchpad</b>{shareBlocked && <> e <b>Share</b></>} não funcionam durante a sessão.</p>
       {axes.length > 0 && <p>Analógico esquerdo: {axes[0]?.toFixed(2)} / {axes[1]?.toFixed(2)} · direito: {axes[2]?.toFixed(2)} / {axes[3]?.toFixed(2)}</p>}
       <p className="dim">Compatibilidade varia conforme modelo, sistema e navegador — especialmente no celular.</p>

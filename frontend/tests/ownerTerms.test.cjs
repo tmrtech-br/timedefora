@@ -167,6 +167,7 @@ test('Cloud oferece reaceite em descoberta, gravação e remoção, preservando 
         post: async () => { if (action === 'discover') throw new ApiError(); return { options: [{ option_id: 'option', name: 'PS5' }] }; },
         put: async () => { throw new ApiError(); }, del: async () => { throw new ApiError(); } },
       '@/lib/features': { useFeatures: () => ({ psapp_link_enabled: false }) },
+      '@/lib/format': { dateTime: String },
       '@/lib/ps5Cloud': load('lib/ps5Cloud.ts'), '@/components/owner/OwnerActionRecovery': recovery,
     }).default;
     const props = { scope, consoleId: 'console', accountId: 'account', agentId: 'agent',

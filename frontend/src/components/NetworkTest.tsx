@@ -330,7 +330,15 @@ export default function NetworkTest({
             </Alert>
           </div>
         )}
-        {result?.status === 'inconclusive' && !busy && (
+        {result?.status === 'inconclusive' && !busy && !showcase && (
+          <div className="net-test-alert">
+            <Alert inline kind="warn">
+              Teste não concluído (isso não significa que sua internet esteja ruim): você pode jogar mesmo assim.
+              {result.reason && <details className="net-test-detail"><summary>Ver detalhe</summary>{result.reason}</details>}
+            </Alert>
+          </div>
+        )}
+        {result?.status === 'inconclusive' && !busy && showcase && (
           <div className="net-test-alert">
             <Alert inline kind="warn">
               Não foi possível concluir o teste de conexão (isso não significa que sua internet esteja ruim). Você pode jogar mesmo assim. {result.reason}

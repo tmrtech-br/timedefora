@@ -30,7 +30,7 @@ export async function mock(page: Page, opts: Options = {}) {
     if (path === '/maintenance') return reply({ state: 'off' });
     if (path === '/features') return reply({ ps5_psn_enabled: true, psapp_link_enabled: true, disabled_platforms: [] });
     if (path === '/me/session') return reply({ authenticated: true, user: { id: 'o', username: 'dono', full_name: 'Dono Teste',
-      email: 'dono@example.test', email_verified: true, roles: ['owner'], mfa_enabled: true, mfa_verified: true, admin_mfa_required: false } });
+      email: 'dono@example.test', has_password: true, email_verified: true, roles: ['owner'], mfa_enabled: true, mfa_verified: true, admin_mfa_required: false } });
     if (path === '/owner/program-terms') return reply({ id: 't', version: '1', title: 'Termos', body: 'Termos', accepted_at: '2026-11-01T00:00:00Z', is_owner: true, is_staff: false });
     if (path === '/owner/consoles') return reply([record]);
     if (path === '/owner/payout-destination') return reply(opts.pix === false ? null : { kind: 'pix', masked: '***99', updated_at: '2026-12-01T00:00:00Z' });
