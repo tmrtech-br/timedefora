@@ -94,7 +94,12 @@ function StreamerForm({ editing, accounts, onSaved, onClose }: {
   const keepPix = Boolean(saved) && !changePix;
   const pix = f.pix_type ? PIX_TYPES[f.pix_type] : null;
   const pixProblem = !keepPix && f.pix_type && f.pix_key ? pixError(f.pix_type, f.pix_key) : null;
+  // Data de início: de hoje (Brasília) em diante; a data já gravada de uma parceria em andamento continua valendo.
+  const today = nowLocalInput().slice(0, 10);
+  const started = editing?.started_on ?? null;
+  const [dateProblem, setDateProblem] = useState('');   // texto recusado no campo: não salva com o valor anterior
   const save = (withCoupon: boolean) => run(async () => {
+    need(!dateProblem, 'Data de início: informe hoje ou uma data futura, no formato dd/mm/aaaa.');
     const body = payload(f, editing, keepPix);
     const row = editing ? await patch<Streamer>(`/admin/streamers/${editing.id}`, body) : await post<Streamer>('/admin/streamers', body);
     onSaved(row, withCoupon);
@@ -122,7 +127,8 @@ function StreamerForm({ editing, accounts, onSaved, onClose }: {
       <div className="grid3">
         <Field label="Contato"><input maxLength={120} value={f.contact} onChange={(e) => set({ contact: e.target.value })} /></Field>
         <Field label="Link do canal"><input type="url" maxLength={200} placeholder="https://" value={f.channel_url} onChange={(e) => set({ channel_url: e.target.value })} /></Field>
-        <DateFilter label="Data de início" value={f.started_on} onChange={(started_on) => set({ started_on })} />
+        <DateFilter label="Data de início" min={started && started < today ? undefined : today} isDateDisabled={(d) => d < today && d !== started}
+          value={f.started_on} onChange={(started_on) => set({ started_on })} onProblem={setDateProblem} />
       </div>
       <div className="grid3">
         <Field label="Situação"><select value={f.status} onChange={(e) => set({ status: e.target.value })}>
@@ -175,7 +181,7 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
   const detail = useApi<Detail>(`/admin/streamers/${id}?v=${version}`);
   const [paying, setPaying] = useState(false);
   const s = detail.data;
-  return <Modal title={s ? s.name : 'Streamer'} onClose={onClose}><div className="stack">
+  return <Modal title={s ? s.name : 'Streamer'} onClose={onClose}><div className="stack streamer-detail">
     {detail.error && <Alert inline kind="error">{detail.error.message}</Alert>}
     {!s && !detail.error && <div className="skeleton" role="status" aria-label="Carregando" style={{ height: 160 }} />}
     {s && <>
@@ -205,7 +211,7 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
       ]} />
 
       <h3>Histórico de cupons utilizados</h3>
-      <DataTable limit={5} rows={s.redemptions} empty="Nenhum uso ainda." cols={[
+      <DataTable limit={3} rows={s.redemptions} empty="Nenhum uso ainda." cols={[
         ['Data', (r) => dateTime(r.created_at)],
         ['Reserva', (r) => <>{r.reservation_code}<div className="small muted">{r.game}</div></>],
         ['Cupom', (r) => r.coupon_code],
@@ -217,7 +223,7 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
       ]} />
 
       <h3>Repasses feitos</h3>
-      <DataTable limit={5} rows={s.payouts} empty="Nenhum repasse ainda." cols={[
+      <DataTable limit={3} rows={s.payouts} empty="Nenhum repasse ainda." cols={[
         ['Pago em', (p) => day(p.paid_on)],
         ['Valor', (p) => money(p.amount_cents)],
         ['Chave', (p) => p.destination_masked],
@@ -282,7 +288,7 @@ export default function Streamers() {
     <AdminHeader eyebrow="Financeiro" title="Streamers" subtitle="Parcerias, cupom de cada canal, comissão e repasse por Pix." />
     {page.msg}{askDialog}{confirmDialog}
     <section className="card stack" aria-label="Parceiros"><h2>Parceiros</h2>
-      <div><button type="button" className="btn" onClick={() => setForm({ editing: null })}>Cadastrar novo</button></div>
+      <div><button type="button" className="btn primary" onClick={() => setForm({ editing: null })}>Cadastrar novo</button></div>
       <div className="grid3">
         <Field label="Streamer"><select value={only} onChange={(e) => setOnly(e.target.value)}>
           <option value="">Todos</option>{all.data?.items.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
@@ -296,11 +302,11 @@ export default function Streamers() {
         <span>Pago <strong>{money(t.paid_cents)}</strong></span>
         <span>Cupons usados <strong>{t.coupons_used}</strong></span>
       </div>}
-      <DataTable limit={10} rows={list.data?.items ?? null} error={list.error?.message} empty="Nenhum streamer encontrado." cols={[
+      <div className="streamers-grid"><DataTable limit={10} rows={list.data?.items ?? null} error={list.error?.message} empty="Nenhum streamer encontrado." cols={[
         ['Nome', (s) => <strong>{s.name}</strong>],
-        ['Plataformas', (s) => platformNames(s.platforms)],
+        ['Cupom', (s) => s.coupon_code ?? '—'],
         ['Status', (s) => <span className={`pill ${STATUS[s.status][1]}`}>{STATUS[s.status][0]}</span>],
-        ['Cupom ativo', (s) => s.has_active_coupon ? <><span className="pill green">Sim</span><div className="small muted">{s.coupon_code}</div></> : <span className="pill">Não</span>],
+        ['Cupom ativo', (s) => <span className={`pill ${s.has_active_coupon ? 'green' : ''}`}>{s.has_active_coupon ? 'Sim' : 'Não'}</span>],
         ['Status do\u00a0cupom', (s) => <span className={`pill ${couponStatus(s)[1]}`}>{couponStatus(s)[0]}</span>],
         ['Usados /\u00a0disponíveis', (s) => couponsUsage(s)],
         ['A receber', (s) => money(s.receivable_cents)],
@@ -313,7 +319,7 @@ export default function Streamers() {
             execute: () => page.run(async () => { await patch(`/admin/streamers/${s.id}`, { status: s.status === 'paused' ? 'active' : 'paused' }); reload(); }) }]),
           { id: 'delete', label: 'Excluir', execute: () => { void remove(s); } },
         ]} />],
-      ]} />
+      ]} /></div>
       <p className="small muted">A ação “E-mail” exige e-mail cadastrado e cupom válido.</p>
     </section>
 
