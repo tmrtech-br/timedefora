@@ -21,3 +21,8 @@ test('R13: bloco "Salvo neste navegador" com confirmação', () => {
 test('R14: voltar ao padrão pede confirmação', () => assert.match(kb(), /title: 'Voltar ao padrão\?'/));
 
 test('R28: instrução de captura em barra fixa', () => assert.match(kb(), /className=\{styles\.listenBar\}/));
+
+test('R29: sem ponto decimal e com o jargão explicado', () => {
+  assert.doesNotMatch(kb(), /deadzone\.toFixed/);
+  assert.match(kb(), /LS é o analógico esquerdo/);
+});

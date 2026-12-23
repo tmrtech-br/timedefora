@@ -151,7 +151,7 @@ export default function KeyBindingsEditor() {
         {bindings.custom ? <span className="pill purple">personalizado</span> : <span className="pill">padrão do site</span>}</div>
       <p className={styles.notice}>Vale para teclado e mouse no computador. No celular e com controle, não é preciso configurar nada.</p>
       <p className="small muted" style={{ margin: 0 }}>Clique numa ação e pressione a tecla (ou o botão do mouse) que quer usar. Se a tecla já estiver em outra ação, as duas trocam de lugar.
-        Vale para todas as suas sessões.</p>
+        Vale para todas as suas sessões. LS é o analógico esquerdo e RS o direito; a seta indica a direção.</p>
       {!loaded ? <div className="skeleton" style={{ height: 160 }} /> : (
         <div className={`kb-groups ${styles.groups}`}>
           {groups.map((g) => (
@@ -187,7 +187,8 @@ export default function KeyBindingsEditor() {
                   <label className="field"><span>Resposta do mouse (curva)</span>
                     <select value={mouseMode.curve} disabled={!look} onChange={(e) => changeMode({ curve: e.target.value as MouseCurve })} aria-label="Curva de resposta do mouse">
                       <option value="padrao">Padrão</option><option value="precisao">Precisão (mira fina, bom para tiro)</option><option value="rapida">Rápida (giros largos)</option></select></label>
-                  <label className="small" style={{ display: 'grid', gap: 4 }}><span>Zona morta do jogo (compensação): <b>{mouseMode.deadzone.toFixed(2)}</b></span>
+                  <p className="small dim" style={{ margin: 0 }}>Zona morta é o começo do movimento que o jogo ignora: aumente se a câmera não reagir a movimentos leves.</p>
+                  <label className="small" style={{ display: 'grid', gap: 4 }}><span>Zona morta do jogo (compensação): <b>{mouseMode.deadzone.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>
                     <input type="range" className={styles.range} style={{ '--p': mouseMode.deadzone / .25 } as CSSProperties} min={0} max={0.25} step={0.01} value={mouseMode.deadzone} disabled={!look} onChange={(e) => changeMode({ deadzone: Number(e.target.value) })} /></label>
                   <Switch label="Arraste até a borda e a câmera continua girando" checked={mouseMode.continuous} onChange={(v) => changeMode({ continuous: v })} />
                   <p className="small dim" style={{ margin: 0 }}>Para parar ou recentrar o giro, mova o mouse para o lado oposto; Esc também zera.</p>
