@@ -7,6 +7,8 @@
 .agenda > dd { text-align: right; align-content: center; }
 
 .bookingGrid { align-items: start; }
+/* Card 500 (QA): sem bloco ao lado (transmissão), a reserva fica centralizada. Um segundo bloco volta a dividir a linha. */
+.bookingGrid > :only-child { grid-column: 1 / -1; justify-self: center; width: min(100%, 760px); }
 .adultConsent { width: 100%; }
 .adultConsent > label { width: 100%; align-items: center; gap: 12px; line-height: 1.45; }
 .adultConsent > label > span { min-width: 0; overflow-wrap: break-word; }
