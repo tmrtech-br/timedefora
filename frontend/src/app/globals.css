@@ -1660,3 +1660,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 @media (max-width: 600px) {
   .forced-end { gap: 8px; padding: 8px 10px; font-size: 12px; } .forced-end b { font-size: 13px; } .forced-end-count { font-size: 22px; }
 }
+
+/* Card 504: quadro travado até a etapa anterior (o fieldset desabilita tudo dentro). */
+.card-lock { border: 0; margin: 0; padding: 0; min-width: 0; }
+.card-lock:disabled { opacity: .55; }
