@@ -239,10 +239,15 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 
 .catalog-filters { margin-bottom: 20px; }
 .catalog-search { flex: 1 1 260px; }
+.filters-toggle { display: none; }
+.catalog-error { justify-items: start; align-items: flex-start; margin-bottom: 16px; }
 @media (max-width: 600px) {
   .catalog-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .catalog-filters .catalog-search { grid-column: 1 / -1; }
   .catalog-filters select { width: 100%; }
+  .filters-toggle { display: inline-flex; min-height: 44px; }
+  .catalog-filters:not(.open) .field:not(.catalog-search) { display: none; }
+  .catalog-filters .filters-clear { min-height: 44px; }
 }
 
 @media (max-width: 420px) {

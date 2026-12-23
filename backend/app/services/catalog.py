@@ -110,6 +110,11 @@ def _effective_rating(count: int, real_avg: float) -> float:
     return 5.0 if count < MIN_REVIEWS_FOR_REAL_AVG else round(real_avg, 1)
 
 
+def price_per_minute_cents(offers: list[dict]) -> int | None:
+    """Menor preço por minuto entre as ofertas (card 500, C6): o catálogo mostra "R$ x/min"."""
+    return min((int(o['price_cents'] / o['minutes'] + 0.5) for o in offers), default=None)
+
+
 def game_rating_summary(consoles: list[dict], game_id: str, ratings_map: dict, owner_filter: str = '') -> tuple[float, int]:
     """Calcula a nota exibida no card a partir das médias por (jogo, proprietário).
     Quando há filtro de proprietário ativo, usa apenas os consoles dele.
@@ -197,6 +202,7 @@ def game_live(conn, game: dict, *, ratings_map: dict | None = None, ratings_enab
     return {'status': key, 'status_label': STATUS_LABEL[key], 'queue_size': queue_size, 'estimated_wait_minutes': wait,
             'next_start_at': start.isoformat() if start else None,
             'starting_price_cents': min((o['price_cents'] for o in offers), default=None),
+            'price_per_minute_cents': price_per_minute_cents(offers),
             'owner_label': scheduling.game_owner_label(consoles),
             'rating': rating, 'rating_count': rating_count}
 
