@@ -259,12 +259,12 @@ export function Users() {
             { id: 'suspend', label: r.status === 'suspended' ? 'Reativar' : 'Suspender', execute: () => { void toggleSuspension(r); } },
             ...(isAdmin ? [{ id: 'booking', label: r.booking_blocked_at ? 'Liberar reservas' : 'Pausar reservas', execute: () => { void toggleBooking(r); } }] : []),
             ...(sup && r.id !== me?.id ? [{ id: 'permissions', label: 'Permissões', execute: () => openPermissions(r) }] : []),
-            ...(sup && r.id !== me?.id && me?.permission_overrides?.['action:DELETE:/admin/users/{uid}'] !== false
-              ? [{ id: 'delete', label: 'Excluir', execute: () => { void removeUser(r); } }] : []),
             ...(sup ? ['operator', 'admin', 'superadmin', 'owner'].map((x) => {
               const hasRole = (r.roles as string[]).includes(x);
               return { id: `role-${x}`, label: `${hasRole ? 'Remover' : 'Conceder'} ${ROLE_NAMES[x] ?? x}`, execute: () => changeRole(r, `${hasRole ? '-' : '+'}:${x}`) };
             }) : []),
+            ...(sup && r.id !== me?.id && me?.permission_overrides?.['action:DELETE:/admin/users/{uid}'] !== false
+              ? [{ id: 'delete', label: 'Excluir', danger: true, execute: () => { void removeUser(r); } }] : []),
           ]} /></div>]]} /></section>
       {sup && <PermissionProfiles />}
       {askDialog}
@@ -447,7 +447,7 @@ export function Audit() {
       </form>
       <section className="card audit-events">
         <h2>Eventos de auditoria</h2>
-        <DataTable mobileCards={false} rows={list.data} error={list.error?.message} cols={[
+        <DataTable mobileCards="tablet" rows={list.data} error={list.error?.message} cols={[
           ['Quando', (r) => <time className="audit-date" dateTime={String(r.occurred_at)}>{dateTime(String(r.occurred_at))}</time>],
           ['Evento', (r) => {
             const action = String(r.action);

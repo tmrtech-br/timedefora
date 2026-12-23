@@ -952,6 +952,12 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .audit-events .table td:nth-child(5) .audit-text { max-width: 360px; }
 .audit-cell .pill { justify-self: start; }
 .audit-cell code { color: var(--muted); }
+/* Card 503 (A7): em cartões (até 1100 px) a auditoria quebra o texto em vez de rolar para o lado. */
+@media (max-width: 1100px) {
+  .audit-events .table { min-width: 0; }
+  .audit-events .table th:nth-child(n), .audit-events .table td:nth-child(n) { min-width: 0; white-space: normal; }
+  .audit-events .table td:nth-child(n) .audit-text { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}
 .audit-details-button { min-height: 38px; height: auto; padding: 6px 12px; line-height: 1.25; white-space: nowrap; }
 @media (max-width: 650px) { .audit-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 

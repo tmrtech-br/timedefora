@@ -511,6 +511,9 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .streamer-detail .table th, .streamer-detail .table td { padding-block: 5px; }
 .streamer-detail .empty { padding: 10px; }
 
+/* Card 503 (A12): ação destrutiva no fim do menu, separada. */
+.dropdown-actions-menu button.menu-danger { margin-top: 6px; border-top: 1px solid var(--line2); border-radius: 0 0 6px 6px; color: #ffa1aa; }
+
 /* Card 503 (A24): em tela estreita o seletor vai para baixo do título do cartão. */
 @media (max-width: 1024px) { .viz-card-head { flex-wrap: wrap; } .viz-card-action { flex-basis: 100%; margin-left: 0; } }
 
