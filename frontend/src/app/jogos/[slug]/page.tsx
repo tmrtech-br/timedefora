@@ -348,7 +348,7 @@ export default function GamePage() {
           </div>
         </section>
 
-        <PublicStreamCard title={g.title} channel={g.public_stream} />
+        {g.public_stream?.status === 'live' && <PublicStreamCard title={g.title} channel={g.public_stream} />}
       </div>}
 
     </div>

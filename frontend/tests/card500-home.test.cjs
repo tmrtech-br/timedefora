@@ -20,3 +20,9 @@ test('E3/E5: erro e vendas pausadas ficam fixos na home', () => {
   assert.match(page, /Ver catálogo</);
   assert.match(read('components/HeroCarousel.tsx'), /paused\s*\? <Link[^>]*aria-label=\{`Ver detalhes/);
 });
+
+test('C9: "Assistir ao vivo" só aparece com transmissão no ar', () => {
+  assert.match(read('components/HeroCarousel.tsx'), /const live = streams && [^;]*public_stream\?\.status === 'live'/);
+  assert.match(read('components/HeroCarousel.tsx'), /\{live && <Link/);
+  assert.match(read('app/jogos/[slug]/page.tsx'), /public_stream\?\.status === 'live' && <PublicStreamCard/);
+});
