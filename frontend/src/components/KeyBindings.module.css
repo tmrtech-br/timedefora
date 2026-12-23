@@ -1,3 +1,8 @@
+.notice { margin: 0; padding: 10px 12px; border: 1px solid var(--line2); border-left: 3px solid var(--violet); border-radius: 8px; font-size: 13.5px; }
+.saved { margin: 0; min-height: 1.5em; font-size: 13px; color: var(--cyan); }
+.listenBar { position: fixed; left: 50%; bottom: 12px; z-index: 30; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: min(520px, calc(100% - 24px)); padding: 10px 12px; border: 1px solid var(--cyan); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 24px rgb(0 0 0 / 55%); }
+.listenBar p { flex: 1; margin: 0; font-size: 13.5px; }
+.listenBar button { flex: none; min-height: 44px; }
 .groupToggle {
   display: flex;
   align-items: center;
@@ -68,4 +73,10 @@
   .groups:global(.kb-groups) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .during { grid-column: 2; }
   .mouse { grid-column: 3 / 5; }
+}
+
+/* R37: alvos de 44 px no celular. */
+@media (max-width: 760px) {
+  .range, .mouseCol select { height: 44px; }
+  .groups label:has(> input[type='checkbox']) { min-height: 44px; }
 }

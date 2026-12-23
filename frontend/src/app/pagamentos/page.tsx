@@ -1,7 +1,8 @@
 ﻿'use client';
-import { useState, type FormEvent } from 'react';
+import Link from 'next/link';
+import { useEffect, useState, type FormEvent } from 'react';
 import RequireAuth from '@/components/RequireAuth';
-import { Empty, ErrorBox, PageHeader, Skeleton, StatusPill } from '@/components/ui';
+import { BlockError, Empty, PageHeader, Skeleton, StatusPill } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import DateFilter from '@/components/DateFilter';
 import { dateTime, moneyWithCents, PAYMENT_STATUS } from '@/lib/format';
@@ -14,18 +15,25 @@ const INITIAL = { q: '', method: '', status: '', date_from: '', date_to: '' };
 
 function Pagamentos() {
   const [filters, setFilters] = useState(INITIAL);
-  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
   const [moreFilters, setMoreFilters] = useState(false);
-  const extraCount = Array.from(new URLSearchParams(query).keys()).filter((key) => key !== 'q').length;
+  // Como no catálogo, o filtro vale assim que muda; só o texto espera a pessoa parar de digitar.
+  useEffect(() => { const timer = setTimeout(() => setSearch(filters.q), 300); return () => clearTimeout(timer); }, [filters.q]);
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries({ ...filters, q: search })) {
+    if (value.trim()) params.set(key, value.trim());
+  }
+  const query = params.toString();
+  const extraCount = Array.from(params.keys()).filter((key) => key !== 'q').length;
   const { data, error, loading, reload } = useApi<Payment[]>(query ? `/me/payments?${query}` : '/me/payments');
+  // O selo some quando "Pagamentos reais" é ligado. Sem resposta do servidor ele fica: não passa teste por cobrança real.
+  const testMode = useApi<{ payments_simulated: boolean }>('/health').data?.payments_simulated !== false;
+
+  const clear = () => { setFilters(INITIAL); setSearch(''); };
 
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(filters)) {
-      if (value.trim()) params.set(key, value.trim());
-    }
-    setQuery(params.toString());
+    setSearch(filters.q);
   }
 
   return (
@@ -52,14 +60,13 @@ function Pagamentos() {
         <DateFilter label="Data final" min={filters.date_from} value={filters.date_to} onChange={(value) => setFilters({ ...filters, date_to: value })} />
         </div>
         <div className="row">
-          <button className="btn primary" type="submit">Filtrar</button>
           <button type="button" className={`btn ${styles.toggle}`} aria-expanded={moreFilters} aria-controls="payment-more-filters" onClick={() => setMoreFilters(!moreFilters)}>
             {moreFilters ? 'Menos filtros' : extraCount ? `Mais filtros (${extraCount})` : 'Mais filtros'}</button>
-          <button className="btn" type="button" disabled={!query && !Object.values(filters).some(Boolean)} onClick={() => { setFilters(INITIAL); setQuery(''); }}>Limpar filtros</button>
+          <button className="btn" type="button" disabled={!query && !Object.values(filters).some(Boolean)} onClick={clear}>Limpar filtros</button>
         </div>
       </form>
 
-      <ErrorBox error={error} onRetry={reload} />
+      <BlockError what="os pagamentos" error={error} onRetry={reload} />
       {loading ? <Skeleton h={160} /> : !error && (data?.length ? (
         <div key={query} className={`card table-wrap max10 ${styles.scroll} ${table.cards}`} tabIndex={0} role="region" aria-label="Tabela de pagamentos">
           <table className="table" role="table">
@@ -70,7 +77,7 @@ function Pagamentos() {
                 <td role="cell" data-label="Reserva">{payment.reservation_code} · {payment.game_title}</td>
                 <td role="cell" data-label="Meio"><div className={styles.method}>
                   <span>{METHODS[payment.method ?? 'unknown'] || METHODS.unknown}</span>
-                  {payment.provider === 'simulated' && <span className="pill amber">simulado</span>}
+                  {payment.provider === 'simulated' && testMode && <span className="pill amber">simulado</span>}
                 </div></td>
                 <td role="cell" data-label="Valor">{moneyWithCents(payment.amount_cents)}</td>
                 <td role="cell" data-label="Reembolsado">{payment.refunded_cents ? moneyWithCents(payment.refunded_cents) : '—'}</td>
@@ -79,7 +86,9 @@ function Pagamentos() {
             ))}</tbody>
           </table>
         </div>
-      ) : <Empty>{query ? 'Nenhum pagamento encontrado para esses filtros.' : 'Nenhum pagamento.'}</Empty>)}
+      ) : <Empty>{query
+        ? <><p>Nenhum pagamento encontrado para esses filtros.</p><button type="button" className="btn" onClick={clear}>Limpar filtros</button></>
+        : <><p>Nenhum pagamento.</p><Link className="btn primary" href="/jogos">Ver jogos</Link></>}</Empty>)}
     </>
   );
 }

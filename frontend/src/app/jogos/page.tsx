@@ -1,7 +1,7 @@
 'use client';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useMemo, useState } from 'react';
-import { Search, SlidersHorizontal } from 'lucide-react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Search, SlidersHorizontal, X } from 'lucide-react';
 import GameCard from '@/components/GameCard';
 import { Alert, Empty, PageHeader, Skeleton } from '@/components/ui';
 import { toast } from '@/components/Toaster';
@@ -36,6 +36,19 @@ function Catalog() {
   const [debounced, setDebounced] = useState(q);
   const [panel, setPanel] = useState(false);
   useEffect(() => { const t = setTimeout(() => setDebounced(q), 300); return () => clearTimeout(t); }, [q]);
+  // O endereço também manda no filtro: a barra lateral muda a URL sem remontar a tela. O que a própria
+  // tela acabou de escrever é ignorado, para não apagar o que ainda está sendo digitado.
+  const address = sp.toString();
+  const written = useRef(address);
+  useEffect(() => {
+    if (address === written.current) return;
+    written.current = address;
+    const p = new URLSearchParams(address);
+    setQ(p.get('q') || ''); setDebounced(p.get('q') || '');
+    setPlatform(p.get('plataforma') || ''); setGenre(p.get('genero') || '');
+    setAvailability(p.get('disponibilidade') || ''); setOwner(p.get('proprietario') || '');
+    setSort(p.get('ordem') || 'popularity');
+  }, [address]);
   const qs = useMemo(() => {
     const p = new URLSearchParams();
     if (debounced) p.set('q', debounced); if (platform) p.set('platform', platform); if (genre) p.set('genre', genre);
@@ -50,6 +63,7 @@ function Catalog() {
     if (sort !== 'popularity') p.set('ordem', sort);
     const nextQuery = p.toString();
     if (window.location.pathname === '/jogos' && window.location.search.slice(1) !== nextQuery) {
+      written.current = nextQuery;
       window.history.replaceState(null, '', nextQuery ? `?${nextQuery}` : '/jogos');
     }
   }, [debounced, platform, genre, availability, owner, sort]);
@@ -61,6 +75,14 @@ function Catalog() {
   const favs = useApi<string[]>(me ? '/me/favorites' : null);
   const active = [platform, genre, availability, owner].filter(Boolean).length + (sort !== 'popularity' ? 1 : 0);
   function clearFilters() { setQ(''); setDebounced(''); setPlatform(''); setGenre(''); setAvailability(''); setOwner(''); setSort('popularity'); }
+  // Filtros ligados, cada um removível com um clique.
+  const chips = [
+    q && { key: 'q', label: `Busca: ${q}`, remove: () => { setQ(''); setDebounced(''); } },
+    platform && { key: 'platform', label: FAMILY[platform] || platform, remove: () => setPlatform('') },
+    genre && { key: 'genre', label: genre, remove: () => setGenre('') },
+    availability && { key: 'availability', label: filters?.statuses[availability] || 'Disponibilidade', remove: () => setAvailability('') },
+    owner && { key: 'owner', label: owner, remove: () => setOwner('') },
+  ].filter((chip) => !!chip);
   async function toggleFav(id: string) {
     if (!me) return router.push('/entrar?proximo=/jogos');
     const on = favs.data?.includes(id);
@@ -97,13 +119,21 @@ function Catalog() {
         <Alert kind={data ? 'warn' : 'error'} inline>{data ? 'Reconectando… a lista pode estar desatualizada.' : safeErrorMessage(error)}</Alert>
         {!data && <button type="button" className="btn" onClick={reload}>Tentar novamente</button>}
       </div>}
+      {chips.length > 0 && <div className="filter-summary">
+        {data && <span role="status">{data.length === 1 ? '1 jogo' : `${data.length} jogos`}</span>}
+        {chips.map((chip) => <button key={chip.key} type="button" className="filter-chip" aria-label={`Remover filtro ${chip.label}`} onClick={chip.remove}>
+          {chip.label}<X size={14} aria-hidden /></button>)}
+      </div>}
       {loading && !data && !error ? <div className="games-grid" style={{ marginLeft: 0 }}>{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} h={182} />)}</div>
         : data && data.length ? (
           <div className="games-grid" style={{ marginLeft: 0 }}>
             {data.map((g) => <div key={g.id}><GameCard g={g} favorite={favs.data?.includes(g.id)} onFavorite={toggleFav} />
-              <div className="small muted" style={{ padding: '4px 2px' }}>{g.coming_soon ? null : g.status_label}{!g.coming_soon && g.price_per_minute_cents != null && ` · ${perMinute(g.price_per_minute_cents)}/min`}</div></div>)}
+              <div className="small muted" style={{ padding: '4px 2px' }}>{g.coming_soon ? null : [availability !== 'available' && g.status_label, g.price_per_minute_cents != null && `${perMinute(g.price_per_minute_cents)}/min`].filter(Boolean).join(' · ')}</div></div>)}
           </div>
-        ) : !error && <Empty>Nenhum jogo encontrado para estes filtros.</Empty>}
+        ) : !error && <Empty>
+          <p>{availability === 'available' && chips.length === 1 ? 'Nenhum jogo livre agora.' : 'Nenhum jogo encontrado para estes filtros.'}</p>
+          {chips.length > 0 && <button type="button" className="btn" onClick={clearFilters}>Ver todos os jogos</button>}
+        </Empty>}
     </>
   );
 }

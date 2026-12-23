@@ -20,6 +20,11 @@
 .scroll tbody tr { height: var(--payment-height); }
 .method { display: flex; align-items: center; gap: 8px; }
 
+/* R37: alvos de 44 px no celular. */
+@media (max-width: 760px) {
+  .filters input, .filters select { min-height: 44px; }
+}
+
 /* no computador os campos seguem na grade do formulário; no celular ficam recolhidos */
 .extra { display: contents; }
 .filters .toggle { display: none; }
@@ -33,4 +38,16 @@
   .filters .toggle { display: inline-flex; }
   .extra { display: none; }
   .extra[data-open='true'] { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
+
+/* No tablet a tabela não cabe ao lado do menu: cada pagamento vira um cartão (no celular quem faz é ResponsiveTable). */
+@media (min-width: 701px) and (max-width: 1100px) {
+  .scroll.scroll:global(.table-wrap):global(.max10) { max-height: none; overflow: visible; padding: 0; border: 0; background: none; }
+  .scroll.scroll table { display: block; min-width: 0; white-space: normal; }
+  .scroll.scroll thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .scroll.scroll tbody { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .scroll.scroll tbody tr { display: grid; align-content: start; gap: 8px; height: auto; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+  .scroll.scroll tbody td { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); column-gap: 10px; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .scroll.scroll tbody td::before { content: attr(data-label); color: var(--muted); }
+  .scroll.scroll tbody td > * { justify-self: start; }
 }

@@ -224,6 +224,10 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .catalog-search { flex: 1 1 260px; }
 .filters-toggle { display: none; }
 .catalog-error { justify-items: start; align-items: flex-start; margin-bottom: 16px; }
+.filter-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; font-size: 13px; color: var(--muted); }
+.filter-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid var(--purple2); border-radius: 999px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.filter-chip svg { flex: none; }
+@media (max-width: 760px) { .filter-chip { min-height: 44px; } }
 @media (max-width: 600px) {
   .catalog-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .catalog-filters .catalog-search { grid-column: 1 / -1; }
@@ -243,6 +247,9 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 
 /* ---------- Rodape e faixa de aluguel ---------- */
 .test-mode { margin: 0; padding: 6px 16px; border-bottom: 1px solid #6b5320; background: #33270f; color: #ffd98a; font-size: 13px; text-align: center; }
+/* Espaço da faixa antes da resposta: só para quem já viu o modo de teste (classe posta no <head>). */
+.test-mode.pending { display: none; }
+html.test-mode-on .test-mode.pending { display: block; visibility: hidden; }
 html:has(.play-area) .test-mode { display: none; }
 /* No celular o "Cadastrar" continua no cabeçalho; os ícones saem para caber. */
 @media (max-width: 760px) {
@@ -373,7 +380,6 @@ html:has(.play-area) .test-mode { display: none; }
 .receipt p { margin: 0; }
 .receipt .page-header { margin-bottom: 4px; }
 .receipt .btn { align-self: flex-start; }
-.justify-text [aria-labelledby="t-devices"] :is(p, li) { text-align: center; }
 
 /* Card 504 (pedido do dono): o guia "Como o console deve ficar" continua justificado. */
 .csg.justify-text :is(p, li, dd) { text-align: justify; hyphens: auto; }
