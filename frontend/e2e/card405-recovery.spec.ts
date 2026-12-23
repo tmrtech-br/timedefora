@@ -32,9 +32,9 @@ for (const status of ['needs_resolution', 'completed'] as const) {
     expect(pillBox.width).toBeLessThan(cardBox.width);
     await expect(dialog.getByRole('link', { name: 'Abrir suporte' })).toHaveAttribute('href', '/suporte');
     await expect(dialog.getByRole('button', { name: /Remarcar Jogo QA/ })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: /Prefiro o estorno/ })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /Receber estorno/ })).toBeVisible();
     if (status === 'needs_resolution') {
-      await dialog.getByRole('button', { name: /Prefiro o estorno/ }).click();
+      await dialog.getByRole('button', { name: /Receber estorno/ }).click();
       await expect(dialog.getByText(/Estorno de/)).toBeVisible();
       expect(writes).toEqual(['/api/reservations/res-falha/platform-refund']);
     } else {

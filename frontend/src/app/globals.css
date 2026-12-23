@@ -234,7 +234,6 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .waiting-section { display: flex; flex-direction: column; gap: 8px; }
 .waiting-section + .waiting-section { padding-top: 12px; border-top: 1px solid var(--line); }
 .waiting-section h3 { margin: 0; font-size: 15px; }
-.waiting-summary { margin: 0; }
 .waiting-policy-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: var(--muted); line-height: 1.45; }
 .waiting-help-links { display: flex; flex-wrap: wrap; gap: 8px; }
 .waiting-cancel-footer { padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
@@ -264,7 +263,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .btn.cyan { border-color: rgba(41, 214, 240, .6); color: #8ff0ff; }
 .btn.sm { height: 30px; padding: 0 10px; font-size: 12.5px; }
 .btn.block { width: 100%; }
-.recovery-panel { min-width: 0; overflow-wrap: anywhere; }
+.recovery-panel { min-width: 0; overflow-wrap: anywhere; text-align: center; }
 .recovery-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .recovery-panel .btn { width: auto; max-width: 100%; min-width: 0; height: auto; min-height: 34px; padding: 6px 14px; font-size: 13px; justify-content: center; text-align: center; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
 .recovery-panel .btn svg { flex-shrink: 0; }
@@ -449,7 +448,7 @@ html:has(.modal-shell[open]) { overflow: hidden; }
   .queue-row > span:nth-child(4) { grid-column: 3; grid-row: 1 / 3; white-space: nowrap; }
 }
 @media (max-width: 480px) {
-  .waiting-grid .card, .recovery-panel { padding: 14px; }
+  .waiting-grid .card { padding: 14px; }
   .kv { gap: 6px 12px; }
   .session-clock { padding: 7px 12px; gap: 8px; }
   .session-clock-icon { width: 30px; height: 30px; }
@@ -494,7 +493,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .gamepad-vis .sym { font-size: 16px; line-height: 1; font-weight: 700; }
 .gamepad-vis .sym.cross { color: #7fb4ff; } .gamepad-vis .sym.circle { color: #ff7a8a; } .gamepad-vis .sym.square { color: #ff9be6; } .gamepad-vis .sym.triangle { color: #5fe3b5; }
 .gamepad-vis span.on .sym { color: #fff; }
-.gamepad-vis .lbl { font-size: 10px; color: var(--muted); }
+.gamepad-vis .lbl { font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; color: var(--muted); }
 .gamepad-vis span.on .lbl { color: #fff; }
 .prep-tests { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .prep-tests > div { min-width: 0; padding: 12px 0 0; border-top: 1px solid var(--line); }
@@ -1722,4 +1721,10 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 @media (max-width: 760px) {
   .agenda-day-picker > .btn { width: 44px; height: 44px; }
   .owner-portal .btn, .owner-portal .admin-nav a, .owner-wizard-back { min-height: 44px; }
+}
+
+/* Card 505: o aviso do botão bloqueado da sala de espera precisa ser legível; alvos de 44px na tela de jogo só no celular. */
+.waiting-card-countdown .btn.primary:disabled { opacity: 1; background: var(--panel); border: 1px solid var(--line2); box-shadow: none; color: var(--muted); }
+@media (max-width: 760px) {
+  .play-mobile-guide .btn, .sim-screen .btn, .end-session-content .btn { height: auto; min-height: 44px; }
 }
