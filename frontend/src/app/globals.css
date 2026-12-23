@@ -880,44 +880,34 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .field-help [role='tooltip'] { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(220px, calc(100vw - 16px)); color: var(--text); background: var(--bg2); border: 1px solid var(--line2); box-shadow: 0 3px 16px #000a; padding: 8px; border-radius: 6px; font-size: 12px; font-weight: normal; white-space: normal; overflow-wrap: anywhere; pointer-events: none; }
 
 .booking-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; container: booking / inline-size; }
-/* Card 509: o cupom tem largura própria e fica fixo na borda direita. */
-.booking-line > .field { flex: 0 0 200px; min-width: 0; margin-left: auto; }
+/* Card 509 (protótipo do dono): Data e Cupom nas laterais, do mesmo tamanho; quantidade e atalhos no meio. */
+.booking-line > .field { flex: 1 1 0; min-width: 150px; }
 .booking-line > .field input { width: 100%; min-width: 0; }
 .booking-fields { border: 0; margin: 0; padding: 0; min-inline-size: 0; gap: 6px; }
-/* Card 509: data e quantidade com o mesmo tamanho; a sobra da linha é dividida dos dois lados da quantidade. */
-.booking-queue { flex: 1 1 378px; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; }
-.booking-queue > .field { flex: 0 1 184px; min-width: 0; }
+.booking-queue { flex: 1 1 282px; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }
+.booking-queue > .field { flex: 1 1 0; min-width: 140px; }
 .booking-queue > p { flex-basis: 100%; margin: 0; }
-.booking-minutes { flex: 0 0 auto; display: grid; grid-template-columns: 184px; align-content: start; gap: 6px; }
+.booking-minutes { flex: 0 0 auto; width: 266px; display: grid; grid-template-columns: 58px minmax(0, 1fr); align-content: start; column-gap: 6px; row-gap: 6px; }
 .booking-minutes > .field { display: contents; }
 .booking-minutes .field-label { grid-column: 1 / -1; grid-row: 1; font-size: 13px; }
-.booking-minutes input[type='number'], .booking-minutes select { grid-column: 1; grid-row: 2; width: 184px; min-width: 0; }
-.booking-minutes select { padding-inline: 8px 6px; }
-.booking-minutes input[type='number'] { padding-inline: 8px 4px; }
+.booking-minutes input[type='number'] { grid-column: 1; grid-row: 2; width: 100%; min-width: 0; padding-inline: 8px 2px; }
 .booking-minutes input[type='number']::-webkit-inner-spin-button { opacity: 1; }
 .booking-minutes .field-foot { grid-column: 1 / -1; grid-row: 3; }
-.booking-chips { grid-column: 1; grid-row: 4; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.booking-chips > .btn { height: auto; min-width: 44px; padding-inline: 6px; font-size: 12px; }
+.booking-chips { grid-column: 2; grid-row: 2; display: flex; gap: 4px; align-items: center; }
+.booking-chips > .btn { flex: 1 1 auto; height: 28px; min-width: 0; padding-inline: 1px; font-size: 12px; white-space: nowrap; }
 .booking-chips > .btn[aria-pressed='true'] { background: color-mix(in srgb, var(--purple) 32%, transparent); border-color: var(--purple); }
 .booking-scheduled { flex: 4 1 470px; }
 .booking-scheduled > p { margin: 0; }
-@container booking (min-width: 590px) {
-  .booking-minutes { margin-inline: auto; }
-}
-/* Há espaço para os atalhos ao lado da quantidade; senão ficam embaixo dela. */
-@container booking (min-width: 860px) {
-  .booking-minutes { grid-template-columns: 184px max-content; }
-  .booking-chips { grid-column: 2; grid-row: 2; display: flex; }
-}
-/* Cartão estreito no computador (tela dividida): os três campos encolhem por igual em vez de o cupom descer sozinho. */
+.booking-scheduled + .field { flex: 0 0 200px; margin-left: auto; }
+/* Cartão estreito no computador (tela dividida): atalhos em duas colunas para os três campos seguirem na mesma linha. */
 @media (min-width: 561px) {
-  @container booking (min-width: 460px) and (max-width: 589px) {
-    .booking-queue { flex: 2 1 0; flex-wrap: nowrap; }
-    .booking-queue > .field, .booking-minutes { flex: 1 1 0; }
-    .booking-minutes { grid-template-columns: minmax(0, 1fr); }
-    .booking-minutes input[type='number'], .booking-minutes select { width: 100%; }
-    .booking-queue + .field { flex: 1 1 0; }
-    .booking-line .field-label { font-size: 12px; line-height: 20px; white-space: nowrap; }
+  @container booking (min-width: 440px) and (max-width: 587px) {
+    .booking-queue { flex-basis: 172px; flex-wrap: nowrap; gap: 8px 12px; }
+    .booking-queue > .field, .booking-line > .field { min-width: 130px; }
+    .booking-minutes { width: 160px; grid-template-columns: 160px; }
+    .booking-minutes .field-label { font-size: 12px; line-height: 20px; white-space: nowrap; }
+    .booking-line .field-label { font-size: 12px; line-height: 20px; }
+    .booking-chips { grid-column: 1; grid-row: 4; display: grid; grid-template-columns: 1fr 1fr; }
   }
 }
 .booking-dates { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr); gap: 8px 10px; }
@@ -928,11 +918,14 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   .booking-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
-  .booking-queue, .booking-scheduled, .booking-line > .field { flex-basis: 100%; }
+  .booking-queue, .booking-scheduled, .booking-line > .field, .booking-scheduled + .field, .booking-queue > .field, .booking-minutes { flex-basis: 100%; }
+  .booking-minutes { width: auto; grid-template-columns: 72px minmax(0, 1fr); }
+  .booking-chips { flex-wrap: wrap; }
+  .booking-chips > .btn { min-width: 44px; }
   .booking-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
-  .booking-chips > .btn { min-height: 44px; }
+  .booking-chips > .btn { height: auto; min-height: 44px; }
 }
 @media (min-width: 761px) {
   .booking-line .field > input, .booking-line .field > select, .booking-line .field .date-input { height: 38px; }

@@ -210,8 +210,11 @@ test('a página do jogo resume a disponibilidade e lista durações só na reser
   await expect(availability.getByRole('listitem')).toHaveCount(1);
   await page.getByRole('radio', { name: 'Informar minutos', exact: false }).check();
   const durations = page.getByLabel('Quantidade de minutos');
-  await expect(durations.getByRole('option')).toHaveCount(24);
-  await durations.selectOption('30');
+  // Card 509: campo numérico com atalhos, limitado às durações ofertadas (10 a 120, de 5 em 5).
+  await expect(durations).toHaveAttribute('min', '10');
+  await expect(durations).toHaveAttribute('max', '120');
+  await expect(durations).toHaveAttribute('step', '5');
+  await page.getByRole('button', { name: '30 min' }).click();
   await expect(durations).toHaveValue('30');
 });
 

@@ -1,0 +1,370 @@
+{
+ "id": "d73fd2d6-fcfc-469a-a022-5b431908cf40",
+ "slug": "fortnite",
+ "title": "Fortnite",
+ "cover_url": null,
+ "banner_url": null,
+ "short_description": "",
+ "platforms": [
+  {
+   "code": "PS5",
+   "name": "PlayStation 5",
+   "family": "playstation"
+  }
+ ],
+ "genres": [],
+ "release_date": null,
+ "is_demo": true,
+ "status": "available",
+ "status_label": "Disponível",
+ "queue_size": 0,
+ "estimated_wait_minutes": 0,
+ "next_start_at": "2026-12-02T07:00:00-03:00",
+ "starting_price_cents": 1000,
+ "price_per_minute_cents": 100,
+ "owner_label": "tma",
+ "rating": 5.0,
+ "rating_count": 0,
+ "coming_soon": false,
+ "availability": {
+  "server_time": "2026-12-02T07:00:00-03:00",
+  "consoles": [
+   {
+    "console_id": "10d4d1dd-0b9e-487f-aff9-669e113f8b1b",
+    "console_name": "PS5-TDF-0001",
+    "console_code": "PS5-TDF-0001",
+    "owner_label": "tma",
+    "messages": [
+     "Fortnite disponível até 02/12/2026 às 23:00 (horário de Brasília).",
+     "Restam 16h00 para o encerramento da janela atual."
+    ],
+    "current_window": {
+     "starts_at": "2026-12-02T06:00:00-03:00",
+     "ends_at": "2026-12-02T23:00:00-03:00",
+     "remaining_minutes": 960
+    },
+    "next_window": null,
+    "packages": [
+     {
+      "minutes": 10,
+      "price_cents": 1000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T07:10:00-03:00"
+     },
+     {
+      "minutes": 15,
+      "price_cents": 1500,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T07:15:00-03:00"
+     },
+     {
+      "minutes": 20,
+      "price_cents": 2000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T07:20:00-03:00"
+     },
+     {
+      "minutes": 25,
+      "price_cents": 2500,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T07:25:00-03:00"
+     },
+     {
+      "minutes": 30,
+      "price_cents": 3000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T07:30:00-03:00"
+     },
+     {
+      "minutes": 35,
+      "price_cents": 3500,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T07:35:00-03:00"
+     },
+     {
+      "minutes": 40,
+      "price_cents": 4000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T07:40:00-03:00"
+     },
+     {
+      "minutes": 45,
+      "price_cents": 4500,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T07:45:00-03:00"
+     },
+     {
+      "minutes": 50,
+      "price_cents": 5000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T07:50:00-03:00"
+     },
+     {
+      "minutes": 55,
+      "price_cents": 5500,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T07:55:00-03:00"
+     },
+     {
+      "minutes": 60,
+      "price_cents": 6000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:00:00-03:00"
+     },
+     {
+      "minutes": 65,
+      "price_cents": 6500,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:05:00-03:00"
+     },
+     {
+      "minutes": 70,
+      "price_cents": 7000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:10:00-03:00"
+     },
+     {
+      "minutes": 75,
+      "price_cents": 7500,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:15:00-03:00"
+     },
+     {
+      "minutes": 80,
+      "price_cents": 8000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:20:00-03:00"
+     },
+     {
+      "minutes": 85,
+      "price_cents": 8500,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:25:00-03:00"
+     },
+     {
+      "minutes": 90,
+      "price_cents": 9000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:30:00-03:00"
+     },
+     {
+      "minutes": 95,
+      "price_cents": 9500,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:35:00-03:00"
+     },
+     {
+      "minutes": 100,
+      "price_cents": 10000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:40:00-03:00"
+     },
+     {
+      "minutes": 105,
+      "price_cents": 10500,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:45:00-03:00"
+     },
+     {
+      "minutes": 110,
+      "price_cents": 11000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:50:00-03:00"
+     },
+     {
+      "minutes": 115,
+      "price_cents": 11500,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T08:55:00-03:00"
+     },
+     {
+      "minutes": 120,
+      "price_cents": 12000,
+      "fits": true,
+      "estimated_start_at": "2026-12-02T07:00:00-03:00",
+      "estimated_end_at": "2026-12-02T09:00:00-03:00"
+     }
+    ],
+    "scheduled_windows": [
+     {
+      "starts_at": "2026-12-02T07:10:00-03:00",
+      "ends_at": "2026-12-02T23:00:00-03:00"
+     }
+    ],
+    "now_status": {
+     "state": "free",
+     "until": null,
+     "started_at": null,
+     "ends_at": null,
+     "slots": [
+      "2026-12-02T07:10:00-03:00",
+      "2026-12-02T07:40:00-03:00",
+      "2026-12-02T08:10:00-03:00",
+      "2026-12-02T08:40:00-03:00"
+     ],
+     "waiting": 0
+    },
+    "last_free_minutes": 480,
+    "queue": [],
+    "queue_size": 0,
+    "playing_now": null
+   }
+  ],
+  "notice": "Previsões dependem de reservas anteriores e de ajustes operacionais; o horário só é garantido após a confirmação do pagamento."
+ },
+ "is_favorite": false,
+ "description": "",
+ "age_rating": null,
+ "requirements": "",
+ "trailer_url": null,
+ "min_minutes": 10,
+ "max_minutes": 480,
+ "commercially_licensed": true,
+ "packages": [
+  {
+   "minutes": 10,
+   "price_cents": 1000,
+   "promotion": false
+  },
+  {
+   "minutes": 15,
+   "price_cents": 1500,
+   "promotion": false
+  },
+  {
+   "minutes": 20,
+   "price_cents": 2000,
+   "promotion": false
+  },
+  {
+   "minutes": 25,
+   "price_cents": 2500,
+   "promotion": false
+  },
+  {
+   "minutes": 30,
+   "price_cents": 3000,
+   "promotion": false
+  },
+  {
+   "minutes": 35,
+   "price_cents": 3500,
+   "promotion": false
+  },
+  {
+   "minutes": 40,
+   "price_cents": 4000,
+   "promotion": false
+  },
+  {
+   "minutes": 45,
+   "price_cents": 4500,
+   "promotion": false
+  },
+  {
+   "minutes": 50,
+   "price_cents": 5000,
+   "promotion": false
+  },
+  {
+   "minutes": 55,
+   "price_cents": 5500,
+   "promotion": false
+  },
+  {
+   "minutes": 60,
+   "price_cents": 6000,
+   "promotion": false
+  },
+  {
+   "minutes": 65,
+   "price_cents": 6500,
+   "promotion": false
+  },
+  {
+   "minutes": 70,
+   "price_cents": 7000,
+   "promotion": false
+  },
+  {
+   "minutes": 75,
+   "price_cents": 7500,
+   "promotion": false
+  },
+  {
+   "minutes": 80,
+   "price_cents": 8000,
+   "promotion": false
+  },
+  {
+   "minutes": 85,
+   "price_cents": 8500,
+   "promotion": false
+  },
+  {
+   "minutes": 90,
+   "price_cents": 9000,
+   "promotion": false
+  },
+  {
+   "minutes": 95,
+   "price_cents": 9500,
+   "promotion": false
+  },
+  {
+   "minutes": 100,
+   "price_cents": 10000,
+   "promotion": false
+  },
+  {
+   "minutes": 105,
+   "price_cents": 10500,
+   "promotion": false
+  },
+  {
+   "minutes": 110,
+   "price_cents": 11000,
+   "promotion": false
+  },
+  {
+   "minutes": 115,
+   "price_cents": 11500,
+   "promotion": false
+  },
+  {
+   "minutes": 120,
+   "price_cents": 12000,
+   "promotion": false
+  }
+ ],
+ "rate_cents_per_minute": 0,
+ "public_stream": null,
+ "cancellation_policy": {
+  "title": "Política de Agendamento, Cancelamento e Reembolso",
+  "body": "Esta política complementa os Termos de Uso da plataforma Time de Fora, operada por timedefora, e explica como funcionam reservas, cancelamentos, arrependimento e devoluções. Contato: Suporte do site (timedefora.com.br/suporte) e o Suporte do site (timedefora.com.br/suporte).\n\n## 1. Como solicitar\nNa área de sessões (página da própria reserva) ou em Suporte do site (timedefora.com.br/suporte), informe a reserva e o pedido. A Plataforma confirmará o recebimento e fornecerá resposta fundamentada. O canal de sessões permite exercer o direito de arrependimento pela mesma ferramenta utilizada na contratação, sem prejuízo de outros meios disponíveis.\n\n## 2. Arrependimento (art. 49 do CDC)\nNas contratações fora do estabelecimento comercial, aplica-se o direito de arrependimento do art. 49 do Código de Defesa do Consumidor, no prazo legal de 7 dias contado da contratação ou do recebimento do serviço, conforme o caso. O exercício válido implica devolução imediata dos valores pagos, monetariamente atualizados, nos termos legais.\nO horário da reserva e a regra comercial de 120 minutos não reduzem esse direito. A proximidade ou o início da sessão não geram negativa automática nem constituem renúncia automática. Não há penalidade automática nem exigência de justificativa para o exercício do direito legal de arrependimento. Pedidos envolvendo serviço já iniciado serão examinados individualmente à luz da legislação e das circunstâncias, com resposta fundamentada.\n\n## 3. Cancelamento voluntário adicional\nCom pelo menos 120 minutos de antecedência do horário confirmado, o usuário poderá cancelar diretamente na área de sessões com reembolso integral automático.\nCom antecedência menor, o usuário também poderá registrar o pedido na própria página da reserva ou no suporte. A equipe verificará primeiro a existência de direito legal à devolução (inclusive arrependimento). Fora das hipóteses legais, avaliará a possibilidade de revenda do horário, a antecedência, os custos efetivos e a proporcionalidade, comunicando o resultado fundamentado.\n\n## 4. Atraso e ausência\nO atraso do jogador não prorroga automaticamente o intervalo confirmado, sendo possível entrar ou reconectar até o fim do período. A ausência será registrada se não houver acesso durante o intervalo. A cobrança em caso de ausência depende da efetiva disponibilização do serviço e da inexistência de direito legal à devolução. Divergências poderão ser contestadas na área de sessões ou pelo suporte.\n\n## 5. Falhas e alterações pela operação\nSe o console, agente, transmissão, conta do console ou plataforma falhar, o usuário poderá optar, conforme o caso, por nova reserva, extensão disponível ou devolução do valor correspondente ao serviço não prestado. Se a falha comprometer a utilidade de toda a sessão, será oferecida devolução integral, sem prejuízo de outros direitos legais. A Plataforma não imporá crédito como única solução.\nSe a causa for exclusivamente a conexão ou o equipamento do usuário, essa circunstância deverá ser demonstrada antes de negar ressarcimento por falha técnica. O resultado do teste de conexão, isoladamente, é insuficiente e não nega estorno automaticamente. Causas compartilhadas ou inconclusivas serão analisadas individualmente, preservada a legislação de proteção do consumidor.\nSe a operação cancelar uma reserva ou alterar materialmente seu horário, oferecerá remarcação mediante concordância do usuário ou devolução integral. Pagamento confirmado após expiração da reserva provisória (5 minutos) sem disponibilidade será devolvido integralmente.\n\n## 6. Devolução\nA devolução será solicitada ao intermediador (Mercado Pago) exclusivamente pelo meio de pagamento original (Pix), imediatamente quando exigido por lei. A Plataforma informará a solicitação e acompanhará eventuais falhas. O crédito na conta depende do processamento pelas instituições envolvidas. O usuário receberá confirmação quando houver informação de conclusão.\nEm reservas contratadas com cupom promocional, a devolução financeira corresponde ao valor efetivamente pago pelo usuário; o cupom segue as condições previamente divulgadas e não substitui a devolução do valor pago.\n\n## 7. Contestação bancária e MED\nO usuário pode procurar sua instituição financeira pelos canais próprios (inclusive pelo Mecanismo Especial de Devolução do Pix, quando aplicável). O suporte da Plataforma também está disponível. Contestações legítimas não motivam punição automática. Suspeitas de fraude serão apuradas com possibilidade de manifestação do usuário.",
+  "version": "2.0"
+ },
+ "cancellation_accepted": false
+}
