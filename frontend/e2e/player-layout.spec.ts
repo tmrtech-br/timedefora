@@ -104,7 +104,7 @@ for (const [engine, deviceName] of [['webkit', 'iPhone 13'], ['chromium', 'Pixel
       await expect(page.locator('.mobile-full .touch-gamepad')).toBeVisible();
       await screenshot('paisagem');
       if (phase === 'before') return;
-      const controls = await page.locator('.touch-gamepad button, .touch-gamepad .tg-stick, .tg-exit, .cv-sound').all();
+      const controls = await page.locator('.touch-gamepad button, .touch-gamepad .tg-stick, .tg-exit, .cv-sound:visible').all();
       const boxes = await Promise.all(controls.map(control => control.boundingBox()));
       for (const [i, a] of boxes.entries()) {
         expect(a).not.toBeNull();

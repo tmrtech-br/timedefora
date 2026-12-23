@@ -348,13 +348,14 @@ export default function TouchGamepad({
           onClick={() => setPanel((v) => v === 'help' ? null : 'help')} onContextMenu={(e) => e.preventDefault()}><HelpCircle size={16} aria-hidden /></button>
         <button
           type="button"
-          className={`tg-bar-btn${muted ? '' : ' tg-bar-btn-on'}`}
+          className={`tg-bar-btn tg-sound${muted ? '' : ' tg-bar-btn-on'}`}
           aria-label={muted ? 'Ativar som' : 'Silenciar som'}
           aria-pressed={!muted}
           onClick={onToggleSound}
           onContextMenu={(e) => e.preventDefault()}
         >
           {muted ? <VolumeX size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />}
+          {muted && touchDevice && <span aria-hidden>Ativar som</span>}
         </button>
         {touchDevice && <button type="button" className={`tg-bar-btn${panel === 'options' ? ' tg-bar-btn-on' : ''}`} aria-label="Opções do controle" aria-expanded={panel === 'options'}
           onClick={() => setPanel((v) => v === 'options' ? null : 'options')} onContextMenu={(e) => e.preventDefault()}><Settings size={16} aria-hidden /></button>}

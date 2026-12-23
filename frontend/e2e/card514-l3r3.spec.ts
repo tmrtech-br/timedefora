@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
+import path from 'node:path';
 
-/** Card 514: L3/R3 por dois toques no celular. Toda a API é simulada. */
+/** Card 514: L3/R3 por dois toques no celular e um só botão de som. Toda a API é simulada. */
+const SHOTS = process.env.CARD514_SHOTS;
 
 async function mockApi(page: Page, features: Record<string, boolean> = { controls_menu_enabled: true }) {
   await page.addInitScript(() => {
@@ -162,6 +164,19 @@ test.describe('celular', () => {
     await expect(stick(page, 'left')).not.toHaveClass(/tg-stick-locked/);
   });
 
+  test('um só botão de som: barra com o controle, imagem sem ele', async ({ page }) => {
+    await open(page);
+    const sound = page.getByRole('button', { name: /^(Ativar som|Silenciar( som)?)$/ });
+    await expect(page.locator('.cv-sound')).toHaveCount(1);
+    await expect(sound).toHaveCount(1);
+    await pad(page).getByRole('button', { name: 'Ativar som' }).click();
+    await expect(sound).toHaveAccessibleName('Silenciar som');
+    await pad(page).getByRole('button', { name: 'Fechar controle' }).click();
+    await expect(sound).toHaveCount(1);
+    await expect(page.locator('.cv-sound')).toBeVisible();
+    await expect(sound).toHaveAccessibleName('Silenciar');
+  });
+
   for (const features of [{ controls_menu_enabled: true }, { controls_menu_enabled: false }]) {
     test(`/controles no celular (flag ${features.controls_menu_enabled}) mostra a mesma preferência`, async ({ page }) => {
       await mockApi(page, features);
@@ -175,14 +190,60 @@ test.describe('celular', () => {
   }
 });
 
+for (const [width, height] of [[390, 844], [844, 390], [568, 320], [320, 568], [820, 1180], [1180, 820]]) {
+  test.describe(`layout ${width}x${height}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });
+
+    for (const mode of ['doubletap', 'buttons']) {
+      test(`controles sem sobreposição e um só som (${mode})`, async ({ page }) => {
+        await mockApi(page);
+        await page.addInitScript((m) => localStorage.setItem('tg-l3r3-input', m), mode);
+        await page.goto('/jogar/s514');
+        const rotate = page.getByRole('dialog', { name: 'Vire o aparelho para jogar' });
+        if (await rotate.waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false)) {
+          await rotate.getByRole('button', { name: 'Continuar assim mesmo' }).click();
+        }
+        const sound = page.getByRole('button', { name: /^(Ativar som|Silenciar( som)?)$/ });
+        if (width > height && height <= 500) {
+          // deitado fora da tela cheia: o controle some por CSS e sobra o botão da imagem
+          await expect(page.locator('.cv-sound')).toBeVisible();
+          await expect(sound).toHaveCount(1);
+          await page.getByRole('button', { name: 'Tela cheia', exact: true }).first().click();
+        }
+        await expect(pad(page)).toBeVisible();
+        await expect(sound).toHaveCount(1);
+        const items = await page.locator('.touch-gamepad .tg-stick:visible, .touch-gamepad .tg-bar button:visible, .touch-gamepad .tg-btn:visible:not(.tg-bar-btn)').all();
+        const boxes = await Promise.all(items.map((i) => i.boundingBox()));
+        const bar = (await page.locator('.tg-bar').boundingBox())!;
+        const area = (await pad(page).boundingBox())!;
+        expect(bar.x).toBeGreaterThanOrEqual(area.x);
+        expect(bar.x + bar.width).toBeLessThanOrEqual(area.x + area.width);
+        const overlaps: string[] = [];
+        for (const [i, a] of boxes.entries()) for (const [j, b] of boxes.entries()) {
+          if (j > i && Math.min(a!.x + a!.width, b!.x + b!.width) - Math.max(a!.x, b!.x) > 1 && Math.min(a!.y + a!.height, b!.y + b!.height) - Math.max(a!.y, b!.y) > 1) {
+            overlaps.push(`${await items[i].getAttribute('aria-label')} x ${await items[j].getAttribute('aria-label')}`);
+          }
+        }
+        expect(overlaps).toEqual([]);
+        if (SHOTS) {
+          if (mode === 'doubletap') await doubleTap(page, 'left');
+          await page.screenshot({ path: path.join(SHOTS, `${width}x${height}-${mode}.png`) });
+        }
+      });
+    }
+  });
+}
+
 test.describe('computador', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test('controle na tela aberto no computador mantém botões L3/R3, sem engrenagem', async ({ page }) => {
+  test('controle na tela aberto no computador mantém botões L3/R3, sem engrenagem, e o som da imagem', async ({ page }) => {
     await mockApi(page);
     await page.goto('/jogar/s514');
+    await expect(page.locator('.cv-sound')).toBeVisible();
     await page.getByRole('button', { name: 'Controle na tela' }).click();
     await expect(pad(page).getByRole('button', { name: 'L3', exact: true })).toBeVisible();
     await expect(pad(page).getByRole('button', { name: 'Opções do controle' })).toHaveCount(0);
+    await expect(page.locator('.cv-sound')).toBeVisible();
   });
 });
