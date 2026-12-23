@@ -17,7 +17,7 @@ import { toast } from '@/components/Toaster';
 import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, moneyWithCents, time } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
 
-const UPCOMING = ['pending_payment', 'confirmed', 'active'];
+const UPCOMING = ['pending_payment', 'confirmed', 'active', 'needs_resolution'];   // mesmo recorte do scope=upcoming da API
 const initialFilters = { search: '', status: '', mode: '', from: '', to: '' };
 const localDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Fortaleza' });
 
