@@ -781,7 +781,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
       await expect(dialog.locator('p')).toHaveText(['MINUTA', 'Download de 80 Mbps, até 120 ms de resposta e até 40 ms de variação.', 'Dúvidas passam por análise humana.']);
       const paragraph = dialog.getByText(/Download de 80 Mbps/);
       await expect(paragraph).toBeVisible();
-      expect(await paragraph.evaluate((el) => getComputedStyle(el).textAlign)).toBe('justify');
+      expect(await paragraph.evaluate((el) => getComputedStyle(el).textAlign)).toBe('start');
       expect(await noSideScroll(page)).toBe(true);
       await page.keyboard.press('Tab');
       await expect(dialog.getByRole('button', { name: 'Entendi!', exact: true })).toBeFocused();
