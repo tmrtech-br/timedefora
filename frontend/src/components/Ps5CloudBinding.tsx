@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Field, Modal, StatusPill } from '@/components/ui';
 import { ApiError, del, post, put, safeErrorMessage } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
+import { dateTime } from '@/lib/format';
 import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import {
   CLOUD_STATUS_LABEL,
@@ -110,14 +111,18 @@ export default function Ps5CloudBinding({
   const errorView = error && <Alert inline kind="error"><div className="stack"><span>{error}</span>{scope === 'owner' && <OwnerActionRecovery code={errorCode} />}</div></Alert>;
 
   if (statusOnly) {
-    return <section id={id} className="stack" aria-label="Estado do vínculo Cloud do PS5">
-      <div className="row">
+    return <section id={id} className="owner-data" aria-label="Estado do vínculo Cloud do PS5">
+      <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
         <strong>Vínculo Cloud do PS5</strong>
         <StatusPill status={status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[status]} />
       </div>
-      {children ?? <p className="small muted">{hasBinding
-        ? `Console: ${summary?.display_name || 'PS5'}.`
-        : 'Escolha a rede e a conta PSN vinculada acima e use “Consultar consoles PS5”. A confirmação do console e o vínculo Cloud são feitos junto à configuração de conexão.'}</p>}
+      {hasBinding && <dl className="kv">
+        <dt>Console</dt><dd>{summary?.display_name || 'PS5'}</dd>
+        {summary?.confirmed_at && <><dt>Confirmado em</dt><dd>{dateTime(summary.confirmed_at)}</dd></>}
+        {summary?.approved_at && <><dt>Aprovado em</dt><dd>{dateTime(summary.approved_at)}</dd></>}
+        {!!summary?.revision && <><dt>Revisão</dt><dd>{summary.revision}</dd></>}
+      </dl>}
+      {children ?? (!hasBinding && <p className="small muted" style={{ margin: 0 }}>Escolha a rede e a conta PSN vinculada acima e use “Consultar consoles PS5”. A confirmação do console e o vínculo Cloud são feitos junto à configuração de conexão.</p>)}
     </section>;
   }
 
