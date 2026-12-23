@@ -1,0 +1,10 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8');
+const page = () => read('app/suporte/page.tsx');
+const talk = () => read('app/suporte/TicketConversation.tsx');
+
+test('R8: dados técnicos só para a equipe', () => assert.match(talk(), /\{audit && data\.technical_context && \(/));

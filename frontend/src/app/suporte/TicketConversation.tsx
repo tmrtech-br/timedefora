@@ -122,7 +122,7 @@ export default function TicketConversation({ id, audit = false, inDialog = false
         <PageHeader title={data.subject} subtitle={audit ? `Histórico para auditoria · ${subtitle}` : subtitle} />
       )}
       <div className={inDialog ? styles.conversationScroll : 'stack'} role="region" aria-label="Mensagens do chamado" tabIndex={inDialog ? 0 : undefined}>
-        {data.technical_context && (
+        {audit && data.technical_context && (
           <details className="card small">
             <summary><b>Dados técnicos da sessão</b></summary>
             <pre style={{ margin: '8px 0 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: '.78rem' }}>
