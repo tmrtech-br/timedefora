@@ -14,17 +14,28 @@ for (const [width, height] of SIZES) {
     await page.goto('/jogos/jogo-qa');
     await page.getByRole('radio', { name: /Informar minutos/ }).check();
     const fields = page.getByRole('group', { name: 'Informar minutos' });
-    const date = (await fields.locator('.field').nth(0).boundingBox())!;
-    const minutes = (await fields.locator('.field').nth(1).boundingBox())!;
-    expect(date.width).toBeLessThanOrEqual(170);
-    const coupon = page.locator('#reservar .field', { hasText: 'Cupom (opcional)' });
+    const date = (await fields.locator('.date-input').boundingBox())!;
+    const minutes = (await fields.getByRole('spinbutton').boundingBox())!;
+    const coupon = page.locator('#reservar .field', { hasText: 'Cupom (opcional)' }).locator('input');
     const couponBox = (await coupon.boundingBox())!;
-    expect(couponBox.width).toBeLessThanOrEqual(170);
+    const line = (await page.locator('.booking-line').boundingBox())!;
+    // A linha usa a largura toda do cartão: o cupom termina na borda direita.
+    expect(Math.abs((couponBox.x + couponBox.width) - (line.x + line.width))).toBeLessThanOrEqual(1);
     if (width >= 600) {
       expect(Math.abs(date.y - minutes.y)).toBeLessThanOrEqual(1);
-      expect(Math.abs(date.width - minutes.width)).toBeLessThanOrEqual(1);
       expect(Math.abs(couponBox.y - date.y)).toBeLessThanOrEqual(1);
     }
+    // Atalhos de duração preenchem o campo.
+    await fields.getByRole('button', { name: '30 min' }).click();
+    await expect(fields.getByRole('spinbutton')).toHaveValue('30');
+    await expect(fields.getByRole('button', { name: '30 min' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(fields.getByRole('button', { name: '120 min' })).toBeDisabled();
+    if (width < 600) expect((await fields.getByRole('button', { name: '10 min' }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.locator('.checkout-total')).toContainText('Total: R$');
+    // As duas opções são abas lado a lado.
+    const tabs = await page.getByRole('radiogroup', { name: 'Tipo de reserva' }).locator('label').evaluateAll((els) => els.map((el) => el.getBoundingClientRect()));
+    expect(Math.abs(tabs[0].y - tabs[1].y)).toBeLessThanOrEqual(1);
+    expect(tabs[1].x - tabs[0].right).toBeLessThanOrEqual(6);
     // Servidor sem o estado "agora": a reserva fica no centro da linha, sem coluna vazia.
     const card = (await page.locator('#reservar').boundingBox())!;
     const row = (await page.locator('#reservar').locator('..').boundingBox())!;
@@ -38,16 +49,16 @@ for (const [width, height] of SIZES) {
     const boxes = await scheduled.locator('.booking-dates > .field').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().y));
     expect(boxes).toHaveLength(4);
     expect(Math.abs(boxes[0] - boxes[1])).toBeLessThanOrEqual(1);
-    const widths = await scheduled.locator('.booking-dates > .field').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
-    expect(Math.max(...widths)).toBeLessThanOrEqual(170);
     // A data inteira (dd/mm/aaaa) cabe no campo estreito.
     const dateInput = scheduled.getByLabel('Data inicial', { exact: true });
     await dateInput.evaluate((el: HTMLInputElement) => { el.value = '28/08/2088'; });
     expect(await dateInput.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     if (width >= 600) {
-      // Os quatro campos e o cupom ficam na mesma linha.
+      // Os quatro campos e o cupom ficam na mesma linha, até a borda direita.
       const scheduledCoupon = (await coupon.boundingBox())!;
-      for (const y of [...boxes, scheduledCoupon.y]) expect(Math.abs(y - boxes[0])).toBeLessThanOrEqual(1);
+      const fieldBox = (await scheduled.locator('.date-input').first().boundingBox())!;
+      expect(Math.abs(scheduledCoupon.y - fieldBox.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs((scheduledCoupon.x + scheduledCoupon.width) - (line.x + line.width))).toBeLessThanOrEqual(1);
     }
     await page.screenshot({ path: testInfo.outputPath(`jogo-inicio-fim-${width}.png`), fullPage: true });
   });
@@ -75,7 +86,17 @@ for (const [width, height] of SIZES) {
       await expect(block.getByText(TITLES[state], { exact: true })).toBeVisible();
       await expect(block).not.toContainText('usuario_qa');
       await expect(block.getByRole('progressbar')).toHaveCount(state === 'busy' ? 1 : 0);
-      if (state === 'busy') await expect(block).toContainText('Fila: 1 pessoa esperando.');
+      if (state === 'busy') await expect(block).toContainText('Fila: 1 pessoa esperando');
+      // Ordem: capa, disponibilidade e fila, reserva e "quando libera".
+      const hero = (await page.locator('.game-hero').boundingBox())!;
+      const queueCard = (await page.locator('.game-availability').boundingBox())!;
+      if (width > 1100) {
+        expect(Math.abs(hero.y - queueCard.y)).toBeLessThanOrEqual(1);
+        expect(Math.abs(hero.height - queueCard.height)).toBeLessThanOrEqual(1);
+      } else {
+        expect(queueCard.y).toBeGreaterThan(hero.y + hero.height);
+        expect((await page.locator('#reservar').boundingBox())!.y).toBeGreaterThan(queueCard.y + queueCard.height);
+      }
       const form = (await page.locator('#reservar').boundingBox())!;
       const box = (await block.boundingBox())!;
       // Os cartões acompanham o topo da página: lado a lado com o mesmo topo e altura, ou empilhados com a mesma largura.

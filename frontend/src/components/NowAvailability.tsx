@@ -43,29 +43,34 @@ export default function NowAvailability({ statuses, now, selected, onNow, onSlot
   return (
     <section className={`card ${styles.block}`} aria-labelledby="t-agora" data-state={state}>
       <h2 id="t-agora">Quem está jogando e quando libera</h2>
-      <div className={styles.status} role="status">
-        <span className={styles.dot} aria-hidden />
-        <div><strong>{title}</strong><span className="small muted">{subtitle}</span></div>
+      <div className={styles.panel}>
+        <div className={styles.status} role="status">
+          <span className={styles.dot} aria-hidden />
+          <div><strong>{title}</strong>{progress === null && <span className="small muted">{subtitle}</span>}</div>
+        </div>
+        {progress !== null && <div>
+          <p className={styles.percent}>{progress}% concluída</p>
+          <div className={styles.bar} role="progressbar" aria-label="Sessão atual" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><i style={{ width: `${progress}%` }} /></div>
+          <p className="small muted">{subtitle}</p>
+        </div>}
+        {(waiting > 0 || (state === 'busy' && onQueue)) && <div className={styles.queueRow}>
+          <span className="small">Fila: <b>{waiting === 0 ? 'ninguém esperando' : `${waiting} ${waiting === 1 ? 'pessoa esperando' : 'pessoas esperando'}`}</b></span>
+          {state === 'busy' && onQueue && <button type="button" className={`btn sm ${styles.queue}`} onClick={onQueue}>Entrar na fila</button>}
+        </div>}
       </div>
-      {progress !== null && <>
-        <div className={styles.bar} role="progressbar" aria-label="Sessão atual" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><i style={{ width: `${progress}%` }} /></div>
-        <p className="small muted">Sessão atual: {progress}% concluída</p>
-      </>}
       {chips.length > 0 && <>
         <p className="small muted">{state === 'free' ? 'Comece já ou escolha um horário de hoje:' : 'Próximos horários livres hoje:'}</p>
         <ul className={styles.slots}>
-          {chips.map((slot) => {
+          {chips.map((slot, index) => {
             const label = slot === null ? 'Agora' : time(slot);
             const choose = slot === null ? onNow : onSlot && (() => onSlot(slot));
             return <li key={slot ?? 'agora'}>{choose
-              ? <button type="button" className={`btn sm ${styles.slot}`} aria-pressed={slot !== null && Date.parse(slot) === Date.parse(selected)} onClick={choose}>{label}</button>
+              ? <button type="button" className={`btn sm ${styles.slot}${index === 0 ? ` ${styles.next}` : ''}`} aria-pressed={slot !== null && Date.parse(slot) === Date.parse(selected)} onClick={choose}>{label}</button>
               : <span className={styles.slot}>{label}</span>}</li>;
           })}
         </ul>
         {(onNow || onSlot) && <p className="small dim">Toque num horário para preencher a reserva.</p>}
       </>}
-      {waiting > 0 && <p className="small muted">Fila: {waiting} {waiting === 1 ? 'pessoa esperando' : 'pessoas esperando'}.</p>}
-      {state === 'busy' && onQueue && <button type="button" className={`btn sm ${styles.queue}`} onClick={onQueue}>Entrar na fila</button>}
     </section>
   );
 }

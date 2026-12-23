@@ -1,19 +1,25 @@
-.block { display: grid; gap: 10px; align-content: start; min-width: 0; }
+.block { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .block > h2, .block > p { margin: 0; }
 .block { --state: var(--green); }
 .block[data-state='busy'] { --state: var(--amber); }
 .block[data-state='off'] { --state: var(--red); }
+/* A caixa do estado cresce para os dois cartões terminarem juntos, sem sobra embaixo. */
+.panel { flex: 1 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 14px; border: 1px solid var(--line2); border-radius: 10px; background: rgba(255, 255, 255, .02); }
+.panel p { margin: 0; }
+.percent { color: var(--state); font-size: 13px; font-weight: 600; }
+.panel .bar { margin-block: 6px; }
+.queueRow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line2); }
+.next { border-color: color-mix(in srgb, var(--purple) 70%, transparent); }
 .status { display: flex; align-items: center; gap: 12px; }
 .status strong, .status span { display: block; }
 .status strong { font-size: 17px; }
 .status .dot { width: 12px; height: 12px; flex: 0 0 12px; border-radius: 50%; background: var(--state); box-shadow: 0 0 0 4px color-mix(in srgb, var(--state) 22%, transparent); }
 .bar { height: 8px; border-radius: 99px; background: var(--line2); overflow: hidden; }
-.bar > i { display: block; height: 100%; background: var(--state); }
+.bar > i { display: block; height: 100%; background: linear-gradient(90deg, var(--purple), var(--state)); }
 .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .slot { display: flex; width: 100%; justify-content: center; font-variant-numeric: tabular-nums; }
 span.slot { padding: 6px 0; border: 1px solid var(--line2); border-radius: 8px; font-size: 12.5px; }
 .slot[aria-pressed='true'] { background: var(--purple); border-color: var(--purple); color: #fff; }
-.queue { justify-self: start; }
 @media (max-width: 760px) {
   .block .slot, .block .queue { min-height: 44px; }
 }

@@ -22,11 +22,12 @@ test('E2: falha passageira não apaga a página do jogo', () => {
   assert.match(page(), /Reconectando/);
 });
 
-test('L4: descrição recolhida e reserva antes da agenda no celular', () => {
+// Protótipo do dono (23/12): no celular a ordem passou a ser capa, disponibilidade, reserva e "quando libera".
+test('L4: descrição recolhida e disponibilidade antes da reserva no celular', () => {
   assert.match(page(), /Ler mais/);
   const css = read('app/jogos/[slug]/game-detail.module.css');
   assert.match(css, /-webkit-line-clamp: 3/);
-  assert.match(css, /@media \(max-width: 760px\)/);
+  assert.doesNotMatch(css, /game-availability[^}]*order:/);
 });
 
 test('T4: textos para o jogador', () => {

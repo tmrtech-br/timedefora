@@ -38,7 +38,7 @@ for (const [device, width, height] of [['desktop', 1440, 1000], ['tablet', 820, 
     const duration = page.getByRole('spinbutton', { name: /Quantidade de minutos/ });
     await duration.fill('30');
     const agenda = page.locator('.checkout-total dl');
-    await expect(agenda.locator('dt')).toHaveText(['Próximo horário disponível', 'Término', 'Console', 'Fuso da agenda']);
+    await expect(agenda.locator('dt')).toHaveText(['Próximo horário disponível', 'Término estimado', 'Console', 'Fuso da agenda']);
     await expect(agenda.locator('dt svg')).toHaveCount(4);
     await expect(agenda.locator('dd')).toHaveText(['01/01/2099, 12:30', '01/01/2099, 13:00', 'PS5-QA', 'Horário de Brasília']);
     for (const row of (await agenda.locator('dt').all()).slice(0, 3)) await expect(row).toHaveCSS('border-bottom-width', '1px');
