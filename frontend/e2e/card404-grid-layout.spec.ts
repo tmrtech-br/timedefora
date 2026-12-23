@@ -28,7 +28,7 @@ for (const viewport of [{ width: 1400, height: 900 }, { width: 390, height: 844 
     }
     await page.setContent(fixture(current, currentAdmin, mobile, true));
     const alignment = await page.locator('.table td').first().evaluate((element) => getComputedStyle(element).textAlign);
-    expect(alignment).toBe(viewport.width <= 700 ? 'start' : 'justify');
+    expect(alignment).toBe('start');
     const dimensions = await page.evaluate(() => ({ width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
     expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.width);
     const wordRects = await page.locator('td[data-label="Descrição"]').first().evaluate((cell) => {

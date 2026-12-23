@@ -1,5 +1,5 @@
 .form { display: flex; flex-direction: column; gap: 12px; }
-.notice { margin: 0; text-align: justify; hyphens: auto; }
+.notice { margin: 0; text-align: start; }
 .notice + * { margin-top: -4px; }
 .form .confirm { justify-content: flex-start; }
 .card:global(.stack) { gap: 6px; }

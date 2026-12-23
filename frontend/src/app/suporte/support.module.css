@@ -64,7 +64,7 @@
 .form .terms .termsOpen { justify-self: start; height: auto; min-height: 38px; white-space: normal; text-align: start; }
 .termsText { max-height: min(60dvh, 520px); overflow-y: auto; padding-right: 8px; line-height: 1.6; }
 .termsText h3 { margin: 18px 0 6px; font-size: 15px; }
-.termsText p { margin: 0 0 10px; color: var(--muted); text-align: justify; hyphens: auto; }
+.termsText p { margin: 0 0 10px; color: var(--muted); text-align: start; }
 
 .ticketScroll {
   --ticket-height: 4.1rem;
@@ -86,7 +86,7 @@
 .ticketLink:hover strong { color: var(--purple); }
 .ticketLink strong, .ticketLink span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .ticketLink span { color: var(--muted); font-size: .75rem; }
-.ticketStatus { background: #c7b2ff19; color: var(--purple); border-radius: 999px; padding: .27rem .55rem; white-space: nowrap; font-size: .73rem; }
+.ticketStatus { background: #c7b2ff19; color: var(--purple); border-radius: 999px; padding: .27rem .55rem; white-space: nowrap; font-size: .75rem; }
 .ticketStatus[data-status='resolved'] { background: #2fe07c15; color: var(--green); }
 .ticketStatus[data-status='in_progress'] { background: #ffbf3c16; color: var(--amber); }
 .ticketStatus[data-status='closed'] { background: #ffffff0d; color: var(--muted); }
