@@ -60,7 +60,7 @@ def test_tres_tipos_com_texto_link_e_cursor(world):
     assert set(items) == {'incident', 'console', 'game'}
     assert items['incident']['id'] == f"incident:{incident['id']}"
     assert items['incident']['text'].startswith('Agente desconectado em ')
-    assert items['incident']['link'] == '/admin/sessoes#incidentes'
+    assert items['incident']['link'] == f"/admin/sessoes?incidente={incident['id']}#incidentes"
     assert items['console']['link'] == f"/admin/aprovacoes?console={world['console']['id']}"
     assert items['game']['link'] == f"/admin/aprovacoes?jogo={world['game']['id']}"
     assert items['game']['id'].startswith(f"game:{revision['id']}:")

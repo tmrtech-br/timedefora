@@ -5,7 +5,7 @@ const user = (role: string) => ({ id: `u-${role}`, username: role, roles: [role]
 const alert = (kind: string, n: number, title: string, text: string, link: string) =>
   ({ id: `${kind}:${n}`, kind, title, text, link, at: `2026-12-22T10:0${n}:00-03:00` });
 const THREE = [
-  alert('incident', 1, 'Novo incidente', 'Agente desconectado em PS5 nº 01', '/admin/sessoes#incidentes'),
+  alert('incident', 1, 'Novo incidente', 'Agente desconectado em PS5 nº 01', '/admin/sessoes?incidente=i1#incidentes'),
   alert('console', 2, 'Console para aprovar', 'PS4 do proprietário', '/admin/aprovacoes?console=c1'),
   alert('game', 3, 'Jogo para aprovar', 'EA FC em PS4 do proprietário', '/admin/aprovacoes?jogo=g1'),
 ];
@@ -21,20 +21,26 @@ const REVIEW = {
 const CHANGE = { game_id: 'g1', revision_id: 'r1', title: 'EA FC', console_name: 'PS4 do proprietário',
   submitted_at: '2026-12-22T10:00:00-03:00', before: { description: 'a' }, after: { description: 'b' } };
 
+const INCIDENT = { id: 'i1', kind: 'agent_offline', console_name: 'PS5 nº 01', description: 'Agente sem sinal',
+  started_at: '2026-12-22T10:00:00-03:00', resolved_at: null };
+
 /** A 1ª consulta (sem cursor) volta vazia; a 2ª em diante devolve os avisos, repetidos como na folga de 2 min. */
 async function mock(page: Page, role: string, sticky: boolean, items = THREE) {
   const calls: string[] = [];
+  let announced = false;   // o incidente só existe na API depois que o aviso é entregue
   await page.route('**/api/**', (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/me/session') return route.fulfill({ json: { authenticated: true, user: user(role) } });
     if (url.pathname === '/api/admin/popup-alerts') {
       calls.push(url.search);
       const first = !url.searchParams.get('since');
+      announced ||= !first;
       return route.fulfill({ json: { now: '2026-12-22T13:00:00+00:00', sticky, items: first ? [] : items } });
     }
     if (url.pathname === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (url.pathname === '/api/admin/owner-reviews') return route.fulfill({ json: [REVIEW] });
     if (url.pathname === '/api/admin/owner-reviews/game-changes') return route.fulfill({ json: [CHANGE] });
+    if (url.pathname === '/api/admin/incidents') return route.fulfill({ json: announced ? [INCIDENT] : [] });
     return route.fulfill({ json: [] });
   });
   return calls;
@@ -89,8 +95,12 @@ test('limite empilhado e link do aviso', async ({ page }) => {
 });
 
 const DESTINATIONS = [
-  { button: 'Ver incidente', href: '/admin/sessoes#incidentes', url: /\/admin\/sessoes#incidentes$/,
-    check: (page: Page) => expect(page.getByRole('heading', { name: 'Incidentes', exact: true })).toBeInViewport() },
+  { button: 'Ver incidente', href: '/admin/sessoes?incidente=i1#incidentes', url: /\/admin\/sessoes/,
+    check: async (page: Page) => {
+      // A lista é buscada de novo mesmo para quem já estava na tela, e a linha do aviso fica destacada.
+      const row = page.locator('#incidentes mark', { hasText: 'Agente sem sinal' });
+      await expect(row).toBeInViewport();
+    } },
   { button: 'Analisar console', href: '/admin/aprovacoes?console=c1', url: /\/admin\/aprovacoes/,
     check: (page: Page) => expect(page.getByRole('dialog', { name: 'Análise do cadastro' })).toBeVisible() },
   { button: 'Analisar jogo', href: '/admin/aprovacoes?jogo=g1', url: /\/admin\/aprovacoes/,
@@ -114,6 +124,46 @@ for (const destination of DESTINATIONS) {
     });
   }
 }
+
+const many = (total: number) => Array.from({ length: total }, (_, n) =>
+  alert('game', n, 'Jogo para aprovar', `Jogo ${n} em PS4 do proprietário`, '/admin/aprovacoes?jogo=outro'));
+
+for (const { width, height, visible, rest } of [
+  { width: 360, height: 640, visible: 2, rest: 'Mais 5 avisos' },
+  { width: 1280, height: 720, visible: 4, rest: 'Mais 3 avisos' },
+]) {
+  test(`${width}x${height}: pilha limitada e Fechar todos sempre visível`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const calls = await mock(page, 'superadmin', true, many(7));
+    await open(page, calls);
+    await expect(region(page).getByRole('button', { name: /^Fechar aviso/ })).toHaveCount(visible);
+    await expect(region(page).getByText(rest)).toBeVisible();
+    const closeAll = region(page).getByRole('button', { name: 'Fechar todos' });
+    await expect(closeAll).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: `test-results/card501-popup-${width}.png` });
+    if (width < 640) {
+      const stack = (await region(page).boundingBox())!;
+      expect(stack.height).toBeLessThanOrEqual(height * 0.6);
+      for (const target of [closeAll, region(page).getByRole('button', { name: /^Fechar aviso/ }).first(),
+        region(page).getByRole('link', { name: 'Analisar jogo' }).first()]) {
+        const box = (await target.boundingBox())!;
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.width).toBeGreaterThanOrEqual(44);
+      }
+      // O menu lateral aberto fica por cima dos avisos.
+      expect(Number(await region(page).evaluate((el) => getComputedStyle(el).zIndex))).toBeLessThan(50);
+    }
+    await closeAll.click();
+    await expect(region(page).getByRole('button')).toHaveCount(0);
+  });
+}
+
+test('tela baixa: a lista rola por dentro e o rodapé continua visível', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 360 });
+  const calls = await mock(page, 'superadmin', true, many(7));
+  await open(page, calls);
+  await expect(region(page).getByRole('button', { name: 'Fechar todos' })).toBeInViewport({ ratio: 1 });
+});
 
 test('operador não consulta nem vê popup', async ({ page }) => {
   const calls = await mock(page, 'operator', true);

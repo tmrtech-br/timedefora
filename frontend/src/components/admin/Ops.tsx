@@ -1,5 +1,6 @@
 'use client';
 import LimitedScroll from '@/components/LimitedScroll';
+import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Empty, ErrorBox, Field, Loading, Modal, StatusPill, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
@@ -200,11 +201,27 @@ export function Sessions() {
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
   const [i, setI] = useState({ description: '', kind: 'other', reservationId: '' });
-  // Botão "Ver incidente" do popup (card 501): a seção fica abaixo das sessões, que carregam depois.
-  const sessionsLoaded = !!s.data;
+  // Botão "Ver incidente" do popup (card 501): busca a lista de novo (quem já está na tela tem a antiga),
+  // destaca a linha e rola até ela depois que as sessões, acima, carregarem.
+  const wanted = useSearchParams()?.get('incidente');
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const reloadOpen = inc.reload;
+  const reloadAll = all.reload;
   useEffect(() => {
-    if (sessionsLoaded && window.location.hash === '#incidentes') document.getElementById('incidentes')?.scrollIntoView();
-  }, [sessionsLoaded]);
+    if (!wanted) return;
+    setHighlight(wanted);
+    void reloadOpen();
+    void reloadAll();
+  }, [wanted, reloadOpen, reloadAll]);
+  const sessionsLoaded = !!s.data;
+  const highlightListed = !!all.data?.some((r) => String(r.id) === highlight);
+  useEffect(() => {
+    if (!sessionsLoaded || window.location.hash !== '#incidentes') return;
+    (document.querySelector('#incidentes mark') ?? document.getElementById('incidentes'))?.scrollIntoView({ block: 'center' });
+    // Consumido: recarregar a página não repete, e outro aviso do mesmo incidente volta a buscar.
+    if (highlightListed && window.location.search) window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+  }, [sessionsLoaded, highlight, highlightListed]);
+  const describe = (r: R) => String(r.id) === highlight ? <mark>{String(r.description)}</mark> : String(r.description);
   const [res, setRes] = useState<{ id: string; label: string; compensation: string; notes: string; ownerRental: boolean; fault: string; ownerCents: string } | null>(null);
   const [confirm, confirmDialog] = useConfirm();
   return (
@@ -235,7 +252,7 @@ export function Sessions() {
             await post('/admin/incidents', { description: i.description, kind: i.kind, reservation_id: i.reservationId || null });
             inc.reload();
           }, 'Incidente registrado.')}>Registrar</button></div>
-        <DataTable limit={5} rows={inc.data} error={inc.error?.message} empty="Nenhum incidente aberto." cols={[['Tipo', (r) => INCIDENT_LABEL[String(r.kind)] || String(r.kind)], ['Console', (r) => String(r.console_name || '—')], ['Descrição', (r) => <span className="incident-desc">{String(r.description)}</span>],
+        <DataTable limit={5} rows={inc.data} error={inc.error?.message} empty="Nenhum incidente aberto." cols={[['Tipo', (r) => INCIDENT_LABEL[String(r.kind)] || String(r.kind)], ['Console', (r) => String(r.console_name || '—')], ['Descrição', (r) => <span className="incident-desc">{describe(r)}</span>],
           ['Desde', (r) => dateTime(String(r.started_at))], ['', (r) => <DropdownActions label={`Ações do incidente ${String(r.id)}`} actions={[
             { id: 'resolve', label: 'Resolver', execute: () => setRes({ id: String(r.id), label: String(r.description), compensation: 'none', notes: '', ownerRental: Boolean(r.owner_rental), fault: '', ownerCents: '' }) },
             ...(aiOn ? [{ id: 'analysis', label: 'Analisar com a IA', execute: () => setAnalysis({ id: String(r.id), label: String(r.description) }) }] : []),

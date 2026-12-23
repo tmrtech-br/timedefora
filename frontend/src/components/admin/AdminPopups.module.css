@@ -1,10 +1,14 @@
 /* Canto inferior direito: o topo é dos toasts; a folga de baixo deixa livre o botão do assistente. */
+/* z-index abaixo do menu lateral (50) e dos modais (80), acima do topo (40). */
 .stack {
-  position: fixed; z-index: 70; right: max(12px, env(safe-area-inset-right, 0px));
+  position: fixed; z-index: 45; right: max(12px, env(safe-area-inset-right, 0px));
   bottom: calc(84px + env(safe-area-inset-bottom, 0px));
-  width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - var(--header-h) - 100px); overflow-y: auto;
+  width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - var(--header-h) - 100px);
   display: flex; flex-direction: column; gap: 8px; pointer-events: none;
 }
+/* Só a lista rola; o rodapé ("Fechar todos") fica sempre visível. */
+.list { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; pointer-events: auto; }
+.list:empty { display: none; }
 .popup, .footer {
   pointer-events: auto; border: 1px solid var(--line2); border-radius: 12px; background: var(--panel);
   box-shadow: 0 10px 28px rgba(0, 0, 0, .5);
@@ -16,3 +20,9 @@
 .close { flex-shrink: 0; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; }
 .close:hover { background: rgba(255, 255, 255, .08); }
 .footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 6px 8px; align-self: flex-end; flex-shrink: 0; font-size: 12.5px; }
+@media (max-width: 640px) {
+  .stack { max-height: 60dvh; }
+  .popup { padding: 8px 8px 8px 12px; }
+  .close { width: 44px; height: 44px; }
+  .action, .footer button { min-height: 44px; min-width: 44px; }
+}

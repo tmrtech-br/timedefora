@@ -12,6 +12,8 @@ type Store = { since: string; sticky: boolean; seen: string[]; queue: Item[] };
 export const POPUP_POLL_MS = 30_000;
 export const POPUP_AUTO_CLOSE_MS = 5_000;
 const VISIBLE = 4;       // empilhados na tela
+const VISIBLE_PHONE = 2; // no celular, para não cobrir a tela
+const PHONE = '(max-width: 640px)';
 const QUEUE_MAX = 20;    // os mais antigos saem da fila
 const SEEN_MAX = 200;
 
@@ -58,6 +60,15 @@ function Popup({ item, sticky, onClose }: { item: Item; sticky: boolean; onClose
 export default function AdminPopups({ userId }: { userId: string }) {
   const key = storageKey(userId);
   const [store, setStore] = useState<Store>(EMPTY);
+  // Em JS, e não só em CSS: o aviso que não aparece não pode começar a contar os 5 segundos.
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia(PHONE);
+    const sync = () => setPhone(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
 
   const update = useCallback((change: (current: Store) => Store) => {
     const next = change(read(key));
@@ -106,11 +117,14 @@ export default function AdminPopups({ userId }: { userId: string }) {
   }, [key, update]);
 
   const close = useCallback((id: string) => update((current) => ({ ...current, queue: current.queue.filter((item) => item.id !== id) })), [update]);
-  const waiting = store.queue.length - Math.min(store.queue.length, VISIBLE);
+  const visible = phone ? VISIBLE_PHONE : VISIBLE;
+  const waiting = store.queue.length - Math.min(store.queue.length, visible);
 
   return (
     <div className={styles.stack} role="region" aria-label="Avisos do administrador" aria-live="polite">
-      {store.queue.slice(0, VISIBLE).map((item) => <Popup key={item.id} item={item} sticky={store.sticky} onClose={close} />)}
+      <div className={styles.list}>
+        {store.queue.slice(0, visible).map((item) => <Popup key={item.id} item={item} sticky={store.sticky} onClose={close} />)}
+      </div>
       {store.queue.length > 1 && (
         <div className={styles.footer}>
           {waiting > 0 && <span>{waiting === 1 ? 'Mais 1 aviso' : `Mais ${waiting} avisos`}</span>}

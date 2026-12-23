@@ -29,7 +29,7 @@ INCIDENT_KINDS = {'console_failure': 'Falha no console', 'stream_failure': 'Falh
 # ref = parâmetro que faz a tela de destino abrir o item.
 SOURCES = {
     'sessoes': ["""
-        select 'incident', i.id::text, i.created_at, i.kind, c.name, null::text
+        select 'incident', i.id::text, i.created_at, i.kind, c.name, 'incidente=' || i.id::text
         from service_incidents i left join consoles c on c.id=i.console_id
         where i.created_at > %(since)s"""],
     # Só o que o proprietário ENVIOU: período novo em console aprovado fica parado até ele enviar o console
@@ -61,7 +61,7 @@ SOURCES = {
 def _alert(row: dict) -> dict:
     kind, a, b = row['kind'], row['a'], row['b']
     if kind == 'incident':
-        title, link = 'Novo incidente', '/admin/sessoes#incidentes'
+        title, link = 'Novo incidente', f'/admin/sessoes?{row["ref"]}#incidentes'
         text = INCIDENT_KINDS.get(a, 'Ocorrência') + (f' em {b}' if b else '')
     elif kind == 'console':
         title, link, text = 'Console para aprovar', f'/admin/aprovacoes?{row["ref"]}', a
