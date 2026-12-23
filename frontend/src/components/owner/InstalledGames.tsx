@@ -148,10 +148,10 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
           <option value="">Cadastrar um jogo novo</option>{existing.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
         </select></Field>}
       {form.game_id === '' && <>
-        <Field label="Nome do jogo" required><TitleCombobox required maxLength={120} value={form.title}
+        <Field label="Nome do jogo" help="Nome do jogo como aparece na PlayStation." required><TitleCombobox required maxLength={120} value={form.title}
           onChange={(title) => setForm({ ...form, title })}
           onSelect={admin ? undefined : () => setTypedCover(null)} /></Field>
-        <Field label="Capa (URL da imagem, opcional)"><input type="url" maxLength={500} value={form.cover_url}
+        <Field label="Capa (URL da imagem, opcional)" help="Endereço de uma imagem da capa."><input type="url" maxLength={500} value={form.cover_url}
           onChange={(e) => setTypedCover(e.target.value)} placeholder="https://" /></Field>
       </>}
       {!admin && <div className="stack small" style={{ gap: 6 }} role="status" aria-live="polite">

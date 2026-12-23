@@ -111,32 +111,35 @@ export function ConsoleEditLayout({ menu, tabs, children }: { menu: ReactNode; t
 export type ConsoleDataValue = { platform_code: string; name: string; model: string; serial_number: string; location: string; description: string };
 
 /** Quadros "Identificação" e "Informações operacionais". Os campos e limites são os que já existiam. */
-export function ConsoleDataFields({ value, onChange, platforms, platformLabel, platformFieldLabel = 'Tipo de console', platformHint, platformHelp, locked = false, extra }: {
+export function ConsoleDataFields({ value, onChange, platforms, platformLabel, platformFieldLabel = 'Tipo de console', platformHint, platformHelp, locked = false, extra, ownerWizard = false }: {
   value: ConsoleDataValue; onChange: (next: ConsoleDataValue) => void;
   /** Sem lista, o tipo aparece somente leitura (proprietário). */
   platforms?: string[]; platformLabel?: string; platformFieldLabel?: string; platformHint?: string; platformHelp?: string; locked?: boolean; extra?: ReactNode;
+  /** Cadastro do proprietário (card 504): sem Modelo e Série nesta tela e com ajuda em cada campo. */
+  ownerWizard?: boolean;
 }) {
   const set = (key: keyof ConsoleDataValue, text: string) => onChange({ ...value, [key]: text });
+  const help = (text: string) => ownerWizard ? text : undefined;
   return <fieldset className="ce-fields" disabled={locked}>
     <section className="ce-box" style={{ '--i': 0 } as CSSProperties}>
       <h4><Info size={18} aria-hidden /> Identificação</h4>
       <div className="ce-grid ce-grid-ident">
         {extra}
-        <Field label="Nome" required><input maxLength={60} minLength={2} value={value.name} placeholder="Ex.: PS5 da sala 1" onChange={(e) => set('name', e.target.value)} /></Field>
-        <Field label={platformFieldLabel} required={!!platforms} hint={platformHint} help={platformHelp}>
+        <Field label="Nome" required help={help('Apelido do console, para você reconhecê-lo na lista.')}><input maxLength={60} minLength={2} value={value.name} placeholder="Ex.: PS5 da sala 1" onChange={(e) => set('name', e.target.value)} /></Field>
+        <Field label={platformFieldLabel} required={!!platforms} hint={platformHint} help={platformHelp ?? help('Modelo de videogame deste cadastro.')}>
           {platforms
             ? <select value={value.platform_code} onChange={(e) => set('platform_code', e.target.value)}>{platforms.map((code) => <option key={code}>{code}</option>)}</select>
             : <input readOnly value={platformLabel ?? value.platform_code} aria-readonly="true" />}
         </Field>
-        <Field label="Modelo"><input maxLength={120} value={value.model} placeholder="Ex.: CFI-1214A" onChange={(e) => set('model', e.target.value)} /></Field>
-        <Field label="Série / identificador"><input maxLength={120} value={value.serial_number} placeholder="Ex.: S01-123456" onChange={(e) => set('serial_number', e.target.value)} /></Field>
+        {!ownerWizard && <><Field label="Modelo"><input maxLength={120} value={value.model} placeholder="Ex.: CFI-1214A" onChange={(e) => set('model', e.target.value)} /></Field>
+        <Field label="Série / identificador"><input maxLength={120} value={value.serial_number} placeholder="Ex.: S01-123456" onChange={(e) => set('serial_number', e.target.value)} /></Field></>}
       </div>
     </section>
     <section className="ce-box" style={{ '--i': 1 } as CSSProperties}>
       <h4><Tag size={18} aria-hidden /> Informações operacionais</h4>
       <div className="ce-grid ce-grid-ops">
-        <Field label="Localização operacional"><input maxLength={120} value={value.location} placeholder="Ex.: Sala de jogos" onChange={(e) => set('location', e.target.value)} /></Field>
-        <Field label="Descrição / observações"><textarea rows={3} maxLength={500} value={value.description} placeholder="Ex.: PS5 da sala, uso exclusivo da locadora…" onChange={(e) => set('description', e.target.value)} /></Field>
+        <Field label="Localização operacional" help={help('Onde o console fica ligado, por exemplo o cômodo.')}><input maxLength={120} value={value.location} placeholder="Ex.: Sala de jogos" onChange={(e) => set('location', e.target.value)} /></Field>
+        <Field label="Descrição / observações" help={help('Informações úteis para a equipe sobre este console.')}><textarea rows={3} maxLength={500} value={value.description} placeholder="Ex.: PS5 da sala, uso exclusivo da locadora…" onChange={(e) => set('description', e.target.value)} /></Field>
       </div>
     </section>
   </fieldset>;

@@ -224,7 +224,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
 
       {step === 'aviso' && notice && <>
         <Art kind="aviso" />
-        <blockquote className={styles.notice}>{notice.text.split(/(https?:\/\/\S+)/).map((part, i) => /^https?:/.test(part)
+        <blockquote className={styles.notice} style={{ textAlign: 'justify', hyphens: 'auto' }}>{notice.text.split(/(https?:\/\/\S+)/).map((part, i) => /^https?:/.test(part)
           ? <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part}</a> : part)}</blockquote>
         <Switch label="Li, compreendi os riscos e autorizo o vínculo desta conta." checked={accepted} onChange={setAccepted} />
         <div className={styles.actions}><button className="btn primary" disabled={!accepted} onClick={() => setStep('codigo')}>Continuar</button>
@@ -242,7 +242,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
           <li>Vai aparecer um texto parecido com <code>{'{"npsso":"abc…"}'}</code>. Copie só o código, sem as aspas.</li>
           <li>Cole o código no campo abaixo.</li>
         </ol>
-        <Field label="Código de acesso (NPSSO)" hint="Fica só nesta tela. Não é salvo no navegador nem no sistema.">
+        <Field label="Código de acesso (NPSSO)" help="Código temporário copiado da página da Sony, sem as aspas." hint="Fica só nesta tela. Não é salvo no navegador nem no sistema.">
           <input type="password" autoComplete="off" spellCheck={false} maxLength={4096} value={npsso} onChange={(e) => setNpsso(e.target.value)} />
         </Field>
         <p className="small muted">Não compartilhe este código com ninguém: ele dá acesso à sua conta PlayStation.</p>
@@ -251,8 +251,8 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
 
       {step === 'senha' && <form className="stack" onSubmit={(e) => { e.preventDefault(); void identify(); }}>
         <Art kind="senha" />
-        <p>Para sua segurança, digite a senha da sua conta do sistema. Depois disso você tem <b>2 minutos</b> para terminar.</p>
-        <Field label="Sua senha"><input type="password" required autoComplete="current-password" maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+        <p>Para sua segurança, digite a senha da sua conta criada no Time de Fora. Depois disso você tem <b>2 minutos</b> para terminar.</p>
+        <Field label="Sua senha" help="Senha que você usa para entrar no Time de Fora."><input type="password" required autoComplete="current-password" maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
         {busy && <p className={styles.loading} role="status"><Loader2 size={18} className="spin" aria-hidden /> {phase || 'Aguarde…'}</p>}
         <div className={styles.actions}><button className="btn primary" disabled={busy || !password}>{busy ? 'Aguarde…' : 'Confirmar e consultar a conta'}</button>
           <button type="button" className="btn" disabled={busy} onClick={() => setStep('codigo')}>Voltar</button></div></form>}
@@ -275,7 +275,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
         <p>Ao desvincular, o console deixa de abrir jogos pela nuvem até você vincular de novo. A chave guardada no agente é apagada.</p>
         <p className="small muted">Se a limpeza no agente ficou pendente, confirme a senha de novo para repeti-la.</p>
         <p className="small muted">Se houver preparo ou sessão em andamento, aguarde o fim. Em emergência, só o superadministrador pode encerrar a sessão antes.</p>
-        <Field label="Sua senha"><input type="password" required autoComplete="current-password" maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+        <Field label="Sua senha" help="Senha que você usa para entrar no Time de Fora."><input type="password" required autoComplete="current-password" maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
         <div className={styles.actions}><button className="btn danger" disabled={busy || !password}>{busy ? 'Desvinculando…' : 'Desvincular'}</button>
           <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancelar</button></div></form>}
 

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
+import { FieldHelp } from '@/components/ui';
 import { ApiError, post, put } from '@/lib/api';
 import { time } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
@@ -32,7 +33,7 @@ export function AvailabilityCalendar({ assignments, error, week }: {
     <div className="spread"><h2 style={{ margin: 0 }}>Calendário do dia</h2>
       <div className="row agenda-day-picker">
         <button className="btn" disabled={day <= today()} onClick={() => setDay(dayLabel(start - DAY_MS))} aria-label="Dia anterior">‹</button>
-        <DateFilter label="Dia" value={day} min={today()} onChange={(value) => { if (value) setDay(value); }} />
+        <DateFilter label="Dia" help="Dia mostrado no calendário." value={day} min={today()} onChange={(value) => { if (value) setDay(value); }} />
         <button className="btn" onClick={() => setDay(dayLabel(end))} aria-label="Próximo dia">›</button>
       </div>
     </div>
@@ -100,7 +101,8 @@ export default function OwnerHours({ consoles, selected, setSelected, onReviewCh
     {current && <AvailabilityCalendar assignments={games.data?.assignments} error={games.error?.message}
       week={rows.map((r) => (r.on ? [r] : []))} />}
     {current && <div className="card stack">
-      <h2 style={{ margin: 0 }}>Dias e horários disponíveis</h2>
+      <div className="row" style={{ gap: 8, alignItems: 'center' }}><h2 style={{ margin: 0 }}>Dias e horários disponíveis</h2>
+        <FieldHelp text="Ligue cada dia e informe a hora de abrir e de fechar." /></div>
       <p className="small muted" style={{ margin: 0 }}>O console só aceita reservas nesses horários (horário de Brasília), dentro dos períodos dos jogos.
         Sem nenhum dia marcado, vale o período inteiro de cada jogo.</p>
       {data.data?.pending && <p className="small muted">{locked ? 'Os novos horários foram enviados para análise.' : 'Há horários salvos para enviar à análise.'} Os horários em vigor valem até a aprovação.</p>}

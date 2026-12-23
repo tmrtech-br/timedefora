@@ -131,9 +131,12 @@ for (const owner of [false, true]) {
     else await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
     if (!owner) await page.getByLabel('Conta PSN vinculada', { exact: false }).selectOption('a');
     const quality = page.getByRole('region', { name: 'Qualidade de vídeo do PS5' });
-    await expect(quality.getByText('720p · 30 fps', { exact: true })).toBeVisible();
-    await expect(quality.getByText('H.264', { exact: true })).toBeVisible();
-    await expect(quality.getByText('6.000 kbps', { exact: false })).toBeVisible();
+    if (owner) await expect(quality).toHaveCount(0);   // card 504: fora da tela do proprietário
+    else {
+      await expect(quality.getByText('720p · 30 fps', { exact: true })).toBeVisible();
+      await expect(quality.getByText('H.264', { exact: true })).toBeVisible();
+      await expect(quality.getByText('6.000 kbps', { exact: false })).toBeVisible();
+    }
     await expect(page.getByLabel('Resolução', { exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
     const device = page.getByLabel('Console PS5 da conta');

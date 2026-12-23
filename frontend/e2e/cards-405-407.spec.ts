@@ -20,7 +20,7 @@ for (const [device, width, height] of [['desktop', 1440, 900], ['android', 360, 
       if (path === '/api/me/stats') { await route.fulfill({ json: { minutes_played: 100, sessions: 4, total_spent_cents: 1000, favorites: 0, top_games: ['Um', 'Dois', 'Três', 'Quatro'].map((title, index) => ({ title, minutes: 10 + index })) } }); return true; }
       if (path === '/api/me/linked-accounts') { await route.fulfill({ json: [] }); return true; }
       if (path === '/api/catalog/games/jogo-qa/quote') { await route.fulfill({ json: { available: true, price_cents: 1500, starts_at: '2099-01-01T15:30:00Z', ends_at: '2099-01-01T16:00:00Z' } }); return true; }
-      if (path === '/api/catalog/games/jogo-qa') { await route.fulfill({ json: game }); return true; }
+      if (path === '/api/catalog/games/jogo-qa') { await route.fulfill({ json: { ...game, public_stream: { provider: 'external', channel_name: null, external_url: 'https://example.com/aovivo', status: 'live' } } }); return true; }
       return false;
     });
     await page.goto('/sessoes');

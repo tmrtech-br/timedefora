@@ -50,8 +50,8 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
             setWizardAccountId(created.id);   // segue direto para o assistente de vínculo
           }, 'Conta cadastrada. Siga o assistente para vincular à Sony.');
         }}>
-          <Field label="Nome para identificar a conta"><input required minLength={2} maxLength={80} value={label} onChange={(e) => setLabel(e.target.value)} /></Field>
-          {!wizard && <Field label="Console PlayStation">
+          <Field label="Nome para identificar a conta" help="Um apelido para você reconhecer esta conta PSN na lista."><input required minLength={2} maxLength={80} value={label} onChange={(e) => setLabel(e.target.value)} /></Field>
+          {!wizard && <Field label="Console PlayStation" help="Console em que esta conta PSN está logada.">
             <select required value={psnConsole} onChange={(e) => setPsnConsole(e.target.value)}>
               <option value="">Selecione</option>{playStations.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.platform_code}</option>)}</select></Field>}
           <div className="row"><button className="btn primary" disabled={busy}>Cadastrar conta PSN</button>
@@ -85,7 +85,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
       <fieldset className="card-lock stack" disabled={consoleLocked}>
       {current && !['PS4', 'PS5'].includes(current.platform_code) && <p className="muted">Este console não usa conta PSN.</p>}
       {current && ['PS4', 'PS5'].includes(current.platform_code) && (
-        <Field label="Conta PSN que o console vai usar">
+        <Field label="Conta PSN que o console vai usar" help="Conta logada no console que o sistema usa para conectar e abrir os jogos.">
           <select value={current.owner_requested_psn_account_id ?? current.psn_account_id ?? ''} disabled={busy || current.review_status === 'submitted'} onChange={(e) => {
             const psn_account_id = e.target.value;
             if (psn_account_id) void run(async () => { await put(`/owner/consoles/${current.id}/connection`, { psn_account_id }); reloadConsoles(); },

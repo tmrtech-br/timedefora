@@ -4,7 +4,8 @@ import { ArrowRight, BadgeDollarSign, Clock3, Gamepad2, Laptop, Monitor, Smartph
 import GameCard from '@/components/GameCard';
 import HeroCarousel, { heroSlides } from '@/components/HeroCarousel';
 import { GamepadArt, PcArt, PhoneArt } from '@/components/DeviceArt';
-import { Alert, Empty, ErrorBox, Skeleton } from '@/components/ui';
+import { Alert, Empty, Skeleton } from '@/components/ui';
+import { safeErrorMessage } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { minutesLabel, moneyShort } from '@/lib/format';
 import type { GameCard as G } from '@/lib/types';
@@ -49,20 +50,34 @@ export default function HomePage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd) }}
       />
-      <ErrorBox error={error} onRetry={reload} />
-      {data?.sales_paused && <Alert kind="warn">Vendas temporariamente pausadas pela operação.</Alert>}
+      {/* Card 500 (E3, E4, E5): o erro e a pausa ficam fixos na página, sem balão que some ou cobre botões. */}
+      {error && !data && (
+        <section className="home-error" aria-labelledby="home-error-title">
+          <h1 id="home-error-title">timede<span className="hero-title-accent">fora</span></h1>
+          <p>Sua locadora de games na nuvem.</p>
+          <Alert kind="error" inline>{safeErrorMessage(error)}</Alert>
+          <div className="row">
+            <button type="button" className="btn primary" onClick={reload}>Tentar novamente</button>
+            <Link className="btn" href="/jogos">Ver catálogo</Link>
+          </div>
+        </section>
+      )}
+      {error && data && <div className="home-notice"><Alert kind="warn" inline>Reconectando… os dados abaixo podem estar desatualizados.</Alert></div>}
+      {data?.sales_paused && <div className="home-notice"><Alert kind="warn" inline>Vendas temporariamente pausadas pela operação.</Alert></div>}
       {!data && !error && <div className="home-loading" role="status"><span className="sr-only">Carregando a página inicial</span><Skeleton h={410} /></div>}
       {data && <HeroCarousel slides={heroSlides(data.featured, [...(data.sections?.available_now ?? []), ...data.featured_games]
         .filter((g, i, all) => all.findIndex((x) => x.id === g.id) === i))}
-        streams={features?.public_streams_enabled !== false} demo={data.demo_mode} />}
+        streams={features?.public_streams_enabled !== false} demo={data.demo_mode} paused={data.sales_paused} />}
 
-      <div className="section-title">
-        <h2>Jogos em destaque</h2>
-        <Link className="link-purple" href="/jogos">Ver catálogo completo <ArrowRight size={16} aria-hidden /></Link>
-      </div>
-      <div className="games-grid">
-        {!data && !error ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} h={182} />) : (data?.featured_games || []).map((g) => <GameCard key={g.id} g={g} />)}
-      </div>
+      {(data || !error) && <>
+        <div className="section-title">
+          <h2>Jogos em destaque</h2>
+          <Link className="link-purple" href="/jogos">Ver catálogo completo <ArrowRight size={16} aria-hidden /></Link>
+        </div>
+        <div className="games-grid">
+          {!data ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} h={182} />) : data.featured_games.map((g) => <GameCard key={g.id} g={g} />)}
+        </div>
+      </>}
 
       {data && !data.featured_games.length && <div className="home-empty"><Empty>Nenhum jogo em destaque no momento.</Empty></div>}
       <section className="rent-cta" aria-labelledby="rent-cta-title">
