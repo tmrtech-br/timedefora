@@ -694,9 +694,10 @@ function Player() {
               <button className="btn danger" disabled={ending} onClick={endNow}><Power size={16} />{ending ? 'Encerrando…' : 'Encerrar sessão'}</button>
               <button className="btn" data-autofocus onClick={() => setConfirmEnd(false)}>Continuar jogando</button>
             </div>
-            <BusyOverlay active={ending} level={3} title="Encerrando sessão" message="Encerrando a sessão e liberando o controle…" />
           </div>
         </Modal>)}
+      {/* Fora da janela de confirmação: o mínimo de 500 ms vale mesmo quando ela fecha. */}
+      <BusyOverlay active={ending} level={3} title="Encerrando sessão" message="Encerrando a sessão e liberando o controle…" />
     </div>
   );
 }

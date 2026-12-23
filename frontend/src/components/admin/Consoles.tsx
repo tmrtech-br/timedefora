@@ -463,6 +463,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
     <div className="stack">
       {confirmation}
       {msg}
+      {/* Fora das seções: o assistente desmonta a seção inativa e o bloqueio sumiria junto. */}
+      <BusyOverlay active={linking} level={3} title="Salvando conexão" message="Salvando a conexão do console…" stalledHref={null} stalledMessage="O pedido continua em andamento. Recarregue a página e confira a conexão antes de tentar de novo." />
       {cloudBanner && (
         <Alert inline kind="warn">
           <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -701,8 +703,6 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
               id: test, label: text, disabled: test === 'pair' && (usesPsn || pinLocked), execute: () => queueDiagnostic(test) }))} />
         </div>
         {diagNotice && <Alert inline kind={diagNotice.kind}>{diagNotice.text}</Alert>}
-        <BusyOverlay active={linking} level={3} title="Conectando console" message="Salvando a conexão do console…" stalledHref={null}
-          stalledMessage="O pedido continua em andamento. Recarregue a página e confira a conexão antes de tentar de novo." />
         {runId && <ProgressModal
           status={cancelRequested || activeRun?.status === 'cancelling' ? 'Cancelando diagnóstico…' : activeRun?.status === 'running' ? 'Executando diagnóstico…' : 'Na fila de diagnósticos.'}
           error={cancelError ?? (batch.error ? safeErrorMessage(batch.error) : undefined)}

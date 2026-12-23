@@ -217,9 +217,6 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
               </div>
             </div></li>
           </ol>
-          <BusyOverlay active={busy === 'finish' || busy === 'test'} level={3} title="Validando conta Sony"
-            message="Validando o login e testando a conta na Sony…" stalledHref={null}
-            stalledMessage="O pedido continua em andamento. Recarregue a página e confira o estado da conta antes de tentar de novo." />
           {account.status === 'linked' && !account.sony_tested && !feedback && <p className={`${styles.feedback} ${styles.info}`}><Info size={18} aria-hidden="true" />
             <span>O login foi feito, mas ainda não foi testado. Use <b>Testar login já feito</b> ou refaça o login.</span></p>}
         </>}
@@ -276,6 +273,9 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
       {feedback?.kind === 'fail' && view === 'sony' && sonyDone === false && account.status === 'linked' && !sonyBusy && <div className={styles.actions}>
         <button type="button" className="btn" onClick={() => void retest()}><RefreshCw size={16} aria-hidden="true" /> Testar novamente</button></div>}
     </section>
+
+    {/* Fora dos ramos: vale para validar, testar o login já feito e testar novamente. */}
+    <BusyOverlay active={busy === 'finish' || busy === 'test'} level={3} title="Validando conta Sony" message="Validando o login e testando a conta na Sony…" stalledHref={null} stalledMessage="O pedido continua em andamento. Recarregue a página e confira o estado da conta antes de tentar de novo." />
 
     {extra && <div className={styles.manage}>{extra}</div>}
     {appMode && <PsAppLinkWizard base={base} accountLabel={account.label} mode={appMode} onClose={() => setAppMode(undefined)} onChanged={() => { void onChanged(); }} />}

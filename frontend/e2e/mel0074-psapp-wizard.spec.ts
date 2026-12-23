@@ -205,3 +205,28 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 740 
     });
   });
 }
+
+test('card 506: identificar a conta bloqueia a tela com o estado real e não encolhe a janela do assistente', async ({ page }) => {
+  await mock(page);
+  await open(page);
+  await page.getByRole('button', { name: 'Vincular PlayStation App' }).click();
+  await page.getByRole('button', { name: 'Começar' }).click();
+  await page.getByRole('switch', { name: /autorizo o vínculo/ }).check();
+  const next = page.getByRole('button', { name: 'Continuar' });
+  await next.click();
+  await page.getByLabel('Código de acesso (NPSSO)').fill('codigo-de-teste');
+  await next.click();
+  await page.getByLabel('Sua senha').fill('Senha-de-teste-1');
+  await page.route('**/app-link/identify', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.fallback();
+  });
+  const wizard = page.getByRole('dialog', { name: /Vincular PlayStation App ·/ });
+  const before = Math.round((await wizard.boundingBox())!.width);
+  await page.getByRole('button', { name: 'Confirmar e consultar a conta' }).click();
+  const busy = page.getByRole('dialog', { name: 'PlayStation App', exact: true });
+  await expect(busy).toContainText('Consultando a PlayStation para identificar a conta…');
+  expect(Math.round((await wizard.boundingBox())!.width)).toBe(before);
+  await expect(busy).toBeHidden({ timeout: 15_000 });
+  await expect(page.getByText('JogadorTeste')).toBeVisible();
+});

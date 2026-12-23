@@ -146,8 +146,9 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   useEffect(() => () => { setNpsso(''); setPassword(''); }, []);
 
   async function guarded(task: () => Promise<void>) {
-    setBusy(true); setError(''); setMfaRequired(false); setRecoveryCode('');
-    try { await task(); } catch (e) { setError(friendlyError(e)); setErrorId((n) => n + 1); setRecoveryCode(e instanceof ApiError ? e.code : ''); setMfaRequired(e instanceof ApiError && ['mfa_setup_required', 'mfa_required'].includes(e.code)); } finally { setBusy(false); setCritical(''); }
+    // O texto só é limpo na ação seguinte: o bloqueio ainda fica na tela o mínimo de 500 ms.
+    setCritical(''); setBusy(true); setError(''); setMfaRequired(false); setRecoveryCode('');
+    try { await task(); } catch (e) { setError(friendlyError(e)); setErrorId((n) => n + 1); setRecoveryCode(e instanceof ApiError ? e.code : ''); setMfaRequired(e instanceof ApiError && ['mfa_setup_required', 'mfa_required'].includes(e.code)); } finally { setBusy(false); }
   }
   const loadNotice = () => guarded(async () => {
     setNotice(await api<Notice>(`${base}/app-link/notice`));
@@ -163,10 +164,11 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   }
   const identify = () => guarded(async () => {
     setPhase('Conferindo sua senha…');
-    setCritical('Consultando a PlayStation para identificar a conta…');
+    setCritical('Conferindo sua senha…');
     const { token, revision } = await authorize('link');
     try {
       setPhase('Consultando a PlayStation. O computador do agente está buscando o nome da conta…');
+      setCritical('Consultando a PlayStation para identificar a conta…');
       const found = await post<Identity>(`${base}/app-link/identify`, { authorization: token, revision, npsso: npsso.trim() });
       setIdentity(found); setStep('nome');
     } catch (e) {
