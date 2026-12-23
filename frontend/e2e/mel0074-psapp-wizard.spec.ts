@@ -71,6 +71,27 @@ test('HTML do gateway não vira alerta de suspensão e permite tentar novamente'
   await expect(page.getByText('JogadorTeste')).toBeVisible();
 });
 
+test('senha preenchida não vira "obrigatória" enquanto a conta é consultada (card 504)', async ({ page }) => {
+  await mock(page);
+  await open(page);
+  await page.getByRole('button', { name: 'Vincular PlayStation App' }).click();
+  await page.getByRole('button', { name: 'Começar' }).click();
+  await page.getByRole('switch', { name: /autorizo o vínculo/ }).check();
+  const next = page.getByRole('button', { name: 'Continuar' });
+  await next.click();
+  await page.getByLabel('Código de acesso (NPSSO)').fill('codigo-de-teste');
+  await next.click();
+  await page.getByLabel('Sua senha').fill('Senha-de-teste-1');
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/app-link/identify', async (route) => { await held; await route.fallback(); });
+  await page.getByRole('button', { name: 'Confirmar e consultar a conta' }).click();
+  await expect(page.getByText('Consultando a PlayStation.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Preencha este campo.')).toHaveCount(0);
+  release();
+  await expect(page.getByText('JogadorTeste')).toBeVisible();
+});
+
 test('o vínculo respeita Retry-After mesmo se o operador clicar novamente', async ({ page }) => {
   await page.clock.install();
   const calls = await mock(page);
