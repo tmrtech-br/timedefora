@@ -10,7 +10,7 @@ import { toast } from '@/components/Toaster';
 import { ApiError, get, post } from '@/lib/api';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { useApi } from '@/lib/hooks';
-import { dateTime, money, PAYMENT_STATUS } from '@/lib/format';
+import { dateTime, moneyWithCents as money, PAYMENT_STATUS } from '@/lib/format';
 import { DataTable, DropdownActions, useAction, useAsk } from './common';
 import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
 

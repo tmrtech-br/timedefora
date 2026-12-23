@@ -4,7 +4,7 @@ import DateFilter from '@/components/DateFilter';
 import { Alert, Field, Modal } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
-import { dateTime, money } from '@/lib/format';
+import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { DataTable, DropdownActions, useAction } from './common';
 import styles from './OwnerPayouts.module.css';

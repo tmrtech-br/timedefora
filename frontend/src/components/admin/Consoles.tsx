@@ -27,7 +27,7 @@ import { useAuth } from '@/lib/auth';
 import { canStaffPublishGames, unpublishedAwaitingApproval, unpublishedDetectedTitles, unpublishedGameNotice, unpublishedToastKey, visibleConnectionMethods } from '@/lib/consoleMethods';
 import { toast } from '@/components/Toaster';
 import { useApi } from '@/lib/hooks';
-import { dateTime, money } from '@/lib/format';
+import { dateTime, moneyWithCents as money } from '@/lib/format';
 import InstalledGames, { linkState, type Inventory, type PendingInstalledGame } from '@/components/owner/InstalledGames';
 import InstalledGameRegisterModal from './InstalledGameRegisterModal';
 import { DataTable, DropdownActions, type DropdownActionItem, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';

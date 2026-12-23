@@ -11,7 +11,7 @@ import { downloadReportPdf } from '@/lib/reportPdf';
 import { BarList, compact, Donut, Gauge, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from '@/components/admin/charts';
 import { Empty, ErrorBox, Field, Skeleton } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
-import { dateTime, money } from '@/lib/format';
+import { dateTime, moneyWithCents as money } from '@/lib/format';
 
 type Day = { day: string; revenue_cents: number; reservations: number; minutes: number };
 type O = { period: string; view: 'real' | 'test' | 'unpaid'; kpis: Record<string, number>; utilization_month: { name: string; minutes: number }[];
