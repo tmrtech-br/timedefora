@@ -9,3 +9,8 @@ test('R1: passo 2 fala em minutos, não em pacote', () => {
   assert.doesNotMatch(page(), /pacote/i);
   assert.match(page(), /mínimo de 10/);
 });
+
+test('R2: preço por minuto com link para os jogos', () => {
+  assert.match(page(), /A partir de <b>R\$ 1,00\/min<\/b>/);
+  assert.match(page(), /href="\/jogos">Ver jogos e preços/);
+});

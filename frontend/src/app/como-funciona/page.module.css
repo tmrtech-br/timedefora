@@ -2,6 +2,8 @@
 .play:active { transform: scale(.97); }
 @media (hover: hover) and (pointer: fine) { .play:hover { filter: brightness(1.1); } }
 
+.price { margin: 0; font-size: 16px; }
+.price a { display: inline-block; margin-left: 4px; }
 .sectionTitle { margin: 24px 0 8px; font-size: clamp(21px, 2.4vw, 28px); letter-spacing: -.03em; }
 .devices { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin: 0 0 24px; padding: 0; }
 .devices li { text-align: center; }
@@ -11,5 +13,6 @@
 
 @media (max-width: 760px) {
   .play { align-self: stretch; }
+  .price a { display: flex; align-items: center; min-height: 44px; margin-left: 0; }
   .devices { grid-template-columns: minmax(0, 1fr); gap: 28px; }
 }

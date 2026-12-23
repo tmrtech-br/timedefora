@@ -49,6 +49,7 @@ export default function Page() {
   return (
     <div className="stack how justify-text" style={{ maxWidth: 1480 }}>
       <PageHeader title="Como funciona" subtitle="Aluguel de tempo em consoles físicos, jogado direto no navegador." />
+      <p className={s.price}>A partir de <b>R$ 1,00/min</b>. <Link className="link-purple" href="/jogos">Ver jogos e preços</Link></p>
 
       <ol className="timeline" aria-label="Passo a passo">
         {STEPS.map((s, i) => (
