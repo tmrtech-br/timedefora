@@ -227,7 +227,7 @@ export default function GamePage() {
                 </div>
               )}
               {c.messages.length > 0 && <ul className="game-availability-notes small">
-                {c.messages.map((m) => <li key={m}>{m.startsWith('Atenção') ? <b><AlertTriangle size={12} /> {m}</b> : m}</li>)}
+                {c.messages.filter((m) => !m.startsWith('Restam ')).map((m) => <li key={m}>{m.startsWith('Atenção') ? <b><AlertTriangle size={12} /> {m}</b> : m}</li>)}
               </ul>}
               {c.queue.length > 0 && <div className="game-queue-details"><QueueModalButton consoleName={c.console_name} items={c.queue} /></div>}
             </div>
@@ -307,7 +307,7 @@ export default function GamePage() {
               <dd>{dateTime(quote.starts_at)}</dd>
               <dt><CalendarCheck2 size={18} aria-hidden />Término</dt><dd>{dateTime(quote.ends_at)}</dd>
               {quote.console_name && <><dt><Gamepad2 size={18} aria-hidden />Console</dt><dd>{quote.console_name}</dd></>}
-              <dt><Globe2 size={18} aria-hidden />Fuso da agenda</dt><dd>Horário de Brasília ({quote.timezone || 'America/Fortaleza'})</dd>
+              <dt><Globe2 size={18} aria-hidden />Fuso da agenda</dt><dd>Horário de Brasília</dd>
             </dl>}
             {quote?.available && quote.estimate_notice && <p className="small muted">{quote.estimate_notice}</p>}
           </div>}
@@ -347,7 +347,7 @@ export default function GamePage() {
             }}>
               {busy ? 'Reservando…' : me ? 'Reservar e ir para o pagamento' : 'Entrar para reservar'}
             </button>
-            <p className="small dim">A reserva fica provisória por alguns minutos até o pagamento ser confirmado pelo servidor.</p>
+            <p className="small dim">A reserva fica provisória por alguns minutos até o pagamento ser confirmado.</p>
             {showPolicy && g.cancellation_policy && <PolicyConsent key={g.cancellation_policy.version}
               policy={g.cancellation_policy} action="Reservar e ir para o pagamento" onClose={() => setShowPolicy(false)}
               onConfirm={() => { setShowPolicy(false); void reserve(); }} />}

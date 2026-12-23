@@ -68,7 +68,7 @@ function Catalog() {
   }
   return (
     <>
-      <PageHeader title="Catálogo de jogos" subtitle="Disponibilidade, filas e estimativas calculadas em tempo real pelo servidor." />
+      <PageHeader title="Catálogo de jogos" subtitle="Veja o que está disponível agora, as filas e a previsão de espera." />
       <div className="row catalog-filters">
         <label className="field catalog-search"><span className="sr-only">Buscar</span>
           <div style={{ position: 'relative' }}><Search size={17} style={{ position: 'absolute', left: 12, top: 12 }} aria-hidden />

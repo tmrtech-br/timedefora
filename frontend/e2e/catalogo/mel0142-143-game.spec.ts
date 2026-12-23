@@ -40,7 +40,7 @@ for (const [device, width, height] of [['desktop', 1440, 1000], ['tablet', 820, 
     const agenda = page.locator('.checkout-total dl');
     await expect(agenda.locator('dt')).toHaveText(['Próximo horário disponível', 'Término', 'Console', 'Fuso da agenda']);
     await expect(agenda.locator('dt svg')).toHaveCount(4);
-    await expect(agenda.locator('dd')).toHaveText(['01/01/2099, 12:30', '01/01/2099, 13:00', 'PS5-QA', 'Horário de Brasília (America/Fortaleza)']);
+    await expect(agenda.locator('dd')).toHaveText(['01/01/2099, 12:30', '01/01/2099, 13:00', 'PS5-QA', 'Horário de Brasília']);
     for (const row of (await agenda.locator('dt').all()).slice(0, 3)) await expect(row).toHaveCSS('border-bottom-width', '1px');
     await expect(agenda.locator('dt').last()).toHaveCSS('border-bottom-width', '0px');
     await page.screenshot({ path: testInfo.outputPath('jogo-agenda.png'), fullPage: true });

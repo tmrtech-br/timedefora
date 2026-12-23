@@ -28,3 +28,10 @@ test('L4: descrição recolhida e reserva antes da agenda no celular', () => {
   assert.match(css, /-webkit-line-clamp: 3/);
   assert.match(css, /@media \(max-width: 760px\)/);
 });
+
+test('T4: textos para o jogador', () => {
+  for (const file of ['app/jogos/[slug]/page.tsx', 'app/jogos/page.tsx', 'app/como-funciona/page.tsx']) {
+    assert.doesNotMatch(read(file), /pelo servidor|America\/Fortaleza'|\(\{quote\.timezone/, file);
+  }
+  assert.match(page(), /!m\.startsWith\('Restam '\)/);
+});
