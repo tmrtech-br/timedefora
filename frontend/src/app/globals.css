@@ -887,14 +887,14 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .booking-queue { flex: 3 1 430px; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; }
 .booking-queue > .field { flex: 0 1 184px; min-width: 0; }
 .booking-queue > p { flex-basis: 100%; margin: 0; }
-.booking-minutes { flex: 1 1 230px; min-width: 0; display: grid; grid-template-columns: minmax(76px, 1fr) auto; align-content: start; column-gap: 6px; row-gap: 6px; }
+.booking-minutes { flex: 1 1 230px; min-width: auto; display: grid; grid-template-columns: minmax(76px, 1fr) auto; align-content: start; column-gap: 6px; row-gap: 6px; }
 .booking-minutes > .field { display: contents; }
 .booking-minutes .field-label { grid-column: 1 / -1; grid-row: 1; font-size: 13px; }
 .booking-minutes input[type='number'], .booking-minutes select { grid-column: 1; grid-row: 2; width: 100%; min-width: 0; padding-inline: 8px 4px; }
 .booking-minutes select { grid-column: 1 / -1; }
 .booking-minutes input[type='number']::-webkit-inner-spin-button { opacity: 1; }
 .booking-minutes .field-foot { grid-column: 1 / -1; grid-row: 3; }
-.booking-chips { grid-column: 2; grid-row: 2; display: flex; gap: 4px; align-items: stretch; }
+.booking-chips { grid-column: 2; grid-row: 2; display: flex; flex-wrap: wrap; gap: 4px; align-items: stretch; }
 .booking-chips > .btn { height: auto; min-width: 44px; padding-inline: 6px; font-size: 12px; }
 .booking-chips > .btn[aria-pressed='true'] { background: color-mix(in srgb, var(--purple) 32%, transparent); border-color: var(--purple); }
 .booking-scheduled { flex: 4 1 520px; }

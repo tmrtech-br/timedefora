@@ -187,3 +187,27 @@ for (const [width, height] of SIZES) {
     await shot(page, `pacotes-livre-${width}`);
   });
 }
+
+// Revisão do PR 705: entre os tamanhos conferidos, os atalhos passavam por cima do cupom.
+for (const width of [320, 390, 690, 820, 1280, 1300, 1440]) {
+  test(`${width}px: atalhos de minutos ficam dentro do próprio campo, sem cobrir o cupom`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const availability = { ...game.availability, server_time: at(0), consoles: game.availability.consoles.map((c) => ({ ...c, now_status: STATES.free })) };
+    await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+      if (path !== '/api/catalog/games/jogo-qa') return false;
+      await route.fulfill({ json: { ...game, availability, public_stream: null } }); return true;
+    });
+    await page.goto('/jogos/jogo-qa');
+    await expect(page.getByRole('group', { name: 'Atalhos de duração' })).toBeVisible();
+    const problems = await page.locator('.booking-minutes').evaluate((block) => {
+      const box = block.getBoundingClientRect();
+      const coupon = [...document.querySelectorAll('#reservar .field')].find((el) => el.textContent?.includes('Cupom'))!.getBoundingClientRect();
+      return [...block.querySelectorAll('.booking-chips > button')].filter((chip) => {
+        const c = chip.getBoundingClientRect();
+        const overCoupon = c.right > coupon.left + 1 && c.left < coupon.right - 1 && c.bottom > coupon.top + 1 && c.top < coupon.bottom - 1;
+        return overCoupon || c.right > box.right + 1 || c.left < box.left - 1;
+      }).map((chip) => chip.textContent);
+    });
+    expect(problems).toEqual([]);
+  });
+}
