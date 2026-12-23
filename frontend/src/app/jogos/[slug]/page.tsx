@@ -272,6 +272,7 @@ export default function GamePage() {
               <label className="check"><input type="radio" name="booking-mode" checked={mode === 'scheduled'} onChange={() => setMode('scheduled')} /><span><b>Digitar início e fim</b><small>Horário de Brasília</small></span></label>
             </div>}
           </div>
+          <div className="booking-line">
           {mode === 'queue' && <fieldset className="stack booking-fields booking-queue" aria-label="Informar minutos">
                 <DateFilter label="Data" min={todayDate || undefined}
                   value={activeQueueDate}
@@ -287,7 +288,7 @@ export default function GamePage() {
                 </Field>
                 {mode === 'queue' && !byMinute && !packageMinutes.length && <p className="small muted">Nenhuma duração disponível para entrar na fila.</p>}
           </fieldset>}
-          {mode === 'scheduled' && <fieldset className="stack booking-fields" aria-label="Digitar início e fim">
+          {mode === 'scheduled' && <fieldset className="stack booking-fields booking-scheduled" aria-label="Digitar início e fim">
                 <div className="booking-dates">
                   <DateFilter label="Data inicial" min={todayDate || undefined} max={todayDate || undefined}
                     disabled={!windows.length}
@@ -315,6 +316,8 @@ export default function GamePage() {
                 </p>}
                 {mode === 'scheduled' && effectiveLatestEnd > 0 && endLocal && !scheduledValid && <p className="small muted" role="alert">{scheduledMinutes < MINIMUM_BOOKING_MINUTES ? MINIMUM_DURATION_MESSAGE : <>Escolha um fim após o início e até {dateTime(new Date(effectiveLatestEnd).toISOString())}.</>}</p>}
           </fieldset>}
+          {features?.coupons_enabled !== false && <Field label="Cupom (opcional)"><input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} maxLength={30} /></Field>}
+          </div>
           {selectedMinutes > 0 && <div className="card checkout-total" aria-live="polite">
             <div className="spread"><b>{selectedMinutes.toLocaleString('pt-BR')} {selectedMinutes === 1 ? 'minuto' : 'minutos'}</b><strong>{total !== undefined ? moneyWithCents(total) : '—'}</strong></div>
             {rate !== undefined && <span className="small muted">{moneyWithCents(rate)} por minuto</span>}
@@ -332,7 +335,6 @@ export default function GamePage() {
             ? <Alert kind="error">{quote.message || 'Não foi possível consultar o próximo horário disponível.'}</Alert>
             : <p role="status" className="small muted">{quote.message}</p>)}
           <div className="stack" style={{ marginTop: 12 }}>
-            {features?.coupons_enabled !== false && <Field label="Cupom (opcional)"><input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} maxLength={30} /></Field>}
             {me && me.adult_confirmed === false && (
               <Switch
                 className={styles.adultConsent}

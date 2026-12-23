@@ -16,10 +16,14 @@ for (const [width, height] of SIZES) {
     const fields = page.getByRole('group', { name: 'Informar minutos' });
     const date = (await fields.locator('.field').nth(0).boundingBox())!;
     const minutes = (await fields.locator('.field').nth(1).boundingBox())!;
-    expect(date.width).toBeLessThanOrEqual(width < 600 ? width : 240);
+    expect(date.width).toBeLessThanOrEqual(170);
+    const coupon = page.locator('#reservar .field', { hasText: 'Cupom (opcional)' });
+    const couponBox = (await coupon.boundingBox())!;
+    expect(couponBox.width).toBeLessThanOrEqual(170);
     if (width >= 600) {
       expect(Math.abs(date.y - minutes.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(date.width - minutes.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(couponBox.y - date.y)).toBeLessThanOrEqual(1);
     }
     // Servidor sem o estado "agora": a reserva fica no centro da linha, sem coluna vazia.
     const card = (await page.locator('#reservar').boundingBox())!;
@@ -34,6 +38,17 @@ for (const [width, height] of SIZES) {
     const boxes = await scheduled.locator('.booking-dates > .field').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().y));
     expect(boxes).toHaveLength(4);
     expect(Math.abs(boxes[0] - boxes[1])).toBeLessThanOrEqual(1);
+    const widths = await scheduled.locator('.booking-dates > .field').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+    expect(Math.max(...widths)).toBeLessThanOrEqual(170);
+    // A data inteira (dd/mm/aaaa) cabe no campo estreito.
+    const dateInput = scheduled.getByLabel('Data inicial', { exact: true });
+    await dateInput.evaluate((el: HTMLInputElement) => { el.value = '28/08/2088'; });
+    expect(await dateInput.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (width >= 600) {
+      // Os quatro campos e o cupom ficam na mesma linha.
+      const scheduledCoupon = (await coupon.boundingBox())!;
+      for (const y of [...boxes, scheduledCoupon.y]) expect(Math.abs(y - boxes[0])).toBeLessThanOrEqual(1);
+    }
     await page.screenshot({ path: testInfo.outputPath(`jogo-inicio-fim-${width}.png`), fullPage: true });
   });
 }
@@ -63,8 +78,16 @@ for (const [width, height] of SIZES) {
       if (state === 'busy') await expect(block).toContainText('Fila: 1 pessoa esperando.');
       const form = (await page.locator('#reservar').boundingBox())!;
       const box = (await block.boundingBox())!;
-      if (width >= 800) { expect(box.x).toBeGreaterThan(form.x + form.width); expect(Math.abs(box.y - form.y)).toBeLessThanOrEqual(1); }
-      else { expect(box.y).toBeGreaterThan(form.y + form.height); expect(Math.abs(box.width - form.width)).toBeLessThanOrEqual(1); }
+      // Os cartões acompanham o topo da página: lado a lado com o mesmo topo e altura, ou empilhados com a mesma largura.
+      if (width > 1100) {
+        expect(box.x).toBeGreaterThan(form.x + form.width);
+        expect(Math.abs(box.y - form.y)).toBeLessThanOrEqual(1);
+        expect(Math.abs(box.height - form.height)).toBeLessThanOrEqual(1);
+      } else {
+        expect(box.y).toBeGreaterThan(form.y + form.height);
+        expect(Math.abs(box.width - form.width)).toBeLessThanOrEqual(1);
+        expect(Math.abs(box.x - form.x)).toBeLessThanOrEqual(1);
+      }
       const slot = block.getByRole('button', { name: /^\d{2}:\d{2}$/ }).first();
       if (width < 600) expect((await slot.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       expect(await block.locator('*').evaluateAll((els) => Math.min(...els.filter((el) => el.textContent?.trim()).map((el) => parseFloat(getComputedStyle(el).fontSize))))).toBeGreaterThanOrEqual(12);

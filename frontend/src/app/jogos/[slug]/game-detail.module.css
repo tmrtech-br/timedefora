@@ -9,7 +9,9 @@
 .bookingGrid { align-items: start; }
 /* Card 500 (QA): sem bloco ao lado (transmissão), a reserva fica centralizada. Um segundo bloco volta a dividir a linha. */
 .bookingGrid > :only-child { grid-column: 1 / -1; justify-self: center; width: min(100%, 760px); }
-/* Com o bloco "quando libera", as colunas acompanham as do topo da página (capa e disponibilidade). */
+/* Com o bloco "quando libera", as colunas acompanham as do topo da página (capa e disponibilidade):
+   lado a lado com a mesma altura na tela larga; uma coluna só quando o topo também empilha. */
+.bookingGrid.withNow { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
 @media (min-width: 1101px) {
   .bookingGrid.withNow { grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
 }

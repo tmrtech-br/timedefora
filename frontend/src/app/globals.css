@@ -887,15 +887,24 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .booking-option .check small { display: block; color: var(--muted); }
 .booking-fields { border: 0; margin: 0; padding: 0; min-inline-size: 0; gap: 6px; }
 .booking-fields input[type='number'] { width: min(100%, 92px); }
-/* Card 500 (QA): data e quantidade lado a lado, com a mesma largura; só empilham quando não cabem. */
-.booking-queue { flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 6px 12px; }
-.booking-queue > .field { flex: 0 1 220px; min-width: 150px; }
+/* Card 500 (QA): campos estreitos, com o cupom ao lado; só descem quando não cabem. */
+.booking-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; }
+.booking-line > .field { flex: 1 1 110px; max-width: 150px; }
+.booking-line > .field input { width: 100%; min-width: 0; }
+.booking-queue { flex: 0 1 330px; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; }
+.booking-queue > .field { flex: 0 1 160px; min-width: 140px; }
 .booking-queue > .field input[type='number'] { width: 100%; }
 .booking-queue > p { flex-basis: 100%; margin: 0; }
-.booking-dates { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.booking-scheduled { flex: 0 1 542px; }
+.booking-dates { display: grid; grid-template-columns: minmax(0, 146px) minmax(0, 110px) minmax(0, 146px) minmax(0, 110px); gap: 8px 10px; }
 .booking-dates input { min-width: 0; padding-inline: 6px; }
+.booking-dates .date-input input { padding-inline: 8px 0; letter-spacing: 0; }
 @media (max-width: 560px) {
   .booking-options { grid-template-columns: 1fr; }
+  .booking-dates { grid-template-columns: repeat(2, minmax(0, 150px)); }
+}
+@media (min-width: 761px) {
+  .booking-line .field > input, .booking-line .field > select, .booking-line .field .date-input { height: 38px; }
 }
 
 
