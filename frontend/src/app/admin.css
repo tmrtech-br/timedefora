@@ -513,3 +513,6 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 
 /* Card 503 (A24): em tela estreita o seletor vai para baixo do título do cartão. */
 @media (max-width: 1024px) { .viz-card-head { flex-wrap: wrap; } .viz-card-action { flex-basis: 100%; margin-left: 0; } }
+
+/* Card 503 (A28): alvos de 44 px no painel só no celular. */
+@media (max-width: 760px) { .viz-segment { display: flex; } .viz-segment button { flex: 1; min-height: 44px; } .admin-navigation .admin-nav a { min-height: 44px; } }
