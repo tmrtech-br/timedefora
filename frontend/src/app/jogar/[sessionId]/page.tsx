@@ -477,6 +477,16 @@ function Player() {
     const timer = window.setTimeout(() => setScreenLatch(null), SCREEN_COVER_NO_CHECK_MS);
     return () => window.clearTimeout(timer);
   }, [waitingWithoutCheck]);
+  // Card 505: informa onde termina o cabeçalho da partida para os avisos flutuantes não o cobrirem.
+  const playHead = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const root = document.documentElement.style;
+    const measure = () => root.setProperty('--play-head-bottom', `${Math.round(node.getBoundingClientRect().bottom + window.scrollY)}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => { observer.disconnect(); root.removeProperty('--play-head-bottom'); };
+  }, []);
   const screenCovered = coverWanted && !coverExpired;
 
   if (error) return <ErrorBox error={error} onRetry={reload} />;
@@ -503,7 +513,7 @@ function Player() {
 
   return (
     <div className="stack">
-      <div className="spread"><h1 style={{ margin: 0 }}>{s.game} <span className="small muted">· {s.console}</span></h1>
+      <div ref={playHead} className="spread"><h1 style={{ margin: 0 }}>{s.game} <span className="small muted">· {s.console}</span></h1>
         <SessionClock secondsLeft={forcedLeft === null ? left : Math.min(left, forcedLeft)} ended={ended} forced={forcedLeft !== null} /></div>
       {forcedLeft !== null && <ForcedEndBanner secondsLeft={forcedLeft} cause={s.forced_end_cause} />}
       <RotateHint active={!ended && forcedLeft === null} />
@@ -579,6 +589,7 @@ function Player() {
           </div>
           <div className={`play-area${side ? ' with-support' : ''}${isMobile ? ' touch-device' : ''}${mobileFull ? ' mobile-full' : ''}`} ref={area}>
             {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
+            {mobileFull && forcedLeft === null && <SessionClock secondsLeft={left} ended={ended} compact />}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
               {forcedLeft !== null && <ForcedEndBanner secondsLeft={forcedLeft} cause={s.forced_end_cause} />}
               {!s.simulated && token
