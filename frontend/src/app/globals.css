@@ -1727,3 +1727,24 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 @media (max-width: 760px) {
   .play-mobile-guide .btn, .sim-screen .btn, .end-session-content .btn { height: auto; min-height: 44px; }
 }
+
+/* Card 505: sugestões da auditoria de design (sala de espera e tela de jogo). */
+.gamepad-collapse > summary, .net-test-detail > summary { cursor: pointer; padding: 6px 0; }
+.gamepad-collapse[open] > summary { margin-bottom: 6px; }
+/* Avisos flutuantes começam abaixo do nome do jogo e do relógio (a tela de jogo informa a altura). */
+body > .toaster { --notice-top: max(calc(var(--header-h) + 12px + env(safe-area-inset-top, 0px)), calc(var(--play-head-bottom, 0px) + 8px)); }
+.play-area:fullscreen > .toaster { --notice-top: calc(56px + env(safe-area-inset-top, 0px)); }
+.play-area.mobile-full > .session-clock--compact { position: absolute; top: max(6px, env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 7; gap: 6px; padding: 3px 10px; pointer-events: none; }
+/* Em pé, o relógio desce para não cobrir o aviso "gire o celular". */
+@media (orientation: portrait) { .play-area.mobile-full > .session-clock--compact { top: calc(48px + env(safe-area-inset-top, 0px)); } }
+.session-clock--compact .session-clock-icon { width: 20px; height: 20px; border-radius: 6px; }
+.session-clock--compact .session-clock-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.session-clock--compact .session-clock-time { font-size: 16px; }
+@media (max-width: 760px) {
+  .waiting-card-reservation { order: -1; }
+  .gamepad-collapse > summary, .net-test-detail > summary { min-height: 44px; display: flex; align-items: center; }
+}
+@media (max-width: 600px) {
+  .play-rail { align-self: stretch; }
+  .play-rail-button.end { margin-left: auto; }
+}
