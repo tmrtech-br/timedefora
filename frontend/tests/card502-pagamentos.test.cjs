@@ -22,3 +22,5 @@ test('R31: filtros aplicam ao mudar, sem botão Filtrar', () => {
   assert.doesNotMatch(page(), />Filtrar</);
   assert.match(page(), /setTimeout\(\(\) => setSearch\(filters\.q\), 300\)/);
 });
+
+test('R6: selo "simulado" só com pagamentos reais desligados', () => assert.match(page(), /payment\.provider === 'simulated' && testMode &&/));

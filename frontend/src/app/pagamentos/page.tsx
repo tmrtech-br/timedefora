@@ -26,6 +26,8 @@ function Pagamentos() {
   const query = params.toString();
   const extraCount = Array.from(params.keys()).filter((key) => key !== 'q').length;
   const { data, error, loading, reload } = useApi<Payment[]>(query ? `/me/payments?${query}` : '/me/payments');
+  // O selo some quando "Pagamentos reais" é ligado. Sem resposta do servidor ele fica: não passa teste por cobrança real.
+  const testMode = useApi<{ payments_simulated: boolean }>('/health').data?.payments_simulated !== false;
 
   const clear = () => { setFilters(INITIAL); setSearch(''); };
 
@@ -75,7 +77,7 @@ function Pagamentos() {
                 <td role="cell" data-label="Reserva">{payment.reservation_code} · {payment.game_title}</td>
                 <td role="cell" data-label="Meio"><div className={styles.method}>
                   <span>{METHODS[payment.method ?? 'unknown'] || METHODS.unknown}</span>
-                  {payment.provider === 'simulated' && <span className="pill amber">simulado</span>}
+                  {payment.provider === 'simulated' && testMode && <span className="pill amber">simulado</span>}
                 </div></td>
                 <td role="cell" data-label="Valor">{moneyWithCents(payment.amount_cents)}</td>
                 <td role="cell" data-label="Reembolsado">{payment.refunded_cents ? moneyWithCents(payment.refunded_cents) : '—'}</td>
