@@ -29,6 +29,9 @@ OPERATOR = require_role('operator')
 ADMIN = require_role('admin')
 log = logging.getLogger('locaplay.psn_accounts')
 
+# Card 511: marca em last_error da conta reativada pelo proprietário. O agente ainda pode guardar o token antigo,
+# por isso o teste só volta a valer depois de um novo login Sony (que limpa o campo).
+RELOGIN_REQUIRED = 'Conta reativada: faça o login Sony de novo para voltar a usá-la.'
 RECONCILE_GRACE_SECONDS = 30
 RECONCILE_HTTP_TIMEOUT = 10
 RECONCILE_BATCH_LIMIT = 5
@@ -583,6 +586,9 @@ def reactivate_owner_account(account_id, owner_user_id: str) -> dict:
         if row['status'] != 'disabled':
             raise conflict('account_not_disabled', 'Esta conta PSN não está desativada.')
         audit_event(conn, 'psn.account_owner_reactivated', 'psn_accounts', account_id)
+        # Invalida antes de falar com o agente: vale mesmo se a operação precisar ser recuperada depois.
+        update(conn, 'psn_accounts', account_id, {'credentials_enc': None, 'sony_tested_at': None,
+                                                  'login_started_at': None, 'last_error': RELOGIN_REQUIRED})
         if row['agent_id'] is None:
             return _save_account_change(conn, account_id, {'status': 'pending'})
         target = _agent_target(conn, row)
@@ -774,6 +780,9 @@ def test_account(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
 
 def test_account_login(account_id: uuid.UUID, owner_user_id: str | None = None):
     message = psn_link_gates.DISABLED_MESSAGE
+    with tx() as conn:
+        if _account(conn, account_id, owner_user_id=owner_user_id)['last_error'] == RELOGIN_REQUIRED:
+            return {'ok': False, 'message': RELOGIN_REQUIRED}
     if (server := _server_login_account(account_id, owner_user_id, message)) and server['agent_id'] is None:
         if not server['credentials_enc']:
             return {'ok': False, 'message': 'Faça o login Sony desta conta primeiro.'}
