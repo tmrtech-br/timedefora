@@ -124,8 +124,8 @@ for (const [who, overrides, sees] of [['com Financeiro', {}, true], ['sem Financ
       return true;
     });
     await page.goto('/admin/precos');
-    await expect(page.getByRole('cell', { name: 'Meia hora' })).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'DEZ' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'Meia hora', exact: true })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'DEZ', exact: true })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Preço', exact: true })).toHaveCount(sees ? 1 : 0);
     await expect(page.getByRole('columnheader', { name: 'Desconto' })).toHaveCount(sees ? 1 : 0);
     await expect(page.getByRole('button', { name: 'Financeiro', exact: true })).toHaveCount(sees ? 1 : 0);
