@@ -5,10 +5,10 @@ import { assertNotProduction } from '../helpers/env';
 const fulana = {
   id: 's1', name: 'Fulana', platforms: ['twitch', 'kick'], commission_bps: 1000, status: 'active', pix_key_type: 'email', destination_masked: '••••om',
   contact: '', channel_url: '', notes: '', started_on: null, email: 'canal@exemplo.com', owner_user_id: null, email_sent: false, email_sent_at: null,
-  has_active_coupon: true, coupon_code: 'FULANA10', coupons_used: 3, coupons_available: null,
+  has_active_coupon: true, coupon_code: 'FULANA10', coupon_state: 'active', coupons_used: 3, coupons_available: null,
   receivable_cents: 350, available_cents: 300, pending_cents: 50, blocked_cents: 0, held_cents: 100, paid_cents: 0,
 };
-const beltrano = { ...fulana, id: 's2', name: 'Beltrano', email: null, has_active_coupon: false, coupon_code: null, coupons_used: 0, coupons_available: 0,
+const beltrano = { ...fulana, id: 's2', name: 'Beltrano', email: null, has_active_coupon: false, coupon_code: null, coupon_state: null, coupons_used: 0, coupons_available: 0,
   receivable_cents: 0, available_cents: 0, pending_cents: 0, held_cents: 0 };
 
 type Call = { method: string; path: string; query: string; body: any };
@@ -131,7 +131,7 @@ test('cadastro novo já abre o cupom ligado ao streamer', async ({ page }) => {
   await form.getByRole('option', { name: 'YouTube' }).getByRole('checkbox').check();
   await form.getByLabel('Comissão (%)').fill('12,5');
   await form.getByLabel('Tipo da chave Pix').selectOption('email');
-  await form.getByLabel('Chave Pix', { exact: true }).fill('ciclana@exemplo.com');
+  await form.getByRole('textbox', { name: 'Chave Pix' }).fill('ciclana@exemplo.com');
   await form.getByLabel('Conta de proprietário').selectOption('u1');
   await form.getByRole('button', { name: 'Cadastrar novo cupom do streamer' }).click();
   const coupon = page.getByRole('dialog', { name: 'Novo cupom de Ciclana' });
@@ -163,16 +163,16 @@ test('filtro, pausar, excluir, repasse e decisão de comissão retida', async ({
   await page.getByRole('button', { name: 'Registrar repasse Pix' }).click();
   const pay = page.getByRole('dialog', { name: 'Repasse Pix para Fulana' });
   await expect(pay.getByText('streamer@exemplo.com')).toBeVisible();
-  // a data vem preenchida com hoje, não aceita futuro e vai no envio
-  const date = pay.getByLabel('Data do Pix');
-  const today = await date.inputValue();
-  expect(today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-  await expect(date).toHaveAttribute('max', today);
-  await date.fill('2999-01-01');
+  // a data vem preenchida com hoje, no componente do sistema (dd/mm/aaaa)
+  const date = pay.getByRole('textbox', { name: 'Data do Pix' });
+  await expect(date).toHaveValue(/^\d{2}\/\d{2}\/\d{4}$/);
+  await date.fill('01/01/2999');
+  await expect(pay.getByRole('alert').filter({ hasText: 'Até ' })).toBeVisible();
+  await date.fill('');
   await pay.getByRole('button', { name: 'Marcar como pago' }).click();
   await expect(page.getByText('Informe a data do Pix, que não pode ser futura.')).toBeVisible();
   expect(calls.filter((c) => c.path.endsWith('/payouts'))).toHaveLength(0);
-  await date.fill('2026-01-15');
+  await date.fill('15/01/2026');
   await pay.getByRole('button', { name: 'Marcar como pago' }).click();
   await expect(pay).toBeHidden();
   expect(calls.find((c) => c.path.endsWith('/payouts'))!.body).toMatchObject({ expected_amount_cents: 300, paid_on: '2026-01-15' });
@@ -190,4 +190,146 @@ test('sem a permissão do Financeiro a tela não aparece', async ({ page }) => {
   assertNotProduction('card-499');
   await open(page, { permission_overrides: { 'menu:financeiro': false } });
   await expect(page.getByText('Você não tem acesso a esta seção.')).toBeVisible();
+});
+
+// ---------------------------------------------------------------- correções pedidas pelo dono
+test('botão de cadastrar fica abaixo do cartão de título e status do cupom tem coluna própria', async ({ page }) => {
+  assertNotProduction('card-499');
+  await open(page);
+  await expect(page.locator('header.viz-hero').getByRole('button')).toHaveCount(0);
+  const section = page.getByRole('region', { name: 'Parceiros' });
+  await expect(section.getByRole('button', { name: 'Cadastrar novo' })).toBeVisible();
+  for (const name of ['Status', 'Cupom ativo', 'Status do cupom']) await expect(section.getByRole('columnheader', { name, exact: true })).toBeVisible();
+  const cells = section.getByRole('row').filter({ hasText: 'Fulana' }).getByRole('cell');
+  await expect(cells.nth(2)).toHaveText('Ativo');
+  await expect(cells.nth(3)).toHaveText('SimFULANA10');
+  await expect(cells.nth(4)).toHaveText('Ativado');
+  await expect(section.getByRole('row').filter({ hasText: 'Beltrano' }).getByRole('cell').nth(4)).toHaveText('Sem cupom');
+});
+
+test('números não aceitam sinal nem letra, no streamer e no cupom', async ({ page }) => {
+  assertNotProduction('card-499');
+  await open(page);
+  await page.getByRole('button', { name: 'Cadastrar novo' }).click();
+  const form = page.getByRole('dialog', { name: 'Cadastrar streamer' });
+  const commission = form.getByLabel('Comissão (%)');
+  await commission.fill('');
+  await commission.pressSequentially('-1a2,5x');
+  await expect(commission).toHaveValue('12,5');
+  await expect(commission).toHaveAttribute('inputmode', 'decimal');
+  await form.getByRole('button', { name: 'Fechar', exact: true }).click();
+
+  await action(page, 'Fulana', 'Ver');
+  await page.getByRole('button', { name: 'Cadastrar novo cupom do streamer' }).click();
+  const coupon = page.getByRole('dialog', { name: 'Novo cupom de Fulana' });
+  for (const label of ['Valor', 'Limite total', 'Limite por usuário']) {
+    const field = coupon.getByLabel(label, { exact: true });
+    await field.fill('');
+    await field.pressSequentially('-1e+2.3a');
+    await expect(field, label).toHaveValue('123');
+    await expect(field, label).toHaveAttribute('inputmode', 'numeric');
+  }
+});
+
+test('chave Pix é mascarada e validada conforme o tipo', async ({ page }) => {
+  assertNotProduction('card-499');
+  const calls = await open(page);
+  await page.getByRole('button', { name: 'Cadastrar novo' }).click();
+  const form = page.getByRole('dialog', { name: 'Cadastrar streamer' });
+  await form.getByLabel('Nome').fill('Ciclana');
+  await form.getByRole('button', { name: 'Plataformas' }).click();
+  await form.getByRole('option', { name: 'Kick' }).getByRole('checkbox').check();
+  const type = form.getByLabel('Tipo da chave Pix');
+  const key = form.getByRole('textbox', { name: 'Chave Pix' });
+  const save = form.getByRole('button', { name: 'Salvar', exact: true });
+  for (const [kind, typed, masked, message] of [
+    ['cpf', '123abc45678900', '123.456.789-00', 'CPF inválido'],
+    ['cnpj', '11222333000100', '11.222.333/0001-00', 'CNPJ inválido'],
+    ['email', 'sem arroba', 'semarroba', 'Chave Pix de e-mail inválida'],
+    ['phone', '00912345678', '(00) 91234-5678', 'Telefone inválido'],
+    ['random', '1234zz', '1234', 'Chave aleatória inválida'],
+  ]) {
+    await type.selectOption(kind);
+    await key.pressSequentially(typed);
+    await expect(key, kind).toHaveValue(masked);
+    await save.click();
+    await expect(page.getByText(message).first(), kind).toBeVisible();
+  }
+  expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  await type.selectOption('phone');
+  await key.pressSequentially('11912345678');
+  await expect(key).toHaveValue('(11) 91234-5678');
+  await save.click();
+  await expect.poll(() => calls.find((c) => c.method === 'POST')?.body).toMatchObject({ pix_key_type: 'phone', pix_key: '+5511912345678' });
+});
+
+test('editar mostra o Pix salvo, mantém sem alterar e troca só quando pedido', async ({ page }) => {
+  assertNotProduction('card-499');
+  const calls = await open(page);
+  const patches = () => calls.filter((c) => c.method === 'PATCH');
+  const form = page.getByRole('dialog', { name: 'Editar Fulana' });
+  const key = form.getByRole('textbox', { name: 'Chave Pix' });
+  await action(page, 'Fulana', 'Editar');
+  await expect(form.getByLabel('Tipo da chave Pix')).toHaveValue('email');
+  await expect(key).toHaveValue('••••om');
+  await expect(key).not.toBeEditable();
+  await form.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect.poll(() => patches().length).toBe(1);
+  expect(patches()[0].body).not.toHaveProperty('pix_key');
+  expect(patches()[0].body).not.toHaveProperty('pix_key_type');
+  // a chave inteira não foi buscada para editar
+  expect(calls.filter((c) => c.path === '/api/admin/streamers/s1' && c.method === 'GET')).toHaveLength(0);
+
+  await action(page, 'Fulana', 'Editar');
+  await form.getByRole('button', { name: 'Alterar chave' }).click();
+  await expect(key).toHaveValue('');
+  await form.getByRole('button', { name: 'Manter a atual' }).click();
+  await expect(key).toHaveValue('••••om');
+  await form.getByRole('button', { name: 'Alterar chave' }).click();
+  await form.getByLabel('Tipo da chave Pix').selectOption('cpf');
+  await key.pressSequentially('52998224725');
+  await form.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect.poll(() => patches().length).toBe(2);
+  expect(patches()[1].body).toMatchObject({ pix_key_type: 'cpf', pix_key: '529.982.247-25' });
+});
+
+for (const [typed, problem] of [['01012999', 'Até '], ['31022026', 'Data inválida'], ['0512', 'Data incompleta'], ['', '']]) {
+  test(`repasse não é enviado com a data do Pix "${typed || 'vazia'}"`, async ({ page }) => {
+    assertNotProduction('card-499');
+    const calls = await open(page);
+    await action(page, 'Fulana', 'Ver');
+    await page.getByRole('button', { name: 'Registrar repasse Pix' }).click();
+    const pay = page.getByRole('dialog', { name: 'Repasse Pix para Fulana' });
+    const date = pay.getByRole('textbox', { name: 'Data do Pix' });
+    const shown = typed.replace(/^(\d{2})(\d{2})/, '$1/$2/').replace(/\/$/, '');
+    await date.fill('');
+    await date.pressSequentially(typed);
+    // clica direto, sem sair do campo antes: foi assim que a data voltava para hoje
+    const send = pay.getByRole('button', { name: 'Marcar como pago' });
+    await send.click();
+    await send.click();
+    await expect(page.getByText('Informe a data do Pix, que não pode ser futura.')).toBeVisible();
+    await expect(date).toHaveValue(shown);
+    if (problem) await expect(pay.getByRole('alert').filter({ hasText: problem })).toBeVisible();
+    expect(calls.filter((c) => c.path.endsWith('/payouts'))).toHaveLength(0);
+    // corrigida a data, o envio volta a valer com a data digitada
+    await date.fill('15/01/2026');
+    await send.click();
+    await expect(pay).toBeHidden();
+    expect(calls.find((c) => c.path.endsWith('/payouts'))!.body).toMatchObject({ paid_on: '2026-01-15' });
+  });
+}
+
+test('data de início usa o campo de data do sistema', async ({ page }) => {
+  assertNotProduction('card-499');
+  const calls = await open(page);
+  await action(page, 'Fulana', 'Editar');
+  const form = page.getByRole('dialog', { name: 'Editar Fulana' });
+  await expect(form.locator('input[type="date"]')).toHaveCount(0);
+  const date = form.getByRole('textbox', { name: 'Data de início' });
+  await expect(date).toHaveAttribute('placeholder', 'dd/mm/aaaa');
+  await date.pressSequentially('05032026');
+  await expect(date).toHaveValue('05/03/2026');
+  await form.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect.poll(() => calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ started_on: '2026-03-05' });
 });

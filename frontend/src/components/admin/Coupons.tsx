@@ -46,11 +46,16 @@ function checkLimits(form: Limits, validUntilChanged: boolean) {
   need(!validUntilChanged || !form.valid_until || (isLocalDateTime(form.valid_until) && form.valid_until > nowLocalInput()), '“Válido até” deve ser uma data futura.');
 }
 
+/** Só algarismos: sinal, letra e separador não entram (o <input type="number"> aceita "-" e "e"). */
+function DigitsInput({ value, onValue, ...rest }: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'> & { value: string; onValue: (v: string) => void }) {
+  return <input {...rest} inputMode="numeric" maxLength={9} autoComplete="off" value={value} onChange={(e) => { if (/^\d*$/.test(e.target.value)) onValue(e.target.value); }} />;
+}
+
 function LimitFields<T extends Limits>({ form, onChange, perUserLocked }: { form: T; onChange: (form: T) => void; perUserLocked?: boolean }) {
   return <>
     <div className="grid3">
-      <Field label="Limite total" hint="Vazio = sem limite"><input type="number" min={1} value={form.max_redemptions} onChange={(e) => onChange({ ...form, max_redemptions: e.target.value.replace('-', '') })} /></Field>
-      <Field label="Limite por usuário" hint={perUserLocked ? 'Indisponível até a API ser reiniciada.' : undefined}><input type="number" min={1} disabled={perUserLocked} value={form.per_user_limit} onChange={(e) => onChange({ ...form, per_user_limit: Number(e.target.value) })} /></Field>
+      <Field label="Limite total" hint="Vazio = sem limite"><DigitsInput value={form.max_redemptions} onValue={(max_redemptions) => onChange({ ...form, max_redemptions })} /></Field>
+      <Field label="Limite por usuário" hint={perUserLocked ? 'Indisponível até a API ser reiniciada.' : undefined}><DigitsInput disabled={perUserLocked} value={String(form.per_user_limit || '')} onValue={(v) => onChange({ ...form, per_user_limit: Number(v) })} /></Field>
     </div>
     <Field label="Descrição (opcional)" hint="Anotação interna"><input maxLength={200} value={form.description} onChange={(e) => onChange({ ...form, description: e.target.value })} /></Field>
     <div className="pricing-validity"><DateTimeField label="Válido até (opcional)" min={nowLocalInput()} value={form.valid_until} onChange={(valid_until) => onChange({ ...form, valid_until })} /></div>
@@ -77,7 +82,7 @@ export function useNewCoupon(onCreated: (row: Coupon) => void, streamerId?: stri
   const form = (close: () => void) => <>{creating.msg}<div className="grid3">
     <Field label="Código"><input maxLength={30} value={c.code} onChange={(e) => setC({ ...c, code: e.target.value.toUpperCase() })} /></Field>
     <Field label="Tipo"><select value={c.discount_type} onChange={(e) => setC({ ...c, discount_type: e.target.value })}><option value="percent">Percentual</option><option value="fixed">Valor fixo (centavos)</option></select></Field>
-    <Field label="Valor" hint={c.discount_type === 'percent' ? '1 a 100 (%)' : 'em centavos'}><input type="number" min={1} max={c.discount_type === 'percent' ? 100 : undefined} value={c.discount_value} onChange={(e) => setC({ ...c, discount_value: Number(e.target.value) })} /></Field>
+    <Field label="Valor" hint={c.discount_type === 'percent' ? '1 a 100 (%)' : 'em centavos'}><DigitsInput value={String(c.discount_value || '')} onValue={(v) => setC({ ...c, discount_value: Number(v) })} /></Field>
   </div>
   <LimitFields form={c} onChange={setC} />
   <button type="button" className="btn primary" disabled={creating.busy} aria-busy={creating.busy} onClick={() => create(close)}>{creating.busy ? 'Criando…' : 'Criar'}</button></>;

@@ -267,8 +267,11 @@ def test_owner_network_required_at_every_staff_entry(inventory, monkeypatch, ent
                            conflict=ns['conflict'])
     functions('routers/owner.py', ['network_ok', 'require_network_test'], policy.__dict__)
     monkeypatch.setitem(sys.modules, 'app.routers.owner', policy)
-    ns.update(__package__='app.routers', is_allowed=lambda *a: True, action_key=lambda *a: '')
-    functions('routers/admin.py', ['publish_console', 'publish_onboarding'], ns)
+    errors = {}
+    exec((ROOT / 'core' / 'errors.py').read_text(encoding='utf-8'), errors)
+    ns.update(__package__='app.routers', is_allowed=lambda *a: True, action_key=lambda *a: '',
+              forbidden=errors['forbidden'], OWNER_CONSOLE_MESSAGE='console do proprietário')
+    functions('routers/admin.py', ['_deny_owner_console', 'publish_console', 'publish_onboarding'], ns)
     db.execute('''update consoles set owner_user_id='owner', is_published=false,
                   network_download_mbps=%s, network_upload_mbps=%s, network_tested_at=%s''',
                (download, upload, tested))
@@ -279,6 +282,12 @@ def test_owner_network_required_at_every_staff_entry(inventory, monkeypatch, ent
     else:
         principal = SimpleNamespace(permissions={})
         publish = lambda: ns[entry]('c', principal)
+        # Só o proprietário publica o console dele: as entradas da equipe recusam, com ou sem rede suficiente.
+        with pytest.raises(errors['AppError']) as error:
+            publish()
+        assert error.value.status == 403
+        assert not db.execute('select is_published from consoles').fetchone()['is_published']
+        return
     if allowed:
         assert publish()['is_published']
     else:

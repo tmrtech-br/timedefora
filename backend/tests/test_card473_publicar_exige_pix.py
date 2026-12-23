@@ -32,23 +32,22 @@ def _published(cid):
 
 
 @pytest.mark.parametrize('destination', [None, 'bank'])
-@pytest.mark.parametrize('route', ['owner', 'consoles', 'console-onboardings'])
-def test_publish_requires_pix_key_on_every_route(world, route, destination):
+def test_publish_requires_pix_key(world, destination):
+    # Só o proprietário publica o console dele; as rotas da equipe recusam (test_proprietario_somente_leitura).
     owner, user, cid = _owner_console(world, 'dono_sem_pix')
     if destination:
         with tx() as conn:
             add_pix(conn, user['id'], kind=destination)
-    api = owner if route == 'owner' else admin_api()[0]
-    path = f'/owner/consoles/{cid}/publish' if route == 'owner' else f'/admin/{route}/{cid}/publish'
+    path = f'/owner/consoles/{cid}/publish'
 
-    refused = api.post(path)
+    refused = owner.post(path)
     assert refused.status_code == 409 and refused.json()['code'] == 'pix_required', refused.text
     assert 'Pix' in refused.json()['detail']
     assert not _published(cid)
 
     with tx() as conn:
         add_pix(conn, user['id'])
-    accepted = api.post(path)
+    accepted = owner.post(path)
     assert accepted.status_code == 200, accepted.text
     assert _published(cid)
 

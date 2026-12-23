@@ -39,7 +39,7 @@ function SuperadminOwnerView() {
     </div>
     {error && <Alert inline kind="error">{error}</Alert>}
     {owners && !owners.length && <Alert inline kind="info">Nenhum proprietário cadastrado.</Alert>}
-    {ready && <OwnerInventory key={ready} />}
+    {ready && <OwnerInventory key={ready} readOnly />}
   </section>;
 }
 

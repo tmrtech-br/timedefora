@@ -271,6 +271,11 @@ async def app_error(request: Request, exc: AppError):
     return JSONResponse({'detail': exc.message, 'code': exc.code, **exc.extra}, status_code=exc.status, headers=headers)
 
 
+# Campos de dinheiro e limite de cupom/streamer (card 499): a mensagem diz o que corrigir.
+NUMBER_FIELDS = {'commission_bps', 'discount_value', 'max_redemptions', 'per_user_limit', 'expected_amount_cents'}
+NUMBER_MESSAGE = 'Use um número inteiro, sem letras, não negativo e dentro do limite.'
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError):
     fields = {}
@@ -289,6 +294,9 @@ async def validation_error(request: Request, exc: RequestValidationError):
         if (loc and loc[-1] in ('minutes', 'min_minutes')
                 and e['type'] == 'greater_than_equal' and e.get('ctx', {}).get('ge') == 10):
             fields['.'.join(loc)] = MINIMUM_DURATION_MESSAGE
+            continue
+        if loc and loc[-1] in NUMBER_FIELDS and e['type'] != 'missing':
+            fields['.'.join(loc)] = NUMBER_MESSAGE
             continue
         fields['.'.join(loc) or 'request'] = 'Valor inválido.' if e['type'] != 'missing' else 'Campo obrigatório.'
     detail = MINIMUM_DURATION_MESSAGE if MINIMUM_DURATION_MESSAGE in fields.values() else 'Verifique os dados enviados.'

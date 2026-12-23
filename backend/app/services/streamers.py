@@ -206,9 +206,10 @@ def _summaries(conn, rows: list[dict]) -> list[dict]:
         left = (None if usable and live['max_redemptions'] is None
                 else max(0, live['max_redemptions'] - live['used'] - live['pending']) if usable else 0)
         m = money[r['id']]
+        latest = mine[0] if mine else None          # o ativo vem primeiro; sem ativo, o mais recente
         out.append({**public(r), **m, 'receivable_cents': m['available_cents'] + m['pending_cents'],
                     'has_active_coupon': usable, 'coupon_code': live['code'] if live else None,
-                    'coupon_state': live['state'] if live else None,
+                    'coupon_state': latest['state'] if latest else None,
                     'coupons_used': sum(c['used'] for c in mine), 'coupons_available': left,
                     'email_sent': r['email_sent_at'] is not None})
     return out
