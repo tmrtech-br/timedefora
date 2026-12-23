@@ -11,6 +11,9 @@ import { ApiError, get, post } from '@/lib/api';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { useApi } from '@/lib/hooks';
 import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
+import { useReveal } from '@/lib/useScrollTo';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { dateTime, money, PAYMENT_STATUS } from '@/lib/format';
 import { DataTable, DropdownActions, Pager, useAction, useAsk } from './common';
 import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
@@ -45,11 +48,18 @@ export default function Finance() {
   const today = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
   const [from, setFrom] = useState(today.slice(0, 8) + '01');
   const [to, setTo] = useState(today);
-  const [view, setView] = useState<'real' | 'test' | 'unpaid'>('real');
+  const params = useSearchParams();
+  const asked = params?.get('view');
+  const [view, setView] = useState<'real' | 'test' | 'unpaid'>(asked === 'test' || asked === 'unpaid' ? asked : 'real');
+  const onlyPending = params?.get('situacao') === 'pendentes';
   const rangeErr = !from || !to ? 'Informe as duas datas.' : from > to ? 'A data inicial não pode ser maior que a data final.' : '';
   const range = rangeErr ? '' : `date_from=${new Date(from + 'T00:00:00-03:00').toISOString()}&date_to=${new Date(to + 'T23:59:59-03:00').toISOString()}&view=${view}`;
   const sum = useApi<Sum>(rangeErr ? null : `/admin/reports/summary?${range}`);
-  const pays = usePaged<R>(`/admin/payments?view=${view}`, 300);
+  // o servidor novo filtra os pendentes antes de paginar; com a API antiga a tela filtra a lista inteira
+  const isPending = (r: R) => r.status === 'created' || r.status === 'pending';
+  const pays = usePaged<R>(`/admin/payments?view=${view}${onlyPending ? '&pending=true' : ''}`, 300, 0, PAGE_SIZE,
+    onlyPending ? (rows: R[]) => rows.filter(isPending) : undefined);
+  const payments = useReveal(onlyPending, Boolean(pays.rows));
   const refunds = usePaged<R>(`/admin/refunds?view=${view}`, 300);
   const hooks = useApi<R[]>('/admin/webhooks');
   const { run, msg, busy } = useAction();
@@ -143,7 +153,9 @@ export default function Finance() {
           </div>
         </>;
       })()}
-      <section className="card"><h2>Pagamentos</h2><DataTable limit={PAGE_SIZE} rows={pays.rows} error={pays.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Usuário', (r) => String(r.username)],
+      <section ref={payments} className="card"><h2>Pagamentos</h2>
+        {onlyPending && <p className="small">Mostrando só os pagamentos pendentes. <Link className="link-purple" href="/admin/financeiro">Ver todos</Link></p>}
+        <DataTable limit={PAGE_SIZE} rows={pays.rows} error={pays.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Usuário', (r) => String(r.username)],
         ['Provedor', (r) => label_of(PROVIDER, r.provider)], ['Valor', (r) => money(Number(r.amount_cents))], ['Status', (r) => <><StatusPill status={String(r.status)} map={PAYMENT_STATUS} />{r.live_session ? <>{' '}<span className="pill amber">{(r.live_session as LiveSession).forced_end_at ? 'Encerrando' : 'Em partida'}</span></> : null}</>],
         ['', (r) => r.status === 'approved' || r.provider === 'mercadopago' ? <DropdownActions label={`Ações do pagamento ${String(r.reservation_code)}`} actions={[
           ...(r.status === 'approved' ? [{ id: 'refund', label: 'Reembolsar', execute: async () => {

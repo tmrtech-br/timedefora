@@ -6,6 +6,9 @@ import { exportExcel } from './exportReport';
 import { useState } from 'react';
 import { Copy, ShieldCheck, ShieldPlus } from 'lucide-react';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useReveal } from '@/lib/useScrollTo';
 import TicketStatus from './TicketStatus';
 import AdminHeader, { ExportButtons } from './AdminHeader';
 import { downloadReportPdf } from '@/lib/reportPdf';
@@ -324,6 +327,8 @@ export function Users() {
 export function Notifications() {
   const t = useApi<R[]>('/admin/notification-templates');
   const d = useApi<R[]>('/admin/notification-deliveries');
+  const onlyFailed = useSearchParams()?.get('status') === 'failed';
+  const deliveries = useReveal(onlyFailed, Boolean(d.data));
   const [edit, setEdit] = useState<R | null>(null);
   const { run, msg } = useAction();
   return (
@@ -341,7 +346,9 @@ export function Notifications() {
           <button className="btn" onClick={() => setEdit(null)}>Cancelar</button></div></div></Modal>}
       <section className="card"><h2>Modelos de mensagem</h2><DataTable rows={t.data} error={t.error?.message} cols={[['Modelo', (r) => <span title={String(r.code)}>{eventLabel(String(r.code))}</span>], ['Canal', (r) => CHANNEL_LABEL[String(r.channel)] ?? String(r.channel)], ['Assunto', (r) => String(r.subject)], ['Versão', (r) => String(r.version)],
         ['', (r) => <DropdownActions label={`Ações do modelo ${eventLabel(String(r.code))}`} actions={[{ id: 'edit', label: 'Editar', execute: () => setEdit(r) }]} />]]} /></section>
-      <section className="card"><h2>Entregas de e-mail</h2><DataTable rows={d.data} error={d.error?.message} cols={[['Quando', (r) => dateTime(String(r.created_at))], ['Evento', (r) => <span title={String(r.event_code)}>{eventLabel(String(r.event_code))}</span>], ['Para', (r) => String(r.to_address)],
+      <section className="card" ref={deliveries}><h2>Entregas de e-mail</h2>
+        {onlyFailed && <p className="small">Mostrando só as falhas. <Link className="link-purple" href="/admin/notificacoes">Ver todas</Link></p>}
+        <DataTable rows={onlyFailed ? d.data?.filter((r) => r.status === 'failed') ?? null : d.data} error={d.error?.message} cols={[['Quando', (r) => dateTime(String(r.created_at))], ['Evento', (r) => <span title={String(r.event_code)}>{eventLabel(String(r.event_code))}</span>], ['Para', (r) => String(r.to_address)],
         ['Status', (r) => <span className={`pill ${r.status === 'failed' ? 'red' : r.status === 'sent' ? 'green' : ''}`}>{DELIVERY_STATUS[String(r.status)] ?? String(r.status)}</span>], ['Tentativas', (r) => String(r.attempts)], ['Erro', (r) => String(r.last_error || '')],
         ['', (r) => r.status === 'failed' ? <DropdownActions label={`Ações da entrega ${String(r.id)}`} actions={[{ id: 'retry', label: 'Reenviar', execute: () => run(async () => { await post(`/admin/notification-deliveries/${r.id}/retry`); d.reload(); }, 'Reenvio solicitado.') }]} /> : null]]} /></section>
     </div>

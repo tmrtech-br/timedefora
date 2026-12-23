@@ -2790,7 +2790,7 @@ def _record_incident_resolution(conn, iid, i, body, compensation, owned):
 # ================================================================== financeiro
 @router.get('/payments')
 def admin_payments(status: str | None = None, view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(ADMIN),
-                   paged: bool = False, page_size: int = PageSize, offset: int = Offset):
+                   paged: bool = False, page_size: int = PageSize, offset: int = Offset, pending: bool = False):
     q = '''select pm.id, pm.status, pm.method, pm.provider, pm.amount_cents, pm.created_at, pm.approved_at, pm.provider_payment_id,
                   r.code reservation_code, u.username,
                   (select coalesce(sum(x.amount_cents),0) from refunds x where x.payment_id=pm.id
@@ -2804,6 +2804,8 @@ def admin_payments(status: str | None = None, view: Literal['real', 'test', 'unp
     with tx() as conn:
         scope = _report_payment_scope('pm', view)
         sql = q + ' where ' + scope + (' and pm.status=%s' if status else '')
+        if pending:  # card 503 (A29): filtra antes de paginar
+            sql += " and pm.status in ('created','pending')"
         return _paged(conn, sql, [status] if status else [], 'pm.created_at desc, pm.id', paged, page_size, offset, 300)
 
 

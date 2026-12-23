@@ -112,3 +112,20 @@ test('A8: com a API antiga cortada, filtro sem resultado continua avisando do co
   await expect(page.getByText('Nenhum registro encontrado.').first()).toBeVisible();
   await expect(page.getByText(/Há registros mais antigos fora desta lista/)).toBeVisible();
 });
+
+const payment = (i: number, status = 'approved') => ({ id: `p${i}`, status, amount_cents: 1000, username: `pagador_${i}`, reservation_code: `PG-${i}`, method: 'pix', provider: 'mercadopago', created_at: '2026-12-01T12:00:00Z', refunded_cents: 0 });
+const summary = { daily: [], payments_by_status: [], revenue_by_game: [], revenue_by_console: [], revenue_by_provider: [], gross_cents: 0, refunds_cents: 0, net_cents: 0, chargebacks: 0, minutes_played: 0, sessions: 0, no_shows: 0 };
+
+test('A29: "só pendentes" vale para a lista inteira com a API antiga', async ({ page }) => {
+  const all = Array.from({ length: 45 }, (_, i) => payment(i + 1, i === 40 ? 'pending' : 'approved'));
+  await open(page, '/admin/financeiro?situacao=pendentes&view=test', { '/admin/payments': all, '/admin/refunds': [], '/admin/reports/summary': summary });
+  await expect(page.getByRole('cell', { name: 'pagador_41' }).first()).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'pagador_1', exact: true })).toHaveCount(0);
+});
+
+test('A29: "só pendentes" é pedido ao servidor, que pagina o resultado', async ({ page }) => {
+  const seen: string[] = [];
+  await open(page, '/admin/financeiro?situacao=pendentes&view=test', { '/admin/payments': { items: [payment(1, 'pending')], total: 31 }, '/admin/refunds': { items: [], total: 0 }, '/admin/reports/summary': summary }, seen);
+  await expect(page.getByRole('navigation', { name: 'Páginas da lista' })).toContainText('1–20 de 31');
+  expect(seen.some((s) => s.includes('admin/payments?view=test&pending=true&paged=true'))).toBe(true);
+});

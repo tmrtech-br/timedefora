@@ -523,6 +523,16 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 @media (max-width: 1100px) { .grid-sort.tablet { display: block; } }
 .grid-filters { flex-wrap: wrap; align-items: flex-end; }
 
+/* Card 503 (A23): os blocos do calendário abrem o detalhe no toque. */
+.cal2-ev[tabindex] { cursor: pointer; }
+.cal2-picked { margin: 0; overflow-wrap: anywhere; }
+.cal2-now { pointer-events: none; }
+
+/* Card 503 (A29): itens de "Precisa de atenção" levam à lista. */
+.viz-bar-link { display: block; border-radius: 6px; }
+.viz-bar-link:hover .viz-bar-label span { text-decoration: underline; }
+@media (max-width: 760px) { .viz-bar-link { min-height: 44px; } }
+
 /* Card 503 (A12): ação destrutiva no fim do menu, separada. */
 .dropdown-actions-menu button.menu-danger { margin-top: 6px; border-top: 1px solid var(--line2); border-radius: 0 0 6px 6px; color: #ffa1aa; }
 

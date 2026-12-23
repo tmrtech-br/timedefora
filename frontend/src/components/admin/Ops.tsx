@@ -80,7 +80,7 @@ export function Queues() {
 }
 
 export function Reservations() {
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(useSearchParams()?.get('status') ?? '');
   const [q, setQ] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -122,7 +122,7 @@ export function Reservations() {
           }, 'Remarcada.')}>Remarcar</button></div>
         </div>
       </Modal>}
-      <section className="card"><h2>Solicitações de cancelamento</h2>
+      <section className="card" id="cancelamentos"><h2>Solicitações de cancelamento</h2>
         <DataTable rows={crs.data} error={crs.error?.message} empty="Nenhuma solicitação." cols={[['Reserva', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Início', (r) => dateTime(String(r.starts_at))],
           ['Motivo', (r) => String(r.reason)], ['Status', (r) => <StatusPill status={String(r.status)} map={CANCEL_REQUEST_STATUS} tone={({ requested: 'amber', approved: 'green', denied: 'red' } as Record<string, string>)[String(r.status)]} />], ['', (r) => r.status === 'requested' ? <DropdownActions label={`Ações da solicitação ${String(r.code)}`} actions={[
             { id: 'approve', label: 'Aprovar', execute: async () => {
