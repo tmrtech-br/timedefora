@@ -16,10 +16,7 @@ export function sessionClockUrgency(left: number, ended: boolean): SessionClockU
   return 'normal';
 }
 
-/** Aviso de tempo coerente com o cronômetro (sem mensagem regressiva nos últimos 30 s). */
+/** Aviso do último minuto; antes disso quem mostra o tempo é o relógio (sem mensagem nos últimos 30 s). */
 export function sessionTimeWarning(left: number): string {
-  if (left <= 30) return '';
-  if (left <= 60) return 'Falta menos de 1 minuto.';
-  if (left <= 600) return `Faltam menos de ${Math.ceil(left / 60)} minutos.`;
-  return '';
+  return left > 30 && left <= 60 ? 'Falta menos de 1 minuto.' : '';
 }

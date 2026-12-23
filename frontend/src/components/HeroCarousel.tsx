@@ -99,9 +99,10 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
       }}>
       {slides.length === 0 && <div className="hero-art" aria-hidden="true" />}
       {slides.map((s, i) => {
-        const showCustom = Boolean(s.banner_url && !broken.includes(s.slug) && (i === index || seen.includes(s.slug)));
+        const hasBanner = Boolean(s.banner_url && !broken.includes(s.slug));
+        const showCustom = hasBanner && (i === index || seen.includes(s.slug));
         return (
-          <div key={s.slug} className={`hero-art hero-slide${i === index ? ' on' : ''}${showCustom ? ' hero-art--custom' : ''}`} aria-hidden="true">
+          <div key={s.slug} className={`hero-art hero-slide${i === index ? ' on' : ''}${hasBanner ? ' hero-art--custom' : ''}`} aria-hidden="true">
             {showCustom && s.banner_url && (
               <img className="hero-art-bg" {...bannerSources(s.banner_url)} src={s.banner_url} alt="" fetchPriority={i === index ? 'high' : 'low'} referrerPolicy="no-referrer" />
             )}

@@ -41,8 +41,8 @@ test('nível de urgência do relógio da sessão segue os limiares de 1 min e 30
   assert.equal(sessionClockUrgency(1, false), 'critical');
   assert.equal(sessionClockUrgency(0, true), 'ended');
 });
-test('aviso de tempo não exibe mensagem regressiva nos últimos 30 segundos', () => {
-  assert.equal(sessionTimeWarning(90), 'Faltam menos de 2 minutos.');
+test('card 505: sem "Faltam menos de X minutos"; só o aviso do último minuto', () => {
+  for (let left = 61; left <= 900; left++) assert.equal(sessionTimeWarning(left), '');
   assert.equal(sessionTimeWarning(60), 'Falta menos de 1 minuto.');
   assert.equal(sessionTimeWarning(31), 'Falta menos de 1 minuto.');
   assert.equal(sessionTimeWarning(30), '');

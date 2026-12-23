@@ -71,3 +71,34 @@ test('R23: duas reservas no mesmo console, cada cartão com a própria estimativ
   const card = page.locator('li.card').filter({ hasText: 'Bloodborne' });
   await expect(card.getByText(/^Sua vez por volta de .* · em cerca de 90 min$/)).toBeVisible();
 });
+
+for (const width of [390, 820, 1440]) {
+  test(`card 505 ${width}px: posição em destaque, selo de estado, ícones e alvos`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mock(page);
+    const card = page.locator('li.card').filter({ hasText: 'Astro Bot' });
+    await expect(card.getByText('Posição: 2º')).toBeVisible();
+    await expect(card.getByText('Aguardando', { exact: true })).toBeVisible();
+    await expect(page.locator('li.card').filter({ hasText: 'Trails' }).getByText('Jogando', { exact: true })).toBeVisible();
+    await expect(card.locator('ul li svg')).toHaveCount(3);
+    expect(await card.locator('strong').evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(28);
+    if (width === 390) {
+      for (const action of await card.locator('.btn').all()) expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    }
+  });
+}
+
+test('card 505: com 7 filas, 5 cartões inteiros antes de rolar', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+    if (path !== '/api/me/queues') return false;
+    await route.fulfill({ json: Array.from({ length: 7 }, (_, i) => entry(`q${i}`, `Jogo ${i}`, 'waiting', 40 + i)) });
+    return true;
+  });
+  await page.goto('/minhas-filas');
+  const region = page.getByRole('region', { name: 'Minhas reservas na fila' });
+  const box = (await region.boundingBox())!;
+  const fifth = (await page.locator('li.card').nth(4).boundingBox())!;
+  expect(fifth.y + fifth.height).toBeLessThanOrEqual(box.y + box.height + 1);
+  expect(await region.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+});
