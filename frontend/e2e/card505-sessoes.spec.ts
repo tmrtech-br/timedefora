@@ -1,0 +1,103 @@
+import { expect, test, type Page } from '@playwright/test';
+import { installMockApi, makeUserSession } from './fixtures/mockApi';
+
+const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+const room = () => ({
+  id: 'sala', code: 'LP-7F3K2A', status: 'confirmed', mode: 'scheduled', minutes: 60, starts_at: at(90), ends_at: at(150),
+  server_time: at(0), seconds_to_start: 5400, can_join: false, console_ready: false, total_cents: 2400, discount_cents: 300,
+  game: { title: 'The Legend of Heroes: Trails through Daybreak II', slug: 'trails', cover_url: null }, console_name: 'PS5 da Casa',
+  console_id: 'c1', allocation_policy: 'O console é reservado para você no horário. O tempo começa quando o jogo abre.',
+  can_request_cancellation: true, refund_min_minutes: 120, public_queue: [], session: null, cancellation_request: null,
+});
+
+const session = (seconds: number) => ({
+  id: 'jogo', status: 'active', game: 'Astro Bot', console: 'PS5 da Casa', remaining_seconds: seconds, server_time: at(0),
+  contract_ends_at: new Date(Date.now() + seconds * 1000).toISOString(), input_device: 'gamepad', simulated: true, metrics: null, end_reason: null,
+});
+
+async function mock(page: Page, seconds = 540) {
+  await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+    if (path === '/api/reservations/sala/waiting-room') { await route.fulfill({ json: room() }); return true; }
+    if (path === '/api/sessions/jogo') { await route.fulfill({ json: session(seconds) }); return true; }
+    return false;
+  });
+}
+
+async function openPlayer(page: Page, seconds?: number) {
+  await mock(page, seconds);
+  await page.goto('/jogar/jogo');
+  const rotate = page.getByRole('button', { name: 'Continuar assim mesmo' });
+  await expect(page.getByTestId('session-clock')).toBeVisible();
+  if (await rotate.isVisible()) await rotate.click();
+}
+
+const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+
+for (const width of [390, 820, 1440]) {
+  test(`${width}px: "Sua reserva" com ícone no título, por dado e linhas separando`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mock(page);
+    await page.goto('/sessoes/sala');
+    const card = page.locator('section', { has: page.getByRole('heading', { name: 'Sua reserva' }) });
+    await expect(card.getByRole('heading', { name: 'Sua reserva' }).locator('svg')).toBeVisible();
+    const rows = card.locator('dl > div');
+    await expect(rows).toHaveCount(7);
+    expect(await rows.evaluateAll((all) => all.every((row) => !!row.querySelector('dt svg') && getComputedStyle(row).borderTopWidth === '1px'))).toBe(true);
+    expect(await noSideScroll(page)).toBe(true);
+    await page.screenshot({ path: `test-results/card505-sala-${width}.png`, fullPage: true });
+  });
+
+  test(`${width}px: jogar sem "Faltam menos" e confirmação sem "Fechar"`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openPlayer(page);
+    await expect(page.getByText(/Faltam menos/)).toHaveCount(0);
+    expect(await noSideScroll(page)).toBe(true);
+    await page.screenshot({ path: `test-results/card505-jogar-${width}.png`, fullPage: true });
+    const end = page.getByRole('button', { name: 'Encerrar sessão', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Encerrar a sessão agora?' });
+
+    await end.click();
+    await expect(dialog.getByRole('button', { name: 'Fechar', exact: true })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Continuar jogando' })).toBeFocused();
+    await page.screenshot({ path: `test-results/card505-confirmar-${width}.png` });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(end).toBeFocused();
+
+    await end.click();
+    await dialog.getByText('Ainda restam').click();
+    await expect(dialog).toBeVisible();
+    await page.mouse.click(4, 4);
+    await expect(dialog).toHaveCount(0);
+
+    await end.click();
+    await dialog.getByRole('button', { name: 'Continuar jogando' }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+}
+
+test('último minuto continua avisando', async ({ page }) => {
+  await openPlayer(page, 50);
+  await expect(page.getByText('Falta menos de 1 minuto.')).toBeVisible();
+});
+
+test.describe('celular (toque)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('botões da tela de jogo e da confirmação com 44px', async ({ page }) => {
+    await openPlayer(page);
+    const tall = async (name: string) => expect((await page.getByRole('button', { name, exact: true }).last().boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    await tall('Reconectar pela sala de espera');
+    await page.getByRole('button', { name: 'Encerrar sessão', exact: true }).click();
+    await tall('Continuar jogando');
+  });
+
+  test('nomes dos botões do controle com 12px', async ({ page }) => {
+    await mock(page);
+    await page.goto('/sessoes/sala');
+    await page.getByRole('heading', { name: 'Prepare-se' }).click();
+    await expect(page.locator('.gamepad-vis .lbl').first()).toHaveCSS('font-size', '12px');
+    await page.screenshot({ path: 'test-results/card505-sala-controle-390.png', fullPage: true });
+  });
+});

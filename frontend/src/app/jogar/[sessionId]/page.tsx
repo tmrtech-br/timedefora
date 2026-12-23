@@ -508,7 +508,7 @@ function Player() {
       {forcedLeft !== null && <ForcedEndBanner secondsLeft={forcedLeft} cause={s.forced_end_cause} />}
       <RotateHint active={!ended && forcedLeft === null} />
       {s.simulated && <Alert kind="warn">Sessão <b>SIMULADA</b>: não há vídeo de console real. Os comandos são validados pelo servidor e aceitos pelo simulador GameBridge.</Alert>}
-      {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}
+      {warn && <Alert kind="warn">{warn}</Alert>}
       {profilePaused && <Alert kind="warn"><span role="status">Aguardando nova confirmação do perfil cadastrado. Imagem e controle permanecem bloqueados. O tempo de espera está sendo registrado.</span></Alert>}
       {s.status === 'active' && profileRestoreFailed && <Alert kind="warn">Perfil reconfirmado. <button className="btn sm" disabled={reclaiming} onClick={playHere}>Retomar imagem e controle</button></Alert>}
       {showReconnectBanner && <Alert kind="warn"><span role="status"><b>{banner.title}</b>. {banner.body}</span></Alert>}
@@ -671,7 +671,7 @@ function Player() {
 
       {ended && !s.forced_end_cause && recoveryAvailable && s.reservation_id && <RecoveryPanel reservationId={s.reservation_id} gameTitle={s.game} />}
       {confirmEnd && (
-        <Modal title="Encerrar a sessão agora?" onClose={() => setConfirmEnd(false)}>
+        <Modal title="Encerrar a sessão agora?" onClose={() => setConfirmEnd(false)} showCloseButton={false} allowEscape closeOnBackdrop>
           <div className="stack end-session-content">
             <div className="end-session-icon"><Power size={28} aria-hidden /></div>
             <p style={{ margin: 0 }}>Ainda restam <b>{duration(left)}</b>. Ao encerrar, o controle é liberado para o próximo jogador e <b>o tempo restante não é transferido</b>.</p>
@@ -680,7 +680,7 @@ function Player() {
             <p className="small muted" style={{ margin: 0 }}>Só quer pausar? Use <b>Sair (posso voltar)</b>: você pode voltar enquanto o seu horário não terminar.</p>
             <div className="row">
               <button className="btn danger" disabled={ending} onClick={endNow}><Power size={16} />{ending ? 'Encerrando…' : 'Encerrar sessão'}</button>
-              <button className="btn" onClick={() => setConfirmEnd(false)}>Continuar jogando</button>
+              <button className="btn" data-autofocus onClick={() => setConfirmEnd(false)}>Continuar jogando</button>
             </div>
           </div>
         </Modal>)}
