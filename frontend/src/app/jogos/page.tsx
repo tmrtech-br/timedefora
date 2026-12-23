@@ -3,9 +3,9 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { Search, SlidersHorizontal } from 'lucide-react';
 import GameCard from '@/components/GameCard';
-import { Empty, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
+import { Alert, Empty, PageHeader, Skeleton } from '@/components/ui';
 import { toast } from '@/components/Toaster';
-import { del, put } from '@/lib/api';
+import { del, put, safeErrorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { money } from '@/lib/format';
@@ -92,7 +92,10 @@ function Catalog() {
           <option value="popularity">Mais populares</option><option value="price">Menor preço</option><option value="title">Nome</option><option value="release">Lançamentos</option></select></label>
         {(active > 0 || q) && <button type="button" className="btn filters-clear" onClick={clearFilters}>Limpar</button>}
       </div>
-      <ErrorBox error={error} onRetry={reload} />
+      {error && <div className="stack catalog-error">
+        <Alert kind={data ? 'warn' : 'error'} inline>{data ? 'Reconectando… a lista pode estar desatualizada.' : safeErrorMessage(error)}</Alert>
+        {!data && <button type="button" className="btn" onClick={reload}>Tentar novamente</button>}
+      </div>}
       {loading && !data && !error ? <div className="games-grid" style={{ marginLeft: 0 }}>{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} h={182} />)}</div>
         : data && data.length ? (
           <div className="games-grid" style={{ marginLeft: 0 }}>

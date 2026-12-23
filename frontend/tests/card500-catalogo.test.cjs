@@ -20,3 +20,8 @@ test('L3: filtros num painel no celular, com Limpar', () => {
   assert.match(page(), />Limpar<\/button>/);
   assert.match(read('app/design.css'), /\.catalog-filters:not\(\.open\) \.field:not\(\.catalog-search\) \{ display: none; \}/);
 });
+
+test('E6: catálogo com erro mostra aviso em linha', () => {
+  assert.doesNotMatch(page(), /ErrorBox/);
+  assert.match(page(), /<Alert kind=\{data \? 'warn' : 'error'\} inline>/);
+});
