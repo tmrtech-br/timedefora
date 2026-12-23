@@ -17,7 +17,7 @@ const PLAYER_CSS = [
   'components/VideoQualityPanel.module.css',
 ];
 // Controle na tela, desenhos decorativos e telas de admin/proprietário ficam como estão.
-const OUT_OF_SCOPE = /^\s*\.(csg|tg-|gamepad-vis|cal|mp-|owner-|review-|ce-|field-help|badge-dot)/;
+const OUT_OF_SCOPE = /^\s*\.(csg|tg-|gamepad-vis|cal|mp-|owner-|review-|ce-|field-help)/;
 
 test('T1: nada é justificado, fora as duas telas pedidas no card 504', () => {
   const found = [];
@@ -55,7 +55,7 @@ test('X3: botões têm 44 px só no celular', () => {
   assert.ok(start > 0, 'bloco X3 existe');
   const block = css.slice(start);
   assert.match(block, /@media \(max-width: 760px\), \(max-width: 960px\) and \(max-height: 480px\)/);
-  for (const selector of ['.btn', '.btn-card', '.btn-primary', '.btn-ghost', '.icon-btn', '.fav-btn', '.link-btn', '.hero-nav button']) {
+  for (const selector of ['.btn', '.btn-card', '.btn-primary', '.btn-ghost', '.icon-btn', '.fav-btn', '.link-btn', '.hero-nav button', '.rent-cta-btn', '.date-input-toggle']) {
     assert.ok(block.includes(selector), selector);
   }
   assert.match(block, /min-height: 44px/);

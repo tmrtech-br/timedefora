@@ -403,4 +403,12 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   html:not(:has(.play-area)) :is(.icon-btn, .fav-btn, .hero-nav button, .toast-close) { min-width: 44px; min-height: 44px; }
   html:not(:has(.play-area)) .link-purple { display: inline-flex; align-items: center; }
   .hero-dots button { min-width: 32px; }
+  html:not(:has(.play-area)) :is(.rent-cta-btn, main button[class*="groupToggle"]) { min-height: 44px; }
+  html:not(:has(.play-area)) .date-input { height: 46px; }
+  html:not(:has(.play-area)) .date-input-toggle { flex-basis: 44px; height: 44px; margin-right: 0; }
+}
+/* Card 500 (X3): com os botoes de 44 px o cabecalho logado precisa apertar em telas estreitas (sem isso sobram 7 px). */
+@media (max-width: 420px) {
+  html:not(:has(.play-area)) .topbar { gap: 6px; padding-inline: 10px; }
+  html:not(:has(.play-area)) .topbar .account { gap: 6px; }
 }
