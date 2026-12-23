@@ -158,8 +158,16 @@ def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Li
         prev_first = (first - timedelta(days=1)).replace(day=1)
         prev = one(conn, f'''select coalesce(sum(amount_cents),0) revenue_cents from payments pm
                             where {scope} and status='approved' and approved_at >= %s and approved_at < %s''', (prev_first, first))
+    # Card 503 (A2): sem acesso ao Financeiro, os valores em dinheiro nem saem da API.
+    money_visible = p.has('admin') and is_allowed(p.permissions, menu_key('financeiro'), 'level:admin')
+    if not money_visible:
+        k.pop('revenue_today', None)
+        k.pop('revenue_month', None)
+        for row in [*top, *daily]:
+            row.pop('revenue_cents', None)
     return {'kpis': jsonable(k), 'utilization_month': jsonable(util), 'top_games_month': jsonable(top), 'alerts': jsonable(alerts),
-            'daily': jsonable(daily), 'previous_revenue_month': prev['revenue_cents'],
+            'daily': jsonable(daily), 'previous_revenue_month': prev['revenue_cents'] if money_visible else None,
+            'money_visible': money_visible,
             'role': sorted(p.roles), 'period': f'{first.year:04d}-{first.month:02d}', 'view': view}
 
 

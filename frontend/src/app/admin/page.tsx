@@ -10,6 +10,7 @@ import { ExportButtons } from '@/components/admin/AdminHeader';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { BarList, compact, Donut, Gauge, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from '@/components/admin/charts';
 import { Empty, ErrorBox, Field, Skeleton } from '@/components/ui';
+import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { type Origin, useOrigin } from '@/lib/useOrigin';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
@@ -40,6 +41,11 @@ const INCIDENT: Record<string, string> = {
 const incidentName = (kind: string) => INCIDENT[kind] ?? 'Incidente';
 
 export default function Overview() {
+  // Card 503 (A2): dinheiro só para quem abre o Financeiro (mesma regra do menu do painel).
+  const { me } = useAuth();
+  const overrides = me?.permission_overrides ?? {};
+  const seesMoney = Boolean(me?.roles.some((r) => r === 'admin' || r === 'superadmin'))
+    && overrides['level:admin'] !== false && overrides['menu:financeiro'] !== false;
   const [period, setPeriod] = useState(currentPeriod);
   const { view, setView, openedInTest } = useOrigin();
   const [year, month] = period.split('-');
@@ -53,7 +59,8 @@ export default function Overview() {
   const [kind, setKind] = useState('');
   const [searchDraft, setSearchDraft] = useState('');
   const [kindDraft, setKindDraft] = useState('');
-  const [metric, setMetric] = useState<'revenue' | 'minutes' | 'reservations'>('revenue');
+  const [chosenMetric, setMetric] = useState<'revenue' | 'minutes' | 'reservations'>('revenue');
+  const metric = !seesMoney && chosenMetric === 'revenue' ? 'minutes' : chosenMetric;
   const query = search.trim().toLocaleLowerCase('pt-BR');
   const consoles = data?.utilization_month.filter((r) => r.name.toLocaleLowerCase('pt-BR').includes(query)) ?? null;
   const games = data?.top_games_month.filter((r) => r.title.toLocaleLowerCase('pt-BR').includes(query)) ?? null;
@@ -94,12 +101,12 @@ export default function Overview() {
         <div>
           <span className="viz-hero-eyebrow"><i aria-hidden />{isCurrentPeriod ? 'Ao vivo · atualiza a cada 15 s' : 'Histórico'}</span>
           <h1>Visão geral</h1>
-          <p>Indicadores da operação, reservas e receita · <span style={{ textTransform: 'capitalize' }}>{MONTHS[Number(month) - 1]}</span> de {year}</p>
+          <p>Indicadores da operação{seesMoney ? ', reservas e receita' : ' e reservas'} · <span style={{ textTransform: 'capitalize' }}>{MONTHS[Number(month) - 1]}</span> de {year}</p>
         </div>
         <div className="viz-hero-actions">
-          <ExportButtons disabled={!data}
+          {seesMoney && <ExportButtons disabled={!data}
             onPdf={() => downloadReportPdf(exportHeader.title, `Período dos indicadores mensais: ${periodLabel}`, reportData, `timedefora-visao-geral-${period}.pdf`)}
-            onExcel={() => exportExcel(`visao-geral-${period}`, reportData, exportHeader)} />
+            onExcel={() => exportExcel(`visao-geral-${period}`, reportData, exportHeader)} />}
         </div>
       </header>
       <ErrorBox error={error} onRetry={reload} />
@@ -131,11 +138,11 @@ export default function Overview() {
 
       {data && <>
         <div className="viz-kpis">
-          <KpiCard index={0} icon={Wallet} tone={SERIES[0]} label="Receita no mês" value={money(k.revenue_month)} delta={revenueDelta}
-            spark={daily.map((d) => d.revenue_cents)} hint={isCurrentPeriod ? `Hoje: ${money(k.revenue_today)}` : undefined} />
+          {seesMoney && <KpiCard index={0} icon={Wallet} tone={SERIES[0]} label="Receita no mês" value={money(k.revenue_month)} delta={revenueDelta}
+            spark={daily.map((d) => d.revenue_cents)} hint={isCurrentPeriod ? `Hoje: ${money(k.revenue_today)}` : undefined} />}
           <KpiCard index={1} icon={Clock3} tone={SERIES[1]} label="Tempo vendido" value={minutesText(k.minutes_sold_month)} spark={daily.map((d) => d.minutes)} />
-          <KpiCard index={2} icon={TrendingUp} tone={SERIES[3]} label="Ticket médio" value={money(Math.round(ticket))}
-            hint={`${number.format(totalReservations)} reservas confirmadas`} spark={daily.map((d) => d.reservations)} />
+          {seesMoney && <KpiCard index={2} icon={TrendingUp} tone={SERIES[3]} label="Ticket médio" value={money(Math.round(ticket))}
+            hint={`${number.format(totalReservations)} reservas confirmadas`} spark={daily.map((d) => d.reservations)} />}
           {isCurrentPeriod ? <>
             <KpiCard index={3} icon={MonitorPlay} tone={SERIES[2]} label="Sessões ativas agora" value={number.format(k.sessions_active)}
               hint={`${number.format(k.queue_waiting)} na fila`} />
@@ -147,7 +154,7 @@ export default function Overview() {
         <div className="viz-grid">
           <VizCard index={1} className="viz-span-8" title="Evolução diária" subtitle="Toque ou passe o mouse para ver o valor de cada dia" icon={Activity}
             action={<div className="viz-segment" role="group" aria-label="Métrica do gráfico">
-              {([['revenue', 'Receita'], ['minutes', 'Minutos'], ['reservations', 'Reservas']] as const).map(([key, label]) =>
+              {([['revenue', 'Receita'], ['minutes', 'Minutos'], ['reservations', 'Reservas']] as const).filter(([key]) => seesMoney || key !== 'revenue').map(([key, label]) =>
                 <button key={key} type="button" aria-pressed={metric === key} onClick={() => setMetric(key)}>{label}</button>)}
             </div>}>
             <TrendChart key={metric} title={trend.label} labels={daily.map((d) => dayLabel(d.day))}
@@ -168,14 +175,14 @@ export default function Overview() {
             </div>
           </VizCard> : <VizCard index={2} className="viz-span-4" title="Resumo do mês" icon={Wallet}>
             <div className="viz-status-row">
-              <span className="viz-chip"><i style={{ background: SERIES[0] }} />Receita <b>{money(k.revenue_month)}</b></span>
+              {seesMoney && <span className="viz-chip"><i style={{ background: SERIES[0] }} />Receita <b>{money(k.revenue_month)}</b></span>}
               <span className="viz-chip"><i style={{ background: SERIES[1] }} />Minutos <b>{number.format(k.minutes_sold_month)}</b></span>
               <span className="viz-chip"><i style={{ background: SERIES[3] }} />Reservas <b>{number.format(totalReservations)}</b></span>
             </div>
           </VizCard>}
 
           <VizCard index={3} className="viz-span-6" title="Jogos mais reservados" subtitle="Reservas confirmadas no mês" icon={Gamepad2}>
-            <BarList rows={(games ?? []).map((g) => ({ label: g.title, value: g.reservations, note: money(g.revenue_cents) }))}
+            <BarList rows={(games ?? []).map((g) => ({ label: g.title, value: g.reservations, note: seesMoney ? money(g.revenue_cents) : undefined }))}
               format={(v) => `${number.format(v)} reserva${v === 1 ? '' : 's'}`} color={SERIES[0]} empty="Nenhuma reserva no período." />
           </VizCard>
           <VizCard index={4} className="viz-span-6" title="Utilização por console" subtitle="Minutos reservados no mês" icon={Monitor}>
