@@ -19,3 +19,8 @@ test('R34: título do jogo em até 2 linhas no celular', () => {
   assert.match(read('app/minhas-filas/queues.module.css'), /-webkit-line-clamp: 2/);
   assert.match(read('app/suporte/support.module.css'), /-webkit-line-clamp: 2/);
 });
+
+test('R35: horários com data e "Fechar" na linha do título', () => {
+  assert.match(read('components/QueueList.tsx'), /timeWithDay\(q\.estimated_start_at\)/);
+  assert.match(read('app/globals.css'), /\.modal-shell:has\(\.queue-list\) > \.spread \{ flex-wrap: nowrap/);
+});
