@@ -121,6 +121,13 @@ export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows: so
 export const DataTable = ScrollableDataGrid;
 
 /** Card 503 (A5, A9): contagem e páginas embaixo da lista. */
+/** Barra única de filtros do painel: campos com a mesma altura e a mesma base. Com `onSubmit` vira formulário. */
+export function FilterBar({ children, onSubmit }: { children: React.ReactNode; onSubmit?: (e: React.FormEvent) => void }) {
+  return onSubmit
+    ? <form className="viz-filterbar admin-filters" noValidate onSubmit={onSubmit}>{children}</form>
+    : <div className="viz-filterbar admin-filters">{children}</div>;
+}
+
 export function Pager({ list }: { list: { total: number; page: number; pageSize: number; setPage: (page: number) => void; capped: boolean } }) {
   const { total, page, pageSize, setPage, capped } = list;
   if (!total && !capped) return null;

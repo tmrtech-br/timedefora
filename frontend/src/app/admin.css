@@ -36,6 +36,8 @@
 .viz-span-4 { grid-column: span 4; } .viz-span-5 { grid-column: span 5; } .viz-span-6 { grid-column: span 6; }
 .viz-span-7 { grid-column: span 7; } .viz-span-8 { grid-column: span 8; } .viz-span-12 { grid-column: span 12; }
 @media (max-width: 1100px) { .viz-span-4, .viz-span-5, .viz-span-7, .viz-span-8 { grid-column: span 6; } }
+/* Sem o cartão de vídeo ao lado (sem permissão ou ainda carregando), "Precisa de atenção" ocupa a linha. */
+.viz-attention:not(:has(+ .viz-turn)) { grid-column: span 12; }
 @media (max-width: 760px) { .viz-grid > * { grid-column: span 12 !important; } }
 
 .viz-card { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px 16px 14px; border-radius: 16px; border: 1px solid var(--line);
@@ -524,7 +526,24 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .grid-sort { display: none; margin-bottom: 10px; }
 @media (max-width: 700px) { .grid-sort { display: block; } }
 @media (max-width: 1100px) { .grid-sort.tablet { display: block; } }
-.grid-filters { flex-wrap: wrap; align-items: flex-end; }
+/* Card 503 (QA): barra de filtros única (FilterBar). Alinhada pelo topo, com rótulo de altura fixa: um aviso de erro
+   embaixo de um campo não desloca os outros, e botão/interruptor descem a altura do rótulo (18px + 6px). */
+.admin-filters { align-items: flex-start; }
+.admin-filters > .field, .admin-filters > .filter-wide { min-width: 0; flex: 1 1 170px; }
+.admin-filters > .filter-wide { flex: 2 1 220px; }
+.admin-filters .field > span:first-child, .admin-filters .field-label { line-height: 18px; white-space: nowrap; }
+.admin-filters :is(.field input, .field select, .date-input) { height: 42px; }
+.admin-filters .field .date-input input { height: 100%; }
+.admin-filters > .btn, .admin-filters > .switch-field { height: 42px; margin-top: 24px; }
+@media (max-width: 760px) {
+  html:not(:has(.play-area)) .admin-filters :is(.field input, .field select, .date-input, .btn, .switch-field) { height: 44px; }
+  html:not(:has(.play-area)) .admin-filters .field .date-input input { height: 100%; }
+}
+@media (max-width: 600px) {
+  .admin-filters { flex-direction: column; align-items: stretch; }
+  .admin-filters > .field, .admin-filters > .filter-wide { flex: none; }
+  .admin-filters > .btn, .admin-filters > .switch-field { margin-top: 0; }
+}
 
 /* Card 503 (A23): os blocos do calendário abrem o detalhe no toque. */
 .cal2-ev[tabindex] { cursor: pointer; }

@@ -19,7 +19,7 @@ import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY } from '@/lib/format';
 import { permissionLabel } from '@/lib/permissionsLabels';
 import { auditAction, auditChanges, auditTable, AUDIT_TABLES, CHANNEL_LABEL, DELIVERY_STATUS, eventLabel } from '@/lib/adminLabels';
-import { DataTable, DropdownActions, FIELD_LABELS, Pager, useAction, useAsk, useConfirm } from './common';
+import { DataTable, DropdownActions, FIELD_LABELS, FilterBar, Pager, useAction, useAsk, useConfirm } from './common';
 const DR_STATUS_PT = { in_progress: 'Em andamento', completed: 'Concluir', rejected: 'Recusar' } as const;
 
 type R = Record<string, unknown>;
@@ -162,11 +162,13 @@ const DATA_REQUEST_TYPE: Record<string, string> = {
   portability: 'Portabilidade', consent_revocation: 'Revogação de consentimento',
 };
 
+const USERS_PAGE = 5;
+
 export function Users() {
   const [filters, setFilters] = useState({ q: '', role: '', status: '' });
   const [draft, setDraft] = useState(filters);
   const { me } = useAuth();
-  const list = usePaged<R>(`/admin/users?${new URLSearchParams(filters)}`, 100);
+  const list = usePaged<R>(`/admin/users?${new URLSearchParams(filters)}`, 100, 0, USERS_PAGE);
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
   const [confirmRole, roleConfirmDialog] = useConfirm();
@@ -253,7 +255,7 @@ export function Users() {
           setDraft(empty); setFilters(empty);
         }}>Limpar filtros</button></div>
       </form>
-      <section className="card users-grid"><DataTable limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Usuário', (r) => <div><b>{String(r.username)}</b><div className="small muted">{String(r.full_name)}</div><div className="small muted users-email">{String(r.email)}</div></div>],
+      <section className="card users-grid"><DataTable limit={USERS_PAGE} rows={list.rows} error={list.error?.message} cols={[['Usuário', (r) => <div><b>{String(r.username)}</b><div className="small muted">{String(r.full_name)}</div><div className="small muted users-email">{String(r.email)}</div></div>],
         ['Papéis', (r) => <div>{(r.roles as string[]).map((role) => ROLE_NAMES[role] ?? role).join(', ')}
           {Boolean(r.owner_interest_at) && !(r.roles as string[]).includes('owner') && <div><span className="pill amber" title={`Desde ${dateTime(String(r.owner_interest_at))}`}>Quer alugar console</span></div>}</div>], ['Status', (r) => <div>{USER_STATUS[String(r.status)] ?? 'Indefinido'}
           {Boolean(r.booking_blocked_at) && <div><span className="pill amber" title={`${String(r.booking_block_reason ?? '')} · desde ${dateTime(String(r.booking_blocked_at))}`}>Reservas pausadas</span></div>}</div>], ['Último acesso', (r) => dateTime(r.last_login_at as string)],
@@ -360,10 +362,10 @@ export function Support() {
     <div className="stack">
       <AdminHeader eyebrow="Atendimento" title="Suporte" />
       {msg}
-      <div className="row">
+      <FilterBar>
         <Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="open">Abertos</option><option value="in_progress">Em andamento</option><option value="resolved">Resolvidos</option><option value="closed">Fechados</option><option value="">Todos</option></select></Field>
         <Field label="Buscar chamados"><input type="search" placeholder="Assunto, usuário ou ID" value={query} onChange={(e) => { setQuery(e.target.value); if (e.target.value.trim()) setStatus(''); }} /></Field>
-      </div>
+      </FilterBar>
       <section className="card"><h2>Chamados de suporte</h2><DataTable limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Assunto', (r) => (
         <div><a className="link-purple" href={`/admin/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
           {Boolean(r.hidden_by_user_at) && <div className="small muted">Removido da lista pelo usuário em {dateTime(String(r.hidden_by_user_at))}</div>}</div>
