@@ -499,3 +499,14 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
   .agent-new-fields > .field > .field-label { min-height: 42px; align-items: flex-end; align-content: flex-end; }
   .agent-new-fields > .switch-field { align-self: start; margin-top: 48px; min-height: 42px; align-items: center; }
 }
+
+/* Card 499: grade de streamers com título e dado no mesmo eixo; "Ver" compacto. */
+@media (min-width: 701px) {
+  .streamers-grid .table th, .streamers-grid .table td { text-align: center; text-align-last: center; vertical-align: middle; }
+  .streamers-grid .table th:first-child, .streamers-grid .table td:first-child { text-align: start; text-align-last: start; }
+}
+.streamer-detail.stack { gap: 8px; }
+.streamer-detail p, .streamer-detail h3 { margin: 0; }
+.streamer-detail h3 { margin-top: 6px; }
+.streamer-detail .table th, .streamer-detail .table td { padding-block: 5px; }
+.streamer-detail .empty { padding: 10px; }

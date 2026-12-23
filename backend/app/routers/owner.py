@@ -502,7 +502,10 @@ def edit_owner_game(console_id: UUID, game_id: UUID, body: GameDraftIn, p: Princ
                             values (%s,%s,%s,%s,'pending',%s,%s) on conflict (game_id) do update set
                             console_id=excluded.console_id, owner_user_id=excluded.owner_user_id, revision_id=excluded.revision_id,
                             status='pending', before_data=excluded.before_data, after_data=excluded.after_data,
-                            notes='', submitted_at=%s, reviewed_at=null, reviewed_by=null''',
+                            notes='', reviewed_at=null, reviewed_by=null,
+                            -- reeditar proposta ainda pendente não é um novo envio (card 501: não avisar de novo)
+                            submitted_at=case when owner_game_revisions.status='pending'
+                                              then owner_game_revisions.submitted_at else %s end''',
                          (game_id, console_id, p.user_id, revision, Jsonb(before), Jsonb(after), timeutil.now()))
             from ..services.preparation import notify_staff
             notify_staff(conn, 'staff_incident', {'incidente': 'Alteração de jogo para conferir', 'detalhe': game['title']},

@@ -190,7 +190,7 @@ def _submit_detections(console_id: UUID, p: Principal):
         missing = _pending_detection(conn, console_id)
         if missing:
             raise conflict('game_not_detected', 'Reconheça todos os jogos antes de enviar: ' + ', '.join(missing) + '.')
-        sent = conn.execute('''update game_launch_scripts set detection_submitted_at=%s, detection_notes=null
+        sent = conn.execute('''update game_launch_scripts set detection_submitted_at=coalesce(detection_submitted_at, %s), detection_notes=null
                                where console_id=%s and title_id is not null and detection_approved_at is null''',
                             (timeutil.now(), console_id)).rowcount
         if not sent:
