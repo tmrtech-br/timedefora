@@ -19,6 +19,8 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
   const features = useFeatures();
   const ownerLabel = !g.coming_soon && g.owner_label?.trim() ? g.owner_label.trim() : null;
   const showRating = !g.coming_soon && g.rating != null && features?.catalog_ratings_enabled !== false;
+  // Sem nenhuma avaliação o servidor manda 5,0 por regra; na tela vira "Novo" (card 500, D1).
+  const unrated = g.rating_count === 0;
   const ratingText = g.rating != null ? g.rating.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '';
   return (
     <TiltSpotlight as="article" className={`game-card${g.coming_soon ? ' coming-soon' : ''}`}>
@@ -37,7 +39,8 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
           <span className="game-platform" title={platformLabel(g)}><Gamepad2 aria-hidden /><span>{platformLabel(g)}</span></span>
           {g.coming_soon ? <span className="soon-label">Em breve</span> : <span title={g.status_label}><ListOrdered aria-hidden />Fila: {g.queue_size}</span>}
         </div>
-        {showRating && (
+        {showRating && unrated && <div className="game-rating"><span className="game-new">Novo</span></div>}
+        {showRating && !unrated && (
           <div className="game-rating" aria-label={`Avaliação: ${ratingText} de 5 estrelas`} title={`Avaliação: ${ratingText} de 5 estrelas`}>
             <Stars value={g.rating!} size={12} />
             <span className="game-rating-value" aria-hidden>{ratingText}</span>

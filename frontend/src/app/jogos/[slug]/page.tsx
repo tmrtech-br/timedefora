@@ -191,12 +191,12 @@ export default function GamePage() {
             {g.platforms.map((p) => <span key={p.code} className="pill"><Gamepad2 size={13} />{p.name}</span>)}
             {g.genres.map((x) => <span key={x} className="pill purple">{x}</span>)}
             {g.age_rating && <span className="pill amber">Classificação {g.age_rating}</span>}
-            {!g.coming_soon && g.rating != null && features?.catalog_ratings_enabled !== false && (
+            {!g.coming_soon && g.rating != null && features?.catalog_ratings_enabled !== false && (g.rating_count === 0 ? <span className="pill amber">Novo</span> : (
               <span className="pill amber" aria-label={`Avaliação: ${g.rating.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} de 5 estrelas`}>
                 <Stars value={g.rating} size={13} />
                 <span>{g.rating.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
               </span>
-            )}
+            ))}
             {owners.map((name) => <span key={name} className="pill cyan" title={`Proprietário: ${name}`}><UserRound size={13} aria-hidden />Proprietário: {name}</span>)}
             <span className={`pill ${g.status === 'available' ? 'green' : g.status === 'unavailable' ? 'red' : 'cyan'}`}>{g.status_label}</span>
           </div>
