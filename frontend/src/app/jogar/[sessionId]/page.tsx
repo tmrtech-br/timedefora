@@ -551,9 +551,8 @@ function Player() {
           <h2>Sessão encerrada</h2>
           <p className="muted">{(s.end_reason && END_REASON[s.end_reason]) || 'O tempo contratado terminou.'} O controle do console foi liberado para o próximo jogador.</p>
           <SessionRating sessionId={sessionId} />
+          {recoveryAvailable && s.reservation_id && <RecoveryPanel reservationId={s.reservation_id} gameTitle={s.game} />}
           <div className="row session-over-actions">
-            {recoveryAvailable && s.reservation_id && <Link className="btn primary" href={`/sessoes/${s.reservation_id}`}>
-              <CalendarPlus size={16} aria-hidden />Remarcar ou receber estorno</Link>}
             {recoveryAvailable && <Link className="btn" href="/suporte"><Headphones size={16} aria-hidden />Falar com o suporte</Link>}
             {s.slug && <Link className={`btn${s.end_reason === 'failure' ? '' : ' primary'}`} href={`/jogos/${s.slug}`}><CalendarPlus size={16} aria-hidden />Jogar de novo — nova reserva</Link>}
             <Link className="btn" href="/jogos"><ListOrdered size={16} aria-hidden />Ver outros jogos</Link>
@@ -669,7 +668,8 @@ function Player() {
         </>
       )}
 
-      {ended && !s.forced_end_cause && recoveryAvailable && s.reservation_id && <RecoveryPanel reservationId={s.reservation_id} gameTitle={s.game} />}
+      {/* Na tela de encerrada as opções já estão dentro do cartão; aqui só quando há continuação. */}
+      {ended && !s.forced_end_cause && (continuing || s.continued_by) && recoveryAvailable && s.reservation_id && <RecoveryPanel reservationId={s.reservation_id} gameTitle={s.game} />}
       {confirmEnd && (
         <Modal title="Encerrar a sessão agora?" onClose={() => setConfirmEnd(false)} showCloseButton={false} allowEscape closeOnBackdrop>
           <div className="stack end-session-content">

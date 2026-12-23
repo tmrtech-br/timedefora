@@ -115,14 +115,22 @@ async function openRecoveryRoom(page: Page) {
 test('desktop mantém as ações compactas e centralizadas sem rolagem lateral', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openRecoveryRoom(page);
-  const panel = page.getByRole('region', { name: 'Tivemos um problema técnico. Como prefere seguir?' });
+  const panel = page.getByRole('region', { name: 'Remarcar ou receber estorno' });
   const actions = panel.locator('.recovery-actions');
   await expect(actions).toHaveCSS('justify-content', 'center');
   await expect(actions.getByRole('button')).toHaveCount(3);
-  const refund = actions.getByRole('button', { name: /Prefiro o estorno de R\$\s*15 via Pix/ });
+  const refund = actions.getByRole('button', { name: /Receber estorno de R\$\s*15 via Pix/ });
   await expect(refund).toBeVisible();
   expect((await refund.boundingBox())!.height).toBeGreaterThanOrEqual(34);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+test('card 505: a escolha aparece uma vez, sem o cartão "Tivemos um problema técnico"', async ({ page }) => {
+  await openRecoveryRoom(page);
+  await expect(page.getByRole('button', { name: /^Receber estorno/ })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Remarcar/ })).toHaveCount(2);
+  await expect(page.getByText(/Tivemos um problema técnico/)).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Remarcar ou receber estorno' })).not.toHaveClass(/\bcard\b/);
 });
 
 for (const { viewport, touch } of [
@@ -139,11 +147,11 @@ for (const { viewport, touch } of [
     test('botões de recuperação quebram o texto sem vazar, sem sobrepor e sem rolagem horizontal', async ({ page }) => {
       await openRecoveryRoom(page);
 
-      const panel = page.getByRole('region', { name: 'Tivemos um problema técnico. Como prefere seguir?' });
+      const panel = page.getByRole('region', { name: 'Remarcar ou receber estorno' });
       const rescheduleButtons = panel.getByRole('button', { name: new RegExp(`Remarcar ${longGameTitle}`) });
       const firstReschedule = rescheduleButtons.nth(0);
       const secondReschedule = rescheduleButtons.nth(1);
-      const refundButton = panel.getByRole('button', { name: /Prefiro o estorno de R\$\s*15 via Pix/ });
+      const refundButton = panel.getByRole('button', { name: /Receber estorno de R\$\s*15 via Pix/ });
 
       await expect(firstReschedule).toBeVisible();
       await expect(secondReschedule).toBeVisible();

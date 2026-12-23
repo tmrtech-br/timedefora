@@ -82,6 +82,23 @@ test('último minuto continua avisando', async ({ page }) => {
   await expect(page.getByText('Falta menos de 1 minuto.')).toBeVisible();
 });
 
+test('sessão encerrada por falha: remarcar e estorno uma única vez, sem link repetido', async ({ page }) => {
+  await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+    if (path === '/api/sessions/jogo') { await route.fulfill({ json: { ...session(0), status: 'ended', end_reason: 'failure', reservation_id: 'sala' } }); return true; }
+    if (path === '/api/reservations/sala/recovery') {
+      await route.fulfill({ json: { minutes: 30, refund_cents: 1500, same_game: null, other_games: [],
+        suggestions: [{ game_id: 'g', title: 'Astro Bot', starts_at: at(60), console: 'PS5', console_id: 'c' }] } });
+      return true;
+    }
+    return false;
+  });
+  await page.goto('/jogar/jogo');
+  await expect(page.getByRole('button', { name: /^Remarcar/ })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Receber estorno/ })).toHaveCount(1);
+  await expect(page.getByRole('link', { name: /Remarcar ou receber estorno/ })).toHaveCount(0);
+  await expect(page.getByText(/Tivemos um problema técnico/)).toHaveCount(0);
+});
+
 test.describe('celular (toque)', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
