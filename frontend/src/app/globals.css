@@ -366,7 +366,7 @@ html:has(.modal-shell[open]) { overflow: hidden; }
 /* Card 457: esconde o menu do console durante a verificação, sem capturar cliques (controles ficam por cima). */
 .screen-cover { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 20px; text-align: center; color: #cfc8f0; background: #050409; pointer-events: none; }
 .sim-screen { text-align: center; color: #8d84b5; padding: 20px; }
-.gamepad-vis { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.gamepad-vis { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
 .gamepad-vis span { padding: 6px; text-align: center; border-radius: 6px; background: #1d1838; font-size: 11px; }
 .gamepad-vis span.on { background: var(--purple); }
 .mobile-only { display: none; }

@@ -268,7 +268,7 @@ for (const viewport of [
         await setupMocks(page, scenario.mode);
         await page.goto(`/sessoes/${RES_ID}`);
         // Card 500 (L5): no celular o bloco começa recolhido.
-        if (viewport.width <= 760) await page.locator('.waiting-card-tests summary').click();
+        if (viewport.width <= 760) await page.locator('.waiting-card-tests .waiting-collapse > summary').click();
 
         const testsCard = page.locator('.waiting-card-tests');
         const audioCard = testsCard.locator('.prep-audio');
@@ -330,8 +330,8 @@ for (const viewport of [
       await setupMocks(page, 'high_latency');
       await page.goto(`/sessoes/${RES_ID}`);
       if (viewport.width <= 760) {
-        await page.locator('.waiting-card-prep summary').click();
-        await page.locator('.waiting-card-tests summary').click();
+        await page.locator('.waiting-card-prep .waiting-collapse > summary').click();
+        await page.locator('.waiting-card-tests .waiting-collapse > summary').click();
       }
 
       const prepCard = page.locator('.waiting-card-prep');
