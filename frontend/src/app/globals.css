@@ -993,7 +993,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .params-section-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; font: inherit; }
 .params-section-head h2 { margin: 0; flex: 1; font-size: 18px; }
 .params-section-head:hover h2 { color: #fff; }
-.parameter-cards > .card { padding-block: 16px; }
+.parameter-cards > .card { padding-block: 16px; min-width: 0; }
 .params-filters .field { min-width: 0; }
 .params-section-head:focus-visible { outline: 2px solid var(--purple); outline-offset: 4px; border-radius: 6px; }
 .params-chevron { font-size: 18px; color: var(--muted); width: 18px; text-align: center; }
@@ -1001,7 +1001,9 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 @media (max-width: 560px) { .params-filters { grid-template-columns: 1fr; } }
 .parameter-rules > .params { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 12px; }
 .parameter-rules .param > div:first-child { min-width: 0; }
-@media (max-width: 1050px) { .parameter-rules > .params { grid-template-columns: 1fr; } }
+@media (max-width: 1050px) { .parameter-rules > .params { grid-template-columns: minmax(0, 1fr); } }
+/* Celular (A22): campos longos não podem alargar a grade além da tela. */
+@media (max-width: 560px) { .parameter-cards .params { grid-template-columns: minmax(0, 1fr); } .parameter-cards .param > * { min-width: 0; max-width: 100%; } }
 @media (max-width: 720px) { .parameter-cards { grid-template-columns: 1fr; } }
 
 /* Card 477: Conta de pagamentos e credenciais do Mercado Pago (Parâmetros) */
