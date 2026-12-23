@@ -319,8 +319,6 @@ html:has(.modal-shell[open]) { overflow: hidden; }
 .scrollable-grid { overflow: auto; }
 .scrollable-grid th { position: sticky; top: 0; z-index: 1; background: var(--panel, #231a38); }
 .modal-shell .table { min-width: max-content; }
-.admin-nav { --menu-highlight-bg: rgba(142, 84, 208, .24); }
-.admin-nav a.menu-highlight:not(.on) { background: var(--menu-highlight-bg); }
 .queue-list { display: flex; flex-direction: column; gap: 6px; }
 .queue-row { display: grid; grid-template-columns: 30px 1fr auto auto; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 9px; background: rgba(255, 255, 255, .03); border: 1px solid transparent; font-size: 13.5px; }
 /* O próprio jogador na fila: destaque laranja, diferente dos demais. */
