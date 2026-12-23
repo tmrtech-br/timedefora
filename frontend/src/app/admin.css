@@ -36,6 +36,8 @@
 .viz-span-4 { grid-column: span 4; } .viz-span-5 { grid-column: span 5; } .viz-span-6 { grid-column: span 6; }
 .viz-span-7 { grid-column: span 7; } .viz-span-8 { grid-column: span 8; } .viz-span-12 { grid-column: span 12; }
 @media (max-width: 1100px) { .viz-span-4, .viz-span-5, .viz-span-7, .viz-span-8 { grid-column: span 6; } }
+/* Sem o cartão de vídeo ao lado (sem permissão ou ainda carregando), "Precisa de atenção" ocupa a linha. */
+.viz-attention:not(:has(+ .viz-turn)) { grid-column: span 12; }
 @media (max-width: 760px) { .viz-grid > * { grid-column: span 12 !important; } }
 
 .viz-card { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px 16px 14px; border-radius: 16px; border: 1px solid var(--line);

@@ -192,7 +192,7 @@ export default function Overview() {
               empty="Nenhum uso registrado no período." />
           </VizCard>
 
-          {isCurrentPeriod && <VizCard index={5} className="viz-span-5" title="Precisa de atenção" subtitle={attention ? `${number.format(attention)} item(ns) pendente(s)` : 'Tudo em dia'} icon={AlarmClock}>
+          {isCurrentPeriod && <VizCard index={5} className="viz-span-6 viz-attention" title="Precisa de atenção" subtitle={attention ? `${number.format(attention)} item(ns) pendente(s)` : 'Tudo em dia'} icon={AlarmClock}>
             <BarList rows={[
               { label: 'Pagamentos pendentes', value: k.payments_pending, href: canOpen('financeiro') ? `/admin/financeiro?situacao=pendentes&view=${view}` : undefined },
               { label: 'Incidentes abertos', value: k.incidents_open, href: '/admin/sessoes#incidentes' },
@@ -208,7 +208,7 @@ export default function Overview() {
             </div>
           </VizCard>}
           {isCurrentPeriod && <TurnBudgetCard />}
-          <VizCard index={6} className={isCurrentPeriod ? 'viz-span-7' : 'viz-span-12'} title="Alertas e incidentes abertos"
+          <VizCard index={6} className="viz-span-12" title="Alertas e incidentes abertos"
             subtitle={alerts?.length ? `${alerts.length} no período` : undefined} icon={CircleAlert}>
             {alerts?.length ? <ul className="viz-alerts">{alerts.map((a, i) => <li key={a.id} style={{ '--i': i } as React.CSSProperties}>
               <CircleAlert size={16} aria-hidden />

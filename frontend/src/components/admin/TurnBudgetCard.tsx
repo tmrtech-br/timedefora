@@ -23,8 +23,8 @@ export function TurnBudgetCard() {
   const measured = data.measurement === 'ok' && data.measured_bytes !== null
     ? `${gb(data.measured_bytes)}${data.measured_at ? ` (${dateTime(data.measured_at)})` : ''}`
     : data.measurement === 'off' ? 'chave não configurada' : 'indisponível';
-  return <VizCard index={7} className="viz-span-12" title="Relé de vídeo — mês atual" icon={Radio}
-    subtitle={data.enabled ? `Zera em ${dateTime(data.resets_at)}` : 'Relé desligado'}>
+  return <VizCard index={7} className="viz-span-6 viz-turn" title="Vídeo pelo servidor de apoio neste mês" icon={Radio}
+    subtitle={data.enabled ? `Zera em ${dateTime(data.resets_at)}` : 'Servidor de apoio desligado'}>
     <div className="viz-gauges">
       <Gauge value={percent} label={`${gb(data.used_bytes)} de ${gb(data.limit_bytes)}`} color={tone} />
     </div>
