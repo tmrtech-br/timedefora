@@ -27,10 +27,10 @@ import { useAuth } from '@/lib/auth';
 import { canStaffPublishGames, unpublishedAwaitingApproval, unpublishedDetectedTitles, unpublishedGameNotice, unpublishedToastKey, visibleConnectionMethods } from '@/lib/consoleMethods';
 import { toast } from '@/components/Toaster';
 import { useApi } from '@/lib/hooks';
-import { dateTime, money } from '@/lib/format';
+import { dateTime, moneyWithCents as money } from '@/lib/format';
 import InstalledGames, { linkState, type Inventory, type PendingInstalledGame } from '@/components/owner/InstalledGames';
 import InstalledGameRegisterModal from './InstalledGameRegisterModal';
-import { DataTable, DropdownActions, type DropdownActionItem, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';
+import { DataTable, DropdownActions, type DropdownActionItem, FIELD_LABELS, fromLocalInput, type GridSort, toLocalInput, useAction, useConfirm } from './common';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
 function currentGames(c: { current_assignments?: { title: string }[]; current_assignment?: { title?: string } | null }) {
@@ -1042,6 +1042,15 @@ export default function Consoles({ registration = false }: { registration?: bool
   const [gamesOf, setGamesOf] = useState<AdminConsole | null>(null);
   const [creating, setCreating] = useState(false);
   const { run, msg, busy } = useAction();
+  // Card 503 (A8): a lista vem inteira, então busca, data e ordem são feitas na tela
+  const [find, setFind] = useState({ q: '', from: '', to: '' });
+  const [sort, setSort] = useState<GridSort>({ key: 'name', direction: 'asc' });
+  const term = find.q.trim().toLocaleLowerCase('pt-BR');
+  const found = list.data?.filter((c) => {
+    const day = toLocalInput((c as { created_at?: string }).created_at).slice(0, 10);
+    return (!term || [c.name, c.model, c.code].some((v) => String(v ?? '').toLocaleLowerCase('pt-BR').includes(term)))
+      && (!find.from || day >= find.from) && (!find.to || day <= find.to);
+  }) ?? null;
   const load = async (id: string) => setDetail(await get<AdminConsole>(`/admin/consoles/${id}`));
   const openEdit = (id: string) => run(async () => {
     const data = await get<AdminConsole>(`/admin/consoles/${id}`);
@@ -1085,9 +1094,15 @@ export default function Consoles({ registration = false }: { registration?: bool
       {!delC && del_.msg}
       {!releaseC && release_.msg}
       <div><button type="button" className="btn primary" onClick={() => { setCreating(true); setSel(null); setDetail(null); }}>Novo cadastro</button></div>
-      <section className="card consoles-grid"><h2>Consoles cadastrados</h2><DataTable mobileCards="tablet" error={list.error?.message} rows={list.data as unknown as Record<string, unknown>[] | null} cols={[
-        ['Nome', (r) => String(r.name)], ['Modelo', (r) => String(r.model || '—')], ['Plataforma', (r) => PLATFORM_NAMES[String(r.platform_code)] ?? String(r.platform_code)],
-        ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />],
+      <section className="card consoles-grid"><h2>Consoles cadastrados</h2>
+        <div className="row grid-filters">
+          <Field label="Buscar console"><input type="search" placeholder="Nome, modelo ou código" value={find.q} onChange={(e) => setFind({ ...find, q: e.target.value })} /></Field>
+          <DateFilter label="Cadastrado a partir de" value={find.from} max={find.to || undefined} onChange={(from) => setFind({ ...find, from })} />
+          <DateFilter label="Cadastrado até" value={find.to} min={find.from || undefined} onChange={(to) => setFind({ ...find, to })} />
+        </div>
+        <DataTable mobileCards="tablet" sort={sort} onSort={setSort} empty={term || find.from || find.to ? 'Nenhum console encontrado para os filtros.' : undefined} error={list.error?.message} rows={found as unknown as Record<string, unknown>[] | null} cols={[
+        ['Nome', (r) => String(r.name), 'name'], ['Modelo', (r) => String(r.model || '—'), 'model'], ['Plataforma', (r) => PLATFORM_NAMES[String(r.platform_code)] ?? String(r.platform_code), 'platform_code'],
+        ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />, 'status'],
         ['Conta PSN', (r) => {
           return (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo';
         }], ['PlayStation App', (r) => {

@@ -4,6 +4,7 @@ import DateFilter from '@/components/DateFilter';
 import { FieldHelp } from '@/components/ui';
 import { ApiError, post, put } from '@/lib/api';
 import { time } from '@/lib/format';
+import { useScrollToNow } from '@/lib/useScrollTo';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
 import type { GameWindow } from './OwnerGames';
@@ -26,6 +27,9 @@ export function AvailabilityCalendar({ assignments, error, week }: {
   const start = Date.parse(day + 'T00:00:00-03:00');
   const end = start + DAY_MS;
   const pct = (instant: number) => Math.min(100, Math.max(0, (instant - start) / DAY_MS * 100));
+  const now = Date.now();
+  const calendar = useScrollToNow(day, true);
+  const nowLine = now >= start && now < end ? <span className="cal2-now" style={{ left: `${pct(now)}%` }} aria-hidden /> : null;
   const ranges = week[new Date(day + 'T00:00:00Z').getUTCDay()].filter((r) => r.opens_at < r.closes_at);
   const blocks = (assignments ?? []).filter((item) => Date.parse(item.starts_at) < end && Date.parse(item.ends_at) > start);
 
@@ -42,7 +46,7 @@ export function AvailabilityCalendar({ assignments, error, week }: {
       <span><i className="assignment" />Período ativo</span>
       <span><i className="assignment owner-calendar-pending" />Período em análise</span>
     </div>
-    <div className="cal2 owner-calendar">
+    <div className="cal2 owner-calendar" ref={calendar}>
       <div className="cal2-row"><span /><div className="cal2-ruler">{Array.from({ length: 13 }, (_, i) =>
         <span key={i} style={{ left: `${i / 12 * 100}%` }}>{String(i * 2).padStart(2, '0')}h</span>)}</div></div>
       <div className="cal2-row"><div className="cal2-name">Disponibilidade</div>
@@ -54,6 +58,7 @@ export function AvailabilityCalendar({ assignments, error, week }: {
               {r.opens_at}–{r.closes_at}
             </span>;
           }) : <span className="owner-calendar-empty">{week.some((r) => r.length) ? 'Sem horário selecionado para este dia' : 'Vale o período de cada jogo'}</span>}
+          {nowLine}
         </div>
       </div>
       {blocks.map((item) => {

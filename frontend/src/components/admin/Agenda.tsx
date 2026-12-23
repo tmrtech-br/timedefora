@@ -7,6 +7,7 @@ import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, minutesLabel, time } from '@/lib/format';
+import { useScrollToNow } from '@/lib/useScrollTo';
 import { DataTable, DropdownActions, fromLocalInput, NewRecord, toLocalInput, useAction, useDelete } from './common';
 
 type Ev = { id: string; console_id: string; starts_at: string; ends_at: string; title: string; kind: 'assignment' | 'reservation' | 'blackout'; status?: string; cancel_requested?: boolean };
@@ -75,6 +76,8 @@ export default function Agenda() {
   const refresh = () => { cal.reload(); assigns.reload(); blackouts.reload(); };
   const pct = (iso: string) => Math.min(100, Math.max(0, (new Date(iso).getTime() - from.getTime()) / 864e5 * 100));
   const nowPct = (Date.now() - from.getTime()) / 864e5 * 100;
+  const calendar = useScrollToNow(day, Boolean(cal.data));
+  const [picked, setPicked] = useState('');
   const consoleName = useMemo(() => Object.fromEntries((consoles || []).map((c) => [c.id, `${c.name} (${c.platform_code})`])), [consoles]);
   const consoleOptions = useMemo(() => consoles?.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.platform_code})</option>), [consoles]);
   // Vínculo novo em console de proprietário é só dele; bloqueio/manutenção continua valendo para todos.
@@ -146,9 +149,10 @@ export default function Agenda() {
           <span><i className="reservation cancel-req" />Cancelamento solicitado</span>
           <span><i className="blackout" />Manutenção/bloqueio</span>
           {nowPct > 0 && nowPct < 100 && <span><i className="now" />Agora</span>}
-          <span className="dim">Passe o mouse sobre um bloco para ver detalhes.</span>
+          <span className="dim">Toque ou clique em um bloco para ver detalhes.</span>
         </div>
-        <div className="cal2">
+        {picked && <p className="small cal2-picked" role="status">{picked}</p>}
+        <div className="cal2" ref={calendar}>
           <div className="cal2-row"><span /><div className="cal2-ruler">{HOURS.map((h) => <span key={h} style={{ left: `${h / 24 * 100}%` }}>{String(h).padStart(2, '0')}h</span>)}</div></div>
           {(() => {
             // Altura fixa das 5 primeiras linhas: acima disso a lista ganha barra de rolagem própria.
@@ -176,7 +180,8 @@ export default function Agenda() {
                     const tip = `${KIND_LABEL[e.kind]}: ${e.title} · ${range} (${minutesLabel(mins(e.starts_at, e.ends_at))})${e.status ? ' · ' + (RES_STATUS[e.status] || e.status) : ''}${e.cancel_requested ? ' · cancelamento solicitado' : ''}`;
                     const extra = e.kind === 'reservation' ? `${e.status === 'pending_payment' ? ' pending' : ''}${e.cancel_requested ? ' cancel-req' : ''}${['completed', 'no_show'].includes(e.status || '') ? ' past' : ''}` : '';
                     const top = e.kind === 'reservation' ? { top: offerHeight - 3 + (lanes.get(e.id) || 0) * 24 } : e.kind === 'assignment' ? { top: 3 + (offers.get(e.id) || 0) * 24 } : {};
-                    return <span key={e.kind + e.id} role="listitem" className={`cal2-ev ${e.kind}${extra}`} style={{ left: `${left}%`, width: `${width}%`, ...top }} title={tip} aria-label={tip}>
+                    return <span key={e.kind + e.id} role="listitem" className={`cal2-ev ${e.kind}${extra}`} style={{ left: `${left}%`, width: `${width}%`, ...top }} title={tip} aria-label={tip} tabIndex={0}
+                      onClick={() => setPicked(`${c.name} · ${tip}`)} onKeyDown={(k) => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); setPicked(`${c.name} · ${tip}`); } }}>
                       {width > 7 ? `${e.title} · ${range}` : width > 3 ? e.title : ''}</span>;
                   })}
                   {nowPct > 0 && nowPct < 100 && <span className="cal2-now" style={{ left: `${nowPct}%` }} aria-hidden />}
