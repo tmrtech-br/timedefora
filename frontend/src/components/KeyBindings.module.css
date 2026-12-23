@@ -1,3 +1,4 @@
+.notice { margin: 0; padding: 10px 12px; border: 1px solid var(--line2); border-left: 3px solid var(--violet); border-radius: 8px; font-size: 13.5px; }
 .groupToggle {
   display: flex;
   align-items: center;

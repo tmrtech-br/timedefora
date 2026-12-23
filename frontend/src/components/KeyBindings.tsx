@@ -118,8 +118,9 @@ export default function KeyBindingsEditor() {
     <section className="card stack" id="controles">
       <div className="spread"><h2 style={{ margin: 0 }}>Mapeamento dos controles</h2>
         {bindings.custom ? <span className="pill purple">personalizado</span> : <span className="pill">padrão do site</span>}</div>
+      <p className={styles.notice}>Vale para teclado e mouse no computador. No celular e com controle, não é preciso configurar nada.</p>
       <p className="small muted" style={{ margin: 0 }}>Clique numa ação e pressione a tecla (ou o botão do mouse) que quer usar. Se a tecla já estiver em outra ação, as duas trocam de lugar.
-        Vale para todas as suas sessões. Quem joga com controle USB/Bluetooth não precisa mudar nada aqui.</p>
+        Vale para todas as suas sessões.</p>
       {!loaded ? <div className="skeleton" style={{ height: 160 }} /> : (
         <div className={`kb-groups ${styles.groups}`}>
           {groups.map((g) => (

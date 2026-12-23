@@ -1,0 +1,9 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8');
+const kb = () => read('components/KeyBindings.tsx');
+
+test('R5: aviso de que o mapeamento vale no computador', () => assert.match(kb(), /Vale para teclado e mouse no computador/));
