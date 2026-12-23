@@ -42,3 +42,37 @@ for (const [general, text] of [[0, 'valem os pacotes abaixo'], [30, 'ficam sem e
     await expect(rule).toContainText(/R\$\s0,50 por minuto/);
   });
 }
+
+// Parecer da revisão do PR 690: sem resposta da API (antes de reiniciá-la) a tela não pode afirmar valor nenhum.
+for (const [name, status, body] of [['erro', 405, { detail: 'Method Not Allowed' }], ['resposta sem o preço', 200, []]] as const) {
+  test(`A20: com ${name} a tela não afirma qual é o preço geral`, async ({ page }) => {
+    await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path }) => {
+      if (path.endsWith('/admin/packages/owner-rates')) await route.fulfill({ status, json: body });
+      else if (/\/admin\/(packages|games|coupons)$/.test(path)) await route.fulfill({ json: [] });
+      else return false;
+      return true;
+    });
+    await page.goto('/admin/precos');
+    const rule = page.getByRole('region', { name: 'Qual preço vale' });
+    await expect(rule).toContainText('Não foi possível conferir qual preço vale');
+    await expect(rule).not.toContainText('em zero');
+    await expect(rule).not.toContainText('Console da plataforma');
+  });
+}
+
+test('A20: enquanto carrega não afirma o preço geral', async ({ page }) => {
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path }) => {
+    if (path.endsWith('/admin/packages/owner-rates')) { await wait; await route.fulfill({ json: { per_minute_cents: 30, rates: [] } }); }
+    else if (/\/admin\/(packages|games|coupons)$/.test(path)) await route.fulfill({ json: [] });
+    else return false;
+    return true;
+  });
+  await page.goto('/admin/precos');
+  const rule = page.getByRole('region', { name: 'Qual preço vale' });
+  await expect(rule.getByRole('status')).toBeVisible();
+  await expect(rule).not.toContainText('Console da plataforma');
+  release();
+  await expect(rule).toContainText('ficam sem efeito');
+});
