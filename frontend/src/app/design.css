@@ -55,6 +55,8 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   background-size: cover;
   background-position: right center;
 }
+/* Card 500 (QA): espera neutra. A arte do controle fica só para jogo sem banner; antes do banner ela causava troca de imagem. */
+.hero-art--loading { background-image: linear-gradient(115deg, #15111a 30%, #241a3a 70%, #2d1d4a 100%); }
 .hero-art--custom {
   background-image: none;
   overflow: hidden;

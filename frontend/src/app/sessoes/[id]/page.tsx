@@ -4,7 +4,8 @@ import { withDiagnosticQuery } from '@/lib/diagnostic-query';
 import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { Gamepad2, Keyboard, Volume2 } from 'lucide-react';
+import { BadgePercent, CalendarClock, Clock3, Gamepad2, Hash, Keyboard, MonitorPlay, Ticket, Volume2, Wallet } from 'lucide-react';
+import detailStyles from '@/components/ReservationDetails.module.css';
 import ReservationDetails from '@/components/ReservationDetails';
 import PreparationLoading from '@/components/PreparationLoading';
 import { useConfirm } from '@/components/admin/common';
@@ -297,16 +298,18 @@ function Room() {
           publicStream={publicStream} title={r.game.title} sharePath={`/jogos/${r.game.slug}`} canJoin={r.can_join} />
         <section className="card small waiting-card-policy">
           <div className="waiting-section">
-            <h3>Sua reserva</h3>
-            <dl className="kv waiting-summary">
-              <dt>Código</dt><dd>{r.code}</dd>
-              <dt>Jogo</dt><dd>{r.game.title}</dd>
-              <dt>Console</dt><dd>{r.console_name}</dd>
-              <dt>Data e horário</dt><dd>{shortRange(r.starts_at, r.ends_at)}</dd>
-              <dt>Duração</dt><dd>{minutesLabel(r.minutes)}</dd>
-              {r.total_cents !== undefined && <><dt>Valor total</dt><dd>{moneyWithCents(r.total_cents)}</dd></>}
-              {r.discount_cents > 0 && <><dt>Desconto</dt><dd>-{moneyWithCents(r.discount_cents)}</dd></>}
-            </dl>
+            <h3 className={detailStyles.title}><Ticket aria-hidden size={18} />Sua reserva</h3>
+            <div className={detailStyles.rows}>
+              <dl>
+                <div><dt><Hash aria-hidden size={16} />Código</dt><dd>{r.code}</dd></div>
+                <div><dt><Gamepad2 aria-hidden size={16} />Jogo</dt><dd>{r.game.title}</dd></div>
+                <div><dt><MonitorPlay aria-hidden size={16} />Console</dt><dd>{r.console_name}</dd></div>
+                <div><dt><CalendarClock aria-hidden size={16} />Data e horário</dt><dd>{shortRange(r.starts_at, r.ends_at)}</dd></div>
+                <div><dt><Clock3 aria-hidden size={16} />Duração</dt><dd>{minutesLabel(r.minutes)}</dd></div>
+                {r.total_cents !== undefined && <div><dt><Wallet aria-hidden size={16} />Valor total</dt><dd>{moneyWithCents(r.total_cents)}</dd></div>}
+                {r.discount_cents > 0 && <div><dt><BadgePercent aria-hidden size={16} />Desconto</dt><dd>-{moneyWithCents(r.discount_cents)}</dd></div>}
+              </dl>
+            </div>
           </div>
           {!prepExpired && cancelSection}
           {confirmation}
