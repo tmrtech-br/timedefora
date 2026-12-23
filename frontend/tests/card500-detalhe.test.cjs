@@ -21,3 +21,10 @@ test('E2: falha passageira não apaga a página do jogo', () => {
   assert.match(page(), /if \(error && !g\) return/);
   assert.match(page(), /Reconectando/);
 });
+
+test('L4: descrição recolhida e reserva antes da agenda no celular', () => {
+  assert.match(page(), /Ler mais/);
+  const css = read('app/jogos/[slug]/game-detail.module.css');
+  assert.match(css, /-webkit-line-clamp: 3/);
+  assert.match(css, /@media \(max-width: 760px\)/);
+});

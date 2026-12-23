@@ -66,6 +66,7 @@ export default function GamePage() {
   const [favBusy, setFavBusy] = useState(false);
   const [failedArt, setFailedArt] = useState<string[]>([]);
   const [confirmAdult, setConfirmAdult] = useState(false);
+  const [fullText, setFullText] = useState(false);
   useEffect(() => { if (g) setFav(g.is_favorite); }, [g]);
   const now = useServerClock(g?.availability.server_time);
   const currentMinute = Math.ceil(now() / 60000) * 60000;
@@ -180,7 +181,7 @@ export default function GamePage() {
   const owners = [...new Set(g.availability.consoles.map((c) => c.owner_label?.trim()).filter((n): n is string => !!n))];
   const banner = g.banner_url && !failedArt.includes(g.banner_url) ? g.banner_url : null;
   return (
-    <div className="stack">
+    <div className={`stack ${styles.page}`}>
       {error && <Alert kind="warn" inline>Reconectando… a disponibilidade pode estar desatualizada.</Alert>}
       {g.is_demo && <Alert kind="warn">Jogo de demonstração: console e pagamento <b>simulados</b>. Exploração comercial ainda não autorizada.</Alert>}
       <div className={`game-top${g.coming_soon ? " game-top-full" : ""}`}>
@@ -204,7 +205,8 @@ export default function GamePage() {
             {owners.map((name) => <span key={name} className="pill cyan" title={`Proprietário: ${name}`}><UserRound size={13} aria-hidden />Proprietário: {name}</span>)}
             <span className={`pill ${g.status === 'available' ? 'green' : g.status === 'unavailable' ? 'red' : 'cyan'}`}>{g.status_label}</span>
           </div>
-          {g.description && <p className={styles.description} style={{ margin: 0, color: '#ddd7ee' }}>{g.description}</p>}
+          {g.description && <p className={fullText || g.description.length <= 160 ? styles.description : `${styles.description} ${styles.clamped}`} style={{ margin: 0, color: '#ddd7ee' }}>{g.description}</p>}
+          {g.description && g.description.length > 160 && <button type="button" className={`link-btn ${styles.more}`} aria-expanded={fullText} onClick={() => setFullText((v) => !v)}>{fullText ? 'Ler menos' : 'Ler mais'}</button>}
           {g.requirements && <p className="small muted" style={{ margin: 0 }}>Requisitos de conexão: {g.requirements}</p>}
         </div>
       </section>
