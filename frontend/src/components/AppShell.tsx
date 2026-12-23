@@ -120,7 +120,7 @@ export function Sidebar({ open, collapsed, onToggle, onNavigate }: {
   );
 }
 
-type Health = { payments_simulated: boolean };
+type Health = { payments_simulated: boolean; status?: string };
 
 function InstagramIcon() {
   return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -128,12 +128,17 @@ function InstagramIcon() {
   </svg>;
 }
 
-export function Footer() {
+/** Faixa no topo enquanto "Pagamentos reais" estiver desligado. Sem resposta do servidor (ou sem banco), não afirma nada. */
+export function TestModeNotice() {
   const [h, setH] = useState<Health | null>(null);
+  useEffect(() => { get<Health>('/health').then(setH).catch(() => setH(null)); }, []);
+  if (!h?.payments_simulated || h.status === 'degraded') return null;
+  return <p className="test-mode">Pagamentos em modo de teste: nenhuma cobrança real.</p>;
+}
+
+export function Footer() {
   const features = useFeatures();
   const instagram = (features?.instagram_handle ?? '').replace(/^@/, '').trim();
-  useEffect(() => { get<Health>('/health').then(setH).catch(() => setH(null)); }, []);
-  const realPayments = h && !h.payments_simulated;
   return (
     <>
       <footer className="footer">
@@ -155,7 +160,6 @@ export function Footer() {
         {instagram && <a className="footer-instagram" href={`https://instagram.com/${instagram}`} target="_blank" rel="noopener noreferrer"
           aria-label={`Instagram @${instagram}`}><InstagramIcon />@{instagram}</a>}
         <span>Horário de Brasília</span>
-        {h && !realPayments && <span className="footer-test">Pagamentos em modo de teste: nenhuma cobrança real.</span>}
       </div>
     </>
   );
@@ -181,6 +185,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     <Toaster>
       <a href="#conteudo" className="skip-link">Pular para o conteúdo</a>
       <Header onMenu={() => setOpen(!open)} menuOpen={open} />
+      <TestModeNotice />
       <div className={`shell${collapsed ? ' shell-sidebar-collapsed' : ''}`}>
         <Sidebar open={open} collapsed={collapsed} onToggle={() => setCollapsed((value) => !value)} onNavigate={() => setOpen(false)} />
         <div className="main">
