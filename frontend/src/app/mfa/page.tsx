@@ -66,7 +66,7 @@ function Mfa() {
         <button type="button" className="btn primary" disabled={sending} onClick={() => void startEnrollment()}>Ativar autenticação em dois fatores</button>
       </> : <form className="stack" onSubmit={submit}>
         {enrollment && <div className="stack">
-          <QrCode value={enrollment.otpauth_uri} label="QR code para configurar o aplicativo autenticador" />
+          <div style={{ display: 'flex', justifyContent: 'center' }}><QrCode value={enrollment.otpauth_uri} label="QR code para configurar o aplicativo autenticador" /></div>
           <p>Chave para configuração manual <code style={{ overflowWrap: 'anywhere' }}>{enrollment.secret}</code></p>
         </div>}
         {setupRequired || !useRecovery ? (

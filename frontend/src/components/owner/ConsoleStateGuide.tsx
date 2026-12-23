@@ -149,7 +149,7 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
   return <>
     <button type="button" className={`btn sm csg-trigger${acknowledged ? '' : ' pulse'}`} onClick={openGuide}><Bell size={14} aria-hidden /> {label}</button>
     {open && <ModalShell title="Como o console deve ficar" onClose={closeGuide} allowEscape>
-      <div className="stack csg">
+      <div className="stack csg justify-text">
         <p className="small muted" style={{ margin: 0 }}>O sistema funciona com o console em uma destas duas situações. Escolha uma e siga o passo a passo.</p>
         <div className="csg-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'rest'} onClick={() => setTab('rest')}><Moon size={16} aria-hidden /> Em repouso <small>recomendado</small></button>

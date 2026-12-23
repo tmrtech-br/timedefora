@@ -84,17 +84,17 @@ export default function OwnerConsoleProfile({ console: c, accounts, blockReason 
       {editing &&
         <form className="stack" noValidate onSubmit={submit}>
           <p className="small">O nome deve ser EXCLUSIVO no console: nenhum outro perfil pode ter o mesmo nome. A equipe confere antes de aprovar.</p>
-          <Field label="Nome na barra do console" mark={<ProfileMark n={1} />} required hint={c.platform_code === 'PS4'
+          <Field label="Nome na barra do console" help="É o nome do perfil mostrado no topo da tela inicial do console." mark={<ProfileMark n={1} />} required hint={c.platform_code === 'PS4'
             ? 'Copie exatamente como aparece no canto superior da tela inicial do PS4. Até 80 caracteres.'
             : 'Copie exatamente como aparece no canto superior da tela inicial do PS5. Até 80 caracteres.'}
             error={attempted ? profileNameError(displayName) : undefined}>
             <ProfileNameInput value={displayName} disabled={busy} onChange={(e) => setDisplayName(e.target.value)} />
           </Field>
-          <Field label="Nome na PSN (Online ID)" mark={<ProfileMark n={2} />} required hint="Informe o Online ID da conta PSN usada neste perfil. Até 80 caracteres."
+          <Field label="Nome na PSN (Online ID)" help="É o apelido público da conta na PlayStation Network." mark={<ProfileMark n={2} />} required hint="Informe o Online ID da conta PSN usada neste perfil. Até 80 caracteres."
             error={attempted ? profileNameError(onlineId) : undefined}>
             <ProfileNameInput value={onlineId} disabled={busy} onChange={(e) => setOnlineId(e.target.value)} />
           </Field>
-          <Field label="Conta PSN do perfil" required error={attempted && !eligible.some((a) => a.id === accountId) ? 'Selecione uma conta PSN conectada para este console.' : undefined}>
+          <Field label="Conta PSN do perfil" help="Conta já vinculada que corresponde a este perfil." required error={attempted && !eligible.some((a) => a.id === accountId) ? 'Selecione uma conta PSN conectada para este console.' : undefined}>
             <select value={accountId} disabled={busy} onChange={(e) => setAccountId(e.target.value)}>
               <option value="">Selecione a conta conectada</option>{eligible.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
             </select>

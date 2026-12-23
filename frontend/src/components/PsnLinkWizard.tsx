@@ -1,4 +1,5 @@
 'use client';
+import { FieldHelp } from '@/components/ui';
 import { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ExternalLink, Gamepad2, Info, KeyRound, Loader2, Lock, RefreshCw, Search, ShieldCheck, Smartphone } from 'lucide-react';
 import { ApiError, patch, post } from '@/lib/api';
@@ -196,13 +197,14 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
                 {loginUrl && <button type="button" className="btn" disabled={Boolean(busy)} onClick={() => void startLogin()}><RefreshCw size={16} aria-hidden="true" /> Gerar outro</button>}
               </div>
             </div></li>
-            <li><div className={styles.stepBody}><span><b>Entre na conta PlayStation usada no console</b> e autorize o acesso.</span></div></li>
+            <li><div className={styles.stepBody}><span><b>Entre na conta PlayStation usada no console.</b></span></div></li>
             <li><div className={styles.stepBody}>
               <span><b>Copie a URL completa de retorno.</b> Depois do login, a página pode aparecer em branco ou com um aviso: é normal. Copie o endereço inteiro da barra do navegador.</span>
               <span className={styles.hint}>Ele começa com <code>https://remoteplay.dl.playstation.net/remoteplay/redirect?code=</code>. O endereço vale por 10 minutos e só pode ser usado uma vez.</span>
             </div></li>
             <li><div className={styles.stepBody}>
-              <label htmlFor={ids.url}><b>Cole a URL aqui e valide.</b></label>
+              <div className="field-label"><label htmlFor={ids.url}><b>Cole a URL aqui e valide.</b></label>
+                <FieldHelp text="Endereço que aparece no navegador depois de entrar na conta Sony." /></div>
               <textarea id={ids.url} className={styles.urlBox} rows={1} maxLength={8192} autoComplete="off" spellCheck={false}
                 placeholder="https://remoteplay.dl.playstation.net/remoteplay/redirect?code=…" value={redirect}
                 disabled={!loginUrl || Boolean(busy)} onChange={(event) => setRedirect(event.target.value)} />
