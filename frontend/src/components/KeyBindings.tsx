@@ -1,8 +1,9 @@
 'use client';
-import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ChevronDown, RotateCcw, Save } from 'lucide-react';
 import { toast } from '@/components/Toaster';
+import { useConfirm } from '@/components/admin/common';
 import { ApiError } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
 import { ACTIONS, type Action, type Bindings, DEFAULT_KEYS, RESERVED, SESSION_SHORTCUTS, codeLabel, useBindings } from '@/lib/keymap';
@@ -29,6 +30,12 @@ export function KeyLegend({ bindings, compact = false }: { bindings: Bindings; c
 }
 
 const COMPACT = '(max-width: 700px)';
+
+// Dentro do grupo o nome não repete o título ("Direcional cima" vira "Cima"), para não quebrar a linha.
+const shortLabel = (label: string) => {
+  const rest = label.replace(/^(Direcional|Analógico (esq|dir)\. —) /, '');
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+};
 
 function useCompact() {
   const [compact, setCompact] = useState(false);
@@ -63,7 +70,13 @@ export default function KeyBindingsEditor() {
   const [sens, setSens] = useState(1);
   const [stats, setStats] = useState(false);
   const [mouseMode, setMouseMode] = useState<MouseMode>(() => readMousePrefs());
-  const changeMode = (patch: Partial<MouseMode>) => setMouseMode(saveMousePrefs({ ...mouseMode, ...patch }));
+  const [localSaved, setLocalSaved] = useState<boolean | null>(null);
+  // Estes ajustes salvam na hora; a confirmação só diz que salvou depois de ler de volta.
+  const changeMode = (patch: Partial<MouseMode>) => {
+    const next = saveMousePrefs({ ...mouseMode, ...patch });
+    setMouseMode(next);
+    setLocalSaved(JSON.stringify(readMousePrefs()) === JSON.stringify(next));
+  };
   const [listening, setListening] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const compact = useCompact();
@@ -71,6 +84,29 @@ export default function KeyBindingsEditor() {
   useEffect(() => { if (loaded) { setKeys(bindings.keys); setLook(bindings.mouse_look); setSens(bindings.mouse_sensitivity); setStats(bindings.show_stream_stats); } }, [loaded, bindings]);
   const dirty = useMemo(() => JSON.stringify([keys, look, sens, stats]) !==
     JSON.stringify([bindings.keys, bindings.mouse_look, bindings.mouse_sensitivity, bindings.show_stream_stats]), [keys, look, sens, stats, bindings]);
+
+  const [confirm, confirmDialog] = useConfirm();
+  // Mudança não salva: o navegador avisa ao fechar ou recarregar; nos links do site, a janela do próprio site.
+  const ask = useRef(confirm);
+  ask.current = confirm;
+  useEffect(() => {
+    if (!dirty) return;
+    let leaving = false;
+    const onUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    const onClick = (e: MouseEvent) => {
+      const link = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (leaving || !link || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || link.target === '_blank') return;
+      const href = link.getAttribute('href') || '';
+      const url = new URL(link.href, window.location.href);
+      if (url.origin !== window.location.origin || (href !== '#sair' && url.pathname === window.location.pathname)) return;
+      e.preventDefault(); e.stopPropagation();
+      void ask.current({ title: 'Sair sem salvar?', message: 'As mudanças nos controles ainda não foram salvas.', confirm: 'Sair sem salvar', danger: true, compact: true })
+        .then((ok) => { if (ok) { leaving = true; window.removeEventListener('beforeunload', onUnload); link.click(); } });
+    };
+    window.addEventListener('beforeunload', onUnload);
+    document.addEventListener('click', onClick, true);
+    return () => { window.removeEventListener('beforeunload', onUnload); document.removeEventListener('click', onClick, true); };
+  }, [dirty]);
 
   useEffect(() => {
     if (!listening) return;
@@ -104,6 +140,7 @@ export default function KeyBindingsEditor() {
     setBusy(false);
   }
   async function doReset() {
+    if (!await confirm({ title: 'Voltar ao padrão?', message: 'As teclas e a sensibilidade salvas no seu perfil serão apagadas. Os ajustes salvos neste navegador continuam.', confirm: 'Voltar ao padrão', danger: true, compact: true })) return;
     setBusy(true);
     try { await reset(); toast('ok', 'Controles voltaram ao padrão do site.'); } catch { toast('error', 'Não foi possível restaurar.'); }
     setBusy(false);
@@ -118,8 +155,9 @@ export default function KeyBindingsEditor() {
     <section className="card stack" id="controles">
       <div className="spread"><h2 style={{ margin: 0 }}>Mapeamento dos controles</h2>
         {bindings.custom ? <span className="pill purple">personalizado</span> : <span className="pill">padrão do site</span>}</div>
+      <p className={styles.notice}>Vale para teclado e mouse no computador. No celular e com controle, não é preciso configurar nada.</p>
       <p className="small muted" style={{ margin: 0 }}>Clique numa ação e pressione a tecla (ou o botão do mouse) que quer usar. Se a tecla já estiver em outra ação, as duas trocam de lugar.
-        Vale para todas as suas sessões. Quem joga com controle USB/Bluetooth não precisa mudar nada aqui.</p>
+        Vale para todas as suas sessões. LS é o analógico esquerdo e RS o direito; a seta indica a direção.</p>
       {!loaded ? <div className="skeleton" style={{ height: 160 }} /> : (
         <div className={`kb-groups ${styles.groups}`}>
           {groups.map((g) => (
@@ -128,7 +166,7 @@ export default function KeyBindingsEditor() {
                 {g === 'Gatilhos' && <p className="small dim" style={{ margin: 0 }}>L3 e R3 são o clique de apertar os analógicos (esquerdo e direito). No celular, usam os botões L3 e R3 ao lado dos analógicos.</p>}
                 {ACTIONS.filter((a) => a.group === g).map((a) => (
                   <div key={a.id} className="kb-row">
-                    <span>{a.sym !== a.label && <><b className="kb-sym" data-action={a.id} aria-hidden>{a.sym}</b> </>}{a.label}</span>
+                    <span>{a.sym !== a.label && <><b className="kb-sym" data-action={a.id} aria-hidden>{a.sym}</b> </>}{shortLabel(a.label)}</span>
                     <button type="button" className={`btn sm kb-key${listening === a.id ? ' listening' : ''}${keys[a.id] !== DEFAULT_KEYS[a.id] ? ' changed' : ''}`}
                       onClick={() => setListening(listening === a.id ? null : a.id)} aria-label={`${a.label}: ${codeLabel(keys[a.id])}. Clique para trocar.`}>
                       {listening === a.id ? 'Pressione…' : codeLabel(keys[a.id])}</button>
@@ -147,26 +185,31 @@ export default function KeyBindingsEditor() {
                   <h4 className={styles.sub}>Sensibilidade e resposta</h4>
                   <label className="small" style={{ display: 'grid', gap: 4 }}><span>Sensibilidade: <b>{sens.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}×</b></span>
                     <input type="range" className={styles.range} style={{ '--p': (sens - 0.1) / (MOUSE_SENSITIVITY_MAX - 0.1) } as CSSProperties} min={0.1} max={MOUSE_SENSITIVITY_MAX} step={0.1} value={sens} disabled={!look} onChange={(e) => setSens(Number(e.target.value))} /></label>
-                  <label className="field"><span>Resposta do mouse (curva)</span>
-                    <select value={mouseMode.curve} disabled={!look} onChange={(e) => changeMode({ curve: e.target.value as MouseCurve })} aria-label="Curva de resposta do mouse">
-                      <option value="padrao">Padrão</option><option value="precisao">Precisão (mira fina, bom para tiro)</option><option value="rapida">Rápida (giros largos)</option></select></label>
-                  <label className="small" style={{ display: 'grid', gap: 4 }}><span>Zona morta do jogo (compensação): <b>{mouseMode.deadzone.toFixed(2)}</b></span>
-                    <input type="range" className={styles.range} style={{ '--p': mouseMode.deadzone / .25 } as CSSProperties} min={0} max={0.25} step={0.01} value={mouseMode.deadzone} disabled={!look} onChange={(e) => changeMode({ deadzone: Number(e.target.value) })} /></label>
+                  <p className="small dim" style={{ margin: 0 }}>Na partida, clique na imagem do jogo para o mouse “prender” na tela; Esc solta.</p>
                   </div>
                   <div className={styles.mouseCol}>
-                  <h4 className={styles.sub}>Giro contínuo</h4>
+                  <h4 className={styles.sub}>Salvo neste navegador</h4>
+                  <p className="small dim" style={{ margin: 0 }}>Estes três ajustes salvam na hora e valem só neste navegador. O restante salva em “Salvar controles”.</p>
+                  <label className="field"><span>Resposta do mouse (curva)</span>
+                    <select value={mouseMode.curve} disabled={!look} onChange={(e) => changeMode({ curve: e.target.value as MouseCurve })} aria-label="Curva de resposta do mouse">
+                      <option value="padrao">Padrão</option><option value="precisao">Precisão (mira fina)</option><option value="rapida">Rápida (giros largos)</option></select></label>
+                  <p className="small dim" style={{ margin: 0 }}>Zona morta é o começo do movimento que o jogo ignora: aumente se a câmera não reagir a movimentos leves.</p>
+                  <label className="small" style={{ display: 'grid', gap: 4 }}><span>Zona morta do jogo (compensação): <b>{mouseMode.deadzone.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>
+                    <input type="range" className={styles.range} style={{ '--p': mouseMode.deadzone / .25 } as CSSProperties} min={0} max={0.25} step={0.01} value={mouseMode.deadzone} disabled={!look} onChange={(e) => changeMode({ deadzone: Number(e.target.value) })} /></label>
                   <Switch label="Arraste até a borda e a câmera continua girando" checked={mouseMode.continuous} onChange={(v) => changeMode({ continuous: v })} />
-                  <p className="small dim" style={{ margin: 0 }}>Para parar ou recentrar, mova o mouse para o lado oposto; Esc também zera. Curva, zona morta e giro contínuo ficam salvos neste navegador.</p>
-                  <p className="small dim" style={{ margin: 0 }}>Na partida, clique na imagem do jogo para o mouse “prender” na tela; Esc solta.</p>
+                  <p className="small dim" style={{ margin: 0 }}>Para parar ou recentrar o giro, mova o mouse para o lado oposto; Esc também zera.</p>
+                  <p className={styles.saved} role="status">{localSaved === null ? '' : localSaved ? 'Guardado neste navegador.' : 'Não foi possível guardar neste navegador.'}</p>
                   </div>
                 </Group>)}
             </Fragment>))}
         </div>)}
-      {listening && <p className="small" role="status">Pressione a nova tecla para <b>{ACTIONS.find((a) => a.id === listening)?.label}</b>… <button type="button" className="btn sm kb-cancel" onClick={() => setListening(null)}>Cancelar</button></p>}
+      {listening && <div className={styles.listenBar}><p role="status">Pressione a nova tecla para <b>{ACTIONS.find((a) => a.id === listening)?.label}</b> (Esc cancela).</p>
+        <button type="button" className="btn kb-cancel" onClick={() => setListening(null)}>Cancelar</button></div>}
       <div className={`row ${styles.actions}`} data-dirty={dirty}>
         <button className="btn primary" disabled={busy || !dirty} onClick={doSave}><Save size={16} aria-hidden />Salvar controles</button>
         <button className="btn" disabled={busy || !bindings.custom} onClick={doReset}><RotateCcw size={16} aria-hidden />Voltar ao padrão</button>
       </div>
+      {confirmDialog}
     </section>
   );
 }

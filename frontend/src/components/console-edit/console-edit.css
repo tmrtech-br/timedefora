@@ -31,7 +31,7 @@
 /* Menu em grupos */
 .ce-menu-rail { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; border-right: 1px solid var(--line2); align-self: stretch; background: rgba(8, 5, 20, .35); }
 .ce-menu-rail button.ce-item { flex: none; max-height: none; min-height: 0; }
-.ce-menu-group { margin: 12px 8px 4px; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #b98cf7; }
+.ce-menu-group { margin: 12px 8px 4px; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #b98cf7; }
 .ce-menu-group:first-child { margin-top: 4px; }
 .ce-menu-rail .ce-menu-group:not(:first-child) { padding-top: 12px; border-top: 1px solid var(--line2); }
 .ce-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; text-align: left; font: inherit; font-size: 13px; line-height: 1.3; font-weight: 500;

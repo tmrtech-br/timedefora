@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { ArrowRight, BadgeCheck, CalendarClock, CreditCard, Gamepad2, Headphones, Hourglass, PiggyBank, Plug, Search, ShieldCheck, TimerReset, Users, Wallet, Wrench, Zap } from 'lucide-react';
-import { GamepadArt, PcArt, PhoneArt } from '@/components/DeviceArt';
 import { PageHeader } from '@/components/ui';
 import s from './page.module.css';
 
@@ -10,13 +9,13 @@ const STEPS = [
   { icon: Search, color: 'purple', title: 'Escolha o jogo', tag: 'Catálogo',
     text: 'Veja no catálogo os jogos, consoles, janelas de disponibilidade, fila atual e transmissão ao vivo.' },
   { icon: CreditCard, color: 'pink', title: 'Compre o tempo', tag: 'Pix',
-    text: 'Escolha um pacote (ex.: 10 ou 30 minutos). Entre na fila (início estimado) ou reserve um horário fixo. A reserva fica provisória até o pagamento por Pix ser confirmado.' },
+    text: 'Escolha quantos minutos quer jogar (mínimo de 10). Entre na fila (início estimado) ou reserve um horário fixo. A reserva fica provisória até o pagamento por Pix ser confirmado.' },
   { icon: Hourglass, color: 'cyan', title: 'Aguarde sua vez', tag: 'Tempo real',
     text: 'Acompanhe sua posição em tempo real. Avisamos no site e por e-mail cerca de 5 minutos antes e quando o console estiver pronto.' },
   { icon: Gamepad2, color: 'green', title: 'Jogue no navegador', tag: 'Controle exclusivo',
     text: 'Na sala de espera escolha teclado e mouse ou controle USB/Bluetooth, teste a entrada e clique em “Começar a jogar”. O controle é só seu durante o período contratado.' },
   { icon: TimerReset, color: 'amber', title: 'Fim do tempo', tag: 'Avisos automáticos',
-    text: 'Avisamos com 10, 5 e 1 minuto e 30 segundos restantes. No fim, o servidor encerra o controle automaticamente e chama o próximo jogador.' },
+    text: 'Avisamos com 10, 5 e 1 minuto e 30 segundos restantes. No fim, o controle é encerrado automaticamente e chega a vez do próximo jogador.' },
 ];
 
 const OWNER_STEPS = [
@@ -33,13 +32,8 @@ const OWNER_BENEFITS = [
   { icon: Headphones, text: 'Vendas, cobranças, reembolsos e suporte com a timedefora' },
 ];
 
-const DEVICES = [
-  { Art: PcArt, title: 'PC e notebook', text: 'Teclado e mouse, com teclas personalizáveis.' },
-  { Art: GamepadArt, title: 'Controle', text: 'USB ou Bluetooth, direto no navegador.' },
-  { Art: PhoneArt, title: 'Celular', text: 'Controles na tela ou controle Bluetooth.' },
-];
-
 const RULES = [
+  { icon: CalendarClock, text: 'Com pelo menos 120 minutos de antecedência do horário reservado, você cancela em Sessões com reembolso integral automático. Com menos tempo, faça o pedido pela própria reserva ou pelo suporte.' },
   { icon: Users, text: 'A contratação é exclusiva para maiores de 18 anos. Um jogador controla cada console por vez; transmissões públicas externas, quando ativas, não concedem controle.' },
   { icon: Wrench, text: 'Atrasos do jogador não estendem o término. Falhas atribuíveis à operação são compensadas conforme a política de reembolso e o Código de Defesa do Consumidor.' },
   { icon: ShieldCheck, text: <>Veja os <Link className="link-purple" href="/termos">Termos de Uso</Link>, a <Link className="link-purple" href="/politica-cancelamento">Política de Cancelamento e Reembolso</Link> e a <Link className="link-purple" href="/privacidade">Política de Privacidade</Link>.</> },
@@ -49,6 +43,7 @@ export default function Page() {
   return (
     <div className="stack how justify-text" style={{ maxWidth: 1480 }}>
       <PageHeader title="Como funciona" subtitle="Aluguel de tempo em consoles físicos, jogado direto no navegador." />
+      <p className={s.price}>A partir de <b>R$ 1,00/min</b>. <Link className="link-purple" href="/jogos">Ver jogos e preços</Link></p>
 
       <ol className="timeline" aria-label="Passo a passo">
         {STEPS.map((s, i) => (
@@ -75,9 +70,7 @@ export default function Page() {
 
       <section aria-labelledby="t-devices">
         <h2 id="t-devices" className={s.sectionTitle}>Jogue onde quiser</h2>
-        <ul className={s.devices}>
-          {DEVICES.map(({ Art, title, text }) => <li key={title}><Art /><h3>{title}</h3><p>{text}</p></li>)}
-        </ul>
+        <p className={s.devices}>No PC ou notebook com teclado e mouse (teclas personalizáveis), com controle USB ou Bluetooth direto no navegador, ou no celular com controles na tela.</p>
       </section>
 
       <section className="how-owner" aria-labelledby="t-owner">

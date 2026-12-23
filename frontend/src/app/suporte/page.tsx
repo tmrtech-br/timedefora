@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { ArrowUpRight, ChevronDown, Gamepad2, LifeBuoy, ListOrdered, MessagesSquare, Send, Ticket, Timer, Trash2, Wrench } from 'lucide-react';
-import { Alert, Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '@/components/ui';
+import { Alert, BlockError, Empty, Field, Loading, Modal, PageHeader } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { ApiError, del, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -37,6 +37,9 @@ export default function Suporte() {
   const [removeError, setRemoveError] = useState('');
 
   const termsMissing = form.category === 'aluguel' && !form.read_owner_terms;
+
+  const missing = form.subject.trim().length < 3 || form.message.trim().length < 3 ? 'Para enviar, escreva o assunto e a mensagem com pelo menos 3 caracteres cada.'
+    : termsMissing ? 'Para enviar, leia os termos do proprietário e marque a confirmação.' : '';
 
   async function open(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -113,7 +116,8 @@ export default function Suporte() {
                 </select></Field>
                 {form.category === 'aluguel' && <OwnerTermsCheck checked={form.read_owner_terms} onChange={(read_owner_terms) => setForm((current) => ({ ...current, read_owner_terms }))} />}
                 <Field label="Mensagem" required hint="Evite incluir senhas, documentos pessoais ou comprovantes completos além do necessário para a análise."><textarea value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="Conte os detalhes para a equipe" rows={4} maxLength={5000} /></Field>
-                <button className="btn primary" type="submit" disabled={sending || form.subject.trim().length < 3 || form.message.trim().length < 3 || termsMissing}><Send size={15} aria-hidden /> {sending ? 'Enviando…' : 'Enviar chamado'}</button>
+                {missing && <p id="ticket-missing" className="small muted" style={{ margin: 0 }}>{missing}</p>}
+                <button className="btn primary" type="submit" aria-describedby={missing ? 'ticket-missing' : undefined} disabled={sending || !!missing}><Send size={15} aria-hidden /> {sending ? 'Enviando…' : 'Enviar chamado'}</button>
               </form>
             )}
           </section>
@@ -121,7 +125,7 @@ export default function Suporte() {
 
         {me && <section className={styles.panel} aria-labelledby="support-tickets">
           <h2 id="support-tickets"><Ticket aria-hidden /> Meus chamados</h2>
-          <ErrorBox error={error} onRetry={reload} />
+          <BlockError what="os seus chamados" error={error} onRetry={reload} />
           {loading ? <Loading label="Carregando chamados…" /> : tickets?.length ? (
             <div className={styles.ticketScroll} tabIndex={tickets.length > 5 ? 0 : undefined} role="region" aria-labelledby="support-tickets">
               <ul className={styles.tickets}>
@@ -153,7 +157,7 @@ export default function Suporte() {
             {removeError && <Alert kind="error">{removeError}</Alert>}
             <div className="row">
               <button type="button" className={`btn ${styles.dialogButton}`} autoFocus disabled={removing} onClick={() => setSelected(null)}>Cancelar</button>
-              <button type="button" className={`btn danger ${styles.dialogButton}`} disabled={removing} onClick={remove}>{removing ? 'Removendo…' : 'Excluir'}</button>
+              <button type="button" className={`btn danger ${styles.dialogButton}`} disabled={removing} onClick={remove}>{removing ? 'Removendo…' : 'Remover da lista'}</button>
             </div>
           </div>}
         </Modal>}
