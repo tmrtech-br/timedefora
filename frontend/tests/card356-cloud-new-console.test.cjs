@@ -470,6 +470,7 @@ test('card 356: Ps5CloudBinding abre automaticamente quando conexão já está s
     },
     '@/lib/api': { ApiError: class ApiError extends Error {}, del: async () => {}, post: async () => {}, put: async () => {}, safeErrorMessage: (e) => String(e) },
     '@/lib/features': { useFeatures: () => ({ psapp_link_enabled: true }) },
+    '@/lib/format': { dateTime: String },
     '@/lib/ps5Cloud': cloud,
   }).default;
 
@@ -526,6 +527,7 @@ test('card 359: telas reais exibem somente estado Cloud, inclusive ao reabrir co
     '@/components/ui': { StatusPill: () => null },
     '@/lib/api': {},
     '@/lib/features': { useFeatures: () => ({ psapp_link_enabled: true }) },
+    '@/lib/format': { dateTime: String },
     '@/lib/ps5Cloud': cloud,
   }).default;
   for (const scope of ['admin', 'owner']) {
