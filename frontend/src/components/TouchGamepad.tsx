@@ -1,13 +1,16 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX, X, HelpCircle } from 'lucide-react';
+import { Volume2, VolumeX, X, HelpCircle, Lock, Settings } from 'lucide-react';
 import type { InputCommand } from '@/lib/gamebridge';
 import { mapStickAxes } from '@/lib/stick-curve';
+import { createDoubleTap, useL3R3Input } from '@/lib/touch-prefs';
+import L3R3Picker from '@/components/L3R3Picker';
 
 /**
  * Controle na tela para celular/tablet no layout PS Remote Play:
  * L2/L1 no canto superior esquerdo, R2/R1 no canto superior direito, D-pad à esquerda,
- * △/□/○/✕ em losango à direita, analógicos translúcidos com L3/R3 dedicados e barra inferior discreta, com Options.
+ * △/□/○/✕ em losango à direita, analógicos translúcidos e barra inferior discreta, com Options.
+ * L3/R3 (card 514): no celular, dois toques no centro do analógico travam/soltam (padrão) ou botões dedicados.
  * Os comandos são os mesmos do controle físico (validados no servidor; Share/PS/Touchpad bloqueados).
  */
 type Send = (c: InputCommand) => void;
@@ -170,7 +173,7 @@ function L3R3Btn({
   );
 }
 
-function Stick({ side, send, disabled = false }: { side: 'left' | 'right'; send: Send; disabled?: boolean }) {
+function Stick({ side, send, disabled = false, doubleTap = false }: { side: 'left' | 'right'; send: Send; disabled?: boolean; doubleTap?: boolean }) {
   const base = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLDivElement>(null);
   const pointer = useRef<number | null>(null);
@@ -178,6 +181,23 @@ function Stick({ side, send, disabled = false }: { side: 'left' | 'right'; send:
   const axes = side === 'left' ? (['left_x', 'left_y'] as const) : (['right_x', 'right_y'] as const);
   const sendRef = useLatest(send);
   const disabledRef = useLatest(disabled);
+  const lockName: L3R3Name = side === 'left' ? 'l3' : 'r3';
+  const [locked, setLocked] = useState(false);
+  const lockedRef = useRef(false);
+  const tap = useRef(createDoubleTap());
+  const setLock = (next: boolean) => {
+    if (lockedRef.current === next) return;
+    lockedRef.current = next;
+    setLocked(next);
+    sendRef.current({ type: 'button', name: lockName, pressed: next });
+  };
+  /** Distância do dedo ao centro, em raios do analógico. */
+  function distance(clientX: number, clientY: number) {
+    const r = base.current?.getBoundingClientRect();
+    if (!r) return Infinity;
+    const radius = r.width / 2;
+    return Math.hypot(clientX - (r.left + radius), clientY - (r.top + radius)) / radius;
+  }
   function move(clientX: number, clientY: number) {
     if (disabledRef.current) return;
     const el = base.current;
@@ -202,22 +222,39 @@ function Stick({ side, send, disabled = false }: { side: 'left' | 'right'; send:
     sendRef.current({ type: 'axis', name: axes[0], value: 0 });
     sendRef.current({ type: 'axis', name: axes[1], value: 0 });
   }
+  // Reset (perda de foco, queda, tela cheia) e fim da sessão soltam o analógico, a trava e o primeiro toque pendente.
+  function reset() {
+    release();
+    tap.current.cancel();
+    setLock(false);
+  }
   useEffect(() => {
-    if (disabled) release();
+    if (disabled) reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [disabled]);
   useEffect(() => {
-    window.addEventListener('locaplay-input-reset', release);
-    return () => { window.removeEventListener('locaplay-input-reset', release); release(); };
+    window.addEventListener('locaplay-input-reset', reset);
+    return () => { window.removeEventListener('locaplay-input-reset', reset); reset(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [side]);
-  const releasePointer = (id: number) => { if (pointer.current === id) release(); };
+  }, [side, doubleTap]);
+  const releasePointer = (id: number) => { if (pointer.current === id) { tap.current.cancel(); release(); } };
+  const finishPointer = (e: React.PointerEvent) => {
+    if (pointer.current !== e.pointerId) return;
+    tap.current.move(distance(e.clientX, e.clientY));
+    const double = tap.current.up(performance.now());
+    release();
+    if (!double || !doubleTap || disabledRef.current) return;
+    const next = !lockedRef.current;
+    setLock(next);
+    navigator.vibrate?.(next ? [15, 60, 15] : 15);
+  };
   return (
-    <div ref={base} className={`tg-stick tg-stick-${side}`} role="group" aria-roledescription="analógico virtual" aria-label={`Analógico ${side === 'left' ? 'esquerdo' : 'direito'}`} aria-disabled={disabled || undefined}
-      onPointerDown={(e) => { e.preventDefault(); if (disabled || pointer.current !== null) return; pointer.current = e.pointerId; e.currentTarget.setPointerCapture(e.pointerId); move(e.clientX, e.clientY); }}
-      onPointerMove={(e) => { if (!disabled && pointer.current === e.pointerId && e.currentTarget.hasPointerCapture(e.pointerId)) move(e.clientX, e.clientY); }}
-      onPointerUp={(e) => releasePointer(e.pointerId)} onPointerCancel={(e) => releasePointer(e.pointerId)} onLostPointerCapture={(e) => releasePointer(e.pointerId)}>
+    <div ref={base} className={`tg-stick tg-stick-${side}${locked ? ' tg-stick-locked' : ''}`} role="group" aria-roledescription="analógico virtual" aria-label={`Analógico ${side === 'left' ? 'esquerdo' : 'direito'}`} aria-disabled={disabled || undefined}
+      onPointerDown={(e) => { e.preventDefault(); if (disabled || pointer.current !== null) return; pointer.current = e.pointerId; e.currentTarget.setPointerCapture(e.pointerId); tap.current.down(performance.now(), distance(e.clientX, e.clientY)); move(e.clientX, e.clientY); }}
+      onPointerMove={(e) => { if (!disabled && pointer.current === e.pointerId && e.currentTarget.hasPointerCapture(e.pointerId)) { tap.current.move(distance(e.clientX, e.clientY)); move(e.clientX, e.clientY); } }}
+      onPointerUp={finishPointer} onPointerCancel={(e) => releasePointer(e.pointerId)} onLostPointerCapture={(e) => releasePointer(e.pointerId)}>
       <div ref={knob} className="tg-knob" />
+      <span className="tg-lock-badge" role="status">{locked && <><Lock size={11} aria-hidden />{lockName.toUpperCase()} travado</>}</span>
     </div>
   );
 }
@@ -228,6 +265,7 @@ export default function TouchGamepad({
   muted = true,
   onToggleSound,
   onClose,
+  touchDevice = false,
 }: {
   send: Send;
   disabled?: boolean;
@@ -235,9 +273,13 @@ export default function TouchGamepad({
   muted?: boolean;
   onToggleSound?: () => void;
   onClose?: () => void;
+  /** Celular/tablet. No computador o controle na tela continua só com os botões L3/R3. */
+  touchDevice?: boolean;
 }) {
   const [modes, setModes] = useState<L3R3Modes>(DEFAULT_L3R3_MODES);
-  const [help, setHelp] = useState(false);
+  const [panel, setPanel] = useState<'help' | 'options' | null>(null);
+  const preference = useL3R3Input();
+  const doubleTap = touchDevice && preference === 'doubletap';
 
   useEffect(() => {
     setModes(loadL3R3Modes());
@@ -279,35 +321,44 @@ export default function TouchGamepad({
         <Btn name="cross" label="✕" className="tg-cross" send={send} disabled={disabled} />
       </div>
       <div className="tg-stick-unit tg-stick-unit-left">
-        <Stick side="left" send={send} disabled={disabled} />
-        <L3R3Btn name="l3" label="L3" mode={modes.l3} onToggleMode={() => toggleMode('l3')} send={send} disabled={disabled} />
+        <Stick side="left" send={send} disabled={disabled} doubleTap={doubleTap} />
+        {!doubleTap && <L3R3Btn name="l3" label="L3" mode={modes.l3} onToggleMode={() => toggleMode('l3')} send={send} disabled={disabled} />}
       </div>
       <div className="tg-stick-unit tg-stick-unit-right">
-        <L3R3Btn name="r3" label="R3" mode={modes.r3} onToggleMode={() => toggleMode('r3')} send={send} disabled={disabled} />
-        <Stick side="right" send={send} disabled={disabled} />
+        {!doubleTap && <L3R3Btn name="r3" label="R3" mode={modes.r3} onToggleMode={() => toggleMode('r3')} send={send} disabled={disabled} />}
+        <Stick side="right" send={send} disabled={disabled} doubleTap={doubleTap} />
       </div>
-      {help && <div className="tg-help" role="dialog" aria-label="Como usar o controle na tela" onPointerDown={(e) => e.stopPropagation()}>
+      {panel === 'options' && <div className="tg-help" role="dialog" aria-label="Opções do controle" onPointerDown={(e) => e.stopPropagation()}>
+        <L3R3Picker />
+        <button type="button" className="tg-help-close" onClick={() => setPanel(null)}>Pronto</button>
+      </div>}
+      {panel === 'help' && <div className="tg-help" role="dialog" aria-label="Como usar o controle na tela" onPointerDown={(e) => e.stopPropagation()}>
         <p><b>Analógico</b>: toque e arraste. Quanto mais longe do centro, mais forte o movimento. Esquerdo = andar; direito = câmera.</p>
-        <p><b>L3 / R3</b>: é apertar o analógico (clicar). Toque no botão L3 (esquerdo) ou R3 (direito). No PC são as teclas C e V.</p>
-        <p><b>SEG / ALT</b> (embaixo de L3/R3): SEG aperta só enquanto você segura o botão; ALT liga ao tocar e desliga no próximo toque (bom para correr).</p>
+        {doubleTap ? <p><b>L3 / R3</b>: é apertar o analógico (clicar). Toque duas vezes rápido no centro do analógico para travar (esquerdo = L3, direito = R3) e mais duas para soltar. Na engrenagem dá para trocar por botões.</p> : <>
+          <p><b>L3 / R3</b>: é apertar o analógico (clicar). Toque no botão L3 (esquerdo) ou R3 (direito). No PC são as teclas C e V.</p>
+          <p><b>SEG / ALT</b> (embaixo de L3/R3): SEG aperta só enquanto você segura o botão; ALT liga ao tocar e desliga no próximo toque (bom para correr).</p>
+        </>}
         <p><b>OPTIONS</b> (barra de baixo): abre o menu do jogo, para pausar ou sair da partida.</p>
-        <button type="button" className="tg-help-close" onClick={() => setHelp(false)}>Entendi</button>
+        <button type="button" className="tg-help-close" onClick={() => setPanel(null)}>Entendi</button>
       </div>}
       <div className="tg-bar">
         {/* Sem este botão o jogador no celular não abre o menu do jogo (pausar, sair da partida). */}
         <Btn name="options" label="OPTIONS" title="Options (menu do jogo)" className="tg-bar-btn tg-options" send={send} disabled={disabled} />
-        <button type="button" className={`tg-bar-btn${help ? ' tg-bar-btn-on' : ''}`} aria-label="Ajuda do controle" aria-expanded={help}
-          onClick={() => setHelp((v) => !v)} onContextMenu={(e) => e.preventDefault()}><HelpCircle size={16} aria-hidden /></button>
+        <button type="button" className={`tg-bar-btn${panel === 'help' ? ' tg-bar-btn-on' : ''}`} aria-label="Ajuda do controle" aria-expanded={panel === 'help'}
+          onClick={() => setPanel((v) => v === 'help' ? null : 'help')} onContextMenu={(e) => e.preventDefault()}><HelpCircle size={16} aria-hidden /></button>
         <button
           type="button"
-          className={`tg-bar-btn${muted ? '' : ' tg-bar-btn-on'}`}
+          className={`tg-bar-btn tg-sound${muted ? '' : ' tg-bar-btn-on'}`}
           aria-label={muted ? 'Ativar som' : 'Silenciar som'}
           aria-pressed={!muted}
           onClick={onToggleSound}
           onContextMenu={(e) => e.preventDefault()}
         >
           {muted ? <VolumeX size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />}
+          {muted && touchDevice && <span aria-hidden>Ativar som</span>}
         </button>
+        {touchDevice && <button type="button" className={`tg-bar-btn${panel === 'options' ? ' tg-bar-btn-on' : ''}`} aria-label="Opções do controle" aria-expanded={panel === 'options'}
+          onClick={() => setPanel((v) => v === 'options' ? null : 'options')} onContextMenu={(e) => e.preventDefault()}><Settings size={16} aria-hidden /></button>}
         <button
           type="button"
           className="tg-bar-btn"

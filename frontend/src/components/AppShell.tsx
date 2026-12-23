@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useAuth, isStaff } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
+import { useTouchDevice } from '@/lib/touch-prefs';
 import Toaster from '@/components/Toaster';
 import LogoIcon from '@/components/LogoIcon';
 import TestModeNotice from '@/components/TestModeNotice';
@@ -89,6 +90,7 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
   const router = useRouter();
   const { me, logout } = useAuth();
   const features = useFeatures();
+  const touchDevice = useTouchDevice();
   // No catálogo filtrado por disponibilidade, quem fica marcado é "Disponíveis", não "Catálogo".
   const onAvailable = available && path === '/jogos';
   const link = (i: { href: string; label: string; icon: typeof Home; also?: string[] }) => {
@@ -120,7 +122,7 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
         <div className="side-bottom">
           <div className="side-divider" />
           {link({ href: '/configuracoes', label: 'Configurações', icon: Settings })}
-          {features?.controls_menu_enabled && link({ href: '/controles', label: 'Teclado e mouse', icon: Keyboard })}
+          {(features?.controls_menu_enabled || touchDevice) && link({ href: '/controles', label: 'Teclado e mouse', icon: Keyboard })}
           {me && (
             <a href="#sair" aria-label="Sair" title={collapsed ? 'Sair' : undefined}
               onClick={async (e) => { e.preventDefault(); await logout(); onNavigate(); router.push('/'); }}>

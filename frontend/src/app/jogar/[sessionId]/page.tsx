@@ -610,6 +610,7 @@ function Player() {
                   shareOn={shareOn}
                   muted={muted}
                   onToggleSound={toggleSound}
+                  touchDevice={isMobile}
                   onClose={mobileFull ? fullScreen : () => { resetWebRtcControls(sessionId); window.dispatchEvent(new Event('locaplay-input-reset')); setTouchMode(false); }}
                 />
               )}

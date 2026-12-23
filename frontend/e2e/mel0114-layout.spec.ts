@@ -3,6 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 async function openTouchSession(page: Page) {
   await page.addInitScript(() => {
     sessionStorage.setItem('lp_input_sess-1', 'tok-e2e');
+    // Card 514: o padrão no celular é o duplo toque; estes testes cobrem o modo A (botões L3/R3).
+    localStorage.setItem('tg-l3r3-input', 'buttons');
   });
 
   await page.route('**/api/**', (route) => {
