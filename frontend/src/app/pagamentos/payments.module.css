@@ -20,6 +20,11 @@
 .scroll tbody tr { height: var(--payment-height); }
 .method { display: flex; align-items: center; gap: 8px; }
 
+/* R37: alvos de 44 px no celular. */
+@media (max-width: 760px) {
+  .filters input, .filters select { min-height: 44px; }
+}
+
 /* no computador os campos seguem na grade do formulário; no celular ficam recolhidos */
 .extra { display: contents; }
 .filters .toggle { display: none; }

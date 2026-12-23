@@ -74,3 +74,9 @@
   .during { grid-column: 2; }
   .mouse { grid-column: 3 / 5; }
 }
+
+/* R37: alvos de 44 px no celular. */
+@media (max-width: 760px) {
+  .range, .mouseCol select { height: 44px; }
+  .groups label:has(> input[type='checkbox']) { min-height: 44px; }
+}
