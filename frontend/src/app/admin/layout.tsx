@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import {
   Bell, Bot, CalendarDays, FlaskConical, ClipboardList, CreditCard, FileCheck, Gamepad2, Headphones,
   ChevronDown, LayoutDashboard, ListOrdered, Menu, Monitor, Network,
-  ListChecks, Megaphone, Radio, Server, Settings2, Shield, Star, SlidersHorizontal, Tags, UserCheck, Users, type LucideIcon,
+  ListChecks, Megaphone, Wrench, Radio, Server, Settings2, Shield, Star, SlidersHorizontal, Tags, UserCheck, Users, type LucideIcon,
 } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import AdminPopups from '@/components/admin/AdminPopups';
@@ -28,6 +28,7 @@ const SECTIONS: [string, string, string][] = [
   ['roteiros', 'Roteiros de abertura', 'operator'], ['simulador-pagamentos', 'Simulador de pagamentos', 'admin'],
   ['streamers', 'Streamers', 'admin'],
   ['ia', 'Assistente de IA', 'superadmin'],
+  ['sistema', 'Manutenção e banco', 'superadmin'],
 ];
 // Ficam soltas no topo do menu; as demais entram no grupo do seu assunto.
 const PINNED = ['', 'consoles'];
@@ -37,7 +38,7 @@ const GROUPS: [string, string[]][] = [
   ['Catálogo', ['jogos', 'precos']],
   ['Financeiro', ['financeiro', 'streamers', 'repasses', 'simulador-pagamentos']],
   ['Atendimento', ['suporte', 'avaliacoes', 'lgpd']],
-  ['Sistema', ['usuarios', 'parametros', 'configuracoes', 'notificacoes', 'auditoria', 'ia']],
+  ['Sistema', ['sistema', 'usuarios', 'parametros', 'configuracoes', 'notificacoes', 'auditoria', 'ia']],
 ];
 // Telas que seguem a permissão de outro menu (a API de streamers exige o menu Financeiro).
 const MENU_KEY: Record<string, string> = { streamers: 'financeiro' };
@@ -49,7 +50,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   jogos: Gamepad2, agenda: CalendarDays, agentes: Server, precos: Tags, filas: ListOrdered,
   reservas: ClipboardList, sessoes: Monitor, transmissoes: Radio, financeiro: CreditCard,
   usuarios: Users, notificacoes: Bell, suporte: Headphones, avaliacoes: Star, lgpd: Shield,
-  auditoria: FileCheck, parametros: SlidersHorizontal, configuracoes: Settings2, aprovacoes: UserCheck, repasses: CreditCard, roteiros: ListChecks, 'simulador-pagamentos': FlaskConical, ia: Bot, streamers: Megaphone,
+  auditoria: FileCheck, parametros: SlidersHorizontal, configuracoes: Settings2, aprovacoes: UserCheck, repasses: CreditCard, roteiros: ListChecks, 'simulador-pagamentos': FlaskConical, ia: Bot, streamers: Megaphone, sistema: Wrench,
 };
 
 function Guard({ children }: { children: React.ReactNode }) {
