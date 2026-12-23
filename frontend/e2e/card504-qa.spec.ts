@@ -53,6 +53,7 @@ test('A4: o teste de conexão só libera depois de confirmar como deixar o conso
 for (const [name, pix, detections, enabled] of [
   ['sem Pix fica desabilitado', false, recognized, false],
   ['sem jogo reconhecido fica desabilitado', true, { ...recognized, missing: 1, unsent: 0 }, false],
+  ['com 1 reconhecido e 1 não reconhecido habilita', true, { ...recognized, missing: 1, total: 2 }, true],
   ['com Pix e jogo reconhecido habilita', true, recognized, true],
 ] as const) {
   test(`A5: enviar reconhecimento ${name}`, async ({ page }) => {
