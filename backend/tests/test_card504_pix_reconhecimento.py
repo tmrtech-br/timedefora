@@ -67,3 +67,9 @@ def test_um_jogo_reconhecido_basta_e_so_ele_e_enviado(world, freeze):
     assert accepted.json()['submitted'] == 1
     games = admin.get('/admin/owner-reviews/detections').json()[0]['games']
     assert [g['game_id'] for g in games] == [gid]
+
+    # Publicar também pede um só: o jogo sem reconhecimento fica oculto, sem bloquear.
+    assert admin.post(f'/admin/consoles/{cid}/launch-scripts/{gid}/review', json={'approve': True}).status_code == 200
+    assert api.get(f'/owner/consoles/{cid}/review').json()['publication_games']['offered_count'] == 1
+    published = api.post(f'/owner/consoles/{cid}/publish')
+    assert published.status_code == 200 and published.json()['is_published'] is True, published.text

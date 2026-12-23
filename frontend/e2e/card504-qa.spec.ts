@@ -74,3 +74,17 @@ test('A6: aviso da chave Pix fica embaixo do botão de envio', async ({ page }) 
   const warning = await page.getByText('Cadastre sua chave Pix para publicar.').boundingBox();
   expect(warning!.y).toBeGreaterThan(send!.y + send!.height - 1);
 });
+
+test('publicar pede só um jogo com reconhecimento aprovado', async ({ page }) => {
+  await mock(page, { draftStep: 8, review: { ...approved, tests_validated: true, pending_windows: [],
+    network: { download_mbps: 100, upload_mbps: 50, latency_ms: 10, tested_at: '2026-12-20T00:00:00Z', min_download_mbps: 50, min_upload_mbps: 15, passed: true },
+    detections: { missing: 1, submitted: 0, unsent: 0, approved: 1, total: 2 },
+    publication_games: { offered_count: 1, excluded_games: [{ game_id: 'g2', title: 'Outro jogo' }] } } });
+  await page.route(`**/api/owner/consoles/${CONSOLE}/diagnostics`, (route) => route.fulfill({ json: { run: null,
+    validation: { validated_at: '2026-12-20T00:00:00Z', connection_status: 'online', method: 'simulated' } } }));
+  await open(page);
+  await tab(page, 'Detectar jogo').click();
+  // Com o PlayStation App exigido, o vínculo Cloud ativo faz parte da publicação.
+  await expect(page.getByText('Ao menos um jogo com reconhecimento aprovado', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Publicar para aluguel' })).toBeEnabled();
+});
