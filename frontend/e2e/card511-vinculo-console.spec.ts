@@ -1,6 +1,7 @@
 // Card 511 — console novo começa sem vínculo; conta PSN desativada não aparece como concluída. API sempre mockada.
 import { expect, type Page, test } from '@playwright/test';
 import { installMockApi, makeUserSession } from './fixtures/mockApi';
+import { CONSOLE, mock as mockCard504, open, tab } from './helpers/card504';
 import { continueOwnerRegistration } from './helpers/ownerActions';
 
 const consoleRow = { id: 'c1', code: 'PS5-NOVO', name: 'PS5 novo', platform_code: 'PS5', status: 'unconfigured', review_status: 'draft',
@@ -73,4 +74,29 @@ test('admin: conta desativada não aparece como vinculada; superadmin mantém Re
   await expect(row).not.toContainText('Concluída');
   await expect(row.getByRole('button', { name: 'Reativar' })).toBeVisible();
   await shot(page, 'card511-admin');
+});
+
+test('publicar com o console ocupado avisa em linguagem simples e deixa tentar de novo', async ({ page }) => {
+  const message = 'O console ainda está finalizando o que fazia antes. Aguarde 3 segundos e tente novamente.';
+  await mockCard504(page, { draftStep: 8, review: { status: 'approved', approved_at: '2026-12-01T00:00:00Z', is_published: false,
+    tests_validated: true, pending_windows: [],
+    network: { download_mbps: 100, upload_mbps: 50, latency_ms: 10, tested_at: '2026-12-20T00:00:00Z', min_download_mbps: 50, min_upload_mbps: 15, passed: true },
+    detections: { missing: 0, submitted: 0, unsent: 0, approved: 1, total: 1 }, publication_games: { offered_count: 1, excluded_games: [] } } });
+  await page.route(`**/api/owner/consoles/${CONSOLE}/diagnostics`, (route) => route.fulfill({ json: { run: null,
+    validation: { validated_at: '2026-12-20T00:00:00Z', connection_status: 'online', method: 'simulated' } } }));
+  let attempts = 0;
+  await page.route(`**/api/owner/consoles/${CONSOLE}/publish`, (route) => (++attempts === 1
+    ? route.fulfill({ status: 409, json: { code: 'operation_busy', detail: message, retry_after: 3 } })
+    : route.fulfill({ json: { is_published: true } })));
+  await open(page);
+  await tab(page, 'Detectar jogo').click();
+  await page.getByRole('button', { name: 'Publicar para aluguel' }).click();
+  await expect(page.getByText(message)).toBeVisible();
+  const retry = page.getByRole('button', { name: /Tentar novamente/ });
+  await expect(retry).toBeDisabled();
+  await shot(page, 'card511-ocupado');
+  await expect(retry).toBeEnabled({ timeout: 8000 });
+  await retry.click();
+  await expect(page.getByText(message)).toHaveCount(0);
+  expect(attempts).toBe(2);
 });

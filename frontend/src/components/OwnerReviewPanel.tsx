@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, CircleDashed, Download, Gauge, RefreshCw, Rocket, Send, ShieldCheck, Upload, Wifi, XCircle } from 'lucide-react';
 import { CONSOLE_TESTS, ProgressModal } from '@/components/admin/ProgressModal';
 import { Alert, StatusPill } from '@/components/ui';
-import { post } from '@/lib/api';
+import { ApiError, post } from '@/lib/api';
 import { dateTime, duration, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useFeatures } from '@/lib/features';
@@ -398,6 +398,23 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   const conn = useApi<{ current: ConnectionSettings | null; pending: ConnectionSettings | null }>(
     phase !== 'publish' ? `/owner/consoles/${consoleId}/connection-settings` : null, 15000);
   const { run, msg, busy } = useAction();
+  const [waiting, setWaiting] = useState<{ message: string; seconds: number } | null>(null);
+  useEffect(() => {
+    if (!waiting || waiting.seconds <= 0) return;
+    const timer = setTimeout(() => setWaiting({ ...waiting, seconds: waiting.seconds - 1 }), 1000);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  const publish = () => run(async () => {
+    setWaiting(null);
+    try {
+      await post(`/owner/consoles/${consoleId}/publish`);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'operation_busy') throw error;
+      setWaiting({ message: error.message, seconds: Number(error.data.retry_after) || 10 });
+      return;
+    }
+    onPublished?.();
+  });
   const r = review.data;
   const diag = useApi<DiagState>(phase !== 'review' && r?.approved_at ? `/owner/consoles/${consoleId}/diagnostics` : null, 15000);   // publicar exige testes ok
   const validated = !!diag.data?.validation?.validated_at;
@@ -503,12 +520,19 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
             <Send size={16} aria-hidden /> Enviar reconhecimento para aprovação</button>}
         {phase === 'publish' && r.approved_at && !r.is_published && <button className="btn orange" disabled={busy || !canPublish}
           title={canPublish ? undefined : 'Conclua os itens da lista acima'}
-          onClick={() => run(async () => {
-            await post(`/owner/consoles/${consoleId}/publish`);
-            onPublished?.();
-          })}><Rocket size={16} aria-hidden /> Publicar para aluguel</button>}
+          onClick={() => void publish()}><Rocket size={16} aria-hidden /> Publicar para aluguel</button>}
         {phase === 'publish' && r.is_published && <button className="btn" disabled={busy} onClick={() => act('unpublish', 'Console fora do ar para novas reservas.')}>Tirar do ar</button>}
       </div>
+      {phase === 'publish' && !r.is_published && waiting && (
+        <Alert inline kind="warn">
+          <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span>{waiting.message}</span>
+            <button type="button" className="btn sm primary" disabled={busy || waiting.seconds > 0} onClick={() => void publish()}>
+              {waiting.seconds > 0 ? `Tentar novamente em ${waiting.seconds} s` : 'Tentar novamente'}
+            </button>
+          </div>
+        </Alert>
+      )}
       {phase === 'publish' && r.approved_at && !r.is_published && !payout.loading && !payout.error && !hasPix && (
         <Alert inline kind="warn">
           <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
