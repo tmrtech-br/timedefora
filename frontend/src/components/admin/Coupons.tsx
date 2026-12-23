@@ -1,4 +1,5 @@
 'use client';
+import { BusyButton } from '@/components/busy/Busy';
 import { useState } from 'react';
 import { Field, Modal, Switch } from '@/components/ui';
 import { patch, post } from '@/lib/api';
@@ -161,7 +162,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
         <p className="small muted">{seesMoney && <>{discount(edit.coupon)} de desconto · </>}{game(edit.coupon.game_id)}{edit.coupon.min_minutes ? ` · mínimo de ${edit.coupon.min_minutes} min` : ''}. Código, desconto e jogo não mudam: para outro desconto, crie um novo cupom. Reservas já feitas mantêm o preço.</p>
         <Switch label="Cupom ativado" checked={edit.active} onChange={(active) => setEdit({ ...edit, active })} />
         <LimitFields form={edit} onChange={setEdit} perUserLocked={!edit.coupon.state} errors={limitErrors(edit, edit.valid_until !== toLocalInput(edit.coupon.valid_until))} />
-        <button className="btn primary" disabled={editing.busy} aria-busy={editing.busy} onClick={save}>{editing.busy ? 'Salvando…' : 'Salvar alterações'}</button>
+        <BusyButton className="btn primary" busy={editing.busy} busyLabel="Salvando…" disabled={editing.busy} onClick={save}>Salvar alterações</BusyButton>
       </div></Modal>}
     </section>
   );

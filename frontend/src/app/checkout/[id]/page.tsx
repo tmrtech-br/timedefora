@@ -10,6 +10,7 @@ import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/c
 import StatusPanel from '@/components/StatusPanel';
 import { DirectTestNotice, useDirectTest } from '@/components/DirectTest';
 import { useConfirm } from '@/components/admin/common';
+import { BusyOverlay } from '@/components/busy/Busy';
 import { Alert, ErrorBox, ModalShell, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
@@ -44,6 +45,7 @@ function Checkout() {
   }>(`/reservations/${id}`, 5000);
   const now = useServerClock(r?.server_time);
   const [busy, setBusy] = useState(false);
+  const [paying, setPaying] = useState<'pix' | 'card' | null>(null);
   const [err, setErr] = useState('');
   const [netStatus, setNetStatus] = useState<NetworkTestStatus>('idle');
   const [netResult, setNetResult] = useState<NetworkTestResult | null>(null);
@@ -78,7 +80,7 @@ function Checkout() {
       if (!proceed) return;
     }
     const consentVersion = r?.connection_policy?.version;   // clicar em pagar é o aceite
-    setBusy(true); setErr('');
+    setBusy(true); setPaying(method); setErr('');
     try {
       const res = await post<{ checkout_url?: string; free?: boolean; simulated?: boolean }>(`/reservations/${id}/checkout`, {
         method, ...(direct.proof.current ? { direct_proof: direct.proof.current } : {}),
@@ -98,7 +100,7 @@ function Checkout() {
       if (e instanceof ApiError && e.code === 'direct_connection_required') void direct.run();
       setErr(e instanceof ApiError ? e.message : 'Erro ao iniciar pagamento.'); reload();
     }
-    finally { setBusy(false); }
+    finally { setBusy(false); setPaying(null); }
   }
   async function cancel() {
     const confirmed = await sure({
@@ -201,6 +203,9 @@ function Checkout() {
       {testWindow}
       {termsOpen && r.connection_policy && <ConnectionTerms policy={r.connection_policy} onClose={() => setTermsOpen(false)} />}
       {confirmation}
+      <BusyOverlay level={3} active={paying !== null} title="Iniciando o pagamento"
+        message={paying === 'card' ? 'Abrindo o pagamento com cartão…' : 'Gerando a cobrança Pix…'}
+        stalledMessage="O pedido de pagamento continua em andamento. Confira em Minhas sessões antes de pagar de novo." />
     </div>
   );
 }

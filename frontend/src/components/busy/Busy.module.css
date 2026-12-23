@@ -1,0 +1,28 @@
+/* Card 506: carregamento em três níveis, só com tokens do design system. */
+.spinner { width: 16px; height: 16px; flex-shrink: 0; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-top-color: currentColor; animation: spin .8s linear infinite; }
+.body { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.ring { position: relative; display: grid; place-items: center; width: 72px; height: 72px; }
+.ring::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 3px solid var(--line);
+  border-top-color: var(--purple); animation: spin 1s linear infinite; }
+.logo { width: 40px; height: 40px; }
+.message { margin: 0; color: var(--muted); }
+.bar { width: 100%; height: 4px; overflow: hidden; border-radius: 4px; background: var(--line); }
+.bar i { display: block; width: 40%; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--purple), var(--amber));
+  animation: slide 1.4s ease-in-out infinite; }
+.slow { margin: 0; color: var(--amber); font-size: 13px; }
+.cancel { min-height: 44px; }
+.floating { position: fixed; z-index: 80; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(320px, calc(100vw - 32px));
+  text-align: center; }
+.released { position: fixed; z-index: 80; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(420px, calc(100vw - 32px));
+  display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; border-color: var(--amber); }
+:global(.modal-shell):has(.body) { width: min(360px, calc(100vw - 32px)); text-align: center; }
+:global(.modal-shell):has(.body) > :global(.spread) { justify-content: center; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .ring::before { animation-duration: 3s; }
+  .bar i { width: 100%; opacity: .6; animation: none; }
+}

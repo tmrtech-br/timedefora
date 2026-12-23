@@ -13,6 +13,7 @@ import PublicStreamCard from '@/components/PublicStreamCard';
 import NowAvailability, { type NowStatus } from '@/components/NowAvailability';
 import { Alert, Field, Skeleton, Switch } from '@/components/ui';
 import { toast } from '@/components/Toaster';
+import { BusyOverlay } from '@/components/busy/Busy';
 import { ApiError, del, get, post, put, safeErrorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi, useServerClock } from '@/lib/hooks';
@@ -67,6 +68,7 @@ export default function GamePage() {
   const [favBusy, setFavBusy] = useState(false);
   const [failedArt, setFailedArt] = useState<string[]>([]);
   const [confirmAdult, setConfirmAdult] = useState(false);
+  const [reserving, setReserving] = useState(false);
   const [fullText, setFullText] = useState(false);
   useEffect(() => { if (g) setFav(g.is_favorite); }, [g]);
   const now = useServerClock(g?.availability.server_time);
@@ -138,7 +140,7 @@ export default function GamePage() {
     if (!mode || !quote?.available) return;
     if (!me) return router.push(`/entrar?proximo=/jogos/${slug}`);
     if (!me.email_verified) return router.push('/verificar-email');
-    setBusy(true); setErr('');
+    setBusy(true); setReserving(true); setErr('');
     try {
       const body: Record<string, unknown> = { game_id: g!.id, minutes: selectedMinutes, mode, accept_policy: true, coupon_code: coupon || null };
       if (mode === 'scheduled') body.start_at = new Date(startLocal + ':00-03:00').toISOString();
@@ -146,7 +148,7 @@ export default function GamePage() {
       const r = await post<Reservation>('/reservations', body);
       router.push(`/checkout/${r.id}`);
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro ao reservar.'); reload(); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setReserving(false); }
   }
   async function toggleFav() {
     if (!me) return router.push(`/entrar?proximo=/jogos/${slug}`);
@@ -376,6 +378,7 @@ export default function GamePage() {
             {showPolicy && g.cancellation_policy && <PolicyConsent key={g.cancellation_policy.version}
               policy={g.cancellation_policy} action="Reservar e ir para o pagamento" onClose={() => setShowPolicy(false)}
               onConfirm={() => { setShowPolicy(false); void reserve(); }} />}
+            <BusyOverlay level={3} active={reserving} title="Confirmando a reserva" message="Criando sua reserva…" />
           </div>
         </section>
 
