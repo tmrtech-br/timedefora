@@ -7,3 +7,8 @@ const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'src', file), 
 const page = () => read('app/pagamentos/page.tsx');
 
 test('R32: cartões no tablet', () => assert.match(read('app/pagamentos/payments.module.css'), /min-width: 701px\) and \(max-width: 1100px/));
+
+test('R17: erro fixo no lugar da lista', () => {
+  assert.match(page(), /<BlockError what="os pagamentos"/);
+  assert.doesNotMatch(page(), /ErrorBox/);
+});

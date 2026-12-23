@@ -1,7 +1,7 @@
 ﻿'use client';
 import { useState, type FormEvent } from 'react';
 import RequireAuth from '@/components/RequireAuth';
-import { Empty, ErrorBox, PageHeader, Skeleton, StatusPill } from '@/components/ui';
+import { BlockError, Empty, PageHeader, Skeleton, StatusPill } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import DateFilter from '@/components/DateFilter';
 import { dateTime, moneyWithCents, PAYMENT_STATUS } from '@/lib/format';
@@ -59,7 +59,7 @@ function Pagamentos() {
         </div>
       </form>
 
-      <ErrorBox error={error} onRetry={reload} />
+      <BlockError what="os pagamentos" error={error} onRetry={reload} />
       {loading ? <Skeleton h={160} /> : !error && (data?.length ? (
         <div key={query} className={`card table-wrap max10 ${styles.scroll} ${table.cards}`} tabIndex={0} role="region" aria-label="Tabela de pagamentos">
           <table className="table" role="table">
