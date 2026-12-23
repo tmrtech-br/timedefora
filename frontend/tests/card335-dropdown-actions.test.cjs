@@ -232,6 +232,7 @@ function loadPeopleRoleHelpers() {
     '@/lib/hooks': { useApi: () => ({ data: null, error: null, reload: async () => {}, setData: noop }) },
     '@/lib/format': { dateTime: () => '', DATA_REQUEST_STATUS: {}, TICKET_CATEGORY: {}, TICKET_STATUS: {} },
     '@/lib/permissionsLabels': { permissionLabel: (x) => x },
+    '@/components/ImpedimentList': { default: noop },
     './common': {
       DataTable: noop,
       DropdownActions: noop,

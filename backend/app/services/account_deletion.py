@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import STAFF_ROLES
 from ..core.errors import AppError, bad_request, conflict, not_found
-from . import auth, deletion_email, support_attachments
+from . import auth, consoles, deletion_email, support_attachments
 from .owner_payouts import TEST_ONLY_SETTLEMENT
 
 
@@ -58,18 +58,38 @@ def verify_identity(user_id: str, password: str, code: str) -> tuple[str, str | 
         return u['password_hash'], str(f['id']) if f else None
 
 
+# Reserva do próprio usuário ou em console dele (mesmo anterior à posse: o console sai junto na exclusão).
+RESERVATION_OF_USER = """(r.user_id=%s or r.owner_user_id=%s or r.console_id in
+    (select id from consoles where owner_user_id=%s and deleted_at is null))"""
+
+
+def _blocking_items(conn, code: str, user_id: str) -> list[dict]:
+    """Console, código, data e situação do que está marcado ou em andamento (sem dados do jogador)."""
+    if code == 'reservations':
+        query = f"""select c.name console, r.code, r.starts_at, r.status from reservations r
+            join consoles c on c.id=r.console_id
+            where {RESERVATION_OF_USER} and r.status in ('pending_payment','confirmed','active','needs_resolution')"""
+    else:
+        query = f"""select c.name console, r.code, r.starts_at, s.status from game_sessions s
+            join reservations r on r.id=s.reservation_id join consoles c on c.id=s.console_id
+            where {RESERVATION_OF_USER} and (s.status in ('ready','active') or s.agent_cleanup_pending or exists(
+                select 1 from session_connections sc where sc.session_id=s.id and sc.disconnected_at is null))"""
+    rows = all_(conn, query + ' order by r.starts_at limit 20', (user_id,) * 3)
+    return [{**row, 'starts_at': row['starts_at'].isoformat()} for row in rows]
+
+
 def impediments(conn, user_id: str) -> list[dict]:
     checks = [
-        ('reservations', 'Há reservas em andamento ou aguardando resolução.', '''select 1 from reservations
-            where (user_id=%s or owner_user_id=%s)
-              and status in ('pending_payment','confirmed','active','needs_resolution')'''),
-        ('sessions', 'Há sessão ou limpeza de sessão pendente.', '''select 1 from game_sessions s
+        ('reservations', 'Há reservas em andamento ou aguardando resolução.', f'''select 1 from reservations r
+            where {RESERVATION_OF_USER}
+              and r.status in ('pending_payment','confirmed','active','needs_resolution')'''),
+        ('sessions', 'Há sessão ou limpeza de sessão pendente.', f'''select 1 from game_sessions s
             join reservations r on r.id=s.reservation_id
-            where (s.user_id=%s or r.owner_user_id=%s)
+            where {RESERVATION_OF_USER}
               and (s.status in ('ready','active') or s.agent_cleanup_pending or exists(
                   select 1 from session_connections c where c.session_id=s.id and c.disconnected_at is null))'''),
-        ('preparations', 'Há preparação ou limpeza do console pendente.', '''select 1 from console_preparations p
-            join reservations r on r.id=p.reservation_id where (r.user_id=%s or r.owner_user_id=%s)
+        ('preparations', 'Há preparação ou limpeza do console pendente.', f'''select 1 from console_preparations p
+            join reservations r on r.id=p.reservation_id where {RESERVATION_OF_USER}
               and (p.status='pending' or p.attempt_until>clock_timestamp())'''),
         ('payments', 'Há cobrança em andamento ou contestação pendente.', '''select 1 from payments p
             join reservations r on r.id=p.reservation_id where (p.user_id=%s or r.owner_user_id=%s)
@@ -79,13 +99,11 @@ def impediments(conn, user_id: str) -> list[dict]:
             join reservations r on r.id=f.reservation_id join payments p on p.id=f.payment_id
             where (r.user_id=%s or r.owner_user_id=%s) and f.status in ('requested','processing','failed')
               and not (p.provider='simulated' or (p.provider='mercadopago' and coalesce(p.provider_environment='test',false)))'''),
-        ('holds', 'Há ocupação de reserva pendente.', '''select 1 from reservation_holds h
-            join reservations r on r.id=h.reservation_id where (r.user_id=%s or r.owner_user_id=%s)
+        ('holds', 'Há ocupação de reserva pendente.', f'''select 1 from reservation_holds h
+            join reservations r on r.id=h.reservation_id where {RESERVATION_OF_USER}
               and h.released_at is null and h.expires_at>clock_timestamp()'''),
         ('leases', 'Há acesso operacional cuja limpeza ainda não foi confirmada.', '''select 1 from operational_leases
             where (owner_user_id=%s or requested_by=%s) and released_at is null'''),
-        ('published_consoles', 'Despublique seus consoles no desligamento assistido.', '''select 1 from consoles
-            where owner_user_id=%s and is_published and %s::uuid is not null'''),
         ('settlements', 'Há valores de repasse ainda não liquidados.', f'''select 1 from owner_settlements st
             where st.owner_user_id=%s and st.status in ('held','eligible') and %s::uuid is not null and not {TEST_ONLY_SETTLEMENT}'''),
         ('payouts', 'Há repasse ainda não pago.', f'''select 1 from owner_payouts po join owner_settlements st on st.id=po.settlement_id
@@ -108,7 +126,10 @@ def impediments(conn, user_id: str) -> list[dict]:
             where user_id=%s and status='sending' and %s::uuid is not null'''),
     ]
     out = [{'code': code, 'message': message} for code, message, query in checks
-           if one(conn, query + ' limit 1', (user_id, user_id))]
+           if one(conn, query + ' limit 1', (user_id,) * query.count('%s'))]
+    for block in out:
+        if block['code'] in ('reservations', 'sessions'):
+            block['items'] = _blocking_items(conn, block['code'], user_id)
     roles = {r['code'] for r in all_(conn, '''select r.code from role_assignments a join roles r on r.id=a.role_id
         where a.user_id=%s and a.revoked_at is null''', (user_id,))}
     if roles & STAFF_ROLES:
@@ -134,7 +155,9 @@ def eligibility(user_id: str) -> dict:
                                and confirmed_at is not null and disabled_at is null''', (user_id,)))
         request = one(conn, '''select id from data_subject_requests where user_id=%s and request_type='deletion'
                               and status in ('open','in_progress')''', (user_id,))
-    return {'eligible': not blocks, 'impediments': blocks, 'has_password': bool(u and u['password_hash']),
+        owned = [c['name'] for c in all_(conn, '''select name from consoles where owner_user_id=%s
+                                                  and deleted_at is null order by name''', (user_id,))]
+    return {'owned_consoles': owned, 'eligible': not blocks, 'impediments': blocks, 'has_password': bool(u and u['password_hash']),
             'mfa_required': mfa, 'retention_notice': RETENTION_NOTICE,
             'protocol': str(request['id']) if request else None}
 
@@ -197,6 +220,7 @@ def request_deletion(user_id: str, password: str, code: str, confirmed: bool, ke
         else:
             # Falha fecha toda a operação: HMAC precisa existir ANTES da troca de e-mail.
             deletion_email.reserve(conn, u['email'])
+            consoles.retire_owner_consoles(conn, user_id, 'Exclusão da conta pelo titular')
             _minimize(conn, u, d['id'])
             d = one(conn, '''update data_subject_requests set status='in_progress',execution_state='cleanup_pending',
                 details='',resolution=null where id=%s returning *''', (d['id'],))

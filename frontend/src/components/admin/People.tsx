@@ -9,7 +9,8 @@ import { Alert, Field, Modal, Switch } from '@/components/ui';
 import AdminHeader, { ExportButtons } from './AdminHeader';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { toast } from '@/components/Toaster';
-import { del, get, patch, post, put } from '@/lib/api';
+import { ApiError, del, get, patch, post, put } from '@/lib/api';
+import ImpedimentList, { type Impediment } from '@/components/ImpedimentList';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY, TICKET_STATUS } from '@/lib/format';
@@ -168,6 +169,7 @@ export function Users() {
   const isAdmin = Boolean(me?.roles.includes('admin') || sup);
   const [permissions, setPermissions] = useState<PermissionDocument & { userId: string; username: string }>();
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState<{ username: string; impediments: Impediment[] }>();
   const runForUser = (userId: string, fn: () => Promise<unknown>, ok?: string) => {
     setBusyUserId(userId);
     return run(fn, ok).finally(() => setBusyUserId((current) => (current === userId ? null : current)));
@@ -194,9 +196,20 @@ export function Users() {
     });
   };
   const removeUser = async (r: R) => {
+    const consoles = (r.owned_consoles as string[] | undefined) ?? [];
     const reason = await ask({ title: `Excluir ${String(r.username)}?`, label: 'Motivo da exclusão',
-      message: 'A conta perde o acesso e o histórico operacional é preservado.', danger: true, confirm: 'Excluir' });
-    if (reason) void runForUser(String(r.id), async () => { await del(`/admin/users/${r.id}`, { reason }); await list.reload(); }, 'Usuário excluído.');
+      message: <>A conta perde o acesso e o histórico operacional é preservado.
+        {consoles.length > 0 && <p><b>Serão retirados do ar e excluídos: {consoles.length} {consoles.length === 1 ? 'console' : 'consoles'}</b> ({consoles.join(', ')}).</p>}</>,
+      danger: true, confirm: 'Excluir' });
+    if (!reason) return;
+    void runForUser(String(r.id), async () => {
+      try { await del(`/admin/users/${r.id}`, { reason }); }
+      catch (e) {
+        if (e instanceof ApiError && e.code === 'user_in_use') setBlocked({ username: String(r.username), impediments: e.data.impediments as Impediment[] });
+        throw e;
+      }
+      await list.reload();
+    }, 'Usuário excluído.');
   };
   const changeRole = async (r: R, raw: string) => {
     await executeConfirmedRoleChange({
@@ -254,6 +267,13 @@ export function Users() {
       {sup && <PermissionProfiles />}
       {askDialog}
       {roleConfirmDialog}
+      {blocked && <Modal title={`Não foi possível excluir ${blocked.username}`} onClose={() => setBlocked(undefined)}>
+        <div className="stack">
+          <ImpedimentList impediments={blocked.impediments} />
+          <p className="small muted">Aguarde a conclusão ou, no console, use a manutenção com reembolso (ela encerra a sessão em andamento). Nada foi cancelado nem excluído.</p>
+          <button type="button" className="btn" onClick={() => setBlocked(undefined)}>Voltar</button>
+        </div>
+      </Modal>}
       {permissions && <Modal title={`Permissões de ${permissions.username}`} onClose={() => setPermissions(undefined)}>
         <form className="stack" onSubmit={(event) => {
           event.preventDefault();
