@@ -7,13 +7,13 @@ export const PAGE_SIZE = 20;
 /** Card 503 (A5): lista do painel em páginas, com o total. A API antiga (antes de reiniciar) ignora `paged` e
  *  devolve a lista cortada em `cap` itens: nesse caso as páginas são feitas aqui e `capped` avisa do corte.
  *  `local` faz, na lista inteira da API antiga, o filtro e a ordem que o servidor novo faz antes de paginar. */
-export function usePaged<T>(path: string, cap: number, intervalMs = 0, pageSize = PAGE_SIZE, local?: (rows: T[]) => T[]) {
+export function usePaged<T>(path: string | null, cap: number, intervalMs = 0, pageSize = PAGE_SIZE, local?: (rows: T[]) => T[]) {
   const [page, setPage] = useState(0);
   const [shownPath, setShownPath] = useState(path);
   // filtro novo volta para a primeira página, antes da busca
   if (shownPath !== path) { setShownPath(path); setPage(0); }
   const current = shownPath === path ? page : 0;
-  const res = useApi<T[] | { items: T[]; total: number }>(`${path}${path.includes('?') ? '&' : '?'}paged=true&page_size=${pageSize}&offset=${current * pageSize}`, intervalMs);
+  const res = useApi<T[] | { items: T[]; total: number }>(path === null ? null : `${path}${path.includes('?') ? '&' : '?'}paged=true&page_size=${pageSize}&offset=${current * pageSize}`, intervalMs);
   const legacy = Array.isArray(res.data) ? res.data : null;
   const answer = res.data && !Array.isArray(res.data) && Array.isArray(res.data.items) ? res.data : null;
   const whole = legacy && local ? local(legacy) : legacy;

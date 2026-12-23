@@ -10,7 +10,8 @@ import { ApiError, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { useAuth } from '@/lib/auth';
-import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
+import { useSeesMoney } from '@/lib/useSeesMoney';
+import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, moneyWithCents as money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
 import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
 import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, Pager, toLocalInput, type GridSort, useAction, useAsk, useConfirm, useDelete, sortRows } from './common';
 import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
@@ -80,6 +81,7 @@ export function Queues() {
 }
 
 export function Reservations() {
+  const seesMoney = useSeesMoney();
   const [status, setStatus] = useState(useSearchParams()?.get('status') ?? '');
   const [q, setQ] = useState('');
   const [from, setFrom] = useState('');
@@ -103,7 +105,7 @@ export function Reservations() {
         <DateFilter label="Reservas a partir de" value={from} max={to || undefined} onChange={setFrom} />
         <DateFilter label="Reservas até" value={to} min={from || undefined} onChange={setTo} /></div>
       <section className="card"><h2>Reservas</h2><DataTable sort={sort} onSort={onSort} limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Código', (r) => String(r.code), 'code'], ['Jogador', (r) => String(r.username), 'username'], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`, 'game_title'],
-        ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`, 'starts_at'], ['Total', (r) => money(Number(r.total_cents)), 'total_cents'], ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />, 'status'],
+        ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`, 'starts_at'], ...(seesMoney ? [['Total', (r: R) => money(Number(r.total_cents)), 'total_cents'] as [string, (r: R) => React.ReactNode, string]] : []), ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />, 'status'],
         ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <DropdownActions label={`Ações da reserva ${String(r.code)}`} actions={[
           { id: 'cancel', label: 'Cancelar', execute: async () => {
             const reason = await ask({ title: `Cancelar a reserva ${r.code}?`, label: 'Justificativa', danger: true, confirm: 'Cancelar e reembolsar',

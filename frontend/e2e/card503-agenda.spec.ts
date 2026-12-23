@@ -33,7 +33,7 @@ test('A29: itens de "Precisa de atenção" levam à lista filtrada', async ({ pa
   await page.clock.setFixedTime(NOW);
   const seen: string[] = [];
   page.on('request', (r) => seen.push(r.url()));
-  await open(page, '/admin', { '/admin/overview': overview, '/admin/reservations': [], '/admin/cancellation-requests': [] });
+  await open(page, '/admin', { '/health': { payments_simulated: false }, '/admin/overview': overview, '/admin/reservations': [], '/admin/cancellation-requests': [] });
   await expect(page.getByRole('link', { name: /Pagamentos pendentes/ })).toHaveAttribute('href', '/admin/financeiro?situacao=pendentes&view=real');
   await expect(page.getByRole('link', { name: /E-mails com falha/ })).toHaveAttribute('href', '/admin/notificacoes?status=failed');
   await page.getByRole('link', { name: /Reservas em resolução/ }).click();
@@ -61,7 +61,7 @@ test('O11: no celular as abas do proprietário ficam em uma linha', async ({ pag
 
 test('A29: operador vê a contagem, sem link para tela que não abre', async ({ page }) => {
   await page.clock.setFixedTime(NOW);
-  await open(page, '/admin', { '/admin/overview': overview, '/admin/reservations': [] }, ['operator']);
+  await open(page, '/admin', { '/health': { payments_simulated: false }, '/admin/overview': overview, '/admin/reservations': [] }, ['operator']);
   await expect(page.getByRole('link', { name: /Reservas em resolução/ })).toBeVisible();
   await expect(page.getByText('E-mails com falha')).toBeVisible();
   await expect(page.getByRole('link', { name: /Pagamentos pendentes|E-mails com falha/ })).toHaveCount(0);

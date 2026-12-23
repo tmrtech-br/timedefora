@@ -7,7 +7,7 @@ import { Alert, Field, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { del, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
-import { dateTime, money } from '@/lib/format';
+import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { SERIES, STATUS_TONE } from './charts';
 import { useAction } from './common';
 

@@ -97,6 +97,10 @@ def turn_budget(p: Principal = Depends(ADMIN)):
         return turn.budget_status(conn)
 
 
+def _money_visible(p: Principal) -> bool:
+    return p.has('admin') and is_allowed(p.permissions, menu_key('financeiro'), 'level:admin')
+
+
 @router.get('/overview')
 def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(OPERATOR)):
     n = timeutil.now()
@@ -158,8 +162,16 @@ def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Li
         prev_first = (first - timedelta(days=1)).replace(day=1)
         prev = one(conn, f'''select coalesce(sum(amount_cents),0) revenue_cents from payments pm
                             where {scope} and status='approved' and approved_at >= %s and approved_at < %s''', (prev_first, first))
+    # Card 503 (A2): sem acesso ao Financeiro, os valores em dinheiro nem saem da API.
+    money_visible = _money_visible(p)
+    if not money_visible:
+        k.pop('revenue_today', None)
+        k.pop('revenue_month', None)
+        for row in [*top, *daily]:
+            row.pop('revenue_cents', None)
     return {'kpis': jsonable(k), 'utilization_month': jsonable(util), 'top_games_month': jsonable(top), 'alerts': jsonable(alerts),
-            'daily': jsonable(daily), 'previous_revenue_month': prev['revenue_cents'],
+            'daily': jsonable(daily), 'previous_revenue_month': prev['revenue_cents'] if money_visible else None,
+            'money_visible': money_visible,
             'role': sorted(p.roles), 'period': f'{first.year:04d}-{first.month:02d}', 'view': view}
 
 
@@ -2437,9 +2449,18 @@ def reservations(status: str | None = None, q: str = '', limit: int = Query(100,
         sql += " and (r.starts_at at time zone 'America/Fortaleza')::date >= %s"; params.append(date_from)
     if date_to:
         sql += " and (r.starts_at at time zone 'America/Fortaleza')::date <= %s"; params.append(date_to)
+    money = _money_visible(p)
+    if sort == 'total_cents' and not money:  # a ordem também revela os valores
+        sort = 'starts_at'
     order = f"{RESERVATION_SORT.get(sort, 'r.starts_at')} {'asc' if direction == 'asc' else 'desc'}, r.id"
     with tx() as conn:
-        return _paged(conn, sql, params, order, paged, page_size, offset, limit)
+        fix = lambda rows: rows
+        if not money:
+            def fix(rows):  # card 503 (A2): somando os totais dava para refazer a receita
+                for row in rows:
+                    row.pop('total_cents', None)
+                return rows
+        return _paged(conn, sql, params, order, paged, page_size, offset, limit, fix)
 
 
 class AdminCancelIn(BaseModel):

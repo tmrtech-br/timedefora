@@ -10,11 +10,12 @@ import { toast } from '@/components/Toaster';
 import { ApiError, get, post } from '@/lib/api';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { useApi } from '@/lib/hooks';
+import { type Origin, useOrigin } from '@/lib/useOrigin';
 import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { useReveal } from '@/lib/useScrollTo';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { dateTime, money, PAYMENT_STATUS } from '@/lib/format';
+import { dateTime, moneyWithCents as money, PAYMENT_STATUS } from '@/lib/format';
 import { DataTable, DropdownActions, Pager, useAction, useAsk } from './common';
 import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
 
@@ -50,17 +51,19 @@ export default function Finance() {
   const [to, setTo] = useState(today);
   const params = useSearchParams();
   const asked = params?.get('view');
-  const [view, setView] = useState<'real' | 'test' | 'unpaid'>(asked === 'test' || asked === 'unpaid' ? asked : 'real');
+  // o ?view= do link vale sobre a origem automática
+  const { view, setView, openedInTest } = useOrigin(asked === 'real' || asked === 'test' || asked === 'unpaid' ? asked : null);
   const onlyPending = params?.get('situacao') === 'pendentes';
   const rangeErr = !from || !to ? 'Informe as duas datas.' : from > to ? 'A data inicial não pode ser maior que a data final.' : '';
-  const range = rangeErr ? '' : `date_from=${new Date(from + 'T00:00:00-03:00').toISOString()}&date_to=${new Date(to + 'T23:59:59-03:00').toISOString()}&view=${view}`;
-  const sum = useApi<Sum>(rangeErr ? null : `/admin/reports/summary?${range}`);
+  const range = rangeErr || !view ? '' : `date_from=${new Date(from + 'T00:00:00-03:00').toISOString()}&date_to=${new Date(to + 'T23:59:59-03:00').toISOString()}&view=${view}`;
+  const sum = useApi<Sum>(!range ? null : `/admin/reports/summary?${range}`);
   // o servidor novo filtra os pendentes antes de paginar; com a API antiga a tela filtra a lista inteira
   const isPending = (r: R) => r.status === 'created' || r.status === 'pending';
-  const pays = usePaged<R>(`/admin/payments?view=${view}${onlyPending ? '&pending=true' : ''}`, 300, 0, PAGE_SIZE,
+  const pays = usePaged<R>(view ? `/admin/payments?view=${view}${onlyPending ? '&pending=true' : ''}` : null, 300, 0, PAGE_SIZE,
     onlyPending ? (rows: R[]) => rows.filter(isPending) : undefined);
   const payments = useReveal(onlyPending, Boolean(pays.rows));
-  const refunds = usePaged<R>(`/admin/refunds?view=${view}`, 300);
+  const refunds = usePaged<R>(view ? `/admin/refunds?view=${view}` : null, 300);
+
   const hooks = useApi<R[]>('/admin/webhooks');
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
@@ -70,7 +73,7 @@ export default function Finance() {
         <div><span className="viz-hero-eyebrow"><i aria-hidden />Financeiro</span><h1>Financeiro e relatórios</h1>
           <p>{from.split('-').reverse().join('/')} a {to.split('-').reverse().join('/')} · horário de Brasília</p></div>
         <div className="viz-hero-actions">
-          <ExportButtons disabled={busy || Boolean(rangeErr)}
+          <ExportButtons disabled={busy || !range}
             onPdf={() => void run(async () => {
               const report = await get<Sum>(`/admin/reports/summary?${range}`);
               downloadReportPdf('Relatório financeiro', `${from.split('-').reverse().join('/')} a ${to.split('-').reverse().join('/')}`,
@@ -85,7 +88,7 @@ export default function Finance() {
       </header>
       {msg}
       <div className="viz-filterbar">
-        <Field label="Origem dos relatórios"><select value={view} onChange={(e) => setView(e.target.value as 'real' | 'test' | 'unpaid')}>
+        <Field label="Origem dos relatórios"><select value={view ?? 'real'} onChange={(e) => setView(e.target.value as Origin)}>
           <option value="real">Pagamentos reais</option><option value="test">Teste e simulação</option><option value="unpaid">Sem pagamento no provedor</option>
         </select></Field>
         <DateFilter label="Data inicial" max={to || undefined} value={from} onChange={setFrom} />
@@ -95,9 +98,10 @@ export default function Finance() {
             aria-pressed={days === -1 ? from === today.slice(0, 8) + '01' && to === today : to === today && from === shift(today, -days)}
             onClick={() => { setTo(today); setFrom(days === -1 ? today.slice(0, 8) + '01' : shift(today, -days)); }}>{label}</button>)}
         </div>
-        {!rangeErr && <div className="row finance-csv">{Object.entries(CSV_REPORTS).map(([kind, label]) =>
+        {range && <div className="row finance-csv">{Object.entries(CSV_REPORTS).map(([kind, label]) =>
           <a key={kind} className="btn sm" href={`/api/admin/reports/export.csv?kind=${kind}&${range}`}>{label} (CSV)</a>)}</div>}
       </div>
+      {openedInTest && <p className="small muted" role="status">Pagamentos reais estão desligados: mostrando "Teste e simulação".</p>}
       {rangeErr && <Alert inline kind="error">{rangeErr}</Alert>}
       {!sum.data && !rangeErr && !sum.error && <div className="viz-kpis">{Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton" style={{ height: 118 }} />)}</div>}
       {sum.error && <Alert inline kind="error">{sum.error.message}</Alert>}

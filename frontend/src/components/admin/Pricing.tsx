@@ -6,7 +6,7 @@ import AdminHeader from './AdminHeader';
 import Coupons from './Coupons';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
-import { dateTime, money } from '@/lib/format';
+import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, nowLocalInput, useAction, useDelete } from './common';
 
 export default function Pricing() {
