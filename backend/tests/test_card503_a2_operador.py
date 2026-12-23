@@ -45,3 +45,15 @@ def test_precos_dos_proprietarios(world):
     assert 'per_minute_cents' not in hidden and isinstance(hidden['general_active'], bool)
     assert hidden['rates'] and all('rate_cents' not in r and 'rate_unit' not in r for r in hidden['rates'])
     assert visible['rates'][0]['rate_cents'] == 123 and isinstance(visible['per_minute_cents'], int)
+
+
+def test_reserva_de_outra_pessoa(world, freeze):
+    freeze(at(2, 8))
+    player = login(make_user('jogador_a2_reserva'))
+    rid = reserve(player, world, 10, 'scheduled', at(2, 9)).json()['id']
+    operator, boss = _equipe()
+    path, money = f'/reservations/{rid}', ('total_cents', 'price_cents', 'discount_cents')
+    hidden, visible, own = operator.get(path), boss.get(path), player.get(path)
+    assert hidden.status_code == visible.status_code == own.status_code == 200, hidden.text
+    assert not [f for f in money if f in hidden.json()] and hidden.json()['id'] == rid
+    assert all(f in visible.json() for f in money) and all(f in own.json() for f in money)

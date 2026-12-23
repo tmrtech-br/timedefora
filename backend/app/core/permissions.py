@@ -51,6 +51,11 @@ def is_allowed(overrides: dict[str, bool], *keys: str | None) -> bool:
     return all(overrides.get(key, True) for key in keys if key is not None)
 
 
+def money_visible(p) -> bool:
+    """Card 503 (A2): dinheiro só para admin ou superadmin com o menu Financeiro liberado."""
+    return p.has('admin') and is_allowed(p.permissions, menu_key('financeiro'), 'level:admin')
+
+
 def effective_permissions_sql(user_id_expr: str) -> str:
     """Permissões efetivas: perfil padrão do maior papel de equipe + perfil atribuído + ajustes individuais."""
     return f"""(coalesce((select pr.overrides from permission_profiles pr

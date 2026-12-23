@@ -23,6 +23,7 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, too_many, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
+from ..core.permissions import money_visible as _money_visible
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
 from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, streamers, support, support_attachments
@@ -95,10 +96,6 @@ def _resolve_affected(conn, affected: list[dict], resolution: str | None, reason
 def turn_budget(p: Principal = Depends(ADMIN)):
     with tx() as conn:
         return turn.budget_status(conn)
-
-
-def _money_visible(p: Principal) -> bool:
-    return p.has('admin') and is_allowed(p.permissions, menu_key('financeiro'), 'level:admin')
 
 
 def _hide_money(p: Principal, rows: list[dict], *fields: str) -> list[dict]:
