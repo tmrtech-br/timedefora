@@ -1,5 +1,6 @@
 // Card 503 — O1 (mesmo critério de origem e "—" explicado), O2 (retidos) e O3 (efeito no ganho).
 // Só exibição; API sempre mockada.
+import { readFile } from 'node:fs/promises';
 import { expect, type Page, test } from '@playwright/test';
 import { installMockApi, makeUserSession } from './fixtures/mockApi';
 
@@ -34,7 +35,7 @@ test('O1: faturamento ignora teste como o ganho, e cada "—" é explicado', asy
 test('O2: retidos aparecem com valor e motivo', async ({ page }) => {
   await open(page);
   const held = page.getByRole('region', { name: 'Valores retidos no período' });
-  await expect(held).toContainText(/RETIDA · Jogo · R\$\s5 · Em análise pela equipe\. Motivo: o jogador não apareceu\./);
+  await expect(held).toContainText(/RETIDA · Jogo · R\$\s5 · Em análise pela equipe\. Sobre a sessão: o jogador não apareceu\./);
   await expect(page.getByText(/Fora daqui: 1 retido/)).toBeVisible();
 });
 
@@ -44,4 +45,16 @@ test('O3: ausência e "Em resolução" dizem o efeito no ganho', async ({ page }
   await expect(effects.getByRole('listitem')).toHaveCount(2);
   await expect(effects).toContainText('Ausência:');
   await expect(effects).toContainText('Em resolução:');
+});
+
+test('O1: o PDF marca as reservas de teste, para a soma bater com o resumo', async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole('row', { name: /TESTE/ })).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Exportar PDF' }).click();
+  const pdf = (await readFile((await (await download).path())!)).toString('latin1');
+  // o gerador grava cada linha em hexadecimal; o rótulo pode quebrar entre linhas
+  const text = [...pdf.matchAll(/<([0-9a-f]+)> Tj/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1')).join(' ');
+  expect(text).toMatch(/\(sem\s+testes\)/);
+  expect(text).toContain('(teste)');
 });

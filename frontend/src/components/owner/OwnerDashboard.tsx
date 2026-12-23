@@ -20,8 +20,8 @@ const day = (iso: string) => iso.split('-').reverse().slice(0, 2).join('/');
 const noEarning = (status: string) => ['cancelled', 'refunded', 'expired'].includes(status) ? 'sem ganho: reserva cancelada ou reembolsada'
   : ['confirmed', 'active'].includes(status) ? 'apurado depois da sessão' : 'sem valor apurado';
 
-const heldContext = (reason: string | null) => reason === 'no_show' ? ' Motivo: o jogador não apareceu.'
-  : reason === 'failure' ? ' Motivo: falha durante a sessão.' : reason === 'admin' ? ' Motivo: sessão encerrada pela equipe.' : '';
+const heldContext = (reason: string | null) => reason === 'no_show' ? ' Sobre a sessão: o jogador não apareceu.'
+  : reason === 'failure' ? ' Sobre a sessão: falha durante a sessão.' : reason === 'admin' ? ' Sobre a sessão: encerrada pela equipe.' : '';
 
 /** Dashboard do proprietário: indicadores, gráficos e reservas do período, com filtros e exportação em PDF. */
 export default function OwnerDashboard() {
@@ -77,12 +77,12 @@ export default function OwnerDashboard() {
     downloadReportPdf('Relatório do proprietário', `Período: ${period}`, [
       { title: 'Resumo', headers: ['Indicador', 'Valor'], rows: [
         ['Reservas', k.reservas], ['Sessões concluídas', k.sessoes], ['Minutos jogados', k.minutos],
-        ['Faturamento das reservas', money(k.faturamento)], ['Meu ganho', money(k.ganho)], ['Recebido', money(k.recebido)],
+        ['Faturamento das reservas (sem testes)', money(k.faturamento)], ['Meu ganho', money(k.ganho)], ['Recebido', money(k.recebido)],
         ['A receber', money(k.aReceber)], ['Aproveitamento médio do tempo', `${k.ocupacaoMedia}%`]] },
       { title: 'Por dia', headers: ['Dia', 'Reservas', 'Meu ganho'], rows: byDay.map((d) => [day(d.day), d.n, money(d.c)]) },
       { title: 'Por jogo', headers: ['Jogo', 'Minutos', 'Meu ganho'], rows: byGame.map(([g, x]) => [g, x.min, money(x.c)]) },
       { title: 'Reservas', headers: ['Reserva', 'Jogo', 'Console', 'Início', 'Situação', 'Valor'],
-        rows: rows.map((r) => [r.code, r.game, r.console, dateTime(r.starts_at), STATUS[r.status] ?? r.status, money(r.total_cents)]) },
+        rows: rows.map((r) => [r.code, r.game, r.console, dateTime(r.starts_at), STATUS[r.status] ?? r.status, `${money(r.total_cents)}${r.test_only ? ' (teste)' : ''}`]) },
     ], `relatorio-proprietario-${rep.data.date_from}-${rep.data.date_to}.pdf`);
   }
 
