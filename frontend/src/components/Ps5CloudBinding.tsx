@@ -28,6 +28,7 @@ export default function Ps5CloudBinding({
   statusOnly = false,
   forceExpandKey = 0,
   onChanged,
+  children,
 }: {
   id?: string;
   consoleId: string;
@@ -45,6 +46,8 @@ export default function Ps5CloudBinding({
   /** Incrementado pelo pai ao clicar no botão direto do banner/Publicação para abrir e rolar até aqui. */
   forceExpandKey?: number;
   onChanged: () => void;
+  /** No modo `statusOnly`, substitui o texto padrão pelo que o "Salvar" vai gravar. */
+  children?: React.ReactNode;
 }) {
   const psappLinkEnabled = useFeatures()?.psapp_link_enabled === true;
   const context = `${consoleId}/${scope}/${accountId}/${agentId ?? ''}`;
@@ -112,9 +115,9 @@ export default function Ps5CloudBinding({
         <strong>Vínculo Cloud do PS5</strong>
         <StatusPill status={status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[status]} />
       </div>
-      <p className="small muted">{hasBinding
+      {children ?? <p className="small muted">{hasBinding
         ? `Console: ${summary?.display_name || 'PS5'}.`
-        : 'Escolha a rede e a conta PSN vinculada acima e use “Consultar consoles PS5”. A confirmação do console e o vínculo Cloud são feitos junto à configuração de conexão.'}</p>
+        : 'Escolha a rede e a conta PSN vinculada acima e use “Consultar consoles PS5”. A confirmação do console e o vínculo Cloud são feitos junto à configuração de conexão.'}</p>}
     </section>;
   }
 
