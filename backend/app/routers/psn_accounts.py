@@ -664,13 +664,13 @@ def _locked_account(conn, account_id, owner_user_id, disabled_message):
 
 
 def start_account_login(account_id: uuid.UUID, owner_user_id: str | None = None):
-    if (server := _server_login_account(account_id, owner_user_id, 'Ative a conta antes de iniciar o login.')):
+    if (server := _server_login_account(account_id, owner_user_id, psn_link_gates.DISABLED_MESSAGE)):
         with tx() as conn:
             conn.execute('update psn_accounts set login_started_at=now() where id=%s', (server['id'],))
             audit_event(conn, 'psn.login_started', 'psn_accounts', account_id, details={'via': 'server'})
         return {'login_url': psn_oauth.login_url(),
                 'message': 'Abra a página Sony, entre na conta e cole a URL final aqui em até 10 minutos.'}
-    row, target = _ready_account(account_id, owner_user_id, 'Ative a conta antes de iniciar o login.')
+    row, target = _ready_account(account_id, owner_user_id, psn_link_gates.DISABLED_MESSAGE)
     response = _send_agent(target, '/login/start', {'label': row['label']})
     with tx() as conn:
         _account(conn, account_id, owner_user_id=owner_user_id)
@@ -724,7 +724,7 @@ def finish_login(account_id: uuid.UUID, body: FinishLogin, p: Principal = Depend
 
 
 def finish_account_login(account_id: uuid.UUID, body: FinishLogin, owner_user_id: str | None = None):
-    message = 'Ative a conta antes de concluir o login.'
+    message = psn_link_gates.DISABLED_MESSAGE
     if (server := _server_login_account(account_id, owner_user_id, message)):
         started = server['login_started_at']
         if started is None or (datetime.now(timezone.utc) - started).total_seconds() > 600:
@@ -753,7 +753,7 @@ def test_account(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
 
 
 def test_account_login(account_id: uuid.UUID, owner_user_id: str | None = None):
-    message = 'Esta conta está desativada.'
+    message = psn_link_gates.DISABLED_MESSAGE
     if (server := _server_login_account(account_id, owner_user_id, message)) and server['agent_id'] is None:
         if not server['credentials_enc']:
             return {'ok': False, 'message': 'Faça o login Sony desta conta primeiro.'}
@@ -813,7 +813,7 @@ def import_chiaki(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         if response.get('ok') and isinstance(response.get('account'), dict):
             account = response['account']
-            _locked_account(conn, account_id, None, 'Esta conta está desativada.')
+            _locked_account(conn, account_id, None, psn_link_gates.DISABLED_MESSAGE)
             if account.get('account_id'):
                 update(conn, 'psn_accounts', account_id, {'account_id': account['account_id']})
         audit_event(conn, 'psn.chiaki_credentials_imported', 'psn_accounts', account_id)

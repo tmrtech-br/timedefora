@@ -31,7 +31,7 @@ type PsnDevice = { platform: string; duid: string; name: string; remoteplay_enab
 type LanPs4 = { address: string; state: string; host_name: string | null };
 type Ps4Diagnostic = { duid: string; message: string };
 
-const STATUS = { pending: 'Pendente', linked: 'Vinculada', expired: 'Expirada', error: 'Erro', disabled: 'Desvinculada' };
+const STATUS = { pending: 'Pendente', linked: 'Vinculada', expired: 'Expirada', error: 'Erro', disabled: 'Desativada' };
 const STATUS_TONE: Record<string, string> = { linked: 'green', expired: 'amber', error: 'red' };
 const FILTERS = { search: '', agent: '', status: '', platform: '' };
 
@@ -332,10 +332,10 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
         <div className={styles.states}><DataTable<Account> rows={rows} error={accounts.error?.message} cols={[
           ['Rótulo', (a) => <b>{a.label}</b>], ['Agente', (a) => a.agent_name ?? 'Aguardando agente'],
           ['PSN ID', (a) => a.online_id || '—'], ['Plataforma', (a) => a.platforms?.join(', ') || '—'],
-          ...(appLinkOn ? [['PlayStation App', (a: Account) => a.platforms?.includes('PS5')
+          ...(appLinkOn ? [['PlayStation App', (a: Account) => a.status === 'disabled' ? <StatusPill status="disabled" map={STATUS} tone="amber" /> : a.platforms?.includes('PS5')
             ? <><StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL} tone={a.app_link_status === 'active' ? 'green' : 'amber'} />
             {a.app_link_cleanup_pending && <div className="small muted">Limpeza no agente pendente</div>}</> : '—'] as [string, (a: Account) => ReactNode]] : []),
-          ['Consulta PS5', (a) => a.platforms?.includes('PS5')
+          ['Consulta PS5', (a) => a.status === 'disabled' ? <StatusPill status="disabled" map={STATUS} tone="amber" /> : a.platforms?.includes('PS5')
             ? <StatusPill status={a.ps5_queried ? 'ok' : 'pending'} map={{ ok: 'Concluída', pending: 'Pendente' }} tone={a.ps5_queried ? 'green' : 'amber'} /> : '—'],
           ['Estado', (a) => <div className="stack"><StatusPill status={a.status} map={STATUS} tone={STATUS_TONE[a.status]} />
             {a.agent_action && <Alert inline kind="warn">Aguardando confirmação do agente.

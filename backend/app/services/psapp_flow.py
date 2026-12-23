@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import one, tx, audit_event
 from ..core.context import actor_ip_var
 from ..core.errors import AppError, conflict, not_found
-from . import ps_app_link as authorization, psapp_link as data
+from . import ps_app_link as authorization, psapp_link as data, psn_link_gates
 from .profile_policy import normalize_account
 from .settings_store import get_settings
 
@@ -84,6 +84,7 @@ def require_sony_tested(conn, account_id, owner_id=None):
     """Card 387: o PlayStation App só é vinculado depois do teste bem-sucedido do login Sony (imposto aqui, não na tela)."""
     if owner_id is not None and not one(conn, 'select 1 from psn_accounts where id=%s and owner_user_id=%s', (account_id, owner_id)):
         raise not_found()          # conta de outro dono: mesma resposta de sempre, sem revelar o estado
+    psn_link_gates.require_not_disabled(conn, account_id)
     if not one(conn, "select 1 from psn_accounts where id=%s and status='linked' and sony_tested_at is not null", (account_id,)):
         raise conflict('sony_not_tested', 'Teste o login Sony da conta antes de vincular o PlayStation App.')
 

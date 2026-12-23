@@ -18,7 +18,7 @@ from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff
 from ..core.errors import AppError, conflict, forbidden, not_found
 from ..core.permissions import effective_permissions_sql
-from . import owner_terms
+from . import owner_terms, psn_link_gates
 
 VERSION = 'ps-app-link-security-v1'
 TTL_SECONDS = 120
@@ -117,7 +117,7 @@ def _locked_context(conn, p, account_id, owner_scope, action, version):
     if account['agent_action']:
         raise conflict('psn_operation_pending', 'Existe uma operação pendente para a conta PSN.')
     if account['status'] == 'disabled' and action == 'link':
-        raise conflict('account_disabled', 'Ative a conta antes de autorizar o vínculo.')
+        raise conflict('account_disabled', psn_link_gates.DISABLED_MESSAGE)
     binding = security.hmac_hex('ps-app-link', json.dumps({
         'actor': p.user_id, 'session': p.session_id, 'account': str(account_id),
         'action': action, 'version': version, 'owner_scope': owner_scope,

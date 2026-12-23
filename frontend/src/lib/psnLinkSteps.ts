@@ -17,6 +17,11 @@ export type LinkStep = { key: LinkStepKey; status: LinkStepStatus; label: string
 export const LINK_STEP_LABEL: Record<LinkStepKey, string> = { sony: 'Conta Sony', app: 'PlayStation App', query: 'Consultar PS5' };
 
 export function getLinkSteps(account: LinkAccount, appLinkOn: boolean, includePs5 = true): LinkStep[] {
+  // Conta desativada: nada conta como concluído, mesmo com teste e PlayStation App antigos ainda registrados.
+  if (account.status === 'disabled') {
+    const keys: LinkStepKey[] = ['sony', ...(appLinkOn ? ['app' as const] : []), ...(includePs5 ? ['query' as const] : [])];
+    return keys.map((key, i) => ({ key, label: LINK_STEP_LABEL[key], status: i === 0 ? 'current' : 'locked', stateLabel: 'Desativada' }));
+  }
   const sonyDone = account.status === 'linked' && account.sony_tested === true;
   const cleanup = Boolean(account.app_link_cleanup_pending);
   const appDone = !appLinkOn || (account.app_link_status === 'active' && !cleanup);

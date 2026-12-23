@@ -330,6 +330,7 @@ def assign_psn_agent(account_id: UUID, body: AccountConsoleIn, p: Principal = De
             if console['platform_code'] not in ('PS4', 'PS5'):
                 raise unprocessable('invalid_platform', 'Selecione um console PlayStation.')
             account = psn_accounts._account(conn, account_id, lock=True, owner_user_id=p.user_id)
+            psn_link_gates.require_not_disabled(conn, account_id)
             if account['agent_id'] is not None:
                 if console['agent_id'] and str(account['agent_id']) == str(console['agent_id']):
                     return {'ok': True}      # já herdou o agente do console
@@ -370,6 +371,7 @@ def request_connection(console_id: UUID, body: ConnectionRequestIn, p: Principal
     with tx(p.user_id) as conn:
         console = owned_console(conn, console_id, p.user_id, edit=True)
         account = psn_accounts._account(conn, body.psn_account_id, lock=True, owner_user_id=p.user_id)
+        psn_link_gates.require_not_disabled(conn, body.psn_account_id)
         if console['agent_id'] and account['agent_id'] and account['agent_id'] != console['agent_id']:
             raise conflict('account_not_ready', 'Esta conta PSN pertence a outro agente. Use uma conta deste console.')
         previous = one(conn, '''select c.owner_requested_psn_account_id, cfg.psn_account_id from consoles c
@@ -886,6 +888,8 @@ def _setup_issues(conn, console_id, *, require_psn_login: bool = True) -> dict[s
         psn_id = c['owner_requested_psn_account_id'] or c['psn_account_id']
         if not psn_id:
             missing['psn'] = 'Cadastre a conta PSN e associe ao console.'
+        elif one(conn, "select 1 from psn_accounts where id=%s and status='disabled'", (psn_id,)):
+            missing['psn'] = psn_link_gates.DISABLED_MESSAGE
         elif require_psn_login and not one(conn, "select 1 from psn_accounts where id=%s and status='linked'", (psn_id,)):
             missing['psn'] = 'Conclua o login Sony em Contas PSN.'
         elif require_psn_login and not one(conn, 'select 1 from psn_accounts where id=%s and sony_tested_at is not null', (psn_id,)):

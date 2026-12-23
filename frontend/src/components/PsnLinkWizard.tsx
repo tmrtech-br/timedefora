@@ -175,7 +175,7 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
 
       {view === 'sony' && <>
         {needsAgent && <p className={`${styles.feedback} ${styles.locked}`}><Lock size={16} aria-hidden="true" /> Associe um agente Windows à conta para vincular o login Sony.</p>}
-        {disabledAccount && <p className={`${styles.feedback} ${styles.locked}`}><Lock size={16} aria-hidden="true" /> Esta conta está desativada. Reative-a para vincular.</p>}
+        {disabledAccount && <p className={`${styles.feedback} ${styles.locked}`}><Lock size={16} aria-hidden="true" /> Esta conta está desativada. Só a equipe pode reativar: fale com o suporte.</p>}
         <LinkVideoGuide key="sony" guideKey="sony" />
         {sonyDone ? <>
           <p className={`${styles.feedback} ${styles.ok}`} role="status"><CheckCircle2 size={18} aria-hidden="true" />
