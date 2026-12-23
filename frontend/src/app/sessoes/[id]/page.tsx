@@ -29,6 +29,16 @@ type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocat
   console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean };
   recovery?: { minutes: number; refund_cents: number } | null };
 
+/** Card 500 (L5): no celular começa recolhido; o conteúdo continua montado (o teste de conexão roda sozinho). */
+function Collapsible({ title, children }: { title: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(true);
+  useEffect(() => { setOpen(!window.matchMedia('(max-width: 760px)').matches); }, []);
+  return <details className="waiting-collapse" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <summary><h2>{title}</h2></summary>
+    <div className="stack">{children}</div>
+  </details>;
+}
+
 function Room() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -61,7 +71,8 @@ function Room() {
   useEffect(() => { if (r && !ended) setLiveReservationId(r.id); }, [r, ended]);
   useEffect(() => { if (endedWhileOpen && r) router.replace(`/sessoes?encerrada=${r.id}`); }, [endedWhileOpen, r, router]);
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
-  if (error) return <ErrorBox error={error} onRetry={reload} />;
+  // Card 500 (E1): tela de erro só sem dados; com dados, mantém tudo e avisa em linha.
+  if (error && !r) return <ErrorBox error={error} onRetry={reload} />;
   if (!r) return <Skeleton h={300} />;
   async function cancel() {
     if (cancelling) return;
@@ -93,6 +104,8 @@ function Room() {
   const cancelSection = (canRequest || !!r.cancellation_request || !!msg) ? (
     <div className="waiting-cancel-footer">
       {canRequest && (
+        <details className="waiting-cancel">
+        <summary>Cancelar reserva ou pedir arrependimento (CDC)</summary>
         <div className="stack">
           <div className="row" role="radiogroup" aria-label="Tipo de solicitação">
             <button type="button" className={`btn sm ${requestKind === 'cancellation' ? 'primary' : ''}`} role="radio"
@@ -120,6 +133,7 @@ function Room() {
             {cancelling ? 'Enviando…' : requestKind === 'withdrawal' ? 'Registrar arrependimento (CDC)' : 'Solicitar cancelamento'}
           </button>
         </div>
+        </details>
       )}
       {r.cancellation_request && (
         <p>
@@ -217,6 +231,7 @@ function Room() {
   return (
     <div className="stack">
       <PageHeader title="Sala de espera" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
+      {error && <Alert inline kind="warn">Reconectando… os dados podem estar desatualizados.</Alert>}
       {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
       <div className="waiting-grid">
@@ -256,15 +271,16 @@ function Room() {
             </div>)}
         </section>
         <section className="card stack waiting-card-prep">
-          <h2>Prepare-se</h2>
+          <Collapsible title="Prepare-se">
           <div className="row" role="radiogroup" aria-label="Dispositivo de entrada">
             <button className={`btn ${device === 'gamepad' ? 'primary' : ''}`} role="radio" aria-checked={device === 'gamepad'} onClick={() => setDevice('gamepad')}><Gamepad2 size={16} />Controle</button>
             {kbAllowed && <button className={`btn ${device === 'keyboard_mouse' ? 'primary' : ''}`} role="radio" aria-checked={device === 'keyboard_mouse'} onClick={() => setDevice('keyboard_mouse')}><Keyboard size={16} />Teclado e mouse</button>}
           </div>
           <InputTester mode={device} />
+          </Collapsible>
         </section>
         <section className="card stack waiting-card-tests">
-          <h2>Teste áudio e conexão</h2>
+          <Collapsible title="Teste áudio e conexão">
           <div className="prep-tests">
             <div className="prep-audio">
               <button className="btn sm" onClick={testAudio}><Volume2 size={15} aria-hidden />Testar áudio</button>
@@ -272,6 +288,7 @@ function Room() {
             </div>
             <NetworkTest autoRun reservationId={r.id} source="waiting_room" />
           </div>
+          </Collapsible>
         </section>
         </div>
         <div className="waiting-col">

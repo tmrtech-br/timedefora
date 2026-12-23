@@ -68,12 +68,8 @@ test.describe('[RESERVAS] Minhas sessões, filas, controles e sala de espera @re
     await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText('Gran Turismo 7').first()).toBeVisible();
     await expect(page.getByText('RES-QA1').first()).toBeVisible();
-    const menu = page.getByRole('button', { name: 'Ações da reserva RES-QA1' });
-    await menu.click();
-    await expect(page.getByRole('menuitem', { name: 'Sala de espera' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Sala de espera' })).toHaveAttribute('href', '/sessoes/res-1');
-    await page.keyboard.press('Escape');
-    await expect(menu).toBeFocused();
+    // Card 500 (C4): a ação principal fica visível, sem menu.
+    await expect(page.getByRole('link', { name: 'Sala de espera' }).first()).toHaveAttribute('href', '/sessoes/res-1');
 
     for (const route of ['/minhas-filas', '/sessoes/historico', '/controles']) {
       await page.goto(route, { waitUntil: 'domcontentloaded' });
