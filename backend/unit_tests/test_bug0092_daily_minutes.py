@@ -17,7 +17,8 @@ def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, da
     source = Path(__file__).parents[1] / 'app/services/scheduling.py'
     names = {'Slot', 'join_bonus', '_ceil_minute', '_within_hours', '_next_opening',
              '_first_free_start', 'earliest_in_window', '_today_bounds', 'find_slots', '_longest_free',
-             'availability_summary', '_longest_free_from_data', '_materialize_availability', 'clear_availability_cache'}
+             'availability_summary', '_longest_free_from_data', '_materialize_availability', 'clear_availability_cache',
+             '_now_status'}
     cache_vars = {'AVAILABILITY_CACHE_TTL_SECONDS', '_AVAILABILITY_CACHE_MAX_ENTRIES',
                   '_availability_cache_lock', '_availability_cache'}
     tree = ast.parse(source.read_text(encoding='utf-8'))
@@ -38,7 +39,7 @@ def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, da
         copy=copy, threading=threading, time=_time,
         game_offerings=SimpleNamespace(offer_cache_key=lambda conn, game_id: ()),
         date=date, datetime=datetime, timedelta=timedelta, dataclass=dataclass,
-        MAX_PRICE_CENTS=2_147_483_647,
+        MAX_PRICE_CENTS=2_147_483_647, MINIMUM_BOOKING_MINUTES=10,
         timeutil=SimpleNamespace(
             now=lambda: now,
             local=lambda dt: dt.astimezone(TZ),
