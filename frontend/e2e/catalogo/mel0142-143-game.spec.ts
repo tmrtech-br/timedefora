@@ -29,7 +29,7 @@ for (const [device, width, height] of [['desktop', 1440, 1000], ['tablet', 820, 
     await page.goto('/jogos/jogo-qa');
     const summary = page.getByText(game.description, { exact: true });
     await expect(summary).toBeVisible();
-    await expect(summary).toHaveCSS('text-align', 'justify');
+    await expect(summary).toHaveCSS('text-align', 'start');
     await expect(summary).toHaveCSS('text-align-last', 'auto');
     await expect(summary).toHaveCSS('white-space', 'pre-line');
     expect(await summary.textContent()).toBe(game.description);
@@ -57,7 +57,7 @@ for (const [device, width, height] of [['desktop', 1440, 1000], ['tablet', 820, 
     await expect(page.getByRole('button', { name: 'Reservar e ir para o pagamento' })).toBeDisabled();
     description = 'Resumo curto.';
     await page.reload();
-    await expect(page.getByText(description, { exact: true })).toHaveCSS('text-align', 'justify');
+    await expect(page.getByText(description, { exact: true })).toHaveCSS('text-align', 'start');
     await page.getByRole('radio', { name: /Informar minutos/ }).check(); await duration.fill('45');
     await expect(agenda.locator('dd').nth(1)).toHaveText('01/01/2099, 13:15');
     await page.getByRole('button', { name: 'Reservar e ir para o pagamento' }).click();

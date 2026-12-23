@@ -74,24 +74,24 @@ for (const vp of VIEWPORTS) {
     test.use({ viewport: { width: vp.width, height: vp.height } });
 
     for (const [slug, url] of [['termos', '/termos'], ['cancelamento', '/politica-cancelamento'], ['privacidade', '/privacidade']]) {
-      test(`486 ${slug} justificado`, async ({ page }) => {
+      test(`486 ${slug} alinhado à esquerda`, async ({ page }) => {
         await open(page, url, ['client']);
         const paragraph = page.locator('.legal-section p').first();
         await expect(paragraph).toBeVisible();
         await shot(page, `486-${slug}`, vp.name);
-        expect(await align(paragraph)).toBe('justify');
-        expect(await align(page.locator('.legal-intro p').first())).toBe('justify');
+        expect(await align(paragraph)).toBe('start');
+        expect(await align(page.locator('.legal-intro p').first())).toBe('start');
         await noSideScroll(page);
       });
     }
 
-    test('486 aceite do proprietário justificado', async ({ page }) => {
+    test('486 aceite do proprietário alinhado à esquerda', async ({ page }) => {
       await open(page, '/proprietario', ['client']);
       const paragraph = page.locator('.enroll-text p').first();
       await expect(paragraph).toBeVisible();
       await shot(page, '486-proprietario', vp.name);
-      expect(await align(paragraph)).toBe('justify');
-      expect(await align(page.locator('.enroll-intro p').first())).toBe('justify');
+      expect(await align(paragraph)).toBe('start');
+      expect(await align(page.locator('.enroll-intro p').first())).toBe('start');
       await noSideScroll(page);
     });
 

@@ -65,7 +65,7 @@ for (const [device, width, height] of [['desktop', 1440, 1000], ['tablet', 768, 
     const paragraphs = modal.locator('p');
     await expect(paragraphs).toHaveCount(4);
     expect(await paragraphs.allTextContents().then(items => items.map(item => item.replace(/\s+/g, ' ').trim()))).toEqual(expectedPolicy);
-    await expect(paragraphs.first()).toHaveCSS('text-align', 'justify');
+    await expect(paragraphs.first()).toHaveCSS('text-align', 'start');
     await page.keyboard.press('Tab');
     await expect(modal.getByRole('button', { name: 'Entendi!' })).toBeFocused();
     await page.keyboard.press('Tab');
