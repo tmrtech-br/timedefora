@@ -243,6 +243,9 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 
 /* ---------- Rodape e faixa de aluguel ---------- */
 .test-mode { margin: 0; padding: 6px 16px; border-bottom: 1px solid #6b5320; background: #33270f; color: #ffd98a; font-size: 13px; text-align: center; }
+/* Espaço da faixa antes da resposta: só para quem já viu o modo de teste (classe posta no <head>). */
+.test-mode.pending { display: none; }
+html.test-mode-on .test-mode.pending { display: block; visibility: hidden; }
 html:has(.play-area) .test-mode { display: none; }
 /* No celular o "Cadastrar" continua no cabeçalho; os ícones saem para caber. */
 @media (max-width: 760px) {

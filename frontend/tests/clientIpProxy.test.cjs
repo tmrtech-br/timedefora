@@ -90,6 +90,7 @@ test('RootLayout chama connection somente com flag de nonce exata ligada', async
       require: name => {
         if (name === 'next/server') return { connection: async () => { connections++; } };
         if (name === 'react/jsx-runtime') return require(name);
+        if (name === 'next/headers') return { headers: async () => ({ get: () => null }) };
         return { default: () => null, AuthProvider: () => null };
       },
     };
