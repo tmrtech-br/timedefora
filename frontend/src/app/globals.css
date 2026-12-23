@@ -861,8 +861,8 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .field-help button { border: 1px solid currentColor; border-radius: 50%; width: 17px; height: 17px; padding: 0; background: transparent; color: var(--purple); font-size: 11px; cursor: help; }
 .field-help [role='tooltip'] { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(220px, calc(100vw - 16px)); color: var(--text); background: var(--bg2); border: 1px solid var(--line2); box-shadow: 0 3px 16px #000a; padding: 8px; border-radius: 6px; font-size: 12px; font-weight: normal; white-space: normal; overflow-wrap: anywhere; pointer-events: none; }
 
-.booking-options { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr); gap: 12px; margin-block: 10px; }
-.booking-option { display: grid; grid-template-rows: subgrid; grid-row: span 2; row-gap: 6px; min-width: 0; }
+.booking-options { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-block: 10px; }
+.booking-option { min-width: 0; }
 .booking-option:only-child { grid-column: 1 / -1; }
 .booking-option .check small { display: block; color: var(--muted); }
 .booking-fields { border: 0; margin: 0; padding: 0; min-inline-size: 0; gap: 6px; }
@@ -871,9 +871,8 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .booking-dates input { min-width: 0; padding-inline: 6px; }
 @media (max-width: 560px) {
   .booking-options { grid-template-columns: 1fr; }
-  .booking-option { grid-row: auto; grid-template-rows: auto; }
 }
-.booking-fields:disabled { opacity: .6; }
+
 
 .overview-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, .5fr) minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; align-items: start; }
 .overview-filters input, .overview-filters select { width: 100%; min-width: 0; }

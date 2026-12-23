@@ -10,3 +10,9 @@ test('C3: visitante tem o botão habilitado e vai para o cadastro', () => {
   assert.match(page(), /disabled=\{Boolean\(me\) && \(busy \|\|/);
   assert.match(page(), /if \(!me\) return router\.push\('\/cadastrar'\);/);
 });
+
+test('C8: um modo padrão e só os campos dele', () => {
+  assert.match(page(), /const mode = [^;]*queueEnabled \? 'queue' : scheduledEnabled \? 'scheduled' : null;/);
+  assert.match(page(), /\{mode === 'queue' && <fieldset/);
+  assert.match(page(), /\{mode === 'scheduled' && <fieldset/);
+});

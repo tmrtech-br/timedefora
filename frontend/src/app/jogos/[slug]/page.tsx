@@ -57,7 +57,7 @@ export default function GamePage() {
   const queueEnabled = features?.queue_mode_enabled !== false;
   const scheduledEnabled = features?.scheduled_mode_enabled !== false;
   const mode = (selectedMode === 'queue' && queueEnabled) || (selectedMode === 'scheduled' && scheduledEnabled)
-    ? selectedMode : null;
+    ? selectedMode : queueEnabled ? 'queue' : scheduledEnabled ? 'scheduled' : null;
   const [showPolicy, setShowPolicy] = useState(false);
   const [quoteResult, setQuote] = useState<{ key: string; value: Quote } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -244,7 +244,12 @@ export default function GamePage() {
           <div className="booking-options" role="radiogroup" aria-label="Tipo de reserva">
             {queueEnabled && <div className="booking-option">
               <label className="check"><input type="radio" name="booking-mode" checked={mode === 'queue'} onChange={() => setMode('queue')} /><span><b>Informar minutos</b><small>Próximo horário disponível (Horário de Brasília)</small></span></label>
-              <fieldset className="stack booking-fields" disabled={mode !== 'queue'} aria-label="Informar minutos">
+            </div>}
+            {scheduledEnabled && <div className="booking-option">
+              <label className="check"><input type="radio" name="booking-mode" checked={mode === 'scheduled'} onChange={() => setMode('scheduled')} /><span><b>Digitar início e fim</b><small>Horário de Brasília</small></span></label>
+            </div>}
+          </div>
+          {mode === 'queue' && <fieldset className="stack booking-fields" aria-label="Informar minutos">
                 <DateFilter label="Data" min={todayDate || undefined}
                   value={activeQueueDate}
                   onChange={(date) => { setQueueDate(!date || date === todayDate ? '' : date); setMinutes(''); }} />
@@ -258,11 +263,8 @@ export default function GamePage() {
                     </select>}
                 </Field>
                 {mode === 'queue' && !byMinute && !packageMinutes.length && <p className="small muted">Nenhuma duração disponível para entrar na fila.</p>}
-              </fieldset>
-            </div>}
-            {scheduledEnabled && <div className="booking-option">
-              <label className="check"><input type="radio" name="booking-mode" checked={mode === 'scheduled'} onChange={() => setMode('scheduled')} /><span><b>Digitar início e fim</b><small>Horário de Brasília</small></span></label>
-              <fieldset key={mode === 'scheduled' ? 'scheduled-active' : 'scheduled-inactive'} className="stack booking-fields" disabled={mode !== 'scheduled'} aria-label="Digitar início e fim">
+          </fieldset>}
+          {mode === 'scheduled' && <fieldset className="stack booking-fields" aria-label="Digitar início e fim">
                 <div className="booking-dates">
                   <DateFilter label="Data inicial" min={todayDate || undefined} max={todayDate || undefined}
                     disabled={!windows.length}
@@ -289,9 +291,7 @@ export default function GamePage() {
                   {limit.error ? 'Não foi possível consultar a disponibilidade.' : 'Consultando o horário disponível…'}
                 </p>}
                 {mode === 'scheduled' && effectiveLatestEnd > 0 && endLocal && !scheduledValid && <p className="small muted" role="alert">{scheduledMinutes < MINIMUM_BOOKING_MINUTES ? MINIMUM_DURATION_MESSAGE : <>Escolha um fim após o início e até {dateTime(new Date(effectiveLatestEnd).toISOString())}.</>}</p>}
-              </fieldset>
-            </div>}
-          </div>
+          </fieldset>}
           {selectedMinutes > 0 && <div className="card checkout-total" aria-live="polite">
             <div className="spread"><b>{selectedMinutes.toLocaleString('pt-BR')} {selectedMinutes === 1 ? 'minuto' : 'minutos'}</b><strong>{total !== undefined ? moneyWithCents(total) : '—'}</strong></div>
             {rate !== undefined && <span className="small muted">{moneyWithCents(rate)} por minuto</span>}
