@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { BarChart3, CircleHelp, Headphones, Landmark, LifeBuoy, MonitorSmartphone } from 'lucide-react';
 import { Alert, Field } from '@/components/ui';
 import { ApiError, post, put } from '@/lib/api';
@@ -69,9 +69,15 @@ export default function OwnerInventory({ readOnly = false }: { readOnly?: boolea
   }, []);
   const go = (id: Tab) => { setTab(id); try { window.history.replaceState(null, '', `#${id}`); } catch { /* */ } };
   const title = MENU.find((m) => m.id === tab)?.label;
+  // Card 503 (O11): no celular as abas ficam numa linha só; a aberta aparece sem precisar rolar.
+  const menu = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const box = menu.current, on = box?.querySelector('[aria-current]');
+    if (box && on) box.scrollLeft += on.getBoundingClientRect().left - box.getBoundingClientRect().left - (box.clientWidth - on.clientWidth) / 2;
+  }, [tab]);
 
   return <div className="admin-grid owner-portal">
-    <nav className="admin-nav" aria-label="Menu do proprietário">
+    <nav ref={menu} className="admin-nav" aria-label="Menu do proprietário">
       {MENU.map((m) => <a key={m.id} href={`#${m.id}`} className={tab === m.id ? 'on' : ''} aria-current={tab === m.id ? 'page' : undefined}
         onClick={(e) => { e.preventDefault(); go(m.id); }}><m.icon size={16} aria-hidden />{m.label}</a>)}
     </nav>
