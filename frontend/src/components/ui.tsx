@@ -177,8 +177,10 @@ export function StatusPill({ status, map, tone }: { status: string; map?: Record
   return <span className={`pill ${t}`}>{map?.[status] || LABELS[status] || status}</span>;
 }
 
-export function ModalShell({ title, onClose, children, allowEscape = false, closeLabel = 'Fechar', closeButtonClassName = 'sm', showCloseButton = true, closeOnBackdrop = false, compact = false, open }: {
+export function ModalShell({ title, onClose, children, allowEscape = false, closeLabel = 'Fechar', closeButtonClassName = 'sm', showCloseButton = true, closeOnBackdrop = false, compact = false, hideTitle = false, className = '', open }: {
   title: string; onClose: () => void; children: React.ReactNode; allowEscape?: boolean; closeLabel?: string; closeButtonClassName?: string; showCloseButton?: boolean; closeOnBackdrop?: boolean; compact?: boolean;
+  /** O conteúdo desenha o próprio título; `title` continua sendo o nome acessível da janela. */
+  hideTitle?: boolean; className?: string;
   /** Controlado: o conteúdo continua montado (e o estado preservado) com a janela fechada. Sem `open`, abre ao montar. */
   open?: boolean;
 }) {
@@ -194,12 +196,14 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
       node.showModal();
       // Sem o botão de fechar, o foco vai para a ação segura marcada com data-autofocus.
       (closeButton.current ?? node.querySelector<HTMLElement>('[data-autofocus]'))?.focus();
+      // Título próprio: a janela abre no começo, mesmo que o navegador tenha rolado até um controle.
+      if (hideTitle) node.scrollTop = 0;
       updateNoticeDialog();
     } else if (!shown && node.open) {
       node.close();   // o navegador devolve o foco a quem abriu a janela
       updateNoticeDialog();
     }
-  }, [shown]);
+  }, [shown, hideTitle]);
   useEffect(() => {
     const node = dialog.current;
     return () => {
@@ -211,7 +215,7 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
     };
   }, []);
   return (
-    <dialog ref={dialog} className={`card modal modal-shell${compact ? ' modal-compact' : ''}`} aria-modal="true" aria-label={title} onCancel={(event) => {
+    <dialog ref={dialog} className={`card modal modal-shell${compact ? ' modal-compact' : ''}${className ? ` ${className}` : ''}`} aria-modal="true" aria-label={title} onCancel={(event) => {
       // Esc e clique fora são opt-in, para telas que não guardam alterações.
       event.preventDefault();
       if (allowEscape) onClose();
@@ -221,10 +225,10 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
       const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
       if (event.target === event.currentTarget && outside) onClose();
     } : undefined}>
-        <div className="spread" style={{ marginBottom: 12 }}>
+        {!hideTitle && <div className="spread" style={{ marginBottom: 12 }}>
           <h2 style={{ margin: 0 }}>{title}</h2>
           {showCloseButton && <button ref={closeButton} type="button" className={`btn ${closeButtonClassName}`} onClick={onClose} autoFocus>{closeLabel}</button>}
-        </div>
+        </div>}
         {children}
     </dialog>
   );
