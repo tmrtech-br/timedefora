@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -111,7 +112,7 @@ export function TrendChart({ labels, series, format = (v) => nf.format(v), axis 
 
 /** Barras horizontais ordenadas (ranking), com dica ao passar o mouse. */
 export function BarList({ rows, format = (v) => nf.format(v), color = SERIES[0], empty = 'Sem dados no período.', limit = 8, visible, extra }: {
-  rows: { label: string; value: number; note?: string }[]; format?: (v: number) => string; color?: string; empty?: string; limit?: number;
+  rows: { label: string; value: number; note?: string; href?: string }[]; format?: (v: number) => string; color?: string; empty?: string; limit?: number;
   /** Mostra só esta quantidade de itens e põe o restante numa rolagem (sem agrupar em "Outros"). */
   visible?: number;
   extra?: (row: { label: string; value: number; note?: string }) => React.ReactNode;
@@ -143,8 +144,13 @@ export function BarList({ rows, format = (v) => nf.format(v), color = SERIES[0],
     aria-label={scrolls ? 'Lista com rolagem' : undefined}>
     {all.map((r, i) => <li key={r.label} style={{ '--i': i } as React.CSSProperties}
       title={`${r.label}: ${format(r.value)}${total ? ` (${Math.round((r.value / total) * 100)}%)` : ''}`}>
-      <div className="viz-bar-label"><span>{r.label}</span><strong>{format(r.value)}</strong></div>
-      <div className="viz-bar-track"><span style={{ width: `${Math.max(1.5, (r.value / max) * 100)}%`, background: color }} /></div>
+      {(() => {
+        const bar = <>
+          <div className="viz-bar-label"><span>{r.label}</span><strong>{format(r.value)}</strong></div>
+          <div className="viz-bar-track"><span style={{ width: `${Math.max(1.5, (r.value / max) * 100)}%`, background: color }} /></div>
+        </>;
+        return 'href' in r && r.href ? <Link className="viz-bar-link" href={r.href}>{bar}</Link> : bar;
+      })()}
       {('note' in r && r.note) || extra ? <div className="viz-bar-note">{'note' in r ? r.note : null}{extra?.(r)}</div> : null}
     </li>)}
   </ul>;

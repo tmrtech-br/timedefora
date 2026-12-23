@@ -183,11 +183,11 @@ export default function Overview() {
 
           {isCurrentPeriod && <VizCard index={5} className="viz-span-5" title="Precisa de atenção" subtitle={attention ? `${number.format(attention)} item(ns) pendente(s)` : 'Tudo em dia'} icon={AlarmClock}>
             <BarList rows={[
-              { label: 'Pagamentos pendentes', value: k.payments_pending },
-              { label: 'Incidentes abertos', value: k.incidents_open },
-              { label: 'E-mails com falha', value: k.deliveries_failed },
-              { label: 'Reservas em resolução', value: k.reservations_needing_resolution },
-              { label: 'Cancelamentos a analisar', value: k.cancellation_requests_open },
+              { label: 'Pagamentos pendentes', value: k.payments_pending, href: `/admin/financeiro?situacao=pendentes&view=${view}` },
+              { label: 'Incidentes abertos', value: k.incidents_open, href: '/admin/sessoes#incidentes' },
+              { label: 'E-mails com falha', value: k.deliveries_failed, href: '/admin/notificacoes?status=failed' },
+              { label: 'Reservas em resolução', value: k.reservations_needing_resolution, href: '/admin/reservas?status=needs_resolution' },
+              { label: 'Cancelamentos a analisar', value: k.cancellation_requests_open, href: '/admin/reservas#cancelamentos' },
             ].filter((r) => r.value > 0)} color={STATUS_TONE.warning} empty="Nenhuma pendência. 🎉" />
             <div className="viz-status-row">
               <span className="viz-chip"><CreditCard size={14} aria-hidden />Pagamentos <b>{number.format(k.payments_pending)}</b></span>

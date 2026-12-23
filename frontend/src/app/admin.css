@@ -515,3 +515,8 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .cal2-ev[tabindex] { cursor: pointer; }
 .cal2-picked { margin: 0; overflow-wrap: anywhere; }
 .cal2-now { pointer-events: none; }
+
+/* Card 503 (A29): itens de "Precisa de atenção" levam à lista. */
+.viz-bar-link { display: block; border-radius: 6px; }
+.viz-bar-link:hover .viz-bar-label span { text-decoration: underline; }
+@media (max-width: 760px) { .viz-bar-link { min-height: 44px; } }
