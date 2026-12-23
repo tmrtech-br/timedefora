@@ -7,6 +7,9 @@ const LONG_FIELDS = 'status, resolution_notes, cancellation_reason, reviewed_by_
 const LONG_REASON = 'Ajuste administrativo completo com justificativa extensa para verificar truncamento com reticencias e tooltip';
 
 async function mockAdminAudit(page: Page) {
+  // Rotas do cabeçalho e do menu sem mock iam ao proxy (500) e derrubavam a página.
+  await page.route('**/api/**', (route) => route.fulfill({ json: {} }));
+  await page.route('**/api/maintenance', (route) => route.fulfill({ json: { state: 'off' } }));
   await page.route('**/api/me/session', async (route) => {
     await route.fulfill({
       status: 200,
@@ -138,26 +141,28 @@ test.describe('Admin Auditoria', () => {
     }
   });
 
-  test('celular rola a tabela na horizontal sem quebrar a página', async ({ page }) => {
+  // Card 503 (A7): no tablet e no celular a tabela vira cartões, sem rolar para o lado.
+  test('celular mostra cartões sem rolar para o lado', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 780 });
     await mockAdminAudit(page);
     await page.goto('/admin/auditoria');
 
     const table = page.locator('.audit-events table');
     await expect(table).toBeVisible();
-    await expect(table.locator('thead')).toBeVisible();
 
     const layout = await page.evaluate(() => {
-      const wrap = document.querySelector('.audit-events .table-wrap') as HTMLElement | null;
+      const wrap = document.querySelector('.audit-events .table-wrap') as HTMLElement;
       return {
         docScrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
-        wrapScrollWidth: wrap ? wrap.scrollWidth : 0,
-        wrapClientWidth: wrap ? wrap.clientWidth : 0,
+        wrapScrollWidth: wrap.scrollWidth,
+        wrapClientWidth: wrap.clientWidth,
+        headerWidth: wrap.querySelector('thead')!.getBoundingClientRect().width,
       };
     });
 
     expect(layout.docScrollWidth).toBeLessThanOrEqual(layout.innerWidth);
-    expect(layout.wrapScrollWidth).toBeGreaterThan(layout.wrapClientWidth);
+    expect(layout.wrapScrollWidth).toBeLessThanOrEqual(layout.wrapClientWidth + 1);
+    expect(layout.headerWidth).toBeLessThanOrEqual(1);
   });
 });

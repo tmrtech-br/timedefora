@@ -443,7 +443,7 @@ export function Audit() {
       </form>
       <section className="card audit-events">
         <h2>Eventos de auditoria</h2>
-        <DataTable mobileCards={false} rows={list.data} error={list.error?.message} cols={[
+        <DataTable mobileCards="tablet" rows={list.data} error={list.error?.message} cols={[
           ['Quando', (r) => <time className="audit-date" dateTime={String(r.occurred_at)}>{dateTime(String(r.occurred_at))}</time>],
           ['Evento', (r) => {
             const action = String(r.action);
