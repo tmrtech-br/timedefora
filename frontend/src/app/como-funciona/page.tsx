@@ -15,7 +15,7 @@ const STEPS = [
   { icon: Gamepad2, color: 'green', title: 'Jogue no navegador', tag: 'Controle exclusivo',
     text: 'Na sala de espera escolha teclado e mouse ou controle USB/Bluetooth, teste a entrada e clique em “Começar a jogar”. O controle é só seu durante o período contratado.' },
   { icon: TimerReset, color: 'amber', title: 'Fim do tempo', tag: 'Avisos automáticos',
-    text: 'Avisamos com 10, 5 e 1 minuto e 30 segundos restantes. No fim, o servidor encerra o controle automaticamente e chama o próximo jogador.' },
+    text: 'Avisamos com 10, 5 e 1 minuto e 30 segundos restantes. No fim, o controle é encerrado automaticamente e chega a vez do próximo jogador.' },
 ];
 
 const OWNER_STEPS = [

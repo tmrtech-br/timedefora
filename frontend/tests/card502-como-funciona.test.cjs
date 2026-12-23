@@ -24,3 +24,7 @@ test('R4: seção de aparelhos enxuta', () => {
   assert.doesNotMatch(page(), /DeviceArt|DEVICES/);
   assert.match(page(), /Jogue onde quiser/);
 });
+
+test('R30: linguagem do jogador', () => {
+  assert.doesNotMatch(page(), /servidor/i);
+});
