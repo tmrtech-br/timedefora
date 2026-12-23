@@ -510,3 +510,6 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .streamer-detail h3 { margin-top: 6px; }
 .streamer-detail .table th, .streamer-detail .table td { padding-block: 5px; }
 .streamer-detail .empty { padding: 10px; }
+
+/* Card 503 (A20): regra de preço. */
+.price-rule { margin: 0; padding-left: 18px; display: grid; gap: 6px; }

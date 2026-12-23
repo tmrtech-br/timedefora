@@ -6,6 +6,7 @@ import AdminHeader from './AdminHeader';
 import Coupons from './Coupons';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import PriceRule from './PriceRule';
 import { dateTime, money } from '@/lib/format';
 import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, nowLocalInput, useAction, useDelete } from './common';
 
@@ -18,9 +19,10 @@ export default function Pricing() {
   const pkgGame = games?.find((g) => g.id === p.game_id);
   return (
     <div className="stack">
-      <AdminHeader eyebrow="Catálogo" title="Preços, pacotes e cupons" subtitle="Preços resolvidos no servidor (jogo > console > plataforma > geral, e por faixa horária)." />
+      <AdminHeader eyebrow="Catálogo" title="Preços, pacotes e cupons" subtitle="Entre os pacotes: jogo > console > plataforma > geral, e por faixa horária." />
       {msg}
       {deletion.dialog}
+      <PriceRule />
       <section className="card stack"><h2>Pacotes</h2><NewRecord title="Novo pacote">{(close) => <><div className="grid3">
         <Field label="Nome"><input value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} /></Field>
         <Field label="Minutos" hint={pkgGame ? `${Math.max(10, pkgGame.min_minutes)} a ${pkgGame.max_minutes} (limite do jogo)` : '10 a 480'}><input type="number" min={10} max={480} value={p.minutes} onChange={(e) => setP({ ...p, minutes: Number(e.target.value) })} /></Field>
