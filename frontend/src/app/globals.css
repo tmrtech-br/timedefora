@@ -883,15 +883,15 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .booking-line > .field { flex: 1 1 150px; min-width: 0; }
 .booking-line > .field input { width: 100%; min-width: 0; }
 .booking-fields { border: 0; margin: 0; padding: 0; min-inline-size: 0; gap: 6px; }
-/* Card 500 (QA): data, minutos (com atalhos) e cupom ocupam a largura toda do cartão. */
+/* Card 500/509: data estreita; minutos (com atalhos) e cupom ocupam o resto da largura do cartão. */
 .booking-queue { flex: 3 1 430px; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; }
-.booking-queue > .field { flex: 1 1 140px; min-width: 0; }
+.booking-queue > .field { flex: 0 1 184px; min-width: 0; }
 .booking-queue > p { flex-basis: 100%; margin: 0; }
-.booking-minutes { display: grid; grid-template-columns: 76px auto; justify-content: start; align-content: start; column-gap: 6px; row-gap: 6px; }
+.booking-minutes { flex: 1 1 230px; min-width: 0; display: grid; grid-template-columns: minmax(76px, 1fr) auto; align-content: start; column-gap: 6px; row-gap: 6px; }
 .booking-minutes > .field { display: contents; }
 .booking-minutes .field-label { grid-column: 1 / -1; grid-row: 1; font-size: 13px; }
 .booking-minutes input[type='number'], .booking-minutes select { grid-column: 1; grid-row: 2; width: 100%; min-width: 0; padding-inline: 8px 4px; }
-.booking-minutes select { grid-column: 1 / -1; min-width: 200px; }
+.booking-minutes select { grid-column: 1 / -1; }
 .booking-minutes input[type='number']::-webkit-inner-spin-button { opacity: 1; }
 .booking-minutes .field-foot { grid-column: 1 / -1; grid-row: 3; }
 .booking-chips { grid-column: 2; grid-row: 2; display: flex; gap: 4px; align-items: stretch; }
@@ -906,7 +906,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   .booking-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
-  .booking-queue, .booking-scheduled, .booking-line > .field, .booking-queue > .field, .booking-minutes { flex-basis: 100%; }
+  .booking-queue, .booking-scheduled, .booking-line > .field, .booking-minutes { flex-basis: 100%; }
   .booking-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
