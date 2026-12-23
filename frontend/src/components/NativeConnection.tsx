@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import switchStyles from '@/app/configuracoes/settings.module.css';
-import { Alert, Field, Modal } from '@/components/ui';
+import { Alert, Field, Modal, FieldHelp } from '@/components/ui';
 import VideoQualityPanel from '@/components/VideoQualityPanel';
 import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
@@ -201,19 +201,19 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     }
   }
   return <fieldset id="ps5-connection-selection" className="stack" disabled={disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, gridColumn: '1 / -1' }}>
-    <div className="grid2"><Field label="Rota de rede">{scope === 'owner' && (!psn || value.method !== 'remote_play_native') ? <div className="stack" style={{ gap: 8 }}>
+    <div className="grid2"><Field label="Rota de rede" help="Como o agente alcança o console: na mesma rede ou pela PSN.">{scope === 'owner' && (!psn || value.method !== 'remote_play_native') ? <div className="stack" style={{ gap: 8 }}>
       <span role="status">A rota anterior está preservada. Para usar Outra rede (PSN), confirme a alteração.</span>
       <button type="button" className="btn" onClick={() => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', 'internet_psn'); set('method', 'remote_play_native'); }}>Usar Outra rede (PSN)</button>
     </div> : <select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', e.target.value); }}>
       {scope === 'admin' && <option value="lan">Mesma rede (LAN)</option>}<option value="internet_psn">Outra rede (PSN)</option>
     </select>}</Field>
-    {accounts && <Field label={psn ? 'Conta PSN vinculada' : 'Conta PSN do console'}>
+    {accounts && <Field label={psn ? 'Conta PSN vinculada' : 'Conta PSN do console'} help="Conta usada para conectar ao console.">
       <select value={accountId} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('psn_account_id', e.target.value); }}>
         <option value="">{psn ? 'Selecione uma conta' : 'Seleção automática (comportamento atual)'}</option>
         {accounts.map(a => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
       </select></Field>}</div>
-    {!psn && (lanPicker ?? <Field label="IP / hostname LAN do console"><input maxLength={120} value={String(value.internal_host || '')} onChange={e => set('internal_host', e.target.value)} /></Field>)}
-    {!ps5 && <Field label="Identificação do console" hint={psn ? 'O PS4 utiliza o console principal da conta.' : undefined}>
+    {!psn && (lanPicker ?? <Field label="IP / hostname LAN do console" help="Endereço do console na rede local."><input maxLength={120} value={String(value.internal_host || '')} onChange={e => set('internal_host', e.target.value)} /></Field>)}
+    {!ps5 && <Field label="Identificação do console" help="Nome do console em Configurações, Sistema." hint={psn ? 'O PS4 utiliza o console principal da conta.' : undefined}>
       <input maxLength={80} value={String(value.console_identifier || '')} onChange={e => set('console_identifier', e.target.value)} /></Field>}
     {ps5 && <>
       {scope === 'admin' && !value.ps5_selection_id && !optionId && <p className="small muted">Você pode salvar agente, rota e conta agora. A conexão só poderá ser validada depois de escolher um console PS5.</p>}
@@ -226,7 +226,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
       {scope === 'owner' && cloudError && cloudErrorCode === 'owner_terms_outdated' &&
         <Alert inline kind="error"><div className="stack"><span>{cloudError}</span><OwnerActionRecovery code={cloudErrorCode} /></div></Alert>}
       {result?.context === context && !options.length && <p role="status">Nenhum console PS5 disponível nesta conta.</p>}
-      {!!options.length && <Field label="Console PS5 da conta" hint="Ao escolher este console, confirmo que ele pertence a este cadastro e autorizo o vínculo Cloud correspondente ao salvar a configuração."><select value={optionId} onChange={e => handleSelectRemote(e.target.value)}>
+      {!!options.length && <Field label="Console PS5 da conta" help="O PS5 desta conta que corresponde a este cadastro." hint="Ao escolher este console, confirmo que ele pertence a este cadastro e autorizo o vínculo Cloud correspondente ao salvar a configuração."><select value={optionId} onChange={e => handleSelectRemote(e.target.value)}>
         <option value="">Selecione o console</option>
         {options.map((o, i) => {
           const duplicate = options.filter(other => other.name === o.name).length > 1;
@@ -304,7 +304,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
       {cloudDialog && (
         <Modal title="Usar outro console Cloud" onClose={() => setCloudDialog(false)} allowEscape>
           <div className="stack">
-            <Field label="Console PS5 no PlayStation App (Cloud)" hint="Ao usar este console, confirmo que ele é o mesmo PS5 deste cadastro e autorizo o vínculo Cloud ao salvar a configuração.">
+            <Field label="Console PS5 no PlayStation App (Cloud)" help="O mesmo PS5 como aparece no PlayStation App." hint="Ao usar este console, confirmo que ele é o mesmo PS5 deste cadastro e autorizo o vínculo Cloud ao salvar a configuração.">
               <select value={cloudDraft} onChange={(e) => setCloudDraft(e.target.value)}>
                 <option value="">Selecione o console Cloud</option>
                 {cloudOptions.map((opt, idx) => (
@@ -327,21 +327,22 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
           </div>
         </Modal>
       )}
-      <VideoQualityPanel consoleId={consoleId} scope={scope} agentId={String(value.agent_id || '') || undefined} disabled={disabled} />
+      {scope === 'admin' && <VideoQualityPanel consoleId={consoleId} scope={scope} agentId={String(value.agent_id || '') || undefined} disabled={disabled} />}
     </>}
     {!ps5 && <div className="grid2">
-      <Field label="Resolução"><select value={String(value.resolution || '720p')} onChange={e => set('resolution', e.target.value)}><option>720p</option><option>1080p</option></select></Field>
-      <Field label="FPS"><select value={Number(value.fps || 30)} onChange={e => set('fps', Number(e.target.value))}><option value={30}>30 fps</option><option value={60}>Até 60 fps</option></select></Field>
+      <Field label="Resolução" help="Tamanho da imagem enviada ao jogador."><select value={String(value.resolution || '720p')} onChange={e => set('resolution', e.target.value)}><option>720p</option><option>1080p</option></select></Field>
+      <Field label="FPS" help="Quadros por segundo da imagem."><select value={Number(value.fps || 30)} onChange={e => set('fps', Number(e.target.value))}><option value={30}>30 fps</option><option value={60}>Até 60 fps</option></select></Field>
       {scope === 'admin' && <Field label="Codec"><select value={String(value.codec || 'h264')} onChange={e => set('codec', e.target.value)}><option value="h264">H.264</option><option value="h265">H.265</option></select></Field>}
-      <Field label="Taxa de vídeo (kbps)"><input type="number" min={1500} max={15000} value={Number(value.bitrate_kbps || 6000)} onChange={e => set('bitrate_kbps', Number(e.target.value))} /></Field>
+      <Field label="Taxa de vídeo (kbps)" help="Quanto maior, melhor a imagem e mais internet consome."><input type="number" min={1500} max={15000} value={Number(value.bitrate_kbps || 6000)} onChange={e => set('bitrate_kbps', Number(e.target.value))} /></Field>
     </div>}
-    <div className="short-field"><Field label="Manter ligado se houver reserva em (min)"><input type="number" min={0} max={240} value={Number(value.keep_awake_minutes ?? 15)} onChange={e => set('keep_awake_minutes', Number(e.target.value))} /></Field></div>
+    <div className="short-field"><Field label="Manter ligado se houver reserva em (min)" help="Se houver reserva dentro desse prazo, o console não entra em repouso."><input type="number" min={0} max={240} value={Number(value.keep_awake_minutes ?? 15)} onChange={e => set('keep_awake_minutes', Number(e.target.value))} /></Field></div>
     <div className="console-toggle-row">
       <div className="console-toggle">
         <label className={switchStyles.switchRow}>
           <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={value.standby_after_session !== false} onChange={e => set('standby_after_session', e.target.checked)} />
           Colocar o console em repouso quando ninguém for usar
         </label>
+        <FieldHelp text="Desligado, o console continua ligado depois de cada sessão." />
       </div>
       {toggles}
     </div>
