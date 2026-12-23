@@ -101,6 +101,7 @@ for (const [device, width, height] of [['desktop', 1440, 1000], ['tablet', 820, 
     await expect(sliders.nth(1)).toHaveValue(deadzone);
     await expect(mouse.getByRole('switch', { name: /Arraste até a borda/ })).toBeChecked();
     await page.getByRole('button', { name: 'Voltar ao padrão' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Voltar ao padrão' }).click();
     await expect.poll(() => resets).toBe(1);
     await expect(page.getByRole('button', { name: 'Salvar controles' })).toBeDisabled();
     await expect(sliders.first()).toHaveValue('1');

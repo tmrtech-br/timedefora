@@ -1,16 +1,16 @@
 'use client';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import {
   BadgeDollarSign, Bell, CirclePlay, CreditCard, Gamepad2, Headphones, Heart, Home, Info, Keyboard, ListOrdered, LogOut, Menu, Monitor, Receipt,
   PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, ShieldHalf, Smartphone, Tablet, UserRound, UserRoundPlus, X, Zap,
 } from 'lucide-react';
 import { useAuth, isStaff } from '@/lib/auth';
-import { get } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
 import Toaster from '@/components/Toaster';
 import LogoIcon from '@/components/LogoIcon';
+import TestModeNotice from '@/components/TestModeNotice';
 import UserAvatar from '@/components/UserAvatar';
 
 const TOP = [
@@ -75,19 +75,36 @@ export function Header({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
   );
 }
 
-export function Sidebar({ open, collapsed, onToggle, onNavigate }: {
-  open: boolean; collapsed: boolean; onToggle: () => void; onNavigate: () => void;
-}) {
+const AVAILABLE = '/jogos?disponibilidade=available';
+
+type SidebarProps = { open: boolean; collapsed: boolean; onToggle: () => void; onNavigate: () => void };
+
+// useSearchParams exige Suspense nas páginas estáticas; até lá o menu aparece sem olhar o parâmetro.
+export function Sidebar(props: SidebarProps) {
+  return <Suspense fallback={<SideMenu {...props} available={false} />}><SideMenuFromAddress {...props} /></Suspense>;
+}
+
+function SideMenuFromAddress(props: SidebarProps) {
+  return <SideMenu {...props} available={useSearchParams().get('disponibilidade') === 'available'} />;
+}
+
+function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarProps & { available: boolean }) {
   const path = usePathname();
   const router = useRouter();
   const { me, logout } = useAuth();
   const features = useFeatures();
-  const link = (i: { href: string; label: string; icon: typeof Home; also?: string[] }) => (
-    <Link key={i.href + i.label} href={i.href} onClick={onNavigate} className={isActive(path, i.href, i.also) ? 'active' : ''}
-      aria-current={isActive(path, i.href, i.also) ? 'page' : undefined} aria-label={i.label} title={collapsed ? i.label : undefined}>
-      <i.icon aria-hidden /><span className="sidebar-label">{i.label}</span>
-    </Link>
-  );
+  // No catálogo filtrado por disponibilidade, quem fica marcado é "Disponíveis", não "Catálogo".
+  const onAvailable = available && path === '/jogos';
+  const link = (i: { href: string; label: string; icon: typeof Home; also?: string[] }) => {
+    const active = i.href === AVAILABLE ? onAvailable
+      : !(i.href === '/jogos' && onAvailable) && isActive(path, i.href, i.also);
+    return (
+      <Link key={i.href + i.label} href={i.href} onClick={onNavigate} className={active ? 'active' : ''}
+        aria-current={active ? 'page' : undefined} aria-label={i.label} title={collapsed ? i.label : undefined}>
+        <i.icon aria-hidden /><span className="sidebar-label">{i.label}</span>
+      </Link>
+    );
+  };
   return (
     <aside id="player-sidebar" className={`sidebar ${open ? 'open' : ''}`} aria-label="Menu do jogador">
       <nav id="player-sections" className="side-links">
@@ -99,7 +116,7 @@ export function Sidebar({ open, collapsed, onToggle, onNavigate }: {
         {me && (
           <div className="side-extra">
             <div className="side-divider" />
-            {link({ href: '/jogos?disponibilidade=available', label: 'Disponíveis', icon: Zap })}
+            {link({ href: AVAILABLE, label: 'Disponíveis', icon: Zap })}
             {link({ href: '/pagamentos', label: 'Pagamentos', icon: Receipt })}
             {isStaff(me) && link({ href: '/admin', label: 'Painel administrativo', icon: ShieldHalf })}
             {(me.roles.includes('owner') || me.roles.includes('superadmin')) ? link({ href: '/proprietario', label: 'Portal do proprietário', icon: Monitor })
@@ -120,20 +137,10 @@ export function Sidebar({ open, collapsed, onToggle, onNavigate }: {
   );
 }
 
-type Health = { payments_simulated: boolean; status?: string };
-
 function InstagramIcon() {
   return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
     <rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
   </svg>;
-}
-
-/** Faixa no topo enquanto "Pagamentos reais" estiver desligado. Sem resposta do servidor (ou sem banco), não afirma nada. */
-export function TestModeNotice() {
-  const [h, setH] = useState<Health | null>(null);
-  useEffect(() => { get<Health>('/health').then(setH).catch(() => setH(null)); }, []);
-  if (!h?.payments_simulated || h.status === 'degraded') return null;
-  return <p className="test-mode">Pagamentos em modo de teste: nenhuma cobrança real.</p>;
 }
 
 export function Footer() {

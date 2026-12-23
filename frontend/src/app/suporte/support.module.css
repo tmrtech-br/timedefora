@@ -116,3 +116,11 @@
 @media (prefers-reduced-motion: reduce) {
   .question, .chevron { transition: none; }
 }
+
+/* R37: alvos de 44 px no celular. */
+@media (max-width: 760px) {
+  .howLink { min-height: 44px; }
+  .form input, .form select, .ticketLink { min-height: 44px; }
+  .remove { width: 44px; height: 44px; }
+  .dialogButton:global(.btn) { height: 44px; }
+}
