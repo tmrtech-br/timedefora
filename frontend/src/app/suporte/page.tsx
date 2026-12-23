@@ -38,6 +38,9 @@ export default function Suporte() {
 
   const termsMissing = form.category === 'aluguel' && !form.read_owner_terms;
 
+  const missing = form.subject.trim().length < 3 || form.message.trim().length < 3 ? 'Para enviar, escreva o assunto e a mensagem com pelo menos 3 caracteres cada.'
+    : termsMissing ? 'Para enviar, leia os termos do proprietário e marque a confirmação.' : '';
+
   async function open(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (sending || form.subject.trim().length < 3 || form.message.trim().length < 3 || termsMissing) return;
@@ -113,7 +116,8 @@ export default function Suporte() {
                 </select></Field>
                 {form.category === 'aluguel' && <OwnerTermsCheck checked={form.read_owner_terms} onChange={(read_owner_terms) => setForm((current) => ({ ...current, read_owner_terms }))} />}
                 <Field label="Mensagem" required hint="Evite incluir senhas, documentos pessoais ou comprovantes completos além do necessário para a análise."><textarea value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="Conte os detalhes para a equipe" rows={4} maxLength={5000} /></Field>
-                <button className="btn primary" type="submit" disabled={sending || form.subject.trim().length < 3 || form.message.trim().length < 3 || termsMissing}><Send size={15} aria-hidden /> {sending ? 'Enviando…' : 'Enviar chamado'}</button>
+                {missing && <p id="ticket-missing" className="small muted" style={{ margin: 0 }}>{missing}</p>}
+                <button className="btn primary" type="submit" aria-describedby={missing ? 'ticket-missing' : undefined} disabled={sending || !!missing}><Send size={15} aria-hidden /> {sending ? 'Enviando…' : 'Enviar chamado'}</button>
               </form>
             )}
           </section>

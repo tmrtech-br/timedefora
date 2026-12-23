@@ -13,3 +13,5 @@ test('R18: erro dentro de "Meus chamados"', () => {
   assert.match(page(), /<BlockError what="os seus chamados"/);
   assert.doesNotMatch(page(), /ErrorBox/);
 });
+
+test('R21: o botão desabilitado explica o mínimo', () => assert.match(page(), /pelo menos 3 caracteres/));
