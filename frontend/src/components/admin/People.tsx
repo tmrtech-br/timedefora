@@ -6,6 +6,7 @@ import { exportExcel } from './exportReport';
 import { useState } from 'react';
 import { Copy, ShieldCheck, ShieldPlus } from 'lucide-react';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
+import TicketStatus from './TicketStatus';
 import AdminHeader, { ExportButtons } from './AdminHeader';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { toast } from '@/components/Toaster';
@@ -362,8 +363,7 @@ export function Support() {
           {Boolean(r.hidden_by_user_at) && <div className="small muted">Removido da lista pelo usuário em {dateTime(String(r.hidden_by_user_at))}</div>}</div>
       )], ['Usuário', (r) => String(r.username)], ['Categoria', (r) => TICKET_CATEGORY[String(r.category)] ?? 'Outra'],
         ['Prioridade', (r) => TICKET_PRIORITY[String(r.priority)] ?? '—'], ['Atualizado', (r) => dateTime(String(r.updated_at))],
-        ['Status', (r) => <select className="btn sm" aria-label={`Status do chamado ${String(r.subject)}`} value={String(r.status)} onChange={(e) => run(async () => { await patch(`/admin/support/tickets/${r.id}`, { status: e.target.value }); list.reload(); })}>
-          {Object.entries(TICKET_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>]]} /></section>
+        ['Status', (r) => <TicketStatus id={String(r.id)} subject={String(r.subject)} status={String(r.status)} run={run} onSaved={list.reload} />]]} /></section>
     </div>
   );
 }
