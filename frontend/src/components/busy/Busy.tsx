@@ -40,13 +40,15 @@ export function BusyOverlay({ active, level, title, message, onCancel,
     return () => window.removeEventListener('keydown', block, true);
   }, [blocking]);
 
-  if (!visible) return level === 2 ? <div role="status" className="sr-only" /> : null;
+  if (!visible && level === 3) return null;
 
+  // No nível 2 quem anuncia é o invólucro; no 3, o próprio texto dentro da janela.
+  const announce = level === 3 ? 'status' : undefined;
   const body = <div className={styles.body}>
     <span className={styles.ring}><LogoIcon className={styles.logo} /></span>
-    <p className={styles.message} role="status">{message}</p>
+    <p className={styles.message} role={announce}>{message}</p>
     <span className={styles.bar} aria-hidden="true"><i /></span>
-    {slow && <p className={styles.slow} role="status">Está demorando mais que o normal.
+    {slow && <p className={styles.slow} role={announce}>Está demorando mais que o normal.
       {level === 3 && !onCancel && ' Aguarde e não feche esta página.'}</p>}
     {slow && onCancel && <button type="button" className={`btn ${styles.cancel}`} onClick={onCancel}>Cancelar</button>}
   </div>;
@@ -58,7 +60,10 @@ export function BusyOverlay({ active, level, title, message, onCancel,
     <Link className={`btn primary ${styles.cancel}`} href="/sessoes">Ver minhas sessões</Link>
   </div>;
 
-  if (level === 2) return <div className={`card ${styles.floating}`}><b>{title}</b>{body}</div>;
+  // A região viva fica sempre montada e só ganha conteúdo depois: criada já com texto, o leitor de tela pode não anunciar.
+  if (level === 2) return <div className={styles.live} aria-live="polite">
+    {visible && <div className={`card ${styles.floating}`}><b>{title}</b>{body}</div>}
+  </div>;
   // Sem botão de fechar e sem Esc: a ação crítica não pode ser abandonada pela metade.
   return <ModalShell title={title} onClose={() => {}} showCloseButton={false} compact>{body}</ModalShell>;
 }

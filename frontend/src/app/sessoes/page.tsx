@@ -99,7 +99,8 @@ function Sessoes() {
               <td role="cell" data-label="Valor">{moneyWithCents(r.total_cents)}</td><td role="cell" data-label="Status"><StatusPill status={r.status} map={RESERVATION_STATUS} /></td>
               <td role="cell" className={table.actions}>{r.status === 'pending_payment' ? <div className={detailsStyles.actions}>
                 <Link className="btn primary" href={`/checkout/${r.id}`}>Pagar</Link>
-                <DropdownActions label={`Ações da reserva ${r.code}`} actions={[{ id: 'cancel', label: 'Desistir', execute: () => giveUp(r) }]} />
+                <DropdownActions label={`Ações da reserva ${r.code}`} actions={[{ id: 'cancel', label: leaving ? (leaving === r.id ? 'Cancelando…' : 'Desistir (aguarde o cancelamento)') : 'Desistir',
+                  disabled: Boolean(leaving), execute: () => giveUp(r) }]} />
               </div> : ['confirmed', 'active'].includes(r.status) ? <Link className="btn primary" href={`/sessoes/${r.id}`}>Sala de espera</Link>
                 : <DropdownActions label={`Ações da reserva ${r.code}`} actions={[{ id: 'details', label: 'Detalhes', execute: () => setDetails(r.id) }]} />}</td></tr>
 

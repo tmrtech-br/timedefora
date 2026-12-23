@@ -128,3 +128,29 @@ test('nível 2: filas lentas mostram o cartão central sem bloquear a tela', asy
   await expect(card).toBeHidden({ timeout: 15_000 });
   await expect(page.getByText('Você não está em nenhuma fila.')).toBeVisible();
 });
+
+test('desistência em curso: a outra reserva fica desabilitada, sem segundo envio', async ({ page }) => {
+  let posts = 0;
+  const reservation = (id: string, hours: number) => ({
+    id, code: `LP-${id}`, status: 'pending_payment', mode: 'scheduled', minutes: 60, starts_at: at(hours), ends_at: at(hours + 1),
+    price_cents: 2500, discount_cents: 0, total_cents: 2500, console_name: 'PS5-01', game: { title: 'Jogo', slug: 'jogo', cover_url: null },
+  });
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/me/session') return route.fulfill({ json: user });
+    if (path === '/api/me/reservations') return route.fulfill({ json: [reservation('1', 3), reservation('2', 6)] });
+    if (path.endsWith('/cancel')) {
+      posts += 1;
+      await sleep(4000);
+      return route.fulfill({ json: {} });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/sessoes');
+  await page.getByRole('button', { name: 'Ações da reserva LP-1' }).click();
+  await page.getByRole('menuitem', { name: 'Desistir' }).click();
+  await page.getByRole('button', { name: 'Desistir da reserva' }).click();
+  await page.getByRole('button', { name: 'Ações da reserva LP-2' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Desistir (aguarde o cancelamento)' })).toBeDisabled();
+  expect(posts).toBe(1);
+});
