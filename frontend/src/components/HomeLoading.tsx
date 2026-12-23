@@ -1,3 +1,4 @@
+import { preconnect } from 'react-dom';
 import { Skeleton } from '@/components/ui';
 
 /**
@@ -5,9 +6,11 @@ import { Skeleton } from '@/components/ui';
  * Usa as mesmas classes do destaque (HeroCarousel) para o título não mudar de lugar quando os dados chegam.
  */
 export default function HomeLoading({ label = 'Carregando a página inicial' }: { label?: string }) {
+  // O endereço do banner só chega com os dados; abrir a conexão com o servidor das imagens já adianta o download.
+  preconnect('https://images.igdb.com');
   return (
     <section className="hero hero-carousel home-loading" aria-labelledby="hero-title">
-      <div className="hero-art" aria-hidden="true" />
+      <div className="hero-art hero-art--loading" aria-hidden="true" />
       <div className="hero-copy">
         <h1 id="hero-title">timede<span className="hero-title-accent">fora</span></h1>
         <p className="hero-lead">Sua locadora de games na nuvem.</p>
