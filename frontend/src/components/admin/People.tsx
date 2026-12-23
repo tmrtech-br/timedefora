@@ -16,7 +16,7 @@ import { useApi } from '@/lib/hooks';
 import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY, TICKET_STATUS } from '@/lib/format';
 import { permissionLabel } from '@/lib/permissionsLabels';
 import { auditAction, auditChanges, auditTable, AUDIT_TABLES, CHANNEL_LABEL, DELIVERY_STATUS, eventLabel } from '@/lib/adminLabels';
-import { DataTable, DropdownActions, useAction, useAsk, useConfirm } from './common';
+import { DataTable, DropdownActions, FIELD_LABELS, useAction, useAsk, useConfirm } from './common';
 const DR_STATUS_PT = { in_progress: 'Em andamento', completed: 'Concluir', rejected: 'Recusar' } as const;
 
 type R = Record<string, unknown>;
@@ -466,10 +466,11 @@ export function Audit() {
             return <span className="audit-text" title={actor}>{actor}</span>;
           }],
           ['Alterações', (r) => {
-            const changedFields = ((r.changed_fields as string[]) || []).join(', ') || '—';
+            const changes = auditChanges(r, FIELD_LABELS);
+            const codes = ((r.changed_fields as string[]) || []).join(', ') || changes;
             const reason = r.reason ? String(r.reason) : '';
             return <div className="audit-cell">
-              <span className="audit-text" title={changedFields}>{changedFields}</span>
+              <span className="audit-text" title={codes}>{changes}</span>
               {reason ? <span className="muted audit-text" title={reason}>{reason}</span> : null}</div>;
           }],
           ['Detalhes', (r) => <button type="button" className="btn audit-details-button" onClick={() => {
