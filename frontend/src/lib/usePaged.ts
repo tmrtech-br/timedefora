@@ -20,7 +20,7 @@ export function usePaged<T>(path: string, cap: number, intervalMs = 0, pageSize 
   const pages = Math.max(1, Math.ceil(total / pageSize));
   // a última página esvaziou (exclusão ou filtro no servidor): volta uma
   useEffect(() => { if (res.data && current >= pages) setPage(pages - 1); }, [res.data, current, pages]);
-  return { rows, total, page: current, setPage, pageSize, capped: Boolean(legacy && legacy.length >= cap), error: res.error, loading: res.loading, reload: res.reload, setData: res.setData };
+  return { rows, legacy: Boolean(legacy), total, page: current, setPage, pageSize, capped: Boolean(legacy && legacy.length >= cap), error: res.error, loading: res.loading, reload: res.reload, setData: res.setData };
 }
 
 /** A9: mesma paginação para uma lista que já está inteira na tela. */
