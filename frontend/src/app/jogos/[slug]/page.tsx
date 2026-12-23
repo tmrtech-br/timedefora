@@ -255,7 +255,7 @@ export default function GamePage() {
               <label className="check"><input type="radio" name="booking-mode" checked={mode === 'scheduled'} onChange={() => setMode('scheduled')} /><span><b>Digitar início e fim</b><small>Horário de Brasília</small></span></label>
             </div>}
           </div>
-          {mode === 'queue' && <fieldset className="stack booking-fields" aria-label="Informar minutos">
+          {mode === 'queue' && <fieldset className="stack booking-fields booking-queue" aria-label="Informar minutos">
                 <DateFilter label="Data" min={todayDate || undefined}
                   value={activeQueueDate}
                   onChange={(date) => { setQueueDate(!date || date === todayDate ? '' : date); setMinutes(''); }} />
