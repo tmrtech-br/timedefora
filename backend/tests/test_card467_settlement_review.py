@@ -482,3 +482,13 @@ def test_idempotency_version_conflict_concurrency_and_immutability(world, freeze
     with pytest.raises(psycopg.errors.CheckViolation):
         with tx() as conn:
             conn.execute('delete from owner_settlement_decisions where settlement_id=%s', (st['id'],))
+
+
+def test_relatorio_do_proprietario_marca_reserva_de_teste(world, freeze):
+    """Card 503 (O1): a tela tira do faturamento o que também não gera ganho (pagamento só de teste)."""
+    _, owner_api, rid, _ = _make_held_real_session(world, freeze, 'c503_teste')
+    url = '/owner/report?date_from=2026-12-01&date_to=2026-12-10'
+    assert [row['test_only'] for row in owner_api.get(url).json()['rows']] == [False]
+    with tx() as conn:
+        conn.execute("update payments set provider='simulated' where reservation_id=%s", (rid,))
+    assert [row['test_only'] for row in owner_api.get(url).json()['rows']] == [True]
