@@ -24,3 +24,7 @@ test('R35: horários com data e "Fechar" na linha do título', () => {
   assert.match(read('components/QueueList.tsx'), /timeWithDay\(q\.estimated_start_at\)/);
   assert.match(read('app/globals.css'), /\.modal-shell:has\(\.queue-list\) > \.spread \{ flex-wrap: nowrap/);
 });
+
+test('R23: a estimativa é a da própria reserva, mesmo com duas no console', () => {
+  assert.match(page(), /item\.is_me && item\.position === reservation\.queue\.position/);
+});

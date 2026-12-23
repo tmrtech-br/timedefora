@@ -56,3 +56,18 @@ test('R16: erro no lugar do esqueleto, com nova tentativa', async ({ page }) => 
   await page.getByRole('button', { name: 'Tentar novamente' }).click();
   await expect(page.getByText('Astro Bot')).toBeVisible();
 });
+
+test('R23: duas reservas no mesmo console, cada cartão com a própria estimativa', async ({ page }) => {
+  const first = entry('a', 'Astro Bot', 'playing', -5);
+  const second = { ...entry('b', 'Bloodborne', 'waiting', 90), console_id: 'a' };
+  second.queue.position = 2;
+  const queue = [first.public_queue[0], second.public_queue[0]].map((item, index) => ({ ...item, position: index + 1 }));
+  await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+    if (path !== '/api/me/queues') return false;
+    await route.fulfill({ json: [{ ...first, public_queue: queue }, { ...second, public_queue: queue }] });
+    return true;
+  });
+  await page.goto('/minhas-filas');
+  const card = page.locator('li.card').filter({ hasText: 'Bloodborne' });
+  await expect(card.getByText(/^Sua vez por volta de .* · em cerca de 90 min$/)).toBeVisible();
+});

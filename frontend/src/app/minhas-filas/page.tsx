@@ -14,7 +14,7 @@ type QueuedReservation = Reservation & { console_id: string; queue: NonNullable<
 /** Quanto falta, em linguagem de jogador, a partir da estimativa que a fila já traz. */
 function estimate(reservation: QueuedReservation) {
   if (reservation.queue.status === 'playing') return `Jogando agora · termina às ${timeWithDay(reservation.ends_at)}`;
-  const start = reservation.public_queue?.find((item) => item.is_me)?.estimated_start_at ?? reservation.starts_at;
+  const start = reservation.public_queue?.find((item) => item.is_me && item.position === reservation.queue.position)?.estimated_start_at ?? reservation.starts_at;
   const minutes = Math.round((Date.parse(start) - Date.parse(reservation.server_time)) / 60000);
   const wait = minutes <= 0 ? ' · a qualquer momento' : minutes < 120 ? ` · em cerca de ${minutes} min` : '';
   return `Sua vez por volta de ${timeWithDay(start)}${wait}`;
