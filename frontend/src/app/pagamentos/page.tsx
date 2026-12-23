@@ -1,4 +1,5 @@
 ﻿'use client';
+import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import RequireAuth from '@/components/RequireAuth';
 import { BlockError, Empty, PageHeader, Skeleton, StatusPill } from '@/components/ui';
@@ -18,6 +19,8 @@ function Pagamentos() {
   const [moreFilters, setMoreFilters] = useState(false);
   const extraCount = Array.from(new URLSearchParams(query).keys()).filter((key) => key !== 'q').length;
   const { data, error, loading, reload } = useApi<Payment[]>(query ? `/me/payments?${query}` : '/me/payments');
+
+  const clear = () => { setFilters(INITIAL); setQuery(''); };
 
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -55,7 +58,7 @@ function Pagamentos() {
           <button className="btn primary" type="submit">Filtrar</button>
           <button type="button" className={`btn ${styles.toggle}`} aria-expanded={moreFilters} aria-controls="payment-more-filters" onClick={() => setMoreFilters(!moreFilters)}>
             {moreFilters ? 'Menos filtros' : extraCount ? `Mais filtros (${extraCount})` : 'Mais filtros'}</button>
-          <button className="btn" type="button" disabled={!query && !Object.values(filters).some(Boolean)} onClick={() => { setFilters(INITIAL); setQuery(''); }}>Limpar filtros</button>
+          <button className="btn" type="button" disabled={!query && !Object.values(filters).some(Boolean)} onClick={clear}>Limpar filtros</button>
         </div>
       </form>
 
@@ -79,7 +82,9 @@ function Pagamentos() {
             ))}</tbody>
           </table>
         </div>
-      ) : <Empty>{query ? 'Nenhum pagamento encontrado para esses filtros.' : 'Nenhum pagamento.'}</Empty>)}
+      ) : <Empty>{query
+        ? <><p>Nenhum pagamento encontrado para esses filtros.</p><button type="button" className="btn" onClick={clear}>Limpar filtros</button></>
+        : <><p>Nenhum pagamento.</p><Link className="btn primary" href="/jogos">Ver jogos</Link></>}</Empty>)}
     </>
   );
 }

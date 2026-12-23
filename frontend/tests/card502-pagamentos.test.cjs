@@ -12,3 +12,8 @@ test('R17: erro fixo no lugar da lista', () => {
   assert.match(page(), /<BlockError what="os pagamentos"/);
   assert.doesNotMatch(page(), /ErrorBox/);
 });
+
+test('R20: vazio com próxima ação', () => {
+  assert.match(page(), /href="\/jogos">Ver jogos/);
+  assert.match(page(), /<p>Nenhum pagamento encontrado para esses filtros\.<\/p>/);
+});
