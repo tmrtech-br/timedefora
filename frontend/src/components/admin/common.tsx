@@ -102,6 +102,8 @@ export type DropdownActionItem = {
   id: string;
   label: string;
   disabled?: boolean;
+  /** Ação destrutiva: separada das demais por uma linha. */
+  danger?: boolean;
 } & ({ execute: () => void | Promise<unknown>; href?: never; target?: never; rel?: never }
   | { href: string; execute?: never; target?: string; rel?: string });
 
@@ -231,7 +233,7 @@ export function DropdownActions({ actions, disabled, loading = false, loadingLab
         setPosition(null);
         (next ?? trigger.current)?.focus({ preventScroll: true });
       }
-    }}>{actions.map((action) => action.href ? <a key={action.id} role="menuitem" href={action.disabled ? undefined : action.href} target={action.target} rel={action.rel} aria-disabled={action.disabled || undefined} onClick={(event) => { if (action.disabled) event.preventDefault(); else setPosition(null); }}>{action.label}</a> : <button key={action.id} type="button" role="menuitem" disabled={action.disabled} onClick={() => execute(action)}>{action.label}</button>)}</div>, trigger.current?.closest('dialog[open]') ?? document.body)}
+    }}>{actions.map((action) => action.href ? <a key={action.id} role="menuitem" href={action.disabled ? undefined : action.href} target={action.target} rel={action.rel} aria-disabled={action.disabled || undefined} onClick={(event) => { if (action.disabled) event.preventDefault(); else setPosition(null); }}>{action.label}</a> : <button key={action.id} type="button" role="menuitem" className={action.danger ? 'menu-danger' : undefined} disabled={action.disabled} onClick={() => execute(action)}>{action.label}</button>)}</div>, trigger.current?.closest('dialog[open]') ?? document.body)}
   </div>;
 }
 
