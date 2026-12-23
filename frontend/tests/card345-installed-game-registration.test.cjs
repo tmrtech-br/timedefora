@@ -98,7 +98,7 @@ test('card 345: InstalledGames exibe capa, nome e mantém o código visível, de
     },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 1 },
     'lucide-react': { PackagePlus: () => null, RefreshCw: () => null },
-    '@/components/TitleCombobox': { default: () => null },
+    '@/lib/gameMetadataAutofill': {}, '@/components/admin/Games': {}, '@/components/TitleCombobox': { default: () => null },
     '@/components/ui': { Alert: () => null, Field: () => null, Modal: () => null },
     '@/lib/api': { post: async () => ({}) },
     '@/lib/format': { dateTime: (s) => s },
