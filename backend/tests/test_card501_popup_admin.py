@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 
 from app.core import timeutil
 from app.core.db import insert, one, tx
-from tests.conftest import Api, admin_api, at, login, make_user, pay, reserve
+from tests.conftest import Api, add_pix, admin_api, at, login, make_user, pay, reserve
 from test_owner_game_edits import editing, proposal  # noqa: F401 (fixture)
 
 URL = '/admin/popup-alerts'
@@ -123,6 +123,8 @@ def test_reenviar_deteccao_nao_repete_o_jogo_ja_avisado(editing, world):
     console_id = world['console']['id']
     with tx() as conn:
         insert(conn, 'game_launch_scripts', {'console_id': console_id, 'game_id': world['game']['id'], 'title_id': 'PPSA12345'})
+    with tx() as conn:   # card 504: enviar o reconhecimento exige a chave Pix do proprietário
+        add_pix(conn, one(conn, 'select owner_user_id from consoles where id=%s', (console_id,))['owner_user_id'])
     submit = f'/owner/consoles/{console_id}/launch-scripts/submit'
     timeutil.set_now(before + timedelta(seconds=1))
     assert owner_api.post(submit).status_code == 200

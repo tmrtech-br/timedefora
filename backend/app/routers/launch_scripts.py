@@ -11,6 +11,7 @@ from ..core.deps import Principal, require_role
 from ..core.errors import AppError, conflict, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..services import launch_scripts as ls
+from ..services import owner_payouts
 from ..services.console_profiles import lock_material_version, guard_material, guard_profile
 from ..services.consoles import console_ref
 from .common import jsonable
@@ -190,6 +191,9 @@ def _submit_detections(console_id: UUID, p: Principal):
         missing = _pending_detection(conn, console_id)
         if missing:
             raise conflict('game_not_detected', 'Reconheça todos os jogos antes de enviar: ' + ', '.join(missing) + '.')
+        if not owner_payouts.has_pix_key(conn, p.user_id):
+            raise conflict('pix_required', 'Cadastre sua chave Pix em Configurações bancárias antes de enviar o reconhecimento: '
+                                           'os repasses são feitos por Pix.')
         sent = conn.execute('''update game_launch_scripts set detection_submitted_at=coalesce(detection_submitted_at, %s), detection_notes=null
                                where console_id=%s and title_id is not null and detection_approved_at is null''',
                             (timeutil.now(), console_id)).rowcount
