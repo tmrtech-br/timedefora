@@ -418,6 +418,11 @@ def games(console_id: UUID, p: Principal = Depends(enrolled_owner)):
             where gp.platform_id=%s and g.created_by=%s and g.deleted_at is null
             order by g.title
         ''', (console['platform_id'], p.user_id))
+        # Jogo cujos períodos ficaram só em console excluído já não está no catálogo público: não é "vinculado" a nada.
+        # Continua como opção de período (o título não pode ser cadastrado de novo).
+        orphans = admin._games_only_on_deleted_consoles(conn)
+        for game in drafts:
+            game['only_deleted_console'] = str(game['id']) in orphans
     return jsonable({'games': catalog, 'assignments': assignments,
                      'drafts': [g for g in drafts if g['status'] == 'draft'], 'owned_games': drafts,
                      **({'inventory': inventory} if restricted else {})})

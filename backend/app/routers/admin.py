@@ -30,7 +30,7 @@ from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_
 from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services import owners as owner_program
-from ..services.consoles import console_ref, retire_owner_consoles
+from ..services.consoles import console_ref, retire_console, retire_owner_consoles
 from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, settings_snapshot, without_settings_snapshot
 from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
@@ -1249,17 +1249,7 @@ def delete_console(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)
             raise conflict('has_reservations', 'Aguarde as reservas provisórias terminarem antes de excluir.')
         audit_event(conn, 'console.deleted', 'consoles', cid, reason=body.reason)
         previous = console_ref(conn, cid)
-        conn.execute("update consoles set deleted_at=%s, is_published=false, status='disabled' where id=%s", (timeutil.now(), cid))
-        catalog_service.invalidate_after_commit(conn)
-        from ..services import spectator_consoles
-        spectator_consoles.prune_deleted(conn)
-        conn.execute("update console_game_assignments set status='archived' where console_id=%s and status='active' and ends_at > %s", (cid, timeutil.now()))
-        catalog_service.invalidate_after_commit(conn)
-        conn.execute('''update console_connection_configs
-                        set capture_device_id=null, control_adapter_id=null, psn_account_id=null, psn_device_uid=null,
-                            connection_status=%s, method=%s
-                        where console_id=%s''',
-                     ('unconfigured', 'unconfigured', cid))
+        retire_console(conn, cid)
     _release_agent_connection(previous)
     return {'ok': True}
 

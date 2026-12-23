@@ -62,11 +62,14 @@ def retire_console(conn, console_id) -> None:
     Quem chama já garantiu que não há reserva nem sessão pendente e cuida da liberação no agente após o commit.
     """
     from . import catalog, spectator_consoles
-    now = timeutil.now()
-    conn.execute("update consoles set deleted_at=%s, is_published=false, status='disabled' where id=%s", (now, console_id))
+    # Solta só o vínculo DESTE console (conta PSN escolhida e jogos). A conta, o login Sony, o PlayStation App e o
+    # catálogo do proprietário continuam no cadastro, inclusive para os outros consoles dele.
+    conn.execute("""update consoles set deleted_at=%s, is_published=false, status='disabled',
+                    owner_requested_psn_account_id=null, owner_pending=owner_pending - 'connection' where id=%s""",
+                 (timeutil.now(), console_id))
     spectator_consoles.prune_deleted(conn)
     conn.execute("""update console_game_assignments set status='archived' where console_id=%s
-                    and status in ('active','pending_review') and ends_at > %s""", (console_id, now))
+                    and status in ('active','pending_review')""", (console_id,))
     # Libera a conta PSN e os dispositivos: senão a conta seguia "presa" ao console excluído.
     conn.execute("""update console_connection_configs
                     set capture_device_id=null, control_adapter_id=null, psn_account_id=null, psn_device_uid=null,

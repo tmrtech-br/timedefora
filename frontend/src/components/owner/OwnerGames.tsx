@@ -25,7 +25,7 @@ import { useDraftValue } from './registrationDraft';
 import InstalledGames, { inventoryExpired, type Inventory } from './InstalledGames';
 
 export type GameWindow = { id: string; title: string; starts_at: string; ends_at: string; status: string; game_status?: string };
-type OwnedGame = { id: string; title: string; status?: string; revision_status?: string; revision_notes?: string };
+type OwnedGame = { id: string; title: string; status?: string; only_deleted_console?: boolean; revision_status?: string; revision_notes?: string };
 type Games = { games: { id: string; title: string }[]; assignments: GameWindow[]; drafts: OwnedGame[]; owned_games?: OwnedGame[]; inventory?: Inventory };
 
 type GameDetail = { current: Record<string, unknown>; editable: Record<string, unknown>;
@@ -294,6 +294,8 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
   // PS5 com vínculo PS App: só jogos instalados e mapeados; lista vazia, vencida ou indisponível não libera o catálogo.
   const inventory = games.data?.inventory;
   const inventoryReady = !inventory || (inventory.result === 'success' && !inventoryExpired(inventory));
+  // Sem vínculo com console ativo (console excluído): fora de "Meus jogos", mas pode ser escolhido num período novo.
+  const listed = owned.filter((g) => !g.only_deleted_console);
   const options = inventory ? (inventoryReady ? inventory.games.map((g) => ({ id: g.id, title: g.title, status: g.status ?? 'published' })) : []) : owned;
   const today = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
   return <section className="stack" id="jogos">
@@ -325,10 +327,10 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
             {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
         </form>}</NewRecord>}</div>
       {inventory && current && <InstalledGames inventory={inventory} consoleId={current.id} onRefreshed={() => games.reload()} />}
-      {owned.length > 0 && <div className="owner-games-owned">
+      {listed.length > 0 && <div className="owner-games-owned">
         <div className="owner-section-divider" role="separator"><span><Library size={15} aria-hidden /> Meus jogos</span></div>
         <p className="small muted" style={{ margin: 0 }}>Jogos que você cadastrou. Vincule cada um a um período abaixo para ele entrar no aluguel.</p>
-        <DataTable limit={3} rows={owned} cols={[['Jogo', (g) => g.title], ['Status', (g) => <><StatusPill status={g.status ?? 'draft'} />
+        <DataTable limit={3} rows={listed} cols={[['Jogo', (g) => g.title], ['Status', (g) => <><StatusPill status={g.status ?? 'draft'} />
           {g.revision_status === 'pending' && <p className="small">Alteração aguardando análise</p>}
           {g.revision_status === 'rejected' && <p className="small">Alteração recusada: {g.revision_notes}</p>}</>],
           ['', (g) => !locked && <DropdownActions label={`Ações do jogo ${g.title}`} actions={[
