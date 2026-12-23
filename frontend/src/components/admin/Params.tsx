@@ -242,7 +242,7 @@ export default function Params() {
       {s.error && <Alert inline kind="error">{safeErrorMessage(s.error)}</Alert>}
       {s.data.supplier_readiness && !s.data.supplier_readiness.ready && (
         <Alert inline kind="warn">
-          Identificação legal incompleta nos Parâmetros (Avançado): preencha {s.data.supplier_readiness.missing.join(', ')} antes de publicar os documentos revisados.
+          Identificação legal incompleta nos Parâmetros (Avançado): preencha {s.data.supplier_readiness.missing.map((key) => ADVANCED.find((a) => a.key === key)?.title ?? key).join(', ')} antes de publicar os documentos revisados.
         </Alert>
       )}
 

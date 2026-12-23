@@ -116,3 +116,7 @@ export const DATA_REQUEST_STATUS: Record<string, string> = { open: 'Aberta', in_
 export const SESSION_STATUS: Record<string, string> = { ready: 'Pronta', active: 'Em andamento', ended: 'Encerrada', expired: 'Expirada', failed: 'Falhou' };
 export const TICKET_STATUS: Record<string, string> = { open: 'Aberto', in_progress: 'Em andamento', resolved: 'Resolvido', closed: 'Fechado' };
 export const TICKET_CATEGORY: Record<string, string> = { geral: 'Geral', pagamento: 'Pagamento', sessao: 'Sessão', conta: 'Conta', reembolso: 'Reembolso', tecnico: 'Técnico', aluguel: 'Aluguel de console' };
+
+/** Só a hora quando é hoje; com dia e mês quando não é. */
+export const timeWithDay = (iso?: string | null) =>
+  !iso ? '—' : dateKey(iso) === dateKey(Date.now()) ? time(iso) : `${new Date(iso).toLocaleDateString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit' })} ${time(iso)}`;

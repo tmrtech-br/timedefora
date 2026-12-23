@@ -38,7 +38,7 @@ test('A29: itens de "Precisa de atenção" levam à lista filtrada', async ({ pa
   await expect(page.getByRole('link', { name: /E-mails com falha/ })).toHaveAttribute('href', '/admin/notificacoes?status=failed');
   await page.getByRole('link', { name: /Reservas em resolução/ }).click();
   await expect(page).toHaveURL(/status=needs_resolution/);
-  await expect(page.getByLabel('Filtrar reservas por status')).toHaveValue('needs_resolution');
+  await expect(page.getByLabel('Status', { exact: true })).toHaveValue('needs_resolution');
   expect(seen.some((u) => u.includes('/admin/reservations?status=needs_resolution'))).toBe(true);
 });
 
@@ -57,4 +57,12 @@ test('O11: no celular as abas do proprietário ficam em uma linha', async ({ pag
   await expect(tabs.locator('[aria-current]')).toBeInViewport();
   const tops = await tabs.locator('a').evaluateAll((links) => new Set(links.map((a) => Math.round(a.getBoundingClientRect().top))).size);
   expect(tops).toBe(1);
+});
+
+test('A29: operador vê a contagem, sem link para tela que não abre', async ({ page }) => {
+  await page.clock.setFixedTime(NOW);
+  await open(page, '/admin', { '/admin/overview': overview, '/admin/reservations': [] }, ['operator']);
+  await expect(page.getByRole('link', { name: /Reservas em resolução/ })).toBeVisible();
+  await expect(page.getByText('E-mails com falha')).toBeVisible();
+  await expect(page.getByRole('link', { name: /Pagamentos pendentes|E-mails com falha/ })).toHaveCount(0);
 });

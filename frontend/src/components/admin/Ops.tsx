@@ -89,8 +89,8 @@ export function Reservations() {
     <div className="stack">
       <AdminHeader eyebrow="Operação" title="Reservas" subtitle="Cancelamentos e remarcações exigem justificativa e ficam auditados." />
       {msg}
-      <div className="row"><select className="btn" aria-label="Filtrar reservas por status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <input className="btn" aria-label="Buscar por código ou usuário" placeholder="Código ou usuário" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="row"><Field label="Status"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        <Field label="Código ou usuário"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} /></Field></div>
       <section className="card"><h2>Reservas</h2><DataTable rows={list.data} error={list.error?.message} cols={[['Código', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`],
         ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`], ['Total', (r) => money(Number(r.total_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />],
         ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <DropdownActions label={`Ações da reserva ${String(r.code)}`} actions={[
@@ -200,7 +200,8 @@ export function Sessions() {
   const resolved = all.data ? all.data.filter((r) => r.resolved_at) : null;
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
-  const [i, setI] = useState({ description: '', kind: 'other', reservationId: '' });
+  const [i, setI] = useState({ description: '', kind: '', reservationId: '' });
+  const [tried, setTried] = useState(false);
   // Botão "Ver incidente" do popup (card 501): busca a lista de novo (quem já está na tela tem a antiga),
   // destaca a linha e rola até ela depois que as sessões, acima, carregarem.
   const wanted = useSearchParams()?.get('incidente');
@@ -242,16 +243,26 @@ export function Sessions() {
         ]} />]]} /></section>
       {askDialog}
       <section className="card stack" id="incidentes"><h2>Incidentes</h2>
-        <div className="row"><select className="btn" aria-label="Tipo de incidente" value={i.kind} onChange={(e) => setI({ ...i, kind: e.target.value })}><option value="console_failure">Falha de console</option><option value="stream_failure">Falha de stream</option><option value="agent_offline">Agente offline</option><option value="platform_delay">Atraso da plataforma</option><option value="other">Outro</option></select>
-          <select className="btn" aria-label="Reserva afetada" value={i.reservationId} onChange={(e) => setI({ ...i, reservationId: e.target.value })}>
+        <form className="row" style={{ alignItems: 'flex-start' }} noValidate onSubmit={(e) => {
+          e.preventDefault();
+          setTried(true);
+          if (!i.kind || !i.description.trim()) return;
+          run(async () => {
+            await post('/admin/incidents', { description: i.description, kind: i.kind, reservation_id: i.reservationId || null });
+            setI({ description: '', kind: '', reservationId: '' });
+            setTried(false);
+            inc.reload();
+          }, 'Incidente registrado.');
+        }}>
+          <Field label="Tipo de incidente" required error={tried && !i.kind ? 'Escolha o tipo do incidente.' : undefined}>
+            <select value={i.kind} onChange={(e) => setI({ ...i, kind: e.target.value })}><option value="">Selecione</option><option value="console_failure">Falha de console</option><option value="stream_failure">Falha de stream</option><option value="agent_offline">Agente offline</option><option value="platform_delay">Atraso da plataforma</option><option value="other">Outro</option></select></Field>
+          <Field label="Reserva afetada"><select value={i.reservationId} onChange={(e) => setI({ ...i, reservationId: e.target.value })}>
             <option value="">Sem reserva associada</option>
             {s.data?.map((item) => <option key={String(item.id)} value={String(item.reservation_id)}>{String(item.code)} · {String(item.console_name)}</option>)}
-          </select>
-          <input className="btn" style={{ flex: '1 1 180px', minWidth: 0 }} aria-label="Descrição do incidente" placeholder="Descrição" value={i.description} onChange={(e) => setI({ ...i, description: e.target.value })} />
-          <button type="button" className="btn btn-wrap" onClick={() => run(async () => {
-            await post('/admin/incidents', { description: i.description, kind: i.kind, reservation_id: i.reservationId || null });
-            inc.reload();
-          }, 'Incidente registrado.')}>Registrar</button></div>
+          </select></Field>
+          <div style={{ flex: '1 1 220px', minWidth: 0 }}><Field label="Descrição do incidente" required error={tried && !i.description.trim() ? 'Descreva o que aconteceu.' : undefined}>
+            <input value={i.description} onChange={(e) => setI({ ...i, description: e.target.value })} /></Field></div>
+          <button type="submit" className="btn btn-wrap" style={{ alignSelf: 'flex-end' }} disabled={busy}>Registrar</button></form>
         <DataTable limit={5} rows={inc.data} error={inc.error?.message} empty="Nenhum incidente aberto." cols={[['Tipo', (r) => INCIDENT_LABEL[String(r.kind)] || String(r.kind)], ['Console', (r) => String(r.console_name || '—')], ['Descrição', (r) => <span className="incident-desc">{describe(r)}</span>],
           ['Desde', (r) => dateTime(String(r.started_at))], ['', (r) => <DropdownActions label={`Ações do incidente ${String(r.id)}`} actions={[
             { id: 'resolve', label: 'Resolver', execute: () => setRes({ id: String(r.id), label: String(r.description), compensation: 'none', notes: '', ownerRental: Boolean(r.owner_rental), fault: '', ownerCents: '' }) },

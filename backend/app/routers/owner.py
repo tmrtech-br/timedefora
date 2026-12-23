@@ -73,6 +73,8 @@ def program_terms(p: Principal = Depends(verified_user)):
         terms = owner_program.current_terms(conn)
         accepted = one(conn, '''select accepted_at from policy_acceptances
                                 where user_id=%s and policy_id=%s and context='owner_enrollment' ''', (p.user_id, terms['id']))
+        previously = one(conn, """select 1 from policy_acceptances
+                                  where user_id=%s and context='owner_enrollment' limit 1""", (p.user_id,))
         notice = owner_terms.notice(conn)
         if notice:
             candidate = one(conn, "select id, version, title, body, published_at from policy_documents where kind='owner_terms' and version=%s and not requires_legal_review",
@@ -82,7 +84,8 @@ def program_terms(p: Principal = Depends(verified_user)):
             else:
                 notice = None
     return jsonable({**terms, 'accepted_at': accepted['accepted_at'] if accepted else None,
-                     'notice': notice, 'is_owner': 'owner' in p.roles, 'is_staff': p.is_staff})
+                     'notice': notice, 'is_owner': 'owner' in p.roles, 'is_staff': p.is_staff,
+                     'previously_accepted': previously is not None})
 
 
 @router.post('/self-enroll')
