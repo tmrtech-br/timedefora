@@ -1,0 +1,144 @@
+import { expect, test } from '@playwright/test';
+import game from './fixtures/mel0142-143-game.json';
+import { installMockApi, makeUserSession } from './fixtures/mockApi';
+
+const SIZES = [[390, 844], [820, 1180], [1440, 900]] as const;
+
+for (const [width, height] of SIZES) {
+  test(`${width}px: reserva por minutos com data e quantidade compactas, sem coluna vazia`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+      if (path !== '/api/catalog/games/jogo-qa') return false;
+      await route.fulfill({ json: { ...game, public_stream: null } }); return true;
+    });
+    await page.goto('/jogos/jogo-qa');
+    await page.getByRole('radio', { name: /Informar minutos/ }).check();
+    const fields = page.getByRole('group', { name: 'Informar minutos' });
+    const date = (await fields.locator('.date-input').boundingBox())!;
+    const minutes = (await fields.getByRole('spinbutton').boundingBox())!;
+    const coupon = page.locator('#reservar .field', { hasText: 'Cupom (opcional)' }).locator('input');
+    const couponBox = (await coupon.boundingBox())!;
+    const line = (await page.locator('.booking-line').boundingBox())!;
+    // A linha usa a largura toda do cartão: o cupom termina na borda direita.
+    expect(Math.abs((couponBox.x + couponBox.width) - (line.x + line.width))).toBeLessThanOrEqual(1);
+    if (width >= 600) {
+      expect(Math.abs(date.y - minutes.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(couponBox.y - date.y)).toBeLessThanOrEqual(1);
+    }
+    // Atalhos de duração preenchem o campo.
+    await fields.getByRole('button', { name: '30 min' }).click();
+    await expect(fields.getByRole('spinbutton')).toHaveValue('30');
+    await expect(fields.getByRole('button', { name: '30 min' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(fields.getByRole('button', { name: '120 min' })).toBeDisabled();
+    if (width < 600) expect((await fields.getByRole('button', { name: '10 min' }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.locator('.checkout-total')).toContainText('Total: R$');
+    // As duas opções são abas lado a lado.
+    const tabs = await page.getByRole('radiogroup', { name: 'Tipo de reserva' }).locator('label').evaluateAll((els) => els.map((el) => el.getBoundingClientRect()));
+    expect(Math.abs(tabs[0].y - tabs[1].y)).toBeLessThanOrEqual(1);
+    expect(tabs[1].x - tabs[0].right).toBeLessThanOrEqual(6);
+    // Servidor sem o estado "agora": a reserva fica no centro da linha, sem coluna vazia.
+    const card = (await page.locator('#reservar').boundingBox())!;
+    const row = (await page.locator('#reservar').locator('..').boundingBox())!;
+    expect(Math.abs((card.x - row.x) - (row.x + row.width - card.x - card.width))).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`jogo-${width}.png`), fullPage: true });
+
+    await page.getByRole('radio', { name: /Digitar início e fim/ }).check();
+    const scheduled = page.getByRole('group', { name: 'Digitar início e fim' });
+    await expect(scheduled.getByLabel('Data inicial', { exact: true })).toBeVisible();
+    const boxes = await scheduled.locator('.booking-dates > .field').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().y));
+    expect(boxes).toHaveLength(4);
+    expect(Math.abs(boxes[0] - boxes[1])).toBeLessThanOrEqual(1);
+    // A data inteira (dd/mm/aaaa) cabe no campo estreito.
+    const dateInput = scheduled.getByLabel('Data inicial', { exact: true });
+    await dateInput.evaluate((el: HTMLInputElement) => { el.value = '28/08/2088'; });
+    expect(await dateInput.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (width >= 600) {
+      // Os quatro campos e o cupom ficam na mesma linha, até a borda direita.
+      const scheduledCoupon = (await coupon.boundingBox())!;
+      const fieldBox = (await scheduled.locator('.date-input').first().boundingBox())!;
+      expect(Math.abs(scheduledCoupon.y - fieldBox.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs((scheduledCoupon.x + scheduledCoupon.width) - (line.x + line.width))).toBeLessThanOrEqual(1);
+    }
+    await page.screenshot({ path: testInfo.outputPath(`jogo-inicio-fim-${width}.png`), fullPage: true });
+  });
+}
+
+const at = (minutes: number) => new Date(Date.parse('2099-01-01T15:00:00Z') + minutes * 60000).toISOString();
+const STATES = {
+  free: { state: 'free', until: null, started_at: null, ends_at: null, slots: [at(30), at(60), at(120)], waiting: 0 },
+  busy: { state: 'busy', until: at(40), started_at: at(-60), ends_at: at(40), slots: [at(40), at(70)], waiting: 1 },
+  off: { state: 'off', until: at(120), started_at: null, ends_at: null, slots: [at(120), at(150)], waiting: 0 },
+} as const;
+const TITLES = { free: 'Livre agora', busy: 'Em uso agora', off: 'Fora do ar' };
+
+for (const [width, height] of SIZES) {
+  for (const state of ['free', 'busy', 'off'] as const) {
+    test(`${width}px: bloco "quando libera" no estado ${state}`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height });
+      const availability = { ...game.availability, server_time: at(0), consoles: game.availability.consoles.map((c) => ({ ...c, now_status: STATES[state] })) };
+      await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+        if (path !== '/api/catalog/games/jogo-qa') return false;
+        await route.fulfill({ json: { ...game, availability, public_stream: null } }); return true;
+      });
+      await page.goto('/jogos/jogo-qa');
+      const block = page.getByRole('region', { name: 'Quem está jogando e quando libera' });
+      await expect(block.getByText(TITLES[state], { exact: true })).toBeVisible();
+      await expect(block).not.toContainText('usuario_qa');
+      await expect(block.getByRole('progressbar')).toHaveCount(state === 'busy' ? 1 : 0);
+      if (state === 'busy') await expect(block).toContainText('Fila: 1 pessoa esperando');
+      // Ordem: capa, disponibilidade e fila, reserva e "quando libera".
+      const hero = (await page.locator('.game-hero').boundingBox())!;
+      const queueCard = (await page.locator('.game-availability').boundingBox())!;
+      if (width > 1100) {
+        expect(Math.abs(hero.y - queueCard.y)).toBeLessThanOrEqual(1);
+        expect(Math.abs(hero.height - queueCard.height)).toBeLessThanOrEqual(1);
+      } else {
+        expect(queueCard.y).toBeGreaterThan(hero.y + hero.height);
+        expect((await page.locator('#reservar').boundingBox())!.y).toBeGreaterThan(queueCard.y + queueCard.height);
+      }
+      const form = (await page.locator('#reservar').boundingBox())!;
+      const box = (await block.boundingBox())!;
+      // Os cartões acompanham o topo da página: lado a lado com o mesmo topo e altura, ou empilhados com a mesma largura.
+      if (width > 1100) {
+        expect(box.x).toBeGreaterThan(form.x + form.width);
+        expect(Math.abs(box.y - form.y)).toBeLessThanOrEqual(1);
+        expect(Math.abs(box.height - form.height)).toBeLessThanOrEqual(1);
+      } else {
+        expect(box.y).toBeGreaterThan(form.y + form.height);
+        expect(Math.abs(box.width - form.width)).toBeLessThanOrEqual(1);
+        expect(Math.abs(box.x - form.x)).toBeLessThanOrEqual(1);
+      }
+      const slot = block.getByRole('button', { name: /^\d{2}:\d{2}$/ }).first();
+      if (width < 600) expect((await slot.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect(await block.locator('*').evaluateAll((els) => Math.min(...els.filter((el) => el.textContent?.trim()).map((el) => parseFloat(getComputedStyle(el).fontSize))))).toBeGreaterThanOrEqual(12);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`bloco-${state}-${width}.png`), fullPage: true });
+      // O horário clicado preenche início e fim (30 minutos) no formulário.
+      await slot.click();
+      await expect(page.getByRole('radio', { name: /Digitar início e fim/ })).toBeChecked();
+      const chosen = new Date(STATES[state].slots[0]).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+      await expect(page.getByLabel('Hora inicial')).toHaveValue(chosen);
+      await expect(slot).toHaveAttribute('aria-pressed', 'true');
+      if (state === 'free') {
+        await block.getByRole('button', { name: 'Agora' }).click();
+        await expect(page.getByRole('radio', { name: /Informar minutos/ })).toBeChecked();
+      }
+    });
+  }
+}
+
+test('ocupado sem sessão em andamento (checkout, reserva próxima ou preparação) não diz fora do ar', async ({ page }) => {
+  const occupied = { ...STATES.busy, started_at: null, ends_at: null };
+  const availability = { ...game.availability, server_time: at(0), consoles: game.availability.consoles.map((c) => ({ ...c, now_status: occupied })) };
+  await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+    if (path !== '/api/catalog/games/jogo-qa') return false;
+    await route.fulfill({ json: { ...game, availability, public_stream: null } }); return true;
+  });
+  await page.goto('/jogos/jogo-qa');
+  const block = page.getByRole('region', { name: 'Quem está jogando e quando libera' });
+  await expect(block.getByText('Ocupado agora', { exact: true })).toBeVisible();
+  await expect(block).toContainText('Libera às');
+  await expect(block).not.toContainText('Fora do ar');
+  await expect(block.getByRole('progressbar')).toHaveCount(0);
+});

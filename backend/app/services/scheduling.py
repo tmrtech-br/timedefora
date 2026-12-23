@@ -1070,6 +1070,57 @@ def _longest_free_from_data(console: dict, window: dict, setup: int, lead: datet
     return minimum
 
 
+def _now_status(console: dict, windows: list, queue_rows: list, busy_of, hours: list, setup: int, bonus: timedelta,
+                queue_lead: datetime, scheduled_lead: datetime, n: datetime, today: tuple[datetime, datetime], closed) -> dict:
+    """Card 500: o console agora (livre, em uso ou fora do ar) e os próximos inícios livres de hoje.
+
+    Só estado, horários e tamanho da fila: nunca o nome de quem joga. Usa o que a página do jogo já carregou."""
+    day_start, day_end = today
+    ranges = []
+    for w in windows:
+        start, end = max(w['starts_at'], day_start), min(w['ends_at'], day_end)
+        if console['operating_starts_at']:
+            start, end = max(start, console['operating_starts_at']), min(end, console['operating_ends_at'])
+        if start < end:
+            ranges.append((start, end))
+
+    def first_free(not_before: datetime) -> datetime | None:
+        for a, b in ranges:
+            start = _first_free_start(_ceil_minute(max(a, not_before)), b, MINIMUM_BOOKING_MINUTES, setup, bonus, hours, busy_of())
+            if start is not None:
+                return start
+        return None
+
+    current = next((r for r in queue_rows if r['playing'] or r['starts_at'] <= n < r['ends_at']), None)
+    first = first_free(queue_lead)
+    free = first is not None and first <= _ceil_minute(queue_lead) + timedelta(minutes=1)
+    # "Fora do ar" só quando o console não está em operação agora. Checkout de outra pessoa, reserva próxima
+    # ou preparação ocupam um console que está no ar.
+    t = _ceil_minute(queue_lead)
+    block = timedelta(minutes=MINIMUM_BOOKING_MINUTES + setup) + bonus
+    if free:
+        state = 'free'
+    elif current or (any(a <= t < b for a, b in ranges)
+                     and (not hours or _within_hours(hours, t, t + timedelta(minutes=1)))
+                     and any(s < t + block and e > t for s, e in busy_of())
+                     and not closed()):
+        state = 'busy'
+    else:
+        state = 'off'
+    slots: list[str] = []
+    not_before = max(queue_lead, scheduled_lead)
+    while len(slots) < 4 and (start := first_free(not_before)) is not None:
+        slots.append(start.isoformat())
+        not_before = start + timedelta(minutes=30)
+    busy_now = state == 'busy'
+    return {'state': state,
+            'until': first.isoformat() if first and not free else None,
+            'started_at': current['starts_at'].isoformat() if busy_now and current else None,
+            'ends_at': current['ends_at'].isoformat() if busy_now and current else None,
+            'slots': slots,
+            'waiting': sum(1 for r in queue_rows if r is not current and r['starts_at'] < day_end)}
+
+
 def _materialize_availability(cached: dict, viewer_id, n: datetime) -> dict:
     consoles_out = []
     viewer_str = str(viewer_id) if viewer_id is not None else None
@@ -1211,6 +1262,18 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
                 console_busy = _busy(conn, c['id'], range_start, range_end)
             return console_busy
 
+        def closed_now(console_id=c['id']) -> bool:
+            """Manutenção ou bloqueio em andamento."""
+            block = maintenance.booking_block(conn)
+            if block and block[0] <= lead and (block[1] is None or lead < block[1]):
+                return True
+            return conn.execute(
+                """select 1 from blackout_windows where console_id in (select public.physical_console_ids(%s))
+                   and status='active' and starts_at <= %s and ends_at > %s limit 1""",
+                (console_id, lead, lead)).fetchone() is not None
+
+        info['now_status'] = _now_status(c, windows, raw_q, get_busy, hours, setup, bonus, lead, scheduled_lead, n,
+                                         (today_start, today_end), closed_now)
         if cur:
             remaining = int((cur['ends_at'] - n).total_seconds() // 60)
             info['current_window'] = {'starts_at': cur['starts_at'].isoformat(), 'ends_at': cur['ends_at'].isoformat(),

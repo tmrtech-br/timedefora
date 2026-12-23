@@ -1,20 +1,49 @@
 .description { text-align: start; white-space: pre-line; overflow-wrap: anywhere; }
 .agenda:global(.kv) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; margin: 0; }
-.agenda > dt, .agenda > dd { padding-block: 16px; border-bottom: 1px solid var(--line2); }
+.agenda > dt, .agenda > dd { padding-block: 6px; border-bottom: 1px solid var(--line); }
 .agenda > :nth-last-child(-n + 2) { border-bottom: 0; }
 .agenda > dt { display: flex; align-items: center; gap: 8px; padding-right: 12px; min-width: 0; overflow-wrap: anywhere; }
 .agenda > dt svg { flex-shrink: 0; color: var(--muted); }
 .agenda > dd { text-align: right; align-content: center; }
 
 .bookingGrid { align-items: start; }
+/* Card 500 (QA): sem bloco ao lado (transmissão), a reserva fica centralizada. Um segundo bloco volta a dividir a linha. */
+.bookingGrid > :only-child { grid-column: 1 / -1; justify-self: center; width: min(100%, 760px); }
+/* Com o bloco "quando libera", as colunas acompanham as do topo da página (capa e disponibilidade):
+   lado a lado com a mesma altura na tela larga; uma coluna só quando o topo também empilha. */
+.bookingGrid.withNow { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+@media (min-width: 1101px) {
+  .bookingGrid.withNow { grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
+}
 .adultConsent { width: 100%; }
 .adultConsent > label { width: 100%; align-items: center; gap: 12px; line-height: 1.45; }
 .adultConsent > label > span { min-width: 0; overflow-wrap: break-word; }
 
 .clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .more:global(.link-btn) { align-self: flex-start; padding-inline: 0; }
-/* Card 500 (L4): no celular, "Escolha seu tempo" vem logo depois da capa e antes da agenda dos consoles. */
-@media (max-width: 760px) {
-  .page > :global(.game-top) { display: contents; }
-  .page > :global(.game-top) > :global(.game-availability) { order: 1; }
+
+/* Card 500 (QA, protótipo do dono): topo compacto. */
+.hero:global(.game-hero) { grid-template-columns: minmax(140px, 190px) minmax(0, 1fr); gap: 16px; padding: 18px; }
+.heroText:global(.stack) { gap: 8px; }
+.more:global(.btn) { align-self: flex-start; padding-inline: 14px; }
+.meta > span:last-child { min-width: 0; }
+@media (max-width: 560px) {
+  .hero:global(.game-hero) { grid-template-columns: minmax(0, 1fr); }
 }
+
+.booking:global(.card) { display: flex; flex-direction: column; min-width: 0; border-color: color-mix(in srgb, var(--purple) 60%, transparent); box-shadow: 0 0 18px color-mix(in srgb, var(--purple) 16%, transparent); }
+.booking > h2.bookingTitle { display: flex; align-items: center; gap: 8px; }
+.bookingTitle svg { color: var(--purple); }
+.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 3px; margin-bottom: 12px; border: 1px solid var(--line2); border-radius: 10px; }
+.tab { position: relative; display: flex; align-items: center; justify-content: center; min-height: 34px; padding: 4px 8px; border-radius: 8px; color: var(--muted); font-size: 13px; font-weight: 600; text-align: center; }
+.tab input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.tab:has(input:checked) { background: color-mix(in srgb, var(--purple) 32%, transparent); color: #fff; }
+.tab:has(input:focus-visible) { outline: 2px solid var(--purple); outline-offset: 1px; }
+@media (max-width: 760px) {
+  .tab { min-height: 44px; }
+}
+.summaryHead { align-items: center; }
+.summaryHead > div { display: grid; }
+.summaryHead > strong { font-size: 19px; color: #c9a6ff; white-space: nowrap; }
+.submit:global(.stack) { margin-top: auto; padding-top: 12px; gap: 8px; }
+.submit > p { margin: 0; }
