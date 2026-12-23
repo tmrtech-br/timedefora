@@ -1,23 +1,4 @@
 /* timedefora */
-:root {
-  --bg: #101015;
-  --bg2: #15151c;
-  --panel: #1b1b24;
-  --panel2: #242430;
-  --line: #343440;
-  --line2: #636376;
-  --text: #faf9ff;
-  --muted: #c0bece;
-  --dim: #a8a6b9;
-  --purple: #c7b2ff;
-  --purple2: #7045c2;
-  --violet: #c7b2ff;
-  --cyan: #9ee3ee;
-  --header-h: 64px;
-  --page-gutter: clamp(18px, 3vw, 44px);
-  --shadow-neon: none;
-}
-
 body { background: var(--bg); line-height: 1.55; }
 html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .topbar, .sidebar { background: var(--bg2); border-color: var(--line); box-shadow: none; }

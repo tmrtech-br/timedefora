@@ -1,11 +1,29 @@
 /* timedefora — design system (tema escuro, neon azul/roxo). Medidas da home calibradas na referência 1536×864. */
+/* Fonte única das cores e medidas: nenhum outro arquivo redefine estes valores. */
 :root {
   color-scheme: dark;
-  --bg: #0b0918; --bg2: #0e0b1e; --panel: #141127; --panel2: #1a1631; --line: #2c2546; --line2: #3b3060;
-  --text: #f4f0ff; --muted: #a9a2c3; --dim: #a8a6b9;
-  --purple: #b13cff; --purple2: #8f2bea; --violet: #c45bff; --cyan: #29d6f0; --blue: #2f8dff; --green: #2fe07c; --red: #ff4b5c; --amber: #ffbf3c;
-  --radius: 12px; --header-h: 55px; --sidebar-w: 228px;
-  --shadow-neon: 0 0 0 1px rgba(177, 60, 255, .35), 0 0 18px rgba(177, 60, 255, .35);
+  --bg: #101015;
+  --bg2: #15151c;
+  --panel: #1b1b24;
+  --panel2: #242430;
+  --line: #343440;
+  --line2: #636376;
+  --text: #faf9ff;
+  --muted: #c0bece;
+  --dim: #a8a6b9;
+  --purple: #c7b2ff;
+  --purple2: #7045c2;
+  --violet: #c7b2ff;
+  --cyan: #9ee3ee;
+  --blue: #2f8dff;
+  --green: #2fe07c;
+  --red: #ff4b5c;
+  --amber: #ffbf3c;
+  --radius: 12px;
+  --header-h: 64px;
+  --sidebar-w: 228px;
+  --shadow-neon: none;
+  --page-gutter: clamp(18px, 3vw, 44px);
 }
 *, *::before, *::after { box-sizing: border-box; }
 :where(*) { scrollbar-width: thin; scrollbar-color: var(--purple) var(--bg2); }
