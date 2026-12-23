@@ -9,7 +9,7 @@ import { useApi } from '@/lib/hooks';
 import { useFeatures } from '@/lib/features';
 import ConsoleStateGuide, { useConsoleGuideAck } from '@/components/owner/ConsoleStateGuide';
 import { cloudMissingBanner, type CloudBindingSummary } from '@/lib/ps5Cloud';
-import { DataTable, useAction } from '@/components/admin/common';
+import { DataTable, useAction, useConfirm } from '@/components/admin/common';
 import { ConnectionPendingNotice, type ConnectionSettings } from '@/components/owner/OwnerConnection';
 import {
   averageLatencyAfterFirst,
@@ -415,6 +415,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
     }
     onPublished?.();
   });
+  const [confirm, confirmDialog] = useConfirm();
   const r = review.data;
   const diag = useApi<DiagState>(phase !== 'review' && r?.approved_at ? `/owner/consoles/${consoleId}/diagnostics` : null, 15000);   // publicar exige testes ok
   const validated = !!diag.data?.validation?.validated_at;
@@ -431,6 +432,23 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   );
   const cardStatus = r?.status === 'approved' && (!validated || !r.is_published) ? 'in_progress' : r?.status;
   const act = (path: string, ok: string) => run(async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }, ok);
+  // Card 518: publicado, o envio só aparecia depois de "Tirar do ar" e nada explicava isso.
+  const sendAndUnpublish = async () => {
+    const action = 'Tirar do ar e enviar para aprovação';
+    if (!await confirm({ title: `${action}?`, confirm: action,
+      message: 'O console sai do catálogo e não recebe novas reservas até a equipe aprovar e você publicar de novo. As reservas já pagas continuam valendo.' })) return;
+    await run(async () => {
+      // Envia antes de tirar do ar: se o envio for recusado, o console continua publicado.
+      await post(`/owner/consoles/${consoleId}/launch-scripts/submit`);
+      try {
+        await post(`/owner/consoles/${consoleId}/unpublish`);
+      } catch (error) {
+        throw new Error(`O reconhecimento foi enviado, mas o console continua no ar: ${(error as Error).message} Use "Tirar do ar".`);
+      } finally {
+        review.reload(); onChange();
+      }
+    }, 'Reconhecimento enviado e console fora do ar. Quando a equipe aprovar, publique de novo.');
+  };
   const canPublish = validated && !pendingWindows && detectionsApproved && !!r?.network?.passed && !cloudRequiredPending && hasPix;
   const title = phase === 'review' ? 'Envio para aprovação' : phase === 'test' ? 'Testes do console' : 'Publicação';
   const Icon = phase === 'review' ? Send : phase === 'test' ? ShieldCheck : Rocket;
@@ -445,7 +463,19 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         }, 'Status atualizado.')}><RefreshCw size={14} aria-hidden /> Atualizar status</button>
       </div></div>
     {msg}{review.error && <Alert inline kind="error">{review.error.message}</Alert>}
+    {confirmDialog}
     {r && <>
+      {phase === 'publish' && r.is_published && !!det?.unsent && <Alert inline kind="warn">
+        <div className="stack" style={{ gap: 8 }}>
+          <span>Você reconheceu jogos novos. Para a equipe aprovar, o console precisa sair do ar até a aprovação.</span>
+          {!payout.loading && !payout.error && !hasPix && <span>Antes de enviar, cadastre sua chave Pix: os repasses são feitos por Pix.</span>}
+          <div className="row">
+            <button type="button" className="btn primary" disabled={busy || !hasPix} onClick={() => void sendAndUnpublish()}>
+              <Send size={16} aria-hidden /> Tirar do ar e enviar para aprovação</button>
+            {!payout.loading && !payout.error && !hasPix && <a className="btn" href="#recebimento">Cadastrar Pix</a>}
+          </div>
+        </div>
+      </Alert>}
       {phase !== 'publish' && conn.data?.pending && <ConnectionPendingNotice
         pending={conn.data.pending}
         current={conn.data.current}

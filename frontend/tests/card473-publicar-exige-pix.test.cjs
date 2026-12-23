@@ -48,7 +48,7 @@ function renderOwnerReviewPanel(payoutData) {
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
       if (name === 'lucide-react') return new Proxy({}, { get: (_, prop) => String(prop) });
       if (name === '@/components/ui') return { Alert: 'Alert', StatusPill: 'StatusPill', Loading: 'Loading' };
-      if (name === '@/components/admin/common') return { DataTable: 'DataTable', useAction: () => ({ busy: false, msg: null, run: async (fn) => fn() }) };
+      if (name === '@/components/admin/common') return { DataTable: 'DataTable', useConfirm: () => [async () => true, null], useAction: () => ({ busy: false, msg: null, run: async (fn) => fn() }) };
       if (name === '@/lib/api') return { post: async () => ({}) };
       if (name === '@/lib/format') return { dateTime: (v) => String(v), duration: (v) => String(v), money: (v) => String(v) };
       if (name === '@/lib/features') return { useFeatures: () => ({ psapp_link_enabled: false }) };
