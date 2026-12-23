@@ -8,6 +8,7 @@ import { toast } from '@/components/Toaster';
 import { ApiError, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
+import { useSeesMoney } from '@/lib/useSeesMoney';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, moneyWithCents as money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
 import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
 import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, useAction, useAsk, useConfirm, useDelete } from './common';
@@ -78,6 +79,7 @@ export function Queues() {
 }
 
 export function Reservations() {
+  const seesMoney = useSeesMoney();
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
   const list = useApi<R[]>(`/admin/reservations?status=${status}&q=${encodeURIComponent(q)}`, 15000);
@@ -92,7 +94,7 @@ export function Reservations() {
       <div className="row"><select className="btn" aria-label="Filtrar reservas por status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <input className="btn" aria-label="Buscar por código ou usuário" placeholder="Código ou usuário" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <section className="card"><h2>Reservas</h2><DataTable rows={list.data} error={list.error?.message} cols={[['Código', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`],
-        ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`], ['Total', (r) => money(Number(r.total_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />],
+        ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`], ...(seesMoney ? [['Total', (r: R) => money(Number(r.total_cents))] as [string, (r: R) => React.ReactNode]] : []), ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />],
         ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <DropdownActions label={`Ações da reserva ${String(r.code)}`} actions={[
           { id: 'cancel', label: 'Cancelar', execute: async () => {
             const reason = await ask({ title: `Cancelar a reserva ${r.code}?`, label: 'Justificativa', danger: true, confirm: 'Cancelar e reembolsar',

@@ -85,7 +85,7 @@ export default function Finance() {
             aria-pressed={days === -1 ? from === today.slice(0, 8) + '01' && to === today : to === today && from === shift(today, -days)}
             onClick={() => { setTo(today); setFrom(days === -1 ? today.slice(0, 8) + '01' : shift(today, -days)); }}>{label}</button>)}
         </div>
-        {!rangeErr && <div className="row finance-csv">{Object.entries(CSV_REPORTS).map(([kind, label]) =>
+        {range && <div className="row finance-csv">{Object.entries(CSV_REPORTS).map(([kind, label]) =>
           <a key={kind} className="btn sm" href={`/api/admin/reports/export.csv?kind=${kind}&${range}`}>{label} (CSV)</a>)}</div>}
       </div>
       {openedInTest && <p className="small muted" role="status">Pagamentos reais estão desligados: mostrando "Teste e simulação".</p>}

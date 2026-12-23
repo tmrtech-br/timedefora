@@ -97,6 +97,10 @@ def turn_budget(p: Principal = Depends(ADMIN)):
         return turn.budget_status(conn)
 
 
+def _money_visible(p: Principal) -> bool:
+    return p.has('admin') and is_allowed(p.permissions, menu_key('financeiro'), 'level:admin')
+
+
 @router.get('/overview')
 def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(OPERATOR)):
     n = timeutil.now()
@@ -159,7 +163,7 @@ def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Li
         prev = one(conn, f'''select coalesce(sum(amount_cents),0) revenue_cents from payments pm
                             where {scope} and status='approved' and approved_at >= %s and approved_at < %s''', (prev_first, first))
     # Card 503 (A2): sem acesso ao Financeiro, os valores em dinheiro nem saem da API.
-    money_visible = p.has('admin') and is_allowed(p.permissions, menu_key('financeiro'), 'level:admin')
+    money_visible = _money_visible(p)
     if not money_visible:
         k.pop('revenue_today', None)
         k.pop('revenue_month', None)
@@ -2424,7 +2428,11 @@ def reservations(status: str | None = None, q: str = '', limit: int = Query(100,
     if q:
         sql += ' and (r.code ilike %s or u.username ilike %s)'; params += [f'%{q}%', f'%{q}%']
     with tx() as conn:
-        return jsonable(all_(conn, sql + ' order by r.starts_at desc limit %s', [*params, limit]))
+        rows = all_(conn, sql + ' order by r.starts_at desc limit %s', [*params, limit])
+    if not _money_visible(p):  # card 503 (A2): somando os totais dava para refazer a receita
+        for row in rows:
+            row.pop('total_cents', None)
+    return jsonable(rows)
 
 
 class AdminCancelIn(BaseModel):

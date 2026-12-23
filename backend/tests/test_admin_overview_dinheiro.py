@@ -1,5 +1,5 @@
 """Card 503 (A2): a Visão geral não envia dinheiro para quem não tem acesso ao Financeiro."""
-from conftest import admin_api
+from conftest import admin_api, at, login, make_user, reserve
 
 
 def test_visao_geral_sem_dinheiro_para_operador(world):
@@ -15,3 +15,14 @@ def test_visao_geral_sem_dinheiro_para_operador(world):
     visible = boss.get('/admin/overview').json()
     assert visible['money_visible'] is True
     assert 'revenue_month' in visible['kpis'] and 'revenue_cents' in visible['daily'][0]
+
+
+def test_reservas_sem_total_para_operador(world, freeze):
+    freeze(at(2, 8))
+    player = login(make_user('jogador_total'))
+    assert reserve(player, world, 10, 'scheduled', at(2, 9)).status_code == 201
+    operator, _ = admin_api(username='operador_total', role='operator')
+    boss, _ = admin_api(username='admin_total', role='admin')
+    hidden, visible = operator.get('/admin/reservations').json(), boss.get('/admin/reservations').json()
+    assert hidden and all('total_cents' not in row for row in hidden)
+    assert visible and all('total_cents' in row for row in visible)

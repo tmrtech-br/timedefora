@@ -10,7 +10,7 @@ import { ExportButtons } from '@/components/admin/AdminHeader';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { BarList, compact, Donut, Gauge, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from '@/components/admin/charts';
 import { Empty, ErrorBox, Field, Skeleton } from '@/components/ui';
-import { useAuth } from '@/lib/auth';
+import { useSeesMoney } from '@/lib/useSeesMoney';
 import { useApi } from '@/lib/hooks';
 import { type Origin, useOrigin } from '@/lib/useOrigin';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
@@ -42,10 +42,7 @@ const incidentName = (kind: string) => INCIDENT[kind] ?? 'Incidente';
 
 export default function Overview() {
   // Card 503 (A2): dinheiro só para quem abre o Financeiro (mesma regra do menu do painel).
-  const { me } = useAuth();
-  const overrides = me?.permission_overrides ?? {};
-  const seesMoney = Boolean(me?.roles.some((r) => r === 'admin' || r === 'superadmin'))
-    && overrides['level:admin'] !== false && overrides['menu:financeiro'] !== false;
+  const seesMoney = useSeesMoney();
   const [period, setPeriod] = useState(currentPeriod);
   const { view, setView, openedInTest } = useOrigin();
   const [year, month] = period.split('-');

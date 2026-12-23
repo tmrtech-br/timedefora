@@ -52,3 +52,37 @@ test('A2/A4: administrador vê a receita com centavos e pode exportar', async ({
   await expect(page.getByText(/R\$\s36,00/).first()).toBeVisible();
   await expect(page.getByRole('button', { name: /Excel/ })).toBeVisible();
 });
+
+const reservation = { id: 'r1', code: 'TDF-1', username: 'jogador', game_title: 'Jogo', console_name: 'Sala', starts_at: '2026-12-10T15:00:00Z', ends_at: '2026-12-10T16:00:00Z', total_cents: 3600, status: 'completed' };
+
+for (const [who, roles, columns] of [['operador não vê', ['operator'], 0], ['administrador vê', ['admin'], 1]] as const) {
+  test(`A2: ${who} o total das reservas`, async ({ page }) => {
+    await installMockApi(page, makeUserSession([...roles]), async ({ route, path }) => {
+      if (path.endsWith('/admin/reservations')) await route.fulfill({ json: [reservation] });
+      else if (path.endsWith('/admin/cancellation-requests')) await route.fulfill({ json: [] });
+      else return false;
+      return true;
+    });
+    await page.goto('/admin/reservas');
+    await expect(page.getByRole('cell', { name: 'TDF-1' })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'Total' })).toHaveCount(columns);
+    await expect(page.getByText(/R\$\s36,00/)).toHaveCount(columns);
+  });
+}
+
+test('A1: os links CSV do Financeiro só aparecem com o período e a origem definidos', async ({ page }) => {
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  await installMockApi(page, makeUserSession(['admin']), async ({ route, path }) => {
+    if (path.endsWith('/health')) { await wait; await route.fulfill({ json: { payments_simulated: true } }); }
+    else if (path.endsWith('/admin/reports/summary')) await route.fulfill({ json: summary });
+    else if (path.endsWith('/admin/payments') || path.endsWith('/admin/refunds')) await route.fulfill({ json: [] });
+    else return false;
+    return true;
+  });
+  await page.goto('/admin/financeiro');
+  await expect(page.getByRole('heading', { name: 'Reembolsos' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /\(CSV\)/ })).toHaveCount(0);
+  release();
+  await expect(page.getByRole('link', { name: 'Pagamentos (CSV)' })).toHaveAttribute('href', /date_from=.*view=test/);
+});
