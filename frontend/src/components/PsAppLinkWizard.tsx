@@ -69,7 +69,7 @@ export function friendlyError(error: unknown): string {
     app_link_invalid: 'O tempo para concluir acabou (são 2 minutos depois da senha). Refaça a partir do código de acesso.',
     not_found: 'O vínculo do PlayStation App ainda não está liberado para uso.',
     psn_operation_pending: 'Há outra operação em andamento nesta conta PSN. Aguarde terminar e tente novamente.',
-    account_disabled: 'A conta PSN está desativada. Só a equipe (superadministrador) pode reativar: fale com o suporte.',
+    account_disabled: 'A conta PSN está desativada. Para voltar a usá-la, é preciso reativar a conta.',
     app_link_version: 'A autorização foi atualizada. Feche e abra o passo a passo de novo.',
     auth_required: 'Sua sessão expirou. Entre novamente para continuar.',
     forbidden: 'Você não tem permissão para vincular esta conta.',

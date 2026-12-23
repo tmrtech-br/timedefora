@@ -100,3 +100,20 @@ test('publicar com o console ocupado avisa em linguagem simples e deixa tentar d
   await expect(page.getByText(message)).toHaveCount(0);
   expect(attempts).toBe(2);
 });
+
+test('proprietário reativa a própria conta desativada depois de confirmar', async ({ page }) => {
+  const posts: string[] = [];
+  await mockCard504(page, { draftStep: 1 });
+  await page.route('**/api/owner/psn-accounts', (route) => route.fulfill({ json: [{ ...account, id: 'a2', label: 'Conta bloqueada', status: 'disabled', sony_tested: false }] }));
+  await page.route('**/api/owner/psn-accounts/a2/reactivate', (route) => { posts.push(route.request().method()); return route.fulfill({ json: { status: 'pending' } }); });
+  await open(page);
+  await page.getByRole('button', { name: 'Ações da conta Conta bloqueada' }).click();
+  await page.getByRole('menuitem', { name: 'Reativar' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Reativar a conta Conta bloqueada?' });
+  await expect(dialog).toContainText('login Sony de novo');
+  expect(posts).toEqual([]);
+  await shot(page, 'card511-reativar');
+  await dialog.getByRole('button', { name: 'Reativar' }).click();
+  await expect(page.getByText('Conta reativada.', { exact: false })).toBeVisible();
+  expect(posts).toEqual(['POST']);
+});

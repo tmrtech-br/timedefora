@@ -345,6 +345,12 @@ def assign_psn_agent(account_id: UUID, body: AccountConsoleIn, p: Principal = De
     return {'ok': True}
 
 
+@router.post('/psn-accounts/{account_id}/reactivate')
+def reactivate_account(account_id: UUID, p: Principal = Depends(enrolled_owner)):
+    row = psn_accounts.reactivate_owner_account(account_id, p.user_id)
+    return {key: row[key] for key in ('id', 'label', 'status', 'online_id')}
+
+
 @router.post('/psn-accounts/{account_id}/login/start')
 def start_login(account_id: UUID, p: Principal = Depends(enrolled_owner)):
     return psn_accounts.start_account_login(account_id, p.user_id)

@@ -573,6 +573,26 @@ def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = De
         return _save_account_change(conn, account_id, values)
 
 
+def reactivate_owner_account(account_id, owner_user_id: str) -> dict:
+    """Card 511: o proprietário reativa a própria conta desativada; ela volta a pedir o login Sony."""
+    target = lease = None
+    with tx(owner_user_id) as conn:
+        row = _account(conn, account_id, lock=True, owner_user_id=owner_user_id, allow_operation=True)
+        if row['agent_action'] not in (None, 'pending'):
+            raise conflict('psn_operation_pending', 'Existe uma operação pendente para a conta PSN.')
+        if row['status'] != 'disabled':
+            raise conflict('account_not_disabled', 'Esta conta PSN não está desativada.')
+        audit_event(conn, 'psn.account_owner_reactivated', 'psn_accounts', account_id)
+        if row['agent_id'] is None:
+            return _save_account_change(conn, account_id, {'status': 'pending'})
+        target = _agent_target(conn, row)
+        lease = _claim_agent_action(conn, row, 'pending')
+    _execute_agent_action(account_id, target, '/enable', lease)
+    with tx(owner_user_id) as conn:
+        _check_action(conn, account_id, lease)
+        return _save_account_change(conn, account_id, {'status': 'pending'})
+
+
 def _save_account_change(conn, account_id, values):
     updated = update(conn, 'psn_accounts', account_id, {
         **values, 'updated_at': datetime.now(timezone.utc), 'agent_action': None, 'agent_action_until': None,

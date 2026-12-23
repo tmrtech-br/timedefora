@@ -8,7 +8,7 @@ from ..core.db import audit_event, one
 from ..core.errors import conflict, not_found
 
 QUERY_ACTION = 'psn.ps5_queried'
-DISABLED_MESSAGE = 'Esta conta PSN está desativada. Só a equipe (superadministrador) pode reativar: fale com o suporte.'
+DISABLED_MESSAGE = 'Esta conta PSN está desativada. Para voltar a usá-la, é preciso reativar a conta.'
 
 
 def require_not_disabled(conn, account_id) -> None:
