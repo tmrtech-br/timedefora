@@ -996,9 +996,9 @@ def review_state(console_id: UUID, p: Principal = Depends(enrolled_owner)):
         tests_validated = _is_connection_validated(conn, console_id)
         net = one(conn, '''select network_download_mbps download_mbps, network_upload_mbps upload_mbps, network_latency_ms latency_ms,
                            network_tested_at tested_at from consoles where id=%s''', (console_id,))
-        detections = one(conn, '''select count(*) filter (where s.title_id is null) missing,
-                                         count(*) filter (where s.title_id is not null and s.detection_approved_at is null and s.detection_submitted_at is not null) submitted,
-                                         count(*) filter (where s.title_id is not null and s.detection_approved_at is null and s.detection_submitted_at is null) unsent,
+        detections = one(conn, '''select count(*) filter (where s.detection_approved_at is null and (s.title_id is null or s.detected_at is null)) missing,
+                                         count(*) filter (where s.detected_at is not null and s.detection_approved_at is null and s.detection_submitted_at is not null) submitted,
+                                         count(*) filter (where s.detected_at is not null and s.detection_approved_at is null and s.detection_submitted_at is null) unsent,
                                          count(*) filter (where s.detection_approved_at is not null) approved, count(*) total
                                   from (select distinct a.game_id from console_game_assignments a join games g on g.id=a.game_id
                                         where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s

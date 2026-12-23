@@ -126,3 +126,21 @@ def test_meus_jogos_nao_lista_jogo_que_so_existia_no_console_excluido(world):
     assert mine()[orphan] is False                    # escolhido de novo: volta a aparecer
     with tx() as conn:                                # o catálogo não muda
         assert one(conn, 'select deleted_at, status from games where id=%s', (orphan,)) == {'deleted_at': None, 'status': 'draft'}
+
+
+def test_console_recadastrado_sem_jogos_nao_tem_reconhecimento_a_enviar(world):
+    api, user = _owner('dono_511_reconhece')
+    old = str(_create_existing_ps4_console(user['id'], 'C511-N', 'Antigo')['id'])
+    now = timeutil.now()
+    with tx() as conn:
+        insert(conn, 'console_game_assignments', {'console_id': old, 'game_id': world['game']['id'], 'status': 'active',
+               'starts_at': now - timedelta(days=1), 'ends_at': now + timedelta(days=1)})
+        insert(conn, 'game_launch_scripts', {'console_id': old, 'game_id': world['game']['id'], 'title_id': 'CUSA00001'})
+    assert api.delete(f'/owner/consoles/{old}').status_code == 200
+    new = str(_create_existing_ps4_console(user['id'], 'C511-N', 'Antigo')['id'])
+    with tx() as conn:                                # isola o console novo do período que o helper cria
+        conn.execute("update console_game_assignments set status='archived' where console_id=%s", (new,))
+    detections = api.get(f'/owner/consoles/{new}/review').json()['detections']
+    assert (detections['total'], detections['unsent']) == (0, 0)
+    r = api.post(f'/owner/consoles/{new}/launch-scripts/submit')
+    assert r.status_code == 409, r.text

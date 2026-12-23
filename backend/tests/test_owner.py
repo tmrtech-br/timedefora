@@ -403,7 +403,7 @@ def test_sem_teste_aprovado_recusa_deteccao_envio_e_publicacao(world, freeze):
     r_detect = api.post(f'/owner/consoles/{cid}/launch-scripts/{gid}/detect')
     assert r_detect.status_code == 409 and r_detect.json()['code'] == 'not_validated'
 
-    r_title = api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title', json={'title_id': 'CUSA05904', 'title_name': 'Jogo'})
+    r_title = api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title', json={'title_id': 'CUSA05904', 'title_name': 'Jogo', 'from_detection': True})
     assert r_title.status_code == 409 and r_title.json()['code'] == 'not_validated'
 
     r_submit = api.post(f'/owner/consoles/{cid}/launch-scripts/submit')
@@ -442,7 +442,7 @@ def test_com_teste_aprovado_segue_e_alterar_conexao_invalida(world, freeze, monk
     monkeypatch.setattr(get_adapter('remote_play_native'), 'disconnect', lambda ref: None)
 
     assert api.post(f'/owner/consoles/{cid}/launch-scripts/{gid}/detect').status_code == 200
-    assert api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title', json={'title_id': 'CUSA05904', 'title_name': 'Jogo'}).status_code == 200
+    assert api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title', json={'title_id': 'CUSA05904', 'title_name': 'Jogo', 'from_detection': True}).status_code == 200
     assert api.post(f'/owner/consoles/{cid}/launch-scripts/submit').status_code == 200
     assert admin.post(f'/admin/consoles/{cid}/launch-scripts/{gid}/review', json={'approve': True}).status_code == 200
     published = api.post(f'/owner/consoles/{cid}/publish')
@@ -595,7 +595,7 @@ def test_lista_reconhecimentos_pendentes_para_aprovacao(world, freeze):
     assert api.get('/admin/owner-reviews/detections').status_code == 403
 
     # Reconhecido mas ainda não enviado: não aparece
-    assert api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title', json={'title_id': 'CUSA05904', 'title_name': 'Jogo'}).status_code == 200
+    assert api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title', json={'title_id': 'CUSA05904', 'title_name': 'Jogo', 'from_detection': True}).status_code == 200
     assert admin.get('/admin/owner-reviews/detections').json() == []
 
     # Enviado e pendente: aparece sem a imagem do print
@@ -615,7 +615,7 @@ def test_lista_reconhecimentos_pendentes_para_aprovacao(world, freeze):
     assert admin.get('/admin/owner-reviews/detections').json() == []
 
     # Reenviado em console excluído: não aparece
-    assert api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title', json={'title_id': 'CUSA05904', 'title_name': 'Jogo'}).status_code == 200
+    assert api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title', json={'title_id': 'CUSA05904', 'title_name': 'Jogo', 'from_detection': True}).status_code == 200
     assert api.post(f'/owner/consoles/{cid}/launch-scripts/submit').status_code == 200
     with tx() as conn:
         conn.execute('update consoles set deleted_at=%s where id=%s', (timeutil.now(), cid))
