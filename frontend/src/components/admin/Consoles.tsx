@@ -24,6 +24,7 @@ import {
 } from '@/components/console-edit/ConsoleEditShell';
 import { del, get, patch, post, put, safeErrorMessage, type ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { useSeesMoney } from '@/lib/useSeesMoney';
 import { canStaffPublishGames, unpublishedAwaitingApproval, unpublishedDetectedTitles, unpublishedGameNotice, unpublishedToastKey, visibleConnectionMethods } from '@/lib/consoleMethods';
 import { toast } from '@/components/Toaster';
 import { useApi } from '@/lib/hooks';
@@ -294,6 +295,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
     } catch { /* aviso é só informativo */ }
   };
   const [sure, confirmation] = useConfirm();
+  const seesMoney = useSeesMoney();
   const [opening, setOpening] = useState(() => {
     const [startDate = '', startTime = ''] = localInput(c.operating_starts_at).split('T');
     const [endDate = '', endTime = ''] = localInput(c.operating_ends_at).split('T');
@@ -763,11 +765,11 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
           <div className="row">
             <button className="btn" disabled={busy || statusReason.length < 3} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/status`, { status: 'maintenance', reason: statusReason }); onChange(); }, 'Em manutenção.')}>Manutenção</button>
             <button className="btn danger" disabled={busy || statusReason.length < 3} onClick={async () => {
-              const affected = await run(() => get<{ code: string; starts_at: string; refund_cents: number }[]>(`/admin/consoles/${c.id}/maintenance-preview`));
+              const affected = await run(() => get<{ code: string; starts_at: string; refund_cents?: number }[]>(`/admin/consoles/${c.id}/maintenance-preview`));
               if (!affected) return;
               if (await sure({ title: 'Manutenção com reembolso?', danger: true, confirm: 'Confirmar manutenção',
-                message: affected.length ? <><p>Reservas afetadas e valores previstos de reembolso</p><ul>
-                  {affected.map((r) => <li key={r.code}>{r.code} · {dateTime(r.starts_at)} · {r.refund_cents ? money(r.refund_cents) : 'Sem pagamento aprovado'}</li>)}
+                message: affected.length ? <><p>{seesMoney ? 'Reservas afetadas e valores previstos de reembolso' : 'Reservas afetadas (serão reembolsadas)'}</p><ul>
+                  {affected.map((r) => <li key={r.code}>{r.code} · {dateTime(r.starts_at)}{seesMoney && r.refund_cents !== undefined ? ` · ${r.refund_cents ? money(r.refund_cents) : 'Sem pagamento aprovado'}` : ''}</li>)}
                 </ul></> : 'Nenhuma reserva será afetada.' }))
                 run(async () => { await post(`/admin/consoles/${c.id}/status`, { status: 'maintenance', reason: statusReason, resolution: 'cancel_and_refund' }); onChange(); }, 'Em manutenção; reservas afetadas canceladas e reembolsadas.');
             }}>Manutenção + reembolsar afetados</button>
