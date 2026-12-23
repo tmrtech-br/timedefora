@@ -4,11 +4,15 @@ import { expect, test, type Page } from '@playwright/test';
 import real from './fixtures/card509-dono-fortnite.json';
 import { installMockApi, makeUserSession } from './fixtures/mockApi';
 
-async function open(page: Page, width: number, height: number, limit = 480) {
+async function open(page: Page, width: number, height: number, limit = 480, durations?: number[]) {
   await page.setViewportSize({ width, height });
   const data = structuredClone(real);
   // Janela mais curta: só as durações que ainda cabem.
-  for (const c of data.availability.consoles) c.packages = c.packages.map((p) => ({ ...p, fits: p.fits && p.minutes <= limit }));
+  for (const c of data.availability.consoles) {
+    // Outras faixas de proprietário: troca só a lista de durações ofertadas.
+    if (durations) c.packages = durations.map((minutes) => ({ ...c.packages[0], minutes, price_cents: minutes * 100, fits: true }));
+    c.packages = c.packages.map((p) => ({ ...p, fits: p.fits && p.minutes <= limit }));
+  }
   await installMockApi(page, makeUserSession(), async ({ route, path, url }) => {
     if (path === '/api/catalog/games/fortnite') { await route.fulfill({ json: { ...data, public_stream: null } }); return true; }
     if (path === '/api/catalog/games/fortnite/quote') {
@@ -81,3 +85,51 @@ test('atalho acima do limite fica desabilitado e valor fora dos passos não rese
   await input.fill('15');
   await expect(page.locator('.checkout-total')).toContainText('Total: R$ 15,00');
 });
+
+const fives = (from: number, to: number) => Array.from({ length: (to - from) / 5 + 1 }, (_, i) => from + i * 5);
+
+test('o campo abre com 10 e já mostra o total', async ({ page }) => {
+  const fields = await open(page, 1440, 900);
+  const input = fields.getByRole('spinbutton', { name: /Quantidade de minutos/ });
+  await expect(input).toHaveValue('10');
+  await expect(fields.getByRole('button', { name: '10 min' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.checkout-total')).toContainText('Total: R$ 10,00');
+  // Apagar deixa vazio; o 10 não volta sozinho.
+  await input.fill('');
+  await expect(input).toHaveValue('');
+  await expect(page.locator('.checkout-total')).toHaveCount(0);
+  await shot(page, 'dono-vazio-1440');
+});
+
+test('mínimo do dono fora de 5: setas e texto só oferecem o que o servidor aceita', async ({ page }) => {
+  const fields = await open(page, 1440, 900, 480, [12, ...fives(15, 60)]);
+  const input = fields.getByRole('spinbutton', { name: /Quantidade de minutos/ });
+  await expect(input).toHaveValue('');
+  await expect(fields).toContainText('De 12 a 60 minutos: 12 ou de 5 em 5.');
+  await input.press('ArrowUp');
+  await expect(input).toHaveValue('15');
+  await input.press('ArrowUp');
+  await expect(input).toHaveValue('20');
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  await expect(input).toHaveValue('15');
+  await input.fill('12');
+  await expect(page.locator('.checkout-total')).toContainText('Total: R$ 12,00');
+  await input.press('ArrowUp');
+  await expect(input).toHaveValue('15');
+});
+
+test('valor fora de 5 em 5 explica o passo no erro', async ({ page }) => {
+  const fields = await open(page, 1440, 900);
+  await fields.getByRole('spinbutton', { name: /Quantidade de minutos/ }).fill('11');
+  await expect(fields).toContainText('Valor indisponível. De 10 a 120 minutos, de 5 em 5.');
+});
+
+for (const [width, height] of [[390, 844], [1440, 900]] as const) {
+  test(`${width}px: duas faixas de proprietários viram uma dica curta`, async ({ page }) => {
+    const fields = await open(page, width, height, 480, [...fives(10, 60), ...fives(90, 180)]);
+    await expect(fields).toContainText('De 10 a 60 ou de 90 a 180 minutos, de 5 em 5.');
+    await expect(fields).not.toContainText('Disponíveis:');
+    await shot(page, `dono-duas-faixas-${width}`);
+  });
+}

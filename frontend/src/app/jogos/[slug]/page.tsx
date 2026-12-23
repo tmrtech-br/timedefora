@@ -46,7 +46,7 @@ export default function GamePage() {
   );
   const [preview, setPreview] = useState<G>();
   useEffect(() => { setPreview(getGamePreview(slug)); }, [slug]);
-  const [minutes, setMinutes] = useState('');
+  const [chosenMinutes, setMinutes] = useState<string | null>(null);   // null = ainda não escolheu
   const [selectedMode, setMode] = useState<'queue' | 'scheduled' | null>(null);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -107,19 +107,33 @@ export default function GamePage() {
   const packageMinutes = [...new Set(g?.availability.consoles.flatMap((c) => c.packages.filter((p) => p.fits && validBookingMinutes(p.minutes)).map((p) => p.minutes)) ?? [])].sort((a, b) => a - b);
   const hasQueueMax = Boolean(g?.availability.consoles.some((c) => c.queue_max_minutes !== undefined));
   const byMinute = Boolean(g?.rate_cents_per_minute && hasQueueMax);
-  const enteredMinutes = Number(minutes);
   // Card 509: sem tarifa por minuto da plataforma (console de proprietário ou pacotes), o servidor só
   // aceita as durações ofertadas; o campo é o mesmo, limitado a elas.
   const allowedMinutes = (value: number) => validBookingMinutes(value)
     && (byMinute ? value <= maximum : packageMinutes.includes(value));
+  // O campo abre com 10 (protótipo do dono) quando 10 pode ser reservado.
+  const minutes = chosenMinutes ?? (allowedMinutes(10) ? '10' : '');
+  const enteredMinutes = Number(minutes);
   const queueMinutesValid = allowedMinutes(enteredMinutes);
   const lowestMinutes = byMinute ? MINIMUM_BOOKING_MINUTES : packageMinutes[0] ?? MINIMUM_BOOKING_MINUTES;
   const highestMinutes = byMinute ? maximum : packageMinutes.at(-1) ?? 0;
-  const gaps = byMinute ? [] : packageMinutes.slice(1).map((value, i) => value - packageMinutes[i]);
-  const inSteps = gaps.length > 0 && Math.max(...gaps) === 5;
+  // Faixas seguidas de 5 em 5 (uma por proprietário); o mínimo ou o máximo de um deles pode ser um valor fora do passo.
+  const ranges = byMinute ? [] : packageMinutes.reduce<number[][]>((all, value) => {
+    const last = all.at(-1);
+    if (last && value - last.at(-1)! <= 5) last.push(value); else all.push([value]);
+    return all;
+  }, []);
+  const offStep = byMinute ? [] : packageMinutes.filter((value) => value % 5 !== 0);
+  const inSteps = ranges.length > 0 && offStep.length <= 3 && ranges.every((range) => range.filter((value) => value % 5 === 0).length >= 2);
+  const span = ranges.map((range) => `de ${range[0]} a ${range.at(-1)!.toLocaleString('pt-BR')}`).join(' ou ');
   const minutesHint = !highestMinutes ? '0 minutos disponíveis neste dia.'
-    : byMinute || inSteps ? `De ${lowestMinutes} a ${highestMinutes.toLocaleString('pt-BR')} minutos${inSteps ? ', de 5 em 5' : ''}.`
-      : `Disponíveis: ${packageMinutes.join(', ')} minutos.`;
+    : byMinute ? `De ${lowestMinutes} a ${highestMinutes.toLocaleString('pt-BR')} minutos.`
+      : inSteps ? `${span.replace('de', 'De')} minutos${offStep.length ? `: ${offStep.join(', ')} ou de 5 em 5` : ', de 5 em 5'}.`
+        : `Disponíveis: ${packageMinutes.join(', ')} minutos.`;
+  // As setas partem do primeiro múltiplo de 5, para não somar 5 a um mínimo como 12.
+  const stepBase = inSteps ? packageMinutes.find((value) => value % 5 === 0)! : lowestMinutes;
+  const minutesError = enteredMinutes < MINIMUM_BOOKING_MINUTES ? MINIMUM_DURATION_MESSAGE
+    : byMinute || !highestMinutes ? 'Informe uma quantidade inteira de minutos disponível.' : `Valor indisponível. ${minutesHint}`;
   const selectedMinutes = mode === 'queue' ? (queueMinutesValid ? enteredMinutes : 0) : mode === 'scheduled' && scheduledValid ? scheduledMinutes : 0;
   const quoteKey = mode && Number.isSafeInteger(selectedMinutes) && selectedMinutes > 0
     ? new URLSearchParams({
@@ -284,11 +298,11 @@ export default function GamePage() {
           {mode === 'queue' && <fieldset className="stack booking-fields booking-queue" aria-label="Informar minutos">
                 <DateFilter label="Data" min={todayDate || undefined}
                   value={activeQueueDate}
-                  onChange={(date) => { setQueueDate(!date || date === todayDate ? '' : date); setMinutes(''); }} />
+                  onChange={(date) => { setQueueDate(!date || date === todayDate ? '' : date); setMinutes(null); }} />
                 <div className="booking-minutes">
                 <Field label="Quantidade de minutos" hint={minutesHint}
-                  error={mode === 'queue' && minutes && !queueMinutesValid ? (enteredMinutes < MINIMUM_BOOKING_MINUTES ? MINIMUM_DURATION_MESSAGE : 'Informe uma quantidade inteira de minutos disponível.') : undefined}>
-                  <input type="number" inputMode="numeric" min={lowestMinutes} max={highestMinutes} step={inSteps ? 5 : 1} disabled={!highestMinutes} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+                  error={mode === 'queue' && minutes && !queueMinutesValid ? minutesError : undefined}>
+                  <input type="number" inputMode="numeric" min={stepBase} max={highestMinutes} step={inSteps ? 5 : 1} disabled={!highestMinutes} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
                 </Field>
                 <div className="booking-chips" role="group" aria-label="Atalhos de duração">
                   {[10, 30, 60, 120].map((value) => <button key={value} type="button" className="btn sm" disabled={!allowedMinutes(value)}
