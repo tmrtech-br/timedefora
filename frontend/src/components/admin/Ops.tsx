@@ -7,10 +7,11 @@ import AdminHeader from './AdminHeader';
 import { toast } from '@/components/Toaster';
 import { ApiError, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { useAuth } from '@/lib/auth';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
 import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
-import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, useAction, useAsk, useConfirm, useDelete } from './common';
+import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, Pager, useAction, useAsk, useConfirm, useDelete } from './common';
 import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
 
 type R = Record<string, unknown>;
@@ -80,7 +81,7 @@ export function Queues() {
 export function Reservations() {
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
-  const list = useApi<R[]>(`/admin/reservations?status=${status}&q=${encodeURIComponent(q)}`, 15000);
+  const list = usePaged<R>(`/admin/reservations?status=${status}&q=${encodeURIComponent(q)}`, 100, 15000);
   const crs = useApi<R[]>('/admin/cancellation-requests');
   const { run, msg } = useAction();
   const [ask, askDialog] = useAsk();
@@ -91,7 +92,7 @@ export function Reservations() {
       {msg}
       <div className="row"><select className="btn" aria-label="Filtrar reservas por status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <input className="btn" aria-label="Buscar por código ou usuário" placeholder="Código ou usuário" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      <section className="card"><h2>Reservas</h2><DataTable rows={list.data} error={list.error?.message} cols={[['Código', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`],
+      <section className="card"><h2>Reservas</h2><DataTable limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Código', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`],
         ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`], ['Total', (r) => money(Number(r.total_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />],
         ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <DropdownActions label={`Ações da reserva ${String(r.code)}`} actions={[
           { id: 'cancel', label: 'Cancelar', execute: async () => {
@@ -100,7 +101,7 @@ export function Reservations() {
             if (reason) run(async () => { await post(`/admin/reservations/${r.id}/cancel`, { reason, refund: true }); list.reload(); }, 'Cancelada e reembolsada.');
           } },
           ...(['confirmed', 'needs_resolution'].includes(String(r.status)) ? [{ id: 'reschedule', label: 'Remarcar', execute: () => setResched({ id: String(r.id), start: '', reason: '' }) }] : []),
-        ]} /> : null]]} /></section>
+        ]} /> : null]]} /><Pager list={list} /></section>
       {resched && <Modal title="Remarcar reserva" onClose={() => setResched(null)}>
         <div className="stack">
           <Field label="Novo horário"><input type="datetime-local" value={resched.start} onChange={(e) => setResched({ ...resched, start: e.target.value })} /></Field>

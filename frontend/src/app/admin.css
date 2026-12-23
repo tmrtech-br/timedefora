@@ -510,3 +510,7 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .streamer-detail h3 { margin-top: 6px; }
 .streamer-detail .table th, .streamer-detail .table td { padding-block: 5px; }
 .streamer-detail .empty { padding: 10px; }
+
+/* Card 503 (A5, A9): rodapé das listas paginadas. */
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+.pager-note { flex-basis: 100%; }

@@ -231,11 +231,13 @@ function loadPeopleRoleHelpers() {
     '@/components/Toaster': { toast: () => {} },
     '@/lib/hooks': { useApi: () => ({ data: null, error: null, reload: async () => {}, setData: noop }) },
     '@/lib/format': { dateTime: () => '', DATA_REQUEST_STATUS: {}, TICKET_CATEGORY: {}, TICKET_STATUS: {} },
+    '@/lib/usePaged': { PAGE_SIZE: 20, usePaged: () => ({ rows: null, total: 0, error: null, loading: false, reload: async () => {}, setData: noop }) },
     '@/lib/permissionsLabels': { permissionLabel: (x) => x },
     '@/components/ImpedimentList': { default: noop },
     './common': {
       DataTable: noop,
       DropdownActions: noop,
+      Pager: noop,
       useAction: () => ({ run: async () => {}, msg: null, busy: false }),
       useAsk: () => [async () => null, null],
       useConfirm: () => [async () => false, null],
