@@ -422,3 +422,35 @@ def test_read_dispatch_never_creates_or_renews(selected_world, action, session_m
         assert conn.execute('select * from operational_leases').fetchall() == before
         conn.execute('update operational_leases set expires_at=clock_timestamp() where generation=%s', (old['generation'],))
     assert leases.for_dispatch(ref, action) is None
+
+
+def test_card512_lease_of_deleted_console_is_recovered_by_agent_receipt(selected_world, monkeypatch):
+    """Excluir o console o deixa 'unconfigured'; a concessão não pode ficar presa para sempre."""
+    from types import SimpleNamespace
+    from app.core import security
+    from app.services.consoles import retire_console
+    console_id = selected_world['console']['id']
+    with tx() as conn:
+        conn.execute("update console_connection_configs set method='remote_play_native',network_route='lan' where console_id=%s",
+                     (console_id,))
+        conn.execute('update console_agents set endpoint_url=%s,outbound_token_enc=%s where id=%s',
+                     ('https://agent.invalid', security.encrypt('synthetic'), selected_world['agent']['id']))
+    old = claim(selected_world)
+    with tx() as conn:
+        retire_console(conn, console_id)
+        conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '1 second'")
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+        json=lambda: {'capabilities': [leases.CAPABILITY, 'idle_cleanup_v1']}))
+    sent = []
+
+    def post(url, **kw):
+        sent.append((url, kw['json']))
+        receipt = {'generation': old['generation'], 'binding': old['binding']}
+        return SimpleNamespace(status_code=200, json=lambda: {'ok': True, 'data': {'operational_cleanup': receipt}})
+
+    monkeypatch.setattr(endpoint_http, 'post', post)
+    assert leases.recover_orphans(console_id) is True
+    assert sent[0][0].endswith('/disconnect') and sent[0][1]['idle_only'] is True
+    assert sent[0][1]['target']['physical_device_id'] in old['resources'][0] + old['resources'][-1]
+    with tx() as conn:
+        assert not conn.execute('select 1 from operational_lease_resources').fetchall()

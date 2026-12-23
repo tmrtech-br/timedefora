@@ -148,13 +148,17 @@ def test_controls_releases_immediately_for_every_result(panel, monkeypatch, ok):
     assert 'encerrada após o teste de controles' in call('test/video-audio')['message']
 
 
-def test_controls_failed_close_reports_failure_and_retries(panel, monkeypatch):
+def test_controls_failed_close_warns_and_retries(panel, monkeypatch):
     from consoleagent import server
     rt, link, call, timers, clock = panel
     monkeypatch.setattr(server, '_test_controls', lambda *args: {'ok': True})
+    monkeypatch.setattr(rt.d, 'sleep', lambda seconds: None)
     stop = link.stop
     monkeypatch.setattr(link, 'stop', lambda: None)
-    assert not call('test/controls')['ok']
+    # Regra do dono: controle aprovado continua aprovado; o encerramento vira aviso.
+    response = call('test/controls')
+    assert response['ok'] and response['data']['close_warning'] is True
+    assert response['message'] == 'A conexão não encerrou a tempo.'
     assert link.running and rt._idle_release_timer is timers[-1]
     assert not rt.panel_controls_completed and not rt.panel_connection_expired
     monkeypatch.setattr(link, 'stop', stop)

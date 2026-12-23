@@ -307,3 +307,40 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
   await approve.click();
   await expect(page.getByRole('button', { name: 'Ações de Console para revisão' })).toHaveCount(0);
 });
+
+test('card 512: controle aprovado com conexão que não encerrou mostra o aviso', async ({ page }) => {
+  const prefix = '/api/owner/consoles/console';
+  const now = new Date().toISOString();
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const reply = (json: unknown) => route.fulfill({ json });
+    if (path === '/api/me/session') return reply({ authenticated: true, user: { id: 'owner', username: 'dono', roles: ['owner'], email_verified: true } });
+    if (path === '/api/owner/program-terms') return reply({ accepted_at: now, is_owner: true });
+    if (path === '/api/owner/consoles') return reply([{ id: 'console', code: 'PS5-01', name: 'PS5 de teste', platform_code: 'PS5', review_status: 'approved', is_published: false, approved_at: now }]);
+    if (path === `${prefix}/review`) return reply({
+      status: 'approved', approved_at: now, is_published: false, tests_validated: false, pending: {}, missing: [],
+      setup: { connection: true, psn: true, games: true, price: true, availability: true },
+      detections: { total: 0, approved: 0, missing: 0, submitted: 0, unsent: 0 },
+      publication_games: { offered_count: 0, excluded_games: [] }, network: { passed: true }, notes: '', pending_windows: [],
+    });
+    if (path === `${prefix}/diagnostics`) return reply({
+      run: { id: 'run', status: 'completed', error: null, finished_at: now, results: [
+        { test_type: 'controls', result: 'passed', message: 'Controle aprovado. A conexão não encerrou a tempo.', metrics: { close_warning: true } },
+        { test_type: 'video_audio', result: 'passed', message: 'Imagem e áudio medidos.', metrics: null },
+      ] },
+      validation: { validated_at: null, network_route: 'internet_psn' },
+    });
+    if (path === `${prefix}/games`) return reply({ games: [], drafts: [], assignments: [] });
+    if (path === `${prefix}/launch-scripts`) return reply({ games: [], buttons: [] });
+    if (path === `${prefix}/hours`) return reply({ hours: [], pending: null });
+    return reply([]);
+  });
+
+  await page.goto('/proprietario#cadastro');
+  await continueOwnerRegistration(page);
+  await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: /Teste/ }).click();
+  const results = page.locator('#validacao .owner-test-grid');
+  await expect(results.getByText('A conexão não encerrou a tempo.')).toBeVisible();
+  // Aprovado sem ressalva continua sem texto extra.
+  await expect(results.getByText('Imagem e áudio medidos.')).toHaveCount(0);
+});

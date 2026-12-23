@@ -930,6 +930,8 @@ class PsnLink(DirectLink):
         self._opening_future = None
         self._attempt: int | None = None
         self._connect_deadline = None
+        from remoteplay.psn.close_trace import CloseTrace
+        self._close_trace = CloseTrace()
 
     def set_connect_deadline(self, deadline):
         self._connect_deadline = deadline
@@ -1024,6 +1026,7 @@ class PsnLink(DirectLink):
     async def _connect_remote(self, target):
         import httpx
         from pyremoteplay.controller import Controller
+        from remoteplay.psn import close_trace
         from remoteplay.psn.accounts import DEFAULT_PATH, shared_store
         from remoteplay.psn.connection import open_ps4_connection, reserve_ps4_account
         from remoteplay.psn.media import stream_options
@@ -1050,6 +1053,8 @@ class PsnLink(DirectLink):
             self.error = message
 
         async def run():
+            # Contexto da própria tarefa: o fechamento informa em qual etapa está.
+            close_trace.current.set(self._close_trace)
             try:
                 if ps5:
                     from remoteplay.psn.native import open_authorized_connection
@@ -1090,7 +1095,9 @@ class PsnLink(DirectLink):
                 raise
             finally:
                 if self._controller is not None:
+                    self._close_trace.enter('controle_virtual')
                     self._controller.stop()
+                    self._close_trace.finish()
                 self._controller = self._session = None
 
         open_timeout = self._open_timeout(target.platform)
@@ -1148,9 +1155,11 @@ class PsnLink(DirectLink):
     def stop(self):
         self._check_stop_thread()
         if self._connection is not None or self._opening_future is not None or self._opening is not None:
+            started = time.monotonic()
             try:
                 self._run(self._stop_remote(), 8)
             except Exception as e:
+                self._close_trace.report_stuck(int((time.monotonic() - started) * 1000), e)
                 # Conservar a referência: uma nova conexão só pode abrir após confirmar o fechamento.
                 raise LinkError('Encerramento da conexão PSN anterior não confirmado.') from e
             self._opening_future = None

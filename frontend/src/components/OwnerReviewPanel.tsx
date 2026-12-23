@@ -40,7 +40,7 @@ const STATUS: Record<string, string> = { draft: 'Rascunho', submitted: 'Em anál
 const RES_STATUS: Record<string, string> = { confirmed: 'Na fila', active: 'Jogando', completed: 'Concluída', no_show: 'Ausência',
   cancelled: 'Cancelada', needs_resolution: 'Em resolução', refunded: 'Reembolsada' };
 
-type DiagState = { run: { id: string; status: string; results: { test_type: string; result: string; message: string; in_progress?: boolean; blocked_by?: string }[]; error: string | null; finished_at: string | null; can_cancel?: boolean } | null;
+type DiagState = { run: { id: string; status: string; results: { test_type: string; result: string; message: string; in_progress?: boolean; blocked_by?: string; metrics?: { close_warning?: boolean } | null }[]; error: string | null; finished_at: string | null; can_cancel?: boolean } | null;
   validation: { validated_at: string | null; video_validated_at: string | null; audio_validated_at: string | null; control_validated_at: string | null;
     heartbeat_validated_at: string | null; connection_status: string; method: string; network_route?: string } | null };
 const TEST_LABEL: Record<string, string> = { discover: 'Encontrar o console', pair: 'Pareamento', psn_auth: 'Conta PSN', connection: 'Conexão',
@@ -334,7 +334,7 @@ function Diagnostics({ consoleId, onValidated, hasPendingConnection = false, pla
         {state === 'passed' ? <CheckCircle2 size={18} aria-hidden /> : state === 'failed' ? <XCircle size={18} aria-hidden /> : <CircleDashed size={18} aria-hidden />}
         <div><b>{TEST_LABEL[t.test_type] ?? t.test_type}</b>
           <span>{t.blocked_by ? 'Não executado' : t.in_progress ? 'Conexão ainda em tentativa' : RESULT_LABEL[t.result]?.replace(/^\S+\s/, '') ?? t.result}</span>
-          {t.result !== 'passed' && t.message && <small>{t.message}</small>}</div>
+          {(t.result !== 'passed' || t.metrics?.close_warning) && t.message && <small>{t.message}</small>}</div>
       </li>;
     })}</ul>}
     {d?.run?.status === 'cancelled' && !activeRun && <p className="small muted" style={{ margin: 0 }}>Diagnóstico cancelado.</p>}

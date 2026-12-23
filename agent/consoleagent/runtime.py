@@ -221,6 +221,8 @@ class Job:
 
 class ConsoleRuntime:
     PANEL_CONNECTION_SECONDS = 120.0
+    RELEASE_ATTEMPTS = 2
+    RELEASE_RETRY_SECONDS = 1.0
     BUSY_SESSION_WAIT_SECONDS = 20.0
     BUSY_SESSION_RETRY_INTERVAL = 3.0
     MONITOR_INTERVAL = 1.0
@@ -1272,13 +1274,18 @@ class ConsoleRuntime:
         with self._operations, self._lock:
             if self.session_id or self.job is not job or (job and (job.is_protected() or job.state == 'running')):
                 return False
-            try:
-                self._stop_link()
-            except Exception:
-                log.warning('Falha ao liberar conexão ociosa; nova tentativa em %.0fs.', self.PANEL_CONNECTION_SECONDS)
-                self._schedule_idle_release(job)
-                return False
-            return True
+            for attempt in range(1, self.RELEASE_ATTEMPTS + 1):
+                try:
+                    self._stop_link()
+                    return True
+                except Exception as e:
+                    log.warning('Falha ao liberar conexão ociosa tentativa=%d/%d erro=%s', attempt,
+                                self.RELEASE_ATTEMPTS, type(e).__name__)
+                    if attempt < self.RELEASE_ATTEMPTS:
+                        self.d.sleep(self.RELEASE_RETRY_SECONDS)
+            log.warning('Conexão ociosa ainda aberta; nova tentativa em %.0fs.', self.PANEL_CONNECTION_SECONDS)
+            self._schedule_idle_release(job)
+            return False
 
     def _end_panel_test(self) -> None:
         """Teste pelo painel (Reconhecer/Testar): encerra o Uso remoto. O PS4 aceita uma sessão por vez; deixá-la aberta

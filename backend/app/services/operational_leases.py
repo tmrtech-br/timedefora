@@ -246,7 +246,10 @@ def recover_orphans(console_id=None, *, waiting_reservation_id=None):
             log.info('Recuperando operação expirada e ociosa: geração=%s console=%s reserva_aguardando=%s',
                      grant['generation'], ref.console_id, waiting_reservation_id)
             # _call consome/valida o recibo e chama release(confirmed=True).
-            cleanup = getattr(get_adapter(ref.method), 'cleanup_idle_connection', None)
+            # Console excluído fica 'unconfigured', mas o agente ainda guarda a concessão:
+            # só o recibo dele libera, então a limpeza segue pelo adaptador do agente.
+            method = 'remote_play_native' if ref.method == 'unconfigured' else ref.method
+            cleanup = getattr(get_adapter(method), 'cleanup_idle_connection', None)
             if cleanup is None or cleanup(ref).ok is not True:
                 recovered = False
         except AdapterError:

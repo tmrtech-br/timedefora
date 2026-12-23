@@ -47,6 +47,7 @@ from .cleanup_retention import CleanupRetention
 
 log = logging.getLogger('consoleagent')
 CONTROL_LOG_ROOT = Path(__file__).resolve().parents[1] / 'logs'
+CLOSE_WARNING = 'A conexão não encerrou a tempo.'
 
 
 def _result(ok: bool, message: str, state: str | None = None, data: dict | None = None) -> dict:
@@ -876,6 +877,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return _result(False, 'Console ocupado por sessão ou preparo pago.', 'streaming')
                 r._cancel_idle_release()
                 released = True
+                result = None
                 try:
                     if not r.streaming and r.panel_connection_expired:
                         return _result(False, 'A conexão do painel expirou por inatividade; clique em Conectar de novo.', 'stopped')
@@ -897,7 +899,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                         else:
                             r._schedule_idle_release(job)
                 if not released:
-                    return _result(False, 'Falha ao encerrar a conexão após o teste.', 'error')
+                    # O teste já foi medido: a falha no encerramento vira aviso, nunca o resultado.
+                    result['message'] = f'{result.get("message", "")} {CLOSE_WARNING}'.strip()
+                    result.setdefault('data', {})['close_warning'] = True
                 return result
         return _error(404, 'unknown_action', f'Ação desconhecida: {action}')
 
