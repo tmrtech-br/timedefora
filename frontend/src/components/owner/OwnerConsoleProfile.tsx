@@ -77,10 +77,12 @@ export default function OwnerConsoleProfile({ console: c, accounts, blockReason 
     {blockReason && state.data && !state.error && <ProfileLocked reason={blockReason} />}
     <fieldset className="card-lock stack" disabled={!!blockReason}>
     {state.data && !state.error && <>
-      <ConsoleProfileStatus data={state.data} />
+      <div className={state.data.profile ? 'owner-data' : 'stack'}>
+        <ConsoleProfileStatus data={state.data} />
+        {state.data.profile && <dl className="kv"><dt>Nome na barra do console</dt><dd>{state.data.profile.display_name}</dd>
+          <dt>Nome na PSN (Online ID)</dt><dd>{state.data.profile.psn_online_id}</dd></dl>}
+      </div>
       {(editing || !state.data.profile) && <ProfileTutorial platform={c.platform_code} />}
-      {state.data.profile && <dl><dt>Nome na barra do console</dt><dd>{state.data.profile.display_name}</dd>
-        <dt>Nome na PSN (Online ID)</dt><dd>{state.data.profile.psn_online_id}</dd></dl>}
       {editing &&
         <form className="stack" noValidate onSubmit={submit}>
           <p className="small">O nome deve ser EXCLUSIVO no console: nenhum outro perfil pode ter o mesmo nome. A equipe confere antes de aprovar.</p>

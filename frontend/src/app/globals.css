@@ -1382,6 +1382,16 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .owner-keep-row > .short-field { flex-grow: 0; }
 .owner-keep-row > label, .owner-keep-row > .console-toggle-row { min-height: 40px; }
 .owner-keep-row-off { display: contents; }
+/* Card 504: dados já cadastrados (perfil do console, vínculo Cloud) em um quadro com rótulos alinhados. */
+.owner-data { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, .02); }
+.owner-data .kv { margin: 0; }
+.owner-data .kv dd { font-weight: 600; }
+.owner-payout-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; }
+@media (max-width: 700px) {
+  .owner-payout-fields { grid-template-columns: minmax(0, 1fr); }
+  .owner-data .kv { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .owner-data .kv dd { margin-bottom: 8px; }
+}
 @media (max-width: 700px) { .owner-connection-query { padding-top: 0; } }
 .btn.orange { border: 0; color: #1d0f02; font-weight: 700; background: linear-gradient(90deg, #ff7a1a, #ffad3b);
   box-shadow: 0 0 16px rgba(255, 140, 40, .45); }
