@@ -32,10 +32,11 @@ test('O1: faturamento ignora teste como o ganho, e cada "—" é explicado', asy
   await expect(page.getByRole('row', { name: /FUTURA/ })).toContainText('apurado depois da sessão');
 });
 
-test('O2: retidos aparecem com valor e motivo', async ({ page }) => {
+test('O2: retidos aparecem com valor e só a frase genérica', async ({ page }) => {
   await open(page);
   const held = page.getByRole('region', { name: 'Valores retidos no período' });
-  await expect(held).toContainText(/RETIDA · Jogo · R\$\s5 · Em análise pela equipe\. Sobre a sessão: o jogador não apareceu\./);
+  await expect(held).toContainText(/RETIDA · Jogo · R\$\s5 · Em análise pela equipe\./);
+  await expect(held).not.toContainText(/Sobre a sessão|não apareceu|falha|encerrada pela/);
   await expect(page.getByText(/Fora daqui: 1 retido/)).toBeVisible();
 });
 

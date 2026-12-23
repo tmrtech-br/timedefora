@@ -20,9 +20,6 @@ const day = (iso: string) => iso.split('-').reverse().slice(0, 2).join('/');
 const noEarning = (status: string) => ['cancelled', 'refunded', 'expired'].includes(status) ? 'sem ganho: reserva cancelada ou reembolsada'
   : ['confirmed', 'active'].includes(status) ? 'apurado depois da sessão' : 'sem valor apurado';
 
-const heldContext = (reason: string | null) => reason === 'no_show' ? ' Sobre a sessão: o jogador não apareceu.'
-  : reason === 'failure' ? ' Sobre a sessão: falha durante a sessão.' : reason === 'admin' ? ' Sobre a sessão: encerrada pela equipe.' : '';
-
 /** Dashboard do proprietário: indicadores, gráficos e reservas do período, com filtros e exportação em PDF. */
 export default function OwnerDashboard() {
   const [filters, setFilters] = useState({ date_from: '', date_to: '', console_id: '' });
@@ -132,7 +129,7 @@ export default function OwnerDashboard() {
     {held.length > 0 && <section className="card" aria-labelledby="held-title"><h3 id="held-title" style={{ marginTop: 0 }}>Valores retidos no período</h3>
       <p className="small muted">Ainda não entram em “A receber”.</p>
       <ul className="small owner-held">{held.map((r) => <li key={r.code}>
-        <b>{r.code}</b> · {r.game} · {money(r.owner_cents)} · {r.settlement_notice ?? 'Em análise pela equipe.'}{heldContext(r.end_reason)}
+        <b>{r.code}</b> · {r.game} · {money(r.owner_cents)} · {r.settlement_notice ?? 'Em análise pela equipe.'}
       </li>)}</ul>
     </section>}
     <div className="card"><h3 style={{ marginTop: 0 }}>Reservas do período</h3>
