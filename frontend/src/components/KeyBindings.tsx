@@ -196,7 +196,8 @@ export default function KeyBindingsEditor() {
                 </Group>)}
             </Fragment>))}
         </div>)}
-      {listening && <p className="small" role="status">Pressione a nova tecla para <b>{ACTIONS.find((a) => a.id === listening)?.label}</b>… <button type="button" className="btn sm kb-cancel" onClick={() => setListening(null)}>Cancelar</button></p>}
+      {listening && <div className={styles.listenBar}><p role="status">Pressione a nova tecla para <b>{ACTIONS.find((a) => a.id === listening)?.label}</b> (Esc cancela).</p>
+        <button type="button" className="btn kb-cancel" onClick={() => setListening(null)}>Cancelar</button></div>}
       <div className={`row ${styles.actions}`} data-dirty={dirty}>
         <button className="btn primary" disabled={busy || !dirty} onClick={doSave}><Save size={16} aria-hidden />Salvar controles</button>
         <button className="btn" disabled={busy || !bindings.custom} onClick={doReset}><RotateCcw size={16} aria-hidden />Voltar ao padrão</button>
