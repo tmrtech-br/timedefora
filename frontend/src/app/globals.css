@@ -1371,6 +1371,16 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 /* ---- Cadastro de console: padrões das etapas ---- */
 .owner-step-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .owner-switch-row { justify-content: flex-start !important; gap: 12px; cursor: pointer; }
+/* Card 504: campos e opção lado a lado no cadastro do proprietário; empilham em telas estreitas. */
+.owner-connection-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; align-items: start; }
+.owner-connection-query { padding-top: 24px; }
+.owner-connection-query .btn { width: 100%; }
+.owner-keep-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 24px; }
+.owner-keep-row > * { flex: 1 1 260px; min-width: 0; }
+.owner-keep-row > .short-field { flex-grow: 0; }
+.owner-keep-row > label, .owner-keep-row > .console-toggle-row { min-height: 40px; }
+.owner-keep-row-off { display: contents; }
+@media (max-width: 700px) { .owner-connection-query { padding-top: 0; } }
 .btn.orange { border: 0; color: #1d0f02; font-weight: 700; background: linear-gradient(90deg, #ff7a1a, #ffad3b);
   box-shadow: 0 0 16px rgba(255, 140, 40, .45); }
 .btn.orange:hover:not(:disabled) { box-shadow: 0 0 22px rgba(255, 150, 50, .7); }

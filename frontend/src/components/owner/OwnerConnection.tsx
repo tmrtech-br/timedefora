@@ -136,6 +136,26 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
   // Preserve essas configurações até que a troca para PSN seja escolhida explicitamente.
   const unsupportedLegacy = s.method !== 'remote_play_native' || s.network_route !== 'internet_psn' && (!enabled || s.network_route !== 'lan');
 
+  // Card 504: o cartão do vínculo Cloud aparece ao escolher o console; o vínculo é gravado junto com o Salvar.
+  const hasCloudBinding = !!cloudSummary && ['active', 'proposed', 'approved_pending_apply'].includes(cloudSummary.status);
+  const cloudCard = (preview?: React.ReactNode) => c.platform_code === 'PS5' && (
+      <Ps5CloudBinding
+        statusOnly
+        id="ps5-cloud-binding"
+        consoleId={c.id}
+        scope="owner"
+        accountId={accountId}
+        agentId={c.agent_id}
+        summary={cloudSummary}
+        disabled={locked || busy}
+        unifiedInForm={needsOption}
+        connectionSaved={connectionSaved}
+        onChanged={() => {
+          data.reload();
+          onSaved();
+        }}
+      >{preview || undefined}</Ps5CloudBinding>
+  );
   return <div className="card stack">
     {!wizard && <h2 style={{ margin: 0 }}>Conexão e transmissão</h2>}
     <p className="small muted" style={{ margin: 0 }}>Defina como o agente se conecta ao console e a qualidade da imagem enviada ao jogador.</p>
@@ -148,6 +168,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       accountId={accountId} optionId={optionId} onSelect={selectOption}
       cloudOptionId={cloudOptionId} onSelectCloud={setCloudOptionId} cloudConfirmed={cloudConfirmed} onConfirmCloud={setCloudConfirmed}
       onDiscoveringChange={setDiscovering}
+      renderCloudCard={(preview) => (optionId || savedSelection || hasCloudBinding) ? cloudCard(preview) : null}
       disabled={locked || busy} /> : <>
     {!isPs4 && <Alert inline kind="warn">Por enquanto o aluguel pela internet (PSN) funciona só com PS4. Este console ainda não pode ser configurado.</Alert>}
     <div className="stack" style={{ gap: 6 }}>
@@ -163,13 +184,15 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
         <option value={30}>30 fps</option><option value={60}>Até 60 fps</option></select></Field>
       <Field label="Taxa de vídeo (kbps)" help="Quanto maior, melhor a imagem e mais internet consome." hint="6000 é o padrão; internet do local mais fraca: 3000"><input type="number" min={1500} max={15000} disabled={locked}
         value={s.bitrate_kbps} onChange={(e) => set('bitrate_kbps', Number(e.target.value))} /></Field>
+      <div className="owner-keep-row">
       <Field label="Manter ligado se houver reserva em (min)" help="Se houver reserva dentro desse prazo, o console não entra em repouso."><input type="number" min={0} max={240} disabled={locked}
         value={s.keep_awake_minutes} onChange={(e) => set('keep_awake_minutes', Number(e.target.value))} /></Field>
-    </div>
     <label className={`${switchStyles.switchRow} owner-switch-row`}>
       <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} disabled={locked} checked={s.standby_after_session}
         onChange={(e) => set('standby_after_session', e.target.checked)} />
       Colocar o console em repouso quando ninguém for usar</label>
+      </div>
+    </div>
     </>}
     <div><button className="btn primary" disabled={busy || discovering || locked || !features.data || unsupportedLegacy || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
       setDeviceCode('');
@@ -195,23 +218,6 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       setCloudConfirmed(false);
       data.reload(); onSaved();
     }, 'Configuração de conexão salva.')}>{discovering ? 'Aguardando consulta PS5…' : wizard ? 'Salvar e continuar' : 'Salvar conexão e transmissão'}</button></div>
-    {c.platform_code === 'PS5' && (
-      <Ps5CloudBinding
-        statusOnly
-        id="ps5-cloud-binding"
-        consoleId={c.id}
-        scope="owner"
-        accountId={accountId}
-        agentId={c.agent_id}
-        summary={cloudSummary}
-        disabled={locked || busy}
-        unifiedInForm={needsOption}
-        connectionSaved={connectionSaved}
-        onChanged={() => {
-          data.reload();
-          onSaved();
-        }}
-      />
-    )}
+    {!enabled && c.platform_code === 'PS5' && cloudCard()}
   </div>;
 }

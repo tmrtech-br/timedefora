@@ -11,6 +11,7 @@ from ..core.deps import Principal, require_role
 from ..core.errors import AppError, conflict, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..services import launch_scripts as ls
+from ..services import owner_payouts
 from ..services.console_profiles import lock_material_version, guard_material, guard_profile
 from ..services.consoles import console_ref
 from .common import jsonable
@@ -173,26 +174,24 @@ def _save_title(console_id: UUID, game_id: UUID, body: TitleIn, p: Principal, ow
     return {'ok': True, 'title_id': code}
 
 
-def _pending_detection(conn, console_id: UUID) -> list[str]:
-    """Jogos vinculados ainda sem código reconhecido."""
-    rows = all_(conn, '''select distinct g.title from console_game_assignments a join games g on g.id=a.game_id
-                         left join game_launch_scripts s on s.console_id=a.console_id and s.game_id=a.game_id
-                         where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s
-                           and g.deleted_at is null and s.title_id is null order by g.title''', (console_id, timeutil.now()))
-    return [r['title'] for r in rows]
-
-
 def _submit_detections(console_id: UUID, p: Principal):
     """Proprietário envia os jogos reconhecidos (código + print) para a equipe conferir antes de publicar."""
     with tx(p.user_id) as conn:
         console = _console(conn, console_id, p.user_id)
         require_connection_tested(conn, console_id)
-        missing = _pending_detection(conn, console_id)
-        if missing:
-            raise conflict('game_not_detected', 'Reconheça todos os jogos antes de enviar: ' + ', '.join(missing) + '.')
-        sent = conn.execute('''update game_launch_scripts set detection_submitted_at=coalesce(detection_submitted_at, %s), detection_notes=null
-                               where console_id=%s and title_id is not null and detection_approved_at is null''',
-                            (timeutil.now(), console_id)).rowcount
+        # Card 504 (QA 23/12): basta um jogo vinculado reconhecido; só os reconhecidos vão para a equipe.
+        linked = '''select a.game_id from console_game_assignments a join games g on g.id=a.game_id
+                    where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s and g.deleted_at is null'''
+        now = timeutil.now()
+        if not one(conn, f'''select 1 from game_launch_scripts where console_id=%s and title_id is not null
+                             and game_id in ({linked}) limit 1''', (console_id, console_id, now)):
+            raise conflict('game_not_detected', 'Reconheça pelo menos um jogo antes de enviar.')
+        if not owner_payouts.has_pix_key(conn, p.user_id):
+            raise conflict('pix_required', 'Cadastre sua chave Pix em Configurações bancárias antes de enviar o reconhecimento: '
+                                           'os repasses são feitos por Pix.')
+        sent = conn.execute(f'''update game_launch_scripts set detection_submitted_at=coalesce(detection_submitted_at, %s), detection_notes=null
+                                where console_id=%s and title_id is not null and detection_approved_at is null
+                                  and game_id in ({linked})''', (now, console_id, console_id, now)).rowcount
         if not sent:
             raise conflict('nothing_to_review', 'Nenhum reconhecimento novo para enviar: os jogos já estão aprovados.')
         audit_event(conn, 'owner.detection_submitted', 'consoles', console_id, details={'games': sent})

@@ -148,6 +148,10 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   await continueOwnerRegistration(page);
   const review = page.locator('#validacao');
   await expect(review.getByText('Em andamento', { exact: true })).toBeVisible();
+  // Card 504: o teste só libera depois de confirmar como deixar o console.
+  await review.getByRole('button', { name: 'Como deixar seu console para o teste' }).dispatchEvent('click');
+  await page.getByRole('switch', { name: /Li e entendi/ }).check();
+  await page.getByRole('button', { name: 'Entendi, testar a conexão' }).click();
   await review.getByRole('button', { name: 'Aplicar configuração e testar' }).click();
   const progress = page.getByRole('dialog', { name: 'Diagnóstico do console' });
   await expect(progress.getByRole('progressbar')).toBeVisible();

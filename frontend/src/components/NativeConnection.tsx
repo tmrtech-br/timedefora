@@ -36,7 +36,7 @@ export function nativePayload(platform: string, values: Values, option: string) 
 export default function NativeConnection({ platform, consoleId, scope, value, set, accountId, accounts,
   optionId, onSelect, disabled = false, lanPicker, toggles,
   cloudOptionId = '', onSelectCloud, cloudConfirmed = false, onConfirmCloud,
-  onDiscoveringChange }: {
+  onDiscoveringChange, renderCloudCard }: {
   platform: string; consoleId: string; scope: 'admin' | 'owner'; value: Values;
   set: (key: string, value: unknown) => void; accountId: string;
   accounts?: { id: string; label?: string }[]; optionId: string; onSelect: (id: string) => void;
@@ -49,6 +49,8 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   onConfirmCloud?: (confirmed: boolean) => void;
   /** Notifica o formulário pai enquanto a consulta Remote Play + Cloud está em andamento. */
   onDiscoveringChange?: (discovering: boolean) => void;
+  /** Cartão do vínculo Cloud montado pelo chamador; recebe a prévia do que o Salvar vai gravar. */
+  renderCloudCard?: (preview: React.ReactNode) => React.ReactNode;
 }) {
   const psn = value.network_route === 'internet_psn';
   const ps5 = platform === 'PS5' && psn;
@@ -180,6 +182,71 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     }
   }
 
+  // Card 504: no portal do proprietário, rota, consulta e console ficam lado a lado.
+  const ownerPs5 = scope === 'owner' && ps5;
+  const routeField = <Field label="Rota de rede" help="Como o agente alcança o console: na mesma rede ou pela PSN.">{scope === 'owner' && (!psn || value.method !== 'remote_play_native') ? <div className="stack" style={{ gap: 8 }}>
+      <span role="status">A rota anterior está preservada. Para usar Outra rede (PSN), confirme a alteração.</span>
+      <button type="button" className="btn" onClick={() => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', 'internet_psn'); set('method', 'remote_play_native'); }}>Usar Outra rede (PSN)</button>
+    </div> : <select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', e.target.value); }}>
+      {scope === 'admin' && <option value="lan">Mesma rede (LAN)</option>}<option value="internet_psn">Outra rede (PSN)</option>
+    </select>}</Field>;
+  const queryButton = <button type="button" className="btn" disabled={disabled || loading || !accountId} onClick={() => void discover()}>{loading ? 'Consultando consoles…' : 'Consultar consoles PS5'}</button>;
+  const consoleField = !!options.length && <Field label="Console PS5 da conta" help="O PS5 desta conta que corresponde a este cadastro." hint="Ao escolher este console, confirmo que ele pertence a este cadastro e autorizo o vínculo Cloud correspondente ao salvar a configuração."><select value={optionId} onChange={e => handleSelectRemote(e.target.value)}>
+        <option value="">Selecione o console</option>
+        {options.map((o, i) => {
+          const duplicate = options.filter(other => other.name === o.name).length > 1;
+          return <option key={i} value={o.option_id ?? `unavailable-${i}`} disabled={!o.option_id || !o.remoteplay_enabled || duplicate}>
+            {o.name}{duplicate ? ' — nomes repetidos; solicite conferência da equipe' : o.reason ? ` — ${o.reason}` : ''}
+          </option>;
+        })}
+      </select></Field>;
+  const cloudPreview = !!onSelectCloud && !!optionId;
+  const cloudBody = <>
+      {cloudLoading && (
+        <p role="status" className="small muted" style={{ margin: 0 }}>
+          Consultando vínculo Cloud do PS5 no PlayStation App… aguarde concluir antes de salvar.
+        </p>
+      )}
+      {cloudError && !(scope === 'owner' && cloudErrorCode === 'owner_terms_outdated') && <Alert inline kind="warn">{cloudError}</Alert>}
+      {cloudResult?.context === context && !cloudOptions.length && !cloudError && (
+        <p role="status" className="small muted" style={{ margin: 0 }}>
+          Nenhum console PS5 encontrado no PlayStation App desta conta.
+        </p>
+      )}
+      {cloudOptions.length > 0 && cloudAuto && selectedCloudOption && (
+        <p role="status" className="small" style={{ margin: 0 }}>
+          {selectedCloudOption.previously_linked_on_hardware && !sameNameAsRemote ? (
+            <>Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — vínculo anterior deste aparelho; será restaurado
+            automaticamente ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.</>
+          ) : (
+            <>Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — é o mesmo console escolhido acima, então o vínculo será feito
+            automaticamente ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.
+            {selectedCloudOption.previously_linked_on_hardware ? ' O vínculo anterior deste aparelho será restaurado automaticamente.' : ''}</>
+          )}
+        </p>
+      )}
+      {cloudOptions.length > 0 && !cloudAuto && cloudManual && selectedCloudOption && (
+        <>
+          <p role="status" className="small" style={{ margin: 0 }}>
+            Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — outro console, escolhido por você; o vínculo será feito
+            ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.
+          </p>
+          <div>
+            <button type="button" className="btn sm" disabled={disabled} onClick={openCloudDialog}>Usar outro console Cloud</button>
+          </div>
+        </>
+      )}
+      {cloudOptions.length > 0 && !cloudAuto && !(cloudManual && selectedCloudOption) && (
+        <>
+          <p className="small muted" style={{ margin: 0 }}>
+            Nenhum console Cloud corresponde ao console escolhido acima. Sem escolher outro, o vínculo Cloud não é alterado.
+          </p>
+          <div>
+            <button type="button" className="btn sm" disabled={disabled || cloudLoading} onClick={openCloudDialog}>Usar outro console Cloud</button>
+          </div>
+        </>
+      )}
+  </>;
   async function discover() {
     const request = ++generation.current;
     onSelect(''); setResult(undefined); setLoading(true); setError(''); setErrorCode('');
@@ -201,44 +268,37 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     }
   }
   return <fieldset id="ps5-connection-selection" className="stack" disabled={disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, gridColumn: '1 / -1' }}>
-    <div className="grid2"><Field label="Rota de rede" help="Como o agente alcança o console: na mesma rede ou pela PSN.">{scope === 'owner' && (!psn || value.method !== 'remote_play_native') ? <div className="stack" style={{ gap: 8 }}>
-      <span role="status">A rota anterior está preservada. Para usar Outra rede (PSN), confirme a alteração.</span>
-      <button type="button" className="btn" onClick={() => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', 'internet_psn'); set('method', 'remote_play_native'); }}>Usar Outra rede (PSN)</button>
-    </div> : <select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', e.target.value); }}>
-      {scope === 'admin' && <option value="lan">Mesma rede (LAN)</option>}<option value="internet_psn">Outra rede (PSN)</option>
-    </select>}</Field>
+    {!ownerPs5 && <div className="grid2">{routeField}
     {accounts && <Field label={psn ? 'Conta PSN vinculada' : 'Conta PSN do console'} help="Conta usada para conectar ao console.">
       <select value={accountId} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('psn_account_id', e.target.value); }}>
         <option value="">{psn ? 'Selecione uma conta' : 'Seleção automática (comportamento atual)'}</option>
         {accounts.map(a => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
-      </select></Field>}</div>
+      </select></Field>}</div>}
     {!psn && (lanPicker ?? <Field label="IP / hostname LAN do console" help="Endereço do console na rede local."><input maxLength={120} value={String(value.internal_host || '')} onChange={e => set('internal_host', e.target.value)} /></Field>)}
     {!ps5 && <Field label="Identificação do console" help="Nome do console em Configurações, Sistema." hint={psn ? 'O PS4 utiliza o console principal da conta.' : undefined}>
       <input maxLength={80} value={String(value.console_identifier || '')} onChange={e => set('console_identifier', e.target.value)} /></Field>}
     {ps5 && <>
       {scope === 'admin' && !value.ps5_selection_id && !optionId && <p className="small muted">Você pode salvar agente, rota e conta agora. A conexão só poderá ser validada depois de escolher um console PS5.</p>}
       {!!value.ps5_selection_id && !optionId && <p role="status">Console PS5 salvo: {String(value.ps5_display_name || 'nome indisponível (registro antigo). O vínculo está preservado; consulte os consoles para conferir o nome.')}</p>}
-      <div className="stack" style={{ gap: 6 }}>
-        <p className="small muted" style={{ margin: 0 }}>Vincule a conta e conclua o login Sony antes de escolher o console pelo nome.</p>
-        <div><button type="button" className="btn" disabled={disabled || loading || !accountId} onClick={() => void discover()}>{loading ? 'Consultando consoles…' : 'Consultar consoles PS5'}</button></div>
-      </div>
+      {ownerPs5 ? <div className="owner-connection-row">{routeField}<div className="owner-connection-query">{queryButton}</div>{consoleField}</div>
+        : <div className="stack" style={{ gap: 6 }}>
+          <p className="small muted" style={{ margin: 0 }}>Vincule a conta e conclua o login Sony antes de escolher o console pelo nome.</p>
+          <div>{queryButton}</div>
+        </div>}
       {error && <Alert inline kind="error"><div className="stack"><span>{error}</span>{scope === 'owner' && <OwnerActionRecovery code={errorCode} />}</div></Alert>}
       {scope === 'owner' && cloudError && cloudErrorCode === 'owner_terms_outdated' &&
         <Alert inline kind="error"><div className="stack"><span>{cloudError}</span><OwnerActionRecovery code={cloudErrorCode} /></div></Alert>}
       {result?.context === context && !options.length && <p role="status">Nenhum console PS5 disponível nesta conta.</p>}
-      {!!options.length && <Field label="Console PS5 da conta" help="O PS5 desta conta que corresponde a este cadastro." hint="Ao escolher este console, confirmo que ele pertence a este cadastro e autorizo o vínculo Cloud correspondente ao salvar a configuração."><select value={optionId} onChange={e => handleSelectRemote(e.target.value)}>
-        <option value="">Selecione o console</option>
-        {options.map((o, i) => {
-          const duplicate = options.filter(other => other.name === o.name).length > 1;
-          return <option key={i} value={o.option_id ?? `unavailable-${i}`} disabled={!o.option_id || !o.remoteplay_enabled || duplicate}>
-            {o.name}{duplicate ? ' — nomes repetidos; solicite conferência da equipe' : o.reason ? ` — ${o.reason}` : ''}
-          </option>;
-        })}
-      </select></Field>}
+      {!ownerPs5 && consoleField}
       {onSelectCloud && !optionId && options.length > 0 && (
         <p className="small muted" style={{ margin: 0 }}>O vínculo Cloud é feito junto ao salvar, depois de escolher o console acima.</p>
       )}
-      {onSelectCloud && optionId && (cloudLoading || cloudResult?.context === context || cloudError) && (
+      {renderCloudCard ? renderCloudCard(cloudPreview && <>
+        {cloudResult?.onlineId && <p className="small muted" style={{ margin: 0 }}>Conta PS App: <strong>{cloudResult.onlineId}</strong></p>}
+        {cloudBody}
+        {!cloudLoading && !cloudError && cloudResult?.context !== context && <p className="small muted" style={{ margin: 0 }}>
+          O vínculo Cloud deste console ainda não pôde ser consultado; ele não será alterado ao salvar.</p>}
+      </>) : cloudPreview && (cloudLoading || cloudResult?.context === context || cloudError) && (
         <div
           className="stack"
           style={{
@@ -255,50 +315,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
               <span className="small muted">Conta PS App: <strong>{cloudResult.onlineId}</strong></span>
             )}
           </div>
-          {cloudLoading && (
-            <p role="status" className="small muted" style={{ margin: 0 }}>
-              Consultando vínculo Cloud do PS5 no PlayStation App… aguarde concluir antes de salvar.
-            </p>
-          )}
-          {cloudError && !(scope === 'owner' && cloudErrorCode === 'owner_terms_outdated') && <Alert inline kind="warn">{cloudError}</Alert>}
-          {cloudResult?.context === context && !cloudOptions.length && !cloudError && (
-            <p role="status" className="small muted" style={{ margin: 0 }}>
-              Nenhum console PS5 encontrado no PlayStation App desta conta.
-            </p>
-          )}
-          {cloudOptions.length > 0 && cloudAuto && selectedCloudOption && (
-            <p role="status" className="small" style={{ margin: 0 }}>
-              {selectedCloudOption.previously_linked_on_hardware && !sameNameAsRemote ? (
-                <>Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — vínculo anterior deste aparelho; será restaurado
-                automaticamente ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.</>
-              ) : (
-                <>Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — é o mesmo console escolhido acima, então o vínculo será feito
-                automaticamente ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.
-                {selectedCloudOption.previously_linked_on_hardware ? ' O vínculo anterior deste aparelho será restaurado automaticamente.' : ''}</>
-              )}
-            </p>
-          )}
-          {cloudOptions.length > 0 && !cloudAuto && cloudManual && selectedCloudOption && (
-            <>
-              <p role="status" className="small" style={{ margin: 0 }}>
-                Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — outro console, escolhido por você; o vínculo será feito
-                ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.
-              </p>
-              <div>
-                <button type="button" className="btn sm" disabled={disabled} onClick={openCloudDialog}>Usar outro console Cloud</button>
-              </div>
-            </>
-          )}
-          {cloudOptions.length > 0 && !cloudAuto && !(cloudManual && selectedCloudOption) && (
-            <>
-              <p className="small muted" style={{ margin: 0 }}>
-                Nenhum console Cloud corresponde ao console escolhido acima. Sem escolher outro, o vínculo Cloud não é alterado.
-              </p>
-              <div>
-                <button type="button" className="btn sm" disabled={disabled || cloudLoading} onClick={openCloudDialog}>Usar outro console Cloud</button>
-              </div>
-            </>
-          )}
+          {cloudBody}
         </div>
       )}
       {cloudDialog && (
@@ -335,6 +352,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
       {scope === 'admin' && <Field label="Codec"><select value={String(value.codec || 'h264')} onChange={e => set('codec', e.target.value)}><option value="h264">H.264</option><option value="h265">H.265</option></select></Field>}
       <Field label="Taxa de vídeo (kbps)" help="Quanto maior, melhor a imagem e mais internet consome."><input type="number" min={1500} max={15000} value={Number(value.bitrate_kbps || 6000)} onChange={e => set('bitrate_kbps', Number(e.target.value))} /></Field>
     </div>}
+    <div className={scope === 'owner' ? 'owner-keep-row' : 'owner-keep-row-off'}>
     <div className="short-field"><Field label="Manter ligado se houver reserva em (min)" help="Se houver reserva dentro desse prazo, o console não entra em repouso."><input type="number" min={0} max={240} value={Number(value.keep_awake_minutes ?? 15)} onChange={e => set('keep_awake_minutes', Number(e.target.value))} /></Field></div>
     <div className="console-toggle-row">
       <div className="console-toggle">
@@ -345,6 +363,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
         <FieldHelp text="Desligado, o console continua ligado depois de cada sessão." />
       </div>
       {toggles}
+    </div>
     </div>
   </fieldset>;
 }
