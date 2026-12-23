@@ -90,15 +90,16 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
       ['Console', (item) => <span><strong>{item.name}</strong><br /><small className="muted">{item.code}</small></span>],
       ['Plataforma', (item) => item.platform_code],
       ['Status', (item) => <StatusPill status={registrationStatus(item)} map={LABELS} />],
-      ['Ações', (item) => <DropdownActions label={`Ações de ${item.name}`} actions={[
+      ['Ações', (item) => <div className="row owner-console-actions"><DropdownActions label={`Ações de ${item.name}`} actions={[
         { id: 'view', label: 'Ver', execute: () => setView(item) },
         ...(!readOnly && item.review_status !== 'submitted' ? [{ id: 'edit', label: 'Editar', execute: () => setOpen({ id: item.id, step: 0 }) }] : []),
         ...(!readOnly && registrationStatus(item) !== 'published' ? [{ id: 'continue', label: 'Continuar cadastro', execute: () => setOpen({ id: item.id }) }] : []),
         ...(item.review_status === 'rejected' ? [{ id: 'reason', label: 'Ver motivo', execute: () => setReason(item) }] : []),
-        ...(!readOnly ? [{ id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/consoles/${item.id}`, `Excluir o console ${item.name}?`,
+      ]} />
+        {!readOnly && <button type="button" className="btn sm danger" aria-label={`Excluir o console ${item.name}`} onClick={() => void deletion.remove(`/owner/consoles/${item.id}`, `Excluir o console ${item.name}?`,
           (request) => run(async () => { await request(); removeDraft(item.id); await reload(); }, 'Console excluído.'),
-          'O console sai do ar e do portal. A exclusão só é possível sem reservas futuras.') }] : []),
-      ]} />],
+          'Com reservas futuras a exclusão é recusada: tire o console do ar e aguarde elas terminarem. Sem reservas, ele sai do ar e do portal.')}>Excluir</button>}
+      </div>],
     ]} />
     {viewConsole && <Modal title={viewConsole.name} onClose={() => setView(undefined)} allowEscape>
       <div className="stack"><div><StatusPill status={registrationStatus(viewConsole)} map={LABELS} /></div>

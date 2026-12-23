@@ -321,8 +321,6 @@ html:has(.modal-shell[open]) { overflow: hidden; }
 .scrollable-grid { overflow: auto; }
 .scrollable-grid th { position: sticky; top: 0; z-index: 1; background: var(--panel, #231a38); }
 .modal-shell .table { min-width: max-content; }
-.admin-nav { --menu-highlight-bg: rgba(142, 84, 208, .24); }
-.admin-nav a.menu-highlight:not(.on) { background: var(--menu-highlight-bg); }
 .queue-list { display: flex; flex-direction: column; gap: 6px; }
 .queue-row { display: grid; grid-template-columns: 30px 1fr auto auto; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 9px; background: rgba(255, 255, 255, .03); border: 1px solid transparent; font-size: 13.5px; }
 /* O próprio jogador na fila: destaque laranja, diferente dos demais. */
@@ -385,7 +383,7 @@ html:has(.modal-shell[open]) { overflow: hidden; }
 .cal { display: grid; gap: 4px; font-size: 12px; }
 .cal-row { display: grid; grid-template-columns: 130px 1fr; gap: 8px; align-items: center; }
 .cal-track { position: relative; height: 34px; border-radius: 8px; background: rgba(255, 255, 255, .03); border: 1px solid var(--line); overflow: hidden; }
-.cal-ev { position: absolute; top: 3px; bottom: 3px; border-radius: 6px; padding: 2px 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; }
+.cal-ev { position: absolute; top: 3px; bottom: 3px; border-radius: 6px; padding: 2px 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
 .cal-ev.assignment { background: rgba(120, 45, 205, .35); border: 1px solid rgba(170, 90, 255, .6); top: 2px; bottom: 2px; z-index: 1; }
 .cal-ev.reservation { background: rgba(41, 214, 240, .35); border: 1px solid var(--cyan); top: 8px; bottom: 8px; z-index: 2; }
 .cal-ev.blackout { background: repeating-linear-gradient(45deg, rgba(255, 75, 92, .35) 0 6px, rgba(255, 75, 92, .15) 6px 12px); border: 1px solid var(--red); z-index: 3; }
@@ -576,11 +574,11 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .cal2-name { font-weight: 600; line-height: 1.2; }
 .cal2-name small { display: block; color: var(--dim); font-weight: 400; }
 .cal2-ruler { position: relative; height: 20px; }
-.cal2-ruler span { position: absolute; top: 0; transform: translateX(-50%); font-size: 11px; color: var(--muted); }
+.cal2-ruler span { position: absolute; top: 0; transform: translateX(-50%); font-size: 12px; color: var(--muted); }
 .cal2-ruler span:first-child { transform: none; } .cal2-ruler span:last-child { transform: translateX(-100%); }
 .cal2-track { position: relative; height: 52px; border-radius: 8px; background: rgba(255, 255, 255, .025); border: 1px solid var(--line); overflow: hidden;
   background-image: repeating-linear-gradient(90deg, rgba(255, 255, 255, .07) 0 1px, transparent 1px calc(100% / 24)); }
-.cal2-ev { position: absolute; border-radius: 6px; padding: 2px 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; line-height: 1.25; cursor: default; }
+.cal2-ev { position: absolute; border-radius: 6px; padding: 2px 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 1.25; cursor: default; }
 .cal2-ev.assignment { top: 3px; height: 21px; background: rgba(120, 45, 205, .45); border: 1px solid rgba(170, 90, 255, .8); }
 .cal2-ev.reservation { top: 27px; height: 21px; background: rgba(41, 214, 240, .3); border: 1px solid var(--cyan); color: #dffaff; }
 .cal2-ev.blackout { top: 3px; bottom: 3px; background: repeating-linear-gradient(45deg, rgba(255, 75, 92, .4) 0 6px, rgba(255, 75, 92, .15) 6px 12px); border: 1px solid var(--red); z-index: 2; }
@@ -880,7 +878,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .modal-shell.modal-compact { width: min(680px, calc(100vw - 32px)); }
 .field-label { display: flex; gap: 6px; align-items: center; }
 .field-help { position: relative; display: inline-flex; }
-.field-help button { border: 1px solid currentColor; border-radius: 50%; width: 17px; height: 17px; padding: 0; background: transparent; color: var(--purple); font-size: 11px; cursor: help; }
+.field-help button { border: 1px solid currentColor; border-radius: 50%; width: 17px; height: 17px; padding: 0; background: transparent; color: var(--purple); font-size: 12px; cursor: help; }
 .field-help [role='tooltip'] { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(220px, calc(100vw - 16px)); color: var(--text); background: var(--bg2); border: 1px solid var(--line2); box-shadow: 0 3px 16px #000a; padding: 8px; border-radius: 6px; font-size: 12px; font-weight: normal; white-space: normal; overflow-wrap: anywhere; pointer-events: none; }
 
 .booking-options { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-block: 10px; }
@@ -954,6 +952,12 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .audit-events .table td:nth-child(5) .audit-text { max-width: 360px; }
 .audit-cell .pill { justify-self: start; }
 .audit-cell code { color: var(--muted); }
+/* Card 503 (A7): em cartões (até 1100 px) a auditoria quebra o texto em vez de rolar para o lado. */
+@media (max-width: 1100px) {
+  .audit-events .table { min-width: 0; }
+  .audit-events .table th:nth-child(n), .audit-events .table td:nth-child(n) { min-width: 0; white-space: normal; }
+  .audit-events .table td:nth-child(n) .audit-text { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}
 .audit-details-button { min-height: 38px; height: auto; padding: 6px 12px; line-height: 1.25; white-space: nowrap; }
 @media (max-width: 650px) { .audit-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
@@ -995,7 +999,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .params-section-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; font: inherit; }
 .params-section-head h2 { margin: 0; flex: 1; font-size: 18px; }
 .params-section-head:hover h2 { color: #fff; }
-.parameter-cards > .card { padding-block: 16px; }
+.parameter-cards > .card { padding-block: 16px; min-width: 0; }
 .params-filters .field { min-width: 0; }
 .params-section-head:focus-visible { outline: 2px solid var(--purple); outline-offset: 4px; border-radius: 6px; }
 .params-chevron { font-size: 18px; color: var(--muted); width: 18px; text-align: center; }
@@ -1003,15 +1007,17 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 @media (max-width: 560px) { .params-filters { grid-template-columns: 1fr; } }
 .parameter-rules > .params { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 12px; }
 .parameter-rules .param > div:first-child { min-width: 0; }
-@media (max-width: 1050px) { .parameter-rules > .params { grid-template-columns: 1fr; } }
+@media (max-width: 1050px) { .parameter-rules > .params { grid-template-columns: minmax(0, 1fr); } }
+/* Celular (A22): campos longos não podem alargar a grade além da tela. */
+@media (max-width: 560px) { .parameter-cards .params { grid-template-columns: minmax(0, 1fr); } .parameter-cards .param > * { min-width: 0; max-width: 100%; } }
 @media (max-width: 720px) { .parameter-cards { grid-template-columns: 1fr; } }
 
 /* Card 477: Conta de pagamentos e credenciais do Mercado Pago (Parâmetros) */
 .mp-status-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .mp-status-box { background: #100c20; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.mp-status-label { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.mp-status-label { font-size: 12px; color: var(--muted); font-weight: 500; }
 .mp-status-val { font-size: 13.5px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
-.mp-status-sub { font-size: 11.5px; color: var(--dim); overflow-wrap: anywhere; }
+.mp-status-sub { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
 .mp-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
 .mp-dot.green { background: var(--green); }
 .mp-dot.amber { background: var(--amber); }
@@ -1026,8 +1032,8 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .mp-step-chip.done { border-color: rgba(47, 224, 124, .45); color: #8ff0b9; background: rgba(47, 224, 124, .08); }
 .mp-step-chip.current { border-color: rgba(177, 60, 255, .65); color: #fff; background: rgba(155, 47, 240, .28); }
 .mp-field-label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 6px; font-size: 12.5px; font-weight: 600; color: #e4dff4; }
-.mp-field-label .pill { font-size: 11px; padding: 1px 8px; }
-.mp-field-hint { font-size: 11.5px; color: var(--dim); line-height: 1.4; }
+.mp-field-label .pill { font-size: 12px; padding: 1px 8px; }
+.mp-field-hint { font-size: 12px; color: var(--dim); line-height: 1.4; }
 .mp-field-err { font-size: 12px; color: #ff949f; font-weight: 500; line-height: 1.35; }
 .mp-env-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .mp-env-opt { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line2); background: #0e0a1d; cursor: pointer; min-width: 0; }
@@ -1035,7 +1041,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .mp-env-opt.selected.live { border-color: rgba(255, 191, 60, .65); background: rgba(255, 191, 60, .09); }
 .mp-env-opt input { margin-top: 3px; width: auto; height: auto; padding: 0; background: transparent; border: 0; box-shadow: none; accent-color: var(--purple); flex: none; }
 .mp-env-opt strong { display: block; font-size: 13px; }
-.mp-env-opt small { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.35; margin-top: 2px; }
+.mp-env-opt small { display: block; font-size: 12px; color: var(--muted); line-height: 1.35; margin-top: 2px; }
 .mp-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .mp-confirm-box { padding: 15px; border-radius: 12px; border: 1.5px solid rgba(255, 191, 60, .48); background: linear-gradient(180deg, rgba(35, 24, 52, .95), rgba(18, 12, 34, .98)); display: flex; flex-direction: column; gap: 12px; }
 .mp-confirm-box h4 { margin: 0; font-size: 15px; color: #fff; }
@@ -1334,7 +1340,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .review-game { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: start; padding: 8px; border-radius: 10px; background: #15112b; border: 1px solid var(--line); }
 .review-game-link { border: 0; padding: 0; background: transparent; font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
 .review-game img, .review-noimg { width: 96px; aspect-ratio: 3/4; object-fit: cover; border-radius: 8px; background: #221a3c; }
-.review-noimg { display: grid; place-items: center; font-size: 11px; color: var(--muted); }
+.review-noimg { display: grid; place-items: center; font-size: 12px; color: var(--muted); }
 .owner-game-window { align-items: start; }
 .owner-game-window .admin-datetime-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .owner-calendar { min-width: 0; }
@@ -1696,3 +1702,16 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 
 /* Card 503 (O2, O3): retidos e efeito de cada situação no ganho. */
 .owner-held, .owner-effects { margin: 0 0 12px; padding-left: 18px; display: grid; gap: 6px; overflow-wrap: anywhere; }
+
+/* Card 503 (O4): regra de repasse em tópicos. */
+.owner-payout-rules { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+
+/* Card 503 (O8): "Excluir" fica fora do menu de Ver/Editar, com folga. */
+.owner-console-actions { gap: 16px; flex-wrap: nowrap; }
+
+/* Card 503 (O12): rótulos do proprietário com 12 px; alvos de 44 px só no celular. */
+.owner-summary-week small, .owner-hour-note { font-size: 12px; }
+@media (max-width: 760px) {
+  .agenda-day-picker > .btn { width: 44px; height: 44px; }
+  .owner-portal .btn, .owner-portal .admin-nav a, .owner-wizard-back { min-height: 44px; }
+}

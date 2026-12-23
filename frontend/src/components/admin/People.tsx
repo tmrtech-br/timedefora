@@ -6,16 +6,18 @@ import { exportExcel } from './exportReport';
 import { useState } from 'react';
 import { Copy, ShieldCheck, ShieldPlus } from 'lucide-react';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
+import TicketStatus from './TicketStatus';
 import AdminHeader, { ExportButtons } from './AdminHeader';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { toast } from '@/components/Toaster';
-import { ApiError, del, get, patch, post, put } from '@/lib/api';
+import { ApiError, del, get, post, put } from '@/lib/api';
 import ImpedimentList, { type Impediment } from '@/components/ImpedimentList';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
-import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY, TICKET_STATUS } from '@/lib/format';
+import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY } from '@/lib/format';
 import { permissionLabel } from '@/lib/permissionsLabels';
-import { DataTable, DropdownActions, useAction, useAsk, useConfirm } from './common';
+import { auditAction, auditChanges, auditTable, AUDIT_TABLES, CHANNEL_LABEL, DELIVERY_STATUS, eventLabel } from '@/lib/adminLabels';
+import { DataTable, DropdownActions, FIELD_LABELS, useAction, useAsk, useConfirm } from './common';
 const DR_STATUS_PT = { in_progress: 'Em andamento', completed: 'Concluir', rejected: 'Recusar' } as const;
 
 type R = Record<string, unknown>;
@@ -152,6 +154,7 @@ const USER_STATUS: Record<string, string> = {
   active: 'Ativo', pending_verification: 'Aguardando verificação', suspended: 'Suspenso', deleted: 'Excluído',
 };
 const TICKET_PRIORITY: Record<string, string> = { low: 'Baixa', normal: 'Normal', high: 'Alta', urgent: 'Urgente' };
+const PRIORITY_TONE: Record<string, string> = { high: 'amber', urgent: 'red' };
 const DATA_REQUEST_TYPE: Record<string, string> = {
   access: 'Acesso aos dados', rectification: 'Correção de dados', deletion: 'Exclusão da conta',
   portability: 'Portabilidade', consent_revocation: 'Revogação de consentimento',
@@ -257,12 +260,12 @@ export function Users() {
             { id: 'suspend', label: r.status === 'suspended' ? 'Reativar' : 'Suspender', execute: () => { void toggleSuspension(r); } },
             ...(isAdmin ? [{ id: 'booking', label: r.booking_blocked_at ? 'Liberar reservas' : 'Pausar reservas', execute: () => { void toggleBooking(r); } }] : []),
             ...(sup && r.id !== me?.id ? [{ id: 'permissions', label: 'Permissões', execute: () => openPermissions(r) }] : []),
-            ...(sup && r.id !== me?.id && me?.permission_overrides?.['action:DELETE:/admin/users/{uid}'] !== false
-              ? [{ id: 'delete', label: 'Excluir', execute: () => { void removeUser(r); } }] : []),
             ...(sup ? ['operator', 'admin', 'superadmin', 'owner'].map((x) => {
               const hasRole = (r.roles as string[]).includes(x);
               return { id: `role-${x}`, label: `${hasRole ? 'Remover' : 'Conceder'} ${ROLE_NAMES[x] ?? x}`, execute: () => changeRole(r, `${hasRole ? '-' : '+'}:${x}`) };
             }) : []),
+            ...(sup && r.id !== me?.id && me?.permission_overrides?.['action:DELETE:/admin/users/{uid}'] !== false
+              ? [{ id: 'delete', label: 'Excluir', danger: true, execute: () => { void removeUser(r); } }] : []),
           ]} /></div>]]} /></section>
       {sup && <PermissionProfiles />}
       {askDialog}
@@ -324,21 +327,21 @@ export function Notifications() {
   const { run, msg } = useAction();
   return (
     <div className="stack">
-      <AdminHeader eyebrow="Sistema" title="Notificações" subtitle="Templates HTML/texto, entregas, falhas e reenvio. Variáveis entre chaves, ex.: {nome_usuario}." />
+      <AdminHeader eyebrow="Sistema" title="Notificações" subtitle="Modelos de mensagem, entregas, falhas e reenvio. Variáveis entre chaves, ex.: {nome_usuario}." />
       <MaintenanceControls />
       <DbConnectionControls />
       {msg}
-      {edit && <Modal title={`Editar ${String(edit.code)} · ${String(edit.channel)}`} onClose={() => setEdit(null)}>
+      {edit && <Modal title={`Editar ${eventLabel(String(edit.code))} · ${CHANNEL_LABEL[String(edit.channel)] ?? String(edit.channel)}`} onClose={() => setEdit(null)}>
         <div className="stack">
         <Field label="Assunto / título"><input maxLength={200} value={String(edit.subject)} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} /></Field>
         <Field label="Texto"><textarea maxLength={50000} value={String(edit.body_text)} onChange={(e) => setEdit({ ...edit, body_text: e.target.value })} /></Field>
         {edit.channel === 'email' && <Field label="HTML"><textarea maxLength={50000} value={String(edit.body_html)} onChange={(e) => setEdit({ ...edit, body_html: e.target.value })} /></Field>}
-        <div className="row"><button className="btn primary" onClick={() => run(async () => { await put(`/admin/notification-templates/${edit.id}`, { subject: edit.subject, body_text: edit.body_text, body_html: edit.body_html, active: edit.active }); setEdit(null); t.reload(); }, 'Template salvo.')}>Salvar</button>
+        <div className="row"><button className="btn primary" onClick={() => run(async () => { await put(`/admin/notification-templates/${edit.id}`, { subject: edit.subject, body_text: edit.body_text, body_html: edit.body_html, active: edit.active }); setEdit(null); t.reload(); }, 'Modelo salvo.')}>Salvar</button>
           <button className="btn" onClick={() => setEdit(null)}>Cancelar</button></div></div></Modal>}
-      <section className="card"><h2>Templates</h2><DataTable rows={t.data} error={t.error?.message} cols={[['Código', (r) => String(r.code)], ['Canal', (r) => String(r.channel)], ['Assunto', (r) => String(r.subject)], ['Versão', (r) => String(r.version)],
-        ['', (r) => <DropdownActions label={`Ações do template ${String(r.code)}`} actions={[{ id: 'edit', label: 'Editar', execute: () => setEdit(r) }]} />]]} /></section>
-      <section className="card"><h2>Entregas de e-mail</h2><DataTable rows={d.data} error={d.error?.message} cols={[['Quando', (r) => dateTime(String(r.created_at))], ['Evento', (r) => String(r.event_code)], ['Para', (r) => String(r.to_address)],
-        ['Status', (r) => String(r.status)], ['Tentativas', (r) => String(r.attempts)], ['Erro', (r) => String(r.last_error || '')],
+      <section className="card"><h2>Modelos de mensagem</h2><DataTable rows={t.data} error={t.error?.message} cols={[['Modelo', (r) => <span title={String(r.code)}>{eventLabel(String(r.code))}</span>], ['Canal', (r) => CHANNEL_LABEL[String(r.channel)] ?? String(r.channel)], ['Assunto', (r) => String(r.subject)], ['Versão', (r) => String(r.version)],
+        ['', (r) => <DropdownActions label={`Ações do modelo ${eventLabel(String(r.code))}`} actions={[{ id: 'edit', label: 'Editar', execute: () => setEdit(r) }]} />]]} /></section>
+      <section className="card"><h2>Entregas de e-mail</h2><DataTable rows={d.data} error={d.error?.message} cols={[['Quando', (r) => dateTime(String(r.created_at))], ['Evento', (r) => <span title={String(r.event_code)}>{eventLabel(String(r.event_code))}</span>], ['Para', (r) => String(r.to_address)],
+        ['Status', (r) => <span className={`pill ${r.status === 'failed' ? 'red' : r.status === 'sent' ? 'green' : ''}`}>{DELIVERY_STATUS[String(r.status)] ?? String(r.status)}</span>], ['Tentativas', (r) => String(r.attempts)], ['Erro', (r) => String(r.last_error || '')],
         ['', (r) => r.status === 'failed' ? <DropdownActions label={`Ações da entrega ${String(r.id)}`} actions={[{ id: 'retry', label: 'Reenviar', execute: () => run(async () => { await post(`/admin/notification-deliveries/${r.id}/retry`); d.reload(); }, 'Reenvio solicitado.') }]} /> : null]]} /></section>
     </div>
   );
@@ -354,16 +357,15 @@ export function Support() {
       <AdminHeader eyebrow="Atendimento" title="Suporte" />
       {msg}
       <div className="row">
-        <select className="btn" aria-label="Status do chamado" value={status} onChange={(e) => setStatus(e.target.value)}><option value="open">Abertos</option><option value="in_progress">Em andamento</option><option value="resolved">Resolvidos</option><option value="closed">Fechados</option><option value="">Todos</option></select>
-        <input className="btn" aria-label="Buscar chamados" placeholder="Assunto, usuário ou ID" value={query} onChange={(e) => { setQuery(e.target.value); if (e.target.value.trim()) setStatus(''); }} />
+        <Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="open">Abertos</option><option value="in_progress">Em andamento</option><option value="resolved">Resolvidos</option><option value="closed">Fechados</option><option value="">Todos</option></select></Field>
+        <Field label="Buscar chamados"><input type="search" placeholder="Assunto, usuário ou ID" value={query} onChange={(e) => { setQuery(e.target.value); if (e.target.value.trim()) setStatus(''); }} /></Field>
       </div>
       <section className="card"><h2>Chamados de suporte</h2><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Assunto', (r) => (
-        <div><a className="link-purple" href={`/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
+        <div><a className="link-purple" href={`/admin/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
           {Boolean(r.hidden_by_user_at) && <div className="small muted">Removido da lista pelo usuário em {dateTime(String(r.hidden_by_user_at))}</div>}</div>
       )], ['Usuário', (r) => String(r.username)], ['Categoria', (r) => TICKET_CATEGORY[String(r.category)] ?? 'Outra'],
-        ['Prioridade', (r) => TICKET_PRIORITY[String(r.priority)] ?? '—'], ['Atualizado', (r) => dateTime(String(r.updated_at))],
-        ['Status', (r) => <select className="btn sm" aria-label={`Status do chamado ${String(r.subject)}`} value={String(r.status)} onChange={(e) => run(async () => { await patch(`/admin/support/tickets/${r.id}`, { status: e.target.value }); list.reload(); })}>
-          {Object.entries(TICKET_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>]]} /></section>
+        ['Prioridade', (r) => <span className={`pill ${PRIORITY_TONE[String(r.priority)] ?? ''}`}>{TICKET_PRIORITY[String(r.priority)] ?? '—'}</span>], ['Atualizado', (r) => dateTime(String(r.updated_at))],
+        ['Status', (r) => <TicketStatus id={String(r.id)} subject={String(r.subject)} status={String(r.status)} run={run} onSaved={list.reload} />]]} /></section>
     </div>
   );
 }
@@ -428,9 +430,11 @@ export function Audit() {
         applyQuery(params.size ? '&' + params.toString() : '');
       }}>
         <div className="audit-filter-grid">
-          <label className="field">Tabela<input maxLength={50} value={draft.table_name} onChange={(e) => setDraft({ ...draft, table_name: e.target.value })} /></label>
+          <label className="field">Tabela<select value={draft.table_name} onChange={(e) => setDraft({ ...draft, table_name: e.target.value })}>
+            <option value="">Todas</option>{Object.entries(AUDIT_TABLES).sort((a, b) => a[1].localeCompare(b[1], 'pt-BR')).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select></label>
           <label className="field">ID do registro<input maxLength={50} value={draft.record_id} onChange={(e) => setDraft({ ...draft, record_id: e.target.value })} /></label>
-          <label className="field">Ação<input maxLength={50} value={draft.action} onChange={(e) => setDraft({ ...draft, action: e.target.value })} /></label>
+          <label className="field">Código da ação<input maxLength={50} value={draft.action} onChange={(e) => setDraft({ ...draft, action: e.target.value })} /></label>
           <label className="field">Origem<select value={draft.source} onChange={(e) => setDraft({ ...draft, source: e.target.value })}>
             <option value="">Todas</option>{Object.entries(AUDIT_SOURCE).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select></label>
@@ -443,18 +447,18 @@ export function Audit() {
       </form>
       <section className="card audit-events">
         <h2>Eventos de auditoria</h2>
-        <DataTable mobileCards={false} rows={list.data} error={list.error?.message} cols={[
+        <DataTable mobileCards="tablet" rows={list.data} error={list.error?.message} cols={[
           ['Quando', (r) => <time className="audit-date" dateTime={String(r.occurred_at)}>{dateTime(String(r.occurred_at))}</time>],
           ['Evento', (r) => {
             const action = String(r.action);
             const source = AUDIT_SOURCE[String(r.source)] ?? 'Outra';
-            return <div className="audit-cell"><strong className="audit-text" title={action}>{action}</strong>
+            return <div className="audit-cell"><strong className="audit-text" title={action}>{auditAction(action)}</strong>
               <span className="pill" title={source}>{source}</span></div>;
           }],
           ['Registro', (r) => {
             const tableName = String(r.table_name || '—');
             const recordId = r.record_id ? String(r.record_id) : '';
-            return <div className="audit-cell"><strong className="audit-text" title={tableName}>{tableName}</strong>
+            return <div className="audit-cell"><strong className="audit-text" title={tableName}>{auditTable(tableName)}</strong>
               {recordId ? <code title={recordId}>{recordId.slice(0, 8)}</code> : null}</div>;
           }],
           ['Ator', (r) => {
@@ -462,16 +466,17 @@ export function Audit() {
             return <span className="audit-text" title={actor}>{actor}</span>;
           }],
           ['Alterações', (r) => {
-            const changedFields = ((r.changed_fields as string[]) || []).join(', ') || '—';
+            const changes = auditChanges(r, FIELD_LABELS);
+            const codes = ((r.changed_fields as string[]) || []).join(', ') || changes;
             const reason = r.reason ? String(r.reason) : '';
             return <div className="audit-cell">
-              <span className="audit-text" title={changedFields}>{changedFields}</span>
+              <span className="audit-text" title={codes}>{changes}</span>
               {reason ? <span className="muted audit-text" title={reason}>{reason}</span> : null}</div>;
           }],
           ['Detalhes', (r) => <button type="button" className="btn audit-details-button" onClick={() => {
             setCopied(false);
             setDetail({
-              title: `${r.action} · ${r.table_name || '—'} · ${dateTime(String(r.occurred_at))}`,
+              title: `${auditAction(String(r.action))} (${r.action}) · ${auditTable(String(r.table_name || '—'))} · ${dateTime(String(r.occurred_at))}`,
               json: JSON.stringify({ antes: r.old_data, depois: r.new_data, ...((r.details as object) || {}) }, null, 2),
             });
           }}>Ver detalhes</button>],

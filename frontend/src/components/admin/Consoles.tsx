@@ -919,7 +919,7 @@ function ConsoleSummary({ console: c }: { console: AdminConsole }) {
   const value = (data: unknown) => typeof data === 'number' || (typeof data === 'string' && data.trim()) ? String(data) : '—';
   const fields: { title: string; rows: [string, React.ReactNode][] }[] = [
     { title: 'Console', rows: [
-      ['Código', c.code], ['Plataforma', c.platform_code], ['Modelo', value(c.model)], ['Número de série', value(c.serial_number)],
+      ['Código', c.code], ['Plataforma', PLATFORM_NAMES[c.platform_code] ?? c.platform_code], ['Modelo', value(c.model)], ['Número de série', value(c.serial_number)],
       ['Localização', value(c.location)], ['Descrição', value(c.description)],
     ] },
     { title: 'Conexão e transmissão', rows: [
@@ -1085,8 +1085,8 @@ export default function Consoles({ registration = false }: { registration?: bool
       {!delC && del_.msg}
       {!releaseC && release_.msg}
       <div><button type="button" className="btn primary" onClick={() => { setCreating(true); setSel(null); setDetail(null); }}>Novo cadastro</button></div>
-      <section className="card consoles-grid"><h2>Consoles cadastrados</h2><DataTable error={list.error?.message} rows={list.data as unknown as Record<string, unknown>[] | null} cols={[
-        ['Nome', (r) => String(r.name)], ['Modelo', (r) => String(r.model || '—')], ['Plataforma', (r) => String(r.platform_code)],
+      <section className="card consoles-grid"><h2>Consoles cadastrados</h2><DataTable mobileCards="tablet" error={list.error?.message} rows={list.data as unknown as Record<string, unknown>[] | null} cols={[
+        ['Nome', (r) => String(r.name)], ['Modelo', (r) => String(r.model || '—')], ['Plataforma', (r) => PLATFORM_NAMES[String(r.platform_code)] ?? String(r.platform_code)],
         ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />],
         ['Conta PSN', (r) => {
           return (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo';
