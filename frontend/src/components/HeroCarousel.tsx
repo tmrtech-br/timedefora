@@ -7,6 +7,7 @@ import { minutesLabel, moneyShort } from '@/lib/format';
 import type { GameCard as G } from '@/lib/types';
 
 type Package = { minutes: number; price_cents: number };
+type Detail = { packages: Package[]; public_stream?: { status: string } | null };
 export type HeroGame = G & { packages?: Package[] };
 
 const INTERVAL_MS = 7000;
@@ -18,14 +19,14 @@ export function heroSlides(featured: HeroGame | null | undefined, others: G[]): 
   return featured ? [featured, ...extra] : extra;
 }
 
-export default function HeroCarousel({ slides, streams, demo }: { slides: HeroGame[]; streams: boolean; demo: boolean }) {
+export default function HeroCarousel({ slides, streams, demo, paused = false }: { slides: HeroGame[]; streams: boolean; demo: boolean; paused?: boolean }) {
   const [slug, setSlug] = useState('');
   const [userPaused, setUserPaused] = useState(false);
   const [holding, setHolding] = useState(false);   // mouse ou teclado nos botoes: o destino do clique nao muda
   const [still, setStill] = useState(true);        // movimento reduzido ou aba escondida
   const [seen, setSeen] = useState<string[]>([]);  // banners ja pedidos
   const [broken, setBroken] = useState<string[]>([]);  // banners que falharam ao carregar
-  const [prices, setPrices] = useState<Record<string, Package[]>>({});
+  const [details, setDetails] = useState<Record<string, Detail>>({});
   const touch = useRef<number | null>(null);
 
   const count = slides.length;
@@ -59,18 +60,20 @@ export default function HeroCarousel({ slides, streams, demo }: { slides: HeroGa
     });
   }, [game?.slug, nextSlug]);
 
-  // A home so traz os pacotes do destaque; os dos outros jogos vem da pagina de cada um.
-  const needsPrices = !!game && !game.packages && !prices[game.slug];
+  // A home so traz os pacotes do destaque; os dos outros jogos, e se ha transmissao, vem da pagina de cada um.
+  const needsDetail = !!game && (streams || !game.packages) && !details[game.slug];
   useEffect(() => {
-    if (!needsPrices || !game) return;
+    if (!needsDetail || !game) return;
     let active = true;
-    get<{ packages: Package[] }>(`/catalog/games/${game.slug}`)
-      .then((d) => { if (active) setPrices((old) => ({ ...old, [game.slug]: d.packages })); })
-      .catch(() => { /* sem preco agora; tenta de novo na proxima passagem */ });
+    get<Detail>(`/catalog/games/${game.slug}`)
+      .then((d) => { if (active) setDetails((old) => ({ ...old, [game.slug]: d })); })
+      .catch(() => { /* sem resposta agora; tenta de novo na proxima passagem */ });
     return () => { active = false; };
-  }, [needsPrices, game?.slug]);
+  }, [needsDetail, game?.slug]);
 
-  const packages = game ? game.packages ?? prices[game.slug] : undefined;
+  const packages = game ? game.packages ?? details[game.slug]?.packages : undefined;
+  // Card 500 (C9): o botao so existe com transmissao no ar.
+  const live = streams && !!game && details[game.slug]?.public_stream?.status === 'live';
   const online = !!game && ['available', 'in_use', 'queue_open'].includes(game.status);
   const free = game?.status === 'available' && game.queue_size === 0;
   // Segura a troca com o mouse ou com o foco do teclado sobre os controles do destaque.
@@ -117,8 +120,10 @@ export default function HeroCarousel({ slides, streams, demo }: { slides: HeroGa
             <p className="hero-feature" key={game.slug}><strong>{game.title}</strong>{game.short_description && <span>{game.short_description}</span>}</p>
           </div>
           <div className="hero-actions" {...hold}>
-            <Link className="btn-primary" href={`/jogos/${game.slug}#reservar`} aria-label={`Jogar agora: ${game.title}`}><Play size={18} aria-hidden />Jogar agora</Link>
-            {streams && <Link className="btn-ghost" href={`/jogos/${game.slug}#ao-vivo`} aria-label={`Assistir ao vivo: ${game.title}`}><Radio size={18} aria-hidden />Assistir ao vivo</Link>}
+            {paused
+              ? <Link className="btn-ghost" href={`/jogos/${game.slug}`} aria-label={`Ver detalhes: ${game.title}`}>Ver detalhes</Link>
+              : <Link className="btn-primary" href={`/jogos/${game.slug}#reservar`} aria-label={`Jogar agora: ${game.title}`}><Play size={18} aria-hidden />Jogar agora</Link>}
+            {live && <Link className="btn-ghost" href={`/jogos/${game.slug}#ao-vivo`} aria-label={`Assistir ao vivo: ${game.title}`}><Radio size={18} aria-hidden />Assistir ao vivo</Link>}
           </div>
         </> : <p>Nenhum jogo publicado ainda.</p>}
       </div>

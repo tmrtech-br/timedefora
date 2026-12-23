@@ -138,10 +138,11 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .fav-btn { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .55); display: grid; place-items: center; }
 .status-pill { position: absolute; left: 6px; bottom: 6px; font-size: 10.5px; font-weight: 600; padding: 1px 8px; border-radius: 10px; background: rgba(0, 0, 0, .6); }
 .game-info { padding: 7px 12px 9px; display: flex; flex-direction: column; gap: 3px; }
-.game-info strong { font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.game-info strong { font-size: 14.5px; font-weight: 600; line-height: 1.3; min-height: 2.6em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .game-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #e2ddf0; }
 .game-meta span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .game-meta svg { width: 13px; height: 13px; }
+.game-new { font-weight: 600; color: var(--cyan); }
 .game-rating { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #f6e7bd; line-height: 1.2; }
 .game-rating-value { font-weight: 600; font-variant-numeric: tabular-nums; }
 .btn-card { margin-top: 6px; height: 26px; border: 1px solid #8c4fe0; border-radius: 4px; background: rgba(50, 20, 90, .35); color: #fff; font-size: 12px; font-weight: 600; display: grid; place-items: center; }

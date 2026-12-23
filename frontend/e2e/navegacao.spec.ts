@@ -59,10 +59,16 @@ test.describe('Página inicial e navegação', () => {
     await page.getByRole('link', { name: 'Ver detalhes de Zelda' }).click();
     await expect(page).toHaveURL(/\/jogos\/zelda$/);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Zelda');
+    // Card 500 (C9): o botão só existe com transmissão no ar; simula uma sobre a resposta real.
+    await page.route('**/api/catalog/games/*', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), public_stream: { provider: 'external', channel_name: null, external_url: 'https://example.com/aovivo', status: 'live' } } });
+    });
     await page.goto('/');
     await page.getByRole('link', { name: 'Assistir ao vivo' }).click();
     await expect(page).toHaveURL(/\/jogos\/[^/#]+#ao-vivo$/);
-    await expect(page.locator('#ao-vivo')).toContainText(/não configurada|Offline|Somente espectadores/);
+    await expect(page.locator('#ao-vivo')).toContainText('Somente espectadores');
+    await page.unroute('**/api/catalog/games/*');
     await page.goto('/');
     await page.getByRole('link', { name: 'Jogar agora' }).click();
     await expect(page).toHaveURL(/\/jogos\/[^/#]+#reservar$/);

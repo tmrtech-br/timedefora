@@ -47,7 +47,10 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .btn.primary:hover:not(:disabled), .btn-primary:hover:not(:disabled), .btn-signup:hover { background: #8151d4; }
 .content { padding: 0 0 36px; }
 .content.pad { padding: 32px var(--page-gutter); }
-.home-loading, .home-empty { margin: 16px var(--page-gutter); }
+.home-loading, .home-empty, .home-notice { margin: 16px var(--page-gutter); }
+.home-error { display: grid; gap: 12px; justify-items: start; padding: 32px var(--page-gutter); border-bottom: 1px solid var(--line); }
+.home-error h1 { margin: 0; font-size: clamp(36px, 6vw, 64px); line-height: 1; letter-spacing: -.06em; }
+.home-error p { margin: 0; }
 .hero {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(230px, 28%);
@@ -262,9 +265,9 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .hero-art.hero-slide { opacity: 0; transition: opacity .6s cubic-bezier(.23, 1, .32, 1); }
 .hero-art.hero-slide.on { opacity: 1; }
 /* Altura fixa para o nome e a descricao: os botoes nao mudam de lugar na troca. */
-.hero-feature-slot { height: 66px; overflow: hidden; }
+.hero-feature-slot { height: 90px; overflow: hidden; }
 .hero-feature-slot .hero-feature { margin: 0; animation: hero-text .25s cubic-bezier(.23, 1, .32, 1); }
-.hero-feature-slot strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-feature-slot strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.3; }
 .hero-feature-slot .hero-feature span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 @keyframes hero-text { from { opacity: 0; } to { opacity: 1; } }
 .hero.hero-carousel { padding-bottom: 78px; }
