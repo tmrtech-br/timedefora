@@ -2,6 +2,8 @@
 import json
 import re
 
+from psycopg.types.json import Jsonb
+
 from app.core.db import insert, one, tx
 from conftest import admin_api, at, login, make_user, pay, reserve
 
@@ -11,7 +13,7 @@ MONEY = re.compile(r'"[a-z_]*(_cents[a-z_]*|_bps|amount|price|discount_value|rat
 def _sem_financeiro(username, role):
     api, user = admin_api(username=username, role=role)
     with tx() as conn:
-        insert(conn, 'user_permissions', {'user_id': user['id'], 'overrides': {'menu:financeiro': False}})
+        insert(conn, 'user_permissions', {'user_id': user['id'], 'overrides': Jsonb({'menu:financeiro': False})})
     return api
 
 
@@ -92,3 +94,36 @@ def test_respostas_de_escrita(world):
     assert patched.status_code == 200 and 'price_cents' not in patched.json()
     with tx() as conn:
         assert one(conn, 'select price_cents from price_packages where id=%s', (package.json()['id'],))['price_cents'] == 1500
+
+
+def test_recusa_de_cupom_nao_revela_o_limite(world):
+    hidden = _sem_financeiro('admin_sem4', 'admin')
+    boss, _ = admin_api(username='admin_com4', role='admin')
+    for code, kind, value in (('A2ALTO', 'fixed', 10_000_000), ('A2PERC', 'percent', 100)):
+        body = {'code': code, 'discount_type': kind, 'discount_value': value}
+        refused = hidden.post('/admin/coupons', json=body)
+        assert refused.status_code == 422, refused.text
+        assert not re.search(r'R\$|\d+\s*%', refused.text), refused.text
+        detailed = boss.post('/admin/coupons', json=body)
+        assert detailed.status_code == 422 and re.search(r'R\$|\d+%', detailed.text), detailed.text
+
+
+def test_edicao_pendencias_visao_geral_e_demais_recusas(world, freeze):
+    _, _, _ = _cenario(world, freeze)
+    hidden = _sem_financeiro('super_sem', 'superadmin')
+    root, _ = admin_api(username='super_com5', role='superadmin')
+    with tx() as conn:
+        coupon = one(conn, "select id from coupons where code='A2FIN'")['id']
+        conn.execute("update service_incidents set description='Cobrado R$ 9,00', resolved_at=null, started_at=%s", (at(2, 8),))
+    patched = hidden.patch(f'/admin/coupons/{coupon}', json={'description': 'Ajuste'})
+    assert patched.status_code == 200 and 'discount_value' not in patched.json(), patched.text
+    assert root.patch(f'/admin/coupons/{coupon}', json={'description': 'Ajuste 2'}).json()['discount_value'] == 500
+    assert not _money(hidden.get('/admin/overview'))
+    assert _money(root.get('/admin/overview'))
+    sid = '00000000-0000-0000-0000-000000000000'
+    decision = {'reason': 'Conferido', 'expected_version': 1, 'idempotency_key': 'a2-decisao-1'}
+    for action in ('release', 'reject'):
+        assert hidden.post(f'/admin/owner-payouts/review/{sid}/{action}', json=decision).status_code == 403
+        assert root.post(f'/admin/owner-payouts/review/{sid}/{action}', json=decision).status_code != 403
+    assert hidden.post(f'/admin/payment-lab/simulations/{sid}/actions', json={'action': 'approve'}).status_code == 403
+    assert root.post(f'/admin/owner-payouts/{sid}/mark-paid', json={}).status_code != 403

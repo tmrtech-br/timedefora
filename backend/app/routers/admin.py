@@ -187,7 +187,7 @@ def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Li
         k.pop('revenue_month', None)
         for row in [*top, *daily]:
             row.pop('revenue_cents', None)
-    return {'kpis': jsonable(k), 'utilization_month': jsonable(util), 'top_games_month': jsonable(top), 'alerts': jsonable(alerts),
+    return {'kpis': jsonable(k), 'utilization_month': jsonable(util), 'top_games_month': jsonable(top), 'alerts': _scrub(p, jsonable(alerts)),
             'daily': jsonable(daily), 'previous_revenue_month': prev['revenue_cents'] if money_visible else None,
             'money_visible': money_visible,
             'role': sorted(p.roles), 'period': f'{first.year:04d}-{first.month:02d}', 'view': view}
@@ -2311,8 +2311,15 @@ def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
         with tx() as conn:
             commission = streamers.prepare_coupon(conn, body.streamer_id, body.active) if body.streamer_id else 0
             with settings_snapshot():   # o snapshot cobre só a validação, que lê parâmetros e não os grava
-                scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes,
-                                            commission)
+                try:
+                    scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes,
+                                                commission)
+                except AppError as error:
+                    if error.code != 'invalid_coupon' or _money_visible(p):
+                        raise
+                    # card 503 (A2): o limite revela o preço máximo e a parcela do proprietário
+                    raise unprocessable('invalid_coupon', 'O desconto ultrapassa o limite permitido. '
+                                        'Peça a quem tem acesso ao Financeiro para conferir.') from None
             row = insert(conn, 'coupons', {**body.model_dump(), 'code': body.code.strip().upper(), 'created_by': p.user_id})
             return _scrub(p, jsonable(_with_coupon_state(row)))
     except psycopg.errors.UniqueViolation as error:

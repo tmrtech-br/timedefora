@@ -133,3 +133,19 @@ for (const [who, overrides, sees] of [['com Financeiro', {}, true], ['sem Financ
     if (!sees) await expect(page.getByText('Você não tem acesso a esta seção.')).toBeVisible();
   });
 }
+
+// Aprovação: sem o Financeiro a tarifa existe, mas o valor fica oculto (nunca "Sem tarifa").
+const review = { id: 'rev-1', code: 'PS5-09', name: 'Sala do parceiro', model: null, location: null, description: null, is_published: true, platform_code: 'PS5', status: 'submitted', notes: null, submitted_at: '2026-12-20T10:00:00Z', approved_at: '2026-12-01T10:00:00Z', pending: {}, agent_id: null, agent_name: null, owner_username: 'parceiro', owner_email: 'parceiro@teste.local', owner_name: 'Parceiro', psn_label: null, psn_online_id: null, psn_status: null, current_method: null, current_route: null, current_resolution: null, current_fps: null, current_bitrate: null, validated_at: null, hours: [], windows: [], cloud_binding: null, min_minutes: 10, max_minutes: 60, paused: false };
+
+test('A2 aprovação (admin sem Financeiro): valor oculto', async ({ page }) => {
+  await installMockApi(page, session({ 'menu:financeiro': false }), async ({ route, path }) => {
+    const data: Record<string, unknown> = { '/admin/owner-reviews': [review], '/admin/owner-reviews/detections': [], '/admin/owner-reviews/game-changes': [], '/admin/owner-reviews/agent-pending': { consoles: [], released_agents: 0 }, '/admin/agents': [] };
+    const key = Object.keys(data).find((k) => path.endsWith(k));
+    if (!key) return false;
+    await route.fulfill({ json: data[key] });
+    return true;
+  });
+  await page.goto('/admin/aprovacoes?console=rev-1');
+  await expect(page.getByText(/Valor oculto · 10 a 60 min/).first()).toBeVisible();
+  await expect(page.getByText('Sem tarifa')).toHaveCount(0);
+});

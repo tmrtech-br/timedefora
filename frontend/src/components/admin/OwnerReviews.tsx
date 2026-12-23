@@ -10,6 +10,7 @@ import { CLOUD_STATUS_LABEL, type CloudBindingSummary } from '@/lib/ps5Cloud';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
+import { useSeesMoney } from '@/lib/useSeesMoney';
 import { DataTable, DropdownActions, useAction } from './common';
 import { GameSummary, type Game } from './Games';
 import LaunchScripts from '@/components/LaunchScripts';
@@ -34,8 +35,11 @@ type Review = {
   min_minutes: number | null; max_minutes: number | null; rate_unit: string | null; rate_cents: number | null; windows: Window[];
 };
 const REVIEW_STATUS: Record<string, string> = { submitted: 'Em análise', changes_pending: 'Proprietário editando' };
-const rateText = (r: { min_minutes: number | null; max_minutes: number | null; rate_unit: string | null; rate_cents: number | null }) =>
-  r.rate_cents == null ? '—' : `${money(r.rate_cents)} por ${r.rate_unit === 'hour' ? 'hora' : 'minuto'} · ${r.min_minutes} a ${r.max_minutes} min`;
+type Rate = { min_minutes: number | null; max_minutes: number | null; rate_unit?: string | null; rate_cents?: number | null };
+/** Card 503 (A2): sem o Financeiro a API não envia o valor; os minutos mostram que a tarifa existe. */
+const hasRate = (r: Rate, seesMoney: boolean) => r.rate_cents != null || (!seesMoney && r.min_minutes != null);
+const rateText = (r: Rate, seesMoney: boolean) => !hasRate(r, seesMoney) ? '—'
+  : `${seesMoney ? `${money(r.rate_cents)} por ${r.rate_unit === 'hour' ? 'hora' : 'minuto'}` : 'Valor oculto'} · ${r.min_minutes} a ${r.max_minutes} min`;
 
 function GameReview({ id, title, onClose, onPublished }: { id: string; title: string; onClose: () => void; onPublished: () => void }) {
   const game = useApi<Game>(`/admin/games/${id}`);
@@ -60,11 +64,11 @@ function GameReview({ id, title, onClose, onPublished }: { id: string; title: st
 
 type Check = { id: string; label: string; ok: boolean; detail: string };
 
-function reviewChecks(r: Review): Check[] {
+function reviewChecks(r: Review, seesMoney: boolean): Check[] {
   const conn = r.pending.connection ?? (r.current_method && r.current_method !== 'unconfigured' ? { method: r.current_method } : null);
   const usesPsn = ['PS4', 'PS5'].includes(r.platform_code);
   const draftGames = r.windows.filter((w) => w.game_status !== 'published').length;
-  const rate = r.pending.rate ?? (r.rate_cents != null ? r : null);
+  const rate = r.pending.rate ?? (hasRate(r, seesMoney) ? r : null);
   return [
     { id: 'sent', label: 'Enviado para análise', ok: r.status === 'submitted', detail: r.status === 'submitted' ? (r.submitted_at ? dateTime(r.submitted_at) : 'Enviado') : 'Proprietário ainda editando' },
     { id: 'connection', label: 'Conexão configurada', ok: !!conn, detail: conn ? 'Remote Play definido' : 'Falta configurar a conexão' },
@@ -81,7 +85,7 @@ function reviewChecks(r: Review): Check[] {
     }] : []),
     { id: 'games', label: 'Jogos vinculados', ok: r.windows.length > 0, detail: r.windows.length ? `${r.windows.length} período(s)` : 'Nenhum jogo vinculado' },
     { id: 'published', label: 'Jogos publicados', ok: r.windows.length > 0 && draftGames === 0, detail: draftGames ? `${draftGames} jogo(s) aguardando publicação` : 'Todos publicados' },
-    { id: 'rate', label: 'Tarifa definida', ok: !!rate, detail: rate ? rateText(rate as Review) : 'Sem tarifa' },
+    { id: 'rate', label: 'Tarifa definida', ok: !!rate, detail: rate ? rateText(rate, seesMoney) : 'Sem tarifa' },
     { id: 'agent', label: 'Agente vinculado', ok: !!r.agent_id, detail: r.agent_name ?? 'Escolha o agente ao aprovar' },
   ];
 }
@@ -129,6 +133,7 @@ const DECISION_CARD_STYLE: React.CSSProperties = {
 };
 
 function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: { r: Review; agents: { id: string; name: string }[]; onDone: () => void; superadmin: boolean; initialTab?: 'summary' | 'games' }) {
+  const seesMoney = useSeesMoney();
   const uid = useId();
   const [agent, setAgent] = useState(r.agent_id || '');
   const [notes, setNotes] = useState('');
@@ -153,7 +158,7 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
   const allFull = projections.data?.length && projections.data.every(item => item.conflicts.length);
   const draftGames = r.windows.filter((w) => w.game_status !== 'published');
   const psnPending = ['PS4', 'PS5'].includes(r.platform_code) && r.psn_status !== 'linked';
-  const checks = reviewChecks({ ...r, agent_id: agent || r.agent_id, agent_name: agents.find((a) => a.id === agent)?.name ?? r.agent_name });
+  const checks = reviewChecks({ ...r, agent_id: agent || r.agent_id, agent_name: agents.find((a) => a.id === agent)?.name ?? r.agent_name }, seesMoney);
   const done = checks.filter((c) => c.ok).length;
   const cn = r.pending.connection ?? (r.current_method && r.current_method !== 'unconfigured'
     ? { method: r.current_method, network_route: r.current_route ?? undefined, resolution: r.current_resolution ?? undefined, fps: r.current_fps ?? undefined, bitrate_kbps: r.current_bitrate ?? undefined } as Conn : null);
@@ -215,8 +220,8 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
               ? `${CLOUD_STATUS_LABEL[r.cloud_binding.status]} (${r.cloud_binding.display_name})`
               : (r.cloud_binding ? CLOUD_STATUS_LABEL[r.cloud_binding.status] : 'Sem vínculo Cloud')}</dd></div>
           )}
-          <div><dt>Tarifa atual</dt><dd>{rateText(r)}</dd></div>
-          {r.pending.rate && <div><dt>Tarifa pedida</dt><dd><b>{rateText(r.pending.rate)}</b></dd></div>}
+          <div><dt>Tarifa atual</dt><dd>{rateText(r, seesMoney)}</dd></div>
+          {r.pending.rate && <div><dt>Tarifa pedida</dt><dd><b>{rateText(r.pending.rate, seesMoney)}</b></dd></div>}
         </dl></section>
       </div></div>}
 
@@ -429,6 +434,7 @@ function NoAgentAlert() {
 }
 
 export default function OwnerReviews() {
+  const seesMoney = useSeesMoney();
   const list = useApi<Review[]>('/admin/owner-reviews', 20000);
   const detections = useApi<DetectionReview[]>('/admin/owner-reviews/detections', 20000);
   useEffect(() => {
@@ -486,10 +492,10 @@ export default function OwnerReviews() {
             <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}><b>{r.name}</b><small>{r.platform_code} · {r.approved_at ? 'Alteração' : 'Novo'}</small></div></div>],
           ['Proprietário', (r) => <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}><div>{r.owner_name || r.owner_username}</div><small className="dim">{r.owner_email}</small></div>],
           ['Enviado em', (r) => r.submitted_at ? dateTime(r.submitted_at) : '—'],
-          ['Situação', (r) => { const c = reviewChecks(r); const ok = c.filter((x) => x.ok).length;
+          ['Situação', (r) => { const c = reviewChecks(r, seesMoney); const ok = c.filter((x) => x.ok).length;
             return <div className="stack" style={{ gap: 6, minWidth: 0 }}><StatusPill status={r.status} map={REVIEW_STATUS} />
               <div className="review-progress" style={{ minWidth: 0, width: '100%' }}><meter min={0} max={c.length} value={ok} aria-label="Itens validados" /><small>{ok}/{c.length}</small></div></div>; }],
-          ['O que falta validar', (r) => { const todo = reviewChecks(r).filter((x) => !x.ok);
+          ['O que falta validar', (r) => { const todo = reviewChecks(r, seesMoney).filter((x) => !x.ok);
             return todo.length ? <div className="review-missing" style={{ maxWidth: '100%' }}>{todo.map((x) => <span key={x.id} className="pill amber" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: '100%' }} title={x.detail}>{x.label}</span>)}</div>
               : <span className="pill green" style={{ whiteSpace: 'normal', maxWidth: '100%' }}>Pronto para aprovar</span>; }],
           ['Ações', (r) => <DropdownActions label={`Ações de ${r.name}`} actions={[{ id: 'view', label: 'Ver cadastro', execute: () => { setOpenTab('summary'); setOpened(r.id); } }]} />],
