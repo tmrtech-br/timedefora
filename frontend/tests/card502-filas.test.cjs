@@ -14,3 +14,8 @@ test('R16: erro fixo no lugar do esqueleto', () => {
 test('R22: quem está jogando vê "Voltar ao jogo"', () => assert.match(page(), /status === 'playing' \? 'Voltar ao jogo' : 'Sala de espera'/));
 
 test('R23: estimativa de horário no cartão', () => assert.match(page(), /Sua vez por volta de/));
+
+test('R34: título do jogo em até 2 linhas no celular', () => {
+  assert.match(read('app/minhas-filas/queues.module.css'), /-webkit-line-clamp: 2/);
+  assert.match(read('app/suporte/support.module.css'), /-webkit-line-clamp: 2/);
+});

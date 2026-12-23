@@ -4,7 +4,7 @@
   overflow-y: auto;
   padding-inline-end: 4px;
 }
-.list { display: grid; grid-auto-rows: var(--reservation-height); gap: var(--reservation-gap); list-style: none; margin: 0; padding: 0; }
+.list { display: grid; grid-auto-rows: minmax(var(--reservation-height), auto); gap: var(--reservation-gap); list-style: none; margin: 0; padding: 0; }
 .reservation { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .summary { display: grid; gap: 4px; min-width: 0; }
 .title { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -18,5 +18,7 @@
   .scroll { --reservation-height: 168px; }
   .reservation { flex-direction: column; align-items: stretch; justify-content: center; gap: 8px; padding: 10px; }
   .actions { flex-wrap: wrap; }
+  .title { align-items: flex-start; }
+  .title h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
   .actions :global(.btn) { min-height: 32px; height: auto; padding-inline: 9px; font-size: .77rem; }
 }
