@@ -267,6 +267,8 @@ for (const viewport of [
       test(`cartões empilhados sem quebra ou rolagem lateral (${scenario.mode})`, async ({ page }) => {
         await setupMocks(page, scenario.mode);
         await page.goto(`/sessoes/${RES_ID}`);
+        // Card 500 (L5): no celular o bloco começa recolhido.
+        if (viewport.width <= 760) await page.locator('.waiting-card-tests summary').click();
 
         const testsCard = page.locator('.waiting-card-tests');
         const audioCard = testsCard.locator('.prep-audio');
@@ -327,6 +329,10 @@ for (const viewport of [
     test('sem vazio grande abaixo do título ou no rodapé de .waiting-card-prep', async ({ page }) => {
       await setupMocks(page, 'high_latency');
       await page.goto(`/sessoes/${RES_ID}`);
+      if (viewport.width <= 760) {
+        await page.locator('.waiting-card-prep summary').click();
+        await page.locator('.waiting-card-tests summary').click();
+      }
 
       const prepCard = page.locator('.waiting-card-prep');
       await expect(prepCard).toBeVisible();

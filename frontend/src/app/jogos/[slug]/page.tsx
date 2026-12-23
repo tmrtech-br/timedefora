@@ -10,9 +10,9 @@ import PolicyConsent from '@/components/PolicyConsent';
 import Stars from '@/components/Stars';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 import PublicStreamCard from '@/components/PublicStreamCard';
-import { Alert, ErrorBox, Field, Skeleton, Switch } from '@/components/ui';
+import { Alert, Field, Skeleton, Switch } from '@/components/ui';
 import { toast } from '@/components/Toaster';
-import { ApiError, del, get, post, put } from '@/lib/api';
+import { ApiError, del, get, post, put, safeErrorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { dateTime, minutesLabel, moneyWithCents, time } from '@/lib/format';
@@ -57,7 +57,7 @@ export default function GamePage() {
   const queueEnabled = features?.queue_mode_enabled !== false;
   const scheduledEnabled = features?.scheduled_mode_enabled !== false;
   const mode = (selectedMode === 'queue' && queueEnabled) || (selectedMode === 'scheduled' && scheduledEnabled)
-    ? selectedMode : null;
+    ? selectedMode : queueEnabled ? 'queue' : scheduledEnabled ? 'scheduled' : null;
   const [showPolicy, setShowPolicy] = useState(false);
   const [quoteResult, setQuote] = useState<{ key: string; value: Quote } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -66,6 +66,7 @@ export default function GamePage() {
   const [favBusy, setFavBusy] = useState(false);
   const [failedArt, setFailedArt] = useState<string[]>([]);
   const [confirmAdult, setConfirmAdult] = useState(false);
+  const [fullText, setFullText] = useState(false);
   useEffect(() => { if (g) setFav(g.is_favorite); }, [g]);
   const now = useServerClock(g?.availability.server_time);
   const currentMinute = Math.ceil(now() / 60000) * 60000;
@@ -162,7 +163,10 @@ export default function GamePage() {
     }
   }
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
-  if (error) return <ErrorBox error={error} onRetry={reload} />;
+  if (error && !g) return <div className="stack" style={{ justifyItems: 'start', alignItems: 'flex-start' }}>
+    <Alert kind="error" inline>{safeErrorMessage(error)}</Alert>
+    <button type="button" className="btn" onClick={reload}>Tentar novamente</button>
+  </div>;
   if (!g || g.slug !== slug && !!g.slug) return <div className="stack">
     {preview?.slug === slug && <section className="card stack">
       <h1 style={{ margin: 0 }}>{preview.title}</h1>
@@ -177,7 +181,8 @@ export default function GamePage() {
   const owners = [...new Set(g.availability.consoles.map((c) => c.owner_label?.trim()).filter((n): n is string => !!n))];
   const banner = g.banner_url && !failedArt.includes(g.banner_url) ? g.banner_url : null;
   return (
-    <div className="stack">
+    <div className={`stack ${styles.page}`}>
+      {error && <Alert kind="warn" inline>Reconectando… a disponibilidade pode estar desatualizada.</Alert>}
       {g.is_demo && <Alert kind="warn">Jogo de demonstração: console e pagamento <b>simulados</b>. Exploração comercial ainda não autorizada.</Alert>}
       <div className={`game-top${g.coming_soon ? " game-top-full" : ""}`}>
       <section className={`game-hero${banner ? ' has-banner' : ''}`}
@@ -200,7 +205,8 @@ export default function GamePage() {
             {owners.map((name) => <span key={name} className="pill cyan" title={`Proprietário: ${name}`}><UserRound size={13} aria-hidden />Proprietário: {name}</span>)}
             <span className={`pill ${g.status === 'available' ? 'green' : g.status === 'unavailable' ? 'red' : 'cyan'}`}>{g.status_label}</span>
           </div>
-          {g.description && <p className={styles.description} style={{ margin: 0, color: '#ddd7ee' }}>{g.description}</p>}
+          {g.description && <p className={[styles.description, !fullText && g.description.length > 160 && styles.clamped].filter(Boolean).join(' ')} style={{ margin: 0, color: '#ddd7ee' }}>{g.description}</p>}
+          {g.description && g.description.length > 160 && <button type="button" className={`link-btn ${styles.more}`} aria-expanded={fullText} onClick={() => setFullText((v) => !v)}>{fullText ? 'Ler menos' : 'Ler mais'}</button>}
           {g.requirements && <p className="small muted" style={{ margin: 0 }}>Requisitos de conexão: {g.requirements}</p>}
         </div>
       </section>
@@ -221,7 +227,7 @@ export default function GamePage() {
                 </div>
               )}
               {c.messages.length > 0 && <ul className="game-availability-notes small">
-                {c.messages.map((m) => <li key={m}>{m.startsWith('Atenção') ? <b><AlertTriangle size={12} /> {m}</b> : m}</li>)}
+                {c.messages.filter((m) => !m.startsWith('Restam ')).map((m) => <li key={m}>{m.startsWith('Atenção') ? <b><AlertTriangle size={12} /> {m}</b> : m}</li>)}
               </ul>}
               {c.queue.length > 0 && <div className="game-queue-details"><QueueModalButton consoleName={c.console_name} items={c.queue} /></div>}
             </div>
@@ -244,7 +250,12 @@ export default function GamePage() {
           <div className="booking-options" role="radiogroup" aria-label="Tipo de reserva">
             {queueEnabled && <div className="booking-option">
               <label className="check"><input type="radio" name="booking-mode" checked={mode === 'queue'} onChange={() => setMode('queue')} /><span><b>Informar minutos</b><small>Próximo horário disponível (Horário de Brasília)</small></span></label>
-              <fieldset className="stack booking-fields" disabled={mode !== 'queue'} aria-label="Informar minutos">
+            </div>}
+            {scheduledEnabled && <div className="booking-option">
+              <label className="check"><input type="radio" name="booking-mode" checked={mode === 'scheduled'} onChange={() => setMode('scheduled')} /><span><b>Digitar início e fim</b><small>Horário de Brasília</small></span></label>
+            </div>}
+          </div>
+          {mode === 'queue' && <fieldset className="stack booking-fields" aria-label="Informar minutos">
                 <DateFilter label="Data" min={todayDate || undefined}
                   value={activeQueueDate}
                   onChange={(date) => { setQueueDate(!date || date === todayDate ? '' : date); setMinutes(''); }} />
@@ -258,11 +269,8 @@ export default function GamePage() {
                     </select>}
                 </Field>
                 {mode === 'queue' && !byMinute && !packageMinutes.length && <p className="small muted">Nenhuma duração disponível para entrar na fila.</p>}
-              </fieldset>
-            </div>}
-            {scheduledEnabled && <div className="booking-option">
-              <label className="check"><input type="radio" name="booking-mode" checked={mode === 'scheduled'} onChange={() => setMode('scheduled')} /><span><b>Digitar início e fim</b><small>Horário de Brasília</small></span></label>
-              <fieldset key={mode === 'scheduled' ? 'scheduled-active' : 'scheduled-inactive'} className="stack booking-fields" disabled={mode !== 'scheduled'} aria-label="Digitar início e fim">
+          </fieldset>}
+          {mode === 'scheduled' && <fieldset className="stack booking-fields" aria-label="Digitar início e fim">
                 <div className="booking-dates">
                   <DateFilter label="Data inicial" min={todayDate || undefined} max={todayDate || undefined}
                     disabled={!windows.length}
@@ -289,9 +297,7 @@ export default function GamePage() {
                   {limit.error ? 'Não foi possível consultar a disponibilidade.' : 'Consultando o horário disponível…'}
                 </p>}
                 {mode === 'scheduled' && effectiveLatestEnd > 0 && endLocal && !scheduledValid && <p className="small muted" role="alert">{scheduledMinutes < MINIMUM_BOOKING_MINUTES ? MINIMUM_DURATION_MESSAGE : <>Escolha um fim após o início e até {dateTime(new Date(effectiveLatestEnd).toISOString())}.</>}</p>}
-              </fieldset>
-            </div>}
-          </div>
+          </fieldset>}
           {selectedMinutes > 0 && <div className="card checkout-total" aria-live="polite">
             <div className="spread"><b>{selectedMinutes.toLocaleString('pt-BR')} {selectedMinutes === 1 ? 'minuto' : 'minutos'}</b><strong>{total !== undefined ? moneyWithCents(total) : '—'}</strong></div>
             {rate !== undefined && <span className="small muted">{moneyWithCents(rate)} por minuto</span>}
@@ -301,7 +307,7 @@ export default function GamePage() {
               <dd>{dateTime(quote.starts_at)}</dd>
               <dt><CalendarCheck2 size={18} aria-hidden />Término</dt><dd>{dateTime(quote.ends_at)}</dd>
               {quote.console_name && <><dt><Gamepad2 size={18} aria-hidden />Console</dt><dd>{quote.console_name}</dd></>}
-              <dt><Globe2 size={18} aria-hidden />Fuso da agenda</dt><dd>Horário de Brasília ({quote.timezone || 'America/Fortaleza'})</dd>
+              <dt><Globe2 size={18} aria-hidden />Fuso da agenda</dt><dd>Horário de Brasília</dd>
             </dl>}
             {quote?.available && quote.estimate_notice && <p className="small muted">{quote.estimate_notice}</p>}
           </div>}
@@ -319,8 +325,8 @@ export default function GamePage() {
               />
             )}
             {err && <Alert kind="error">{err}</Alert>}
-            <button className="btn primary block" disabled={busy || !quote?.available || (me?.adult_confirmed === false && !confirmAdult)} onClick={async () => {
-              if (!me) return router.push(`/entrar?proximo=/jogos/${slug}%23reservar`);
+            <button className="btn primary block" disabled={Boolean(me) && (busy || !quote?.available || (me?.adult_confirmed === false && !confirmAdult))} onClick={async () => {
+              if (!me) return router.push('/cadastrar');
               if (!me.email_verified) return router.push('/verificar-email');
               if (me.adult_confirmed === false) {
                 if (!confirmAdult) { setErr('Confirme ter 18 anos ou mais para continuar.'); return; }
@@ -341,7 +347,7 @@ export default function GamePage() {
             }}>
               {busy ? 'Reservando…' : me ? 'Reservar e ir para o pagamento' : 'Entrar para reservar'}
             </button>
-            <p className="small dim">A reserva fica provisória por alguns minutos até o pagamento ser confirmado pelo servidor.</p>
+            <p className="small dim">A reserva fica provisória por alguns minutos até o pagamento ser confirmado.</p>
             {showPolicy && g.cancellation_policy && <PolicyConsent key={g.cancellation_policy.version}
               policy={g.cancellation_policy} action="Reservar e ir para o pagamento" onClose={() => setShowPolicy(false)}
               onConfirm={() => { setShowPolicy(false); void reserve(); }} />}

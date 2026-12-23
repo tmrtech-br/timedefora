@@ -79,7 +79,7 @@ test.describe('Página inicial e navegação', () => {
     await page.goto(`/jogos/${available.slug}#reservar`);
     await selectQueueMinutes(page, 10);
     await page.getByRole('button', { name: 'Entrar para reservar' }).click();
-    await expect(page).toHaveURL(/\/entrar\?proximo=/);
+    await expect(page).toHaveURL(/\/cadastrar/);
     for (const p of ['/minhas-filas', '/sessoes', '/perfil', '/configuracoes']) {
       await page.goto(p);
       await expect(page).toHaveURL(/\/entrar\?proximo=/);

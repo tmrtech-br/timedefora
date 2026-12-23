@@ -8,7 +8,7 @@ async function mockGame(page: Page) {
   await page.route('**/api/**', (route) => {
     const url = new URL(route.request().url());
     const reply = (json: unknown) => route.fulfill({ json });
-    if (url.pathname === '/api/me/session') return reply({ authenticated: false });
+    if (url.pathname === '/api/me/session') return reply({ authenticated: true, user: { id: 'u', username: 'qa', roles: ['client'], email_verified: true, adult_confirmed: true } });
     if (url.pathname === '/api/catalog/games/minimo/quote') {
       if (url.searchParams.has('duration_limit')) return reply({ start_at: url.searchParams.get('start_at'), max_minutes: 60 });
       return reply({ available: true, price_cents: 1000 });
@@ -33,11 +33,11 @@ test('minutos: nove bloqueia a reserva e dez libera', async ({ page }) => {
   await expect(input).toHaveAttribute('min', '10');
   await input.fill('9');
   await expect(page.getByText(MESSAGE)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Entrar para reservar' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Reservar e ir para o pagamento' })).toBeDisabled();
   await input.fill('10');
   await page.clock.runFor(250);
   await expect(page.getByText(MESSAGE)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Entrar para reservar' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Reservar e ir para o pagamento' })).toBeEnabled();
 });
 
 test('início/fim digitados: nove bloqueia a reserva e dez libera', async ({ page }) => {
@@ -50,11 +50,11 @@ test('início/fim digitados: nove bloqueia a reserva e dez libera', async ({ pag
   await expect(end).toHaveAttribute('min', '08:10');
   await end.fill('08:09');
   await expect(page.getByText(MESSAGE)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Entrar para reservar' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Reservar e ir para o pagamento' })).toBeDisabled();
   await end.fill('08:10');
   await page.clock.runFor(250);
   await expect(page.getByText(MESSAGE)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Entrar para reservar' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Reservar e ir para o pagamento' })).toBeEnabled();
 });
 
 test('cadastro do proprietário: mínimo nove não envia, dez salva', async ({ page }) => {
