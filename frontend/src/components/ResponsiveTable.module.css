@@ -23,3 +23,24 @@
   /* lista com limite de itens continua com rolagem própria no celular */
   .cards.cards.cards:global(.table-wrap)[data-limited='true'] { overflow-y: auto; padding-inline-end: 4px; }
 }
+
+/* Card 503 (A6, A7): as mesmas regras, valendo também no tablet. */
+@media (max-width: 1100px) {
+  .tabletCards.tabletCards.tabletCards:global(.table-wrap) { max-height: none; overflow: visible; padding: 0; border: 0; background: none; }
+  .tabletCards.tabletCards table { display: block; min-width: 0; white-space: normal; }
+  .tabletCards.tabletCards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tabletCards.tabletCards tbody { display: grid; gap: 10px; }
+  .tabletCards.tabletCards tbody tr { display: grid; gap: 8px; height: auto; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+  .tabletCards.tabletCards tbody td { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); column-gap: 10px; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .tabletCards.tabletCards tbody td::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 3; color: var(--muted); }
+  .tabletCards.tabletCards tbody td > * { justify-self: start; }
+  .tabletCards.tabletCards tbody td.actions { display: block; margin-top: 4px; }
+  .tabletCards.tabletCards tbody td.actions::before { content: none; }
+  .tabletCards .actions > * { display: flex; width: 100%; }
+  .tabletCards .actions > div > * { flex: 1; }
+  .tabletCards.tabletCards tbody td.actions :global(.btn) { height: 40px; font-size: 13.5px; }
+  .tabletCards .actions > * { flex-wrap: wrap; white-space: normal; }
+  .tabletCards.tabletCards tbody td:empty { display: none; }
+  /* lista com limite de itens continua com rolagem própria no celular */
+  .tabletCards.tabletCards.tabletCards:global(.table-wrap)[data-limited='true'] { overflow-y: auto; padding-inline-end: 4px; }
+}
