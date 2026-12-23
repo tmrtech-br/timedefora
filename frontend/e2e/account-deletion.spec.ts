@@ -37,8 +37,8 @@ test('perfil exige senha, MFA e aceite; exibe protocolo após encerrar acesso', 
   const dialog = page.getByRole('dialog', { name: 'Excluir minha conta' });
   await expect(dialog.getByRole('button', { name: 'Confirmar exclusão e sair' })).toBeDisabled();
   await dialog.getByLabel(/^Senha atual/).fill('SenhaForte123');
-  await dialog.getByLabel(/^Código MFA novo ou código de recuperação/).fill('RECOVERY12');
-  await dialog.getByRole('checkbox').check();
+  await dialog.getByLabel(/^Código de dois fatores ou de recuperação/).fill('RECOVERY12');
+  await dialog.getByRole('switch').check();
   await dialog.getByRole('button', { name: 'Confirmar exclusão e sair' }).click();
   await expect(page).toHaveURL(`/conta-excluida?protocolo=${protocol}`);
   await expect(page.getByText(protocol, { exact: true })).toBeVisible();
@@ -54,13 +54,13 @@ test('409 mostra impedimentos e protocolo; limpa senha/MFA e mantém chave no re
   const dialog = page.getByRole('dialog', { name: 'Excluir minha conta' });
   for (let attempt = 0; attempt < 2; attempt++) {
     await dialog.getByLabel(/^Senha atual/).fill('SenhaForte123');
-    await dialog.getByLabel(/^Código MFA novo ou código de recuperação/).fill(`NEWCODE${attempt}`);
-    await dialog.getByRole('checkbox').check();
+    await dialog.getByLabel(/^Código de dois fatores ou de recuperação/).fill(`NEWCODE${attempt}`);
+    await dialog.getByRole('switch').check();
     await dialog.getByRole('button', { name: attempt ? 'Registrar pedido para acompanhamento' : 'Confirmar exclusão e sair' }).click();
     await expect(dialog.getByText('Há reserva em andamento.', { exact: true })).toBeVisible();
     await expect(dialog.getByText(protocol, { exact: true })).toBeVisible();
     await expect(dialog.getByLabel(/^Senha atual/)).toHaveValue('');
-    await expect(dialog.getByLabel(/^Código MFA novo ou código de recuperação/)).toHaveValue('');
+    await expect(dialog.getByLabel(/^Código de dois fatores ou de recuperação/)).toHaveValue('');
   }
   expect(requests[0].idempotency_key).toBe(requests[1].idempotency_key);
   expect(requests[0].mfa_code).not.toBe(requests[1].mfa_code);

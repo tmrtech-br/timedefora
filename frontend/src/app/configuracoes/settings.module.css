@@ -18,6 +18,7 @@
 @container notification-card (min-width: 440px) {
   .reminders { grid-template-columns: repeat(4, max-content); }
 }
+.always { align-self: center; color: var(--muted); font-size: 13.5px; white-space: nowrap; }
 .request_form { display: grid; gap: 8px; }
 .request_form > button { justify-self: start; }
 .request { overflow-wrap: anywhere; }
