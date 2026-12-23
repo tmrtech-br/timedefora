@@ -32,6 +32,24 @@ test('Sugerir jogo traz os dados do jogo e envia junto', async ({ page }) => {
     description: 'Um robozinho no espaço.', genres: ['Plataforma'], age_rating: 'L' });
 });
 
+// O nome digitado à mão não pode levar os dados do jogo que estava antes na tela.
+for (const [title, expected] of [
+  ['Outro Jogo Qualquer', {}],
+  ['Jogo de Corrida', { description: 'Corrida de carros.', genres: ['Corrida'] }],
+] as const) {
+  test(`Sugerir jogo com o nome digitado "${title}" envia só os dados desse nome`, async ({ page }) => {
+    const posted = await mock(page, { setup: { connection: true, psn: true } });
+    await open(page);
+    await page.getByRole('button', { name: 'Sugerir jogo' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Sugerir jogo instalado' });
+    await expect(dialog.getByText('Um robozinho no espaço.')).toBeVisible();
+    await dialog.getByRole('combobox', { name: /Nome do jogo/ }).fill(title);
+    await dialog.getByRole('button', { name: 'Sugerir jogo' }).click();
+    await expect.poll(() => posted.find((p) => p.path.endsWith('/game-drafts'))?.body).toBeTruthy();
+    expect(posted.find((p) => p.path.endsWith('/game-drafts'))?.body).toEqual({ ...expected, title, cover_url: null, installed_code: 'PPSA01234_00' });
+  });
+}
+
 test('configuração de uso: cartões e aba Conexão só liberam depois do vínculo concluído', async ({ page }) => {
   await mock(page, { app: 'incomplete' });
   await open(page);

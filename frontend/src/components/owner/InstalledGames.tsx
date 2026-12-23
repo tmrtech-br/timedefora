@@ -100,32 +100,42 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
   onClose: () => void; onDone: () => Promise<void> | void;
 }) {
   const { busy, msg, run } = useAction();
-  const [form, setForm] = useState({ title: name ?? '', cover_url: '', game_id: '' });
+  const [fields, setForm] = useState({ title: name ?? '', game_id: '' });
+  // Capa digitada pela pessoa; sem ela vale a capa do jogo achado para o nome atual.
+  const [typedCover, setTypedCover] = useState<string | null>(null);
   const admin = scope === 'admin';
   // Sugestão do proprietário: busca os dados do jogo (capa, descrição...) para a equipe não receber só o nome.
-  const [lookup, setLookup] = useState<{ title: string }>({ title: name ?? '' });
-  const [found, setFound] = useState<{ loading: boolean; data?: Record<string, unknown> }>({ loading: !admin });
+  // Os dados valem apenas para o nome que os trouxe; se o nome mudar, são descartados e buscados de novo.
+  const title = fields.title.trim();
+  const [found, setFound] = useState<{ title: string | null; data?: Record<string, unknown> }>({ title: null });
+  const loading = !admin && found.title !== title;
+  const data = found.title === title ? found.data : undefined;
+  const form = { ...fields, cover_url: typedCover ?? String(data?.cover_url ?? '') };
   useEffect(() => {
-    if (admin) return;
+    if (admin || found.title === title) return;
+    const original = title === (name ?? '').trim();
+    if (!title && !original) { setFound({ title }); return; }
     const controller = new AbortController();
     const query = new URLSearchParams({ source: 'igdb', platform: 'PS5' });
-    if (lookup.title === (name ?? '')) query.set('code', code);
-    if (lookup.title.trim()) query.set('title', lookup.title.trim());
-    setFound({ loading: true });
-    api<TitleMetadataResponse>(`/owner/games/title-metadata?${query}`, { signal: controller.signal }).then((meta) => {
-      if (controller.signal.aborted) return;
-      const data = meta.found ? suggestionMetadata(meta) : undefined;
-      setFound({ loading: false, data });
-      // Nome e capa digitados pela pessoa não são sobrescritos.
-      if (meta.found) setForm((f) => ({ ...f, title: f.title.trim() ? f.title : meta.title ?? '', cover_url: f.cover_url || String(data?.cover_url ?? '') }));
-    }).catch(() => { if (!controller.signal.aborted) setFound({ loading: false }); });
-    return () => controller.abort();
-  }, [admin, code, lookup]);
+    if (original) query.set('code', code);
+    if (title) query.set('title', title);
+    // A primeira busca é imediata; enquanto a pessoa digita, espera uma pausa.
+    const timer = window.setTimeout(() => {
+      api<TitleMetadataResponse>(`/owner/games/title-metadata?${query}`, { signal: controller.signal }).then((meta) => {
+        if (controller.signal.aborted) return;
+        // Sem nome na Sony, o nome vem da busca pelo código.
+        const resolved = title || (meta.found ? meta.title?.trim() ?? '' : '');
+        if (resolved !== title) setForm((f) => ({ ...f, title: resolved }));
+        setFound({ title: resolved, data: meta.found ? suggestionMetadata(meta) : undefined });
+      }).catch(() => { if (!controller.signal.aborted) setFound({ title }); });
+    }, found.title === null ? 0 : 500);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [admin, code, name, title, found.title]);
   const valid = form.game_id !== '' || form.title.trim().length >= 2;
   return <Modal title={admin ? 'Cadastrar jogo instalado' : 'Sugerir jogo instalado'} onClose={onClose} allowEscape>
     <form className="stack" onSubmit={(e) => {
       e.preventDefault();
-      const { path, body } = registerRequest(scope, accountId, consoleId, code, form, found.data);
+      const { path, body } = registerRequest(scope, accountId, consoleId, code, form, data);
       void run(async () => { await post(path, body); await onDone(); onClose(); },
         admin ? 'Jogo cadastrado. Agora vincule e detecte.' : 'Jogo enviado para a equipe revisar.');
     }}>
@@ -140,22 +150,22 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
       {form.game_id === '' && <>
         <Field label="Nome do jogo" help="Nome do jogo como aparece na PlayStation." required><TitleCombobox required maxLength={120} value={form.title}
           onChange={(title) => setForm({ ...form, title })}
-          onSelect={admin ? undefined : ({ title }) => { setForm((f) => ({ ...f, title, cover_url: '' })); setLookup({ title }); }} /></Field>
+          onSelect={admin ? undefined : () => setTypedCover(null)} /></Field>
         <Field label="Capa (URL da imagem, opcional)" help="Endereço de uma imagem da capa."><input type="url" maxLength={500} value={form.cover_url}
-          onChange={(e) => setForm({ ...form, cover_url: e.target.value })} placeholder="https://" /></Field>
+          onChange={(e) => setTypedCover(e.target.value)} placeholder="https://" /></Field>
       </>}
       {!admin && <div className="stack small" style={{ gap: 6 }} role="status" aria-live="polite">
-        {found.loading ? <span className="muted">Buscando os dados do jogo…</span>
-          : !found.data ? <span className="muted">Não achamos os dados deste jogo. Envie o nome: a equipe completa o cadastro.</span>
+        {loading ? <span className="muted">Buscando os dados do jogo…</span>
+          : !data ? <span className="muted">Não achamos os dados deste jogo. Envie o nome: a equipe completa o cadastro.</span>
           : <>
             <strong>Dados encontrados (vão junto com a sugestão)</strong>
             {form.cover_url.startsWith('https://') && <img src={form.cover_url} alt="Capa encontrada" className="installed-pending-cover" referrerPolicy="no-referrer" />}
-            {Boolean(found.data.short_description) && <span>{String(found.data.short_description)}</span>}
-            {Boolean(found.data.description) && <span className="muted">{String(found.data.description)}</span>}
-            {Array.isArray(found.data.genres) && <span className="muted">Gêneros: {(found.data.genres as string[]).join(', ')}</span>}
+            {Boolean(data.short_description) && <span>{String(data.short_description)}</span>}
+            {Boolean(data.description) && <span className="muted">{String(data.description)}</span>}
+            {Array.isArray(data.genres) && <span className="muted">Gêneros: {(data.genres as string[]).join(', ')}</span>}
           </>}
       </div>}
-      <div className="row"><button className="btn primary" disabled={busy || !valid || found.loading && !admin}>{admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>
+      <div className="row"><button className="btn primary" disabled={busy || !valid || loading}>{admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>
         <button type="button" className="btn" onClick={onClose}>Cancelar</button></div>
     </form>
   </Modal>;

@@ -41,9 +41,14 @@ export async function mock(page: Page, opts: Options = {}) {
     if (path === `/owner/consoles/${CONSOLE}/games`) return reply({ games: [], assignments: [], drafts: [{ id: 'g1', title: 'Meu jogo', status: 'draft' }],
       inventory: { result: 'success', psn_account_id: ACCOUNT, captured_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString(),
         games: [], pending: [{ code: 'PPSA01234_00', reason: 'unknown', name: 'Astro Bot' }] } });
-    if (path === '/owner/games/title-metadata') return reply({ found: true, source: 'igdb', title: 'Astro Bot', external_id: '1',
-      short_description: 'Aventura espacial', description: 'Um robozinho no espaço.', cover_url: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co1abc.jpg',
-      genres: ['Plataforma'], age_rating: 'L', release_date: '2024-09-06' });
+    if (path === '/owner/games/title-metadata') {
+      const title = new URL(req.url()).searchParams.get('title');
+      if (title === 'Jogo de Corrida') return reply({ found: true, source: 'igdb', title, external_id: '2', description: 'Corrida de carros.', genres: ['Corrida'] });
+      if (title !== 'Astro Bot') return reply({ found: false });
+      return reply({ found: true, source: 'igdb', title: 'Astro Bot', external_id: '1',
+        short_description: 'Aventura espacial', description: 'Um robozinho no espaço.', cover_url: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co1abc.jpg',
+        genres: ['Plataforma'], age_rating: 'L', release_date: '2024-09-06' });
+    }
     if (path === `/owner/consoles/${CONSOLE}/launch-scripts`) return reply({ console: { id: CONSOLE, name: 'Console Teste', platform_code: 'PS5' }, games: [], agent_ready: true, buttons: [], psn_online_id: null });
     if (path === `/owner/consoles/${CONSOLE}/availability`) return reply(null);
     if (path === '/games/title-suggestions') return reply({ titles: [], total: 0, has_more: false });
