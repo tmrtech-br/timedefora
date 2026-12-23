@@ -359,7 +359,7 @@ export function Support() {
         <input className="btn" aria-label="Buscar chamados" placeholder="Assunto, usuário ou ID" value={query} onChange={(e) => { setQuery(e.target.value); if (e.target.value.trim()) setStatus(''); }} />
       </div>
       <section className="card"><h2>Chamados de suporte</h2><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Assunto', (r) => (
-        <div><a className="link-purple" href={`/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
+        <div><a className="link-purple" href={`/admin/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
           {Boolean(r.hidden_by_user_at) && <div className="small muted">Removido da lista pelo usuário em {dateTime(String(r.hidden_by_user_at))}</div>}</div>
       )], ['Usuário', (r) => String(r.username)], ['Categoria', (r) => TICKET_CATEGORY[String(r.category)] ?? 'Outra'],
         ['Prioridade', (r) => TICKET_PRIORITY[String(r.priority)] ?? '—'], ['Atualizado', (r) => dateTime(String(r.updated_at))],

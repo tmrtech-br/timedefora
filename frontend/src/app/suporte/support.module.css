@@ -123,3 +123,8 @@
   .remove { width: 44px; height: 44px; }
   .dialogButton:global(.btn) { height: 44px; }
 }
+
+/* Card 503 (A10): dados do cliente na tela do chamado no painel. */
+.client { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; }
+.client dt { color: var(--muted); }
+.client dd { margin: 0; overflow-wrap: anywhere; }
