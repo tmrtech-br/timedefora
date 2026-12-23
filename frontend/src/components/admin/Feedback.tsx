@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import Stars from '@/components/Stars';
-import { Switch } from '@/components/ui';
+import { Field, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { ApiError, patch } from '@/lib/api';
 import { toast } from '@/components/Toaster';
@@ -88,10 +88,10 @@ export default function Feedback() {
         </ul>
       </section>
       <div className="row">
-        <select className="btn" aria-label="Filtrar por nota" value={rating} onChange={(e) => setRating(e.target.value)}>
+        <Field label="Filtrar por nota"><select value={rating} onChange={(e) => setRating(e.target.value)}>
           <option value="">Todas as notas</option>
           {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} {n === 1 ? 'estrela' : 'estrelas'}</option>)}
-        </select>
+        </select></Field>
         <Switch label="Somente com comentário" checked={withComment} onChange={setWithComment} />
       </div>
       <section className="card"><h2>Avaliações recebidas</h2>

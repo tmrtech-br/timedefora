@@ -354,8 +354,8 @@ export function Support() {
       <AdminHeader eyebrow="Atendimento" title="Suporte" />
       {msg}
       <div className="row">
-        <select className="btn" aria-label="Status do chamado" value={status} onChange={(e) => setStatus(e.target.value)}><option value="open">Abertos</option><option value="in_progress">Em andamento</option><option value="resolved">Resolvidos</option><option value="closed">Fechados</option><option value="">Todos</option></select>
-        <input className="btn" aria-label="Buscar chamados" placeholder="Assunto, usuário ou ID" value={query} onChange={(e) => { setQuery(e.target.value); if (e.target.value.trim()) setStatus(''); }} />
+        <Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="open">Abertos</option><option value="in_progress">Em andamento</option><option value="resolved">Resolvidos</option><option value="closed">Fechados</option><option value="">Todos</option></select></Field>
+        <Field label="Buscar chamados"><input type="search" placeholder="Assunto, usuário ou ID" value={query} onChange={(e) => { setQuery(e.target.value); if (e.target.value.trim()) setStatus(''); }} /></Field>
       </div>
       <section className="card"><h2>Chamados de suporte</h2><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Assunto', (r) => (
         <div><a className="link-purple" href={`/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
