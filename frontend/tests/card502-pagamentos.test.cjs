@@ -1,0 +1,9 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8');
+const page = () => read('app/pagamentos/page.tsx');
+
+test('R32: cartões no tablet', () => assert.match(read('app/pagamentos/payments.module.css'), /min-width: 701px\) and \(max-width: 1100px/));
