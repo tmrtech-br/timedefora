@@ -42,9 +42,14 @@ async function mock(page: Page, opts: Options = {}) {
     if (path === `/owner/consoles/${CONSOLE}/games`) return reply({ games: [], assignments: [], drafts: [{ id: 'g1', title: 'Meu jogo', status: 'draft' }],
       inventory: { result: 'success', psn_account_id: ACCOUNT, captured_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString(),
         games: [], pending: [{ code: 'PPSA01234_00', reason: 'unknown', name: 'Astro Bot' }] } });
-    if (path === '/owner/games/title-metadata') return reply({ found: true, source: 'igdb', title: 'Astro Bot', external_id: '1',
-      short_description: 'Aventura espacial', description: 'Um robozinho no espaço.', cover_url: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co1abc.jpg',
-      genres: ['Plataforma'], age_rating: 'L', release_date: '2024-09-06' });
+    if (path === '/owner/games/title-metadata') {
+      const title = new URL(req.url()).searchParams.get('title');
+      if (title === 'Jogo de Corrida') return reply({ found: true, source: 'igdb', title, external_id: '2', description: 'Corrida de carros.', genres: ['Corrida'] });
+      if (title !== 'Astro Bot') return reply({ found: false });
+      return reply({ found: true, source: 'igdb', title: 'Astro Bot', external_id: '1',
+        short_description: 'Aventura espacial', description: 'Um robozinho no espaço.', cover_url: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co1abc.jpg',
+        genres: ['Plataforma'], age_rating: 'L', release_date: '2024-09-06' });
+    }
     if (path === `/owner/consoles/${CONSOLE}/launch-scripts`) return reply({ console: { id: CONSOLE, name: 'Console Teste', platform_code: 'PS5' }, games: [], agent_ready: true, buttons: [], psn_online_id: null });
     if (path === '/games/title-suggestions') return reply({ titles: [], total: 0, has_more: false });
     return reply([]);
@@ -90,6 +95,24 @@ test('Sugerir jogo traz os dados do jogo e envia junto', async ({ page }) => {
     title: 'Astro Bot', installed_code: 'PPSA01234_00', cover_url: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co1abc.jpg',
     description: 'Um robozinho no espaço.', genres: ['Plataforma'], age_rating: 'L' });
 });
+
+// O nome digitado à mão não pode levar os dados do jogo que estava antes na tela.
+for (const [title, expected] of [
+  ['Outro Jogo Qualquer', {}],
+  ['Jogo de Corrida', { description: 'Corrida de carros.', genres: ['Corrida'] }],
+] as const) {
+  test(`Sugerir jogo com o nome digitado "${title}" envia só os dados desse nome`, async ({ page }) => {
+    const posted = await mock(page, { setup: { connection: true, psn: true } });
+    await open(page);
+    await page.getByRole('button', { name: 'Sugerir jogo' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Sugerir jogo instalado' });
+    await expect(dialog.getByText('Um robozinho no espaço.')).toBeVisible();
+    await dialog.getByRole('combobox', { name: /Nome do jogo/ }).fill(title);
+    await dialog.getByRole('button', { name: 'Sugerir jogo' }).click();
+    await expect.poll(() => posted.find((p) => p.path.endsWith('/game-drafts'))?.body).toBeTruthy();
+    expect(posted.find((p) => p.path.endsWith('/game-drafts'))?.body).toEqual({ ...expected, title, cover_url: null, installed_code: 'PPSA01234_00' });
+  });
+}
 
 test('configuração de uso: cartões e aba Conexão só liberam depois do vínculo concluído', async ({ page }) => {
   await mock(page, { app: 'incomplete' });
