@@ -28,9 +28,11 @@ type OverlayProps = {
   stalledMessage?: string;
   /** Onde conferir o resultado depois da liberação; `null` quando não há página para isso. */
   stalledHref?: string | null;
+  /** Nível 3: avisa quando a tela é liberada, para fechar a janela que cobriria o aviso. */
+  onStalled?: () => void;
 };
 
-export function BusyOverlay({ active, level, title, message, onCancel, stalledHref = '/sessoes',
+export function BusyOverlay({ active, level, title, message, onCancel, onStalled, stalledHref = '/sessoes',
   stalledMessage = 'O pedido continua em andamento. Confira em Minhas sessões antes de tentar de novo.' }: OverlayProps) {
   const { visible, slow, stalled } = useBusy(active);
   const blocking = level === 3 && visible && !stalled;
@@ -41,6 +43,8 @@ export function BusyOverlay({ active, level, title, message, onCancel, stalledHr
     window.addEventListener('keydown', block, true);
     return () => window.removeEventListener('keydown', block, true);
   }, [blocking]);
+  const released = level === 3 && stalled;
+  useEffect(() => { if (released) onStalled?.(); }, [released, onStalled]);
 
   if (!visible) return level === 2 ? <div role="status" /> : null;
 

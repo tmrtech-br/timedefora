@@ -586,9 +586,12 @@ function Player() {
             {inputAllowed && <button type="button" className="play-rail-button" aria-label="Options (Start)" onClick={() => { send({ type: 'button', name: 'options', pressed: true }); window.setTimeout(() => send({ type: 'button', name: 'options', pressed: false }), 150); screen.current?.focus(); }}><Menu size={22} aria-hidden /><span>Options (Start)</span></button>}
             <button className={`play-rail-button${side === 'support' ? ' active' : ''}`} onClick={() => setSide(side === 'support' ? null : 'support')} aria-expanded={side === 'support'} aria-label={unread > 0 && side !== 'support' ? `Suporte, ${unread} resposta(s) nova(s)` : 'Suporte'}><Headphones size={22} aria-hidden /><span>Suporte</span>{unread > 0 && side !== 'support' && <i className="badge-dot" aria-hidden>{unread}</i>}</button>
             <button className="play-rail-button" aria-label="Sair (posso voltar)" onClick={async () => { await post(`/sessions/${sessionId}/disconnect`); setToken(null); router.push('/sessoes'); }}><Unplug size={22} aria-hidden /><span>Sair (posso voltar)</span></button>
-            <button className="play-rail-button end" aria-label="Encerrar sessão" onClick={() => setConfirmEnd(true)}><Power size={22} aria-hidden /><span>Encerrar sessão</span></button>
+            <button className="play-rail-button end" aria-label="Encerrar sessão" disabled={ending} onClick={() => setConfirmEnd(true)}><Power size={22} aria-hidden /><span>Encerrar sessão</span></button>
           </div>
           <div className={`play-area${side ? ' with-support' : ''}${isMobile ? ' touch-device' : ''}${mobileFull ? ' mobile-full' : ''}`} ref={area}>
+            {/* Dentro da área de jogo para aparecer também em tela cheia; fora da janela de confirmação para valer o mínimo de 500 ms. */}
+            <BusyOverlay active={ending} level={3} title="Encerrando sessão" message="Encerrando a sessão e liberando o controle…"
+              onStalled={() => setConfirmEnd(false)} />
             {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
             {mobileFull && forcedLeft === null && <SessionClock secondsLeft={left} ended={ended} compact />}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
@@ -697,8 +700,6 @@ function Player() {
             </div>
           </div>
         </Modal>)}
-      {/* Fora da janela de confirmação: o mínimo de 500 ms vale mesmo quando ela fecha. */}
-      <BusyOverlay active={ending} level={3} title="Encerrando sessão" message="Encerrando a sessão e liberando o controle…" />
     </div>
   );
 }

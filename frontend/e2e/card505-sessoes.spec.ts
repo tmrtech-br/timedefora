@@ -192,3 +192,20 @@ test('card 506: encerrar sessão bloqueia a tela até a resposta e envia uma vez
   await expect(confirm).toBeVisible();
   expect(sent).toBe(1);
 });
+
+test('card 506: encerrar sem resposta libera a tela com o aviso à frente e sem segundo envio', async ({ page }) => {
+  await page.clock.install();
+  await openPlayer(page);
+  let sent = 0;
+  await page.route('**/api/sessions/jogo/end', () => { sent += 1; });
+  await page.getByRole('button', { name: 'Encerrar sessão', exact: true }).first().click();
+  const confirm = page.getByRole('dialog', { name: 'Encerrar a sessão agora?' });
+  await confirm.getByRole('button', { name: 'Encerrar sessão' }).click();
+  await page.clock.runFor(31_000);
+  await expect(confirm).toBeHidden();
+  const link = page.locator('.play-area').getByRole('link', { name: 'Ver minhas sessões' });
+  await expect(link).toBeVisible();
+  await link.click({ trial: true });   // falha se algo estiver na frente
+  await expect(page.getByRole('button', { name: 'Encerrar sessão', exact: true }).first()).toBeDisabled();
+  expect(sent).toBe(1);
+});
