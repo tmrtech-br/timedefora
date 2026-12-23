@@ -14,3 +14,9 @@ test('S2: filtro de console vem das plataformas ativas', () => {
   assert.doesNotMatch(page(), /<option value="xbox">|<option value="nintendo">/);
   assert.match(page(), /filters\?\.platforms\.map\(\(p\) => p\.family\)/);
 });
+
+test('L3: filtros num painel no celular, com Limpar', () => {
+  assert.match(page(), /className="btn filters-toggle" aria-expanded=\{panel\}/);
+  assert.match(page(), />Limpar<\/button>/);
+  assert.match(read('app/design.css'), /\.catalog-filters:not\(\.open\) \.field:not\(\.catalog-search\) \{ display: none; \}/);
+});

@@ -1,7 +1,7 @@
 'use client';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Search, SlidersHorizontal } from 'lucide-react';
 import GameCard from '@/components/GameCard';
 import { Empty, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
 import { toast } from '@/components/Toaster';
@@ -33,6 +33,7 @@ function Catalog() {
   const [owner, setOwner] = useState(sp.get('proprietario') || '');
   const [sort, setSort] = useState(sp.get('ordem') || 'popularity');
   const [debounced, setDebounced] = useState(q);
+  const [panel, setPanel] = useState(false);
   useEffect(() => { const t = setTimeout(() => setDebounced(q), 300); return () => clearTimeout(t); }, [q]);
   const qs = useMemo(() => {
     const p = new URLSearchParams();
@@ -57,6 +58,8 @@ function Catalog() {
   const data = games.data ?? lastLists.get(qs) ?? null;
   const filters = useApi<Filters>('/catalog/filters').data;
   const favs = useApi<string[]>(me ? '/me/favorites' : null);
+  const active = [platform, genre, availability, owner].filter(Boolean).length + (sort !== 'popularity' ? 1 : 0);
+  function clearFilters() { setQ(''); setDebounced(''); setPlatform(''); setGenre(''); setAvailability(''); setOwner(''); setSort('popularity'); }
   async function toggleFav(id: string) {
     if (!me) return router.push('/entrar?proximo=/jogos');
     const on = favs.data?.includes(id);
@@ -71,10 +74,12 @@ function Catalog() {
   return (
     <>
       <PageHeader title="Catálogo de jogos" subtitle="Disponibilidade, filas e estimativas calculadas em tempo real pelo servidor." />
-      <div className="row catalog-filters">
+      <div className={`row catalog-filters${panel ? ' open' : ''}`}>
         <label className="field catalog-search"><span className="sr-only">Buscar</span>
           <div style={{ position: 'relative' }}><Search size={17} style={{ position: 'absolute', left: 12, top: 12 }} aria-hidden />
             <input style={{ paddingLeft: 38, width: '100%' }} placeholder="Buscar jogos ou gêneros…" value={q} onChange={(e) => setQ(e.target.value)} /></div></label>
+        <button type="button" className="btn filters-toggle" aria-expanded={panel} onClick={() => setPanel((v) => !v)}>
+          <SlidersHorizontal size={17} aria-hidden />Filtros{active > 0 && ` (${active})`}</button>
         <label className="field"><span className="sr-only">Console</span><select value={platform} onChange={(e) => setPlatform(e.target.value)}>
           <option value="">Consoles</option>{[...new Set(filters?.platforms.map((p) => p.family))].map((f) => <option key={f} value={f}>{FAMILY[f] || f}</option>)}</select></label>
         <label className="field"><span className="sr-only">Gênero</span><select value={genre} onChange={(e) => setGenre(e.target.value)}>
@@ -85,6 +90,7 @@ function Catalog() {
           <option value="">Todos os proprietários</option>{[...new Set(filters?.owners)].map((o) => <option key={o} value={o}>{o}</option>)}</select></label>
         <label className="field"><span className="sr-only">Ordenar</span><select value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="popularity">Mais populares</option><option value="price">Menor preço</option><option value="title">Nome</option><option value="release">Lançamentos</option></select></label>
+        {(active > 0 || q) && <button type="button" className="btn filters-clear" onClick={clearFilters}>Limpar</button>}
       </div>
       <ErrorBox error={error} onRetry={reload} />
       {loading && !data && !error ? <div className="games-grid" style={{ marginLeft: 0 }}>{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} h={182} />)}</div>
