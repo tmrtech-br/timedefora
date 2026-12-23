@@ -276,3 +276,28 @@ for (const mode of ['minutos', 'pacotes'] as const) {
     });
   }
 }
+
+// Revisão do PR 709: com a coluna "Quem está jogando" (como em produção) o cartão é mais estreito e o cupom descia sozinho.
+for (const width of [1400, 1440, 1450, 1920]) {
+  test(`${width}px: início e fim com a coluna ao lado mantém o cupom na linha das datas`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const availability = { ...game.availability, server_time: at(0), consoles: game.availability.consoles.map((c) => ({ ...c, now_status: STATES.free })) };
+    await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+      if (path !== '/api/catalog/games/jogo-qa') return false;
+      await route.fulfill({ json: { ...game, availability, public_stream: null } }); return true;
+    });
+    await page.goto('/jogos/jogo-qa');
+    await expect(page.locator('#reservar + *')).toBeVisible();
+    await page.getByRole('radio', { name: /Digitar início e fim/ }).check();
+    const scheduled = page.getByRole('group', { name: 'Digitar início e fim' });
+    const coupon = (await page.locator('#reservar .field', { hasText: 'Cupom (opcional)' }).locator('input').boundingBox())!;
+    const first = (await scheduled.locator('.date-input').first().boundingBox())!;
+    const line = (await page.locator('.booking-line').boundingBox())!;
+    expect(Math.abs(coupon.y - first.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(coupon.x + coupon.width - (line.x + line.width))).toBeLessThanOrEqual(1);
+    const dateInput = scheduled.getByLabel('Data inicial', { exact: true });
+    await dateInput.evaluate((el: HTMLInputElement) => { el.value = '28/08/2088'; });
+    expect(await dateInput.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await shot(page, `inicio-fim-coluna-${width}`);
+  });
+}

@@ -899,7 +899,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .booking-chips { grid-column: 1; grid-row: 4; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .booking-chips > .btn { height: auto; min-width: 44px; padding-inline: 6px; font-size: 12px; }
 .booking-chips > .btn[aria-pressed='true'] { background: color-mix(in srgb, var(--purple) 32%, transparent); border-color: var(--purple); }
-.booking-scheduled { flex: 4 1 500px; }
+.booking-scheduled { flex: 4 1 470px; }
 .booking-scheduled > p { margin: 0; }
 @container booking (min-width: 590px) {
   .booking-minutes { margin-inline: auto; }
