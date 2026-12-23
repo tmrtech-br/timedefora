@@ -357,12 +357,17 @@ export function useDelete() {
   return { remove, dialog };
 }
 
-export function NewRecord({ title, children, editingTitle, onClose, wide = false }: { title: string; editingTitle?: string; onClose?: () => void; wide?: boolean; children: (close: () => void) => React.ReactNode }) {
+export function NewRecord({ title, children, editingTitle, onClose, wide = false, intro }: { title: string; editingTitle?: string; onClose?: () => void; wide?: boolean; children: (close: () => void) => React.ReactNode;
+  /** Janela exibida a cada "Novo cadastro", antes do formulário. */
+  intro?: (accept: () => void, cancel: () => void) => React.ReactNode }) {
   const [open, setOpen] = useState(false);
-  const close = () => { setOpen(false); onClose?.(); };
+  const [accepted, setAccepted] = useState(false);
+  const close = () => { setOpen(false); setAccepted(false); onClose?.(); };
   return <>
     <div><button type="button" className="btn" onClick={() => setOpen(true)}>Novo cadastro</button></div>
-    {(open || editingTitle) && <Modal title={editingTitle ?? title} onClose={close} compact={!wide}><div className="stack">{children(close)}</div></Modal>}
+    {open && !editingTitle && intro && !accepted
+      ? intro(() => setAccepted(true), close)
+      : (open || editingTitle) && <Modal title={editingTitle ?? title} onClose={close} compact={!wide}><div className="stack">{children(close)}</div></Modal>}
   </>;
 }
 
