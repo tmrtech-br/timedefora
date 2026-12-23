@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import Stars from '@/components/Stars';
-import { Switch } from '@/components/ui';
+import { Field, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { ApiError, patch } from '@/lib/api';
 import { toast } from '@/components/Toaster';
@@ -13,7 +13,7 @@ import styles from './feedback.module.css';
 type Item = {
   id: string; rating: number; comment: string; created_at: string; hidden_at: string | null; hidden_reason: string;
   username: string; game: string; console: string;
-  reservation_code: string; end_reason: string | null; seconds_used: number; input_device: string;
+  reservation_code: string; end_reason: string | null; seconds_used: number; input_device: string | null;
 };
 type Report = {
   summary: { total: number; average: number | null; with_comment: number; by_rating: Record<string, number> };
@@ -25,7 +25,7 @@ const DEVICE: Record<string, string> = { gamepad: 'Controle', keyboard_mouse: 'T
 
 const VISIBLE_LIMIT = 5;
 
-const matchInfo = (r: Item) => `${END[r.end_reason ?? ''] ?? 'Encerrada'} · ${duration(r.seconds_used)} jogados · ${DEVICE[r.input_device] ?? r.input_device}`;
+const matchInfo = (r: Item) => `${END[r.end_reason ?? ''] ?? 'Encerrada'} · ${duration(r.seconds_used)} jogados${r.input_device ? ` · ${DEVICE[r.input_device] ?? r.input_device}` : ''}`;
 
 export default function Feedback() {
   const [rating, setRating] = useState('');
@@ -88,10 +88,10 @@ export default function Feedback() {
         </ul>
       </section>
       <div className="row">
-        <select className="btn" aria-label="Filtrar por nota" value={rating} onChange={(e) => setRating(e.target.value)}>
+        <Field label="Filtrar por nota"><select value={rating} onChange={(e) => setRating(e.target.value)}>
           <option value="">Todas as notas</option>
           {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} {n === 1 ? 'estrela' : 'estrelas'}</option>)}
-        </select>
+        </select></Field>
         <Switch label="Somente com comentário" checked={withComment} onChange={setWithComment} />
       </div>
       <section className="card"><h2>Avaliações recebidas</h2>

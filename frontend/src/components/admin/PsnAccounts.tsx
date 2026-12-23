@@ -32,6 +32,7 @@ type LanPs4 = { address: string; state: string; host_name: string | null };
 type Ps4Diagnostic = { duid: string; message: string };
 
 const STATUS = { pending: 'Pendente', linked: 'Vinculada', expired: 'Expirada', error: 'Erro', disabled: 'Desvinculada' };
+const STATUS_TONE: Record<string, string> = { linked: 'green', expired: 'amber', error: 'red' };
 const FILTERS = { search: '', agent: '', status: '', platform: '' };
 
 function AccountActions({ account, initialPlatform, canImport, onChange, onClose }: {
@@ -336,7 +337,7 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
             {a.app_link_cleanup_pending && <div className="small muted">Limpeza no agente pendente</div>}</> : '—'] as [string, (a: Account) => ReactNode]] : []),
           ['Consulta PS5', (a) => a.platforms?.includes('PS5')
             ? <StatusPill status={a.ps5_queried ? 'ok' : 'pending'} map={{ ok: 'Concluída', pending: 'Pendente' }} tone={a.ps5_queried ? 'green' : 'amber'} /> : '—'],
-          ['Estado', (a) => <div className="stack"><StatusPill status={a.status} map={STATUS} />
+          ['Estado', (a) => <div className="stack"><StatusPill status={a.status} map={STATUS} tone={STATUS_TONE[a.status]} />
             {a.agent_action && <Alert inline kind="warn">Aguardando confirmação do agente.
               Retome {a.agent_action === 'delete' ? 'a exclusão' : a.agent_action === 'disabled' ? 'a desvinculação' : 'a reativação'}.
               Confira a conexão do PC se o agente estiver indisponível.</Alert>}</div>],

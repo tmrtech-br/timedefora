@@ -62,8 +62,10 @@ type Rate = { min_minutes: number; max_minutes: number; rate_unit: 'minute' | 'h
 const DEFAULT_RATE: Rate = { min_minutes: 10, max_minutes: 120, rate_unit: 'minute', rate_cents: 100 };
 const sessionCost = (rate: Rate, minutes: number) => Math.round(rate.rate_unit === 'hour' ? rate.rate_cents * minutes / 60 : rate.rate_cents * minutes);
 
-function Price({ consoleId, value, pending, locked, approved, onSaved }: {
+function Price({ consoleId, value, pending, locked, approved, onSaved, footer }: {
   consoleId: string; value: Rate | null; pending?: Rate; locked: boolean; approved: boolean; onSaved: () => void;
+  /** Botão de avançar da etapa; some enquanto o preço está em edição (um botão principal por vez, card 503 O6). */
+  footer?: React.ReactNode;
 }) {
   const shown = pending ? { ...pending, paused: value?.paused } : value;
   const [rate, setRate] = useDraftValue<Rate>('rate', value ?? DEFAULT_RATE);
@@ -115,6 +117,7 @@ function Price({ consoleId, value, pending, locked, approved, onSaved }: {
       <div className="row"><button className="btn primary" disabled={busy || locked}>Salvar preço</button>
         {value && <button type="button" className="btn" onClick={() => setEditing(false)}>Cancelar</button>}</div>
     </form>}
+    {footer && (!editing || locked) && <div className="owner-step-actions">{footer}</div>}
   </div>;
 }
 
@@ -123,8 +126,7 @@ export function OwnerPrice({ console: current, onReviewChange, actions }: { cons
   return <div className="card stack">
     {rate.loading ? <Loading /> : rate.error ? <ErrorBox error={rate.error} onRetry={rate.reload} /> :
       <Price consoleId={current.id} value={rate.data} pending={current.pending?.rate as Rate | undefined} locked={current.review_status === 'submitted'}
-        approved={!!current.approved_at} onSaved={() => { void rate.reload(); onReviewChange(); }} />}
-    {actions && <div className="owner-step-actions">{actions}</div>}
+        approved={!!current.approved_at} footer={actions} onSaved={() => { void rate.reload(); onReviewChange(); }} />}
   </div>;
 }
 

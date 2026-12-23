@@ -72,7 +72,9 @@ export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows: so
   /** A8: coluna com terceiro item (o campo) pode ser ordenada quando há `onSort`; `sort` ordena as linhas
    *  aqui mesmo, a não ser que o servidor já as entregue em ordem (`onSort.server`). */
   sort?: GridSort; onSort?: ((next: GridSort) => void) & { server?: boolean };
-  rows: T[] | null; cols: [string, (r: T) => React.ReactNode, string?][]; empty?: string; error?: string; limit?: number; mobileCards?: boolean }) {
+  rows: T[] | null; cols: [string, (r: T) => React.ReactNode, string?][]; empty?: string; error?: string; limit?: number;
+  /** 'tablet': vira cartões também no tablet (card 503, A6 e A7). */
+  mobileCards?: boolean | 'tablet' }) {
   const viewport = useRef<HTMLDivElement>(null);
   const rows = source && sort && !onSort?.server ? sortRows(source, sort) : source;
   const sortable = onSort ? cols.filter((c) => c[2]) : [];
@@ -99,13 +101,13 @@ export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows: so
   if (!rows) return <div className="skeleton" role="status" aria-label="Carregando registros" style={{ height: 120 }} />;
   if (!rows.length) return <div className="empty">{empty}</div>;
   return (<>
-    {sortable.length > 0 && <div className={`grid-sort${String(mobileCards) === 'tablet' ? ' tablet' : ''}`}>
+    {sortable.length > 0 && <div className={`grid-sort${mobileCards === 'tablet' ? ' tablet' : ''}`}>
       <label className="field">Ordenar por<select aria-label="Ordenar por" value={sort ? `${sort.key}:${sort.direction}` : ''} onChange={(e) => { const [key, direction] = e.target.value.split(':'); onSort?.({ key, direction: direction as GridSort['direction'] }); }}>
         {!sort && <option value="">Padrão</option>}
         {sortable.flatMap(([h, , key]) => [<option key={`${key}:asc`} value={`${key}:asc`}>{h} (crescente)</option>, <option key={`${key}:desc`} value={`${key}:desc`}>{h} (decrescente)</option>])}
       </select></label>
     </div>}
-    <div className={`table-wrap scrollable-grid${mobileCards ? ` ${cards.cards}` : ''}`} data-limited={rows.length > limit} ref={viewport} tabIndex={rows.length > limit ? 0 : undefined} aria-label={rows.length > limit ? 'Tabela com rolagem' : undefined}><table className="table" role="table"><thead><tr>{cols.map(([h, , key]) => <th key={h} aria-sort={key && sort?.key === key ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}>{key && onSort
+    <div className={`table-wrap scrollable-grid${mobileCards ? ` ${mobileCards === 'tablet' ? cards.tabletCards : cards.cards}` : ''}`} data-limited={rows.length > limit} ref={viewport} tabIndex={rows.length > limit ? 0 : undefined} aria-label={rows.length > limit ? 'Tabela com rolagem' : undefined}><table className="table" role="table"><thead><tr>{cols.map(([h, , key]) => <th key={h} aria-sort={key && sort?.key === key ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}>{key && onSort
         ? <button type="button" className="grid-sort-head" onClick={() => choose(key)}>{h}<span aria-hidden="true">{sort?.key === key ? (sort.direction === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</span></button>
         : h || <span className="sr-only">Ações</span>}</th>)}</tr></thead>
       <tbody>{rows.map((r, i) => <tr key={String(r.id ?? i)} role="row">{cols.map(([h, f]) => {
@@ -137,6 +139,8 @@ export type DropdownActionItem = {
   id: string;
   label: string;
   disabled?: boolean;
+  /** Ação destrutiva: separada das demais por uma linha. */
+  danger?: boolean;
 } & ({ execute: () => void | Promise<unknown>; href?: never; target?: never; rel?: never }
   | { href: string; execute?: never; target?: string; rel?: string });
 
@@ -266,7 +270,7 @@ export function DropdownActions({ actions, disabled, loading = false, loadingLab
         setPosition(null);
         (next ?? trigger.current)?.focus({ preventScroll: true });
       }
-    }}>{actions.map((action) => action.href ? <a key={action.id} role="menuitem" href={action.disabled ? undefined : action.href} target={action.target} rel={action.rel} aria-disabled={action.disabled || undefined} onClick={(event) => { if (action.disabled) event.preventDefault(); else setPosition(null); }}>{action.label}</a> : <button key={action.id} type="button" role="menuitem" disabled={action.disabled} onClick={() => execute(action)}>{action.label}</button>)}</div>, trigger.current?.closest('dialog[open]') ?? document.body)}
+    }}>{actions.map((action) => action.href ? <a key={action.id} role="menuitem" href={action.disabled ? undefined : action.href} target={action.target} rel={action.rel} aria-disabled={action.disabled || undefined} onClick={(event) => { if (action.disabled) event.preventDefault(); else setPosition(null); }}>{action.label}</a> : <button key={action.id} type="button" role="menuitem" className={action.danger ? 'menu-danger' : undefined} disabled={action.disabled} onClick={() => execute(action)}>{action.label}</button>)}</div>, trigger.current?.closest('dialog[open]') ?? document.body)}
   </div>;
 }
 

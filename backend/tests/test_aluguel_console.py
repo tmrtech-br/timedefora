@@ -260,6 +260,7 @@ def test_adesao_exige_todas_as_clausulas_e_senha(world):
     api = login(user)
     terms = api.get('/owner/program-terms').json()
     assert terms['is_owner'] is False and len(terms['sections']) >= 8
+    assert terms['previously_accepted'] is False
     assert '{parcela_proprietario}' not in terms['body'] and '30%' in terms['body'] and '70%' in terms['body']
     body = {'policy_version_id': terms['id'], 'text_hash': terms['text_hash'],
             'accepted_sections': list(range(len(terms['sections']) - 1)), 'password': user['password']}
@@ -270,7 +271,7 @@ def test_adesao_exige_todas_as_clausulas_e_senha(world):
     assert api.post('/owner/self-enroll', json=body).status_code == 200
     assert 'owner' in api.get('/me').json()['roles']
     after = api.get('/owner/program-terms').json()
-    assert after['is_owner'] and after['accepted_at']
+    assert after['is_owner'] and after['accepted_at'] and after['previously_accepted']
     assert api.get('/owner/consoles').status_code == 200
     with tx() as conn:
         acc = conn.execute("select details from policy_acceptances where context='owner_enrollment' and user_id=%s", (user['id'],)).fetchone()

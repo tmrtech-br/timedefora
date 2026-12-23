@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import { connection } from 'next/server';
 import '@fontsource/poppins/latin-400.css';
 import '@fontsource/poppins/latin-500.css';
@@ -16,6 +17,7 @@ import AppShell from '@/components/AppShell';
 import ChunkRecovery from '@/components/ChunkRecovery';
 import AiAssistant from '@/components/AiAssistant';
 import { AuthProvider } from '@/lib/auth';
+import { TEST_MODE_SCRIPT } from '@/lib/testMode';
 
 const nonceEnabled = process.env.CSP_REPORT_ONLY_NONCE === '1';
 
@@ -34,8 +36,10 @@ export const viewport: Viewport = { themeColor: '#101015', width: 'device-width'
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   // Opt-in builds require per-request nonces; default builds stay cacheable.
   if (nonceEnabled) await connection();
+  const nonce = nonceEnabled ? (await headers()).get('content-security-policy')?.match(/'nonce-([^']+)'/)?.[1] : undefined;
   return (
-    <html lang="pt-BR">
+    <html lang="pt-BR" suppressHydrationWarning>
+      <head><script nonce={nonce} dangerouslySetInnerHTML={{ __html: TEST_MODE_SCRIPT }} /></head>
       <body>
         <ChunkRecovery />
         <AuthProvider>

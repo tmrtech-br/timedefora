@@ -121,7 +121,7 @@ function Guard({ children }: { children: React.ReactNode }) {
     const accessibleLabel = showBadge ? `${label} (${approvalCountLabel})` : label;
     return <Link key={k} href={href} aria-current={path === href ? 'page' : undefined} onClick={() => setMobileOpen(false)}
       aria-label={accessibleLabel}
-      className={`${styles.navLink} ${path === href ? 'on' : ''} ${PINNED.includes(k) ? 'menu-highlight' : ''}`}>
+      className={`${styles.navLink} ${path === href ? 'on' : ''}`}>
       <Icon size={17} aria-hidden /><span className="admin-nav-label">{label}</span>
       {showBadge && <span className={styles.badge} aria-hidden="true">{approvalBadge}</span>}
     </Link>;
