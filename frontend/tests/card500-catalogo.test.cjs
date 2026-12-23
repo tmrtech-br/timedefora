@@ -25,3 +25,8 @@ test('E6: catálogo com erro mostra aviso em linha', () => {
   assert.doesNotMatch(page(), /ErrorBox/);
   assert.match(page(), /<Alert kind=\{data \? 'warn' : 'error'\} inline>/);
 });
+
+test('C6: preço do catálogo por minuto', () => {
+  assert.doesNotMatch(page(), /a partir de/);
+  assert.match(page(), /perMinute\(g\.price_per_minute_cents\)\}\/min/);
+});

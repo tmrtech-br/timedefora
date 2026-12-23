@@ -8,10 +8,11 @@ import { toast } from '@/components/Toaster';
 import { del, put, safeErrorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
-import { money } from '@/lib/format';
 import type { GameCard as G } from '@/lib/types';
 
 type Filters = { platforms: { code: string; name: string; family: string }[]; genres: string[]; statuses: Record<string, string>; owners: string[] };
+
+const perMinute = (cents: number) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 // Só entram no filtro as famílias de plataformas ativas (o servidor já tira as desligadas).
 const FAMILY: Record<string, string> = { playstation: 'PlayStation', xbox: 'Xbox', nintendo: 'Nintendo' };
@@ -100,7 +101,7 @@ function Catalog() {
         : data && data.length ? (
           <div className="games-grid" style={{ marginLeft: 0 }}>
             {data.map((g) => <div key={g.id}><GameCard g={g} favorite={favs.data?.includes(g.id)} onFavorite={toggleFav} />
-              <div className="small muted" style={{ padding: '4px 2px' }}>{g.coming_soon ? null : g.status_label}{!g.coming_soon && g.starting_price_cents != null && ` · a partir de ${money(g.starting_price_cents)}`}</div></div>)}
+              <div className="small muted" style={{ padding: '4px 2px' }}>{g.coming_soon ? null : g.status_label}{!g.coming_soon && g.price_per_minute_cents != null && ` · ${perMinute(g.price_per_minute_cents)}/min`}</div></div>)}
           </div>
         ) : !error && <Empty>Nenhum jogo encontrado para estes filtros.</Empty>}
     </>
