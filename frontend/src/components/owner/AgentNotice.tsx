@@ -19,7 +19,7 @@ export default function AgentNotice({ consoleId, state, locked, onChanged }: {
     Há um agente liberado: ele será associado ao console automaticamente quando você vincular o PlayStation App.</p>;
   return <div className="stack" style={{ gap: 8 }}>
     {msg}
-    <Field label="Agente do console">
+    <Field label="Agente do console" help="Computador da rede que controla o console.">
       <select value={agent} disabled={busy || locked} onChange={(e) => setAgent(e.target.value)}>
         <option value="">Selecione</option>
         {agents.data?.map((a) => <option key={a.id} value={a.id}>{a.name}{a.location ? ` · ${a.location}` : ''}</option>)}

@@ -123,26 +123,27 @@ export function GameRegistrationFields({
   metadataPanel?: React.ReactNode;
 }) {
   const imageRights = useImageRights();
+  const help = (text: string) => owner ? text : undefined;   // card 504: ajuda no cadastro do proprietário
   return <>
         {metadataPanel}
         <div className="grid3">
-          <Field label="Título"><TitleCombobox disabled={identityLocked} maxLength={100} value={String(f.title)} onChange={(v) => set('title', v)} onSelect={onTitleSelect} /></Field>
-          <Field label="Slug (URL)"><input disabled={identityLocked} maxLength={100} value={String(f.slug)} onChange={(e) => set('slug', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} /></Field>
-          <Field label="Frase de destaque"><input maxLength={140} value={String(f.short_description)} onChange={(e) => set('short_description', e.target.value)} /></Field>
-          <Field label="Capa (URL)"><input maxLength={500} value={String(f.cover_url)} onChange={(e) => set('cover_url', e.target.value)} /></Field>
-          <Field label="Banner (URL)"><input maxLength={500} value={String(f.banner_url)} onChange={(e) => set('banner_url', e.target.value)} /></Field>
-          <Field label="Trailer (URL)"><input maxLength={500} value={String(f.trailer_url)} onChange={(e) => set('trailer_url', e.target.value)} /></Field>
+          <Field label="Título" help={help('Nome do jogo como aparece na PlayStation.')}><TitleCombobox disabled={identityLocked} maxLength={100} value={String(f.title)} onChange={(v) => set('title', v)} onSelect={onTitleSelect} /></Field>
+          <Field label="Slug (URL)" help={help('Final do endereço da página do jogo; pode deixar em branco.')}><input disabled={identityLocked} maxLength={100} value={String(f.slug)} onChange={(e) => set('slug', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} /></Field>
+          <Field label="Frase de destaque" help={help('Uma linha curta que aparece no catálogo.')}><input maxLength={140} value={String(f.short_description)} onChange={(e) => set('short_description', e.target.value)} /></Field>
+          <Field label="Capa (URL)" help={help('Endereço da imagem de capa.')}><input maxLength={500} value={String(f.cover_url)} onChange={(e) => set('cover_url', e.target.value)} /></Field>
+          <Field label="Banner (URL)" help={help('Endereço da imagem larga do topo da página.')}><input maxLength={500} value={String(f.banner_url)} onChange={(e) => set('banner_url', e.target.value)} /></Field>
+          <Field label="Trailer (URL)" help={help('Endereço do vídeo de apresentação.')}><input maxLength={500} value={String(f.trailer_url)} onChange={(e) => set('trailer_url', e.target.value)} /></Field>
           {!owner && <Field label="Plataformas" hint="Marque uma ou mais"><MultiSelect label="Plataformas" value={f.platform_codes as string[]} onChange={(v) => set('platform_codes', v)}
             options={['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'].map((p) => ({ value: p, label: p }))} /></Field>}
-          <Field label="Gêneros (separados por vírgula)"><input maxLength={200} value={String(f.genres)} onChange={(e) => set('genres', e.target.value)} /></Field>
-          <Field label="Classificação etária"><select value={String(f.age_rating)} onChange={(e) => set('age_rating', e.target.value)}><option value="">—</option>{['L', '10', '12', '14', '16', '18'].map((x) => <option key={x}>{x}</option>)}</select></Field>
-          <DateFilter label="Lançamento" value={String(f.release_date)} onChange={(value) => set('release_date', value)} />
-          <Field label="Duração mínima (min)" error={Number(f.min_minutes) < 10 ? 'A duração mínima é de 10 minutos.' : undefined}><input type="number" min={10} step={1} value={String(f.min_minutes)} onChange={(e) => set('min_minutes', e.target.value.replace(/^-/, ''))} /></Field>
-          <Field label="Duração máxima (min)"><input type="number" min={1} step={1} value={String(f.max_minutes)} onChange={(e) => set('max_minutes', e.target.value.replace(/^-/, ''))} /></Field>
+          <Field label="Gêneros (separados por vírgula)" help={help('Ex.: Ação, Corrida.')}><input maxLength={200} value={String(f.genres)} onChange={(e) => set('genres', e.target.value)} /></Field>
+          <Field label="Classificação etária" help={help('Idade indicada para o jogo.')}><select value={String(f.age_rating)} onChange={(e) => set('age_rating', e.target.value)}><option value="">—</option>{['L', '10', '12', '14', '16', '18'].map((x) => <option key={x}>{x}</option>)}</select></Field>
+          <DateFilter label="Lançamento" help={help('Data de lançamento do jogo.')} value={String(f.release_date)} onChange={(value) => set('release_date', value)} />
+          <Field label="Duração mínima (min)" help={help('Menor sessão permitida neste jogo.')} error={Number(f.min_minutes) < 10 ? 'A duração mínima é de 10 minutos.' : undefined}><input type="number" min={10} step={1} value={String(f.min_minutes)} onChange={(e) => set('min_minutes', e.target.value.replace(/^-/, ''))} /></Field>
+          <Field label="Duração máxima (min)" help={help('Maior sessão permitida neste jogo.')}><input type="number" min={1} step={1} value={String(f.max_minutes)} onChange={(e) => set('max_minutes', e.target.value.replace(/^-/, ''))} /></Field>
         </div>
-        <Field label="Descrição"><textarea maxLength={5000} value={String(f.description)} onChange={(e) => set('description', e.target.value)} /></Field>
-        <Field label="Requisitos"><input maxLength={500} value={String(f.requirements)} onChange={(e) => set('requirements', e.target.value)} /></Field>
-        {imageRights && <Field label="Direitos de imagem / observações"><input maxLength={500} value={String(f.image_rights_notes)} onChange={(e) => set('image_rights_notes', e.target.value)} /></Field>}
+        <Field label="Descrição" help={help('Texto sobre o jogo.')}><textarea maxLength={5000} value={String(f.description)} onChange={(e) => set('description', e.target.value)} /></Field>
+        <Field label="Requisitos" help={help('O que o jogador precisa saber antes de jogar.')}><input maxLength={500} value={String(f.requirements)} onChange={(e) => set('requirements', e.target.value)} /></Field>
+        {imageRights && <Field label="Direitos de imagem / observações" help={help('De onde vêm as imagens usadas.')}><input maxLength={500} value={String(f.image_rights_notes)} onChange={(e) => set('image_rights_notes', e.target.value)} /></Field>}
         {!owner && <div className="row">
           {imageRights && <label className={switchStyles.switchRow}><input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!f.trailer_licensed} onChange={(e) => set('trailer_licensed', e.target.checked)} />Trailer licenciado</label>}
           <label className={switchStyles.switchRow}><input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!f.stream_rights_allowed} onChange={(e) => set('stream_rights_allowed', e.target.checked)} />Transmissão pública autorizada</label>
