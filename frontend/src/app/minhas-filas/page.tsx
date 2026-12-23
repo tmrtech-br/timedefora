@@ -1,6 +1,7 @@
 ﻿'use client';
 import Link from 'next/link';
 import { useState } from 'react';
+import { CalendarClock, Clock3, Gamepad2, Hash, Hourglass, MonitorPlay, Play, SkipForward } from 'lucide-react';
 import QueueList from '@/components/QueueList';
 import RequireAuth from '@/components/RequireAuth';
 import { BlockError, Empty, Modal, PageHeader, Skeleton } from '@/components/ui';
@@ -20,6 +21,42 @@ function estimate(reservation: QueuedReservation) {
   return `Sua vez por volta de ${timeWithDay(start)}${wait}`;
 }
 
+/** Selo de estado da reserva na fila. */
+const STATE = {
+  playing: { label: 'Jogando', tone: 'green', Icon: Play },
+  next: { label: 'Próximo', tone: 'amber', Icon: SkipForward },
+  waiting: { label: 'Aguardando', tone: 'purple', Icon: Hourglass },
+} as const;
+
+function QueueCard({ reservation, onQueue }: { reservation: QueuedReservation; onQueue: () => void }) {
+  const { status, position } = reservation.queue;
+  const playing = status === 'playing';
+  const { label, tone, Icon } = STATE[status as keyof typeof STATE] ?? STATE.waiting;
+  return (
+    <li className={`card ${styles.reservation}`} data-state={status}>
+      <div className={styles.position}>
+        {playing ? <><Gamepad2 aria-hidden size={30} /><span>Agora</span></> : <><span>Posição<span className="sr-only">: </span></span><strong>{position}º</strong></>}
+      </div>
+      <div className={styles.head}>
+        <h2 title={reservation.game.title}>{reservation.game.title}</h2>
+        <span className={`pill ${tone}`}><Icon aria-hidden size={13} />{label}</span>
+      </div>
+      <div className={styles.summary}>
+        <div className={styles.estimate}><Clock3 aria-hidden size={18} />{estimate(reservation)}</div>
+        <ul className={styles.meta}>
+          <li title={reservation.console_name}><MonitorPlay aria-hidden size={15} />{reservation.console_name}</li>
+          <li><Hash aria-hidden size={15} />{reservation.code}</li>
+          <li><CalendarClock aria-hidden size={15} />{reservation.mode === 'queue' ? 'Estimativa' : 'Horário reservado'} · {dateTime(reservation.starts_at)}–{time(reservation.ends_at)} · {reservation.minutes} min</li>
+        </ul>
+      </div>
+      <div className={styles.actions}>
+        <button type="button" className="btn" aria-haspopup="dialog" onClick={onQueue}>Ver fila do console</button>
+        <Link className="btn primary" href={`/sessoes/${reservation.id}`}>{reservation.queue.status === 'playing' ? 'Voltar ao jogo' : 'Sala de espera'}</Link>
+      </div>
+    </li>
+  );
+}
+
 function Filas() {
   const { data, error, reload } = useApi<QueuedReservation[]>('/me/queues', 5000);
   const [selectedConsole, setSelectedConsole] = useState<string | null>(null);
@@ -35,23 +72,7 @@ function Filas() {
       ) : (
         <div className={styles.scroll} data-scrollable={hasMore} role="region" aria-label="Minhas reservas na fila" tabIndex={hasMore ? 0 : undefined}>
           <ul className={styles.list}>
-            {data.map((reservation) => (
-              <li key={reservation.id} className={`card ${styles.reservation}`}>
-                <div className={styles.summary}>
-                  <div className={styles.title}>
-                    <h2 title={reservation.game.title}>{reservation.game.title}</h2>
-                    <span className="pill purple">{reservation.queue.status === 'playing' ? 'Jogando' : `Posição: ${reservation.queue.position}º`}</span>
-                  </div>
-                  <div className={styles.estimate}>{estimate(reservation)}</div>
-                  <div className={`muted ${styles.console}`} title={reservation.console_name}>{reservation.console_name} · {reservation.code}</div>
-                  <div className={`small muted ${styles.schedule}`}>{reservation.mode === 'queue' ? 'Estimativa' : 'Horário reservado'} · {dateTime(reservation.starts_at)}–{time(reservation.ends_at)} · {reservation.minutes} min</div>
-                </div>
-                <div className={styles.actions}>
-                  <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setSelectedConsole(reservation.console_id)}>Ver fila do console</button>
-                  <Link className="btn primary" href={`/sessoes/${reservation.id}`}>{reservation.queue.status === 'playing' ? 'Voltar ao jogo' : 'Sala de espera'}</Link>
-                </div>
-              </li>
-            ))}
+            {data.map((reservation) => <QueueCard key={reservation.id} reservation={reservation} onQueue={() => setSelectedConsole(reservation.console_id)} />)}
           </ul>
         </div>
       )}
