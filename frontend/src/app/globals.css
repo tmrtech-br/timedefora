@@ -1693,3 +1693,6 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .waiting-collapse > .stack { margin-top: 12px; }
 .waiting-cancel > summary { color: var(--muted); text-decoration: underline; text-underline-offset: 4px; }
 .waiting-cancel > .stack { margin-top: 10px; }
+
+/* Card 503 (O4): regra de repasse em tópicos. */
+.owner-payout-rules { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
