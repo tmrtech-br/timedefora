@@ -37,14 +37,14 @@ async function shot(page: Page, name: string) {
   if (dir) await page.screenshot({ path: `${dir}/${name}.png` });
 }
 
-test('aparece antes do horário, com o foco em Entendi e sem iniciar nada', async ({ page }) => {
+test('aparece antes do horário, com o foco no título e sem iniciar nada', async ({ page }) => {
   const writes = await open(page);
   await expect(notice(page)).toBeVisible();
   await expect(notice(page)).toHaveAttribute('aria-modal', 'true');
   await expect(notice(page).getByText('RECOMENDADO')).toBeVisible();
   await expect(notice(page).getByText('Plug & Play')).toBeVisible();
   await expect(notice(page).getByRole('link', { name: /Teclado e mouse/ })).toHaveAttribute('href', '/controles');
-  await expect(notice(page).getByRole('button', { name: 'Entendi' })).toBeFocused();
+  await expect(notice(page).getByRole('heading', { name: TITLE })).toBeFocused();
   expect(joins(writes)).toEqual([]);
 });
 
@@ -84,7 +84,7 @@ for (const action of ['Voltar', 'Escape', 'Entendi'] as const) {
 
 test('"Não mostrar este aviso de novo" com Entendi pula o aviso nas próximas visitas', async ({ page }) => {
   await open(page);
-  await notice(page).getByRole('checkbox', { name: 'Não mostrar este aviso de novo' }).check();
+  await notice(page).getByRole('switch', { name: 'Não mostrar este aviso de novo' }).check();
   await notice(page).getByRole('button', { name: 'Entendi' }).click();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Sala de espera' })).toBeVisible();
@@ -113,11 +113,33 @@ for (const [width, height] of [[390, 844], [820, 1180], [1440, 900]] as const) {
       }
       for (const name of ['Voltar', 'Entendi']) {
         const box = (await dialog.getByRole('button', { name }).boundingBox())!;
-        expect(box.height).toBeGreaterThanOrEqual(44);
+        // 44 px é o alvo de toque do celular; no computador os botões têm a altura normal do sistema.
+        if (width <= 700) expect(box.height).toBeGreaterThanOrEqual(44);
+        else expect(box.height).toBeLessThan(44);
         expect(box.y + box.height).toBeLessThanOrEqual(height);
       }
       expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       await shot(page, `aviso-${pad ? 'controle' : 'sem-controle'}-${width}`);
     });
   }
+}
+
+// Tela baixa: o aviso tem de abrir no começo, sem rolar até o botão e esconder o título.
+for (const [width, height] of [[844, 390], [320, 568]] as const) {
+  test(`${width}x${height}: abre com o selo e o título visíveis`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    await expect(notice(page)).toBeVisible();
+    await expect(notice(page).getByRole('heading', { name: TITLE })).toBeInViewport({ ratio: 1 });
+    await expect(notice(page).getByText('RECOMENDADO')).toBeInViewport({ ratio: 1 });
+    expect(await notice(page).evaluate((el) => el.scrollTop)).toBe(0);
+    for (const name of ['Voltar', 'Entendi']) {
+      const button = notice(page).getByRole('button', { name });
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await button.scrollIntoViewIfNeeded();
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+    await notice(page).evaluate((el) => { el.scrollTop = 0; });
+    await shot(page, `aviso-baixo-${width}x${height}`);
+  });
 }

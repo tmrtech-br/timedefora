@@ -196,12 +196,14 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
       node.showModal();
       // Sem o botão de fechar, o foco vai para a ação segura marcada com data-autofocus.
       (closeButton.current ?? node.querySelector<HTMLElement>('[data-autofocus]'))?.focus();
+      // Título próprio: a janela abre no começo, mesmo que o navegador tenha rolado até um controle.
+      if (hideTitle) node.scrollTop = 0;
       updateNoticeDialog();
     } else if (!shown && node.open) {
       node.close();   // o navegador devolve o foco a quem abriu a janela
       updateNoticeDialog();
     }
-  }, [shown]);
+  }, [shown, hideTitle]);
   useEffect(() => {
     const node = dialog.current;
     return () => {

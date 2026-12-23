@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ArrowRight, CheckCircle2, Gamepad2, Keyboard } from 'lucide-react';
-import { ModalShell } from '@/components/ui';
+import { ModalShell, Switch } from '@/components/ui';
 import styles from './ControllerNotice.module.css';
 
 /** Preferência só deste navegador; o sufixo muda se o aviso mudar a ponto de precisar reaparecer. */
@@ -42,7 +42,8 @@ function Notice({ controlsLink, onBack, onAccept }: { controlsLink: boolean; onB
           <span className={`${styles.badge}${pad ? ` ${styles.connected}` : ''}`}>
             {pad ? <CheckCircle2 size={14} aria-hidden /> : <Gamepad2 size={14} aria-hidden />}{pad ? 'CONTROLE CONECTADO' : 'RECOMENDADO'}
           </span>
-          <h2 className={styles.title}>{title}</h2>
+          {/* O foco vai para o título: em tela baixa, focar o botão abriria o aviso já rolado. */}
+          <h2 className={styles.title} tabIndex={-1} data-autofocus>{title}</h2>
           {pad ? <p className={styles.ready} role="status">Controle detectado. Tudo certo para jogar.</p> : <>
             <p className={styles.text}>Teclado e mouse funcionam, mas alguns jogos mudam os comandos conforme a situação (por exemplo, a pé e no carro), e o teclado não acompanha essa troca.</p>
             <div className={styles.tip}>
@@ -56,10 +57,10 @@ function Notice({ controlsLink, onBack, onAccept }: { controlsLink: boolean; onB
               <ArrowRight className={styles.arrow} size={18} aria-hidden />
             </Link>}
           </>}
-          <label className={`check ${styles.check}`}><input type="checkbox" checked={hide} onChange={(e) => setHide(e.target.checked)} />Não mostrar este aviso de novo</label>
+          <Switch className={styles.check} checked={hide} onChange={setHide} label="Não mostrar este aviso de novo" />
           <div className={styles.actions}>
             <button type="button" className="btn" onClick={onBack}>Voltar</button>
-            <button type="button" className="btn primary" data-autofocus onClick={() => onAccept(hide)}><Gamepad2 size={17} aria-hidden />Entendi</button>
+            <button type="button" className="btn primary" onClick={() => onAccept(hide)}><Gamepad2 size={17} aria-hidden />Entendi</button>
           </div>
         </div>
       </div>
