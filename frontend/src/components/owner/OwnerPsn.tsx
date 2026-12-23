@@ -9,6 +9,7 @@ import { useDraftValue } from './registrationDraft';
 import { APP_LINK_LABEL } from '@/components/PsAppLinkWizard';
 import { useFeatures } from '@/lib/features';
 import AgentNotice from './AgentNotice';
+import PsnSecondaryAccountNotice from './PsnSecondaryAccountNotice';
 import { appLinkBlockReason } from './step2';
 
 const PSN_STATUS: Record<string, string> = { pending: 'Login pendente', linked: 'Conectada', expired: 'Expirada', error: 'Com erro', disabled: 'Desativada' };
@@ -40,7 +41,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
     {msg}{deletion.dialog}
     <div className="card stack">
       <div className="spread"><h2 style={{ margin: 0 }}>Contas PSN</h2>
-        <NewRecord title="Nova conta PSN">{(close) => <form className="stack" onSubmit={(e) => {
+        <NewRecord title="Nova conta PSN" intro={(accept, cancel) => <PsnSecondaryAccountNotice onAccept={accept} onClose={cancel} />}>{(close) => <form className="stack" onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
             const consoleId = wizard ? selected : psnConsole;

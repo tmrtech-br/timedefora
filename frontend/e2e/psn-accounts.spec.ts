@@ -63,8 +63,31 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
   await continueOwnerRegistration(page);
   const consoleCard = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Conta PSN do console' }) });
   await expect(consoleCard.getByText('Cadastre uma conta', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Novo cadastro' }).click();
-  await page.getByLabel('Nome para identificar a conta').fill(account.label);
+  // Card 505: todo "Novo cadastro" abre antes o aviso de conta secundária; Esc não segue para o formulário
+  const newButton = page.getByRole('button', { name: 'Novo cadastro' });
+  const intro = page.getByRole('dialog', { name: 'Antes de cadastrar a conta PSN' });
+  const nameField = page.getByLabel('Nome para identificar a conta');
+  await newButton.click();
+  await expect(intro).toContainText('A Sony pode limitar ou bloquear contas e consoles.');
+  await expect(nameField).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(intro).toHaveCount(0);
+  await expect(nameField).toHaveCount(0);
+  await expect(newButton).toBeFocused();
+  await newButton.click();
+  for (const width of [1440, 820, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    expect(await intro.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (process.env.CARD505_SHOTS) await page.screenshot({ path: `${process.env.CARD505_SHOTS}/card505-${width}.png` });
+  }
+  const accept = intro.getByRole('button', { name: 'Entendi' });
+  expect((await accept.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  if (process.env.CARD505_SHOTS) {
+    await accept.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.CARD505_SHOTS}/card505-390-fim.png` });
+  }
+  await accept.click();
+  await nameField.fill(account.label);
   await page.getByRole('button', { name: 'Cadastrar conta PSN' }).click();
 
   // Cards 386/387: o cadastro abre direto o assistente; o vínculo Sony só vale depois do teste
