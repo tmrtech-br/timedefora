@@ -108,7 +108,7 @@ export default function Cadastro() {
           </section>
         </div>
         <div className={styles.actions}>
-          <button type="submit" className="btn primary block" disabled={busy || !meetsRequirements || f.password !== f.password_confirm || features?.signup_enabled === false}>{busy ? 'Criando conta…' : 'Cadastrar'}</button>
+          <button type="submit" className="btn primary block" disabled={busy || !meetsRequirements || !f.confirm_adult || !f.accept_terms || !f.accept_privacy || f.password !== f.password_confirm || features?.signup_enabled === false}>{busy ? 'Criando conta…' : 'Cadastrar'}</button>
           {features?.signup_enabled !== false && <GoogleButton label="Cadastrar com Google" />}
           <p className="small muted" style={{ textAlign: 'center', margin: 0 }}>Já tem conta? <Link className="link-purple" href="/entrar">Entrar</Link></p>
         </div>
