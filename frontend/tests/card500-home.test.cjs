@@ -26,3 +26,9 @@ test('C9: "Assistir ao vivo" só aparece com transmissão no ar', () => {
   assert.match(read('components/HeroCarousel.tsx'), /\{live && <Link/);
   assert.match(read('app/jogos/[slug]/page.tsx'), /public_stream\?\.status === 'live' && <PublicStreamCard/);
 });
+
+test('L7: títulos em duas linhas e um selo "Em breve" só', () => {
+  assert.match(read('app/globals.css'), /\.game-info strong \{[^}]*-webkit-line-clamp: 2/);
+  assert.match(read('app/design.css'), /\.hero-feature-slot strong \{[^}]*-webkit-line-clamp: 2/);
+  assert.doesNotMatch(read('components/GameCard.tsx'), /soon-label/);
+});

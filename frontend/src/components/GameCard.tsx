@@ -37,7 +37,7 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
         <strong title={g.title}>{g.title}</strong>
         <div className="game-meta">
           <span className="game-platform" title={platformLabel(g)}><Gamepad2 aria-hidden /><span>{platformLabel(g)}</span></span>
-          {g.coming_soon ? <span className="soon-label">Em breve</span> : <span title={g.status_label}><ListOrdered aria-hidden />Fila: {g.queue_size}</span>}
+          {!g.coming_soon && <span title={g.status_label}><ListOrdered aria-hidden />Fila: {g.queue_size}</span>}
         </div>
         {showRating && unrated && <div className="game-rating"><span className="game-new">Novo</span></div>}
         {showRating && !unrated && (
@@ -49,7 +49,7 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
         {ownerLabel && (
           <div className="game-owner" title={`Proprietário: ${ownerLabel}`}>
             <UserRound aria-hidden />
-            <span className="game-owner-label">Proprietário:</span>{' '}
+            <span className="sr-only">Proprietário:</span>{' '}
             <span className="game-owner-name">{ownerLabel}</span>
           </div>
         )}
