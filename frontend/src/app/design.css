@@ -412,3 +412,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   html:not(:has(.play-area)) .topbar { gap: 6px; padding-inline: 10px; }
   html:not(:has(.play-area)) .topbar .account { gap: 6px; }
 }
+/* A 320px o nome do site não cabe ao lado dos botões de 44px: fica só o ícone (o nome segue lido pelo leitor de tela). */
+@media (max-width: 350px) {
+  html:not(:has(.play-area)) .topbar .logo-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
