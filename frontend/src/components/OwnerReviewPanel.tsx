@@ -498,8 +498,8 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
           onClick={() => act('submit', 'Enviado para análise. A equipe foi avisada.')}><Send size={16} aria-hidden /> Enviar para análise</button>}
         {phase !== 'test' && r.status === 'submitted' && <button className="btn" disabled={busy} onClick={() => act('withdraw', 'Envio cancelado: você pode editar de novo.')}>Cancelar envio para editar</button>}
         {phase === 'publish' && r.approved_at && !r.is_published && det &&
-          <button className="btn primary" disabled={busy || !(hasPix && det.unsent > 0 && det.missing === 0)}
-            title={det.missing > 0 ? 'Reconheça os jogos vinculados antes de enviar.' : !det.unsent ? 'Nenhum reconhecimento novo para enviar.' : hasPix ? undefined : 'Cadastre sua chave Pix antes de enviar.'} onClick={() => act('launch-scripts/submit', 'Reconhecimento enviado. A equipe vai conferir os prints.')}>
+          <button className="btn primary" disabled={busy || !(hasPix && det.unsent > 0)}
+            title={!det.unsent ? (det.missing === det.total ? 'Reconheça pelo menos um jogo antes de enviar.' : 'Nenhum reconhecimento novo para enviar.') : hasPix ? undefined : 'Cadastre sua chave Pix antes de enviar.'} onClick={() => act('launch-scripts/submit', 'Reconhecimento enviado. A equipe vai conferir os prints.')}>
             <Send size={16} aria-hidden /> Enviar reconhecimento para aprovação</button>}
         {phase === 'publish' && r.approved_at && !r.is_published && <button className="btn orange" disabled={busy || !canPublish}
           title={canPublish ? undefined : 'Conclua os itens da lista acima'}
