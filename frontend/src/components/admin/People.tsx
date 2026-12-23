@@ -15,6 +15,7 @@ import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY, TICKET_STATUS } from '@/lib/format';
 import { permissionLabel } from '@/lib/permissionsLabels';
+import { auditAction, auditChanges, auditTable, AUDIT_TABLES, CHANNEL_LABEL, DELIVERY_STATUS, eventLabel } from '@/lib/adminLabels';
 import { DataTable, DropdownActions, useAction, useAsk, useConfirm } from './common';
 const DR_STATUS_PT = { in_progress: 'Em andamento', completed: 'Concluir', rejected: 'Recusar' } as const;
 
@@ -325,21 +326,21 @@ export function Notifications() {
   const { run, msg } = useAction();
   return (
     <div className="stack">
-      <AdminHeader eyebrow="Sistema" title="Notificações" subtitle="Templates HTML/texto, entregas, falhas e reenvio. Variáveis entre chaves, ex.: {nome_usuario}." />
+      <AdminHeader eyebrow="Sistema" title="Notificações" subtitle="Modelos de mensagem, entregas, falhas e reenvio. Variáveis entre chaves, ex.: {nome_usuario}." />
       <MaintenanceControls />
       <DbConnectionControls />
       {msg}
-      {edit && <Modal title={`Editar ${String(edit.code)} · ${String(edit.channel)}`} onClose={() => setEdit(null)}>
+      {edit && <Modal title={`Editar ${eventLabel(String(edit.code))} · ${CHANNEL_LABEL[String(edit.channel)] ?? String(edit.channel)}`} onClose={() => setEdit(null)}>
         <div className="stack">
         <Field label="Assunto / título"><input maxLength={200} value={String(edit.subject)} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} /></Field>
         <Field label="Texto"><textarea maxLength={50000} value={String(edit.body_text)} onChange={(e) => setEdit({ ...edit, body_text: e.target.value })} /></Field>
         {edit.channel === 'email' && <Field label="HTML"><textarea maxLength={50000} value={String(edit.body_html)} onChange={(e) => setEdit({ ...edit, body_html: e.target.value })} /></Field>}
-        <div className="row"><button className="btn primary" onClick={() => run(async () => { await put(`/admin/notification-templates/${edit.id}`, { subject: edit.subject, body_text: edit.body_text, body_html: edit.body_html, active: edit.active }); setEdit(null); t.reload(); }, 'Template salvo.')}>Salvar</button>
+        <div className="row"><button className="btn primary" onClick={() => run(async () => { await put(`/admin/notification-templates/${edit.id}`, { subject: edit.subject, body_text: edit.body_text, body_html: edit.body_html, active: edit.active }); setEdit(null); t.reload(); }, 'Modelo salvo.')}>Salvar</button>
           <button className="btn" onClick={() => setEdit(null)}>Cancelar</button></div></div></Modal>}
-      <section className="card"><h2>Templates</h2><DataTable rows={t.data} error={t.error?.message} cols={[['Código', (r) => String(r.code)], ['Canal', (r) => String(r.channel)], ['Assunto', (r) => String(r.subject)], ['Versão', (r) => String(r.version)],
-        ['', (r) => <DropdownActions label={`Ações do template ${String(r.code)}`} actions={[{ id: 'edit', label: 'Editar', execute: () => setEdit(r) }]} />]]} /></section>
-      <section className="card"><h2>Entregas de e-mail</h2><DataTable rows={d.data} error={d.error?.message} cols={[['Quando', (r) => dateTime(String(r.created_at))], ['Evento', (r) => String(r.event_code)], ['Para', (r) => String(r.to_address)],
-        ['Status', (r) => String(r.status)], ['Tentativas', (r) => String(r.attempts)], ['Erro', (r) => String(r.last_error || '')],
+      <section className="card"><h2>Modelos de mensagem</h2><DataTable rows={t.data} error={t.error?.message} cols={[['Modelo', (r) => <span title={String(r.code)}>{eventLabel(String(r.code))}</span>], ['Canal', (r) => CHANNEL_LABEL[String(r.channel)] ?? String(r.channel)], ['Assunto', (r) => String(r.subject)], ['Versão', (r) => String(r.version)],
+        ['', (r) => <DropdownActions label={`Ações do modelo ${eventLabel(String(r.code))}`} actions={[{ id: 'edit', label: 'Editar', execute: () => setEdit(r) }]} />]]} /></section>
+      <section className="card"><h2>Entregas de e-mail</h2><DataTable rows={d.data} error={d.error?.message} cols={[['Quando', (r) => dateTime(String(r.created_at))], ['Evento', (r) => <span title={String(r.event_code)}>{eventLabel(String(r.event_code))}</span>], ['Para', (r) => String(r.to_address)],
+        ['Status', (r) => <span className={`pill ${r.status === 'failed' ? 'red' : r.status === 'sent' ? 'green' : ''}`}>{DELIVERY_STATUS[String(r.status)] ?? String(r.status)}</span>], ['Tentativas', (r) => String(r.attempts)], ['Erro', (r) => String(r.last_error || '')],
         ['', (r) => r.status === 'failed' ? <DropdownActions label={`Ações da entrega ${String(r.id)}`} actions={[{ id: 'retry', label: 'Reenviar', execute: () => run(async () => { await post(`/admin/notification-deliveries/${r.id}/retry`); d.reload(); }, 'Reenvio solicitado.') }]} /> : null]]} /></section>
     </div>
   );
@@ -429,9 +430,11 @@ export function Audit() {
         applyQuery(params.size ? '&' + params.toString() : '');
       }}>
         <div className="audit-filter-grid">
-          <label className="field">Tabela<input maxLength={50} value={draft.table_name} onChange={(e) => setDraft({ ...draft, table_name: e.target.value })} /></label>
+          <label className="field">Tabela<select value={draft.table_name} onChange={(e) => setDraft({ ...draft, table_name: e.target.value })}>
+            <option value="">Todas</option>{Object.entries(AUDIT_TABLES).sort((a, b) => a[1].localeCompare(b[1], 'pt-BR')).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select></label>
           <label className="field">ID do registro<input maxLength={50} value={draft.record_id} onChange={(e) => setDraft({ ...draft, record_id: e.target.value })} /></label>
-          <label className="field">Ação<input maxLength={50} value={draft.action} onChange={(e) => setDraft({ ...draft, action: e.target.value })} /></label>
+          <label className="field">Código da ação<input maxLength={50} value={draft.action} onChange={(e) => setDraft({ ...draft, action: e.target.value })} /></label>
           <label className="field">Origem<select value={draft.source} onChange={(e) => setDraft({ ...draft, source: e.target.value })}>
             <option value="">Todas</option>{Object.entries(AUDIT_SOURCE).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select></label>
@@ -449,13 +452,13 @@ export function Audit() {
           ['Evento', (r) => {
             const action = String(r.action);
             const source = AUDIT_SOURCE[String(r.source)] ?? 'Outra';
-            return <div className="audit-cell"><strong className="audit-text" title={action}>{action}</strong>
+            return <div className="audit-cell"><strong className="audit-text" title={action}>{auditAction(action)}</strong>
               <span className="pill" title={source}>{source}</span></div>;
           }],
           ['Registro', (r) => {
             const tableName = String(r.table_name || '—');
             const recordId = r.record_id ? String(r.record_id) : '';
-            return <div className="audit-cell"><strong className="audit-text" title={tableName}>{tableName}</strong>
+            return <div className="audit-cell"><strong className="audit-text" title={tableName}>{auditTable(tableName)}</strong>
               {recordId ? <code title={recordId}>{recordId.slice(0, 8)}</code> : null}</div>;
           }],
           ['Ator', (r) => {
@@ -472,7 +475,7 @@ export function Audit() {
           ['Detalhes', (r) => <button type="button" className="btn audit-details-button" onClick={() => {
             setCopied(false);
             setDetail({
-              title: `${r.action} · ${r.table_name || '—'} · ${dateTime(String(r.occurred_at))}`,
+              title: `${auditAction(String(r.action))} (${r.action}) · ${auditTable(String(r.table_name || '—'))} · ${dateTime(String(r.occurred_at))}`,
               json: JSON.stringify({ antes: r.old_data, depois: r.new_data, ...((r.details as object) || {}) }, null, 2),
             });
           }}>Ver detalhes</button>],
