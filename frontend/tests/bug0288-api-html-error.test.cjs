@@ -243,6 +243,7 @@ function renderCloudSuspension(error, listing = false) {
     './AdminHeader': { default: () => null },
     '@/lib/api': apiMod,
     '@/lib/auth': { useAuth: () => ({ me: null }) },
+    '@/lib/useSeesMoney': { useSeesMoney: () => true },
     '@/lib/consoleMethods': { visibleConnectionMethods: (m) => m || [], canPublishDetectedGame: () => false, canStaffPublishGames: () => false, unpublishedDetectedTitles: () => [], unpublishedGameNotice: () => null, unpublishedAwaitingApproval: () => false, unpublishedToastKey: () => 'k' },
     '@/components/Toaster': { toast: () => {} },
     '@/lib/hooks': { useApi: () => ({ data: null, error, loading: false, reload: async () => {}, setData: () => {} }) },
