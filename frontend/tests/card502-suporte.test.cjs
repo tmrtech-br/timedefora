@@ -8,3 +8,8 @@ const page = () => read('app/suporte/page.tsx');
 const talk = () => read('app/suporte/TicketConversation.tsx');
 
 test('R8: dados técnicos só para a equipe', () => assert.match(talk(), /\{audit && data\.technical_context && \(/));
+
+test('R18: erro dentro de "Meus chamados"', () => {
+  assert.match(page(), /<BlockError what="os seus chamados"/);
+  assert.doesNotMatch(page(), /ErrorBox/);
+});

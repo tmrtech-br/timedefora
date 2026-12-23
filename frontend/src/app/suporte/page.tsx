@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { ArrowUpRight, ChevronDown, Gamepad2, LifeBuoy, ListOrdered, MessagesSquare, Send, Ticket, Timer, Trash2, Wrench } from 'lucide-react';
-import { Alert, Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '@/components/ui';
+import { Alert, BlockError, Empty, Field, Loading, Modal, PageHeader } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { ApiError, del, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -121,7 +121,7 @@ export default function Suporte() {
 
         {me && <section className={styles.panel} aria-labelledby="support-tickets">
           <h2 id="support-tickets"><Ticket aria-hidden /> Meus chamados</h2>
-          <ErrorBox error={error} onRetry={reload} />
+          <BlockError what="os seus chamados" error={error} onRetry={reload} />
           {loading ? <Loading label="Carregando chamados…" /> : tickets?.length ? (
             <div className={styles.ticketScroll} tabIndex={tickets.length > 5 ? 0 : undefined} role="region" aria-labelledby="support-tickets">
               <ul className={styles.tickets}>
