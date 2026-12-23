@@ -10,6 +10,7 @@ import { api, ApiError, post } from '@/lib/api';
 import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import LinkVideoGuide from '@/components/LinkVideoGuide';
 import styles from './PsAppLinkWizard.module.css';
+import { BusyOverlay } from '@/components/busy/Busy';
 
 /** MEL-0074 PR 5: passo a passo do vínculo do PlayStation App (admin e proprietário). */
 export type AppLinkState = 'incomplete' | 'active' | 'revoked';
@@ -126,6 +127,8 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   const [identity, setIdentity] = useState<Identity>();
   const [auth, setAuth] = useState<{ token: string; expires: number }>();
   const [busy, setBusy] = useState(false);
+  // Só as etapas que consultam ou alteram a conta bloqueiam a tela; o texto é o estado real da etapa.
+  const [critical, setCritical] = useState('');
   const [phase, setPhase] = useState('');
   const [error, setError] = useState('');
   const [errorId, setErrorId] = useState(0);   // reabre o aviso quando a mesma mensagem se repete
@@ -144,7 +147,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
 
   async function guarded(task: () => Promise<void>) {
     setBusy(true); setError(''); setMfaRequired(false); setRecoveryCode('');
-    try { await task(); } catch (e) { setError(friendlyError(e)); setErrorId((n) => n + 1); setRecoveryCode(e instanceof ApiError ? e.code : ''); setMfaRequired(e instanceof ApiError && ['mfa_setup_required', 'mfa_required'].includes(e.code)); } finally { setBusy(false); }
+    try { await task(); } catch (e) { setError(friendlyError(e)); setErrorId((n) => n + 1); setRecoveryCode(e instanceof ApiError ? e.code : ''); setMfaRequired(e instanceof ApiError && ['mfa_setup_required', 'mfa_required'].includes(e.code)); } finally { setBusy(false); setCritical(''); }
   }
   const loadNotice = () => guarded(async () => {
     setNotice(await api<Notice>(`${base}/app-link/notice`));
@@ -160,6 +163,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   }
   const identify = () => guarded(async () => {
     setPhase('Conferindo sua senha…');
+    setCritical('Consultando a PlayStation para identificar a conta…');
     const { token, revision } = await authorize('link');
     try {
       setPhase('Consultando a PlayStation. O computador do agente está buscando o nome da conta…');
@@ -172,6 +176,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   });
   const confirm = () => guarded(async () => {
     if (!identity || !auth) return;
+    setCritical('Vinculando a conta PlayStation…');
     await post(`${base}/app-link/confirm`, { authorization: auth.token, revision: identity.revision, account_id: identity.account_id,
       online_id: identity.online_id, identity_confirmed: true, identity_proof: identity.identity_proof,
       notice_version: identity.notice.version, notice_hash: identity.notice.hash, accepted: true });
@@ -179,6 +184,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   });
   const wrongAccount = () => { setIdentity(undefined); setAuth(undefined); setNpsso(''); setStep('codigo'); };
   const revoke = () => guarded(async () => {
+    setCritical('Desvinculando o PlayStation App…');
     const { token, revision } = await authorize('revoke');
     await post(`${base}/app-link/revoke`, { authorization: token, revision });
     setPassword(''); setAuth(undefined); onChanged(); setStep('revogado'); toast('ok', 'Vínculo do PlayStation App removido.');
@@ -283,5 +289,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
         <div className={styles.actions}><button className="btn primary" onClick={onClose}>Fechar</button></div></>}
     </div>
     </div>
+    <BusyOverlay active={busy && Boolean(critical)} level={3} title="PlayStation App" message={critical} stalledHref={null}
+      stalledMessage="O pedido continua em andamento. Recarregue a página e confira o estado da conta antes de tentar de novo." />
   </Modal>;
 }

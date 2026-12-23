@@ -15,6 +15,7 @@ import { DataTable, DropdownActions, useAction } from './common';
 import { GameSummary, type Game } from './Games';
 import LaunchScripts from '@/components/LaunchScripts';
 import { CalendarClock, Check, CircleDashed, Gamepad2, Gavel, LayoutGrid, Network, Radio, UserRound } from 'lucide-react';
+import { BusyOverlay } from '@/components/busy/Busy';
 
 type Window = { id: string; game_id: string; status: string; starts_at: string; ends_at: string; title: string; game_status: string; slug: string;
   cover_url: string | null; banner_url: string | null; short_description: string; age_rating: string | null; min_minutes: number; max_minutes: number };
@@ -139,6 +140,7 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
   const [notes, setNotes] = useState('');
   const [analysis, setAnalysis] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  const [linking, setLinking] = useState(false);
   const aiBtnRef = useRef<HTMLButtonElement>(null);
   const restoreAiFocus = useRef(false);
   const [viewing, setViewing] = useState<Window | null>(null);
@@ -318,8 +320,13 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
         <div className="row" style={{ alignItems: 'stretch', gap: 10 }}>
           <button type="button" className="btn primary" style={WRAP_BTN_STYLE}
             disabled={busy || !superadmin || r.status !== 'submitted' || !selected || !!selected.conflicts.length || !!draftGames.length || !r.windows.length || psnPending}
-            onClick={() => run(async () => { await post(`/admin/owner-reviews/${r.id}/approve`, { agent_id: agent || null, notes }); onDone(); }, 'Console aprovado e agente vinculado.')}>
+            onClick={() => run(async () => {
+              setLinking(true);
+              try { await post(`/admin/owner-reviews/${r.id}/approve`, { agent_id: agent || null, notes }); onDone(); } finally { setLinking(false); }
+            }, 'Console aprovado e agente vinculado.')}>
             <Check size={16} aria-hidden style={{ flexShrink: 0 }} />Aprovar vínculo (agente + conta PSN)</button>
+          <BusyOverlay active={linking} level={3} title="Vinculando console" message="Aprovando o vínculo do agente e da conta PSN…" stalledHref={null}
+            stalledMessage="O pedido continua em andamento. Recarregue a página e confira o cadastro antes de tentar de novo." />
           {!!allFull && <button type="button" className="btn" style={WRAP_BTN_STYLE} disabled={busy || r.status !== 'submitted'}
             onClick={() => run(async () => {
               const available = projections.data?.flatMap(item => item.suggestions.slice(0, 1).map(

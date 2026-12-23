@@ -36,6 +36,7 @@ import { canAutoRestoreProfile, requiresExplicitEntry, shouldAutoJoinOnLoad } fr
 import { markReload, recordReconnectEvent, reloadCause } from '@/lib/reconnect-diagnostics';
 import SessionMetrics from '@/components/SessionMetrics';
 import ForcedEndBanner from '@/components/ForcedEndBanner';
+import { BusyOverlay } from '@/components/busy/Busy';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   spectator_broadcast_allowed: boolean; platform_code?: string;
@@ -693,6 +694,7 @@ function Player() {
               <button className="btn danger" disabled={ending} onClick={endNow}><Power size={16} />{ending ? 'Encerrando…' : 'Encerrar sessão'}</button>
               <button className="btn" data-autofocus onClick={() => setConfirmEnd(false)}>Continuar jogando</button>
             </div>
+            <BusyOverlay active={ending} level={3} title="Encerrando sessão" message="Encerrando a sessão e liberando o controle…" />
           </div>
         </Modal>)}
     </div>

@@ -172,3 +172,23 @@ test.describe('celular deitado', () => {
     await page.screenshot({ path: 'test-results/card505-tela-cheia-deitado.png' });
   });
 });
+
+test('card 506: encerrar sessão bloqueia a tela até a resposta e envia uma vez só', async ({ page }) => {
+  await openPlayer(page);
+  let sent = 0;
+  await page.route('**/api/sessions/jogo/end', async (route) => {
+    sent += 1;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.fulfill({ status: 500, json: { detail: 'falha simulada' } });
+  });
+  await page.getByRole('button', { name: 'Encerrar sessão', exact: true }).first().click();
+  const confirm = page.getByRole('dialog', { name: 'Encerrar a sessão agora?' });
+  await confirm.getByRole('button', { name: 'Encerrar sessão' }).click();
+  const busy = page.getByRole('dialog', { name: 'Encerrando sessão' });
+  await expect(busy).toBeVisible();
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('Escape');
+  await expect(busy).toBeVisible();
+  await expect(busy).toBeHidden({ timeout: 15_000 });
+  await expect(confirm).toBeVisible();
+  expect(sent).toBe(1);
+});
