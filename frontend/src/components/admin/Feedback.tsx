@@ -7,7 +7,7 @@ import { ApiError, patch } from '@/lib/api';
 import { toast } from '@/components/Toaster';
 import { useApi } from '@/lib/hooks';
 import { dateTime, duration } from '@/lib/format';
-import { DataTable, DropdownActions } from './common';
+import { DataTable, DropdownActions, FilterBar } from './common';
 import styles from './feedback.module.css';
 
 type Item = {
@@ -87,13 +87,13 @@ export default function Feedback() {
           })}
         </ul>
       </section>
-      <div className="row">
+      <FilterBar>
         <Field label="Filtrar por nota"><select value={rating} onChange={(e) => setRating(e.target.value)}>
           <option value="">Todas as notas</option>
           {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} {n === 1 ? 'estrela' : 'estrelas'}</option>)}
         </select></Field>
         <Switch label="Somente com comentário" checked={withComment} onChange={setWithComment} />
-      </div>
+      </FilterBar>
       <section className="card"><h2>Avaliações recebidas</h2>
         {/* no celular a tabela esconderia o comentário: vira uma lista de cartões */}
         <ul

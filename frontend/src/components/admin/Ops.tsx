@@ -13,7 +13,7 @@ import { useAuth } from '@/lib/auth';
 import { useSeesMoney } from '@/lib/useSeesMoney';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, moneyWithCents as money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
 import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
-import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, Pager, toLocalInput, type GridSort, useAction, useAsk, useConfirm, useDelete, sortRows } from './common';
+import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, Pager, toLocalInput, type GridSort, useAction, useAsk, useConfirm, useDelete, sortRows, FilterBar } from './common';
 import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
 
 type R = Record<string, unknown>;
@@ -100,10 +100,10 @@ export function Reservations() {
     <div className="stack">
       <AdminHeader eyebrow="Operação" title="Reservas" subtitle="Cancelamentos e remarcações exigem justificativa e ficam auditados." />
       {msg}
-      <div className="row grid-filters"><Field label="Status"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+      <FilterBar><Field label="Status"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
         <Field label="Código ou usuário"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} /></Field>
         <DateFilter label="Reservas a partir de" value={from} max={to || undefined} onChange={setFrom} />
-        <DateFilter label="Reservas até" value={to} min={from || undefined} onChange={setTo} /></div>
+        <DateFilter label="Reservas até" value={to} min={from || undefined} onChange={setTo} /></FilterBar>
       <section className="card"><h2>Reservas</h2><DataTable sort={sort} onSort={onSort} limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Código', (r) => String(r.code), 'code'], ['Jogador', (r) => String(r.username), 'username'], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`, 'game_title'],
         ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`, 'starts_at'], ...(seesMoney ? [['Total', (r: R) => money(Number(r.total_cents)), 'total_cents'] as [string, (r: R) => React.ReactNode, string]] : []), ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />, 'status'],
         ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <DropdownActions label={`Ações da reserva ${String(r.code)}`} actions={[
@@ -256,7 +256,7 @@ export function Sessions() {
         ]} />]]} /></section>
       {askDialog}
       <section className="card stack" id="incidentes"><h2>Incidentes</h2>
-        <form className="row" style={{ alignItems: 'flex-start' }} noValidate onSubmit={(e) => {
+        <FilterBar onSubmit={(e) => {
           e.preventDefault();
           setTried(true);
           if (!i.kind || !i.description.trim()) return;
@@ -273,9 +273,9 @@ export function Sessions() {
             <option value="">Sem reserva associada</option>
             {s.data?.map((item) => <option key={String(item.id)} value={String(item.reservation_id)}>{String(item.code)} · {String(item.console_name)}</option>)}
           </select></Field>
-          <div style={{ flex: '1 1 220px', minWidth: 0 }}><Field label="Descrição do incidente" required error={tried && !i.description.trim() ? 'Descreva o que aconteceu.' : undefined}>
+          <div className="filter-wide"><Field label="Descrição do incidente" required error={tried && !i.description.trim() ? 'Descreva o que aconteceu.' : undefined}>
             <input value={i.description} onChange={(e) => setI({ ...i, description: e.target.value })} /></Field></div>
-          <button type="submit" className="btn btn-wrap" style={{ alignSelf: 'flex-end' }} disabled={busy}>Registrar</button></form>
+          <button type="submit" className="btn btn-wrap" disabled={busy}>Registrar</button></FilterBar>
         <DataTable limit={5} rows={inc.data} error={inc.error?.message} empty="Nenhum incidente aberto." cols={[['Tipo', (r) => INCIDENT_LABEL[String(r.kind)] || String(r.kind)], ['Console', (r) => String(r.console_name || '—')], ['Descrição', (r) => <span className="incident-desc">{describe(r)}</span>],
           ['Desde', (r) => dateTime(String(r.started_at))], ['', (r) => <DropdownActions label={`Ações do incidente ${String(r.id)}`} actions={[
             { id: 'resolve', label: 'Resolver', execute: () => setRes({ id: String(r.id), label: String(r.description), compensation: 'none', notes: '', ownerRental: Boolean(r.owner_rental), fault: '', ownerCents: '' }) },

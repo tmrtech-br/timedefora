@@ -19,7 +19,7 @@ import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY } from '@/lib/format';
 import { permissionLabel } from '@/lib/permissionsLabels';
 import { auditAction, auditChanges, auditTable, AUDIT_TABLES, CHANNEL_LABEL, DELIVERY_STATUS, eventLabel } from '@/lib/adminLabels';
-import { DataTable, DropdownActions, FIELD_LABELS, Pager, useAction, useAsk, useConfirm } from './common';
+import { DataTable, DropdownActions, FIELD_LABELS, FilterBar, Pager, useAction, useAsk, useConfirm } from './common';
 const DR_STATUS_PT = { in_progress: 'Em andamento', completed: 'Concluir', rejected: 'Recusar' } as const;
 
 type R = Record<string, unknown>;
@@ -360,10 +360,10 @@ export function Support() {
     <div className="stack">
       <AdminHeader eyebrow="Atendimento" title="Suporte" />
       {msg}
-      <div className="row">
+      <FilterBar>
         <Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="open">Abertos</option><option value="in_progress">Em andamento</option><option value="resolved">Resolvidos</option><option value="closed">Fechados</option><option value="">Todos</option></select></Field>
         <Field label="Buscar chamados"><input type="search" placeholder="Assunto, usuário ou ID" value={query} onChange={(e) => { setQuery(e.target.value); if (e.target.value.trim()) setStatus(''); }} /></Field>
-      </div>
+      </FilterBar>
       <section className="card"><h2>Chamados de suporte</h2><DataTable limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Assunto', (r) => (
         <div><a className="link-purple" href={`/admin/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
           {Boolean(r.hidden_by_user_at) && <div className="small muted">Removido da lista pelo usuário em {dateTime(String(r.hidden_by_user_at))}</div>}</div>

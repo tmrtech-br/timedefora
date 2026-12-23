@@ -31,7 +31,7 @@ import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import InstalledGames, { linkState, type Inventory, type PendingInstalledGame } from '@/components/owner/InstalledGames';
 import InstalledGameRegisterModal from './InstalledGameRegisterModal';
-import { DataTable, DropdownActions, type DropdownActionItem, FIELD_LABELS, fromLocalInput, type GridSort, toLocalInput, useAction, useConfirm } from './common';
+import { DataTable, DropdownActions, type DropdownActionItem, FIELD_LABELS, fromLocalInput, type GridSort, toLocalInput, useAction, useConfirm, FilterBar } from './common';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
 function currentGames(c: { current_assignments?: { title: string }[]; current_assignment?: { title?: string } | null }) {
@@ -1097,11 +1097,11 @@ export default function Consoles({ registration = false }: { registration?: bool
       {!releaseC && release_.msg}
       <div><button type="button" className="btn primary" onClick={() => { setCreating(true); setSel(null); setDetail(null); }}>Novo cadastro</button></div>
       <section className="card consoles-grid"><h2>Consoles cadastrados</h2>
-        <div className="row grid-filters">
+        <FilterBar>
           <Field label="Buscar console"><input type="search" placeholder="Nome, modelo ou código" value={find.q} onChange={(e) => setFind({ ...find, q: e.target.value })} /></Field>
           <DateFilter label="Cadastrado a partir de" value={find.from} max={find.to || undefined} onChange={(from) => setFind({ ...find, from })} />
           <DateFilter label="Cadastrado até" value={find.to} min={find.from || undefined} onChange={(to) => setFind({ ...find, to })} />
-        </div>
+        </FilterBar>
         <DataTable mobileCards="tablet" sort={sort} onSort={setSort} empty={term || find.from || find.to ? 'Nenhum console encontrado para os filtros.' : undefined} error={list.error?.message} rows={found as unknown as Record<string, unknown>[] | null} cols={[
         ['Nome', (r) => String(r.name), 'name'], ['Modelo', (r) => String(r.model || '—'), 'model'], ['Plataforma', (r) => PLATFORM_NAMES[String(r.platform_code)] ?? String(r.platform_code), 'platform_code'],
         ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />, 'status'],
