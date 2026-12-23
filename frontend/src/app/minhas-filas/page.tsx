@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import QueueList from '@/components/QueueList';
 import RequireAuth from '@/components/RequireAuth';
-import { Empty, ErrorBox, Modal, PageHeader, Skeleton } from '@/components/ui';
+import { BlockError, Empty, Modal, PageHeader, Skeleton } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { dateTime, time } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
@@ -20,8 +20,8 @@ function Filas() {
   return (
     <>
       <PageHeader title="Minhas filas" subtitle="Acompanhe cada reserva pelo código, horário e posição na fila." />
-      <ErrorBox error={error} onRetry={reload} />
-      {!data ? <Skeleton h={200} /> : !data.length ? (
+      <BlockError what="as suas filas" error={error} onRetry={reload} />
+      {!data ? !error && <Skeleton h={200} /> : !data.length ? (
         <Empty>Você não está em nenhuma fila. <Link className="link-purple" href="/jogos">Escolha um jogo</Link> ou <Link className="link-purple" href="/sessoes">consulte suas reservas</Link>.</Empty>
       ) : (
         <div className={styles.scroll} data-scrollable={hasMore} role="region" aria-label="Minhas reservas na fila" tabIndex={hasMore ? 0 : undefined}>
