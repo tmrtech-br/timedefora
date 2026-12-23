@@ -313,7 +313,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   padding: 5px 0;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.3;
 }
 .game-owner svg, .console-owner svg { width: 13px; height: 13px; flex-shrink: 0; color: var(--muted); }
@@ -331,7 +331,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   line-height: 1.35;
 }
 @media (max-width: 760px) {
-  .game-owner { gap: 4px; padding: 4px 0; font-size: 11px; }
+  .game-owner { gap: 4px; padding: 4px 0; font-size: 12px; }
   .game-owner svg { width: 12px; height: 12px; }
 }
 /* No catalogo o texto de preco fica fora do cartao: cartoes e textos da mesma fileira dividem as mesmas alturas. */
@@ -371,16 +371,15 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 /* Home: "Jogos em destaque" logo abaixo do banner. */
 .hero ~ .section-title:first-of-type { margin-top: 12px; margin-bottom: 12px; }
 
-/* ---------- MEL-0125: texto justificado (com hifenizacao para nao abrir buracos) ---------- */
-.justify-text :is(p, li, dd) { text-align: justify; hyphens: auto; text-justify: inter-word; }
-.justify-text :is(.page-header p, .rent-hero-proof li, .rent-final p, .how-owner-benefits li) { text-align: inherit; hyphens: manual; }
-
 /* ---------- MEL-0125: comprovante de exclusao sem vaos entre as frases ---------- */
 .receipt.stack { gap: 8px; }
 .receipt p { margin: 0; }
 .receipt .page-header { margin-bottom: 4px; }
 .receipt .btn { align-self: flex-start; }
-.justify-text [aria-labelledby="t-devices"] :is(p, li) { text-align: center; hyphens: manual; }
+.justify-text [aria-labelledby="t-devices"] :is(p, li) { text-align: center; }
+
+/* Card 504 (pedido do dono): o guia "Como o console deve ficar" continua justificado. */
+.csg.justify-text :is(p, li, dd) { text-align: justify; hyphens: auto; }
 
 /* MEL-0125: cadastro de console (proprietário e admin) com os campos mais próximos. */
 .owner-wizard-content.stack, .owner-wizard-content .stack { gap: 8px; }
@@ -397,3 +396,19 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .ai-conversations { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 244px; overflow-y: auto; }
 .ai-conversations .btn { width: 100%; min-height: 44px; white-space: normal; }
 .ai-model, .ai-model .field, .ai-model select { min-width: 0; max-width: 100%; }
+
+/* ---------- Card 500 (X3): alvos de toque de 44 px SO no celular; o desktop nao muda. Fora da tela de jogo. ---------- */
+@media (max-width: 760px), (max-width: 960px) and (max-height: 480px) {
+  html:not(:has(.play-area)) :is(.btn, .btn.sm, .btn-card, .btn-primary, .btn-ghost, .btn-signup, .btn-outline-dark, .link-btn, .link-purple, .recovery-panel .btn) { min-height: 44px; }
+  html:not(:has(.play-area)) :is(.icon-btn, .fav-btn, .hero-nav button, .toast-close) { min-width: 44px; min-height: 44px; }
+  html:not(:has(.play-area)) .link-purple { display: inline-flex; align-items: center; }
+  .hero-dots button { min-width: 32px; }
+  html:not(:has(.play-area)) :is(.rent-cta-btn, main button[class*="groupToggle"]) { min-height: 44px; }
+  html:not(:has(.play-area)) .date-input { height: 46px; }
+  html:not(:has(.play-area)) .date-input-toggle { flex-basis: 44px; height: 44px; margin-right: 0; }
+}
+/* Card 500 (X3): com os botoes de 44 px o cabecalho logado precisa apertar em telas estreitas (sem isso sobram 7 px). */
+@media (max-width: 420px) {
+  html:not(:has(.play-area)) .topbar { gap: 6px; padding-inline: 10px; }
+  html:not(:has(.play-area)) .topbar .account { gap: 6px; }
+}

@@ -58,7 +58,7 @@
 .mouseCol > *, .mouseCol label { min-width: 0; }
 .mouseCol select { width: 100%; min-width: 0; }
 .mouseCol input:global(.switch) { flex-shrink: 0; }
-.mouseCol p { text-align: justify; hyphens: auto; }
+.mouseCol p { text-align: start; }
 @media (min-width: 701px) {
   .groups:global(.kb-groups) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mouse > .groupBody { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
