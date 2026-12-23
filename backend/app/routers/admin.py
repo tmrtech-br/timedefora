@@ -28,7 +28,7 @@ from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_
 from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services import owners as owner_program
-from ..services.consoles import console_ref
+from ..services.consoles import console_ref, retire_owner_consoles
 from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, settings_snapshot, without_settings_snapshot
 from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
@@ -2882,6 +2882,8 @@ def users(q: str = '', role: str = '', status: str = '', p: Principal = Depends(
     with tx() as conn:
         rows = all_(conn, '''select u.id, u.username, u.full_name, u.email, u.status, u.created_at, u.last_login_at, u.owner_interest_at,
                                     u.booking_blocked_at, u.booking_block_reason,
+                                    array(select c.name from consoles c where c.owner_user_id=u.id and c.deleted_at is null
+                                          order by c.name) owned_consoles,
                                     coalesce((select array_agg(r.code) from role_assignments ra join roles r on r.id=ra.role_id
                                               where ra.user_id=u.id and ra.revoked_at is null), '{}') roles
                              from users u where u.deleted_at is null and (u.username ilike %s or u.email ilike %s or u.full_name ilike %s)
@@ -2921,7 +2923,8 @@ class SuspendIn(BaseModel):
 def delete_user(uid: uuid.UUID, body: DeleteIn, p: Principal = Depends(SUPER)):
     if str(uid) == p.user_id:
         raise bad_request('self', 'Você não pode excluir a própria conta.')
-    with tx(p.user_id) as conn:
+    # Barreira exclusiva: nenhuma reserva ou sessão nasce entre a conferência e a retirada dos consoles.
+    with tx(p.user_id, exclusive_lifecycle=True) as conn:
         # Serializa exclusões e alterações de papéis que afetam a existência de administradores.
         conn.execute('select pg_advisory_xact_lock(%s)', (8162026,))
         target = one(conn, 'select id, status from users where id=%s and deleted_at is null for update', (uid,))
@@ -2943,6 +2946,9 @@ def delete_user(uid: uuid.UUID, body: DeleteIn, p: Principal = Depends(SUPER)):
         blocks = impediments(conn, str(uid))
         if blocks:
             raise conflict('user_in_use', 'Resolva as pendências antes do desligamento administrativo.', impediments=blocks)
+        retire_owner_consoles(conn, str(uid), body.reason)
+        conn.execute('update role_assignments set revoked_at=%s, revoked_by=%s where user_id=%s and revoked_at is null',
+                     (timeutil.now(), p.user_id, uid))
         conn.execute("update users set deleted_at=%s, status='suspended', suspended_reason=%s where id=%s",
                      (timeutil.now(), body.reason, uid))
         conn.execute("update auth_sessions set revoked_at=%s, revoked_reason='deleted' where user_id=%s and revoked_at is null",
