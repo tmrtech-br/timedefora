@@ -17,6 +17,7 @@ from ..config import settings
 from .. import turn
 from ..core import security, timeutil
 from ..core.permissions import money_visible
+from ..core.money import scrub_money
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
@@ -222,8 +223,7 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
         v = _reservation_view(conn, r)
         # card 503 (A2): na reserva de outra pessoa, os valores só vão para quem abre o Financeiro
         if str(r['user_id']) != p.user_id and not money_visible(p):
-            for field in ('total_cents', 'price_cents', 'discount_cents'):
-                v.pop(field, None)
+            v = scrub_money(v)  # tira também o link de checkout e valores escritos nas observações
         v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id)
         cp = one(conn, '''
             select d.title, d.body, d.version, a.details from policy_documents d

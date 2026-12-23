@@ -18,7 +18,7 @@ from ..core.errors import conflict, not_found, unprocessable
 from ..services.settings_store import get_settings
 from .common import jsonable
 
-from .admin import router  # rotas registradas no router do admin (catálogo de permissões e menu)
+from .admin import _require_money, router  # rotas registradas no router do admin (catálogo de permissões e menu)
 
 ADMIN = require_role('admin')
 
@@ -132,12 +132,14 @@ def _view(sim: dict) -> dict:
 
 @router.get('/payment-lab/providers')
 def providers(p: Principal = Depends(ADMIN)):
+    _require_money(p)
     return {'providers': PROVIDERS, 'recommended': RECOMMENDED,
             'disclaimer': 'Taxas de referência de comparativos públicos (nov/2026). Confirme no contrato da credenciadora.'}
 
 
 @router.get('/payment-lab/simulations')
 def simulations(p: Principal = Depends(ADMIN)):
+    _require_money(p)
     with tx() as conn:
         return [_view(s) for s in all_(conn, 'select * from payment_simulations order by created_at desc limit 30')]
 
@@ -151,6 +153,7 @@ class SimulationIn(BaseModel):
 
 @router.post('/payment-lab/simulations', status_code=201)
 def create_simulation(body: SimulationIn, p: Principal = Depends(ADMIN)):
+    _require_money(p)
     with tx(p.user_id) as conn:
         share = body.owner_share_bps if body.owner_share_bps is not None else int(get_settings(conn).get('owner_share_bps') or 0)
         sim = {'id': str(uuid.uuid4()), 'provider': body.provider, 'method': body.method, 'amount_cents': body.amount_cents,
@@ -174,6 +177,7 @@ class ActionIn(BaseModel):
 
 @router.post('/payment-lab/simulations/{sid}/actions')
 def act(sid: uuid.UUID, body: ActionIn, p: Principal = Depends(ADMIN)):
+    _require_money(p)
     with tx(p.user_id) as conn:
         sim = one(conn, 'select * from payment_simulations where id=%s for update', (sid,))
         if not sim:
@@ -242,6 +246,7 @@ def act(sid: uuid.UUID, body: ActionIn, p: Principal = Depends(ADMIN)):
 
 @router.delete('/payment-lab/simulations')
 def clear(p: Principal = Depends(ADMIN)):
+    _require_money(p)
     with tx(p.user_id) as conn:
         conn.execute('delete from payment_simulations')
     return {'ok': True}

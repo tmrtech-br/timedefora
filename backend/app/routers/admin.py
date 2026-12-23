@@ -23,6 +23,7 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, too_many, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
+from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money
 from ..core.permissions import money_visible as _money_visible
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
@@ -105,6 +106,17 @@ def _hide_money(p: Principal, rows: list[dict], *fields: str) -> list[dict]:
             for field in fields:
                 row.pop(field, None)
     return rows
+
+
+def _scrub(p: Principal, data):
+    """Card 503 (A2): resposta inteira sem dinheiro (chaves e texto) para quem não abre o Financeiro."""
+    return data if _money_visible(p) else scrub_money(data)
+
+
+def _require_money(p: Principal) -> None:
+    """Card 503 (A2): tela que só existe para lidar com dinheiro exige o Financeiro."""
+    if not _money_visible(p):
+        raise forbidden('Esta área exige acesso ao Financeiro.')
 
 
 @router.get('/overview')
@@ -966,6 +978,8 @@ def _console_view(conn, c: dict) -> dict:
         info = method_info(cfg['method'])
         out['connection']['method_label'] = info['label'] if info else cfg['method']
     out.pop('owner_ps5_cloud_binding_id', None)
+    if out.get('owner_pending'):  # card 503 (A2): a tarifa proposta é vista só na Aprovação, com o Financeiro
+        out['owner_pending'] = {k: v for k, v in out['owner_pending'].items() if k != 'rate'}
     out['tests'] = jsonable(all_(conn, '''
         select id, test_type,
           case when test_type='controls' and metrics->>'control_result'='inconclusive'
@@ -2166,10 +2180,11 @@ class PackageIn(BaseModel):
 
 @router.get('/packages')
 def packages(p: Principal = Depends(OPERATOR)):
+    order = 'pp.price_cents' if _money_visible(p) else 'pp.name'  # a ordem também revela os valores
     with tx() as conn:
-        return jsonable(all_(conn, '''select pp.*, g.title game_title, c.name console_name, pl.code platform_code from price_packages pp
+        return _scrub(p, jsonable(all_(conn, f'''select pp.*, g.title game_title, c.name console_name, pl.code platform_code from price_packages pp
                                       left join games g on g.id=pp.game_id left join consoles c on c.id=pp.console_id
-                                      left join platforms pl on pl.id=pp.platform_id order by pp.active desc, pp.minutes, pp.price_cents'''))
+                                      left join platforms pl on pl.id=pp.platform_id order by pp.active desc, pp.minutes, {order}''')))
 
 
 @router.get('/packages/owner-rates')
@@ -2198,7 +2213,7 @@ def create_package(body: PackageIn, p: Principal = Depends(ADMIN)):
                 raise unprocessable('invalid_platform', 'Plataforma inválida.')
             data['platform_id'] = pl['id']
         try:
-            return jsonable(insert(conn, 'price_packages', {**data, 'created_by': p.user_id}))
+            return _scrub(p, jsonable(insert(conn, 'price_packages', {**data, 'created_by': p.user_id})))
         except psycopg.errors.CheckViolation:
             raise unprocessable('validation_error', 'Dados do pacote inválidos (verifique vigência e faixa horária).')
 
@@ -2206,8 +2221,8 @@ def create_package(body: PackageIn, p: Principal = Depends(ADMIN)):
 @router.patch('/packages/{pid}')
 def patch_package(pid: uuid.UUID, body: dict, p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        return jsonable(_patch(conn, 'price_packages', pid, body, {'name', 'price_cents', 'active', 'is_promotion', 'valid_from',
-                                                                    'valid_until', 'sort_order'}))
+        return _scrub(p, jsonable(_patch(conn, 'price_packages', pid, body, {'name', 'price_cents', 'active', 'is_promotion', 'valid_from',
+                                                                             'valid_until', 'sort_order'})))
 
 
 @router.delete('/packages/{pid}')
@@ -2280,7 +2295,7 @@ def _coupon_rows(conn, cid: uuid.UUID | None = None) -> list[dict]:
 @router.get('/coupons')
 def coupons(p: Principal = Depends(OPERATOR)):
     with tx() as conn:
-        return jsonable(_coupon_rows(conn))
+        return _scrub(p, jsonable(_coupon_rows(conn)))
 
 
 def _require_finance(p: Principal, streamer_id) -> None:
@@ -2299,7 +2314,7 @@ def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
                 scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes,
                                             commission)
             row = insert(conn, 'coupons', {**body.model_dump(), 'code': body.code.strip().upper(), 'created_by': p.user_id})
-            return jsonable(_with_coupon_state(row))
+            return _scrub(p, jsonable(_with_coupon_state(row)))
     except psycopg.errors.UniqueViolation as error:
         if error.diag.constraint_name == 'coupons_streamer_active_uidx':
             raise conflict('streamer_has_active_coupon', 'Este streamer já tem um cupom ativo.')
@@ -2324,7 +2339,7 @@ def patch_coupon(cid: uuid.UUID, body: CouponPatch, p: Principal = Depends(ADMIN
                 update(conn, 'coupons', cid, changed)
                 audit_event(conn, 'coupon.updated_by_admin', 'coupons', cid, details=jsonable(
                     {'before': {k: before[k] for k in changed}, 'after': changed}))
-            return jsonable(_coupon_rows(conn, cid)[0])
+            return _scrub(p, jsonable(_coupon_rows(conn, cid)[0]))
     except psycopg.errors.UniqueViolation:
         raise conflict('streamer_has_active_coupon', 'Este streamer já tem um cupom ativo.')
 
@@ -2480,9 +2495,7 @@ def reservations(status: str | None = None, q: str = '', limit: int = Query(100,
         fix = lambda rows: rows
         if not money:
             def fix(rows):  # card 503 (A2): somando os totais dava para refazer a receita
-                for row in rows:
-                    row.pop('total_cents', None)
-                return rows
+                return scrub_money(rows)
         return _paged(conn, sql, params, order, paged, page_size, offset, limit, fix)
 
 
@@ -2616,7 +2629,7 @@ def incidents(open_only: bool = True, p: Principal = Depends(OPERATOR)):
                     'from service_incidents i left join consoles c on c.id=i.console_id '
                     'left join reservations r on r.id=i.reservation_id'
                     + (' where i.resolved_at is null' if open_only else '') + ' order by i.started_at desc limit 200')
-    return jsonable(_hide_money(p, rows, 'owner_approved_cents'))
+    return _scrub(p, jsonable(rows))
 
 
 @router.get('/incidents/ai-status')
@@ -2986,7 +2999,7 @@ def user_detail(uid: uuid.UUID, p: Principal = Depends(ADMIN)):
         u['payments'] = jsonable(all_(conn, 'select status, amount_cents, created_at from payments where user_id=%s order by created_at desc limit 50', (uid,)))
         u['roles'] = [r['code'] for r in all_(conn, 'select r.code from role_assignments ra join roles r on r.id=ra.role_id where ra.user_id=%s and ra.revoked_at is null', (uid,))]
         audit_event(conn, 'user.viewed_by_admin', 'users', uid)
-    return u
+    return _scrub(p, u)
 
 
 class SuspendIn(BaseModel):
@@ -3396,7 +3409,8 @@ def audit(table_name: str | None = None, record_id: str | None = None, actor: uu
     if not p.has('superadmin'):
         q += " and coalesce(a.table_name,'') not in ('auth_sessions','mfa_factors','mfa_recovery_codes','password_reset_tokens','email_verification_codes','oauth_states')"
     with tx() as conn:
-        return _paged(conn, q, params, 'a.id desc', paged, page_size, offset, limit)
+        fix = (lambda rows: rows) if _money_visible(p) else (lambda rows: [scrub_audit_row(r) for r in rows])
+        return _paged(conn, q, params, 'a.id desc', paged, page_size, offset, limit, fix)
 
 
 @router.get('/support/tickets')
@@ -3584,7 +3598,7 @@ def _payment_pendencies(conn) -> dict:
 def payment_account_pendencies(p: Principal = Depends(ADMIN)):
     _require_credentials_owner(p)
     with tx() as conn:
-        return jsonable(_payment_pendencies(conn))
+        return _scrub(p, jsonable(_payment_pendencies(conn)))
 
 
 class PaymentCredentialsIn(BaseModel):
@@ -3675,7 +3689,9 @@ def get_all_settings(p: Principal = Depends(ADMIN)):
         unlinked = psapp_flow.unlinked_ps5_count(conn)
         doomed = psapp_flow.unlinked_ps5_reservations(conn)
         spectator = spectator_metrics(conn)
-    return {'values': current, 'defaults': DEFAULTS, 'critical': sorted(CRITICAL_SETTINGS),
+    hidden = set() if _money_visible(p) else MONEY_SETTINGS  # só as chaves: mascarar texto seria gravado de volta
+    return {'values': {k: v for k, v in current.items() if k not in hidden},
+            'defaults': {k: v for k, v in DEFAULTS.items() if k not in hidden}, 'critical': sorted(CRITICAL_SETTINGS),
             'spectator': spectator, 'psapp_unlinked_ps5': unlinked,
             'psapp_unlinked_reservations': doomed,
             'supplier_readiness': legal.supplier_readiness(current)}
@@ -4025,7 +4041,7 @@ def owner_reviews(p: Principal = Depends(ADMIN)):
                                          where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at > %s
                                          order by a.starts_at''', (c['id'], timeutil.now()))
             c['cloud_binding'] = ps5_cloud.cloud_binding_summary(conn, c['id'])
-        return jsonable(rows)
+        return _scrub(p, jsonable(rows))
 
 
 @router.get('/owner-reviews/agent-pending')
@@ -4229,6 +4245,7 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
                        view: Literal['real', 'test', 'check'] = 'real',
                        p: Principal = Depends(ADMIN)):
     """Repasses. 'open' = aguardando pagamento manual, sem destino ou com falha; mostra o destino completo para pagar."""
+    _require_money(p)
     from ..services import owner_payouts as op
     statuses = ['awaiting_manual', 'waiting_destination', 'failed', 'scheduled'] if status == 'open' else [status]
     start = datetime.combine(date_from, time.min, timeutil.TZ) if date_from else None
@@ -4262,6 +4279,7 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
 @router.get('/owner-payouts/review')
 def owner_payout_reviews(p: Principal = Depends(ADMIN)):
     """Retidas para revisão e, também, devidas sem repasse cuja origem não é real nem só de teste."""
+    _require_money(p)
     with tx() as conn:
         return jsonable(owner_settlements.list_review_queue(conn))
 
@@ -4269,6 +4287,7 @@ def owner_payout_reviews(p: Principal = Depends(ADMIN)):
 @router.get('/owner-payouts/review/decisions')
 def owner_payout_review_decisions(limit: int = Query(50, ge=1, le=200), p: Principal = Depends(ADMIN)):
     """Histórico imutável de decisões de revisão de apurações retidas."""
+    _require_money(p)
     with tx() as conn:
         return jsonable(owner_settlements.list_review_decisions(conn, limit=limit))
 
@@ -4299,6 +4318,7 @@ def owner_payout_review_release(
     request: Request,
     p: Principal = Depends(ADMIN),
 ):
+    _require_money(p)
     key = body.idempotency_key or (request.headers.get('Idempotency-Key') or '').strip()
     if not key:
         raise unprocessable('idempotency_key_required', 'Informe a chave de idempotência.')
@@ -4324,6 +4344,7 @@ def owner_payout_review_reject(
     request: Request,
     p: Principal = Depends(ADMIN),
 ):
+    _require_money(p)
     key = body.idempotency_key or (request.headers.get('Idempotency-Key') or '').strip()
     if not key:
         raise unprocessable('idempotency_key_required', 'Informe a chave de idempotência.')
@@ -4350,6 +4371,7 @@ class PayoutPaidIn(BaseModel):
 
 @router.post('/owner-payouts/{pid}/mark-paid')
 def owner_payout_paid(pid: uuid.UUID, body: PayoutPaidIn, p: Principal = Depends(ADMIN)):
+    _require_money(p)
     from ..services import owner_payouts as op
     if body.proof_url and not body.proof_url.lower().startswith('https://'):
         raise unprocessable('invalid_proof', 'Informe o link do comprovante (https).')

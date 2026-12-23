@@ -23,7 +23,7 @@ export type PaymentAccountData = {
 type Pendencies = {
   pending_payments: number;
   open_refunds: number;
-  items: { kind: 'payment' | 'refund'; reservation_code: string; amount_cents: number; status: string; created_at: string }[];
+  items: { kind: 'payment' | 'refund'; reservation_code: string; amount_cents?: number; status: string; created_at: string }[];
 };
 
 type Props = {
@@ -634,7 +634,7 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
                           <ul style={{ margin: '4px 0', paddingLeft: 18 }}>
                             {pendencies.items.map((item, i) => (
                               <li key={i}>
-                                {item.kind === 'payment' ? 'Pagamento pendente' : 'Estorno em aberto'} · reserva {item.reservation_code} · {money(item.amount_cents)} · {formatDateTime(item.created_at)}
+                                {item.kind === 'payment' ? 'Pagamento pendente' : 'Estorno em aberto'} · reserva {item.reservation_code} · {item.amount_cents !== undefined && <>{money(item.amount_cents)} · </>}{formatDateTime(item.created_at)}
                               </li>
                             ))}
                           </ul>

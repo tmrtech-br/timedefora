@@ -108,3 +108,28 @@ for (const [who, roles, affected, rates, sees] of cases) {
     await expect(dialog).not.toContainText('Sem pagamento aprovado');
   });
 }
+
+// Admin com o Financeiro desabilitado: a tela esconde o que é dinheiro, mesmo enquanto a API antiga ainda envia.
+const coupon = { id: 'cp-1', code: 'DEZ', description: '', discount_type: 'fixed', discount_value: 500, max_redemptions: null, per_user_limit: 1, min_minutes: null, game_id: null, valid_from: null, valid_until: null, active: true, used: 0, pending: 0, state: 'active' };
+const pack = { id: 'pk-1', name: 'Meia hora', minutes: 30, price_cents: 1500, active: true };
+const session = (overrides: Record<string, boolean>) => makeUserSession(['admin'], { permission_overrides: overrides });
+
+for (const [who, overrides, sees] of [['com Financeiro', {}, true], ['sem Financeiro', { 'menu:financeiro': false }, false]] as const) {
+  test(`A2 pacotes, cupons e menu (admin ${who})`, async ({ page }) => {
+    await installMockApi(page, session(overrides), async ({ route, path }) => {
+      const data: Record<string, unknown> = { '/admin/packages/owner-rates': sees ? full : hidden, '/admin/packages': [pack], '/admin/coupons': [coupon] };
+      const key = Object.keys(data).find((k) => path.endsWith(k));
+      if (!key) return false;
+      await route.fulfill({ json: data[key] });
+      return true;
+    });
+    await page.goto('/admin/precos');
+    await expect(page.getByRole('cell', { name: 'Meia hora' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'DEZ' })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'Preço', exact: true })).toHaveCount(sees ? 1 : 0);
+    await expect(page.getByRole('columnheader', { name: 'Desconto' })).toHaveCount(sees ? 1 : 0);
+    await expect(page.getByRole('button', { name: 'Financeiro', exact: true })).toHaveCount(sees ? 1 : 0);
+    await page.goto('/admin/repasses');
+    if (!sees) await expect(page.getByText('Você não tem acesso a esta seção.')).toBeVisible();
+  });
+}
