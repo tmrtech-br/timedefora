@@ -33,7 +33,7 @@ def test_reservas_paginadas_sem_total_nem_ordem_por_total_para_operador(world, f
     player = login(make_user('jogador_ordem'))
     # a mais longa (mais cara) vem antes no calendário: a ordem por total difere da ordem padrão
     assert reserve(player, world, 30, 'scheduled', at(2, 9)).status_code == 201
-    assert reserve(player, world, 10, 'scheduled', at(2, 10)).status_code == 201
+    assert reserve(player, world, 10, 'scheduled', at(2, 9, 40)).status_code == 201
     operator, _ = admin_api(username='operador_ordem', role='operator')
     boss, _ = admin_api(username='admin_ordem', role='admin')
     params = {'paged': 'true', 'sort': 'total_cents', 'direction': 'desc'}
