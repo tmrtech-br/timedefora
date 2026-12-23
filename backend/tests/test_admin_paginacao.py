@@ -20,9 +20,9 @@ def test_lista_paginada_e_formato_antigo(world, path):
 def test_usuarios_paginas_nao_se_repetem(world):
     api, _ = admin_api('chefe_paginas_2')
     for n in range(3):
-        make_user(f'pagina_{n}')
-    first = api.get('/admin/users', params={'paged': 'true', 'page_size': 2, 'q': 'pagina_'}).json()
-    second = api.get('/admin/users', params={'paged': 'true', 'page_size': 2, 'offset': 2, 'q': 'pagina_'}).json()
+        make_user(f'zzlista{n}')
+    first = api.get('/admin/users', params={'paged': 'true', 'page_size': 2, 'q': 'zzlista'}).json()
+    second = api.get('/admin/users', params={'paged': 'true', 'page_size': 2, 'offset': 2, 'q': 'zzlista'}).json()
     assert first['total'] == second['total'] == 3
     assert len(first['items']) == 2 and len(second['items']) == 1
     assert not {u['id'] for u in first['items']} & {u['id'] for u in second['items']}
