@@ -3341,7 +3341,11 @@ def support_ticket_for_audit(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
         t = one(conn, 'select * from support_tickets where id=%s', (tid,))
         if not t:
             raise not_found('Chamado não encontrado.')
-        return {**jsonable(t), 'messages': jsonable(support.ticket_messages(conn, tid)), 'attachments': jsonable(support.ticket_attachments(conn, tid, staff=True))}
+        client = one(conn, 'select full_name, username, email, status, created_at from users where id=%s', (t['user_id'],))
+        if client and not p.has('admin'):  # mesma máscara da lista de usuários
+            client['email'] = client['email'][:2] + '***@' + client['email'].split('@')[-1]
+            client['full_name'] = client['full_name'].split(' ')[0]
+        return {**jsonable(t), 'client': jsonable(client), 'messages': jsonable(support.ticket_messages(conn, tid)), 'attachments': jsonable(support.ticket_attachments(conn, tid, staff=True))}
 
 
 @router.post('/support/tickets/{tid}/messages', status_code=201)

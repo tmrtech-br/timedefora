@@ -223,6 +223,7 @@ function loadPeopleRoleHelpers() {
     'lucide-react': { Copy: noop, ShieldCheck: noop, ShieldPlus: noop },
     '@/components/ui': { Alert: noop, Field: noop, Modal: noop, Switch: noop },
     './AdminHeader': { default: noop, ExportButtons: noop },
+    './TicketStatus': { default: noop },
     '@/lib/reportPdf': { downloadReportPdf: noop },
     '@/components/Toaster': { toast: noop },
     '@/lib/api': { del: async () => {}, get: async () => {}, patch: async () => {}, post: async () => {}, put: async () => {} },
