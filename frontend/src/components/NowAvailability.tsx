@@ -34,7 +34,8 @@ export default function NowAvailability({ statuses, now, selected, onNow, onSlot
     .sort((a, b) => Date.parse(a) - Date.parse(b)).slice(0, state === 'free' ? 3 : 4);
   const waiting = statuses.reduce((total, s) => total + s.waiting, 0);
   const minutesLeft = until ? Math.max(1, Math.ceil((Date.parse(until) - now) / 60000)) : 0;
-  const title = state === 'free' ? 'Livre agora' : state === 'busy' ? 'Em uso agora' : 'Fora do ar';
+  // Sem sessão em andamento (checkout, reserva próxima ou preparação) o console está ocupado, não em uso.
+  const title = state === 'free' ? 'Livre agora' : state === 'off' ? 'Fora do ar' : session?.started_at ? 'Em uso agora' : 'Ocupado agora';
   const subtitle = state === 'free' ? 'Pode começar já'
     : !until ? 'Sem horário livre hoje'
       : state === 'busy' ? `Libera às ${time(until)}${minutesLeft <= 180 ? ` (em ${minutesLeft} min)` : ''}` : `Volta às ${timeWithDay(until)}`;

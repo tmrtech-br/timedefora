@@ -127,3 +127,18 @@ for (const [width, height] of SIZES) {
     });
   }
 }
+
+test('ocupado sem sessão em andamento (checkout, reserva próxima ou preparação) não diz fora do ar', async ({ page }) => {
+  const occupied = { ...STATES.busy, started_at: null, ends_at: null };
+  const availability = { ...game.availability, server_time: at(0), consoles: game.availability.consoles.map((c) => ({ ...c, now_status: occupied })) };
+  await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+    if (path !== '/api/catalog/games/jogo-qa') return false;
+    await route.fulfill({ json: { ...game, availability, public_stream: null } }); return true;
+  });
+  await page.goto('/jogos/jogo-qa');
+  const block = page.getByRole('region', { name: 'Quem está jogando e quando libera' });
+  await expect(block.getByText('Ocupado agora', { exact: true })).toBeVisible();
+  await expect(block).toContainText('Libera às');
+  await expect(block).not.toContainText('Fora do ar');
+  await expect(block.getByRole('progressbar')).toHaveCount(0);
+});
