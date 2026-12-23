@@ -22,3 +22,33 @@ test('capas dos cartões usam imagem adiada', async ({ page }) => {
   await expect(cover).toHaveAttribute('loading', 'lazy');
   await expect(cover).toBeVisible();
 });
+
+for (const [width, height] of [[390, 844], [820, 1180], [1440, 900]]) {
+  test(`${width}px: o título não muda de lugar entre a checagem, o carregamento e os dados`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const gate = Promise.withResolvers<void>();
+    const data = Promise.withResolvers<void>();
+    const game = { id: 'g1', slug: 'jogo', title: 'Jogo QA', cover_url: null, banner_url: null, short_description: 'Descrição', platforms: [], genres: [],
+      release_date: null, is_demo: false, status: 'available', status_label: 'Disponível', queue_size: 0, estimated_wait_minutes: null,
+      owner_label: null, rating: null, rating_count: null, coming_soon: false, starting_price_cents: 100 };
+    await page.route('**/api/**', (route) => route.fulfill(json({})));
+    await page.route('**/api/me/session', (route) => route.fulfill(json({ authenticated: false, user: null })));
+    await page.route('**/api/maintenance', async (route) => { await gate.promise; await route.fulfill(json({ state: 'off' })); });
+    await page.route('**/api/catalog/home', async (route) => {
+      await data.promise;
+      await route.fulfill(json({ demo_mode: false, sales_paused: false, featured: { ...game, packages: [{ minutes: 30, price_cents: 100 }], console: null }, featured_games: [game], sections: {}, live_queue: null }));
+    });
+    await page.goto('/');
+    const title = page.getByRole('heading', { level: 1, name: 'timedefora' });
+    await expect(title).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const position = async () => { const box = (await title.boundingBox())!; return [Math.round(box.x), Math.round(box.y)]; };
+    const atGate = await position();
+    gate.resolve();
+    await expect(page.locator('nav[aria-label="Navegação principal"]')).toBeAttached();
+    expect(await position()).toEqual(atGate);
+    data.resolve();
+    await expect(page.getByRole('link', { name: 'Jogar agora: Jogo QA' })).toBeVisible();
+    expect(await position()).toEqual(atGate);
+  });
+}

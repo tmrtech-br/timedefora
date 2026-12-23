@@ -16,7 +16,7 @@ test('P3: capas dos cartões são adiadas', () => {
 });
 
 test('P1: título e texto fixos aparecem antes dos dados e da checagem de manutenção', () => {
-  assert.match(read('components/HomeLoading.tsx'), /<h1>[\s\S]*Sua locadora de games na nuvem\./);
+  assert.match(read('components/HomeLoading.tsx'), /<h1[^>]*>[\s\S]*Sua locadora de games na nuvem\./);
   assert.match(read('app/page.tsx'), /<HomeLoading \/>/);
-  assert.match(read('components/MaintenanceGate.tsx'), /pathname === '\/'\) return .*<HomeLoading/);
+  assert.match(read('components/MaintenanceGate.tsx'), /pathname === '\/'\) return [\s\S]*?<aside className="sidebar"[\s\S]*?<HomeLoading/);
 });

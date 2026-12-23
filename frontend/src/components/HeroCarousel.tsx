@@ -90,7 +90,7 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
   };
 
   return (
-    <section className={`hero${many ? ' hero-carousel' : ''}`} aria-labelledby="hero-title" aria-roledescription={many ? 'carrossel' : undefined}
+    <section className="hero hero-carousel" aria-labelledby="hero-title" aria-roledescription={many ? 'carrossel' : undefined}
       onTouchStart={(e) => { touch.current = e.touches[0].clientX; }}
       onTouchEnd={(e) => {
         const moved = touch.current === null ? 0 : e.changedTouches[0].clientX - touch.current;

@@ -47,10 +47,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .btn.primary:hover:not(:disabled), .btn-primary:hover:not(:disabled), .btn-signup:hover { background: #8151d4; }
 .content { padding: 0 0 36px; }
 .content.pad { padding: 32px var(--page-gutter); }
-.home-loading, .home-empty, .home-notice { margin: 16px var(--page-gutter); }
-.home-loading { display: grid; gap: 12px; }
-.home-loading h1 { margin: 0; font-size: clamp(36px, 6vw, 64px); line-height: 1; letter-spacing: -.06em; }
-.home-loading p { margin: 0; }
+.home-empty, .home-notice { margin: 16px var(--page-gutter); }
 .home-loading .skeleton { max-width: 100%; }
 .home-error { display: grid; gap: 12px; justify-items: start; padding: 32px var(--page-gutter); border-bottom: 1px solid var(--line); }
 .home-error h1 { margin: 0; font-size: clamp(36px, 6vw, 64px); line-height: 1; letter-spacing: -.06em; }
@@ -117,8 +114,9 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   background: linear-gradient(90deg, #15111a 0%, #15111ae8 25%, #15111a32 72%);
 }
 .hero-art::after { background: linear-gradient(0deg, #15111a 0%, transparent 63%); }
-.hero-copy { padding: 0; max-width: 540px; animation: hero-arrival .45s ease-out both; }
-@keyframes hero-arrival { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+/* Sem animação de entrada: o título já está na tela desde o esqueleto (card 500, P1) e não pode piscar nem pular. */
+.hero-copy { padding: 0; max-width: 540px; }
+
 .hero h1 {
   color: white;
   margin: 0;
