@@ -11,6 +11,7 @@ import { downloadReportPdf } from '@/lib/reportPdf';
 import { BarList, compact, Donut, Gauge, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from '@/components/admin/charts';
 import { Empty, ErrorBox, Field, Skeleton } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
+import { type Origin, useOrigin } from '@/lib/useOrigin';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 
 type Day = { day: string; revenue_cents: number; reservations: number; minutes: number };
@@ -40,12 +41,12 @@ const incidentName = (kind: string) => INCIDENT[kind] ?? 'Incidente';
 
 export default function Overview() {
   const [period, setPeriod] = useState(currentPeriod);
-  const [view, setView] = useState<'real' | 'test' | 'unpaid'>('real');
+  const { view, setView, openedInTest } = useOrigin();
   const [year, month] = period.split('-');
   const [yearDraft, setYearDraft] = useState(year);
   const [monthDraft, setMonthDraft] = useState(month);
   const [currentYear, currentMonth] = currentPeriod().split('-');
-  const { data: overview, error, reload } = useApi<O>(`/admin/overview?month=${period}&view=${view}`, 15000);
+  const { data: overview, error, reload } = useApi<O>(view ? `/admin/overview?month=${period}&view=${view}` : null, 15000);
   const data = overview?.period === period && overview.view === view && !error ? overview : null;
   const isCurrentPeriod = period === `${currentYear}-${currentMonth}`;
   const [search, setSearch] = useState('');
@@ -87,7 +88,8 @@ export default function Overview() {
 
   return (
     <div className="stack">
-      <Field label="Origem dos indicadores financeiros"><select value={view} onChange={(e) => setView(e.target.value as typeof view)}><option value="real">Pagamentos reais</option><option value="test">Teste e simulação</option><option value="unpaid">Sem pagamento no provedor</option></select></Field>
+      <Field label="Origem dos indicadores financeiros"><select value={view ?? 'real'} onChange={(e) => setView(e.target.value as Origin)}><option value="real">Pagamentos reais</option><option value="test">Teste e simulação</option><option value="unpaid">Sem pagamento no provedor</option></select></Field>
+      {openedInTest && <p className="small muted" role="status">Pagamentos reais estão desligados: mostrando "Teste e simulação".</p>}
       <header className="viz-hero">
         <div>
           <span className="viz-hero-eyebrow"><i aria-hidden />{isCurrentPeriod ? 'Ao vivo · atualiza a cada 15 s' : 'Histórico'}</span>

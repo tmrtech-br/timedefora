@@ -10,6 +10,7 @@ import { toast } from '@/components/Toaster';
 import { ApiError, get, post } from '@/lib/api';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { useApi } from '@/lib/hooks';
+import { type Origin, useOrigin } from '@/lib/useOrigin';
 import { dateTime, moneyWithCents as money, PAYMENT_STATUS } from '@/lib/format';
 import { DataTable, DropdownActions, useAction, useAsk } from './common';
 import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
@@ -44,12 +45,12 @@ export default function Finance() {
   const today = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
   const [from, setFrom] = useState(today.slice(0, 8) + '01');
   const [to, setTo] = useState(today);
-  const [view, setView] = useState<'real' | 'test' | 'unpaid'>('real');
+  const { view, setView, openedInTest } = useOrigin();
   const rangeErr = !from || !to ? 'Informe as duas datas.' : from > to ? 'A data inicial não pode ser maior que a data final.' : '';
-  const range = rangeErr ? '' : `date_from=${new Date(from + 'T00:00:00-03:00').toISOString()}&date_to=${new Date(to + 'T23:59:59-03:00').toISOString()}&view=${view}`;
-  const sum = useApi<Sum>(rangeErr ? null : `/admin/reports/summary?${range}`);
-  const pays = useApi<R[]>(`/admin/payments?view=${view}`);
-  const refunds = useApi<R[]>(`/admin/refunds?view=${view}`);
+  const range = rangeErr || !view ? '' : `date_from=${new Date(from + 'T00:00:00-03:00').toISOString()}&date_to=${new Date(to + 'T23:59:59-03:00').toISOString()}&view=${view}`;
+  const sum = useApi<Sum>(!range ? null : `/admin/reports/summary?${range}`);
+  const pays = useApi<R[]>(view ? `/admin/payments?view=${view}` : null);
+  const refunds = useApi<R[]>(view ? `/admin/refunds?view=${view}` : null);
   const hooks = useApi<R[]>('/admin/webhooks');
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
@@ -74,7 +75,7 @@ export default function Finance() {
       </header>
       {msg}
       <div className="viz-filterbar">
-        <Field label="Origem dos relatórios"><select value={view} onChange={(e) => setView(e.target.value as 'real' | 'test' | 'unpaid')}>
+        <Field label="Origem dos relatórios"><select value={view ?? 'real'} onChange={(e) => setView(e.target.value as Origin)}>
           <option value="real">Pagamentos reais</option><option value="test">Teste e simulação</option><option value="unpaid">Sem pagamento no provedor</option>
         </select></Field>
         <DateFilter label="Data inicial" max={to || undefined} value={from} onChange={setFrom} />
@@ -87,6 +88,7 @@ export default function Finance() {
         {!rangeErr && <div className="row finance-csv">{Object.entries(CSV_REPORTS).map(([kind, label]) =>
           <a key={kind} className="btn sm" href={`/api/admin/reports/export.csv?kind=${kind}&${range}`}>{label} (CSV)</a>)}</div>}
       </div>
+      {openedInTest && <p className="small muted" role="status">Pagamentos reais estão desligados: mostrando "Teste e simulação".</p>}
       {rangeErr && <Alert inline kind="error">{rangeErr}</Alert>}
       {!sum.data && !rangeErr && !sum.error && <div className="viz-kpis">{Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton" style={{ height: 118 }} />)}</div>}
       {sum.error && <Alert inline kind="error">{sum.error.message}</Alert>}
