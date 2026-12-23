@@ -11,3 +11,12 @@ test('D1: jogo sem nenhuma avaliação mostra "Novo"', () => {
     assert.match(read(file), />Novo</, file);
   }
 });
+
+test('E3/E5: erro e vendas pausadas ficam fixos na home', () => {
+  const page = read('app/page.tsx');
+  assert.doesNotMatch(page, /ErrorBox/);
+  assert.match(page, /<Alert kind="error" inline>/);
+  assert.match(page, /<Alert kind="warn" inline>Vendas temporariamente pausadas/);
+  assert.match(page, /Ver catálogo</);
+  assert.match(read('components/HeroCarousel.tsx'), /paused\s*\? <Link[^>]*aria-label=\{`Ver detalhes/);
+});

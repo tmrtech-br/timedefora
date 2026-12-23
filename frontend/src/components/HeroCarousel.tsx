@@ -18,7 +18,7 @@ export function heroSlides(featured: HeroGame | null | undefined, others: G[]): 
   return featured ? [featured, ...extra] : extra;
 }
 
-export default function HeroCarousel({ slides, streams, demo }: { slides: HeroGame[]; streams: boolean; demo: boolean }) {
+export default function HeroCarousel({ slides, streams, demo, paused = false }: { slides: HeroGame[]; streams: boolean; demo: boolean; paused?: boolean }) {
   const [slug, setSlug] = useState('');
   const [userPaused, setUserPaused] = useState(false);
   const [holding, setHolding] = useState(false);   // mouse ou teclado nos botoes: o destino do clique nao muda
@@ -117,7 +117,9 @@ export default function HeroCarousel({ slides, streams, demo }: { slides: HeroGa
             <p className="hero-feature" key={game.slug}><strong>{game.title}</strong>{game.short_description && <span>{game.short_description}</span>}</p>
           </div>
           <div className="hero-actions" {...hold}>
-            <Link className="btn-primary" href={`/jogos/${game.slug}#reservar`} aria-label={`Jogar agora: ${game.title}`}><Play size={18} aria-hidden />Jogar agora</Link>
+            {paused
+              ? <Link className="btn-ghost" href={`/jogos/${game.slug}`} aria-label={`Ver detalhes: ${game.title}`}>Ver detalhes</Link>
+              : <Link className="btn-primary" href={`/jogos/${game.slug}#reservar`} aria-label={`Jogar agora: ${game.title}`}><Play size={18} aria-hidden />Jogar agora</Link>}
             {streams && <Link className="btn-ghost" href={`/jogos/${game.slug}#ao-vivo`} aria-label={`Assistir ao vivo: ${game.title}`}><Radio size={18} aria-hidden />Assistir ao vivo</Link>}
           </div>
         </> : <p>Nenhum jogo publicado ainda.</p>}
