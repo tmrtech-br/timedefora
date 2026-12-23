@@ -1665,3 +1665,10 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 /* Card 504: quadro travado até a etapa anterior (o fieldset desabilita tudo dentro). */
 .card-lock { border: 0; margin: 0; padding: 0; min-width: 0; }
 .card-lock:disabled { opacity: .55; }
+
+/* Card 500 (L5): blocos recolhíveis da sala de espera. */
+.waiting-collapse > summary, .waiting-cancel > summary { cursor: pointer; min-height: 44px; align-content: center; }
+.waiting-collapse > summary h2 { display: inline; margin: 0; }
+.waiting-collapse > .stack { margin-top: 12px; }
+.waiting-cancel > summary { color: var(--muted); text-decoration: underline; text-underline-offset: 4px; }
+.waiting-cancel > .stack { margin-top: 10px; }

@@ -30,3 +30,9 @@ test('L1 e L8: total e botão no topo do celular, capa em miniatura', () => {
   assert.match(css, /\.total \{ order: 2; \}/);
   assert.match(css, /\.cover \{ width: 96px; height: 128px;/);
 });
+
+test('L5: sala de espera recolhe teste, conexão e cancelamento', () => {
+  const page = read('app/sessoes/[id]/page.tsx');
+  assert.equal((page.match(/<Collapsible /g) || []).length, 2);
+  assert.match(page, /<summary>Cancelar reserva ou pedir arrependimento \(CDC\)<\/summary>/);
+});
