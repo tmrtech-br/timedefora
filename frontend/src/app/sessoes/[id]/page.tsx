@@ -257,7 +257,7 @@ function Room() {
           </> : <>
             <p className="muted">Tempo restante do período contratado</p>
             <div className="countdown">{duration((new Date(r.contract_ends_at ?? r.ends_at).getTime() - now()) / 1000)}</div>
-          </>) : r.status === 'pending_payment' ? <Link className="btn primary" href={`/checkout/${r.id}`}>Concluir pagamento ({money(r.total_cents)})</Link>
+          </>) : r.status === 'pending_payment' ? <Link className="btn primary" href={`/checkout/${r.id}`}>Concluir pagamento{r.total_cents !== undefined && ` (${money(r.total_cents)})`}</Link>
             : <p className="muted">Esta reserva está {RESERVATION_STATUS[r.status].toLowerCase()}.</p>}
           {['confirmed', 'active'].includes(r.status) && !prepExpired && (
             <button className="btn primary block" style={{ marginTop: 14, minHeight: 48, height: 'auto', paddingBlock: 10 }} disabled={!canJoin || joining || savingBroadcast} onClick={join}>
@@ -306,7 +306,7 @@ function Room() {
                 <div><dt><MonitorPlay aria-hidden size={16} />Console</dt><dd>{r.console_name}</dd></div>
                 <div><dt><CalendarClock aria-hidden size={16} />Data e horário</dt><dd>{shortRange(r.starts_at, r.ends_at)}</dd></div>
                 <div><dt><Clock3 aria-hidden size={16} />Duração</dt><dd>{minutesLabel(r.minutes)}</dd></div>
-                <div><dt><Wallet aria-hidden size={16} />Valor total</dt><dd>{moneyWithCents(r.total_cents)}</dd></div>
+                {r.total_cents !== undefined && <div><dt><Wallet aria-hidden size={16} />Valor total</dt><dd>{moneyWithCents(r.total_cents)}</dd></div>}
                 {r.discount_cents > 0 && <div><dt><BadgePercent aria-hidden size={16} />Desconto</dt><dd>-{moneyWithCents(r.discount_cents)}</dd></div>}
               </dl>
             </div>

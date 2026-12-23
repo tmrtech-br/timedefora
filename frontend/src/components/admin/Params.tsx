@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth';
 import { ApiError, put, safeErrorMessage } from '@/lib/api';
 import { invalidateFeatures } from '@/lib/features';
 import { useApi } from '@/lib/hooks';
+import { useSeesMoney } from '@/lib/useSeesMoney';
 import { useAction } from './common';
 
 type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[]; psapp_unlinked_ps5?: number; psapp_unlinked_reservations?: number; supplier_readiness?: { ready: boolean; missing: string[] } };
@@ -122,6 +123,9 @@ const NUMBERS: { key: string; title: string; unit: string; min: number; max: num
   { key: 'owner_share_bps', title: 'Parcela do proprietário (3000 = 30%)', unit: 'pontos-base', min: 0, max: 10000 },
 ];
 
+// Card 503 (A2): sem o Financeiro a API não envia estes valores e a tela não os mostra.
+const MONEY_KEYS = ['booking_rate_cents_per_minute', 'owner_share_bps'];
+
 const FAMILY: Record<string, string> = { playstation: 'PlayStation', xbox: 'Xbox', nintendo: 'Nintendo', other: 'Outros' };
 
 type Pending = { key: string; value: unknown; label: string };
@@ -135,6 +139,7 @@ const linkWarning = (n: number, reservations: number) => (n
 
 export default function Params() {
   const s = useApi<S>('/admin/settings');
+  const seesMoney = useSeesMoney();
   const plats = useApi<Platform[]>('/admin/platforms').data;
   const consoleList = useApi<SpectatorConsole[]>('/admin/consoles');
   const consoles = consoleList.data;
@@ -271,7 +276,7 @@ export default function Params() {
         const toggles = TOGGLES.filter((t) => { const raw = Boolean(v[t.key]); return textOk(t.title, t.desc) && stateOk(t.invert ? !raw : raw); });
         const power = POWER.filter((t) => textOk(t.title, t.desc) && stateOk(v[t.key] !== false));
         // Regras numéricas não têm liga/desliga: aparecem só com "Situação: Todos".
-        const numbers = NUMBERS.filter((n) => n.key in v && state === 'all' && textOk(n.title, n.unit));
+        const numbers = NUMBERS.filter((n) => n.key in v && (seesMoney || !MONEY_KEYS.includes(n.key)) && state === 'all' && textOk(n.title, n.unit));
         const gameToggles = GAMES.filter((t) => textOk(t.title, t.desc) && stateOk(Boolean(v[t.key])));
         const advanced = ADVANCED.filter((a) => a.key in v && state === 'all' && textOk(a.title, a.desc, a.example ?? ''));
         const show = (k: typeof kind, count: number) => (kind === 'all' || kind === k) && count > 0;

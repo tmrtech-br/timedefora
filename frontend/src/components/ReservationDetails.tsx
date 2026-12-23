@@ -10,7 +10,7 @@ export default function ReservationDetails({ reservation: r }: { reservation: Re
       <div><dt><CalendarClock aria-hidden size={17} />Início</dt><dd>{dateTime(r.starts_at)}</dd></div>
       <div><dt><CalendarCheck2 aria-hidden size={17} />Fim</dt><dd>{dateTime(r.ends_at)}</dd></div>
       <div><dt><Clock3 aria-hidden size={17} />Tempo contratado</dt><dd>{r.minutes} min</dd></div>
-      <div><dt><Wallet aria-hidden size={17} />Valor</dt><dd>{moneyWithCents(r.total_cents)}</dd></div>
+      {r.total_cents !== undefined && <div><dt><Wallet aria-hidden size={17} />Valor</dt><dd>{moneyWithCents(r.total_cents)}</dd></div>}
     </dl>
   </section>;
 }

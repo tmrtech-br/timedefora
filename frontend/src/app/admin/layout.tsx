@@ -11,6 +11,7 @@ import AdminPopups from '@/components/admin/AdminPopups';
 import RequireAuth from '@/components/RequireAuth';
 import { Alert } from '@/components/ui';
 import { isStaff, useAuth } from '@/lib/auth';
+import { useSeesMoney } from '@/lib/useSeesMoney';
 import { useApi } from '@/lib/hooks';
 import styles from './menu.module.css';
 
@@ -42,6 +43,8 @@ const GROUPS: [string, string[]][] = [
 ];
 // Telas que seguem a permissão de outro menu (a API de streamers exige o menu Financeiro).
 const MENU_KEY: Record<string, string> = { streamers: 'financeiro' };
+// Telas só de dinheiro: somem para quem não abre o Financeiro (a API também recusa).
+const MONEY_ONLY = ['repasses', 'simulador-pagamentos'];
 const groupOf = (section: string) => GROUPS.find(([, keys]) => keys.includes(section))?.[0];
 const RANK: Record<string, number> = { client: 0, operator: 1, admin: 2, superadmin: 3 };
 
@@ -55,6 +58,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
 
 function Guard({ children }: { children: React.ReactNode }) {
   const { me } = useAuth();
+  const seesMoney = useSeesMoney();
   const path = usePathname();
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -104,7 +108,7 @@ function Guard({ children }: { children: React.ReactNode }) {
   if (me!.admin_mfa_required !== false && !me!.mfa_enabled) return <Alert inline kind="warn"><span>Ative a autenticação em dois fatores em <Link className="link-purple" href="/configuracoes">Configurações</Link> para acessar o painel.</span></Alert>;
   if (me!.admin_mfa_required !== false && !me!.mfa_verified) return <Alert inline kind="warn"><span>Confirme o segundo fator: <Link className="link-purple" href={`/mfa?proximo=${path}`}>verificar código</Link>.</span></Alert>;
   const sections = SECTIONS.filter(([section, , minimum]) =>
-    rank >= RANK[minimum] && overrides[`level:${minimum}`] !== false && overrides[`menu:${MENU_KEY[section] || section || 'overview'}`] !== false);
+    (seesMoney || !MONEY_ONLY.includes(section)) && rank >= RANK[minimum] && overrides[`level:${minimum}`] !== false && overrides[`menu:${MENU_KEY[section] || section || 'overview'}`] !== false);
   const current = path.split('/')[2] ?? '';
   const denied = SECTIONS.some(([section]) => section === current) && !sections.some(([section]) => section === current);
   const hasReviewError = isApprovalsPage ? syncError : !!reviewError;
