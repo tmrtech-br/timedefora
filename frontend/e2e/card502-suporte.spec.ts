@@ -3,9 +3,9 @@ import { installMockApi, makeUserSession } from './fixtures/mockApi';
 
 const ticket = { id: 't1', subject: 'Controle não respondeu', category: 'sessao', status: 'open', updated_at: '2026-12-20T15:00:00Z' };
 
-async function mock(page: Page, fail = false) {
+async function mock(page: Page, fail = false, roles = ['client']) {
   const state = { fail };
-  await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+  await installMockApi(page, makeUserSession(roles), async ({ route, path }) => {
     if (path === '/api/support/tickets') {
       await route.fulfill(state.fail ? { status: 500, json: { detail: 'Falha' } } : { json: [ticket] });
       return true;
@@ -53,4 +53,12 @@ test('R18 e R21: erro dentro do cartão e botão que explica o mínimo', async (
   await page.getByLabel(/^Mensagem/).fill('Não abriu');
   await expect(page.getByText(/pelo menos 3 caracteres cada/)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Enviar chamado' })).toBeEnabled();
+});
+
+test('R8: a equipe vê os dados técnicos pelo link normal do chamado', async ({ page }) => {
+  await mock(page, false, ['superadmin']);
+  await page.goto('/suporte/t1');
+  await expect(page.getByText('Travou no meio.')).toBeVisible();
+  await page.getByText('Dados técnicos da sessão').click();
+  await expect(page.getByText('PS5-01')).toBeVisible();
 });

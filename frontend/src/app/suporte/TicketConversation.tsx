@@ -6,7 +6,7 @@ import { ArrowLeft, Paperclip, Trash2, X } from 'lucide-react';
 import StatusPanel from '@/components/StatusPanel';
 import { Field, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, api, post } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { isStaff, useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { useApi } from '@/lib/hooks';
 import { TICKET_CATEGORY, TICKET_STATUS, dateTime } from '@/lib/format';
@@ -124,7 +124,7 @@ export default function TicketConversation({ id, audit = false, inDialog = false
         {deleteButton}
       </div>}
       <div className={inDialog ? styles.conversationScroll : 'stack'} role="region" aria-label="Mensagens do chamado" tabIndex={inDialog ? 0 : undefined}>
-        {audit && data.technical_context && (
+        {(audit || isStaff(me)) && data.technical_context && (
           <details className="card small">
             <summary><b>Dados técnicos da sessão</b></summary>
             <pre style={{ margin: '8px 0 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: '.78rem' }}>
