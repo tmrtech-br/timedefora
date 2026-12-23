@@ -2405,8 +2405,25 @@ def queues(p: Principal = Depends(OPERATOR)):
     return out
 
 
+def _paged(conn, sql: str, params: list, order: str, paged: bool, page_size: int, offset: int, limit: int, fix=lambda rows: rows):
+    """Card 503 (A5): sem `paged`, a lista de sempre; com `paged`, uma página e o total (nada é cortado sem aviso)."""
+    rows = all_(conn, f'{sql} order by {order} limit %s offset %s', [*params, page_size if paged else limit, offset if paged else 0])
+    items = jsonable(fix(rows))
+    if not paged:
+        return items
+    return {'items': items, 'total': one(conn, f'select count(*) n from ({sql}) counted', params)['n']}
+
+
+PageSize = Query(20, ge=1, le=100)
+Offset = Query(0, ge=0)
+RESERVATION_SORT = {'code': 'r.code', 'username': 'u.username', 'game_title': 'g.title', 'starts_at': 'r.starts_at',
+                    'total_cents': 'r.total_cents', 'status': 'r.status'}
+
+
 @router.get('/reservations')
-def reservations(status: str | None = None, q: str = '', limit: int = Query(100, le=500), p: Principal = Depends(OPERATOR)):
+def reservations(status: str | None = None, q: str = '', limit: int = Query(100, le=500), p: Principal = Depends(OPERATOR),
+                 paged: bool = False, page_size: int = PageSize, offset: int = Offset,
+                 date_from: date | None = None, date_to: date | None = None, sort: str = 'starts_at', direction: Literal['asc', 'desc'] = 'desc'):
     sql = '''select r.id, r.code, r.status, r.mode, r.minutes, r.starts_at, r.ends_at, r.total_cents, r.created_at, r.resolution_notes,
                     r.client_network_test, u.username, g.title game_title, c.name console_name
              from reservations r join users u on u.id=r.user_id join games g on g.id=r.game_id join consoles c on c.id=r.console_id where true'''
@@ -2415,8 +2432,14 @@ def reservations(status: str | None = None, q: str = '', limit: int = Query(100,
         sql += ' and r.status=%s'; params.append(status)
     if q:
         sql += ' and (r.code ilike %s or u.username ilike %s)'; params += [f'%{q}%', f'%{q}%']
+    # o dia é o do horário de Fortaleza, o mesmo mostrado na tela
+    if date_from:
+        sql += " and (r.starts_at at time zone 'America/Fortaleza')::date >= %s"; params.append(date_from)
+    if date_to:
+        sql += " and (r.starts_at at time zone 'America/Fortaleza')::date <= %s"; params.append(date_to)
+    order = f"{RESERVATION_SORT.get(sort, 'r.starts_at')} {'asc' if direction == 'asc' else 'desc'}, r.id"
     with tx() as conn:
-        return jsonable(all_(conn, sql + ' order by r.starts_at desc limit %s', [*params, limit]))
+        return _paged(conn, sql, params, order, paged, page_size, offset, limit)
 
 
 class AdminCancelIn(BaseModel):
@@ -2766,7 +2789,8 @@ def _record_incident_resolution(conn, iid, i, body, compensation, owned):
 
 # ================================================================== financeiro
 @router.get('/payments')
-def admin_payments(status: str | None = None, view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(ADMIN)):
+def admin_payments(status: str | None = None, view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(ADMIN),
+                   paged: bool = False, page_size: int = PageSize, offset: int = Offset, pending: bool = False):
     q = '''select pm.id, pm.status, pm.method, pm.provider, pm.amount_cents, pm.created_at, pm.approved_at, pm.provider_payment_id,
                   r.code reservation_code, u.username,
                   (select coalesce(sum(x.amount_cents),0) from refunds x where x.payment_id=pm.id
@@ -2779,7 +2803,10 @@ def admin_payments(status: str | None = None, view: Literal['real', 'test', 'unp
            from payments pm join reservations r on r.id=pm.reservation_id join users u on u.id=pm.user_id'''
     with tx() as conn:
         scope = _report_payment_scope('pm', view)
-        return jsonable(all_(conn, q + ' where ' + scope + (' and pm.status=%s' if status else '') + ' order by pm.created_at desc limit 300', [status] if status else []))
+        sql = q + ' where ' + scope + (' and pm.status=%s' if status else '')
+        if pending:  # card 503 (A29): filtra antes de paginar
+            sql += " and pm.status in ('created','pending')"
+        return _paged(conn, sql, [status] if status else [], 'pm.created_at desc, pm.id', paged, page_size, offset, 300)
 
 
 class RefundIn(BaseModel):
@@ -2812,11 +2839,12 @@ def reconcile(pid: uuid.UUID, p: Principal = Depends(ADMIN)):
 
 
 @router.get('/refunds')
-def refunds(view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(ADMIN)):
+def refunds(view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Depends(ADMIN),
+            paged: bool = False, page_size: int = PageSize, offset: int = Offset):
     with tx() as conn:
         scope = _report_payment_scope('pm', view)
-        return jsonable(all_(conn, f'''select rf.*, r.code reservation_code from refunds rf join reservations r on r.id=rf.reservation_id
-                                      join payments pm on pm.id=rf.payment_id where {scope} order by rf.created_at desc limit 300'''))
+        return _paged(conn, f'''select rf.*, r.code reservation_code from refunds rf join reservations r on r.id=rf.reservation_id
+                                join payments pm on pm.id=rf.payment_id where {scope}''', [], 'rf.created_at desc, rf.id', paged, page_size, offset, 300)
 
 
 @router.get('/webhooks')
@@ -2878,9 +2906,17 @@ def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Prin
 
 # ================================================================== usuários e papéis
 @router.get('/users')
-def users(q: str = '', role: str = '', status: str = '', p: Principal = Depends(OPERATOR)):
+def users(q: str = '', role: str = '', status: str = '', p: Principal = Depends(OPERATOR),
+          paged: bool = False, page_size: int = PageSize, offset: int = Offset):
+    def mask(rows):
+        if not p.has('admin'):
+            for r in rows:  # operador vê dados mínimos
+                r['email'] = r['email'][:2] + '***@' + r['email'].split('@')[-1]
+                r['full_name'] = r['full_name'].split(' ')[0]
+        return rows
+
     with tx() as conn:
-        rows = all_(conn, '''select u.id, u.username, u.full_name, u.email, u.status, u.created_at, u.last_login_at, u.owner_interest_at,
+        return _paged(conn, '''select u.id, u.username, u.full_name, u.email, u.status, u.created_at, u.last_login_at, u.owner_interest_at,
                                     u.booking_blocked_at, u.booking_block_reason,
                                     array(select c.name from consoles c where c.owner_user_id=u.id and c.deleted_at is null
                                           order by c.name) owned_consoles,
@@ -2889,14 +2925,8 @@ def users(q: str = '', role: str = '', status: str = '', p: Principal = Depends(
                              from users u where u.deleted_at is null and (u.username ilike %s or u.email ilike %s or u.full_name ilike %s)
                                and (%s='' or u.status=%s)
                                and (%s='' or exists (select 1 from role_assignments ra join roles r on r.id=ra.role_id
-                                    where ra.user_id=u.id and ra.revoked_at is null and r.code=%s))
-                             order by u.created_at desc limit 100''',
-                    (*(f'%{q.strip()}%',) * 3, status, status, role, role))
-    if not p.has('admin'):
-        for r in rows:  # operador vê dados mínimos
-            r['email'] = r['email'][:2] + '***@' + r['email'].split('@')[-1]
-            r['full_name'] = r['full_name'].split(' ')[0]
-    return jsonable(rows)
+                                    where ra.user_id=u.id and ra.revoked_at is null and r.code=%s))''',
+                      [*(f'%{q.strip()}%',) * 3, status, status, role, role], 'u.created_at desc, u.id', paged, page_size, offset, 100, mask)
 
 
 @router.get('/users/{uid}')
@@ -3307,7 +3337,8 @@ def retry_delivery(did: uuid.UUID, p: Principal = Depends(ADMIN)):
 @router.get('/audit')
 def audit(table_name: str | None = None, record_id: str | None = None, actor: uuid.UUID | None = None,
           source: str | None = None, action: str | None = None, date_from: datetime | None = None, date_to: datetime | None = None,
-          limit: int = Query(200, ge=1, le=1000), p: Principal = Depends(ADMIN)):
+          limit: int = Query(200, ge=1, le=1000), p: Principal = Depends(ADMIN),
+          paged: bool = False, page_size: int = PageSize, offset: int = Offset):
     q = 'select a.*, u.username actor_username from audit_logs a left join users u on u.id=a.actor_user_id where true'
     params: list = []
     if table_name: q += ' and a.table_name=%s'; params.append(table_name)
@@ -3320,19 +3351,19 @@ def audit(table_name: str | None = None, record_id: str | None = None, actor: uu
     if not p.has('superadmin'):
         q += " and coalesce(a.table_name,'') not in ('auth_sessions','mfa_factors','mfa_recovery_codes','password_reset_tokens','email_verification_codes','oauth_states')"
     with tx() as conn:
-        return jsonable(all_(conn, q + ' order by a.id desc limit %s', [*params, limit]))
+        return _paged(conn, q, params, 'a.id desc', paged, page_size, offset, limit)
 
 
 @router.get('/support/tickets')
-def support_tickets(status: str | None = None, q: str = '', p: Principal = Depends(OPERATOR)):
+def support_tickets(status: str | None = None, q: str = '', p: Principal = Depends(OPERATOR),
+                    paged: bool = False, page_size: int = PageSize, offset: int = Offset):
     query = q.strip()
     with tx() as conn:
-        return jsonable(all_(conn, '''select t.*, u.username from support_tickets t join users u on u.id=t.user_id
+        return _paged(conn, '''select t.*, u.username from support_tickets t join users u on u.id=t.user_id
                                       where (%s = '' or t.status = %s)
                                         and (%s = '' or strpos(lower(t.subject), lower(%s)) > 0
-                                             or strpos(lower(u.username), lower(%s)) > 0 or t.id::text = %s)
-                                      order by t.updated_at desc limit 200''',
-                             (status or '', status or '', query, query, query, query)))
+                                             or strpos(lower(u.username), lower(%s)) > 0 or t.id::text = %s)''',
+                      [status or '', status or '', query, query, query, query], 't.updated_at desc, t.id', paged, page_size, offset, 200)
 
 
 @router.get('/support/tickets/{tid}')

@@ -4,13 +4,15 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Empty, ErrorBox, Field, Loading, Modal, StatusPill, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
+import DateFilter from '@/components/DateFilter';
 import { toast } from '@/components/Toaster';
 import { ApiError, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { useAuth } from '@/lib/auth';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
 import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
-import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, useAction, useAsk, useConfirm, useDelete } from './common';
+import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, Pager, toLocalInput, type GridSort, useAction, useAsk, useConfirm, useDelete, sortRows } from './common';
 import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
 
 type R = Record<string, unknown>;
@@ -80,7 +82,14 @@ export function Queues() {
 export function Reservations() {
   const [status, setStatus] = useState(useSearchParams()?.get('status') ?? '');
   const [q, setQ] = useState('');
-  const list = useApi<R[]>(`/admin/reservations?status=${status}&q=${encodeURIComponent(q)}`, 15000);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [sort, setSort] = useState<GridSort>({ key: 'starts_at', direction: 'desc' });
+  // o servidor novo entrega filtrado e ordenado; com a API antiga o mesmo é feito na lista inteira, antes de paginar
+  const day = (iso: unknown) => toLocalInput(String(iso)).slice(0, 10);
+  const local = (rows: R[]) => sortRows(rows.filter((r) => (!from || day(r.starts_at) >= from) && (!to || day(r.starts_at) <= to)), sort);
+  const list = usePaged<R>(`/admin/reservations?status=${status}&q=${encodeURIComponent(q)}&date_from=${from}&date_to=${to}&sort=${sort.key}&direction=${sort.direction}`.replace(/&date_(from|to)=(?=&)/g, ''), 100, 15000, PAGE_SIZE, local);
+  const onSort = Object.assign((next: GridSort) => setSort(next), { server: true });
   const crs = useApi<R[]>('/admin/cancellation-requests');
   const { run, msg } = useAction();
   const [ask, askDialog] = useAsk();
@@ -89,10 +98,12 @@ export function Reservations() {
     <div className="stack">
       <AdminHeader eyebrow="Operação" title="Reservas" subtitle="Cancelamentos e remarcações exigem justificativa e ficam auditados." />
       {msg}
-      <div className="row"><Field label="Status"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
-        <Field label="Código ou usuário"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} /></Field></div>
-      <section className="card"><h2>Reservas</h2><DataTable rows={list.data} error={list.error?.message} cols={[['Código', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`],
-        ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`], ['Total', (r) => money(Number(r.total_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />],
+      <div className="row grid-filters"><Field label="Status"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        <Field label="Código ou usuário"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} /></Field>
+        <DateFilter label="Reservas a partir de" value={from} max={to || undefined} onChange={setFrom} />
+        <DateFilter label="Reservas até" value={to} min={from || undefined} onChange={setTo} /></div>
+      <section className="card"><h2>Reservas</h2><DataTable sort={sort} onSort={onSort} limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Código', (r) => String(r.code), 'code'], ['Jogador', (r) => String(r.username), 'username'], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`, 'game_title'],
+        ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`, 'starts_at'], ['Total', (r) => money(Number(r.total_cents)), 'total_cents'], ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />, 'status'],
         ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <DropdownActions label={`Ações da reserva ${String(r.code)}`} actions={[
           { id: 'cancel', label: 'Cancelar', execute: async () => {
             const reason = await ask({ title: `Cancelar a reserva ${r.code}?`, label: 'Justificativa', danger: true, confirm: 'Cancelar e reembolsar',
@@ -100,7 +111,7 @@ export function Reservations() {
             if (reason) run(async () => { await post(`/admin/reservations/${r.id}/cancel`, { reason, refund: true }); list.reload(); }, 'Cancelada e reembolsada.');
           } },
           ...(['confirmed', 'needs_resolution'].includes(String(r.status)) ? [{ id: 'reschedule', label: 'Remarcar', execute: () => setResched({ id: String(r.id), start: '', reason: '' }) }] : []),
-        ]} /> : null]]} /></section>
+        ]} /> : null]]} /><Pager list={list} /></section>
       {resched && <Modal title="Remarcar reserva" onClose={() => setResched(null)}>
         <div className="stack">
           <Field label="Novo horário"><input type="datetime-local" value={resched.start} onChange={(e) => setResched({ ...resched, start: e.target.value })} /></Field>
