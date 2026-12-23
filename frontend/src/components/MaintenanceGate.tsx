@@ -7,6 +7,7 @@ import { usePathname } from 'next/navigation';
 import { get } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import LogoIcon from './LogoIcon';
+import HomeLoading from './HomeLoading';
 import { Alert } from './ui';
 import styles from './MaintenanceGate.module.css';
 
@@ -70,6 +71,18 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
   // Não monte o AppShell nem as páginas antes da primeira resposta: isso expunha
   // navegação e disparava os efeitos das telas durante a manutenção.
   if (!authPage && !superadmin && !status && !unavailable) {
+    // Na home o título e o texto fixos já aparecem, dentro de uma casca vazia do tamanho da real
+    // (cabeçalho e lateral), para nada pular. Continua sem navegação e sem efeitos das telas.
+    if (pathname === '/') return <>
+      <header className="topbar">
+        <span className="icon-btn mobile-toggle" aria-hidden="true" />
+        <span className="logo" aria-hidden="true"><LogoIcon /><span className="logo-text">timedefora</span></span>
+      </header>
+      <div className="shell">
+        <aside className="sidebar" aria-hidden="true" />
+        <div className="main"><main className="content"><HomeLoading label="Verificando disponibilidade…" /></main></div>
+      </div>
+    </>;
     return <main className={styles.viewport}><p role="status">Verificando disponibilidade…</p></main>;
   }
   if (!authPage && !superadmin && (active || (unavailable && !status))) {

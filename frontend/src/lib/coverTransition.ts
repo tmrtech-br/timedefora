@@ -27,7 +27,7 @@ export function openWithCover(event: MouseEvent<HTMLElement>, href: string, navi
   if (!doc.startViewTransition || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const art = event.currentTarget.closest('.game-card')?.querySelector<HTMLElement>('.game-art');
-  if (!art?.style.backgroundImage) return;
+  if (!art?.querySelector('img')) return;
   event.preventDefault();
   art.style.viewTransitionName = 'game-cover';
   const transition = doc.startViewTransition(async () => {
