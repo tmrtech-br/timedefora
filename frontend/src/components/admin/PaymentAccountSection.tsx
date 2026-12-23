@@ -2,7 +2,7 @@
 import { useEffect, useId, useState } from 'react';
 import DigitCodeField from '@/components/DigitCodeField';
 import { ApiError, get, put, safeErrorMessage } from '@/lib/api';
-import { money } from '@/lib/format';
+import { moneyWithCents as money } from '@/lib/format';
 import type { Me } from '@/lib/types';
 
 export type PaymentAccountData = {

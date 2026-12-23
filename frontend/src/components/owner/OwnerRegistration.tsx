@@ -310,6 +310,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
           : current.review_status === 'submitted' ? <ConsoleBadge tone="amber">Aguardando aprovação</ConsoleBadge>
           : current.is_published ? <ConsoleBadge tone="purple" icon={BadgeCheck}>Publicado</ConsoleBadge>
           : <ConsoleBadge tone="gray">Em rascunho</ConsoleBadge>)} />
+      <p className="small muted owner-wizard-count">Etapa {index + 1} de {shownSteps.length}</p>
       <progress className="owner-wizard-progress" value={index + 1} max={shownSteps.length} aria-label="Etapa do cadastro" />
       <ConsoleEditLayout tabs={navigation(false)} menu={navigation(true)}>
         <div className="stack">

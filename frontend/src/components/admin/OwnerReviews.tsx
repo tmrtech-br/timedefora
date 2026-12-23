@@ -7,7 +7,7 @@ import AdminHeader from './AdminHeader';
 import ConsoleProfileReviews from './ConsoleProfileReviews';
 import { patch, post } from '@/lib/api';
 import { CLOUD_STATUS_LABEL, type CloudBindingSummary } from '@/lib/ps5Cloud';
-import { dateTime, money } from '@/lib/format';
+import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { DataTable, DropdownActions, useAction } from './common';

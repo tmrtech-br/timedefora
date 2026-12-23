@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Field, Modal, Switch } from '@/components/ui';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
-import { dateTime, money } from '@/lib/format';
+import { dateTime, moneyWithCents as money } from '@/lib/format';
 import DateTimeField, { isLocalDateTime } from './DateTimeField';
 import { DataTable, DropdownActions, fromLocalInput, NewRecord, nowLocalInput, toLocalInput, useAction, useDelete } from './common';
 

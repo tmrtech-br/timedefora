@@ -6,6 +6,9 @@ import { exportExcel } from './exportReport';
 import { useState } from 'react';
 import { Copy, ShieldCheck, ShieldPlus } from 'lucide-react';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useReveal } from '@/lib/useScrollTo';
 import TicketStatus from './TicketStatus';
 import AdminHeader, { ExportButtons } from './AdminHeader';
 import { downloadReportPdf } from '@/lib/reportPdf';
@@ -14,10 +17,11 @@ import { ApiError, del, get, post, put } from '@/lib/api';
 import ImpedimentList, { type Impediment } from '@/components/ImpedimentList';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
+import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY } from '@/lib/format';
 import { permissionLabel } from '@/lib/permissionsLabels';
 import { auditAction, auditChanges, auditTable, AUDIT_TABLES, CHANNEL_LABEL, DELIVERY_STATUS, eventLabel } from '@/lib/adminLabels';
-import { DataTable, DropdownActions, FIELD_LABELS, useAction, useAsk, useConfirm } from './common';
+import { DataTable, DropdownActions, FIELD_LABELS, Pager, useAction, useAsk, useConfirm } from './common';
 const DR_STATUS_PT = { in_progress: 'Em andamento', completed: 'Concluir', rejected: 'Recusar' } as const;
 
 type R = Record<string, unknown>;
@@ -164,7 +168,7 @@ export function Users() {
   const [filters, setFilters] = useState({ q: '', role: '', status: '' });
   const [draft, setDraft] = useState(filters);
   const { me } = useAuth();
-  const list = useApi<R[]>(`/admin/users?${new URLSearchParams(filters)}`);
+  const list = usePaged<R>(`/admin/users?${new URLSearchParams(filters)}`, 100);
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
   const [confirmRole, roleConfirmDialog] = useConfirm();
@@ -251,7 +255,7 @@ export function Users() {
           setDraft(empty); setFilters(empty);
         }}>Limpar filtros</button></div>
       </form>
-      <section className="card users-grid"><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Usuário', (r) => <div><b>{String(r.username)}</b><div className="small muted">{String(r.full_name)}</div><div className="small muted users-email">{String(r.email)}</div></div>],
+      <section className="card users-grid"><DataTable limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Usuário', (r) => <div><b>{String(r.username)}</b><div className="small muted">{String(r.full_name)}</div><div className="small muted users-email">{String(r.email)}</div></div>],
         ['Papéis', (r) => <div>{(r.roles as string[]).map((role) => ROLE_NAMES[role] ?? role).join(', ')}
           {Boolean(r.owner_interest_at) && !(r.roles as string[]).includes('owner') && <div><span className="pill amber" title={`Desde ${dateTime(String(r.owner_interest_at))}`}>Quer alugar console</span></div>}</div>], ['Status', (r) => <div>{USER_STATUS[String(r.status)] ?? 'Indefinido'}
           {Boolean(r.booking_blocked_at) && <div><span className="pill amber" title={`${String(r.booking_block_reason ?? '')} · desde ${dateTime(String(r.booking_blocked_at))}`}>Reservas pausadas</span></div>}</div>], ['Último acesso', (r) => dateTime(r.last_login_at as string)],
@@ -266,7 +270,7 @@ export function Users() {
             }) : []),
             ...(sup && r.id !== me?.id && me?.permission_overrides?.['action:DELETE:/admin/users/{uid}'] !== false
               ? [{ id: 'delete', label: 'Excluir', danger: true, execute: () => { void removeUser(r); } }] : []),
-          ]} /></div>]]} /></section>
+          ]} /></div>]]} /><Pager list={list} /></section>
       {sup && <PermissionProfiles />}
       {askDialog}
       {roleConfirmDialog}
@@ -323,6 +327,8 @@ export function Users() {
 export function Notifications() {
   const t = useApi<R[]>('/admin/notification-templates');
   const d = useApi<R[]>('/admin/notification-deliveries');
+  const onlyFailed = useSearchParams()?.get('status') === 'failed';
+  const deliveries = useReveal(onlyFailed, Boolean(d.data));
   const [edit, setEdit] = useState<R | null>(null);
   const { run, msg } = useAction();
   return (
@@ -340,7 +346,9 @@ export function Notifications() {
           <button className="btn" onClick={() => setEdit(null)}>Cancelar</button></div></div></Modal>}
       <section className="card"><h2>Modelos de mensagem</h2><DataTable rows={t.data} error={t.error?.message} cols={[['Modelo', (r) => <span title={String(r.code)}>{eventLabel(String(r.code))}</span>], ['Canal', (r) => CHANNEL_LABEL[String(r.channel)] ?? String(r.channel)], ['Assunto', (r) => String(r.subject)], ['Versão', (r) => String(r.version)],
         ['', (r) => <DropdownActions label={`Ações do modelo ${eventLabel(String(r.code))}`} actions={[{ id: 'edit', label: 'Editar', execute: () => setEdit(r) }]} />]]} /></section>
-      <section className="card"><h2>Entregas de e-mail</h2><DataTable rows={d.data} error={d.error?.message} cols={[['Quando', (r) => dateTime(String(r.created_at))], ['Evento', (r) => <span title={String(r.event_code)}>{eventLabel(String(r.event_code))}</span>], ['Para', (r) => String(r.to_address)],
+      <section className="card" ref={deliveries}><h2>Entregas de e-mail</h2>
+        {onlyFailed && <p className="small">Mostrando só as falhas. <Link className="link-purple" href="/admin/notificacoes">Ver todas</Link></p>}
+        <DataTable rows={onlyFailed ? d.data?.filter((r) => r.status === 'failed') ?? null : d.data} error={d.error?.message} cols={[['Quando', (r) => dateTime(String(r.created_at))], ['Evento', (r) => <span title={String(r.event_code)}>{eventLabel(String(r.event_code))}</span>], ['Para', (r) => String(r.to_address)],
         ['Status', (r) => <span className={`pill ${r.status === 'failed' ? 'red' : r.status === 'sent' ? 'green' : ''}`}>{DELIVERY_STATUS[String(r.status)] ?? String(r.status)}</span>], ['Tentativas', (r) => String(r.attempts)], ['Erro', (r) => String(r.last_error || '')],
         ['', (r) => r.status === 'failed' ? <DropdownActions label={`Ações da entrega ${String(r.id)}`} actions={[{ id: 'retry', label: 'Reenviar', execute: () => run(async () => { await post(`/admin/notification-deliveries/${r.id}/retry`); d.reload(); }, 'Reenvio solicitado.') }]} /> : null]]} /></section>
     </div>
@@ -350,7 +358,7 @@ export function Notifications() {
 export function Support() {
   const [status, setStatus] = useState('open');
   const [query, setQuery] = useState('');
-  const list = useApi<R[]>(`/admin/support/tickets?status=${status}&q=${encodeURIComponent(query)}`);
+  const list = usePaged<R>(`/admin/support/tickets?status=${status}&q=${encodeURIComponent(query)}`, 200);
   const { run, msg } = useAction();
   return (
     <div className="stack">
@@ -360,12 +368,12 @@ export function Support() {
         <Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="open">Abertos</option><option value="in_progress">Em andamento</option><option value="resolved">Resolvidos</option><option value="closed">Fechados</option><option value="">Todos</option></select></Field>
         <Field label="Buscar chamados"><input type="search" placeholder="Assunto, usuário ou ID" value={query} onChange={(e) => { setQuery(e.target.value); if (e.target.value.trim()) setStatus(''); }} /></Field>
       </div>
-      <section className="card"><h2>Chamados de suporte</h2><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Assunto', (r) => (
+      <section className="card"><h2>Chamados de suporte</h2><DataTable limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Assunto', (r) => (
         <div><a className="link-purple" href={`/admin/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
           {Boolean(r.hidden_by_user_at) && <div className="small muted">Removido da lista pelo usuário em {dateTime(String(r.hidden_by_user_at))}</div>}</div>
       )], ['Usuário', (r) => String(r.username)], ['Categoria', (r) => TICKET_CATEGORY[String(r.category)] ?? 'Outra'],
         ['Prioridade', (r) => <span className={`pill ${PRIORITY_TONE[String(r.priority)] ?? ''}`}>{TICKET_PRIORITY[String(r.priority)] ?? '—'}</span>], ['Atualizado', (r) => dateTime(String(r.updated_at))],
-        ['Status', (r) => <TicketStatus id={String(r.id)} subject={String(r.subject)} status={String(r.status)} run={run} onSaved={list.reload} />]]} /></section>
+        ['Status', (r) => <TicketStatus id={String(r.id)} subject={String(r.subject)} status={String(r.status)} run={run} onSaved={list.reload} />]]} /><Pager list={list} /></section>
     </div>
   );
 }
@@ -395,17 +403,23 @@ const AUDIT_SOURCE: Record<string, string> = { db_trigger: 'Banco de dados', app
 export function Audit() {
   const [draft, setDraft] = useState(AUDIT_FILTERS);
   const [query, setQuery] = useState('');
-  const list = useApi<R[]>(`/admin/audit?limit=300${query}`);
-  const report = { title: 'Auditoria', headers: ['Quando', 'Origem', 'Ação', 'Tabela', 'Registro', 'Ator', 'Campos', 'Motivo'],
+  const list = usePaged<R>(`/admin/audit?limit=300${query}`, 300);
+  const [exporting, setExporting] = useState(false);
+  const reportOf = (rows: R[]) => ({ title: 'Auditoria', headers: ['Quando', 'Origem', 'Ação', 'Tabela', 'Registro', 'Ator', 'Campos', 'Motivo'],
     excelWidths: [132, 112, 210, 155, 223, 115, 305, 345],
     printWidths: [11, 8, 14, 10, 14, 8, 17, 18],
-    rows: (list.data ?? []).map((r) => [dateTime(String(r.occurred_at)), AUDIT_SOURCE[String(r.source)] ?? 'Outra',
+    rows: rows.map((r) => [dateTime(String(r.occurred_at)), AUDIT_SOURCE[String(r.source)] ?? 'Outra',
       String(r.action), String(r.table_name ?? ''), String(r.record_id ?? ''), String(r.actor_username || 'Sistema'),
-      ((r.changed_fields as string[]) || []).join(', '), String(r.reason ?? '')]) };
-  const reportHeader = {
-    title: 'Relatório de auditoria',
-    subtitle: `${report.rows.length.toLocaleString('pt-BR')} registros · Emitido em ${dateTime(new Date().toISOString())}`,
-  };
+      ((r.changed_fields as string[]) || []).join(', '), String(r.reason ?? '')]) });
+  async function exportAll(save: (report: ReturnType<typeof reportOf>, subtitle: string) => void) {
+    setExporting(true);
+    try {
+      const report = reportOf(await get<R[]>(`/admin/audit?limit=1000${query}`));
+      save(report, `${report.rows.length.toLocaleString('pt-BR')} registros`);
+    } catch (e) {
+      toast('error', e instanceof ApiError ? e.message : 'Não foi possível exportar a auditoria.');
+    } finally { setExporting(false); }
+  }
   function applyQuery(next: string) {
     if (next === query) return;
     list.setData(null);
@@ -416,9 +430,9 @@ export function Audit() {
   return (
     <div className="stack">
       <AdminHeader eyebrow="Sistema" title="Auditoria" subtitle="Alterações no banco de dados e ações administrativas.">
-        <ExportButtons disabled={list.loading || Boolean(list.error) || !report.rows.length}
-          onPdf={() => downloadReportPdf(reportHeader.title, `${report.rows.length.toLocaleString('pt-BR')} registros`, [report], 'timedefora-auditoria.pdf', { landscape: true })}
-          onExcel={() => exportExcel('auditoria', [report], reportHeader)} />
+        <ExportButtons disabled={list.loading || exporting || Boolean(list.error) || !list.total}
+          onPdf={() => void exportAll((report, count) => downloadReportPdf('Relatório de auditoria', count, [report], 'timedefora-auditoria.pdf', { landscape: true }))}
+          onExcel={() => void exportAll((report, count) => exportExcel('auditoria', [report], { title: 'Relatório de auditoria', subtitle: `${count} · Emitido em ${dateTime(new Date().toISOString())}` }))} />
       </AdminHeader>
       <form className="card stack audit-filters" onSubmit={(e) => {
         e.preventDefault();
@@ -447,7 +461,7 @@ export function Audit() {
       </form>
       <section className="card audit-events">
         <h2>Eventos de auditoria</h2>
-        <DataTable mobileCards="tablet" rows={list.data} error={list.error?.message} cols={[
+        <DataTable mobileCards="tablet" rows={list.rows} limit={PAGE_SIZE} error={list.error?.message} cols={[
           ['Quando', (r) => <time className="audit-date" dateTime={String(r.occurred_at)}>{dateTime(String(r.occurred_at))}</time>],
           ['Evento', (r) => {
             const action = String(r.action);
@@ -481,6 +495,7 @@ export function Audit() {
             });
           }}>Ver detalhes</button>],
         ]} />
+        <Pager list={list} />
       </section>
       {detail && (
         <Modal title="Detalhes do registro de auditoria" onClose={() => setDetail(null)}>
