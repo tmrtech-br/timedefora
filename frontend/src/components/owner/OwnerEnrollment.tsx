@@ -12,7 +12,7 @@ import { OWNER_RENTAL_ONLY_NOTICE } from './shared';
 
 export type ProgramTerms = { id: string; version: string; title: string; body: string; published_at: string; sections: string[];
   text_hash?: string; notice?: { version: string; starts_at: string; active: boolean; title: string; body: string } | null;
-  accepted_at: string | null; is_owner: boolean; is_staff: boolean };
+  accepted_at: string | null; is_owner: boolean; is_staff: boolean; previously_accepted?: boolean };
 
 /** Adesão ao programa de aluguel: lê e aceita cada cláusula, confirma com a senha e libera o portal do proprietário. */
 type EnrollmentProps = { terms: ProgramTerms; onDone: () => void; onDecline?: () => void; reaccept?: boolean; onAccepted?: () => void };
@@ -67,7 +67,7 @@ function OwnerEnrollmentForm({ terms, onDone, onDecline, reaccept = false, onAcc
     <header className="enroll-hero">
       <span><ScrollText size={30} aria-hidden /></span>
       <div>
-        <span className="legal-eyebrow">{terms.is_owner ? 'Nova versão dos termos' : 'Adesão ao programa de aluguel'}</span>
+        <span className="legal-eyebrow">{!terms.is_owner ? 'Adesão ao programa de aluguel' : terms.previously_accepted === false ? 'Primeiro aceite dos termos' : 'Nova versão dos termos'}</span>
         <h2>{terms.title}</h2>
         <p>Versão {terms.version} · vigente desde {new Date(terms.published_at).toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' })}. Leia cada cláusula e marque o aceite. No fim, confirme com a senha da sua conta.</p>
       </div>
