@@ -1,6 +1,13 @@
 /* Card 506: carregamento em três níveis, só com tokens do design system. */
 .spinner { width: 16px; height: 16px; flex-shrink: 0; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 35%, transparent);
   border-top-color: currentColor; animation: spin .8s linear infinite; }
+/* Nível 1: conteúdo e giro na mesma célula, para a largura não mudar. */
+.stack { display: inline-grid; place-items: center; gap: inherit; }
+.stack > *, .stack::after { grid-area: 1 / 1; }
+.stack[data-reserve]::after { content: attr(data-reserve); visibility: hidden; height: 0; overflow: hidden; white-space: nowrap; padding-left: 24px; }
+.idle, .doing { display: inline-flex; align-items: center; justify-content: center; gap: inherit; }
+.idle[data-off] { visibility: hidden; }
+.doing { gap: 8px; }
 .body { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .ring { position: relative; display: grid; place-items: center; width: 72px; height: 72px; }
 .ring::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 3px solid var(--line);

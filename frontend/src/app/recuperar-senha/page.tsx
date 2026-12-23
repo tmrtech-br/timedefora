@@ -5,6 +5,7 @@ import AuthCard from '@/components/AuthCard';
 import StatusPanel from '@/components/StatusPanel';
 import { Alert, Field } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
+import { BusyButton } from '@/components/busy/Busy';
 
 export default function Recuperar() {
   const [email, setEmail] = useState('');
@@ -25,7 +26,7 @@ export default function Recuperar() {
       {msg?.k === 'error' && <Alert kind="error">{msg.t}</Alert>}
       <form className="stack" onSubmit={submit}>
         <Field label="E-mail da conta"><input maxLength={254} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></Field>
-        <button className="btn primary block" disabled={!email || sending}>{sending ? 'Enviando…' : 'Enviar instruções'}</button>
+        <BusyButton type="submit" className="btn primary block" busy={sending} busyLabel="Enviando…" disabled={!email || sending}>Enviar instruções</BusyButton>
       </form>
       <Link className="btn block" href="/entrar">Voltar para entrar</Link>
     </AuthCard>

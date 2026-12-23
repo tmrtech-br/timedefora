@@ -8,6 +8,7 @@ import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { DataTable, DropdownActions, useAction } from './common';
 import styles from './OwnerPayouts.module.css';
+import { BusyButton } from '@/components/busy/Busy';
 
 type Payout = {
   id: string; amount_cents: number; status: string; destination_kind: string | null; destination_masked: string | null;
@@ -108,6 +109,7 @@ export default function OwnerPayouts() {
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ''));
   const list = useApi<Payout[]>(`/admin/owner-payouts?${query}`, 30000);
+  const [asked, setAsked] = useState(false);
   // Card 484: consulta pesada e de baixa urgência; há o botão "Atualizar lista" (useApi pausa com a aba oculta e não sobrepõe).
   const reviews = useApi<SettlementReview[]>('/admin/owner-payouts/review', REVIEW_POLL_MS);
   const decisions = useApi<ReviewDecisionRecord[]>('/admin/owner-payouts/review/decisions?limit=25', REVIEW_POLL_MS);
@@ -223,7 +225,7 @@ export default function OwnerPayouts() {
       <p className="small muted" style={{ margin: 0 }}>Gerados 24 horas após uma sessão concluída sem problemas. Pague pelo banco (Pix ou transferência) e marque como pago:
         o proprietário é avisado e vê o comprovante.</p>
       {msg}
-      <form className={styles.filters} onSubmit={(event) => { event.preventDefault(); setFilters({ ...draft, search: draft.search.trim() }); }}>
+      <form className={styles.filters} onSubmit={(event) => { event.preventDefault(); setAsked(true); setFilters({ ...draft, search: draft.search.trim() }); }}>
         <Field label="Buscar"><input type="search" maxLength={120} placeholder="Proprietário, jogo ou reserva" value={draft.search} onChange={(e) => setDraft({ ...draft, search: e.target.value })} /></Field>
         <Field label="Situação"><select value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value })}>
           <option value="open">Em aberto</option><option value="all">Todas</option>
@@ -233,7 +235,7 @@ export default function OwnerPayouts() {
         <DateFilter label="Sessão a partir de" value={draft.date_from} max={draft.date_to || undefined} onChange={(date_from) => setDraft({ ...draft, date_from })} />
         <DateFilter label="Sessão até" value={draft.date_to} min={draft.date_from || undefined} onChange={(date_to) => setDraft({ ...draft, date_to })} />
         <div className="row">
-          <button className="btn primary" type="submit">Filtrar</button>
+          <BusyButton className="btn primary" type="submit" busy={asked && list.loading} busyLabel="Filtrando…">Filtrar</BusyButton>
           <button className="btn" type="button" onClick={() => { setDraft(DEFAULT_FILTERS); setFilters(DEFAULT_FILTERS); }}>Limpar filtros</button>
         </div>
       </form>

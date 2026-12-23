@@ -6,12 +6,23 @@ import { ModalShell } from '@/components/ui';
 import { useBusy } from './useBusy';
 import styles from './Busy.module.css';
 
-/** Nível 1: giro no próprio botão. Quem chama continua dono do `disabled` (é ele que evita o duplo envio). */
-export function BusyButton({ busy, busyLabel, children, type = 'button', ...props }:
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; busyLabel: string }) {
+/**
+ * Nível 1: giro no próprio botão. Aparece após 300 ms, fica ao menos 500 ms e trava o botão enquanto isso.
+ * A largura não muda: o rótulo de espera já é reservado pelo CSS, sem entrar no texto da página.
+ * `compact` é para botão só com ícone: o giro troca o ícone e o texto fica para leitor de tela.
+ */
+export function BusyButton({ busy, busyLabel, compact = false, children, disabled, type = 'button', ...props }:
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; busyLabel: string; compact?: boolean }) {
   const { visible } = useBusy(busy);
-  return <button {...props} type={type} aria-busy={busy || undefined}>
-    {visible ? <><span className={styles.spinner} aria-hidden="true" />{busyLabel}</> : children}
+  const working = busy || visible;
+  // Quem usa `aria-disabled` mantém o foco no botão de propósito; não sobrepor com `disabled`.
+  return <button {...props} type={type} aria-busy={working || undefined}
+    disabled={disabled || (working && props['aria-disabled'] === undefined)}>
+    <span className={styles.stack} data-reserve={compact ? undefined : busyLabel}>
+      <span className={styles.idle} data-off={visible || undefined}>{children}</span>
+      {visible && <span className={styles.doing}><span className={styles.spinner} data-spinner aria-hidden="true" />
+        <span className={compact ? 'sr-only' : undefined}>{busyLabel}</span></span>}
+    </span>
   </button>;
 }
 

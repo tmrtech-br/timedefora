@@ -13,7 +13,7 @@ import PublicStreamCard from '@/components/PublicStreamCard';
 import NowAvailability, { type NowStatus } from '@/components/NowAvailability';
 import { Alert, Field, Skeleton, Switch } from '@/components/ui';
 import { toast } from '@/components/Toaster';
-import { BusyOverlay } from '@/components/busy/Busy';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 import { ApiError, del, get, post, put, safeErrorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi, useServerClock } from '@/lib/hooks';
@@ -221,7 +221,7 @@ export default function GamePage() {
           : <div className="game-art-placeholder" aria-hidden><Gamepad2 size={36} /></div>}
         <div className={`stack ${styles.heroText}`}>
           <div className="spread"><h1 style={{ margin: 0, fontSize: 24 }}>{g.title}</h1>
-            <button type="button" className="btn" disabled={favBusy} onClick={toggleFav} aria-pressed={fav}><Heart size={16} fill={fav ? '#c13eff' : 'none'} />{fav ? 'Favorito' : 'Favoritar'}</button></div>
+            <BusyButton className="btn" busy={favBusy} busyLabel="Salvando…" disabled={favBusy} onClick={toggleFav} aria-pressed={fav}><Heart size={16} fill={fav ? '#c13eff' : 'none'} />{fav ? 'Favorito' : 'Favoritar'}</BusyButton></div>
           {g.description && <p className={[styles.description, !fullText && g.description.length > 160 && styles.clamped].filter(Boolean).join(' ')} style={{ margin: 0, color: '#ddd7ee' }}>{g.description}</p>}
           {g.description && g.description.length > 160 && <button type="button" className={`btn sm primary ${styles.more}`} aria-expanded={fullText} onClick={() => setFullText((v) => !v)}>{fullText ? 'Ler menos' : 'Ler mais'}</button>}
           <div className={`row ${styles.meta}`}>
@@ -270,7 +270,7 @@ export default function GamePage() {
         <span className="soon-ribbon static">Em breve</span>
         <h2 id="t-soon">{g.title} chega em breve à timedefora</h2>
         <p className="muted">Estamos preparando os consoles para este jogo. Favorite para acompanhar e ser um dos primeiros a jogar quando abrirmos as reservas.</p>
-        <div className="row"><button type="button" className="btn primary" disabled={favBusy} onClick={toggleFav} aria-pressed={fav}><Heart size={16} fill={fav ? '#fff' : 'none'} />{fav ? 'Nos favoritos' : 'Favoritar e acompanhar'}</button>
+        <div className="row"><BusyButton className="btn primary" busy={favBusy} busyLabel="Salvando…" disabled={favBusy} onClick={toggleFav} aria-pressed={fav}><Heart size={16} fill={fav ? '#fff' : 'none'} />{fav ? 'Nos favoritos' : 'Favoritar e acompanhar'}</BusyButton>
           <Link className="btn" href="/jogos">Ver jogos disponíveis</Link></div>
       </section> : <div className={`grid2 ${styles.bookingGrid}${showNow ? ` ${styles.withNow}` : ''}`}>
         <section className={`card ${styles.booking}`} id="reservar" aria-labelledby="t-reservar">

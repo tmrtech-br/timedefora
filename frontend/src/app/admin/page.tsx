@@ -15,6 +15,7 @@ import { useSeesMoney } from '@/lib/useSeesMoney';
 import { useApi } from '@/lib/hooks';
 import { type Origin, useOrigin } from '@/lib/useOrigin';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
+import { BusyButton } from '@/components/busy/Busy';
 
 type Day = { day: string; revenue_cents: number; reservations: number; minutes: number };
 type O = { period: string; view: 'real' | 'test' | 'unpaid'; kpis: Record<string, number>; utilization_month: { name: string; minutes: number }[];
@@ -51,7 +52,9 @@ export default function Overview() {
   const [yearDraft, setYearDraft] = useState(year);
   const [monthDraft, setMonthDraft] = useState(month);
   const [currentYear, currentMonth] = currentPeriod().split('-');
-  const { data: overview, error, reload } = useApi<O>(view ? `/admin/overview?month=${period}&view=${view}` : null, 15000);
+  // Só gira depois de um "Aplicar": o carregamento inicial já tem esqueleto.
+  const [asked, setAsked] = useState(false);
+  const { data: overview, error, reload, loading } = useApi<O>(view ? `/admin/overview?month=${period}&view=${view}` : null, 15000);
   const data = overview?.period === period && overview.view === view && !error ? overview : null;
   const isCurrentPeriod = period === `${currentYear}-${currentMonth}`;
   const [search, setSearch] = useState('');
@@ -117,6 +120,7 @@ export default function Overview() {
         const nextYear = String(Number(yearDraft)).padStart(4, '0');
         const nextMonth = nextYear === currentYear && monthDraft > currentMonth ? currentMonth : monthDraft;
         setMonthDraft(nextMonth);
+        setAsked(true);
         setPeriod(`${nextYear}-${nextMonth}`);
         setSearch(searchDraft);
         setKind(kindDraft);
@@ -132,7 +136,7 @@ export default function Overview() {
         <Field label="Tipo de incidente"><select value={kindDraft} onChange={(e) => setKindDraft(e.target.value)}>
           <option value="">Todos</option>{Object.entries(INCIDENT).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></Field>
-        <button className="btn primary" type="submit">Aplicar</button>
+        <BusyButton className="btn primary" type="submit" busy={asked && loading} busyLabel="Aplicando…">Aplicar</BusyButton>
       </form>
       {!data && !error && <div className="viz-kpis">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} h={118} />)}</div>}
       {!data && !error && <Skeleton h={300} />}

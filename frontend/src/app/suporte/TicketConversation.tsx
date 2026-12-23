@@ -11,6 +11,7 @@ import { useFeatures } from '@/lib/features';
 import { useApi } from '@/lib/hooks';
 import { TICKET_CATEGORY, TICKET_STATUS, dateTime } from '@/lib/format';
 import styles from './support.module.css';
+import { BusyButton } from '@/components/busy/Busy';
 
 type Attachment = { id: string; mime_type: string; size_bytes: number; created_at: string };
 export type Ticket = {
@@ -184,7 +185,7 @@ export default function TicketConversation({ id, audit = false, panel, hidden = 
             </div>
           )}
           <div className={inDialog ? styles.conversationActions : undefined}>
-            <button type="submit" className={`btn primary ${inDialog ? styles.dialogButton : ''}`} disabled={sending || (!body.trim() && files.length === 0)}>{sending ? 'Enviando…' : 'Enviar'}</button>
+            <BusyButton type="submit" className={`btn primary ${inDialog ? styles.dialogButton : ''}`} busy={sending} busyLabel="Enviando…" disabled={sending || (!body.trim() && files.length === 0)}>Enviar</BusyButton>
           </div>
         </form>
       )}

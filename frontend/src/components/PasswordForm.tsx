@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ApiError, post } from '@/lib/api';
 import { PasswordConfirmation, PasswordField, PasswordRequirements, passwordMeetsRequirements, passwordExceedsLimit, PASSWORD_MAX_LENGTH_MESSAGE } from './PasswordFields';
 import { Alert } from './ui';
+import { BusyButton } from '@/components/busy/Busy';
 
 const EMPTY = { current_password: '', new_password: '', new_password_confirm: '' };
 
@@ -81,9 +82,9 @@ export default function PasswordForm({ hasPassword, onChanged, className }: {
       <PasswordField label="Confirmar nova senha" value={form.new_password_confirm} describedBy={confirmationId}
         invalid={mismatch} error={errors.new_password_confirm} onChange={(value) => setField('new_password_confirm', value)} />
       <PasswordConfirmation id={confirmationId} value={form.new_password_confirm} mismatch={mismatch} />
-      <button className="btn primary" type="submit" disabled={saving || !meetsRequirements || passwordExceedsLimit(form.current_password) || form.new_password !== form.new_password_confirm}>
-        {saving ? 'Salvando…' : hasPassword ? 'Alterar senha' : 'Definir senha'}
-      </button>
+      <BusyButton className="btn primary" type="submit" busy={saving} busyLabel="Salvando…" disabled={saving || !meetsRequirements || passwordExceedsLimit(form.current_password) || form.new_password !== form.new_password_confirm}>
+        {hasPassword ? 'Alterar senha' : 'Definir senha'}
+      </BusyButton>
     </form>
   );
 }
