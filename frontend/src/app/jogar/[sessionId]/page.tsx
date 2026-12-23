@@ -491,7 +491,10 @@ function Player() {
   const screenCovered = coverWanted && !coverExpired;
 
   if (error) return <ErrorBox error={error} onRetry={reload} />;
-  if (!s) return <Skeleton h={420} />;
+  if (!s) return <>
+    <BusyOverlay active={true} level={2} title="Abrindo o jogo" message="Carregando a sessão…" />
+    <Skeleton h={420} />
+  </>;
   const unavailableSince = (reconnecting ? s.console_connection?.since : null) || (profilePaused ? s.profile_unavailable_since : null);
   const left = sessionSecondsLeft(s.status, s.contract_ends_at, now(), unavailableSince);
   const ended = !['ready', 'active'].includes(s.status);

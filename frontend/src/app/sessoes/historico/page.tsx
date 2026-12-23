@@ -5,6 +5,7 @@ import table from '@/components/ResponsiveTable.module.css';
 import { Empty, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { SESSION_STATUS, dateTime, duration, time } from '@/lib/format';
+import { BusyOverlay } from '@/components/busy/Busy';
 
 type HistoryEntry = {
   id: string;
@@ -30,6 +31,7 @@ function Historico() {
         <Link className="btn" href="/sessoes">Voltar para minhas sessões</Link>
       </PageHeader>
       <ErrorBox error={error} onRetry={reload} />
+      <BusyOverlay active={!data && !error} level={2} title="Histórico" message="Buscando suas sessões…" />
       {data?.length ? (
         <div className={`table-wrap card max10 ${table.cards}`}>
           <table className="table" role="table">
