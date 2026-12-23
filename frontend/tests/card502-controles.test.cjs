@@ -12,3 +12,8 @@ test('R12: avisa antes de sair com mudança não salva', () => {
   assert.match(kb(), /addEventListener\('beforeunload'/);
   assert.match(kb(), /Sair sem salvar\?/);
 });
+
+test('R13: bloco "Salvo neste navegador" com confirmação', () => {
+  assert.match(kb(), />Salvo neste navegador</);
+  assert.match(kb(), /Guardado neste navegador\./);
+});

@@ -64,7 +64,13 @@ export default function KeyBindingsEditor() {
   const [sens, setSens] = useState(1);
   const [stats, setStats] = useState(false);
   const [mouseMode, setMouseMode] = useState<MouseMode>(() => readMousePrefs());
-  const changeMode = (patch: Partial<MouseMode>) => setMouseMode(saveMousePrefs({ ...mouseMode, ...patch }));
+  const [localSaved, setLocalSaved] = useState<boolean | null>(null);
+  // Estes ajustes salvam na hora; a confirmação só diz que salvou depois de ler de volta.
+  const changeMode = (patch: Partial<MouseMode>) => {
+    const next = saveMousePrefs({ ...mouseMode, ...patch });
+    setMouseMode(next);
+    setLocalSaved(JSON.stringify(readMousePrefs()) === JSON.stringify(next));
+  };
   const [listening, setListening] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const compact = useCompact();
@@ -172,17 +178,19 @@ export default function KeyBindingsEditor() {
                   <h4 className={styles.sub}>Sensibilidade e resposta</h4>
                   <label className="small" style={{ display: 'grid', gap: 4 }}><span>Sensibilidade: <b>{sens.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}×</b></span>
                     <input type="range" className={styles.range} style={{ '--p': (sens - 0.1) / (MOUSE_SENSITIVITY_MAX - 0.1) } as CSSProperties} min={0.1} max={MOUSE_SENSITIVITY_MAX} step={0.1} value={sens} disabled={!look} onChange={(e) => setSens(Number(e.target.value))} /></label>
+                  <p className="small dim" style={{ margin: 0 }}>Na partida, clique na imagem do jogo para o mouse “prender” na tela; Esc solta.</p>
+                  </div>
+                  <div className={styles.mouseCol}>
+                  <h4 className={styles.sub}>Salvo neste navegador</h4>
+                  <p className="small dim" style={{ margin: 0 }}>Estes três ajustes salvam na hora e valem só neste navegador. O restante salva em “Salvar controles”.</p>
                   <label className="field"><span>Resposta do mouse (curva)</span>
                     <select value={mouseMode.curve} disabled={!look} onChange={(e) => changeMode({ curve: e.target.value as MouseCurve })} aria-label="Curva de resposta do mouse">
                       <option value="padrao">Padrão</option><option value="precisao">Precisão (mira fina, bom para tiro)</option><option value="rapida">Rápida (giros largos)</option></select></label>
                   <label className="small" style={{ display: 'grid', gap: 4 }}><span>Zona morta do jogo (compensação): <b>{mouseMode.deadzone.toFixed(2)}</b></span>
                     <input type="range" className={styles.range} style={{ '--p': mouseMode.deadzone / .25 } as CSSProperties} min={0} max={0.25} step={0.01} value={mouseMode.deadzone} disabled={!look} onChange={(e) => changeMode({ deadzone: Number(e.target.value) })} /></label>
-                  </div>
-                  <div className={styles.mouseCol}>
-                  <h4 className={styles.sub}>Giro contínuo</h4>
                   <Switch label="Arraste até a borda e a câmera continua girando" checked={mouseMode.continuous} onChange={(v) => changeMode({ continuous: v })} />
-                  <p className="small dim" style={{ margin: 0 }}>Para parar ou recentrar, mova o mouse para o lado oposto; Esc também zera. Curva, zona morta e giro contínuo ficam salvos neste navegador.</p>
-                  <p className="small dim" style={{ margin: 0 }}>Na partida, clique na imagem do jogo para o mouse “prender” na tela; Esc solta.</p>
+                  <p className="small dim" style={{ margin: 0 }}>Para parar ou recentrar o giro, mova o mouse para o lado oposto; Esc também zera.</p>
+                  <p className={styles.saved} role="status">{localSaved === null ? '' : localSaved ? 'Guardado neste navegador.' : 'Não foi possível guardar neste navegador.'}</p>
                   </div>
                 </Group>)}
             </Fragment>))}
