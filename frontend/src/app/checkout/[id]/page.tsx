@@ -56,7 +56,8 @@ function Checkout() {
   const direct = useDirectTest(id, r?.status === 'pending_payment');
   const cardEnabled = features?.card_payments_enabled === true;
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
-  if (error) return <ErrorBox error={error} onRetry={reload} />;
+  // Card 500 (E1): tela de erro só sem dados; com dados, mantém tudo e avisa em linha.
+  if (error && !r) return <ErrorBox error={error} onRetry={reload} />;
   if (!r) return <Skeleton h={300} />;
   const left = r.hold_expires_at ? (new Date(r.hold_expires_at).getTime() - now()) / 1000 : 0;
   const waiting = r.status === 'pending_payment' && left > 0;
@@ -123,6 +124,7 @@ function Checkout() {
   return (
     <div className="stack" style={{ maxWidth: 1040 }}>
       <PageHeader title="Pagamento" subtitle={`Reserva ${r.code}`} />
+      {error && <Alert inline kind="warn">Reconectando… os dados podem estar desatualizados.</Alert>}
       <div className={styles.layout}>
         <section className={`card ${styles.summary}`} aria-labelledby="checkout-resumo">
           <div className={styles.cover} style={r.game.cover_url ? { backgroundImage: `url(${r.game.cover_url})` } : undefined} aria-hidden />

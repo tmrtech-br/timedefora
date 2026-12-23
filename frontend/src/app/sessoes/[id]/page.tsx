@@ -61,7 +61,8 @@ function Room() {
   useEffect(() => { if (r && !ended) setLiveReservationId(r.id); }, [r, ended]);
   useEffect(() => { if (endedWhileOpen && r) router.replace(`/sessoes?encerrada=${r.id}`); }, [endedWhileOpen, r, router]);
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
-  if (error) return <ErrorBox error={error} onRetry={reload} />;
+  // Card 500 (E1): tela de erro só sem dados; com dados, mantém tudo e avisa em linha.
+  if (error && !r) return <ErrorBox error={error} onRetry={reload} />;
   if (!r) return <Skeleton h={300} />;
   async function cancel() {
     if (cancelling) return;
@@ -217,6 +218,7 @@ function Room() {
   return (
     <div className="stack">
       <PageHeader title="Sala de espera" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
+      {error && <Alert inline kind="warn">Reconectando… os dados podem estar desatualizados.</Alert>}
       {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
       <div className="waiting-grid">
