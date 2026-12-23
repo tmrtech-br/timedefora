@@ -17,3 +17,9 @@ test('C4: Pagar e Sala de espera visíveis', () => {
   assert.match(page, /<Link className="btn primary" href=\{`\/checkout\/\$\{r\.id\}`\}>Pagar<\/Link>/);
   assert.match(page, />Sala de espera<\/Link>/);
 });
+
+test('L6: próximas em destaque, jogo como título', () => {
+  const page = read('app/sessoes/page.tsx');
+  assert.match(page, />Próximas<\/h2>/);
+  assert.match(page, /<th>Jogo<\/th><th>Período<\/th>/);
+});
