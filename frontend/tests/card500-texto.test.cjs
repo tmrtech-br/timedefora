@@ -19,10 +19,15 @@ const PLAYER_CSS = [
 // Controle na tela, desenhos decorativos e telas de admin/proprietário ficam como estão.
 const OUT_OF_SCOPE = /^\s*\.(csg|tg-|gamepad-vis|cal|mp-|owner-|review-|ce-|field-help|badge-dot)/;
 
-test('T1: nenhum texto do site é justificado', () => {
-  for (const file of PLAYER_CSS) {
-    assert.doesNotMatch(read(file), /text-align:\s*justify|hyphens:\s*auto/, file);
+test('T1: nada é justificado, fora as duas telas pedidas no card 504', () => {
+  const found = [];
+  for (const file of fs.readdirSync(src, { recursive: true }).map(String).filter((f) => /\.(css|tsx)$/.test(f))) {
+    if (/PsAppLinkWizard/.test(file)) continue; // Card 504: "Vincular PlayStation App".
+    for (const line of read(file).split(/\r?\n/)) {
+      if (/(text-align|textAlign):\s*'?justify/.test(line) && !line.startsWith('.csg.justify-text')) found.push(`${file}: ${line.trim().slice(0, 80)}`);
+    }
   }
+  assert.deepEqual(found, []);
 });
 
 test('X1: "Pular para o conteúdo" usa o roxo escuro', () => {
