@@ -1,2 +1,3 @@
 .content { width: 100%; }
 .content > section { max-width: none; }
+.actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }

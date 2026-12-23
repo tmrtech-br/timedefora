@@ -11,3 +11,9 @@ test('E1: falha passageira não apaga sala de espera nem pagamento', () => {
     assert.match(read(file), /Reconectando/, file);
   }
 });
+
+test('C4: Pagar e Sala de espera visíveis', () => {
+  const page = read('app/sessoes/page.tsx');
+  assert.match(page, /<Link className="btn primary" href=\{`\/checkout\/\$\{r\.id\}`\}>Pagar<\/Link>/);
+  assert.match(page, />Sala de espera<\/Link>/);
+});
