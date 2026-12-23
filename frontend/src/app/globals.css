@@ -1696,3 +1696,6 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 
 /* Card 503 (O4): regra de repasse em tópicos. */
 .owner-payout-rules { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+
+/* Card 503 (O8): "Excluir" fica fora do menu de Ver/Editar, com folga. */
+.owner-console-actions { gap: 16px; flex-wrap: nowrap; }
