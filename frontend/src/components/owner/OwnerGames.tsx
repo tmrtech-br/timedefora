@@ -106,11 +106,11 @@ function Price({ consoleId, value, pending, locked, approved, onSaved }: {
       }, approved ? 'Novo preço enviado para a validação da equipe (o atual continua valendo até lá).' : 'Preço salvo.');
     }}>
       <div className="grid2">
-        <Field label="Preço (R$)"><input required inputMode="decimal" maxLength={10} value={reais} onChange={(e) => setReais(e.target.value.replace(/[^\d,.]/g, ''))} /></Field>
-        <Field label="Cobrança"><select value={rate.rate_unit} onChange={(e) => setRate({ ...rate, rate_unit: e.target.value === 'hour' ? 'hour' : 'minute' })}>
+        <Field label="Preço (R$)" help="Valor cobrado do jogador pelo tempo de uso."><input required inputMode="decimal" maxLength={10} value={reais} onChange={(e) => setReais(e.target.value.replace(/[^\d,.]/g, ''))} /></Field>
+        <Field label="Cobrança" help="Se o preço vale por minuto ou por hora."><select value={rate.rate_unit} onChange={(e) => setRate({ ...rate, rate_unit: e.target.value === 'hour' ? 'hour' : 'minute' })}>
           <option value="minute">Por minuto</option><option value="hour">Por hora</option></select></Field>
-        <Field label="Sessão mínima (min)" error={!validBookingMinutes(rate.min_minutes) ? MINIMUM_DURATION_MESSAGE : undefined}><input required type="number" min={10} max={480} value={rate.min_minutes} onChange={(e) => setRate({ ...rate, min_minutes: Number(e.target.value) })} /></Field>
-        <Field label="Sessão máxima (min)"><input required type="number" min={rate.min_minutes} max={480} value={rate.max_minutes} onChange={(e) => setRate({ ...rate, max_minutes: Number(e.target.value) })} /></Field>
+        <Field label="Sessão mínima (min)" help="Menor tempo que o jogador pode reservar." error={!validBookingMinutes(rate.min_minutes) ? MINIMUM_DURATION_MESSAGE : undefined}><input required type="number" min={10} max={480} value={rate.min_minutes} onChange={(e) => setRate({ ...rate, min_minutes: Number(e.target.value) })} /></Field>
+        <Field label="Sessão máxima (min)" help="Maior tempo que o jogador pode reservar."><input required type="number" min={rate.min_minutes} max={480} value={rate.max_minutes} onChange={(e) => setRate({ ...rate, max_minutes: Number(e.target.value) })} /></Field>
       </div>
       <div className="row"><button className="btn primary" disabled={busy || locked}>Salvar preço</button>
         {value && <button type="button" className="btn" onClick={() => setEditing(false)}>Cancelar</button>}</div>
@@ -323,6 +323,17 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
             {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
         </form>}</NewRecord>}</div>
       {inventory && current && <InstalledGames inventory={inventory} consoleId={current.id} onRefreshed={() => games.reload()} />}
+      {owned.length > 0 && <div className="owner-games-owned">
+        <div className="owner-section-divider" role="separator"><span><Library size={15} aria-hidden /> Meus jogos</span></div>
+        <p className="small muted" style={{ margin: 0 }}>Jogos que você cadastrou. Vincule cada um a um período abaixo para ele entrar no aluguel.</p>
+        <DataTable limit={3} rows={owned} cols={[['Jogo', (g) => g.title], ['Status', (g) => <><StatusPill status={g.status ?? 'draft'} />
+          {g.revision_status === 'pending' && <p className="small">Alteração aguardando análise</p>}
+          {g.revision_status === 'rejected' && <p className="small">Alteração recusada: {g.revision_notes}</p>}</>],
+          ['', (g) => !locked && <DropdownActions label={`Ações do jogo ${g.title}`} actions={[
+            { id: 'edit', label: 'Editar jogo', execute: () => setEditingGame(g.id) },
+            { id: 'delete', label: 'Excluir jogo', execute: () => deletion.remove(`/owner/consoles/${current.id}/game-drafts/${g.id}`, `Excluir o jogo ${g.title}?`,
+              (request) => run(async () => { await request(); await games.reload(); }, 'Jogo excluído.'), 'Os períodos deste jogo também são removidos.') },
+          ]} />]]} /></div>}
       {!locked && <form key={winKey} className="stack" onSubmit={(e) => {
         e.preventDefault();
         void run(async () => {
@@ -331,12 +342,12 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
         }, 'Período adicionado.');
       }}>
         <div className="grid3 owner-game-window">
-          <Field label="Jogo"><select required value={win.game_id} onChange={(e) => setWin({ ...win, game_id: e.target.value })}>
+          <Field label="Jogo" help="Jogo que ficará disponível no período."><select required value={win.game_id} onChange={(e) => setWin({ ...win, game_id: e.target.value })}>
             <option value="">Selecione</option>
             {options.map((g) => <option key={g.id} value={g.id}>{g.title}{g.status === 'draft' ? ' (em revisão)' : ''}</option>)}
           </select></Field>
-          <DateTimeField label="Disponível de" required value={win.starts_at} min={today} onChange={(v) => setWin({ ...win, starts_at: v })} />
-          <DateTimeField label="Até" required value={win.ends_at} min={win.starts_at || today} onChange={(v) => setWin({ ...win, ends_at: v })} />
+          <DateTimeField label="Disponível de" help="Quando o jogo passa a poder ser reservado." required value={win.starts_at} min={today} onChange={(v) => setWin({ ...win, starts_at: v })} />
+          <DateTimeField label="Até" help="Último momento em que o jogo pode ser usado." required value={win.ends_at} min={win.starts_at || today} onChange={(v) => setWin({ ...win, ends_at: v })} />
         </div>
         {!inventory && owned.length === 0 && <p className="small muted" style={{ margin: 0 }}>Cadastre um jogo em “Cadastrar jogo” para vincular aqui.</p>}
         <div><button className="btn" disabled={busy || !inventoryReady || !win.game_id || !isLocalDateTime(win.starts_at) || !isLocalDateTime(win.ends_at) || win.ends_at <= win.starts_at}>Adicionar período do jogo</button></div>
@@ -355,17 +366,6 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           ]} />]]} />
       {games.data.assignments.length > 0 && <p className="small muted" style={{ margin: 0 }}>Depois da aprovação e dos testes, reconheça cada jogo na aba Detectar jogo
         para o sistema abrir e confirmar o jogo sozinho a cada aluguel.</p>}
-      {owned.length > 0 && <div className="owner-games-owned">
-        <div className="owner-section-divider" role="separator"><span><Library size={15} aria-hidden /> Meus jogos</span></div>
-        <p className="small muted" style={{ margin: 0 }}>Jogos que você cadastrou. Vincule cada um a um período acima para ele entrar no aluguel.</p>
-        <DataTable limit={3} rows={owned} cols={[['Jogo', (g) => g.title], ['Status', (g) => <><StatusPill status={g.status ?? 'draft'} />
-          {g.revision_status === 'pending' && <p className="small">Alteração aguardando análise</p>}
-          {g.revision_status === 'rejected' && <p className="small">Alteração recusada: {g.revision_notes}</p>}</>],
-          ['', (g) => !locked && <DropdownActions label={`Ações do jogo ${g.title}`} actions={[
-            { id: 'edit', label: 'Editar jogo', execute: () => setEditingGame(g.id) },
-            { id: 'delete', label: 'Excluir jogo', execute: () => deletion.remove(`/owner/consoles/${current.id}/game-drafts/${g.id}`, `Excluir o jogo ${g.title}?`,
-              (request) => run(async () => { await request(); await games.reload(); }, 'Jogo excluído.'), 'Os períodos deste jogo também são removidos.') },
-          ]} />]]} /></div>}
       {actions && <div className="owner-step-actions">{actions}</div>}
     </div>}
   </section>;
