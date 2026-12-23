@@ -70,15 +70,15 @@ test('A8: no celular a ordem é escolhida em lista suspensa', async ({ page }) =
 const users = Array.from({ length: 45 }, (_, i) => ({ id: `u${i}`, full_name: `Pessoa ${i}`, username: `pessoa_${i}`, email: `p${i}@teste.local`, status: 'active', roles: ['client'], created_at: '2026-11-01T00:00:00Z' }));
 const games = Array.from({ length: 45 }, (_, i) => ({ id: `g${i}`, slug: `jogo-${i}`, title: `Jogo ${String(i).padStart(2, '0')}`, status: 'published', commercial_license_status: 'authorized', platform_codes: ['PS5'], genres: [], console_names: [], owner_names: [] }));
 
-for (const [name, url, data] of [['usuários', '/admin/usuarios', { '/admin/users': users, '/admin/permission-profiles': { profiles: [], catalog: [] } }], ['jogos', '/admin/jogos', { '/admin/games': games }]] as const) {
+for (const [name, size, url, data] of [['usuários', 5, '/admin/usuarios', { '/admin/users': users, '/admin/permission-profiles': { profiles: [], catalog: [] } }], ['jogos', 20, '/admin/jogos', { '/admin/games': games }]] as const) {
   test(`A9: ${name} em páginas, sem rolagem interna`, async ({ page }) => {
     await open(page, url, data);
     const pager = page.getByRole('navigation', { name: 'Páginas da lista' }).first();
-    await expect(pager).toContainText('1–20 de 45');
+    await expect(pager).toContainText(`1–${size} de 45`);
     const grid = page.locator('.scrollable-grid').first();
     await expect.poll(() => grid.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
     await pager.getByRole('button', { name: 'Próxima' }).click();
-    await expect(pager).toContainText('21–40 de 45');
+    await expect(pager).toContainText(`${size + 1}–${size * 2} de 45`);
   });
 }
 
