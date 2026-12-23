@@ -13,6 +13,7 @@
     "agent/remoteplay/media/webrtc_control.py",
     "agent/remoteplay/psn/__init__.py",
     "agent/remoteplay/psn/accounts.py",
+    "agent/remoteplay/psn/close_trace.py",
     "agent/remoteplay/psn/connection.py",
     "agent/remoteplay/psn/devices.py",
     "agent/remoteplay/psn/lease.py",

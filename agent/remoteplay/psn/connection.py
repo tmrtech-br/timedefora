@@ -6,6 +6,7 @@ import asyncio
 
 from ..remote.control_probe import select_control_candidate
 from ..remote.holepunch import PunchFailed
+from . import close_trace
 from .media import open_ps4_media
 from .negotiation import (
     accept_control_candidate, confirm_control_offer, open_control_candidates, open_control_rudp,
@@ -159,13 +160,25 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
         progress('device_validated', 'Dispositivo autorizado encontrado na conta.')
     profile = {'platform': platform} if platform == 'PS5' else {}
     async with AsyncExitStack() as stack:
+        # A pilha desmonta na ordem inversa: cada marca é registrada depois de abrir a etapa
+        # e, por isso, roda logo antes de ela fechar.
+        trace = close_trace.current.get()
+
+        def closing(step):
+            if trace is not None:
+                stack.callback(trace.enter, step)
+
+        if trace is not None:
+            stack.callback(trace.finish)
         if platform == 'PS5':
             from .private_logs import private_ps5_logs
             from .network import monitor_firewall
             stack.enter_context(private_ps5_logs())
             await stack.enter_async_context(monitor_firewall(progress))
+            closing('firewall')
         peer_args = {'duid': duid, 'progress': progress, 'expected_account': expected_account} if platform == 'PS5' else {}
         peer, notifications = await stack.enter_async_context(open_remote_peer(client, token, platform, **peer_args))
+        closing('sessao_psn')
         if platform == 'PS5' and (peer.duid.lower() != duid or peer.session.account_id != expected_account):
             raise ValueError('Identidade da sessão PSN divergente da autorização local.')
         if identity_target is not None:
@@ -178,6 +191,7 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
         udp, message, selected = await stack.enter_async_context(
             _open_udp_path(client, token, peer, platform, notifications, offer, progress)
         )
+        closing('udp_controle')
         own, remote = message['connRequest'], offer.request['connRequest']
         kind = selected.get('type')
         kind = kind if kind in ('LOCAL', 'STATIC', 'STUN', 'DERIVED') else 'desconhecido'
@@ -185,6 +199,7 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
         await accept_control_candidate(client, token, peer, platform, notifications, udp, message, remote, selected)
         progress('control_accept', f'O {platform} confirmou o endereço UDP de controle.')
         channel, counter = await stack.enter_async_context(open_control_rudp(udp, selected, own, remote))
+        closing('rudp_controle')
         progress('control_rudp', f'O {platform} confirmou a abertura do canal RUDP.')
         local = next(item['addr'] for item in own['candidate'] if item['type'] == 'LOCAL')
         registration = await register_ps4(channel, counter, peer, offer.custom_data, local, **profile)
@@ -196,6 +211,7 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
         cipher, initial = await authenticate_ps4_control(channel, registration, nonce, **profile)
         control = Ps4Control(channel, cipher, initial)
         stack.push_async_callback(control.close)
+        closing('canal_controle')
         progress('control_authenticated', f'O {platform} autenticou o canal de controle.')
 
         media_offer = await wait_for_media_offer(client, token, peer, notifications, offer, **profile)
@@ -211,6 +227,7 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
                            stage='media_udp', local_identity=own,
                            **({'peer_options': peer_options} if peer_options else {}))
         )
+        closing('udp_midia')
         media_own, media_remote = media_message['connRequest'], media_offer.request['connRequest']
         await accept_control_candidate(
             client, token, peer, platform, notifications, media_udp, media_message, media_remote, media_selected,
@@ -223,6 +240,7 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
             progress=progress,
             **(dict(platform=platform, ps5_fps60=ps5_fps60 is True) if platform == 'PS5' else {}),
         ))
+        closing('midia')
         session.ps4_control = control          # canal de controle RUDP (repouso ao fim da sessão)
         frame = receiver.latest_video
         progress('media_video', f'O ConsoleAgent decodificou vídeo real do {platform} ({frame.width}×{frame.height}).')
