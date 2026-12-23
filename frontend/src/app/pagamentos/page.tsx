@@ -1,6 +1,6 @@
 ﻿'use client';
 import Link from 'next/link';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import RequireAuth from '@/components/RequireAuth';
 import { BlockError, Empty, PageHeader, Skeleton, StatusPill } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
@@ -15,20 +15,23 @@ const INITIAL = { q: '', method: '', status: '', date_from: '', date_to: '' };
 
 function Pagamentos() {
   const [filters, setFilters] = useState(INITIAL);
-  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
   const [moreFilters, setMoreFilters] = useState(false);
-  const extraCount = Array.from(new URLSearchParams(query).keys()).filter((key) => key !== 'q').length;
+  // Como no catálogo, o filtro vale assim que muda; só o texto espera a pessoa parar de digitar.
+  useEffect(() => { const timer = setTimeout(() => setSearch(filters.q), 300); return () => clearTimeout(timer); }, [filters.q]);
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries({ ...filters, q: search })) {
+    if (value.trim()) params.set(key, value.trim());
+  }
+  const query = params.toString();
+  const extraCount = Array.from(params.keys()).filter((key) => key !== 'q').length;
   const { data, error, loading, reload } = useApi<Payment[]>(query ? `/me/payments?${query}` : '/me/payments');
 
-  const clear = () => { setFilters(INITIAL); setQuery(''); };
+  const clear = () => { setFilters(INITIAL); setSearch(''); };
 
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(filters)) {
-      if (value.trim()) params.set(key, value.trim());
-    }
-    setQuery(params.toString());
+    setSearch(filters.q);
   }
 
   return (
@@ -55,7 +58,6 @@ function Pagamentos() {
         <DateFilter label="Data final" min={filters.date_from} value={filters.date_to} onChange={(value) => setFilters({ ...filters, date_to: value })} />
         </div>
         <div className="row">
-          <button className="btn primary" type="submit">Filtrar</button>
           <button type="button" className={`btn ${styles.toggle}`} aria-expanded={moreFilters} aria-controls="payment-more-filters" onClick={() => setMoreFilters(!moreFilters)}>
             {moreFilters ? 'Menos filtros' : extraCount ? `Mais filtros (${extraCount})` : 'Mais filtros'}</button>
           <button className="btn" type="button" disabled={!query && !Object.values(filters).some(Boolean)} onClick={clear}>Limpar filtros</button>

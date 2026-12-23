@@ -17,3 +17,8 @@ test('R20: vazio com próxima ação', () => {
   assert.match(page(), /href="\/jogos">Ver jogos/);
   assert.match(page(), /<p>Nenhum pagamento encontrado para esses filtros\.<\/p>/);
 });
+
+test('R31: filtros aplicam ao mudar, sem botão Filtrar', () => {
+  assert.doesNotMatch(page(), />Filtrar</);
+  assert.match(page(), /setTimeout\(\(\) => setSearch\(filters\.q\), 300\)/);
+});
