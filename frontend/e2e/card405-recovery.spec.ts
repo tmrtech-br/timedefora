@@ -83,8 +83,7 @@ test('sala de espera permanece um link funcional no menu da reserva', async ({ p
     return false;
   });
   await page.goto('/sessoes');
-  await page.getByRole('button', { name: 'Ações da reserva CONFIRMADA' }).click();
-  const link = page.getByRole('menuitem', { name: 'Sala de espera' });
+  const link = page.getByRole('link', { name: 'Sala de espera' });
   await expect(link).toHaveAttribute('href', '/sessoes/res-confirmada');
   await link.click();
   await expect(page).toHaveURL(/\/sessoes\/res-confirmada$/);

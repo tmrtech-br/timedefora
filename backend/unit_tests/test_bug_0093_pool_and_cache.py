@@ -127,7 +127,7 @@ def test_catalog_queue_counts_are_batched(monkeypatch):
     out = catalog.game_live(conn, {'id': 'game', 'status': 'published', 'deleted_at': None}, ratings_enabled=False)
     assert conn.queries == 1
     assert out == dict(status='unavailable', status_label='Indisponível', queue_size=3,
-                       estimated_wait_minutes=None, next_start_at=None, starting_price_cents=None,
+                       estimated_wait_minutes=None, next_start_at=None, starting_price_cents=None, price_per_minute_cents=None,
                        owner_label=None, rating=None, rating_count=None)
 
 
