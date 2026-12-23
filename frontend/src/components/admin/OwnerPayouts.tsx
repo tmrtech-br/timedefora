@@ -266,6 +266,7 @@ export default function OwnerPayouts() {
         <div>
           <h2 id="review-settlements-heading" style={{ margin: 0 }}>Apurações para revisão</h2>
           <p className="small muted" style={{ margin: '4px 0 0' }}>Confira o motivo antes de decidir. A liberação não confirma o pagamento nem envia dinheiro.</p>
+          <p className="small muted" style={{ margin: '4px 0 0' }}>Esta revisão mostra todas as origens: o filtro Origem vale só para a lista de repasses acima.</p>
         </div>
         <button type="button" className="btn sm" onClick={() => { reviews.reload(); decisions.reload(); }}>Atualizar lista</button>
       </div>
