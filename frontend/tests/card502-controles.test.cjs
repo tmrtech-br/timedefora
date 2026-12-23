@@ -26,3 +26,5 @@ test('R29: sem ponto decimal e com o jargão explicado', () => {
   assert.doesNotMatch(kb(), /deadzone\.toFixed/);
   assert.match(kb(), /LS é o analógico esquerdo/);
 });
+
+test('R29: nas linhas o nome não repete o título do grupo', () => assert.match(kb(), /shortLabel\(a\.label\)/));

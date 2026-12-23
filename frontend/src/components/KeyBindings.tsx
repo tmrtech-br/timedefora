@@ -31,6 +31,12 @@ export function KeyLegend({ bindings, compact = false }: { bindings: Bindings; c
 
 const COMPACT = '(max-width: 700px)';
 
+// Dentro do grupo o nome não repete o título ("Direcional cima" vira "Cima"), para não quebrar a linha.
+const shortLabel = (label: string) => {
+  const rest = label.replace(/^(Direcional|Analógico (esq|dir)\. —) /, '');
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+};
+
 function useCompact() {
   const [compact, setCompact] = useState(false);
   useEffect(() => {
@@ -160,7 +166,7 @@ export default function KeyBindingsEditor() {
                 {g === 'Gatilhos' && <p className="small dim" style={{ margin: 0 }}>L3 e R3 são o clique de apertar os analógicos (esquerdo e direito). No celular, usam os botões L3 e R3 ao lado dos analógicos.</p>}
                 {ACTIONS.filter((a) => a.group === g).map((a) => (
                   <div key={a.id} className="kb-row">
-                    <span>{a.sym !== a.label && <><b className="kb-sym" data-action={a.id} aria-hidden>{a.sym}</b> </>}{a.label}</span>
+                    <span>{a.sym !== a.label && <><b className="kb-sym" data-action={a.id} aria-hidden>{a.sym}</b> </>}{shortLabel(a.label)}</span>
                     <button type="button" className={`btn sm kb-key${listening === a.id ? ' listening' : ''}${keys[a.id] !== DEFAULT_KEYS[a.id] ? ' changed' : ''}`}
                       onClick={() => setListening(listening === a.id ? null : a.id)} aria-label={`${a.label}: ${codeLabel(keys[a.id])}. Clique para trocar.`}>
                       {listening === a.id ? 'Pressione…' : codeLabel(keys[a.id])}</button>
@@ -186,7 +192,7 @@ export default function KeyBindingsEditor() {
                   <p className="small dim" style={{ margin: 0 }}>Estes três ajustes salvam na hora e valem só neste navegador. O restante salva em “Salvar controles”.</p>
                   <label className="field"><span>Resposta do mouse (curva)</span>
                     <select value={mouseMode.curve} disabled={!look} onChange={(e) => changeMode({ curve: e.target.value as MouseCurve })} aria-label="Curva de resposta do mouse">
-                      <option value="padrao">Padrão</option><option value="precisao">Precisão (mira fina, bom para tiro)</option><option value="rapida">Rápida (giros largos)</option></select></label>
+                      <option value="padrao">Padrão</option><option value="precisao">Precisão (mira fina)</option><option value="rapida">Rápida (giros largos)</option></select></label>
                   <p className="small dim" style={{ margin: 0 }}>Zona morta é o começo do movimento que o jogo ignora: aumente se a câmera não reagir a movimentos leves.</p>
                   <label className="small" style={{ display: 'grid', gap: 4 }}><span>Zona morta do jogo (compensação): <b>{mouseMode.deadzone.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>
                     <input type="range" className={styles.range} style={{ '--p': mouseMode.deadzone / .25 } as CSSProperties} min={0} max={0.25} step={0.01} value={mouseMode.deadzone} disabled={!look} onChange={(e) => changeMode({ deadzone: Number(e.target.value) })} /></label>
