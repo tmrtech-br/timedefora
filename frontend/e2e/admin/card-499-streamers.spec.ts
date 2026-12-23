@@ -57,7 +57,7 @@ for (const width of [1440, 820, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await open(page);
     const row = page.getByRole('row').filter({ hasText: 'Fulana' }).first();
-    await expect(row.getByText('Twitch, Kick')).toBeVisible();
+    await expect(row.getByText('FULANA10')).toBeVisible();
     await expect(row.getByText('3 / ∞')).toBeVisible();
     await expect(row.getByText('Não', { exact: true })).toBeVisible();          // e-mail ainda não enviado
     expect(await fits(page)).toBe(true);
@@ -202,7 +202,7 @@ test('botão de cadastrar fica abaixo do cartão de título e status do cupom te
   for (const name of ['Status', 'Cupom ativo', 'Status do cupom']) await expect(section.getByRole('columnheader', { name, exact: true })).toBeVisible();
   const cells = section.getByRole('row').filter({ hasText: 'Fulana' }).getByRole('cell');
   await expect(cells.nth(2)).toHaveText('Ativo');
-  await expect(cells.nth(3)).toHaveText('SimFULANA10');
+  await expect(cells.nth(3)).toHaveText('Sim');
   await expect(cells.nth(4)).toHaveText('Ativado');
   await expect(section.getByRole('row').filter({ hasText: 'Beltrano' }).getByRole('cell').nth(4)).toHaveText('Sem cupom');
 });
@@ -328,8 +328,101 @@ test('data de início usa o campo de data do sistema', async ({ page }) => {
   await expect(form.locator('input[type="date"]')).toHaveCount(0);
   const date = form.getByRole('textbox', { name: 'Data de início' });
   await expect(date).toHaveAttribute('placeholder', 'dd/mm/aaaa');
-  await date.pressSequentially('05032026');
-  await expect(date).toHaveValue('05/03/2026');
+  await date.pressSequentially('05032099');
+  await expect(date).toHaveValue('05/03/2099');
   await form.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect.poll(() => calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ started_on: '2099-03-05' });
+});
+
+// ---------------------------------------------------------------- segunda rodada do QA do dono
+test('grade mostra o cupom, sem a coluna de plataforma, com título e dado alinhados', async ({ page }) => {
+  assertNotProduction('card-499');
+  await open(page);
+  await expect(page.getByRole('button', { name: 'Cadastrar novo' })).toHaveClass(/primary/);
+  const section = page.getByRole('region', { name: 'Parceiros' });
+  await expect(section.getByRole('columnheader', { name: 'Plataformas' })).toHaveCount(0);
+  await expect(section.getByRole('columnheader', { name: 'Cupom', exact: true })).toBeVisible();
+  const fulanaRow = section.getByRole('row').filter({ hasText: 'Fulana' }).getByRole('cell');
+  await expect(fulanaRow.nth(1)).toHaveText('FULANA10');
+  await expect(section.getByRole('row').filter({ hasText: 'Beltrano' }).getByRole('cell').nth(1)).toHaveText('—');
+  // o centro do conteúdo de cada célula fica sob o centro do título
+  const off = await section.locator('table').evaluate((table) => {
+    const center = (node: Element) => { const range = document.createRange(); range.selectNodeContents(node); const r = range.getBoundingClientRect(); return r.left + r.width / 2; };
+    const heads = Array.from(table.querySelectorAll('thead th'));
+    return Array.from(table.querySelectorAll('tbody tr')).flatMap((row) => Array.from(row.children)
+      .slice(1, -1).map((cell, i) => Math.abs(center(cell) - center(heads[i + 1]))));
+  });
+  expect(Math.max(...off)).toBeLessThanOrEqual(2);
+});
+
+for (const width of [1440, 390]) {
+  test(`ver é compacto e histórico e repasses mostram 3 linhas com rolagem em ${width}px`, async ({ page }) => {
+    assertNotProduction('card-499');
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    const use = { created_at: '2026-12-20T12:00:00Z', redemption_status: 'redeemed', coupon_code: 'FULANA10', game: 'Jogo', price_cents: 1000, total_cents: 900, commission_cents: 100, commission_status: 'paid', hold_reason: null };
+    const paid = { amount_cents: 100, paid_on: '2026-12-21', destination_masked: '••••om', proof_url: null, notes: '', paid_by_username: 'admin', created_at: '2026-12-21T12:00:00Z' };
+    await page.route(/\/api\/admin\/streamers\/s1\?/, (route) => route.fulfill({ json: { ...fulana, pix_key: 'streamer@exemplo.com', email_sent_by_username: null, coupons: [],
+      redemptions: Array.from({ length: 6 }, (_, i) => ({ ...use, id: `r${i}`, reservation_code: `LP-${i}` })),
+      payouts: Array.from({ length: 5 }, (_, i) => ({ ...paid, id: `p${i}` })) } }));
+    await action(page, 'Fulana', 'Ver');
+    const see = page.getByRole('dialog', { name: 'Fulana' });
+    await expect(see.getByText('LP-0')).toBeVisible();
+    const grids = see.locator('.table-wrap[data-limited="true"]');
+    await expect(grids).toHaveCount(2);
+    for (const grid of await grids.all()) {
+      await expect.poll(() => grid.evaluate((box) => {
+        const frame = box.getBoundingClientRect();
+        const rows = Array.from(box.querySelectorAll('tbody tr')).map((r) => r.getBoundingClientRect());
+        return { whole: rows.filter((r) => r.bottom <= frame.bottom + 1).length, scrolls: box.scrollHeight > box.clientHeight };
+      })).toEqual({ whole: 3, scrolls: true });
+    }
+    const gaps = await see.locator('.streamer-detail > p').evaluateAll((ps) => ps.slice(1).map((p, i) => p.getBoundingClientRect().top - ps[i].getBoundingClientRect().bottom));
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(10);
+    expect(await fits(page)).toBe(true);
+    await page.screenshot({ path: `test-results/streamers-ver-rolagem-${width}.png` });
+  });
+}
+
+const br = (days: number) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(Date.now() + days * 86400000));
+
+test('data de início só aceita de hoje em diante no cadastro novo', async ({ page }) => {
+  assertNotProduction('card-499');
+  const calls = await open(page);
+  await page.getByRole('button', { name: 'Cadastrar novo' }).click();
+  const form = page.getByRole('dialog', { name: 'Cadastrar streamer' });
+  await form.getByLabel('Nome').fill('Ciclana');
+  await form.getByRole('button', { name: 'Plataformas' }).click();
+  await form.getByRole('option', { name: 'Kick' }).getByRole('checkbox').check();
+  const date = form.getByRole('textbox', { name: 'Data de início' });
+  await date.pressSequentially(br(-1).replace(/\D/g, ''));
+  await form.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect(page.getByText('Data de início: informe hoje ou uma data futura')).toBeVisible();
+  await expect(date).toHaveValue(br(-1));
+  expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  await date.fill(br(0));
+  await form.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect.poll(() => calls.find((c) => c.method === 'POST')?.body.started_on).toBe(br(0).split('/').reverse().join('-'));
+});
+
+test('editar parceria já iniciada mantém a data gravada e recusa outra data passada', async ({ page }) => {
+  assertNotProduction('card-499');
+  const calls = await open(page);
+  const started = { ...fulana, started_on: '2026-03-05' };
+  await page.route(/\/api\/admin\/streamers(\?.*)?$/, (route) => route.request().method() === 'GET'
+    ? route.fulfill({ json: { items: [started], totals: { receivable_cents: 0, available_cents: 0, pending_cents: 0, blocked_cents: 0, held_cents: 0, paid_cents: 0, coupons_used: 0 } } })
+    : route.fallback());
+  await page.reload();
+  await action(page, 'Fulana', 'Editar');
+  const form = page.getByRole('dialog', { name: 'Editar Fulana' });
+  const date = form.getByRole('textbox', { name: 'Data de início' });
+  const save = form.getByRole('button', { name: 'Salvar', exact: true });
+  await expect(date).toHaveValue('05/03/2026');
+  await date.fill('04/03/2026');
+  await save.click();
+  await expect(page.getByText('Data de início: informe hoje ou uma data futura')).toBeVisible();
+  expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0);
+  await date.fill('05/03/2026');
+  await save.click();
   await expect.poll(() => calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ started_on: '2026-03-05' });
 });
