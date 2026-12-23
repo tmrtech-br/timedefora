@@ -61,6 +61,10 @@ function makeReservation(overrides: Partial<Reservation>): Reservation {
 }
 
 async function mockCheckoutReturn(page: Page, reservation: Reservation) {
+  await page.route('**/api/maintenance', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: 'off' }) });
+  });
+
   await page.route('**/api/me/session', async (route) => {
     await route.fulfill({
       status: 200,

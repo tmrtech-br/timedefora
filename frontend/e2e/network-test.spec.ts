@@ -259,7 +259,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const m = await setupMocks(page, 'inconclusive', { connectionPolicy: true });
       await page.goto(`/checkout/${RES_ID}`);
       await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
-      await expect(page.getByText(/Ao pagar, você aceita/)).toBeVisible();
+      await expect(page.getByText(/Ao pagar, você declara ciência/)).toBeVisible();
       await page.getByRole('button', { name: 'Requisitos de conexão e pagamento', exact: true }).click();
       await expect(page.getByText(/Download de 80 Mbps/)).toBeVisible();
       await page.keyboard.press('Escape');
