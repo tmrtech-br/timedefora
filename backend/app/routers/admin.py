@@ -23,6 +23,7 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, too_many, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
+from ..core.permissions import money_visible as _money_visible
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
 from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, streamers, support, support_attachments
@@ -97,8 +98,13 @@ def turn_budget(p: Principal = Depends(ADMIN)):
         return turn.budget_status(conn)
 
 
-def _money_visible(p: Principal) -> bool:
-    return p.has('admin') and is_allowed(p.permissions, menu_key('financeiro'), 'level:admin')
+def _hide_money(p: Principal, rows: list[dict], *fields: str) -> list[dict]:
+    """Card 503 (A2): quem não abre o Financeiro recebe as linhas sem os campos de dinheiro."""
+    if not _money_visible(p):
+        for row in rows:
+            for field in fields:
+                row.pop(field, None)
+    return rows
 
 
 @router.get('/overview')
@@ -1153,12 +1159,13 @@ def maintenance_preview(cid: uuid.UUID, p: Principal = Depends(OPERATOR)):
     with tx() as conn:
         if not one(conn, 'select 1 from consoles where id=%s and deleted_at is null', (cid,)):
             raise not_found()
-        return jsonable(all_(conn, '''
+        rows = all_(conn, '''
             select r.code, r.starts_at, coalesce(sum(p.amount_cents), 0) refund_cents
             from reservations r left join payments p on p.reservation_id=r.id and p.status='approved'
             where r.console_id=%s and r.status in ('pending_payment','confirmed','active') and r.ends_at>%s
             group by r.id order by r.starts_at
-        ''', (cid, timeutil.now())))
+        ''', (cid, timeutil.now()))
+    return jsonable(_hide_money(p, rows, 'refund_cents'))
 
 
 @router.post('/consoles/{cid}/status')
@@ -2174,7 +2181,11 @@ def package_owner_rates(p: Principal = Depends(OPERATOR)):
                               from consoles c join users u on u.id=c.owner_user_id
                               left join owner_console_rates r on r.console_id=c.id
                               where c.deleted_at is null order by c.name''')
-        return {'per_minute_cents': get_settings(conn)['booking_rate_cents_per_minute'], 'rates': jsonable(rates)}
+        general = get_settings(conn)['booking_rate_cents_per_minute']
+    body = {'general_active': general > 0, 'rates': jsonable(_hide_money(p, rates, 'rate_cents', 'rate_unit'))}
+    if _money_visible(p):
+        body['per_minute_cents'] = general
+    return body
 
 
 @router.post('/packages', status_code=201)
@@ -2601,10 +2612,11 @@ class IncidentIn(BaseModel):
 @router.get('/incidents')
 def incidents(open_only: bool = True, p: Principal = Depends(OPERATOR)):
     with tx() as conn:
-        return jsonable(all_(conn, 'select i.*, c.name console_name, (r.owner_user_id is not null) owner_rental '
-                             'from service_incidents i left join consoles c on c.id=i.console_id '
-                             'left join reservations r on r.id=i.reservation_id'
-                             + (' where i.resolved_at is null' if open_only else '') + ' order by i.started_at desc limit 200'))
+        rows = all_(conn, 'select i.*, c.name console_name, (r.owner_user_id is not null) owner_rental '
+                    'from service_incidents i left join consoles c on c.id=i.console_id '
+                    'left join reservations r on r.id=i.reservation_id'
+                    + (' where i.resolved_at is null' if open_only else '') + ' order by i.started_at desc limit 200')
+    return jsonable(_hide_money(p, rows, 'owner_approved_cents'))
 
 
 @router.get('/incidents/ai-status')
