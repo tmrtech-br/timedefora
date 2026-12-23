@@ -12,7 +12,7 @@ import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { useAuth } from '@/lib/auth';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
 import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
-import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, Pager, toLocalInput, type GridSort, useAction, useAsk, useConfirm, useDelete } from './common';
+import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, Pager, toLocalInput, type GridSort, useAction, useAsk, useConfirm, useDelete, sortRows } from './common';
 import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
 
 type R = Record<string, unknown>;
@@ -85,11 +85,11 @@ export function Reservations() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [sort, setSort] = useState<GridSort>({ key: 'starts_at', direction: 'desc' });
-  const list = usePaged<R>(`/admin/reservations?status=${status}&q=${encodeURIComponent(q)}&date_from=${from}&date_to=${to}&sort=${sort.key}&direction=${sort.direction}`.replace(/&date_(from|to)=(?=&)/g, ''), 100, 15000);
-  // o servidor já entrega filtrado e ordenado; com a API antiga (sem páginas) a tela faz o mesmo no que recebeu
-  const onSort = Object.assign((next: GridSort) => setSort(next), { server: !list.legacy });
+  // o servidor novo entrega filtrado e ordenado; com a API antiga o mesmo é feito na lista inteira, antes de paginar
   const day = (iso: unknown) => toLocalInput(String(iso)).slice(0, 10);
-  const shown = list.legacy ? list.rows?.filter((r) => (!from || day(r.starts_at) >= from) && (!to || day(r.starts_at) <= to)) ?? null : list.rows;
+  const local = (rows: R[]) => sortRows(rows.filter((r) => (!from || day(r.starts_at) >= from) && (!to || day(r.starts_at) <= to)), sort);
+  const list = usePaged<R>(`/admin/reservations?status=${status}&q=${encodeURIComponent(q)}&date_from=${from}&date_to=${to}&sort=${sort.key}&direction=${sort.direction}`.replace(/&date_(from|to)=(?=&)/g, ''), 100, 15000, PAGE_SIZE, local);
+  const onSort = Object.assign((next: GridSort) => setSort(next), { server: true });
   const crs = useApi<R[]>('/admin/cancellation-requests');
   const { run, msg } = useAction();
   const [ask, askDialog] = useAsk();
@@ -102,7 +102,7 @@ export function Reservations() {
         <input className="btn" aria-label="Buscar por código ou usuário" placeholder="Código ou usuário" value={q} onChange={(e) => setQ(e.target.value)} />
         <DateFilter label="Reservas a partir de" value={from} max={to || undefined} onChange={setFrom} />
         <DateFilter label="Reservas até" value={to} min={from || undefined} onChange={setTo} /></div>
-      <section className="card"><h2>Reservas</h2><DataTable sort={sort} onSort={onSort} limit={PAGE_SIZE} rows={shown} error={list.error?.message} cols={[['Código', (r) => String(r.code), 'code'], ['Jogador', (r) => String(r.username), 'username'], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`, 'game_title'],
+      <section className="card"><h2>Reservas</h2><DataTable sort={sort} onSort={onSort} limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Código', (r) => String(r.code), 'code'], ['Jogador', (r) => String(r.username), 'username'], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`, 'game_title'],
         ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`, 'starts_at'], ['Total', (r) => money(Number(r.total_cents)), 'total_cents'], ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />, 'status'],
         ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <DropdownActions label={`Ações da reserva ${String(r.code)}`} actions={[
           { id: 'cancel', label: 'Cancelar', execute: async () => {

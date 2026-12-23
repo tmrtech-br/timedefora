@@ -92,3 +92,23 @@ test('A5: auditoria mostra uma página e exporta buscando tudo', async ({ page }
   await download;
   expect(seen.some((s) => s.startsWith('/api/admin/audit?limit=1000') || s.includes('admin/audit?limit=1000'))).toBe(true);
 });
+
+test('A8: com a API antiga, data e ordem valem para a lista inteira, não só para a página', async ({ page }) => {
+  const all = Array.from({ length: 45 }, (_, i) => reservation(i + 1));
+  all[30] = { ...all[30], starts_at: '2026-11-05T15:00:00Z', ends_at: '2026-11-05T16:00:00Z' };
+  all[40] = { ...all[40], total_cents: 9900 };
+  await open(page, '/admin/reservas', { '/admin/reservations': all });
+  await page.getByRole('button', { name: /^Total/ }).click();
+  await page.getByRole('button', { name: /^Total/ }).click();
+  await expect(page.locator('tbody tr').first()).toContainText('TDF-041');
+  await page.getByRole('textbox', { name: 'Reservas até' }).fill('06/11/2026');
+  await expect(page.getByRole('cell', { name: 'TDF-031' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Páginas da lista' })).toContainText('1–1 de 1');
+});
+
+test('A8: com a API antiga cortada, filtro sem resultado continua avisando do corte', async ({ page }) => {
+  await open(page, '/admin/reservas', { '/admin/reservations': Array.from({ length: 100 }, (_, i) => reservation(i + 1)) });
+  await page.getByRole('textbox', { name: 'Reservas até' }).fill('06/11/2026');
+  await expect(page.getByText('Nenhum registro encontrado.').first()).toBeVisible();
+  await expect(page.getByText(/Há registros mais antigos fora desta lista/)).toBeVisible();
+});

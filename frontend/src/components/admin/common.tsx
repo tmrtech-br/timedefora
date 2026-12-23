@@ -64,14 +64,17 @@ export type GridSort = { key: string; direction: 'asc' | 'desc' };
 const compareBy = (key: string) => (a: Record<string, unknown>, b: Record<string, unknown>) =>
   String(a[key] ?? '').localeCompare(String(b[key] ?? ''), 'pt-BR', { numeric: true, sensitivity: 'base' });
 
+export function sortRows<T extends Record<string, unknown>>(rows: T[], sort: GridSort) {
+  return [...rows].sort((a, b) => compareBy(sort.key)(a, b) * (sort.direction === 'asc' ? 1 : -1));
+}
+
 export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows: source, cols, empty = 'Nenhum registro encontrado.', error, limit = 10, mobileCards = true, sort, onSort }: {
   /** A8: coluna com terceiro item (o campo) pode ser ordenada quando há `onSort`; `sort` ordena as linhas
    *  aqui mesmo, a não ser que o servidor já as entregue em ordem (`onSort.server`). */
   sort?: GridSort; onSort?: ((next: GridSort) => void) & { server?: boolean };
   rows: T[] | null; cols: [string, (r: T) => React.ReactNode, string?][]; empty?: string; error?: string; limit?: number; mobileCards?: boolean }) {
   const viewport = useRef<HTMLDivElement>(null);
-  const rows = source && sort && !onSort?.server
-    ? [...source].sort((a, b) => compareBy(sort.key)(a, b) * (sort.direction === 'asc' ? 1 : -1)) : source;
+  const rows = source && sort && !onSort?.server ? sortRows(source, sort) : source;
   const sortable = onSort ? cols.filter((c) => c[2]) : [];
   const choose = (key: string) => onSort?.({ key, direction: sort?.key === key && sort.direction === 'asc' ? 'desc' : 'asc' });
   useEffect(() => {
@@ -118,10 +121,10 @@ export const DataTable = ScrollableDataGrid;
 /** Card 503 (A5, A9): contagem e páginas embaixo da lista. */
 export function Pager({ list }: { list: { total: number; page: number; pageSize: number; setPage: (page: number) => void; capped: boolean } }) {
   const { total, page, pageSize, setPage, capped } = list;
-  if (!total) return null;
+  if (!total && !capped) return null;
   const last = Math.ceil(total / pageSize) - 1;
   return <nav className="pager" aria-label="Páginas da lista">
-    <span className="small muted" role="status">{page * pageSize + 1}–{Math.min(total, (page + 1) * pageSize)} de {total}{capped ? ' mais recentes' : ''}</span>
+    {total > 0 && <span className="small muted" role="status">{page * pageSize + 1}–{Math.min(total, (page + 1) * pageSize)} de {total}{capped ? ' mais recentes' : ''}</span>}
     {last > 0 && <span className="row">
       <button type="button" className="btn sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Anterior</button>
       <button type="button" className="btn sm" disabled={page >= last} onClick={() => setPage(page + 1)}>Próxima</button>

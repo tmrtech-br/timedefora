@@ -5,8 +5,9 @@ import { useApi } from '@/lib/hooks';
 export const PAGE_SIZE = 20;
 
 /** Card 503 (A5): lista do painel em páginas, com o total. A API antiga (antes de reiniciar) ignora `paged` e
- *  devolve a lista cortada em `cap` itens: nesse caso as páginas são feitas aqui e `capped` avisa do corte. */
-export function usePaged<T>(path: string, cap: number, intervalMs = 0, pageSize = PAGE_SIZE) {
+ *  devolve a lista cortada em `cap` itens: nesse caso as páginas são feitas aqui e `capped` avisa do corte.
+ *  `local` faz, na lista inteira da API antiga, o filtro e a ordem que o servidor novo faz antes de paginar. */
+export function usePaged<T>(path: string, cap: number, intervalMs = 0, pageSize = PAGE_SIZE, local?: (rows: T[]) => T[]) {
   const [page, setPage] = useState(0);
   const [shownPath, setShownPath] = useState(path);
   // filtro novo volta para a primeira página, antes da busca
@@ -15,8 +16,9 @@ export function usePaged<T>(path: string, cap: number, intervalMs = 0, pageSize 
   const res = useApi<T[] | { items: T[]; total: number }>(`${path}${path.includes('?') ? '&' : '?'}paged=true&page_size=${pageSize}&offset=${current * pageSize}`, intervalMs);
   const legacy = Array.isArray(res.data) ? res.data : null;
   const answer = res.data && !Array.isArray(res.data) && Array.isArray(res.data.items) ? res.data : null;
-  const rows = legacy ? legacy.slice(current * pageSize, (current + 1) * pageSize) : answer?.items ?? null;
-  const total = legacy ? legacy.length : answer?.total ?? 0;
+  const whole = legacy && local ? local(legacy) : legacy;
+  const rows = whole ? whole.slice(current * pageSize, (current + 1) * pageSize) : answer?.items ?? null;
+  const total = whole ? whole.length : answer?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / pageSize));
   // a última página esvaziou (exclusão ou filtro no servidor): volta uma
   useEffect(() => { if (res.data && current >= pages) setPage(pages - 1); }, [res.data, current, pages]);
