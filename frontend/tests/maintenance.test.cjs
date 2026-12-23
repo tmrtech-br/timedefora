@@ -89,7 +89,7 @@ function gate({ status, unavailable = false, me = null, pathname = '/' } = {}) {
     'react/jsx-runtime': runtime, 'next/link': 'link', 'next/dynamic': () => 'game',
     'next/navigation': { usePathname: () => pathname }, '@/lib/api': {},
     '@/lib/auth': { useAuth: () => ({ me, refresh() {} }) },
-    './LogoIcon': 'logo', './HomeLoading': 'home-loading', './TestModeNotice': 'test-mode', './ui': { Alert: 'alert' }, './MaintenanceGate.module.css': {},
+    './LogoIcon': 'logo', './HomeLoading': 'home-loading', './TestModeNotice': { TestModeSpace: 'test-mode' }, './ui': { Alert: 'alert' }, './MaintenanceGate.module.css': {},
   }).default({ children: 'TELA DO SISTEMA' });
 }
 function contains(node, value) {
