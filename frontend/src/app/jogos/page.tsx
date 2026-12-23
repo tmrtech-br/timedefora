@@ -13,6 +13,9 @@ import type { GameCard as G } from '@/lib/types';
 
 type Filters = { platforms: { code: string; name: string; family: string }[]; genres: string[]; statuses: Record<string, string>; owners: string[] };
 
+// Só entram no filtro as famílias de plataformas ativas (o servidor já tira as desligadas).
+const FAMILY: Record<string, string> = { playstation: 'PlayStation', xbox: 'Xbox', nintendo: 'Nintendo' };
+
 // Última lista recebida por filtro: ao voltar para a tela ela aparece na hora e é atualizada em seguida.
 // O catálogo é público (igual para todos), então não há dado de uma pessoa aparecendo para outra.
 const lastLists = new Map<string, G[]>();
@@ -73,7 +76,7 @@ function Catalog() {
           <div style={{ position: 'relative' }}><Search size={17} style={{ position: 'absolute', left: 12, top: 12 }} aria-hidden />
             <input style={{ paddingLeft: 38, width: '100%' }} placeholder="Buscar jogos ou gêneros…" value={q} onChange={(e) => setQ(e.target.value)} /></div></label>
         <label className="field"><span className="sr-only">Console</span><select value={platform} onChange={(e) => setPlatform(e.target.value)}>
-          <option value="">Consoles</option><option value="playstation">PlayStation</option><option value="xbox">Xbox</option><option value="nintendo">Nintendo</option></select></label>
+          <option value="">Consoles</option>{[...new Set(filters?.platforms.map((p) => p.family))].map((f) => <option key={f} value={f}>{FAMILY[f] || f}</option>)}</select></label>
         <label className="field"><span className="sr-only">Gênero</span><select value={genre} onChange={(e) => setGenre(e.target.value)}>
           <option value="">Gêneros</option>{[...new Set(filters?.genres)].map((g) => <option key={g}>{g}</option>)}</select></label>
         <label className="field"><span className="sr-only">Disponibilidade</span><select value={availability} onChange={(e) => setAvailability(e.target.value)}>
