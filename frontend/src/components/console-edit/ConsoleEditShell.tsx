@@ -1,4 +1,5 @@
 'use client';
+import { BusyButton } from '@/components/busy/Busy';
 import { Fragment, useId, type CSSProperties, type ReactNode } from 'react';
 import { Check, CircleCheck, Gamepad2, Info, LockKeyhole, Save, Tag, type LucideIcon } from 'lucide-react';
 import { Field } from '@/components/ui';
@@ -160,9 +161,9 @@ export function ConsoleFormFooter({ dirty, busy, canSave, onCancel, onSave, save
     <div className="ce-footer-actions">
       <button type="button" className="btn" aria-disabled={cancelOff || undefined} aria-describedby={id}
         onClick={() => { if (!cancelOff) onCancel(); }}>Cancelar</button>
-      <button type={saveType} className="btn primary" aria-describedby={id} aria-disabled={saveOff || undefined}
+      <BusyButton type={saveType} className="btn primary" busy={Boolean(busy)} busyLabel="Salvando…" aria-describedby={id} aria-disabled={saveOff || undefined}
         onClick={(event) => { if (saveOff) event.preventDefault(); else if (saveType === 'button') onSave?.(); }}>
-        <Save size={17} aria-hidden />{saveLabel}</button>
+        <Save size={17} aria-hidden />{saveLabel}</BusyButton>
     </div>
   </footer>;
 }

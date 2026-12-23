@@ -1,0 +1,96 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/** Card 506: bloqueio total só na ação crítica, sem duplo envio; ação rápida não pisca. */
+const user = { authenticated: true, user: { id: 'u', username: 'qa', roles: ['client'], email_verified: true, adult_confirmed: true } };
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
+async function shots(page: Page, name: string) {
+  if (!process.env.CARD506_SHOTS) return;
+  for (const width of [1440, 820, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.screenshot({ path: `${process.env.CARD506_SHOTS}/card506-${name}-${width}.png` });
+  }
+}
+
+async function openCheckout(page: Page, delayMs: number) {
+  const posts: string[] = [];
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/me/session') return route.fulfill({ json: user });
+    if (path === '/api/reservations/r1') return route.fulfill({ json: {
+      id: 'r1', code: 'LP-1', status: 'pending_payment', mode: 'scheduled', minutes: 60, starts_at: at(3), ends_at: at(4),
+      price_cents: 2500, discount_cents: 0, total_cents: 2500, hold_expires_at: at(1), server_time: at(0),
+      game: { title: 'Jogo', slug: 'jogo', cover_url: null }, console_name: 'PS5-01', payment: null,
+    } });
+    if (path === '/api/reservations/r1/checkout') {
+      posts.push(route.request().method());
+      await sleep(delayMs);
+      return route.fulfill({ status: 422, json: { code: 'x', detail: 'Falha simulada.' } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/checkout/r1');
+  return posts;
+}
+
+test('Pagar com Pix bloqueia a tela enquanto gera a cobrança e envia uma vez só', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const posts = await openCheckout(page, 10_000);
+  await page.getByRole('button', { name: 'Pagar com Pix' }).dblclick();
+  const dialog = page.getByRole('dialog', { name: 'Iniciando o pagamento' });
+  await expect(dialog).toContainText('Gerando a cobrança Pix…');
+  await expect(dialog.getByRole('button')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await shots(page, 'pagar');
+  await expect(dialog).toContainText('Está demorando mais que o normal. Aguarde e não feche esta página.', { timeout: 12_000 });
+  await expect(dialog).toHaveCount(0);
+  expect(posts).toEqual(['POST']);
+});
+
+test('resposta rápida não mostra o bloqueio', async ({ page }) => {
+  await openCheckout(page, 0);
+  await page.evaluate(() => {
+    const seen = window as unknown as { dialogs: number };
+    seen.dialogs = 0;
+    new MutationObserver(() => { if (document.querySelector('dialog[aria-label="Iniciando o pagamento"]')) seen.dialogs += 1; })
+      .observe(document.body, { childList: true, subtree: true });
+  });
+  await page.getByRole('button', { name: 'Pagar com Pix' }).click();
+  await expect(page.getByText('Falha simulada.')).toBeVisible();
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => (window as unknown as { dialogs: number }).dialogs)).toBe(0);
+});
+
+test('Reservar bloqueia a tela enquanto cria a reserva e envia uma vez só', async ({ page }) => {
+  let posts = 0;
+  const day = at(48).slice(0, 10);
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/me/session') return route.fulfill({ json: user });
+    if (url.pathname === '/api/catalog/games/jogo/quote') return route.fulfill({ json: url.searchParams.has('duration_limit')
+      ? { start_at: url.searchParams.get('start_at'), max_minutes: 60 } : { available: true, price_cents: 1000, start_at: `${day}T12:00:00Z` } });
+    if (url.pathname === '/api/catalog/games/jogo') return route.fulfill({ json: {
+      id: 'game', title: 'Jogo', status: 'available', status_label: 'Disponível', platforms: [], genres: [],
+      rate_cents_per_minute: 100, min_minutes: 1, max_minutes: 120, packages: [], cancellation_accepted: true,
+      availability: { server_time: at(0), consoles: [{ console_id: 'c', console_name: 'Console', messages: [], queue: [], queue_size: 0,
+        packages: [], queue_max_minutes: 120, scheduled_windows: [{ starts_at: `${day}T11:00:00Z`, ends_at: `${day}T15:00:00Z` }] }] },
+    } });
+    if (url.pathname === '/api/reservations') {
+      posts += 1;
+      await sleep(3_000);
+      return route.fulfill({ status: 422, json: { code: 'x', detail: 'Falha simulada.' } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/jogos/jogo');
+  await page.getByRole('button', { name: '30 min', exact: true }).click();
+  await page.getByRole('button', { name: 'Reservar e ir para o pagamento' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Confirmando a reserva' });
+  await expect(dialog).toContainText('Criando sua reserva…');
+  await shots(page, 'reservar');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('Falha simulada.')).toBeVisible();
+  expect(posts).toBe(1);
+});

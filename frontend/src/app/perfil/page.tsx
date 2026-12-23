@@ -1,4 +1,5 @@
 'use client';
+import { BusyButton } from '@/components/busy/Busy';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { Clock, Gamepad2, Heart, Wallet } from 'lucide-react';
@@ -116,7 +117,7 @@ function Perfil() {
           <Field label="Nome completo (privado)" required error={fields.full_name}><input maxLength={120} value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
           <Field label="Nome de usuário público" required hint="Aparece nas filas. Use 3 a 24 letras, números, _ ou . sem palavrões ou discriminação." error={fields.username}><input maxLength={24} value={f.username} onChange={(e) => { setF({ ...f, username: e.target.value }); setFields((current) => ({ ...current, username: '' })); }} /></Field>
           <div className={`row ${styles.actions}`}>
-            <button className="btn primary" disabled={!changed || saving} aria-busy={saving || undefined} onClick={async () => {
+            <BusyButton className="btn primary" busy={saving} busyLabel="Salvando…" disabled={!changed || saving} onClick={async () => {
               const miss: Record<string, string> = {};
               if (!f.full_name.trim()) miss.full_name = 'Preencha este campo.';
               if (!f.username.trim()) miss.username = 'Preencha este campo.';
@@ -124,7 +125,7 @@ function Perfil() {
               setSaving(true);
               try { await run(() => patch('/me', { full_name: f.full_name.trim(), username: f.username.trim() }), 'Perfil atualizado.'); }
               finally { setSaving(false); }
-            }}>{saving ? 'Salvando…' : 'Salvar'}</button>
+            }}>Salvar</BusyButton>
             <button type="button" className="btn" onClick={() => setPasswordOpen(true)}>{passwordTitle}</button>
           </div>
           {!me.email_verified && <a className="link-purple small" href="/verificar-email">Confirmar e-mail da conta</a>}
