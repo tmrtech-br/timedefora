@@ -1,4 +1,5 @@
 'use client';
+import { useAuth } from '@/lib/auth';
 import { useState } from 'react';
 import {
   Activity, AlarmClock, CircleAlert, Clock3, CreditCard, Gamepad2, ListOrdered, MailWarning, Monitor, MonitorPlay,
@@ -39,6 +40,7 @@ const INCIDENT: Record<string, string> = {
 const incidentName = (kind: string) => INCIDENT[kind] ?? 'Incidente';
 
 export default function Overview() {
+  const { me } = useAuth();
   const [period, setPeriod] = useState(currentPeriod);
   const [view, setView] = useState<'real' | 'test' | 'unpaid'>('real');
   const [year, month] = period.split('-');
@@ -69,6 +71,9 @@ export default function Overview() {
   const noPeriodData = Boolean(data && !data.utilization_month.length && !data.top_games_month.length
     && !data.alerts.length && !MONTHLY_METRICS.some(([key]) => data.kpis[key]));
 
+  // Financeiro e Notificações exigem nível de administrador: sem acesso, fica só a contagem.
+  const canOpen = (section: string) => Boolean(me?.roles.some((r) => r === 'admin' || r === 'superadmin'))
+    && me?.permission_overrides?.['level:admin'] !== false && me?.permission_overrides?.[`menu:${section}`] !== false;
   const k = data?.kpis ?? {};
   const daily = data?.daily ?? [];
   const prev = data?.previous_revenue_month ?? 0;
@@ -183,11 +188,11 @@ export default function Overview() {
 
           {isCurrentPeriod && <VizCard index={5} className="viz-span-5" title="Precisa de atenção" subtitle={attention ? `${number.format(attention)} item(ns) pendente(s)` : 'Tudo em dia'} icon={AlarmClock}>
             <BarList rows={[
-              { label: 'Pagamentos pendentes', value: k.payments_pending },
-              { label: 'Incidentes abertos', value: k.incidents_open },
-              { label: 'E-mails com falha', value: k.deliveries_failed },
-              { label: 'Reservas em resolução', value: k.reservations_needing_resolution },
-              { label: 'Cancelamentos a analisar', value: k.cancellation_requests_open },
+              { label: 'Pagamentos pendentes', value: k.payments_pending, href: canOpen('financeiro') ? `/admin/financeiro?situacao=pendentes&view=${view}` : undefined },
+              { label: 'Incidentes abertos', value: k.incidents_open, href: '/admin/sessoes#incidentes' },
+              { label: 'E-mails com falha', value: k.deliveries_failed, href: canOpen('notificacoes') ? '/admin/notificacoes?status=failed' : undefined },
+              { label: 'Reservas em resolução', value: k.reservations_needing_resolution, href: '/admin/reservas?status=needs_resolution' },
+              { label: 'Cancelamentos a analisar', value: k.cancellation_requests_open, href: '/admin/reservas#cancelamentos' },
             ].filter((r) => r.value > 0)} color={STATUS_TONE.warning} empty="Nenhuma pendência. 🎉" />
             <div className="viz-status-row">
               <span className="viz-chip"><CreditCard size={14} aria-hidden />Pagamentos <b>{number.format(k.payments_pending)}</b></span>
