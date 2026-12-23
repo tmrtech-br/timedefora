@@ -38,7 +38,7 @@ function Filas() {
                 </div>
                 <div className={styles.actions}>
                   <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setSelectedConsole(reservation.console_id)}>Ver fila do console</button>
-                  <Link className="btn primary" href={`/sessoes/${reservation.id}`}>Sala de espera</Link>
+                  <Link className="btn primary" href={`/sessoes/${reservation.id}`}>{reservation.queue.status === 'playing' ? 'Voltar ao jogo' : 'Sala de espera'}</Link>
                 </div>
               </li>
             ))}

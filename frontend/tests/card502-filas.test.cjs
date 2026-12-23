@@ -10,3 +10,5 @@ test('R16: erro fixo no lugar do esqueleto', () => {
   assert.match(page(), /<BlockError what="as suas filas"/);
   assert.match(page(), /!data \? !error && <Skeleton/);
 });
+
+test('R22: quem está jogando vê "Voltar ao jogo"', () => assert.match(page(), /status === 'playing' \? 'Voltar ao jogo' : 'Sala de espera'/));
