@@ -113,6 +113,10 @@
   .columns { grid-template-columns: minmax(0, 1fr); }
   .faq { grid-auto-rows: auto; }
 }
+@media (max-width: 760px) {
+  .ticketScroll { --ticket-height: 6.6rem; }
+  .ticketLink strong, .ticketLink span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+}
 @media (prefers-reduced-motion: reduce) {
   .question, .chevron { transition: none; }
 }
