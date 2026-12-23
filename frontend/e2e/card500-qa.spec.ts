@@ -1,8 +1,14 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import game from './fixtures/mel0142-143-game.json';
 import { installMockApi, makeUserSession } from './fixtures/mockApi';
 
 const SIZES = [[390, 844], [820, 1180], [1440, 900]] as const;
+
+// Capturas para o dono aprovar (card 509): só quando a pasta é informada.
+async function shot(page: Page, name: string) {
+  const dir = process.env.CARD509_CAPTURAS;
+  if (dir) await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true });
+}
 
 for (const [width, height] of SIZES) {
   test(`${width}px: reserva por minutos com data e quantidade compactas, sem coluna vazia`, async ({ page }, testInfo) => {
@@ -25,6 +31,9 @@ for (const [width, height] of SIZES) {
       expect(Math.abs(date.y - minutes.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(couponBox.y - date.y)).toBeLessThanOrEqual(1);
     }
+    // Card 509: a data é estreita.
+    expect(date.width).toBeGreaterThanOrEqual(170);
+    expect(date.width).toBeLessThanOrEqual(200);
     // Atalhos de duração preenchem o campo.
     await fields.getByRole('button', { name: '30 min' }).click();
     await expect(fields.getByRole('spinbutton')).toHaveValue('30');
@@ -99,16 +108,26 @@ for (const [width, height] of SIZES) {
       }
       const form = (await page.locator('#reservar').boundingBox())!;
       const box = (await block.boundingBox())!;
-      // Os cartões acompanham o topo da página: lado a lado com o mesmo topo e altura, ou empilhados com a mesma largura.
+      // Os cartões acompanham o topo da página: lado a lado com o mesmo topo, ou empilhados com a mesma largura.
       if (width > 1100) {
         expect(box.x).toBeGreaterThan(form.x + form.width);
         expect(Math.abs(box.y - form.y)).toBeLessThanOrEqual(1);
-        expect(Math.abs(box.height - form.height)).toBeLessThanOrEqual(1);
+        // Card 509: o bloco tem a altura do conteúdo, sem esticar até o fim da reserva.
+        expect(box.height).toBeLessThanOrEqual(form.height + 1);
       } else {
         expect(box.y).toBeGreaterThan(form.y + form.height);
         expect(Math.abs(box.width - form.width)).toBeLessThanOrEqual(1);
         expect(Math.abs(box.x - form.x)).toBeLessThanOrEqual(1);
       }
+      // Sem vazio dentro do bloco: o quadro do estado abraça o texto e o cartão termina no último item.
+      expect(await block.evaluate((el) => {
+        const panel = el.querySelector('h2 + div')!;
+        const top = panel.firstElementChild!.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+        const bottom = panel.getBoundingClientRect().bottom - panel.lastElementChild!.getBoundingClientRect().bottom;
+        const spare = el.getBoundingClientRect().bottom - el.lastElementChild!.getBoundingClientRect().bottom;
+        return { panel: Math.max(top, bottom) <= 24, card: spare <= 32 };
+      })).toEqual({ panel: true, card: true });
+      await shot(page, `${state}-${width}`);
       const slot = block.getByRole('button', { name: /^\d{2}:\d{2}$/ }).first();
       if (width < 600) expect((await slot.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       expect(await block.locator('*').evaluateAll((els) => Math.min(...els.filter((el) => el.textContent?.trim()).map((el) => parseFloat(getComputedStyle(el).fontSize))))).toBeGreaterThanOrEqual(12);
@@ -142,3 +161,53 @@ test('ocupado sem sessão em andamento (checkout, reserva próxima ou preparaç�
   await expect(block).not.toContainText('Fora do ar');
   await expect(block.getByRole('progressbar')).toHaveCount(0);
 });
+
+for (const [width, height] of SIZES) {
+  test(`${width}px: jogo com pacotes (lista de durações) mantém a data estreita`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const consoles = game.availability.consoles.map((c) => ({ ...c, now_status: STATES.free, packages: [{ id: 'p10', name: '10 min', minutes: 10, price_cents: 1000, fits: true }] }));
+    await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+      if (path !== '/api/catalog/games/jogo-qa') return false;
+      await route.fulfill({ json: { ...game, rate_cents_per_minute: null, availability: { ...game.availability, server_time: at(0), consoles }, public_stream: null } }); return true;
+    });
+    await page.goto('/jogos/jogo-qa');
+    const fields = page.getByRole('group', { name: 'Informar minutos' });
+    await fields.getByRole('combobox').selectOption('10');
+    const date = (await fields.locator('.date-input').boundingBox())!;
+    const select = (await fields.getByRole('combobox').boundingBox())!;
+    const coupon = (await page.locator('#reservar .field', { hasText: 'Cupom (opcional)' }).locator('input').boundingBox())!;
+    expect(date.width).toBeGreaterThanOrEqual(170);
+    expect(date.width).toBeLessThanOrEqual(200);
+    if (width >= 600) {
+      expect(select.width).toBeGreaterThan(date.width);
+      expect(Math.abs(select.y - date.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(coupon.y - date.y)).toBeLessThanOrEqual(1);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await shot(page, `pacotes-livre-${width}`);
+  });
+}
+
+// Revisão do PR 705: entre os tamanhos conferidos, os atalhos passavam por cima do cupom.
+for (const width of [320, 390, 690, 820, 1280, 1300, 1440]) {
+  test(`${width}px: atalhos de minutos ficam dentro do próprio campo, sem cobrir o cupom`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const availability = { ...game.availability, server_time: at(0), consoles: game.availability.consoles.map((c) => ({ ...c, now_status: STATES.free })) };
+    await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+      if (path !== '/api/catalog/games/jogo-qa') return false;
+      await route.fulfill({ json: { ...game, availability, public_stream: null } }); return true;
+    });
+    await page.goto('/jogos/jogo-qa');
+    await expect(page.getByRole('group', { name: 'Atalhos de duração' })).toBeVisible();
+    const problems = await page.locator('.booking-minutes').evaluate((block) => {
+      const box = block.getBoundingClientRect();
+      const coupon = [...document.querySelectorAll('#reservar .field')].find((el) => el.textContent?.includes('Cupom'))!.getBoundingClientRect();
+      return [...block.querySelectorAll('.booking-chips > button')].filter((chip) => {
+        const c = chip.getBoundingClientRect();
+        const overCoupon = c.right > coupon.left + 1 && c.left < coupon.right - 1 && c.bottom > coupon.top + 1 && c.top < coupon.bottom - 1;
+        return overCoupon || c.right > box.right + 1 || c.left < box.left - 1;
+      }).map((chip) => chip.textContent);
+    });
+    expect(problems).toEqual([]);
+  });
+}
