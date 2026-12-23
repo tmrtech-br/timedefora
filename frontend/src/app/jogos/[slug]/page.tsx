@@ -319,8 +319,8 @@ export default function GamePage() {
               />
             )}
             {err && <Alert kind="error">{err}</Alert>}
-            <button className="btn primary block" disabled={busy || !quote?.available || (me?.adult_confirmed === false && !confirmAdult)} onClick={async () => {
-              if (!me) return router.push(`/entrar?proximo=/jogos/${slug}%23reservar`);
+            <button className="btn primary block" disabled={Boolean(me) && (busy || !quote?.available || (me?.adult_confirmed === false && !confirmAdult))} onClick={async () => {
+              if (!me) return router.push('/cadastrar');
               if (!me.email_verified) return router.push('/verificar-email');
               if (me.adult_confirmed === false) {
                 if (!confirmAdult) { setErr('Confirme ter 18 anos ou mais para continuar.'); return; }
