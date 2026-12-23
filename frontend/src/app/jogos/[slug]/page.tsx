@@ -10,6 +10,7 @@ import PolicyConsent from '@/components/PolicyConsent';
 import Stars from '@/components/Stars';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 import PublicStreamCard from '@/components/PublicStreamCard';
+import NowAvailability, { type NowStatus } from '@/components/NowAvailability';
 import { Alert, Field, Skeleton, Switch } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { ApiError, del, get, post, put, safeErrorMessage } from '@/lib/api';
@@ -26,7 +27,7 @@ type ConsoleAvail = { console_id: string; console_name: string; owner_label?: st
   current_window: { starts_at: string; ends_at: string; remaining_minutes: number } | null; next_window: { starts_at: string } | null;
   scheduled_windows?: { starts_at: string; ends_at: string }[];
   last_free_minutes?: number; queue_max_minutes?: number; packages: { minutes: number; price_cents: number; fits: boolean; estimated_start_at: string | null; estimated_end_at: string | null }[];
-  queue: QueueItem[] };
+  queue: QueueItem[]; now_status?: NowStatus };
 type Detail = G & { rate_cents_per_minute: number; description: string; age_rating: string | null; requirements: string; min_minutes: number; max_minutes: number;
   packages: { minutes: number; price_cents: number; promotion: boolean }[]; availability: { server_time: string; notice: string; consoles: ConsoleAvail[] };
   public_stream: PublicStreamChannel;
@@ -162,6 +163,19 @@ export default function GamePage() {
       setFavBusy(false);
     }
   }
+  // Card 500 (QA): o horário clicado no bloco ao lado preenche o formulário.
+  function showForm(next: 'queue' | 'scheduled') {
+    setMode(next);
+    document.getElementById('reservar')?.scrollIntoView({ block: 'nearest' });
+  }
+  function chooseSlot(iso: string) {
+    const start = localInput(Date.parse(iso));
+    const length = queueMinutesValid ? enteredMinutes : 30;
+    const end = localInput(Date.parse(iso) + length * 60000);
+    setStartDate(start.slice(0, 10)); setStartTime(start.slice(11));
+    setEndDate(end.slice(0, 10)); setEndTime(end.slice(11));
+    showForm('scheduled');
+  }
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
   if (error && !g) return <div className="stack" style={{ justifyItems: 'start', alignItems: 'flex-start' }}>
     <Alert kind="error" inline>{safeErrorMessage(error)}</Alert>
@@ -177,6 +191,9 @@ export default function GamePage() {
   const total = quote?.available ? quote.price_cents : byMinute && selectedMinutes > 0
     ? g.rate_cents_per_minute * selectedMinutes : undefined;
   const rate = total !== undefined && selectedMinutes > 0 ? total / selectedMinutes : undefined;
+  // A transmissão ao vivo ocupa o lugar do bloco. Servidor sem o estado "agora" (versão anterior) não mostra o bloco.
+  const live = g.public_stream?.status === 'live';
+  const showNow = !live && g.availability.consoles.every((c) => c.now_status);
   const artwork = [g.cover_url, g.banner_url].find((url) => url && !failedArt.includes(url));
   const owners = [...new Set(g.availability.consoles.map((c) => c.owner_label?.trim()).filter((n): n is string => !!n))];
   const banner = g.banner_url && !failedArt.includes(g.banner_url) ? g.banner_url : null;
@@ -242,7 +259,7 @@ export default function GamePage() {
         <p className="muted">Estamos preparando os consoles para este jogo. Favorite para acompanhar e ser um dos primeiros a jogar quando abrirmos as reservas.</p>
         <div className="row"><button type="button" className="btn primary" disabled={favBusy} onClick={toggleFav} aria-pressed={fav}><Heart size={16} fill={fav ? '#fff' : 'none'} />{fav ? 'Nos favoritos' : 'Favoritar e acompanhar'}</button>
           <Link className="btn" href="/jogos">Ver jogos disponíveis</Link></div>
-      </section> : <div className={`grid2 ${styles.bookingGrid}`}>
+      </section> : <div className={`grid2 ${styles.bookingGrid}${showNow ? ` ${styles.withNow}` : ''}`}>
         <section className="card" id="reservar" aria-labelledby="t-reservar">
           <h2 id="t-reservar">Escolha seu tempo</h2>
           {g.availability.consoles.length === 0 && <Alert kind="warn">Nenhum console disponível para este jogo no momento.</Alert>}
@@ -355,6 +372,11 @@ export default function GamePage() {
         </section>
 
         {g.public_stream?.status === 'live' && <PublicStreamCard title={g.title} channel={g.public_stream} />}
+        {showNow && <NowAvailability statuses={g.availability.consoles.map((c) => c.now_status!)} now={now()}
+          selected={mode === 'scheduled' && startLocal ? startParameter : ''}
+          onNow={queueEnabled ? () => { setQueueDate(''); showForm('queue'); } : undefined}
+          onSlot={scheduledEnabled ? chooseSlot : undefined}
+          onQueue={queueEnabled ? () => { setQueueDate(''); showForm('queue'); } : undefined} />}
       </div>}
 
     </div>
