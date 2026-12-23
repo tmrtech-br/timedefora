@@ -6,7 +6,7 @@ import DigitCodeField from '@/components/DigitCodeField';
 import StatusPanel from '@/components/StatusPanel';
 import { Alert } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { safeNextPath, useAuth } from '@/lib/auth';
 
 export default function Verificar() {
   const router = useRouter();
@@ -17,11 +17,16 @@ export default function Verificar() {
   const [sending, setSending] = useState(false);
   const leaving = useRef(false);
   const [cooldown, setCooldown] = useState(0);
+  const [destination, setDestination] = useState('/jogos');
+  useEffect(() => {
+    const target = new URLSearchParams(window.location.search).get('proximo');
+    if (target) setDestination(safeNextPath(target));
+  }, []);
   useEffect(() => { if (!loading && !me && !leaving.current) router.replace('/entrar?proximo=/verificar-email'); }, [loading, me, router]);
   useEffect(() => { if (cooldown <= 0) return; const t = setTimeout(() => setCooldown(cooldown - 1), 1000); return () => clearTimeout(t); }, [cooldown]);
   if (me?.email_verified) return (
     <AuthCard title="E-mail confirmado">
-      <StatusPanel kind="ok" title="Tudo certo com a sua conta" actions={<a className="btn primary" href="/jogos">Ir para o catálogo</a>}>
+      <StatusPanel kind="ok" title="Tudo certo com a sua conta" actions={<a className="btn primary" href={destination}>{destination === '/jogos' ? 'Ir para o catálogo' : 'Voltar ao jogo'}</a>}>
         <p>Agora você pode reservar e jogar.</p>
       </StatusPanel>
     </AuthCard>
@@ -33,7 +38,7 @@ export default function Verificar() {
     try {
       await post('/auth/verify-email', { code });
       await refresh();
-      setTimeout(() => router.push('/jogos'), 1200);
+      setTimeout(() => router.push(destination), 1200);
     } catch (err) { setError(err instanceof ApiError ? err.message : 'Não foi possível confirmar. Tente novamente.'); }
     finally { setSending(false); }
   }

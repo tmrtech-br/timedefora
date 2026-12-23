@@ -8,7 +8,7 @@ const page = () => read('app/jogos/[slug]/page.tsx');
 
 test('C3: visitante tem o botão habilitado e vai para o cadastro', () => {
   assert.match(page(), /disabled=\{Boolean\(me\) && \(busy \|\|/);
-  assert.match(page(), /if \(!me\) return router\.push\('\/cadastrar'\);/);
+  assert.match(page(), /if \(!me\) return router\.push\(`\/cadastrar\?proximo=/);
 });
 
 test('C8: um modo padrão e só os campos dele', () => {

@@ -31,6 +31,16 @@ export function ErrorBox({ error, onRetry }: { error: ApiError | Error | null; o
   );
 }
 
+/** Falha de um bloco da tela: o aviso fica dentro do bloco e diz o que não carregou. */
+export function BlockError({ what, error, onRetry }: { what: string; error: ApiError | Error | null; onRetry: () => void }) {
+  if (!error) return null;
+  return (
+    <Alert inline kind="error">
+      <span>Não foi possível carregar {what}. {safeErrorMessage(error)} <button type="button" className="btn sm" onClick={onRetry} style={{ marginLeft: 8 }}>Tentar novamente</button></span>
+    </Alert>
+  );
+}
+
 export function Empty({ children }: { children: React.ReactNode }) {
   return <div className="empty">{children}</div>;
 }

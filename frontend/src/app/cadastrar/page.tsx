@@ -8,7 +8,7 @@ import GoogleButton from '@/components/GoogleButton';
 import { PasswordConfirmation, PasswordField, PasswordRequirements, passwordMeetsRequirements } from '@/components/PasswordFields';
 import { Alert, Field } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { safeNextPath, useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import styles from './register.module.css';
 import settingsStyles from '../configuracoes/settings.module.css';
@@ -26,6 +26,12 @@ export default function Cadastro() {
   const confirmationId = useId();
   const meetsRequirements = passwordMeetsRequirements(f.password);
   const mismatch = Boolean(f.password_confirm) && f.password !== f.password_confirm;
+  // Quem veio de um jogo volta para ele depois de confirmar o e-mail ou de entrar.
+  const [next, setNext] = useState('');
+  useEffect(() => {
+    const target = new URLSearchParams(window.location.search).get('proximo');
+    if (target) setNext(`?proximo=${encodeURIComponent(safeNextPath(target))}`);
+  }, []);
   const set = (k: keyof typeof f, v: string | boolean) => setF((current) => ({ ...current, [k]: v }));
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -41,7 +47,7 @@ export default function Cadastro() {
     try {
       await post('/auth/register', f);
       await refresh();
-      router.push('/verificar-email');
+      router.push(`/verificar-email${next}`);
     } catch (err) {
       if (err instanceof ApiError) { setError(err.message); setErrors(err.fields); } else setError('Erro ao cadastrar.');
     } finally { setBusy(false); }
@@ -110,7 +116,7 @@ export default function Cadastro() {
         <div className={styles.actions}>
           <button type="submit" className="btn primary block" disabled={busy || !meetsRequirements || !f.confirm_adult || !f.accept_terms || !f.accept_privacy || f.password !== f.password_confirm || features?.signup_enabled === false}>{busy ? 'Criando conta…' : 'Cadastrar'}</button>
           {features?.signup_enabled !== false && <GoogleButton label="Cadastrar com Google" />}
-          <p className="small muted" style={{ textAlign: 'center', margin: 0 }}>Já tem conta? <Link className="link-purple" href="/entrar">Entrar</Link></p>
+          <p className="small muted" style={{ textAlign: 'center', margin: 0 }}>Já tem conta? <Link className="link-purple" href={`/entrar${next}`}>Entrar</Link></p>
         </div>
       </form>
     </AuthCard>

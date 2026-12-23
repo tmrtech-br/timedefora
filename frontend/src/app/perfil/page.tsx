@@ -1,14 +1,14 @@
 'use client';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { Camera } from 'lucide-react';
+import { Clock, Gamepad2, Heart, Wallet } from 'lucide-react';
 import GoogleButton from '@/components/GoogleButton';
 import PasswordForm from '@/components/PasswordForm';
 import AccountDeletion from '@/components/AccountDeletion';
 import RequireAuth from '@/components/RequireAuth';
 import UserAvatar from '@/components/UserAvatar';
 import { useConfirm } from '@/components/admin/common';
-import { Alert, ErrorBox, Field, Modal, PageHeader, Skeleton } from '@/components/ui';
+import { Alert, BlockError, Field, Modal, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, del, patch, post } from '@/lib/api';
 import { avatarRemoveErrorMessage, avatarUploadErrorMessage, removeAvatarFile, uploadAvatarFile, validateAvatarFile } from '@/lib/avatar';
 import { useAuth } from '@/lib/auth';
@@ -32,6 +32,7 @@ function Perfil() {
   const [msg, setMsg] = useState<{ id: number; k: 'ok' | 'error'; t: string } | null>(sp.get('google') === 'vinculado' ? { id: 1, k: 'ok', t: 'Conta Google vinculada.' } : sp.get('google') === 'ja_vinculado' ? { id: 1, k: 'error', t: 'Esta conta Google já está vinculada a outro usuário.' } : null);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [removingAvatar, setRemovingAvatar] = useState(false);
   const [sure, confirmation] = useConfirm();
@@ -85,6 +86,7 @@ function Perfil() {
     await run(async () => { await del(`/me/linked-accounts/${link.id}`); links.reload(); }, 'Conta removida.');
   }
   if (!me) return null;
+  const changed = f.full_name.trim() !== me.full_name || f.username.trim() !== me.username;
   const passwordTitle = me.has_password ? 'Alterar senha' : 'Definir senha';
   return (
     <div className="stack">
@@ -96,7 +98,9 @@ function Perfil() {
           <div className={styles.avatarBox}>
             <button type="button" className={styles.avatarButton} aria-label="Trocar avatar" aria-busy={uploadingAvatar || removingAvatar || undefined} disabled={uploadingAvatar || removingAvatar} onClick={() => avatarInput.current?.click()}>
               <UserAvatar src={me.avatar_url} username={me.username} fullName={me.full_name} />
-              <span className={styles.avatarOverlay}><Camera size={18} aria-hidden /> {uploadingAvatar ? 'Enviando…' : 'Trocar avatar'}</span>
+            </button>
+            <button type="button" className={`btn sm ${styles.removeAvatar}`} disabled={uploadingAvatar || removingAvatar} onClick={() => avatarInput.current?.click()}>
+              {uploadingAvatar ? 'Enviando…' : 'Trocar foto'}
             </button>
             {me.avatar_url && (
               <button type="button" className={`btn sm ${styles.removeAvatar}`} aria-busy={removingAvatar || undefined} disabled={uploadingAvatar || removingAvatar} onClick={() => void removeAvatar()}>
@@ -112,30 +116,35 @@ function Perfil() {
           <Field label="Nome completo (privado)" required error={fields.full_name}><input maxLength={120} value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
           <Field label="Nome de usuário público" required hint="Aparece nas filas. Use 3 a 24 letras, números, _ ou . sem palavrões ou discriminação." error={fields.username}><input maxLength={24} value={f.username} onChange={(e) => { setF({ ...f, username: e.target.value }); setFields((current) => ({ ...current, username: '' })); }} /></Field>
           <div className={`row ${styles.actions}`}>
-            <button className="btn primary" onClick={() => {
+            <button className="btn primary" disabled={!changed || saving} aria-busy={saving || undefined} onClick={async () => {
               const miss: Record<string, string> = {};
               if (!f.full_name.trim()) miss.full_name = 'Preencha este campo.';
               if (!f.username.trim()) miss.username = 'Preencha este campo.';
               if (Object.keys(miss).length) { setFields(miss); showMsg('error', 'Preencha os campos obrigatórios.'); return; }
-              run(() => patch('/me', { full_name: f.full_name.trim(), username: f.username.trim() }), 'Perfil atualizado.');
-            }}>Salvar</button>
+              setSaving(true);
+              try { await run(() => patch('/me', { full_name: f.full_name.trim(), username: f.username.trim() }), 'Perfil atualizado.'); }
+              finally { setSaving(false); }
+            }}>{saving ? 'Salvando…' : 'Salvar'}</button>
             <button type="button" className="btn" onClick={() => setPasswordOpen(true)}>{passwordTitle}</button>
           </div>
           {!me.email_verified && <a className="link-purple small" href="/verificar-email">Confirmar e-mail da conta</a>}
         </section>
         <section className={`card stack ${styles.compact} ${styles.stats}`}>
           <h2>Estatísticas</h2>
-          <ErrorBox error={stats.error} onRetry={stats.reload} />
-          {stats.data ? <dl className="kv"><dt>Tempo jogado</dt><dd>{playedTime(stats.data.minutes_played)}</dd><dt>Sessões</dt><dd>{stats.data.sessions}</dd>
-            <dt>Total gasto</dt><dd>{moneyWithCents(stats.data.total_spent_cents)}</dd><dt>Favoritos</dt><dd>{stats.data.favorites}</dd>
-            </dl>
+          <BlockError what="as estatísticas" error={stats.error} onRetry={stats.reload} />
+          {stats.data ? <dl className={styles.statList}>{([
+              [Clock, 'Tempo jogado', playedTime(stats.data.minutes_played)],
+              [Gamepad2, 'Sessões', stats.data.sessions],
+              [Wallet, 'Total gasto', moneyWithCents(stats.data.total_spent_cents)],
+              [Heart, 'Favoritos', stats.data.favorites],
+            ] as const).map(([Icon, label, value]) => <div key={label}><dt><Icon size={16} aria-hidden /> {label}</dt><dd>{value}</dd></div>)}</dl>
           : !stats.error && <div role="status" aria-label="Carregando estatísticas"><Skeleton h={120} /></div>}
           {stats.data && <div className={styles.topGames}><span>Mais jogados</span>{stats.data.top_games.length ? <ul tabIndex={stats.data.top_games.length > 3 ? 0 : undefined} aria-label="Mais jogados">{stats.data.top_games.map((t, index) => <li key={`${t.title}-${index}`}><span title={t.title}>{t.title}</span><span>{t.minutes} min</span></li>)}</ul> : <span>—</span>}{stats.data.top_games.length > 3 && <span className={styles.topGamesHint}>Role para ver mais jogos</span>}</div>}
           <p className="small dim">Conta criada em {dateTime(me.created_at)}.</p>
         </section>
         <section className={`card stack ${styles.compact} ${styles.linked}`}>
           <h2>Contas vinculadas</h2>
-          <ErrorBox error={links.error} onRetry={links.reload} />
+          <BlockError what="as contas vinculadas" error={links.error} onRetry={links.reload} />
           {!links.data && !links.error && <div role="status" aria-label="Carregando contas vinculadas"><Skeleton h={72} /></div>}
           {links.data?.map((l) => {
             const provider = Object.hasOwn(providerNames, l.provider) ? providerNames[l.provider] : undefined;
@@ -169,7 +178,7 @@ function Perfil() {
             <button type="button" className="btn" disabled={!profile.public_url.trim()}
               onClick={() => run(async () => { await post('/me/linked-accounts', { ...profile, public_url: profile.public_url.trim() }); setProfile({ ...profile, public_url: '' }); links.reload(); }, 'Perfil público adicionado.')}>Adicionar</button>
           </div>
-          <p className="small dim">Twitch, Kick e Discord: apenas link de perfil público (sem login nem senha desses serviços). Isso é diferente do canal oficial de transmissão dos consoles.</p>
+          <p className="small dim">Só o link do seu perfil público. Não pedimos login nem senha desses serviços.</p>
         </section>
         <div className={styles.deletion}><AccountDeletion onDefinePassword={() => setPasswordOpen(true)} /></div>
       </div>

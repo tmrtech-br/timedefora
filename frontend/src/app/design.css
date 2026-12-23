@@ -1,23 +1,4 @@
 /* timedefora */
-:root {
-  --bg: #101015;
-  --bg2: #15151c;
-  --panel: #1b1b24;
-  --panel2: #242430;
-  --line: #343440;
-  --line2: #636376;
-  --text: #faf9ff;
-  --muted: #c0bece;
-  --dim: #a8a6b9;
-  --purple: #c7b2ff;
-  --purple2: #7045c2;
-  --violet: #c7b2ff;
-  --cyan: #9ee3ee;
-  --header-h: 64px;
-  --page-gutter: clamp(18px, 3vw, 44px);
-  --shadow-neon: none;
-}
-
 body { background: var(--bg); line-height: 1.55; }
 html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .topbar, .sidebar { background: var(--bg2); border-color: var(--line); box-shadow: none; }
@@ -261,7 +242,16 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 }
 
 /* ---------- Rodape e faixa de aluguel ---------- */
-.footer-test { color: #ffd98a; }
+.test-mode { margin: 0; padding: 6px 16px; border-bottom: 1px solid #6b5320; background: #33270f; color: #ffd98a; font-size: 13px; text-align: center; }
+html:has(.play-area) .test-mode { display: none; }
+/* No celular o "Cadastrar" continua no cabeçalho; os ícones saem para caber. */
+@media (max-width: 760px) {
+  .topbar .account .btn-signup { display: inline-flex; padding-inline: 12px; }
+  .topbar .account :is(.btn-signup, .btn-outline-dark) svg { display: none; }
+}
+@media (max-width: 420px) {
+  .topbar:has(.btn-signup) .logo-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 .content > section.rent-cta { margin-top: 32px; border-width: 1px 0; }
 
 /* ---------- Ilustracoes dos aparelhos: paradas, para ficarem alinhadas entre si ---------- */
