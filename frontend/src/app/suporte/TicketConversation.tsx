@@ -118,9 +118,11 @@ export default function TicketConversation({ id, audit = false, inDialog = false
   return (
     <div className="stack">
       {back}
-      {inDialog ? <p className={styles.conversationMeta}>{subtitle}</p> : (
-        <PageHeader title={data.subject} subtitle={audit ? `Histórico para auditoria · ${subtitle}` : subtitle} />
-      )}
+      {!inDialog && <PageHeader title={data.subject} subtitle={audit ? `Histórico para auditoria · ${subtitle}` : subtitle} />}
+      {(inDialog || deleteButton) && <div className={styles.conversationTop}>
+        {inDialog && <p className={styles.conversationMeta}>{subtitle}</p>}
+        {deleteButton}
+      </div>}
       <div className={inDialog ? styles.conversationScroll : 'stack'} role="region" aria-label="Mensagens do chamado" tabIndex={inDialog ? 0 : undefined}>
         {audit && data.technical_context && (
           <details className="card small">
@@ -154,7 +156,6 @@ export default function TicketConversation({ id, audit = false, inDialog = false
           actions={!inDialog && !audit ? <Link className="btn primary" href="/suporte">Abrir novo chamado</Link> : undefined}>
           {!audit && <p>Não é possível responder aqui. Se precisar de ajuda, abra um novo chamado{inDialog ? ' nesta página de suporte' : ''}.</p>}
         </StatusPanel>
-        {deleteButton && <div>{deleteButton}</div>}
       </> : (
         <form className="stack" onSubmit={send}>
           <Field label={audit ? 'Adicionar mensagem ao histórico' : 'Responder'} error={err || undefined}><textarea maxLength={5000} rows={3} value={body} onChange={(e) => { setBody(e.target.value); setErr(''); }} /></Field>
@@ -174,7 +175,6 @@ export default function TicketConversation({ id, audit = false, inDialog = false
             </div>
           )}
           <div className={inDialog ? styles.conversationActions : undefined}>
-            {deleteButton}
             <button type="submit" className={`btn primary ${inDialog ? styles.dialogButton : ''}`} disabled={sending || (!body.trim() && files.length === 0)}>{sending ? 'Enviando…' : 'Enviar'}</button>
           </div>
         </form>

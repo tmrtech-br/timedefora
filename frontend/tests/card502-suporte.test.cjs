@@ -22,3 +22,5 @@ test('R26: "Remover da lista" no lugar de "Excluir"', () => {
     assert.match(source, /Remover da lista/);
   }
 });
+
+test('R27: remover fica no topo, longe de Enviar', () => assert.match(talk(), /className=\{styles\.conversationTop\}/));
