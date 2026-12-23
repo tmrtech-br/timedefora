@@ -96,7 +96,7 @@
 .conversationPage { max-width: 800px; }
 .conversationActions { display: flex; justify-content: space-between; gap: 8px; }
 .conversationActions button[type='submit'] { margin-inline-start: auto; }
-.dialogButton:global(.btn) { width: 106px; height: 38px; flex: none; justify-content: center; padding-inline: 8px; }
+.dialogButton:global(.btn) { min-width: 106px; width: auto; height: 38px; flex: none; justify-content: center; padding-inline: 8px; }
 .closeButton:global(.btn) { background: #c7b2ff24; border-color: #c7b2ff68; color: var(--text); }
 .closeButton:global(.btn):hover { background: #c7b2ff3a; }
 .conversationMeta { margin: 0; color: var(--muted); font-size: .85rem; }

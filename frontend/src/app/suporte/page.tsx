@@ -157,7 +157,7 @@ export default function Suporte() {
             {removeError && <Alert kind="error">{removeError}</Alert>}
             <div className="row">
               <button type="button" className={`btn ${styles.dialogButton}`} autoFocus disabled={removing} onClick={() => setSelected(null)}>Cancelar</button>
-              <button type="button" className={`btn danger ${styles.dialogButton}`} disabled={removing} onClick={remove}>{removing ? 'Removendo…' : 'Excluir'}</button>
+              <button type="button" className={`btn danger ${styles.dialogButton}`} disabled={removing} onClick={remove}>{removing ? 'Removendo…' : 'Remover da lista'}</button>
             </div>
           </div>}
         </Modal>}

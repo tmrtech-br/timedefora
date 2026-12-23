@@ -99,7 +99,7 @@ export default function TicketConversation({ id, audit = false, inDialog = false
   }
 
   const deleteButton = onDelete && (
-    <button type="button" className={`btn danger ${styles.dialogButton}`} onClick={onDelete}><Trash2 size={15} aria-hidden /> Excluir</button>
+    <button type="button" className={`btn danger ${styles.dialogButton}`} onClick={onDelete}><Trash2 size={15} aria-hidden /> Remover da lista</button>
   );
   // Na janela já existe o botão de fechar; só a página precisa de um caminho de volta.
   const back = !inDialog && (

@@ -15,3 +15,10 @@ test('R18: erro dentro de "Meus chamados"', () => {
 });
 
 test('R21: o botão desabilitado explica o mínimo', () => assert.match(page(), /pelo menos 3 caracteres/));
+
+test('R26: "Remover da lista" no lugar de "Excluir"', () => {
+  for (const source of [page(), talk()]) {
+    assert.doesNotMatch(source, /Excluir/);
+    assert.match(source, /Remover da lista/);
+  }
+});
