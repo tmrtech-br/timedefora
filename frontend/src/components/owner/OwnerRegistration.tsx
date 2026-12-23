@@ -178,7 +178,11 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const max = Math.min(REVIEW, Math.max(visited ?? draftFurthest ?? 0, allowedFromServer));
   const defaultStep = review.data?.status === 'submitted' || review.data?.status === 'rejected' ? REVIEW
     : canTest && (draftStep ?? REVIEW) >= REVIEW ? (canDetect && draftStep === DETECT ? DETECT : TEST) : draftStep ?? allowedFromServer;
-  const index = Math.min(step ?? startAt ?? defaultStep, canDetect ? DETECT : canTest ? TEST : max);
+  const wanted = Math.min(step ?? startAt ?? defaultStep, canDetect ? DETECT : canTest ? TEST : max);
+  // Card 504: Conexão só abre com a configuração de uso concluída (cadastro já enviado/aprovado não é travado).
+  const connectionLocked = accountFirst && ['PS4', 'PS5'].includes(current?.platform_code ?? '') && review.data?.status === 'draft' && !!review.data.step2
+    && !(review.data.setup?.psn && canAdvanceStep2(review.data.step2, review.data.agent_state));
+  const index = connectionLocked && wanted === CONNECTION ? USE : wanted;
   const config = steps[index];
   const EditorIcon = config.icon;
   const pending = current?.review_status === 'submitted';
@@ -248,7 +252,8 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
 
   const shownSteps = canTest ? steps : steps.slice(0, TEST);   // Teste e Detectar jogo só depois da aprovação
   const menuItems: ConsoleMenuItem[] = shownSteps.map(({ title, icon }, position) => {
-    const allowed = position <= max || (position === TEST && canTest) || (position === DETECT && canDetect);
+    const allowed = !(position === CONNECTION && connectionLocked)
+      && (position <= max || (position === TEST && canTest) || (position === DETECT && canDetect));
     const detection = review.data?.publication_games?.detection;
     const total = detection?.total_count ?? 0;
     const recognized = detection?.recognized_count ?? 0;

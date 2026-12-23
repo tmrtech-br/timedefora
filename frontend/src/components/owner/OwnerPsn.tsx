@@ -29,6 +29,11 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
   const consoleAccount = current && accounts?.find((a) => a.id === (current.owner_requested_psn_account_id ?? current.psn_account_id));
   const isPs5 = current?.platform_code !== 'PS4';
   const wizardAccount = accounts?.find((a) => a.id === wizardAccountId);
+  // Card 504: o cartão do console só libera com alguma conta já vinculada (Sony testada e, no PS5, PlayStation App).
+  // Sem agente atribuído, o App não pode ser vinculado ainda, então o que depende dele não trava (card 396).
+  const needsApp = appLinkOn && isPs5 && (!current?.agent_state || current.agent_state === 'assigned');
+  const consoleLocked = wizard && !current?.approved_at && !(accounts ?? []).some((a) => a.status === 'linked' && a.sony_tested !== false
+    && (!needsApp || a.app_link_status === 'active') && (!a.agent_id || !current?.agent_id || a.agent_id === current.agent_id));
   const linkedTo = (accountId: string) => playStations.filter((c) => (c.owner_requested_psn_account_id ?? c.psn_account_id) === accountId).map((c) => c.name).join(', ');
 
   return <section className="stack" id="psn">
@@ -73,6 +78,11 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
     <div className="card stack">
       <h2 style={{ margin: 0 }}>Conta PSN do console</h2>
       {!wizard && <ConsolePicker consoles={playStations} value={playStations.some((c) => c.id === selected) ? selected : ''} onChange={setSelected} />}
+      {wizard && current && <AgentNotice consoleId={current.id} state={current.agent_state} locked={current.review_status === 'submitted' || !!current.approved_at}
+        onChanged={() => { reloadConsoles(); reloadAccounts(); }} />}
+      {consoleLocked && <p className="small muted" role="status" style={{ margin: 0 }}>
+        Conclua o vínculo da conta Sony{needsApp ? ' e do PlayStation App' : ''} em “Contas PSN” para liberar este quadro.</p>}
+      <fieldset className="card-lock stack" disabled={consoleLocked}>
       {current && !['PS4', 'PS5'].includes(current.platform_code) && <p className="muted">Este console não usa conta PSN.</p>}
       {current && ['PS4', 'PS5'].includes(current.platform_code) && (
         <Field label="Conta PSN que o console vai usar">
@@ -84,8 +94,6 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
             <option value="">Selecione</option>
             {accounts?.filter((a) => !a.agent_id || !current.agent_id || a.agent_id === current.agent_id).map((a) => <option key={a.id} value={a.id}>{a.label}{a.status === 'linked' ? '' : ' (login pendente)'}</option>)}
           </select></Field>)}
-      {wizard && current && <AgentNotice consoleId={current.id} state={current.agent_state} locked={current.review_status === 'submitted' || !!current.approved_at}
-        onChanged={() => { reloadConsoles(); reloadAccounts(); }} />}
       {consoleAccount && <div className="stack" style={{ gap: 8 }}>
         <div className="row" style={{ gap: 8, alignItems: 'center' }}>
           <span>Login Sony:</span><StatusPill status={consoleAccount.status} map={PSN_STATUS} />
@@ -99,6 +107,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
       </div>}
       {current && ['PS4', 'PS5'].includes(current.platform_code) && !consoleAccount && (accounts?.length ?? 0) === 0 &&
         <p className="small muted" style={{ margin: 0 }}>Cadastre uma conta em “Nova conta PSN” acima.</p>}
+      </fieldset>
     </div>
     {wizardAccount && <Modal title={`Vínculo da conta ${wizardAccount.label}`} onClose={() => setWizardAccountId(undefined)} allowEscape>
       <PsnLinkWizard scope="owner" account={wizardAccount} appLinkOn={appLinkOn && isPs5} includePs5={isPs5} consoleId={current?.platform_code === 'PS5' ? current.id : undefined}

@@ -17,6 +17,7 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   await page.getByLabel(/^E-mail/).fill(email);
   await page.getByLabel(/^Senha( \*)?$/).fill('Teste2026seguro!');
   await page.getByLabel(/^Confirmar senha( \*)?$/).fill('Teste2026seguro!');
+  await page.getByLabel(/18 anos ou mais/).check();
   await page.getByLabel(/termos de uso/).check();
   await page.getByLabel(/política de privacidade/).check();
   await page.getByRole('button', { name: 'Cadastrar', exact: true }).click();

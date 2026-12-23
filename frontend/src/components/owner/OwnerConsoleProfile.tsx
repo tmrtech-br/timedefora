@@ -74,9 +74,10 @@ export default function OwnerConsoleProfile({ console: c, accounts, blockReason 
     {error && <Alert inline kind="error"><div className="stack"><span>{error}</span><OwnerActionRecovery code={errorCode} /></div></Alert>}
     {stale && <Alert inline kind="warn">O perfil mudou. Recarregue o perfil antes de enviar novamente.</Alert>}
     {saved && <p role="status">Perfil enviado para aprovação da equipe.</p>}
+    {blockReason && state.data && !state.error && <ProfileLocked reason={blockReason} />}
+    <fieldset className="card-lock stack" disabled={!!blockReason}>
     {state.data && !state.error && <>
       <ConsoleProfileStatus data={state.data} />
-      {blockReason && <ProfileLocked reason={blockReason} />}
       {(editing || !state.data.profile) && <ProfileTutorial platform={c.platform_code} />}
       {state.data.profile && <dl><dt>Nome na barra do console</dt><dd>{state.data.profile.display_name}</dd>
         <dt>Nome na PSN (Online ID)</dt><dd>{state.data.profile.psn_online_id}</dd></dl>}
@@ -107,5 +108,6 @@ export default function OwnerConsoleProfile({ console: c, accounts, blockReason 
       {state.data && !state.error && !editing && <button type="button" className="btn" disabled={!!blockReason} title={blockReason || undefined} onClick={edit}>{state.data.profile ? 'Editar perfil' : 'Cadastrar perfil'}</button>}
       <button type="button" className="btn" disabled={busy || state.loading} onClick={() => void reload()}>Recarregar perfil</button>
     </div>
+    </fieldset>
   </section>;
 }

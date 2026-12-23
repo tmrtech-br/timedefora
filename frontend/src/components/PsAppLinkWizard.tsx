@@ -153,7 +153,6 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   async function authorize(action: 'link' | 'revoke') {
     const r = await post<{ authorization: string; expires_at: string }>(`${base}/app-link/start`,
       { password, action, version: APP_LINK_VERSION });
-    setPassword('');
     const state = await api<{ revision: number; notice: Notice }>(`${base}/app-link/state?action=${action}`,
       { headers: { 'X-PSApp-Authorization': r.authorization } });
     setAuth({ token: r.authorization, expires: Date.now() + 110_000 });
@@ -169,7 +168,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
     } catch (e) {
       // O código foi descartado: sem voltar, a nova tentativa enviaria o campo vazio.
       carried.current = friendlyError(e); setRecoveryCode(e instanceof ApiError ? e.code : ''); setAuth(undefined); setStep('codigo');
-    } finally { setNpsso(''); }          // o código nunca fica na tela depois de enviado
+    } finally { setNpsso(''); setPassword(''); }   // código e senha saem junto com o passo: campo vazio na tela viraria "obrigatório"
   });
   const confirm = () => guarded(async () => {
     if (!identity || !auth) return;
@@ -182,7 +181,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   const revoke = () => guarded(async () => {
     const { token, revision } = await authorize('revoke');
     await post(`${base}/app-link/revoke`, { authorization: token, revision });
-    setAuth(undefined); onChanged(); setStep('revogado'); toast('ok', 'Vínculo do PlayStation App removido.');
+    setPassword(''); setAuth(undefined); onChanged(); setStep('revogado'); toast('ok', 'Vínculo do PlayStation App removido.');
   });
 
   const title = step === 'revogar' ? 'Desvincular o PlayStation App' : step === 'revogado' ? 'Vínculo removido' : TITLES[step];

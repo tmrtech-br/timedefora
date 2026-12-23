@@ -28,7 +28,7 @@ function load(file, imports = {}, extra = '') {
 const iconStub = new Proxy({}, { get: (_t, prop) => String(prop) });
 const inventoryHelpers = load('components/owner/InstalledGames.tsx', {
   react: {}, 'react/jsx-runtime': runtime, 'lucide-react': iconStub,
-  '@/components/ui': {}, '@/components/TitleCombobox': {}, '@/lib/api': {},
+  '@/components/ui': {}, '@/lib/gameMetadataAutofill': {}, '@/components/admin/Games': {}, '@/components/TitleCombobox': {}, '@/lib/api': {},
   '@/lib/format': {}, '@/components/admin/common': {},
 });
 let inventoryError = null;

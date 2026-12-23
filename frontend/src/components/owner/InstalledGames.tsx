@@ -3,7 +3,9 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { PackagePlus, RefreshCw } from 'lucide-react';
 import { Alert, Field, Modal } from '@/components/ui';
 import TitleCombobox from '@/components/TitleCombobox';
-import { post } from '@/lib/api';
+import { api, post } from '@/lib/api';
+import { applyIgdbMetadata, AUTOFILL_FIELD_KEYS, type TitleMetadataResponse } from '@/lib/gameMetadataAutofill';
+import { EMPTY_GAME, gameRegistrationBody } from '@/components/admin/Games';
 import { dateTime } from '@/lib/format';
 import { useAction } from '@/components/admin/common';
 
@@ -73,15 +75,24 @@ export function refreshPath(scope: Scope, accountId: string, consoleId: string) 
   return `/${scope}/psn-accounts/${accountId}/games/refresh?console_id=${consoleId}`;
 }
 
+/** Dados do jogo achados na PlayStation, no formato do cadastro (sem título, slug e plataforma, que a tela define). */
+export function suggestionMetadata(meta: TitleMetadataResponse): Record<string, unknown> {
+  const filled = applyIgdbMetadata(EMPTY_GAME, meta, new Set(), new Set(), EMPTY_GAME).nextForm;
+  const body = gameRegistrationBody(filled) as Record<string, unknown>;
+  return Object.fromEntries(AUTOFILL_FIELD_KEYS.filter((key) => !['title', 'slug', 'platform_codes', 'min_minutes', 'max_minutes'].includes(key)
+    && body[key] !== null && body[key] !== '' && body[key] !== undefined && !(Array.isArray(body[key]) && !(body[key] as unknown[]).length))
+    .map((key) => [key, body[key]]));
+}
+
 /** Admin cadastra direto (jogo novo ou existente); proprietário sugere um rascunho para a equipe revisar. */
 export function registerRequest(scope: Scope, accountId: string, consoleId: string, code: string,
-  form: { title: string; cover_url: string; game_id: string }) {
+  form: { title: string; cover_url: string; game_id: string }, metadata: Record<string, unknown> = {}) {
   if (scope === 'admin') {
     return { path: `/admin/psn-accounts/${accountId}/games/register?console_id=${consoleId}`,
       body: form.game_id ? { code, game_id: form.game_id } : { code, title: form.title.trim(), cover_url: form.cover_url.trim() || null } };
   }
   return { path: `/owner/consoles/${consoleId}/game-drafts`,
-    body: { title: form.title.trim(), cover_url: form.cover_url.trim() || null, installed_code: code } };
+    body: { ...metadata, title: form.title.trim(), cover_url: form.cover_url.trim() || null, installed_code: code } };
 }
 
 function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClose, onDone }: {
@@ -89,13 +100,42 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
   onClose: () => void; onDone: () => Promise<void> | void;
 }) {
   const { busy, msg, run } = useAction();
-  const [form, setForm] = useState({ title: name ?? '', cover_url: '', game_id: '' });
+  const [fields, setForm] = useState({ title: name ?? '', game_id: '' });
+  // Capa digitada pela pessoa; sem ela vale a capa do jogo achado para o nome atual.
+  const [typedCover, setTypedCover] = useState<string | null>(null);
   const admin = scope === 'admin';
+  // Sugestão do proprietário: busca os dados do jogo (capa, descrição...) para a equipe não receber só o nome.
+  // Os dados valem apenas para o nome que os trouxe; se o nome mudar, são descartados e buscados de novo.
+  const title = fields.title.trim();
+  const [found, setFound] = useState<{ title: string | null; data?: Record<string, unknown> }>({ title: null });
+  const loading = !admin && found.title !== title;
+  const data = found.title === title ? found.data : undefined;
+  const form = { ...fields, cover_url: typedCover ?? String(data?.cover_url ?? '') };
+  useEffect(() => {
+    if (admin || found.title === title) return;
+    const original = title === (name ?? '').trim();
+    if (!title && !original) { setFound({ title }); return; }
+    const controller = new AbortController();
+    const query = new URLSearchParams({ source: 'igdb', platform: 'PS5' });
+    if (original) query.set('code', code);
+    if (title) query.set('title', title);
+    // A primeira busca é imediata; enquanto a pessoa digita, espera uma pausa.
+    const timer = window.setTimeout(() => {
+      api<TitleMetadataResponse>(`/owner/games/title-metadata?${query}`, { signal: controller.signal }).then((meta) => {
+        if (controller.signal.aborted) return;
+        // Sem nome na Sony, o nome vem da busca pelo código.
+        const resolved = title || (meta.found ? meta.title?.trim() ?? '' : '');
+        if (resolved !== title) setForm((f) => ({ ...f, title: resolved }));
+        setFound({ title: resolved, data: meta.found ? suggestionMetadata(meta) : undefined });
+      }).catch(() => { if (!controller.signal.aborted) setFound({ title }); });
+    }, found.title === null ? 0 : 500);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [admin, code, name, title, found.title]);
   const valid = form.game_id !== '' || form.title.trim().length >= 2;
   return <Modal title={admin ? 'Cadastrar jogo instalado' : 'Sugerir jogo instalado'} onClose={onClose} allowEscape>
     <form className="stack" onSubmit={(e) => {
       e.preventDefault();
-      const { path, body } = registerRequest(scope, accountId, consoleId, code, form);
+      const { path, body } = registerRequest(scope, accountId, consoleId, code, form, data);
       void run(async () => { await post(path, body); await onDone(); onClose(); },
         admin ? 'Jogo cadastrado. Agora vincule e detecte.' : 'Jogo enviado para a equipe revisar.');
     }}>
@@ -109,11 +149,23 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
         </select></Field>}
       {form.game_id === '' && <>
         <Field label="Nome do jogo" required><TitleCombobox required maxLength={120} value={form.title}
-          onChange={(title) => setForm({ ...form, title })} /></Field>
+          onChange={(title) => setForm({ ...form, title })}
+          onSelect={admin ? undefined : () => setTypedCover(null)} /></Field>
         <Field label="Capa (URL da imagem, opcional)"><input type="url" maxLength={500} value={form.cover_url}
-          onChange={(e) => setForm({ ...form, cover_url: e.target.value })} placeholder="https://" /></Field>
+          onChange={(e) => setTypedCover(e.target.value)} placeholder="https://" /></Field>
       </>}
-      <div className="row"><button className="btn primary" disabled={busy || !valid}>{admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>
+      {!admin && <div className="stack small" style={{ gap: 6 }} role="status" aria-live="polite">
+        {loading ? <span className="muted">Buscando os dados do jogo…</span>
+          : !data ? <span className="muted">Não achamos os dados deste jogo. Envie o nome: a equipe completa o cadastro.</span>
+          : <>
+            <strong>Dados encontrados (vão junto com a sugestão)</strong>
+            {form.cover_url.startsWith('https://') && <img src={form.cover_url} alt="Capa encontrada" className="installed-pending-cover" referrerPolicy="no-referrer" />}
+            {Boolean(data.short_description) && <span>{String(data.short_description)}</span>}
+            {Boolean(data.description) && <span className="muted">{String(data.description)}</span>}
+            {Array.isArray(data.genres) && <span className="muted">Gêneros: {(data.genres as string[]).join(', ')}</span>}
+          </>}
+      </div>}
+      <div className="row"><button className="btn primary" disabled={busy || !valid || loading}>{admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>
         <button type="button" className="btn" onClick={onClose}>Cancelar</button></div>
     </form>
   </Modal>;

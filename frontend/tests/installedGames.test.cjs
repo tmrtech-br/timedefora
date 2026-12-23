@@ -23,7 +23,7 @@ const { inventoryNotice, default: InstalledGames } = load('components/owner/Inst
   react: { useEffect() {}, useId: () => 'inventory', useRef: () => ({ current: null }),
     useState: (v) => [typeof v === 'function' ? v() : v, () => {}] },
   'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 1 },
-  'lucide-react': {}, '@/components/TitleCombobox': { default: () => null }, '@/components/ui': {},
+  'lucide-react': {}, '@/lib/gameMetadataAutofill': {}, '@/components/admin/Games': {}, '@/components/TitleCombobox': { default: () => null }, '@/components/ui': {},
   '@/lib/api': { post: async () => refreshResult }, '@/lib/format': {},
   '@/components/admin/common': { useAction: () => ({ run: (fn) => (actionPromise = fn()), busy: false }) },
 });
