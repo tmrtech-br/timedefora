@@ -7,6 +7,7 @@ import { getLinkSteps, firstOpenStep, isExpiredLogin, isLinkComplete, type LinkA
 import PsAppLinkWizard from '@/components/PsAppLinkWizard';
 import LinkVideoGuide from '@/components/LinkVideoGuide';
 import styles from './PsnLinkWizard.module.css';
+import { BusyOverlay } from '@/components/busy/Busy';
 
 export type WizardAccount = LinkAccount & { id: string; label: string; online_id?: string | null };
 type Device = { name: string; remoteplay_enabled: boolean; message?: string | null; platform?: string };
@@ -272,6 +273,9 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
       {feedback?.kind === 'fail' && view === 'sony' && sonyDone === false && account.status === 'linked' && !sonyBusy && <div className={styles.actions}>
         <button type="button" className="btn" onClick={() => void retest()}><RefreshCw size={16} aria-hidden="true" /> Testar novamente</button></div>}
     </section>
+
+    {/* Fora dos ramos: vale para validar, testar o login já feito e testar novamente. */}
+    <BusyOverlay active={busy === 'finish' || busy === 'test'} level={3} title="Validando conta Sony" message="Validando o login e testando a conta na Sony…" stalledHref={null} stalledMessage="O pedido continua em andamento. Recarregue a página e confira o estado da conta antes de tentar de novo." />
 
     {extra && <div className={styles.manage}>{extra}</div>}
     {appMode && <PsAppLinkWizard base={base} accountLabel={account.label} mode={appMode} onClose={() => setAppMode(undefined)} onChanged={() => { void onChanged(); }} />}

@@ -58,6 +58,7 @@ const { consoleTabs, ConsoleWindows } = load('components/admin/Consoles.tsx', {
   'react/jsx-runtime': runtime,
   'lucide-react': iconStub,
   '@/components/LaunchScripts': { default: () => null },
+  '@/components/busy/Busy': { BusyOverlay: () => null },
   '@/lib/detectionRefresh': { useDetectionRefresh: () => {} },
   '@/components/ui': { Alert: () => null, Field: () => null, FieldHelp: () => null, Modal: () => null, StatusPill: () => null },
   './AdminHeader': { default: () => null },

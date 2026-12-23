@@ -26,9 +26,11 @@ type OverlayProps = {
   onCancel?: () => void;
   /** Nível 3: texto exibido quando a tela é liberada sem resposta. */
   stalledMessage?: string;
+  /** Onde conferir o resultado depois da liberação; `null` quando não há página para isso. */
+  stalledHref?: string | null;
 };
 
-export function BusyOverlay({ active, level, title, message, onCancel,
+export function BusyOverlay({ active, level, title, message, onCancel, stalledHref = '/sessoes',
   stalledMessage = 'O pedido continua em andamento. Confira em Minhas sessões antes de tentar de novo.' }: OverlayProps) {
   const { visible, slow, stalled } = useBusy(active);
   const blocking = level === 3 && visible && !stalled;
@@ -55,7 +57,7 @@ export function BusyOverlay({ active, level, title, message, onCancel,
   if (level === 3 && stalled) return <div className={`card ${styles.released}`} role="status">
     <b>Ainda sem resposta</b>
     <p className={styles.message}>{stalledMessage}</p>
-    <Link className={`btn primary ${styles.cancel}`} href="/sessoes">Ver minhas sessões</Link>
+    {stalledHref && <Link className={`btn primary ${styles.cancel}`} href={stalledHref}>Ver minhas sessões</Link>}
   </div>;
 
   if (level === 2) return <div className={`card ${styles.floating}`}><b>{title}</b>{body}</div>;

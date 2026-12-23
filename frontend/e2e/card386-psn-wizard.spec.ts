@@ -204,3 +204,42 @@ for (const [name, state, blocked] of [
     await page.screenshot({ path: `test-results/card386/owner-perfil-${state.tested ? (state.app ? 'completo' : 'sem-app') : 'sem-sony'}.png` });
   });
 }
+
+test('card 506: validar a conta Sony bloqueia a tela até a resposta, sem fechar no Esc', async ({ page }) => {
+  await mock(page);
+  await page.route('**/login/finish', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.fallback();
+  });
+  const dialog = await open(page);
+  await dialog.getByRole('button', { name: 'Iniciar login Sony' }).click();
+  await dialog.getByLabel('Cole a URL aqui e valide.').fill(REDIRECT);
+  await dialog.getByRole('button', { name: 'Validar e testar login' }).click();
+  const busy = page.getByRole('dialog', { name: 'Validando conta Sony' });
+  await expect(busy).toBeVisible();
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('Escape');
+  await expect(busy).toBeVisible();
+  await expect(busy).toBeHidden({ timeout: 15_000 });
+  await expect(dialog).toBeVisible();
+});
+
+test('card 506: "Testar novamente" bloqueia a tela e a janela de baixo mantém a largura', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  const { acc } = await mock(page);
+  acc.status = 'linked'; acc.sony_tested = true; acc.online_id = 'JogadorPS5';
+  await page.route('**/test', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.fallback();
+  });
+  const dialog = await open(page);
+  await dialog.getByRole('button', { name: /^Etapa 1/ }).click();
+  const retest = dialog.getByRole('button', { name: 'Testar novamente' });
+  await expect(retest).toBeVisible();
+  const width = async () => Math.round((await page.locator('dialog[open]').first().boundingBox())!.width);
+  const before = await width();
+  await retest.click();
+  const busy = page.getByRole('dialog', { name: 'Validando conta Sony' });
+  await expect(busy).toBeVisible();
+  expect(await width()).toBe(before);
+  await expect(busy).toBeHidden({ timeout: 15_000 });
+});

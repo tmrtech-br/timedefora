@@ -32,6 +32,7 @@ import { dateTime, moneyWithCents as money } from '@/lib/format';
 import InstalledGames, { linkState, type Inventory, type PendingInstalledGame } from '@/components/owner/InstalledGames';
 import InstalledGameRegisterModal from './InstalledGameRegisterModal';
 import { DataTable, DropdownActions, type DropdownActionItem, FIELD_LABELS, fromLocalInput, type GridSort, toLocalInput, useAction, useConfirm, FilterBar } from './common';
+import { BusyOverlay } from '@/components/busy/Busy';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
 function currentGames(c: { current_assignments?: { title: string }[]; current_assignment?: { title?: string } | null }) {
@@ -344,6 +345,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
   const [cloudOptionId, setCloudOptionId] = useState('');
   const [cloudConfirmed, setCloudConfirmed] = useState(false);
   const [discovering, setDiscovering] = useState(false);
+  const [linking, setLinking] = useState(false);
   const [cloudFocusSeq, setCloudFocusSeq] = useState(0);
   useEffect(() => { setCloudOptionId(''); setCloudConfirmed(false); }, [selectionContext]);
   const goToCloudBinding = () => {
@@ -404,6 +406,10 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
   const info = methods?.find((x) => x.method === m);
   const set = (k: string, v: unknown) => setCfg({ ...cfg, [k]: v });
   const save = () => run(async () => {
+    setLinking(true);
+    try { await saveConnection(); } finally { setLinking(false); }
+  }, 'Configuração salva. Execute os testes para validar novamente.');
+  const saveConnection = async () => {
     const body: Record<string, unknown> = { ...cfg, fps: Number(cfg.fps), bitrate_kbps: Number(cfg.bitrate_kbps), public_port: cfg.public_port ? Number(cfg.public_port) : null };
     if (body.method !== 'remote_play_chiaki' && body.method !== 'remote_play_native') body.network_route = 'lan';
     body.keep_awake_minutes = Number(body.keep_awake_minutes);
@@ -425,7 +431,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
     setCloudConfirmed(false);
     onChange();
     void warnUnpublished();
-  }, 'Configuração salva. Execute os testes para validar novamente.');
+  };
   const unlinkPsn = async () => {
     const confirmed = await sure({
       title: 'Desvincular conta PSN',
@@ -457,6 +463,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
     <div className="stack">
       {confirmation}
       {msg}
+      {/* Fora das seções: o assistente desmonta a seção inativa e o bloqueio sumiria junto. */}
+      <BusyOverlay active={linking} level={3} title="Salvando conexão" message="Salvando a conexão do console…" stalledHref={null} stalledMessage="O pedido continua em andamento. Recarregue a página e confira a conexão antes de tentar de novo." />
       {cloudBanner && (
         <Alert inline kind="warn">
           <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
