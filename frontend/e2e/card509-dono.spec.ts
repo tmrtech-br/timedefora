@@ -56,8 +56,8 @@ for (const [width, height] of [[390, 844], [820, 1180], [1440, 900]] as const) {
     const date = (await fields.locator('.date-input').boundingBox())!;
     const coupon = await couponBox(page);
     if (width >= 600) {
-      // Data e Cupom nas laterais, do mesmo tamanho, na linha da quantidade.
-      expect(Math.abs(date.width - coupon.width)).toBeLessThanOrEqual(2);
+      // Data estreita (QA do dono), na mesma linha da quantidade e do cupom.
+      expect(date.width).toBeLessThanOrEqual(152);
       expect(Math.abs(date.y - box.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(coupon.y - box.y)).toBeLessThanOrEqual(1);
     }
