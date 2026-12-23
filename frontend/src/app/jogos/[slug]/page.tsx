@@ -10,9 +10,9 @@ import PolicyConsent from '@/components/PolicyConsent';
 import Stars from '@/components/Stars';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 import PublicStreamCard from '@/components/PublicStreamCard';
-import { Alert, ErrorBox, Field, Skeleton, Switch } from '@/components/ui';
+import { Alert, Field, Skeleton, Switch } from '@/components/ui';
 import { toast } from '@/components/Toaster';
-import { ApiError, del, get, post, put } from '@/lib/api';
+import { ApiError, del, get, post, put, safeErrorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { dateTime, minutesLabel, moneyWithCents, time } from '@/lib/format';
@@ -162,7 +162,10 @@ export default function GamePage() {
     }
   }
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
-  if (error) return <ErrorBox error={error} onRetry={reload} />;
+  if (error && !g) return <div className="stack" style={{ justifyItems: 'start', alignItems: 'flex-start' }}>
+    <Alert kind="error" inline>{safeErrorMessage(error)}</Alert>
+    <button type="button" className="btn" onClick={reload}>Tentar novamente</button>
+  </div>;
   if (!g || g.slug !== slug && !!g.slug) return <div className="stack">
     {preview?.slug === slug && <section className="card stack">
       <h1 style={{ margin: 0 }}>{preview.title}</h1>
@@ -178,6 +181,7 @@ export default function GamePage() {
   const banner = g.banner_url && !failedArt.includes(g.banner_url) ? g.banner_url : null;
   return (
     <div className="stack">
+      {error && <Alert kind="warn" inline>Reconectando… a disponibilidade pode estar desatualizada.</Alert>}
       {g.is_demo && <Alert kind="warn">Jogo de demonstração: console e pagamento <b>simulados</b>. Exploração comercial ainda não autorizada.</Alert>}
       <div className={`game-top${g.coming_soon ? " game-top-full" : ""}`}>
       <section className={`game-hero${banner ? ' has-banner' : ''}`}

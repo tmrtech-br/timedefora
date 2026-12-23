@@ -16,3 +16,8 @@ test('C8: um modo padrão e só os campos dele', () => {
   assert.match(page(), /\{mode === 'queue' && <fieldset/);
   assert.match(page(), /\{mode === 'scheduled' && <fieldset/);
 });
+
+test('E2: falha passageira não apaga a página do jogo', () => {
+  assert.match(page(), /if \(error && !g\) return/);
+  assert.match(page(), /Reconectando/);
+});
