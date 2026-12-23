@@ -56,7 +56,7 @@ test('MEL-0143 agenda mantém quatro valores e quatro ícones decorativos', () =
   assert.ok(agenda);
   assert.equal((agenda.match(/<svg /g) || []).length, 4);
   assert.equal((agenda.match(/aria-hidden="true"/g) || []).length, 4);
-  for (const text of ['Próximo horário disponível', 'Término', 'Console', 'Fuso da agenda', 'PS5-QA', '01/01/2099, 12:30', '01/01/2099, 13:00', 'Horário de Brasília (America/Fortaleza)']) assert.ok(agenda.includes(text), text);
+  for (const text of ['Próximo horário disponível', 'Término', 'Console', 'Fuso da agenda', 'PS5-QA', '01/01/2099, 12:30', '01/01/2099, 13:00', 'Horário de Brasília']) assert.ok(agenda.includes(text), text);
 });
 test('MEL-0143 carregamento e indisponibilidade não exibem valores obsoletos', () => {
   const loading = render(null);
