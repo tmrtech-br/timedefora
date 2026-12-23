@@ -1,4 +1,4 @@
-"""Card 501: avisos em popup para admin e superadmin (incidente, reserva, console e jogo para aprovar).
+"""Card 501: avisos em popup para admin e superadmin (incidente, console e jogo para aprovar).
 
 O painel consulta a cada 30 s só o que apareceu depois do cursor da consulta anterior. É uma única
 ida ao banco (o parâmetro vem na mesma consulta) e, sem novidade, a resposta tem poucos bytes.
@@ -25,31 +25,33 @@ INCIDENT_KINDS = {'console_failure': 'Falha no console', 'stream_failure': 'Falh
                   'agent_offline': 'Agente desconectado', 'platform_delay': 'Atraso na plataforma', 'other': 'Ocorrência'}
 
 # Cada fonte só entra na consulta se a pessoa tiver o menu correspondente liberado.
-# Todas devolvem (kind, key, at, a, b), nesta ordem (os nomes vêm do alias da união), e recebem %(since)s.
+# Todas devolvem (kind, key, at, a, b, ref), nesta ordem (os nomes vêm do alias da união), e recebem %(since)s.
+# ref = parâmetro que faz a tela de destino abrir o item.
 SOURCES = {
     'sessoes': ["""
-        select 'incident', i.id::text, i.created_at, i.kind, c.name
+        select 'incident', i.id::text, i.created_at, i.kind, c.name, null::text
         from service_incidents i left join consoles c on c.id=i.console_id
         where i.created_at > %(since)s"""],
-    'reservas': ["""
-        select 'reservation', r.id::text, r.created_at, g.title, c.name
-        from reservations r join games g on g.id=r.game_id join consoles c on c.id=r.console_id
-        where r.created_at > %(since)s and r.rescheduled_from is null"""],
+    # Só o que o proprietário ENVIOU: período novo em console aprovado fica parado até ele enviar o console
+    # para análise; nesse envio sai o aviso do jogo (e o do console só quando não há jogo novo).
     'aprovacoes': ["""
         select 'console', c.id::text || ':' || extract(epoch from c.owner_submitted_at)::bigint,
-               c.owner_submitted_at, c.name, null::text
+               c.owner_submitted_at, c.name, null::text, 'console=' || c.id::text
         from consoles c
-        where c.owner_review_status='submitted' and c.deleted_at is null and c.owner_submitted_at > %(since)s""", """
-        select 'game', a.console_id::text || ':' || a.game_id::text, max(a.created_at), g.title, c.name
-        from console_game_assignments a
-        join consoles c on c.id=a.console_id join games g on g.id=a.game_id
-        where a.status='pending_review' and a.created_at > %(since)s and c.deleted_at is null and g.deleted_at is null
-        group by a.console_id, a.game_id, g.title, c.name""", """
-        select 'game', r.revision_id::text, r.submitted_at, g.title, c.name
+        where c.owner_review_status='submitted' and c.deleted_at is null and c.owner_submitted_at > %(since)s
+          and not exists (select 1 from console_game_assignments a where a.console_id=c.id and a.status='pending_review')""", """
+        select distinct 'game', c.id::text || ':' || g.id::text || ':' || extract(epoch from c.owner_submitted_at)::bigint,
+               c.owner_submitted_at, g.title, c.name, 'aba=games&console=' || c.id::text
+        from consoles c
+        join console_game_assignments a on a.console_id=c.id and a.status='pending_review'
+        join games g on g.id=a.game_id
+        where c.owner_review_status='submitted' and c.deleted_at is null and g.deleted_at is null
+          and c.owner_submitted_at > %(since)s""", """
+        select 'game', r.id::text || ':' || extract(epoch from r.submitted_at)::bigint, r.submitted_at, g.title, c.name, 'jogo=' || r.game_id::text
         from owner_game_revisions r join games g on g.id=r.game_id join consoles c on c.id=r.console_id
         where r.status='pending' and r.submitted_at > %(since)s and c.deleted_at is null and g.deleted_at is null""", """
         select 'game', s.console_id::text || ':' || s.game_id::text || ':' || extract(epoch from s.detection_submitted_at)::bigint,
-               s.detection_submitted_at, g.title, c.name
+               s.detection_submitted_at, g.title, c.name, 'reconhecimento=' || s.console_id::text
         from game_launch_scripts s join consoles c on c.id=s.console_id join games g on g.id=s.game_id
         where s.detection_submitted_at > %(since)s and s.detection_approved_at is null and s.title_id is not null
           and c.owner_user_id is not null and c.deleted_at is null and g.deleted_at is null"""],
@@ -59,14 +61,12 @@ SOURCES = {
 def _alert(row: dict) -> dict:
     kind, a, b = row['kind'], row['a'], row['b']
     if kind == 'incident':
-        title, link = 'Novo incidente', '/admin/sessoes'
+        title, link = 'Novo incidente', '/admin/sessoes#incidentes'
         text = INCIDENT_KINDS.get(a, 'Ocorrência') + (f' em {b}' if b else '')
-    elif kind == 'reservation':
-        title, link, text = 'Novo pedido de aluguel', '/admin/reservas', f'{a} em {b}'
     elif kind == 'console':
-        title, link, text = 'Console para aprovar', '/admin/aprovacoes', a
+        title, link, text = 'Console para aprovar', f'/admin/aprovacoes?{row["ref"]}', a
     else:
-        title, link, text = 'Jogo para aprovar', '/admin/aprovacoes', f'{a} em {b}'
+        title, link, text = 'Jogo para aprovar', f'/admin/aprovacoes?{row["ref"]}', f'{a} em {b}'
     return {'id': f'{kind}:{row["key"]}', 'kind': kind, 'title': title, 'text': text, 'link': link, 'at': row['at']}
 
 
@@ -81,7 +81,7 @@ def popup_alerts(since: AwareDatetime | None = Query(None), p: Principal = Depen
             if is_allowed(p.permissions, menu_key(section)):
                 parts.extend(queries)
     items = (f"""(select coalesce(jsonb_agg(x order by x."at"), '[]'::jsonb)
-                  from (select * from ({' union all '.join(parts)}) u(kind, "key", "at", a, b)
+                  from (select * from ({' union all '.join(parts)}) u(kind, "key", "at", a, b, ref)
                         order by "at" desc limit {LIMIT}) x)"""
              if parts else "'[]'::jsonb")
     with tx() as conn:

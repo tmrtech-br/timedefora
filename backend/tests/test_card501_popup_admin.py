@@ -7,7 +7,8 @@ from psycopg.types.json import Jsonb
 
 from app.core import timeutil
 from app.core.db import insert, one, tx
-from tests.conftest import Api, admin_api, login, make_user
+from tests.conftest import Api, admin_api, at, login, make_user, pay, reserve
+from test_owner_game_edits import editing, proposal  # noqa: F401 (fixture)
 
 URL = '/admin/popup-alerts'
 
@@ -19,27 +20,18 @@ def _feed(api, since):
 
 
 def _events(world, at):
-    """Um evento de cada tipo, como o sistema grava."""
+    """Incidente, console novo enviado para análise e alteração de jogo enviada."""
     console_id = world['console']['id']
     owner = make_user('dono_popup', roles=('client', 'owner'))
-    player = make_user('jogador_popup')
     with tx() as conn:
-        game_id = world['game']['id']
         incident = insert(conn, 'service_incidents', {'console_id': console_id, 'kind': 'agent_offline',
                                                       'description': 'x', 'created_at': at})
-        reservation = insert(conn, 'reservations', {
-            'code': 'POPUP1', 'user_id': player['id'], 'game_id': game_id, 'console_id': console_id, 'mode': 'scheduled',
-            'assignment_id': world['assignment']['id'], 'package_id': one(conn, 'select id from price_packages limit 1')['id'],
-            'minutes': 30, 'setup_minutes': 2, 'starts_at': at + timedelta(days=1), 'ends_at': at + timedelta(days=1, minutes=30),
-            'blocked_until': at + timedelta(days=1, minutes=32), 'status': 'pending_payment', 'price_cents': 1000,
-            'discount_cents': 0, 'total_cents': 1000, 'created_at': at})
         conn.execute("""update consoles set owner_user_id=%s, owner_review_status='submitted', owner_submitted_at=%s
                         where id=%s""", (owner['id'], at, console_id))
-        revision = uuid4()
-        conn.execute("""insert into owner_game_revisions(game_id, console_id, owner_user_id, revision_id, status,
-                        before_data, after_data, submitted_at) values (%s,%s,%s,%s,'pending',%s,%s,%s)""",
-                     (game_id, console_id, owner['id'], revision, Jsonb({}), Jsonb({}), at))
-    return incident, reservation, revision
+        revision = insert(conn, 'owner_game_revisions', {
+            'game_id': world['game']['id'], 'console_id': console_id, 'owner_user_id': owner['id'], 'revision_id': uuid4(),
+            'status': 'pending', 'before_data': Jsonb({}), 'after_data': Jsonb({}), 'submitted_at': at})
+    return incident, revision
 
 
 def test_so_admin_e_superadmin_veem(world):
@@ -59,35 +51,88 @@ def test_primeira_consulta_nao_despeja_historico(world):
     assert body['items'] == [] and body['now'] and body['sticky'] is False
 
 
-def test_quatro_tipos_com_texto_link_e_cursor(world):
+def test_tres_tipos_com_texto_link_e_cursor(world):
     before = timeutil.now()
-    incident, reservation, revision = _events(world, before + timedelta(seconds=1))
+    incident, revision = _events(world, before + timedelta(seconds=1))
     api, _ = admin_api('adm_popup', 'admin')
     timeutil.set_now(before + timedelta(seconds=30))
     items = {i['kind']: i for i in _feed(api, before)['items']}
-    assert set(items) == {'incident', 'reservation', 'console', 'game'}
+    assert set(items) == {'incident', 'console', 'game'}
     assert items['incident']['id'] == f"incident:{incident['id']}"
     assert items['incident']['text'].startswith('Agente desconectado em ')
-    assert items['incident']['link'] == '/admin/sessoes'
-    assert items['reservation']['id'] == f"reservation:{reservation['id']}"
-    assert items['reservation']['link'] == '/admin/reservas'
-    assert items['console']['link'] == items['game']['link'] == '/admin/aprovacoes'
-    assert items['game']['id'] == f'game:{revision}'
+    assert items['incident']['link'] == '/admin/sessoes#incidentes'
+    assert items['console']['link'] == f"/admin/aprovacoes?console={world['console']['id']}"
+    assert items['game']['link'] == f"/admin/aprovacoes?jogo={world['game']['id']}"
+    assert items['game']['id'].startswith(f"game:{revision['id']}:")
     # Passada a folga de 2 minutos, o cursor não traz de novo.
     timeutil.set_now(before + timedelta(minutes=10))
     assert _feed(api, before + timedelta(minutes=5))['items'] == []
 
 
-def test_jogo_novo_em_console_aprovado_vira_um_aviso_por_jogo(world):
+def test_reserva_nao_gera_aviso(world):
     before = timeutil.now()
+    freeze_at = at(2, 7, 30)
+    timeutil.set_now(freeze_at)
+    player = login(make_user('jogador_popup'))
+    booking = reserve(player, world, 30)
+    assert booking.status_code == 201, booking.text
+    api, _ = admin_api('adm_popup', 'admin')
+    assert _feed(api, before)['items'] == []
+    pay(player, booking.json()['id'])
+    assert _feed(api, before)['items'] == []
+
+
+def test_jogo_novo_em_console_aprovado_so_avisa_quando_o_dono_envia(world):
+    before = timeutil.now()
+    sent = before + timedelta(seconds=1)
+    owner = make_user('dono_popup', roles=('client', 'owner'))
+    console_id = world['console']['id']
     with tx() as conn:
-        window = one(conn, 'select id from console_game_assignments limit 1')
-        conn.execute("update console_game_assignments set status='pending_review', created_at=%s where id=%s",
-                     (before + timedelta(seconds=1), window['id']))
+        # O proprietário adicionou o período, mas ainda não apertou "Enviar alterações para análise".
+        conn.execute("""update consoles set owner_user_id=%s, owner_review_status='changes_pending', owner_approved_at=%s,
+                        owner_submitted_at=%s where id=%s""", (owner['id'], before, before - timedelta(days=9), console_id))
+        conn.execute("update console_game_assignments set status='pending_review' where id=%s", (world['assignment']['id'],))
+    api, _ = admin_api('adm_popup', 'admin')
+    assert _feed(api, before)['items'] == []
+    with tx() as conn:
+        conn.execute("update consoles set owner_review_status='submitted', owner_submitted_at=%s where id=%s",
+                     (sent, console_id))
+    timeutil.set_now(before + timedelta(seconds=30))
+    items = _feed(api, before)['items']
+    assert [i['kind'] for i in items] == ['game']   # um aviso só: não repete como "console"
+    assert items[0]['text'].startswith('GTA VI em ')
+    assert items[0]['link'] == f'/admin/aprovacoes?aba=games&console={console_id}'
+
+
+def test_editar_de_novo_uma_alteracao_pendente_nao_avisa_outra_vez(editing):
+    owner_api, _, path = editing
+    before = timeutil.now()
+    timeutil.set_now(before + timedelta(seconds=1))
+    assert owner_api.patch(path, json=proposal()).status_code == 200
+    api, _ = admin_api('adm_popup', 'admin')
+    first = [i['id'] for i in _feed(api, before)['items']]
+    assert len(first) == 1
+    timeutil.set_now(before + timedelta(minutes=1))
+    assert owner_api.patch(path, json=proposal(description='Outra revisão')).status_code == 200
+    assert [i['id'] for i in _feed(api, before)['items']] == first
+
+
+def test_reenviar_deteccao_nao_repete_o_jogo_ja_avisado(editing, world):
+    owner_api, _, _ = editing
+    before = timeutil.now()
+    console_id = world['console']['id']
+    with tx() as conn:
+        insert(conn, 'game_launch_scripts', {'console_id': console_id, 'game_id': world['game']['id'], 'title_id': 'PPSA12345'})
+    submit = f'/owner/consoles/{console_id}/launch-scripts/submit'
+    timeutil.set_now(before + timedelta(seconds=1))
+    assert owner_api.post(submit).status_code == 200
     api, _ = admin_api('adm_popup', 'admin')
     items = _feed(api, before)['items']
-    assert [i['kind'] for i in items] == ['game']
-    assert items[0]['link'] == '/admin/aprovacoes'
+    assert [i['link'] for i in items] == [f'/admin/aprovacoes?reconhecimento={console_id}']
+    first = [i['id'] for i in items]
+    timeutil.set_now(before + timedelta(minutes=1))
+    assert owner_api.post(submit).status_code == 200
+    assert [i['id'] for i in _feed(api, before)['items']] == first
 
 
 def test_menu_bloqueado_nao_recebe_aquele_tipo(world):
@@ -96,7 +141,7 @@ def test_menu_bloqueado_nao_recebe_aquele_tipo(world):
     api, user = admin_api('adm_popup', 'admin')
     with tx() as conn:
         conn.execute('insert into user_permissions(user_id, overrides) values (%s,%s)',
-                     (user['id'], Jsonb({'menu:sessoes': False, 'menu:reservas': False})))
+                     (user['id'], Jsonb({'menu:sessoes': False})))
     assert {i['kind'] for i in _feed(api, before)['items']} == {'console', 'game'}
 
 

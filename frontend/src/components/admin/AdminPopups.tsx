@@ -15,6 +15,8 @@ const VISIBLE = 4;       // empilhados na tela
 const QUEUE_MAX = 20;    // os mais antigos saem da fila
 const SEEN_MAX = 200;
 
+const ACTIONS: Record<string, string> = { incident: 'Ver incidente', console: 'Analisar console', game: 'Analisar jogo' };
+
 const storageKey = (userId: string) => `lp_admin_popups:${userId}`;
 const EMPTY: Store = { since: '', sticky: false, seen: [], queue: [] };
 
@@ -43,7 +45,7 @@ function Popup({ item, sticky, onClose }: { item: Item; sticky: boolean; onClose
       <div className={styles.content}>
         <b>{item.title}</b>
         <span>{item.text}</span>
-        <Link className="link-purple" href={item.link} onClick={() => onClose(item.id)}>Abrir</Link>
+        <Link className={`btn sm primary ${styles.action}`} href={item.link} onClick={() => onClose(item.id)}>{ACTIONS[item.kind] ?? 'Abrir'}</Link>
       </div>
       <button type="button" className={styles.close} aria-label={`Fechar aviso: ${item.title}`} onClick={() => onClose(item.id)}>
         <X size={16} aria-hidden />

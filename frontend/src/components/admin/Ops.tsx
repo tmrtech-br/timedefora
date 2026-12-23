@@ -200,6 +200,11 @@ export function Sessions() {
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
   const [i, setI] = useState({ description: '', kind: 'other', reservationId: '' });
+  // Botão "Ver incidente" do popup (card 501): a seção fica abaixo das sessões, que carregam depois.
+  const sessionsLoaded = !!s.data;
+  useEffect(() => {
+    if (sessionsLoaded && window.location.hash === '#incidentes') document.getElementById('incidentes')?.scrollIntoView();
+  }, [sessionsLoaded]);
   const [res, setRes] = useState<{ id: string; label: string; compensation: string; notes: string; ownerRental: boolean; fault: string; ownerCents: string } | null>(null);
   const [confirm, confirmDialog] = useConfirm();
   return (
@@ -219,7 +224,7 @@ export function Sessions() {
           } },
         ]} />]]} /></section>
       {askDialog}
-      <section className="card stack"><h2>Incidentes</h2>
+      <section className="card stack" id="incidentes"><h2>Incidentes</h2>
         <div className="row"><select className="btn" aria-label="Tipo de incidente" value={i.kind} onChange={(e) => setI({ ...i, kind: e.target.value })}><option value="console_failure">Falha de console</option><option value="stream_failure">Falha de stream</option><option value="agent_offline">Agente offline</option><option value="platform_delay">Atraso da plataforma</option><option value="other">Outro</option></select>
           <select className="btn" aria-label="Reserva afetada" value={i.reservationId} onChange={(e) => setI({ ...i, reservationId: e.target.value })}>
             <option value="">Sem reserva associada</option>
