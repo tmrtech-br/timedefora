@@ -28,3 +28,22 @@ test('com pagamentos reais ligados não há aviso de teste', async ({ page }) =>
   await expect(page.locator('footer')).toBeVisible();
   await expect(page.getByText(/modo de teste/)).toHaveCount(0);
 });
+
+test('a faixa não empurra a página quando a resposta chega', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await mock(page, true);
+  const health = Promise.withResolvers<void>();
+  await page.route('**/api/health', async (route) => {
+    await health.promise;
+    await route.fulfill({ json: { status: 'ok', database: true, payments_simulated: true } });
+  });
+  await page.goto('/como-funciona');
+  const title = page.getByRole('heading', { level: 1 });
+  await expect(title).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const before = (await title.boundingBox())!.y;
+  await expect(page.getByText(/modo de teste/)).toBeHidden();
+  health.resolve();
+  await expect(page.getByText(/modo de teste/)).toBeVisible();
+  expect((await title.boundingBox())!.y).toBe(before);
+});

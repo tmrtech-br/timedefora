@@ -8,6 +8,7 @@ import { get } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import LogoIcon from './LogoIcon';
 import HomeLoading from './HomeLoading';
+import TestModeNotice from './TestModeNotice';
 import { Alert } from './ui';
 import styles from './MaintenanceGate.module.css';
 
@@ -78,6 +79,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
         <span className="icon-btn mobile-toggle" aria-hidden="true" />
         <span className="logo" aria-hidden="true"><LogoIcon /><span className="logo-text">timedefora</span></span>
       </header>
+      <TestModeNotice />
       <div className="shell">
         <aside className="sidebar" aria-hidden="true" />
         <div className="main"><main className="content"><HomeLoading label="Verificando disponibilidade…" /></main></div>

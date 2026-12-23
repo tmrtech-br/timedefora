@@ -243,6 +243,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 
 /* ---------- Rodape e faixa de aluguel ---------- */
 .test-mode { margin: 0; padding: 6px 16px; border-bottom: 1px solid #6b5320; background: #33270f; color: #ffd98a; font-size: 13px; text-align: center; }
+.test-mode.pending { visibility: hidden; }
 html:has(.play-area) .test-mode { display: none; }
 /* No celular o "Cadastrar" continua no cabeçalho; os ícones saem para caber. */
 @media (max-width: 760px) {
