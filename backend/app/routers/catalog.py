@@ -108,7 +108,8 @@ def games(q: str = '', platform: str = '', genre: str = '', availability: str = 
     if max_price_cents is not None:
         cards = [c for c in cards if c['starting_price_cents'] is not None and c['starting_price_cents'] <= max_price_cents]
     key = {'popularity': lambda c: (-pop.get(c['id'], 0), c['title']), 'title': lambda c: c['title'],
-           'price': lambda c: (c['starting_price_cents'] is None, c['starting_price_cents'] or 0),
+           # A tela mostra preço por minuto (card 500, C6): a ordem usa o mesmo número.
+           'price': lambda c: (c['price_per_minute_cents'] is None, c['price_per_minute_cents'] or 0),
            'release': lambda c: c['release_date'] or ''}[sort]
     cards.sort(key=key, reverse=(sort == 'release'))
     if sort == 'popularity':
