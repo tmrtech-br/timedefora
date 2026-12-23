@@ -57,9 +57,8 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
 
   if (done) return <Alert kind="ok">{done}</Alert>;
   return (
-    <section className="card stack recovery-panel" aria-labelledby="t-recovery">
-      <h2 id="t-recovery">Tivemos um problema técnico. Como prefere seguir?</h2>
-      <p className="small muted" style={{ margin: 0 }}>A falha foi da plataforma: você não paga nada a mais.
+    <section className="stack recovery-panel" aria-label="Remarcar ou receber estorno">
+      <p className="small muted" style={{ margin: 0 }}>Falha da plataforma: você não paga nada a mais.
         {opts && (opts.minutes > 0 ? ` Você tem ${opts.minutes} min de crédito em ${gameTitle}.`
           : ' Um estorno já comprometeu parte do crédito. Você pode solicitar o saldo restante em dinheiro.')}</p>
       {err && <Alert kind="error">{err}</Alert>}
@@ -74,7 +73,7 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
               <span>Remarcar {g.title}: {dateTime(g.starts_at)} ({opts.minutes} min, {g.console})</span>
             </button>))}
           {opts.refund_cents > 0 && <button className="btn" disabled={busy} onClick={refund}>
-            <Undo2 size={16} aria-hidden /><span>Prefiro o estorno de {money(opts.refund_cents)} via Pix</span></button>}
+            <Undo2 size={16} aria-hidden /><span>Receber estorno de {money(opts.refund_cents)} via Pix</span></button>}
         </div>
       </>}
     </section>

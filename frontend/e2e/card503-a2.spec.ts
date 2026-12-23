@@ -108,3 +108,44 @@ for (const [who, roles, affected, rates, sees] of cases) {
     await expect(dialog).not.toContainText('Sem pagamento aprovado');
   });
 }
+
+// Admin com o Financeiro desabilitado: a tela esconde o que é dinheiro, mesmo enquanto a API antiga ainda envia.
+const coupon = { id: 'cp-1', code: 'DEZ', description: '', discount_type: 'fixed', discount_value: 500, max_redemptions: null, per_user_limit: 1, min_minutes: null, game_id: null, valid_from: null, valid_until: null, active: true, used: 0, pending: 0, state: 'active' };
+const pack = { id: 'pk-1', name: 'Meia hora', minutes: 30, price_cents: 1500, active: true };
+const session = (overrides: Record<string, boolean>) => makeUserSession(['admin'], { permission_overrides: overrides });
+
+for (const [who, overrides, sees] of [['com Financeiro', {}, true], ['sem Financeiro', { 'menu:financeiro': false }, false]] as const) {
+  test(`A2 pacotes, cupons e menu (admin ${who})`, async ({ page }) => {
+    await installMockApi(page, session(overrides), async ({ route, path }) => {
+      const data: Record<string, unknown> = { '/admin/packages/owner-rates': sees ? full : hidden, '/admin/packages': [pack], '/admin/coupons': [coupon] };
+      const key = Object.keys(data).find((k) => path.endsWith(k));
+      if (!key) return false;
+      await route.fulfill({ json: data[key] });
+      return true;
+    });
+    await page.goto('/admin/precos');
+    await expect(page.getByRole('cell', { name: 'Meia hora', exact: true })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'DEZ', exact: true })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'Preço', exact: true })).toHaveCount(sees ? 1 : 0);
+    await expect(page.getByRole('columnheader', { name: 'Desconto' })).toHaveCount(sees ? 1 : 0);
+    await expect(page.getByRole('button', { name: 'Financeiro', exact: true })).toHaveCount(sees ? 1 : 0);
+    await page.goto('/admin/repasses');
+    if (!sees) await expect(page.getByText('Você não tem acesso a esta seção.')).toBeVisible();
+  });
+}
+
+// Aprovação: sem o Financeiro a tarifa existe, mas o valor fica oculto (nunca "Sem tarifa").
+const review = { id: 'rev-1', code: 'PS5-09', name: 'Sala do parceiro', model: null, location: null, description: null, is_published: true, platform_code: 'PS5', status: 'submitted', notes: null, submitted_at: '2026-12-20T10:00:00Z', approved_at: '2026-12-01T10:00:00Z', pending: {}, agent_id: null, agent_name: null, owner_username: 'parceiro', owner_email: 'parceiro@teste.local', owner_name: 'Parceiro', psn_label: null, psn_online_id: null, psn_status: null, current_method: null, current_route: null, current_resolution: null, current_fps: null, current_bitrate: null, validated_at: null, hours: [], windows: [], cloud_binding: null, min_minutes: 10, max_minutes: 60, paused: false };
+
+test('A2 aprovação (admin sem Financeiro): valor oculto', async ({ page }) => {
+  await installMockApi(page, session({ 'menu:financeiro': false }), async ({ route, path }) => {
+    const data: Record<string, unknown> = { '/admin/owner-reviews': [review], '/admin/owner-reviews/detections': [], '/admin/owner-reviews/game-changes': [], '/admin/owner-reviews/agent-pending': { consoles: [], released_agents: 0 }, '/admin/agents': [] };
+    const key = Object.keys(data).find((k) => path.endsWith(k));
+    if (!key) return false;
+    await route.fulfill({ json: data[key] });
+    return true;
+  });
+  await page.goto('/admin/aprovacoes?console=rev-1');
+  await expect(page.getByText(/Valor oculto · 10 a 60 min/).first()).toBeVisible();
+  await expect(page.getByText('Sem tarifa')).toHaveCount(0);
+});

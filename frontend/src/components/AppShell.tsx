@@ -24,10 +24,6 @@ const SIDE_MAIN = [
   { href: '/minhas-filas', label: 'Minhas filas', icon: ListOrdered },
   { href: '/sessoes', label: 'Sessões', icon: CirclePlay },
 ];
-const SIDE_ACCOUNT = [
-  { href: '/perfil', label: 'Perfil', icon: UserRound },
-  { href: '/configuracoes', label: 'Configurações', icon: Settings },
-];
 
 function isActive(path: string, href: string, also: string[] = []) {
   if (also.includes(path)) return true;
@@ -110,23 +106,28 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
       <nav id="player-sections" className="side-links">
         <div className="mobile-only">{TOP.filter((t) => t.href !== '/jogos').map(link)}{!me && link({ href: '/cadastrar', label: 'Cadastrar', icon: UserRoundPlus })}<div className="side-divider" /></div>
         {SIDE_MAIN.map(link)}
+        {me && link({ href: AVAILABLE, label: 'Disponíveis', icon: Zap })}
         <div className="side-divider" />
-        {SIDE_ACCOUNT.map(link)}
-        {features?.controls_menu_enabled && link({ href: '/controles', label: 'Teclado e mouse', icon: Keyboard })}
+        {link({ href: '/perfil', label: 'Perfil', icon: UserRound })}
         {me && (
-          <div className="side-extra">
-            <div className="side-divider" />
-            {link({ href: AVAILABLE, label: 'Disponíveis', icon: Zap })}
+          <>
             {link({ href: '/pagamentos', label: 'Pagamentos', icon: Receipt })}
             {isStaff(me) && link({ href: '/admin', label: 'Painel administrativo', icon: ShieldHalf })}
             {(me.roles.includes('owner') || me.roles.includes('superadmin')) ? link({ href: '/proprietario', label: 'Portal do proprietário', icon: Monitor })
               : !isStaff(me) && link({ href: '/alugue-seu-console', label: 'Alugue seu console', icon: BadgeDollarSign })}
+          </>
+        )}
+        <div className="side-bottom">
+          <div className="side-divider" />
+          {link({ href: '/configuracoes', label: 'Configurações', icon: Settings })}
+          {features?.controls_menu_enabled && link({ href: '/controles', label: 'Teclado e mouse', icon: Keyboard })}
+          {me && (
             <a href="#sair" aria-label="Sair" title={collapsed ? 'Sair' : undefined}
               onClick={async (e) => { e.preventDefault(); await logout(); onNavigate(); router.push('/'); }}>
               <LogOut aria-hidden /><span className="sidebar-label">Sair</span>
             </a>
-          </div>
-        )}
+          )}
+        </div>
       </nav>
       <button className="btn sm sidebar-toggle sidebar-toggle-bottom" type="button" aria-controls="player-sections" aria-expanded={!collapsed}
         aria-label={collapsed ? 'Expandir menu principal' : 'Recolher menu principal'}

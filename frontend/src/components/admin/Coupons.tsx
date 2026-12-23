@@ -4,6 +4,7 @@ import { Field, Modal, Switch } from '@/components/ui';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
+import { useSeesMoney } from '@/lib/useSeesMoney';
 import DateTimeField, { isLocalDateTime } from './DateTimeField';
 import { DataTable, DropdownActions, fromLocalInput, NewRecord, nowLocalInput, toLocalInput, useAction, useDelete } from './common';
 
@@ -104,6 +105,7 @@ export function useNewCoupon(onCreated: (row: Coupon) => void, streamerId?: stri
 export default function Coupons({ games }: { games: { id: string; title: string }[] | null }) {
   const cp = useApi<Coupon[]>('/admin/coupons');
   const deletion = useDelete();
+  const seesMoney = useSeesMoney();
   const page = useAction();
   // Erros aparecem dentro da janela aberta, não atrás dela; cada janela tem os seus.
   const editing = useAction();
@@ -144,7 +146,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
       <DataTable limit={5} rows={cp.data} error={cp.error?.message} cols={[
         ['Código', (r) => <><strong>{r.code}</strong>{r.description && <div className="small muted">{r.description}</div>}</>],
         ['Status', (r) => <span className={`pill ${stateOf(r).tone}`} title={stateOf(r).hint}>{stateOf(r).label}</span>],
-        ['Desconto', (r) => discount(r)],
+        ...(seesMoney ? [['Desconto', (r: Coupon) => discount(r)] as [string, (r: Coupon) => React.ReactNode]] : []),
         ['Usos', (r) => <>{r.used}/{r.max_redemptions ?? '∞'}{r.pending > 0 && <div className="small muted">+{r.pending} aguardando pagamento</div>}</>],
         ['Por usuário', (r) => r.per_user_limit],
         ['Validade', (r) => dateTime(r.valid_until)],
@@ -156,7 +158,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
       ]} />
       {edit && <Modal compact title={`Editar cupom ${edit.coupon.code}`} onClose={() => setEdit(null)}><div className="stack">
         {editing.msg}
-        <p className="small muted">{discount(edit.coupon)} de desconto · {game(edit.coupon.game_id)}{edit.coupon.min_minutes ? ` · mínimo de ${edit.coupon.min_minutes} min` : ''}. Código, desconto e jogo não mudam: para outro desconto, crie um novo cupom. Reservas já feitas mantêm o preço.</p>
+        <p className="small muted">{seesMoney && <>{discount(edit.coupon)} de desconto · </>}{game(edit.coupon.game_id)}{edit.coupon.min_minutes ? ` · mínimo de ${edit.coupon.min_minutes} min` : ''}. Código, desconto e jogo não mudam: para outro desconto, crie um novo cupom. Reservas já feitas mantêm o preço.</p>
         <Switch label="Cupom ativado" checked={edit.active} onChange={(active) => setEdit({ ...edit, active })} />
         <LimitFields form={edit} onChange={setEdit} perUserLocked={!edit.coupon.state} errors={limitErrors(edit, edit.valid_until !== toLocalInput(edit.coupon.valid_until))} />
         <button className="btn primary" disabled={editing.busy} aria-busy={editing.busy} onClick={save}>{editing.busy ? 'Salvando…' : 'Salvar alterações'}</button>

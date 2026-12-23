@@ -1,24 +1,49 @@
-﻿.scroll { --reservation-height: 132px; --reservation-gap: 10px; }
+.scroll { --reservation-height: 156px; --reservation-gap: 12px; }
 .scroll[data-scrollable='true'] {
   max-height: calc(5 * var(--reservation-height) + 4 * var(--reservation-gap));
   overflow-y: auto;
   padding-inline-end: 4px;
 }
 .list { display: grid; grid-auto-rows: minmax(var(--reservation-height), auto); gap: var(--reservation-gap); list-style: none; margin: 0; padding: 0; }
-.reservation { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
-.summary { display: grid; gap: 4px; min-width: 0; }
-.title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.title h2 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.title span { flex: none; }
-.estimate { font-size: 13.5px; font-weight: 600; }
-.console { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.actions { display: flex; gap: 8px; flex: none; }
+
+/* Card 505: posição em destaque à esquerda, nome e estado no alto, estimativa e dados abaixo. */
+.reservation {
+  --tone: var(--purple);
+  display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; grid-template-areas: 'position head actions' 'position summary actions';
+  align-content: center; align-items: center; gap: 8px 18px; min-width: 0;
+}
+.reservation[data-state='playing'] { --tone: var(--green); border-color: color-mix(in srgb, var(--green) 45%, var(--line)); }
+.reservation[data-state='next'] { --tone: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); }
+.position {
+  grid-area: position; align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  border-radius: var(--radius); background: color-mix(in srgb, var(--tone) 14%, var(--panel)); color: var(--tone); text-align: center;
+}
+.position span { font-size: 12px; font-weight: 600; color: var(--muted); }
+.position strong { font-size: 36px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.head { grid-area: head; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; align-self: end; }
+.head h2 { margin: 0; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.head span { flex: none; }
+.summary { grid-area: summary; display: grid; gap: 8px; min-width: 0; align-self: start; }
+.estimate { display: flex; align-items: flex-start; gap: 8px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.estimate svg { flex: none; margin-top: 3px; color: var(--tone); }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; margin: 0; padding: 0; font-size: 13px; color: var(--muted); }
+.meta li { display: flex; align-items: flex-start; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.meta svg { flex: none; margin-top: 2px; }
+.actions { grid-area: actions; display: flex; flex-direction: column; gap: 8px; min-width: 180px; }
+
+@media (max-width: 1100px) {
+  .scroll { --reservation-height: 214px; }
+  .reservation { grid-template-columns: 76px minmax(0, 1fr); grid-template-areas: 'position head' 'position summary' 'actions actions'; gap: 8px 12px; }
+  .actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
+}
 
 @media (max-width: 760px) {
-  .scroll { --reservation-height: 168px; }
-  .reservation { flex-direction: column; align-items: stretch; justify-content: center; gap: 8px; padding: 10px; }
-  .actions { flex-wrap: wrap; }
-  .title { align-items: flex-start; }
-  .title h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-  .actions :global(.btn) { min-height: 32px; height: auto; padding-inline: 9px; font-size: .77rem; }
+  .scroll { --reservation-height: 252px; }
+  .reservation { grid-template-columns: 64px minmax(0, 1fr); grid-template-areas: 'position head' 'summary summary' 'actions actions'; padding: 12px; }
+  .position { min-height: 64px; }
+  .position strong { font-size: 28px; }
+  .head { align-self: center; }
+  .head h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+  .actions { min-width: 0; }
+  .actions :global(.btn) { flex: 1 1 130px; min-height: 44px; height: auto; padding-inline: 9px; }
 }
