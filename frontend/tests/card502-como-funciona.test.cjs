@@ -19,3 +19,8 @@ test('R3: prazo de cancelamento resumido', () => {
   assert.match(page(), /pelo menos 120 minutos de antecedência/);
   assert.match(page(), /reembolso integral/);
 });
+
+test('R4: seção de aparelhos enxuta', () => {
+  assert.doesNotMatch(page(), /DeviceArt|DEVICES/);
+  assert.match(page(), /Jogue onde quiser/);
+});

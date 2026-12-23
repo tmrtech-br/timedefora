@@ -373,7 +373,6 @@ html:has(.play-area) .test-mode { display: none; }
 .receipt p { margin: 0; }
 .receipt .page-header { margin-bottom: 4px; }
 .receipt .btn { align-self: flex-start; }
-.justify-text [aria-labelledby="t-devices"] :is(p, li) { text-align: center; }
 
 /* Card 504 (pedido do dono): o guia "Como o console deve ficar" continua justificado. */
 .csg.justify-text :is(p, li, dd) { text-align: justify; hyphens: auto; }

@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { ArrowRight, BadgeCheck, CalendarClock, CreditCard, Gamepad2, Headphones, Hourglass, PiggyBank, Plug, Search, ShieldCheck, TimerReset, Users, Wallet, Wrench, Zap } from 'lucide-react';
-import { GamepadArt, PcArt, PhoneArt } from '@/components/DeviceArt';
 import { PageHeader } from '@/components/ui';
 import s from './page.module.css';
 
@@ -31,12 +30,6 @@ const OWNER_BENEFITS = [
   { icon: CalendarClock, text: 'Você escolhe dias, horários, jogos e preço' },
   { icon: Zap, text: 'Repasse por Pix pela equipe, com acompanhamento no portal' },
   { icon: Headphones, text: 'Vendas, cobranças, reembolsos e suporte com a timedefora' },
-];
-
-const DEVICES = [
-  { Art: PcArt, title: 'PC e notebook', text: 'Teclado e mouse, com teclas personalizáveis.' },
-  { Art: GamepadArt, title: 'Controle', text: 'USB ou Bluetooth, direto no navegador.' },
-  { Art: PhoneArt, title: 'Celular', text: 'Controles na tela ou controle Bluetooth.' },
 ];
 
 const RULES = [
@@ -77,9 +70,7 @@ export default function Page() {
 
       <section aria-labelledby="t-devices">
         <h2 id="t-devices" className={s.sectionTitle}>Jogue onde quiser</h2>
-        <ul className={s.devices}>
-          {DEVICES.map(({ Art, title, text }) => <li key={title}><Art /><h3>{title}</h3><p>{text}</p></li>)}
-        </ul>
+        <p className={s.devices}>No PC ou notebook com teclado e mouse (teclas personalizáveis), com controle USB ou Bluetooth direto no navegador, ou no celular com controles na tela.</p>
       </section>
 
       <section className="how-owner" aria-labelledby="t-owner">
