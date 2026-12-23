@@ -1161,6 +1161,14 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .tg-stick { position: relative; width: clamp(64px, 21dvh, 108px); aspect-ratio: 1; border-radius: 50%;
   border: 1.5px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .08); display: grid; place-items: center; touch-action: none; flex-shrink: 0; }
 .tg-knob { width: 46%; aspect-ratio: 1; border-radius: 50%; background: rgba(255, 255, 255, .32); border: 1.5px solid rgba(255, 255, 255, .85); pointer-events: none; }
+.tg-stick-locked { border: 3px solid #c790fc; background: rgba(177, 60, 255, .22); box-shadow: 0 0 18px rgba(177, 60, 255, .8), inset 0 0 14px rgba(177, 60, 255, .5); }
+.tg-stick-locked .tg-knob { background: rgba(177, 60, 255, .85); border-color: #fff; }
+.tg-lock-badge { position: absolute; bottom: calc(100% + 6px); display: flex; align-items: center; gap: 4px; white-space: nowrap;
+  padding: 3px 9px; border-radius: 999px; background: var(--purple2); border: 1px solid #fff; color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .4px; text-transform: uppercase; pointer-events: none; }
+/* Alinhado pela borda de fora: centrado, o selo cortava na lateral da tela em pé. */
+.tg-stick-left .tg-lock-badge { left: 0; }
+.tg-stick-right .tg-lock-badge { right: 0; }
+.tg-lock-badge:empty { padding: 0; border: 0; }
 .tg-l3r3-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; touch-action: none; }
 .tg-l3r3 { min-width: 44px; min-height: 44px; width: 44px; height: 44px; border-radius: 50%; font-size: 12px; letter-spacing: .3px; }
 .tg-l3r3-mode { min-width: 34px; height: 18px; padding: 0 6px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .35);
@@ -1807,3 +1815,12 @@ body > .toaster { --notice-top: max(calc(var(--header-h) + 12px + env(safe-area-
   .play-rail { align-self: stretch; }
   .play-rail-button.end { margin-left: auto; }
 }
+
+/* Card 514: escolha de L3/R3 (engrenagem do controle e /controles). */
+.l3r3-picker { display: grid; gap: 8px; margin: 0 0 10px; padding: 0; border: 0; min-width: 0; }
+.l3r3-picker legend { font-weight: 700; margin-bottom: 8px; padding: 0; }
+.l3r3-picker label { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 9px 10px; border-radius: 12px; border: 1.5px solid var(--line); cursor: pointer; }
+.l3r3-picker label.on { border-color: var(--purple); background: rgba(112, 69, 194, .35); }
+.l3r3-picker input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--purple2); }
+.l3r3-picker label small { display: block; color: var(--muted); }
+.l3r3-note { color: var(--muted); }

@@ -155,7 +155,7 @@ export default function KeyBindingsEditor() {
     <section className="card stack" id="controles">
       <div className="spread"><h2 style={{ margin: 0 }}>Mapeamento dos controles</h2>
         {bindings.custom ? <span className="pill purple">personalizado</span> : <span className="pill">padrão do site</span>}</div>
-      <p className={styles.notice}>Vale para teclado e mouse no computador. No celular e com controle, não é preciso configurar nada.</p>
+      <p className={styles.notice}>Vale para teclado e mouse no computador. No celular, a única opção é como apertar L3 e R3; com controle, não é preciso configurar nada.</p>
       <p className="small muted" style={{ margin: 0 }}>Clique numa ação e pressione a tecla (ou o botão do mouse) que quer usar. Se a tecla já estiver em outra ação, as duas trocam de lugar.
         Vale para todas as suas sessões. LS é o analógico esquerdo e RS o direito; a seta indica a direção.</p>
       {!loaded ? <div className="skeleton" style={{ height: 160 }} /> : (
@@ -163,7 +163,7 @@ export default function KeyBindingsEditor() {
           {groups.map((g) => (
             <Fragment key={g}>
               <Group {...group(g)}>
-                {g === 'Gatilhos' && <p className="small dim" style={{ margin: 0 }}>L3 e R3 são o clique de apertar os analógicos (esquerdo e direito). No celular, usam os botões L3 e R3 ao lado dos analógicos.</p>}
+                {g === 'Gatilhos' && <p className="small dim" style={{ margin: 0 }}>L3 e R3 são o clique de apertar os analógicos (esquerdo e direito). No celular, use dois toques no analógico ou os botões L3 e R3 (opção do controle na tela).</p>}
                 {ACTIONS.filter((a) => a.group === g).map((a) => (
                   <div key={a.id} className="kb-row">
                     <span>{a.sym !== a.label && <><b className="kb-sym" data-action={a.id} aria-hidden>{a.sym}</b> </>}{shortLabel(a.label)}</span>

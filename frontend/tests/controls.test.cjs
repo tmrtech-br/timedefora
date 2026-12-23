@@ -290,8 +290,10 @@ function touch() {
   const jsx = (type, props) => ({ type, props });
   const module = load('components/TouchGamepad.tsx', { window, navigator: {}, Event }, {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx },
-    'lucide-react': { Mic: () => null, MicOff: () => null, X: () => null, HelpCircle: () => null },
+    'lucide-react': { Mic: () => null, MicOff: () => null, X: () => null, HelpCircle: () => null, Lock: () => null, Settings: () => null },
     '@/lib/stick-curve': load('lib/stick-curve.ts'),
+    '@/lib/touch-prefs': { ...load('lib/touch-prefs.ts', {}, { react }), useL3R3Input: () => 'doubletap' },
+    '@/components/L3R3Picker': { default: () => null },
   });
   const sent = [];
   const send = c => sent.push(c);

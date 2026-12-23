@@ -30,6 +30,7 @@ async function setupPlayerMocks(
 
   await page.addInitScript(() => {
     sessionStorage.setItem('lp_input_fastload', 'fake-token');
+    localStorage.setItem('tg-l3r3-input', 'buttons'); // card 514: botão L3 só existe no modo A
     Object.defineProperty(HTMLHtmlElement.prototype, 'requestFullscreen', { value: undefined, configurable: true });
     Object.defineProperty(window, 'RTCPeerConnection', {
       value: class {
