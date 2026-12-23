@@ -1,8 +1,9 @@
 'use client';
-import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ChevronDown, RotateCcw, Save } from 'lucide-react';
 import { toast } from '@/components/Toaster';
+import { useConfirm } from '@/components/admin/common';
 import { ApiError } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
 import { ACTIONS, type Action, type Bindings, DEFAULT_KEYS, RESERVED, SESSION_SHORTCUTS, codeLabel, useBindings } from '@/lib/keymap';
@@ -71,6 +72,29 @@ export default function KeyBindingsEditor() {
   useEffect(() => { if (loaded) { setKeys(bindings.keys); setLook(bindings.mouse_look); setSens(bindings.mouse_sensitivity); setStats(bindings.show_stream_stats); } }, [loaded, bindings]);
   const dirty = useMemo(() => JSON.stringify([keys, look, sens, stats]) !==
     JSON.stringify([bindings.keys, bindings.mouse_look, bindings.mouse_sensitivity, bindings.show_stream_stats]), [keys, look, sens, stats, bindings]);
+
+  const [confirm, confirmDialog] = useConfirm();
+  // Mudança não salva: o navegador avisa ao fechar ou recarregar; nos links do site, a janela do próprio site.
+  const ask = useRef(confirm);
+  ask.current = confirm;
+  useEffect(() => {
+    if (!dirty) return;
+    let leaving = false;
+    const onUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    const onClick = (e: MouseEvent) => {
+      const link = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (leaving || !link || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || link.target === '_blank') return;
+      const href = link.getAttribute('href') || '';
+      const url = new URL(link.href, window.location.href);
+      if (url.origin !== window.location.origin || (href !== '#sair' && url.pathname === window.location.pathname)) return;
+      e.preventDefault(); e.stopPropagation();
+      void ask.current({ title: 'Sair sem salvar?', message: 'As mudanças nos controles ainda não foram salvas.', confirm: 'Sair sem salvar', danger: true, compact: true })
+        .then((ok) => { if (ok) { leaving = true; window.removeEventListener('beforeunload', onUnload); link.click(); } });
+    };
+    window.addEventListener('beforeunload', onUnload);
+    document.addEventListener('click', onClick, true);
+    return () => { window.removeEventListener('beforeunload', onUnload); document.removeEventListener('click', onClick, true); };
+  }, [dirty]);
 
   useEffect(() => {
     if (!listening) return;
@@ -168,6 +192,7 @@ export default function KeyBindingsEditor() {
         <button className="btn primary" disabled={busy || !dirty} onClick={doSave}><Save size={16} aria-hidden />Salvar controles</button>
         <button className="btn" disabled={busy || !bindings.custom} onClick={doReset}><RotateCcw size={16} aria-hidden />Voltar ao padrão</button>
       </div>
+      {confirmDialog}
     </section>
   );
 }

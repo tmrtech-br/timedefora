@@ -7,3 +7,8 @@ const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'src', file), 
 const kb = () => read('components/KeyBindings.tsx');
 
 test('R5: aviso de que o mapeamento vale no computador', () => assert.match(kb(), /Vale para teclado e mouse no computador/));
+
+test('R12: avisa antes de sair com mudança não salva', () => {
+  assert.match(kb(), /addEventListener\('beforeunload'/);
+  assert.match(kb(), /Sair sem salvar\?/);
+});
