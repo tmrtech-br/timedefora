@@ -152,6 +152,7 @@ const USER_STATUS: Record<string, string> = {
   active: 'Ativo', pending_verification: 'Aguardando verificação', suspended: 'Suspenso', deleted: 'Excluído',
 };
 const TICKET_PRIORITY: Record<string, string> = { low: 'Baixa', normal: 'Normal', high: 'Alta', urgent: 'Urgente' };
+const PRIORITY_TONE: Record<string, string> = { high: 'amber', urgent: 'red' };
 const DATA_REQUEST_TYPE: Record<string, string> = {
   access: 'Acesso aos dados', rectification: 'Correção de dados', deletion: 'Exclusão da conta',
   portability: 'Portabilidade', consent_revocation: 'Revogação de consentimento',
@@ -361,7 +362,7 @@ export function Support() {
         <div><a className="link-purple" href={`/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
           {Boolean(r.hidden_by_user_at) && <div className="small muted">Removido da lista pelo usuário em {dateTime(String(r.hidden_by_user_at))}</div>}</div>
       )], ['Usuário', (r) => String(r.username)], ['Categoria', (r) => TICKET_CATEGORY[String(r.category)] ?? 'Outra'],
-        ['Prioridade', (r) => TICKET_PRIORITY[String(r.priority)] ?? '—'], ['Atualizado', (r) => dateTime(String(r.updated_at))],
+        ['Prioridade', (r) => <span className={`pill ${PRIORITY_TONE[String(r.priority)] ?? ''}`}>{TICKET_PRIORITY[String(r.priority)] ?? '—'}</span>], ['Atualizado', (r) => dateTime(String(r.updated_at))],
         ['Status', (r) => <select className="btn sm" aria-label={`Status do chamado ${String(r.subject)}`} value={String(r.status)} onChange={(e) => run(async () => { await patch(`/admin/support/tickets/${r.id}`, { status: e.target.value }); list.reload(); })}>
           {Object.entries(TICKET_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>]]} /></section>
     </div>
