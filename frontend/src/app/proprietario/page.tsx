@@ -58,7 +58,7 @@ function OwnerPortal() {
     <section aria-labelledby="owner-title">
       <h1 id="owner-title">Portal do proprietário</h1>
       <ProgramTermsState state={terms}>{(t) => <>
-        {t.is_owner && !t.accepted_at && <OwnerTermsBanner />}
+        {t.is_owner && !t.accepted_at && <OwnerTermsBanner first={t.previously_accepted === false} />}
         {!t.accepted_at && !t.is_owner && <OwnerEnrollment terms={t} onDone={() => { void terms.reload(); }} />}
         {t.is_owner && (t.accepted_at || t.notice?.active) && <OwnerInventory />}
       </>}</ProgramTermsState>

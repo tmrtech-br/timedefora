@@ -17,10 +17,11 @@ import {
   type TitleMetadataResponse,
 } from '@/lib/gameMetadataAutofill';
 import { useApi } from '@/lib/hooks';
+import { PAGE_SIZE, useClientPage } from '@/lib/usePaged';
 import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { dateTime, PLATFORM_SHORT } from '@/lib/format';
-import { DataTable, DropdownActions, MultiSelect, need, useAction, useDelete } from './common';
+import { DataTable, DropdownActions, MultiSelect, need, Pager, useAction, useDelete } from './common';
 import styles from './Games.module.css';
 
 export type Game = Record<string, unknown> & {
@@ -481,6 +482,7 @@ export default function Games() {
     }
     return `${visible.length} ${visible.length === 1 ? 'jogo cadastrado' : 'jogos cadastrados'}`;
   }, [visible, filteredGames, hasActiveFilters]);
+  const gamePage = useClientPage(filteredGames, JSON.stringify(filters));
   const metadataPanel = !editing ? (() => {
     const currentTitle = String(f.title ?? '').trim();
     if (metaState.status === 'loading') {
@@ -691,7 +693,7 @@ export default function Games() {
           <h2 style={{ margin: 0 }}>Jogos cadastrados</h2>
           {resultsLabel && <p className="small muted" role="status" aria-live="polite" style={{ margin: 0 }}>{resultsLabel}</p>}
         </div>
-        <DataTable limit={5} rows={filteredGames} error={list.error?.message} empty={hasActiveFilters ? 'Nenhum jogo encontrado para os filtros aplicados.' : 'Nenhum jogo cadastrado.'} cols={[['Jogo', (g) => g.title], ['Console', (g) => g.console_names?.join(', ') || '—'],
+        <DataTable limit={PAGE_SIZE} rows={gamePage.rows} error={list.error?.message} empty={hasActiveFilters ? 'Nenhum jogo encontrado para os filtros aplicados.' : 'Nenhum jogo cadastrado.'} cols={[['Jogo', (g) => g.title], ['Console', (g) => g.console_names?.join(', ') || '—'],
         ['Plataformas', (g) => g.platform_codes.join(', ')], ['Status', (g) => <StatusPill status={g.status} />],
         ...(imageRights ? [['Licença', (g: Game) => LIC[g.commercial_license_status]] as [string, (g: Game) => React.ReactNode]] : []),
         ['Demo', (g) => (g.is_demo ? 'sim' : 'não')], ['Em breve', (g) => (g.is_coming_soon ? <span className="pill amber">em breve</span> : 'não')],
@@ -701,7 +703,7 @@ export default function Games() {
           { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/games/${g.id}`, `Excluir ${g.title}?`, (request) => run(async () => { await request(); list.reload(); }, 'Jogo excluído.')) },
           ...(g.status !== 'published' ? [{ id: 'publish', label: 'Publicar', execute: () => run(async () => { await patch(`/admin/games/${g.id}`, { status: 'published' }); list.reload(); }, 'Publicado.') }]
             : [{ id: 'unpublish', label: 'Despublicar', execute: () => run(async () => { await patch(`/admin/games/${g.id}`, { status: 'unpublished', resolution: 'keep_existing' }); list.reload(); }, 'Despublicado (reservas mantidas).') }]),
-        ]} />]]} /></section>
+        ]} />]]} /><Pager list={gamePage} /></section>
     </div>
   );
 }

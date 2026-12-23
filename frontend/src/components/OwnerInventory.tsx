@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { BarChart3, CircleHelp, Headphones, Landmark, LifeBuoy, MonitorSmartphone } from 'lucide-react';
 import { Alert, Field } from '@/components/ui';
 import { ApiError, post, put } from '@/lib/api';
@@ -69,9 +69,15 @@ export default function OwnerInventory({ readOnly = false }: { readOnly?: boolea
   }, []);
   const go = (id: Tab) => { setTab(id); try { window.history.replaceState(null, '', `#${id}`); } catch { /* */ } };
   const title = MENU.find((m) => m.id === tab)?.label;
+  // Card 503 (O11): no celular as abas ficam numa linha só; a aberta aparece sem precisar rolar.
+  const menu = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const box = menu.current, on = box?.querySelector('[aria-current]');
+    if (box && on) box.scrollLeft += on.getBoundingClientRect().left - box.getBoundingClientRect().left - (box.clientWidth - on.clientWidth) / 2;
+  }, [tab]);
 
   return <div className="admin-grid owner-portal">
-    <nav className="admin-nav" aria-label="Menu do proprietário">
+    <nav ref={menu} className="admin-nav" aria-label="Menu do proprietário">
       {MENU.map((m) => <a key={m.id} href={`#${m.id}`} className={tab === m.id ? 'on' : ''} aria-current={tab === m.id ? 'page' : undefined}
         onClick={(e) => { e.preventDefault(); go(m.id); }}><m.icon size={16} aria-hidden />{m.label}</a>)}
     </nav>
@@ -99,7 +105,11 @@ function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
   return <section className="stack" id="recebimento">
     <div className="card stack">
       <h2 style={{ margin: 0 }}>Onde receber</h2>
-      <p className="small muted" style={{ margin: 0 }}>Sua parte de cada sessão concluída sem problemas é apurada conforme o percentual vigente registrado na data da venda e o repasse é realizado {sla}. Os repasses são feitos apenas por Pix e ter uma chave Pix cadastrada é obrigatório para publicar um console. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização.</p>
+      <ul className="small muted owner-payout-rules" aria-label="Regra de repasse">
+        <li><b>Quando:</b> o repasse é realizado {sla}.</li>
+        <li><b>Como:</b> apenas por Pix. Sua parte de cada sessão é apurada conforme o percentual vigente registrado na data da venda.</li>
+        <li><b>O que trava:</b> só conta sessão concluída sem problemas. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização, e o console não pode ser publicado (a chave é obrigatória).</li>
+      </ul>
       {destination.data?.kind === 'pix' && (
         <Alert inline kind="ok">Atual: Pix · {destination.data.masked} (desde {dateTime(destination.data.updated_at)})</Alert>
       )}

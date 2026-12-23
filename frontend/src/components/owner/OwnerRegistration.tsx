@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, BadgeCheck, CalendarClock, CircleDollarSign, Check, ClipboardCheck, FlaskConical, Gamepad2, Headphones, Radio, ScanSearch, UserRoundCheck, X } from 'lucide-react';
-import { Alert, ErrorBox, Field, Loading } from '@/components/ui';
+import { Alert, ErrorBox, Field, Loading, Modal } from '@/components/ui';
 import { ConsoleBadge, ConsoleDataFields, ConsoleEditLayout, ConsoleHero, ConsoleSideMenu, ConsoleStepHeading, type ConsoleMenuItem } from '@/components/console-edit/ConsoleEditShell';
 import { toast } from '@/components/Toaster';
 import { get, patch, post } from '@/lib/api';
@@ -172,6 +172,22 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const [advancing, setAdvancing] = useState(false);
   const [scriptsKey, setScriptsKey] = useState(0);
   const tabsRef = useRef<HTMLElement>(null);
+  // Card 503 (O7): há digitação que ainda não foi para o rascunho nem para o servidor.
+  const dirty = useRef(false);
+  const touch = () => { dirty.current = true; };
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    const unload = (event: BeforeUnloadEvent) => { if (dirty.current) event.preventDefault(); };
+    const follow = (event: MouseEvent) => {
+      const link = (event.target as HTMLElement).closest?.('a[href]');
+      if (!dirty.current || !link || link.getAttribute('target') === '_blank' || link.getAttribute('href')?.startsWith('#')) return;
+      if (!window.confirm('Há alterações não salvas no cadastro. Sair mesmo assim?')) { event.preventDefault(); event.stopPropagation(); }
+    };
+    window.addEventListener('beforeunload', unload);
+    document.addEventListener('click', follow, true);
+    return () => { window.removeEventListener('beforeunload', unload); document.removeEventListener('click', follow, true); };
+  }, []);
+  const close = () => { if (dirty.current) setLeaving(true); else onClose(); };
   const allowedFromServer = availableStep(review.data, accountFirst);
   const canTest = review.data?.status === 'approved';
   const canDetect = canTest && !!review.data?.tests_validated;
@@ -200,6 +216,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   }, [index]);
 
   function persist(next = index, furthest = max, consoleId = id ?? draftKey, migrateFrom?: string) {
+    dirty.current = false;
     if (fields.connection && typeof fields.connection === 'object') {
       const { ps5_option_id: _option, ps5_selection_id: _selection, psn_device_uid: _uid, ...safe } = fields.connection as Record<string, unknown>;
       fields.connection = safe;
@@ -216,7 +233,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   function saveDraft() {
     if (persist()) toast('ok', 'Rascunho salvo neste navegador.');
   }
-  async function refresh() { await Promise.all([review.reload(), reload(), reloadAccounts()]); }
+  async function refresh() { dirty.current = false; await Promise.all([review.reload(), reload(), reloadAccounts()]); }
   async function saveConsole(data: ConsoleFields) {
     if (id) {
       const { code, platform_code, ...details } = data;
@@ -275,9 +292,15 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const nextButton = <button type="button" className="btn primary" onClick={() => move(index + 1)}>Avançar <ArrowRight size={16} aria-hidden /></button>;
   if (featureState.loading) return <Loading />;
   return <DraftFieldsContext.Provider value={fields}>
-    <section className="owner-wizard stack" aria-labelledby="owner-wizard-title">
+    <section className="owner-wizard stack" aria-labelledby="owner-wizard-title" onInputCapture={touch} onChangeCapture={touch}>
+      {leaving && <Modal title="Sair sem salvar?" onClose={() => setLeaving(false)} allowEscape>
+        <p>As alterações que você digitou e não salvou serão perdidas.</p>
+        <div className="row"><button type="button" className="btn primary" onClick={() => { saveDraft(); onClose(); }}>Salvar rascunho e sair</button>
+          <button type="button" className="btn danger" onClick={onClose}>Sair sem salvar</button>
+          <button type="button" className="btn" onClick={() => setLeaving(false)}>Continuar editando</button></div>
+      </Modal>}
       <div className="spread">
-        <button className="owner-wizard-back" onClick={onClose}><ArrowLeft size={16} aria-hidden /> Cadastros</button>
+        <button className="owner-wizard-back" onClick={close}><ArrowLeft size={16} aria-hidden /> Cadastros</button>
         <button className="btn" onClick={onSupport}><Headphones size={18} aria-hidden /> Suporte</button>
       </div>
       <h2 id="owner-wizard-title" className="sr-only">Cadastro de console</h2>
@@ -287,6 +310,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
           : current.review_status === 'submitted' ? <ConsoleBadge tone="amber">Aguardando aprovação</ConsoleBadge>
           : current.is_published ? <ConsoleBadge tone="purple" icon={BadgeCheck}>Publicado</ConsoleBadge>
           : <ConsoleBadge tone="gray">Em rascunho</ConsoleBadge>)} />
+      <p className="small muted owner-wizard-count">Etapa {index + 1} de {shownSteps.length}</p>
       <progress className="owner-wizard-progress" value={index + 1} max={shownSteps.length} aria-label="Etapa do cadastro" />
       <ConsoleEditLayout tabs={navigation(false)} menu={navigation(true)}>
         <div className="stack">
@@ -334,7 +358,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
             {(index === CONNECTION || index === AVAILABILITY) && pending && max > index && <div className="owner-step-actions">{nextButton}</div>}
           </>}
           <footer className="spread owner-wizard-footer">
-            <button type="button" className="btn" onClick={() => index > 0 ? move(index - 1) : onClose()}><ArrowLeft size={16} aria-hidden /> Voltar</button>
+            <button type="button" className="btn" onClick={() => index > 0 ? move(index - 1) : close()}><ArrowLeft size={16} aria-hidden /> Voltar</button>
             <button type="button" className="btn" onClick={saveDraft}>Salvar rascunho</button>
           </footer>
         </div>

@@ -4,14 +4,16 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Empty, ErrorBox, Field, Loading, Modal, StatusPill, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
+import DateFilter from '@/components/DateFilter';
 import { toast } from '@/components/Toaster';
 import { ApiError, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { useAuth } from '@/lib/auth';
 import { useSeesMoney } from '@/lib/useSeesMoney';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, moneyWithCents as money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
 import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
-import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, useAction, useAsk, useConfirm, useDelete } from './common';
+import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, Pager, toLocalInput, type GridSort, useAction, useAsk, useConfirm, useDelete, sortRows } from './common';
 import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
 
 type R = Record<string, unknown>;
@@ -80,9 +82,16 @@ export function Queues() {
 
 export function Reservations() {
   const seesMoney = useSeesMoney();
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(useSearchParams()?.get('status') ?? '');
   const [q, setQ] = useState('');
-  const list = useApi<R[]>(`/admin/reservations?status=${status}&q=${encodeURIComponent(q)}`, 15000);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [sort, setSort] = useState<GridSort>({ key: 'starts_at', direction: 'desc' });
+  // o servidor novo entrega filtrado e ordenado; com a API antiga o mesmo é feito na lista inteira, antes de paginar
+  const day = (iso: unknown) => toLocalInput(String(iso)).slice(0, 10);
+  const local = (rows: R[]) => sortRows(rows.filter((r) => (!from || day(r.starts_at) >= from) && (!to || day(r.starts_at) <= to)), sort);
+  const list = usePaged<R>(`/admin/reservations?status=${status}&q=${encodeURIComponent(q)}&date_from=${from}&date_to=${to}&sort=${sort.key}&direction=${sort.direction}`.replace(/&date_(from|to)=(?=&)/g, ''), 100, 15000, PAGE_SIZE, local);
+  const onSort = Object.assign((next: GridSort) => setSort(next), { server: true });
   const crs = useApi<R[]>('/admin/cancellation-requests');
   const { run, msg } = useAction();
   const [ask, askDialog] = useAsk();
@@ -91,10 +100,12 @@ export function Reservations() {
     <div className="stack">
       <AdminHeader eyebrow="Operação" title="Reservas" subtitle="Cancelamentos e remarcações exigem justificativa e ficam auditados." />
       {msg}
-      <div className="row"><select className="btn" aria-label="Filtrar reservas por status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <input className="btn" aria-label="Buscar por código ou usuário" placeholder="Código ou usuário" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      <section className="card"><h2>Reservas</h2><DataTable rows={list.data} error={list.error?.message} cols={[['Código', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`],
-        ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`], ...(seesMoney ? [['Total', (r: R) => money(Number(r.total_cents))] as [string, (r: R) => React.ReactNode]] : []), ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />],
+      <div className="row grid-filters"><Field label="Status"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        <Field label="Código ou usuário"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} /></Field>
+        <DateFilter label="Reservas a partir de" value={from} max={to || undefined} onChange={setFrom} />
+        <DateFilter label="Reservas até" value={to} min={from || undefined} onChange={setTo} /></div>
+      <section className="card"><h2>Reservas</h2><DataTable sort={sort} onSort={onSort} limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Código', (r) => String(r.code), 'code'], ['Jogador', (r) => String(r.username), 'username'], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`, 'game_title'],
+        ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`, 'starts_at'], ...(seesMoney ? [['Total', (r: R) => money(Number(r.total_cents)), 'total_cents'] as [string, (r: R) => React.ReactNode, string]] : []), ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />, 'status'],
         ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <DropdownActions label={`Ações da reserva ${String(r.code)}`} actions={[
           { id: 'cancel', label: 'Cancelar', execute: async () => {
             const reason = await ask({ title: `Cancelar a reserva ${r.code}?`, label: 'Justificativa', danger: true, confirm: 'Cancelar e reembolsar',
@@ -102,7 +113,7 @@ export function Reservations() {
             if (reason) run(async () => { await post(`/admin/reservations/${r.id}/cancel`, { reason, refund: true }); list.reload(); }, 'Cancelada e reembolsada.');
           } },
           ...(['confirmed', 'needs_resolution'].includes(String(r.status)) ? [{ id: 'reschedule', label: 'Remarcar', execute: () => setResched({ id: String(r.id), start: '', reason: '' }) }] : []),
-        ]} /> : null]]} /></section>
+        ]} /> : null]]} /><Pager list={list} /></section>
       {resched && <Modal title="Remarcar reserva" onClose={() => setResched(null)}>
         <div className="stack">
           <Field label="Novo horário"><input type="datetime-local" value={resched.start} onChange={(e) => setResched({ ...resched, start: e.target.value })} /></Field>
@@ -113,7 +124,7 @@ export function Reservations() {
           }, 'Remarcada.')}>Remarcar</button></div>
         </div>
       </Modal>}
-      <section className="card"><h2>Solicitações de cancelamento</h2>
+      <section className="card" id="cancelamentos"><h2>Solicitações de cancelamento</h2>
         <DataTable rows={crs.data} error={crs.error?.message} empty="Nenhuma solicitação." cols={[['Reserva', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Início', (r) => dateTime(String(r.starts_at))],
           ['Motivo', (r) => String(r.reason)], ['Status', (r) => <StatusPill status={String(r.status)} map={CANCEL_REQUEST_STATUS} tone={({ requested: 'amber', approved: 'green', denied: 'red' } as Record<string, string>)[String(r.status)]} />], ['', (r) => r.status === 'requested' ? <DropdownActions label={`Ações da solicitação ${String(r.code)}`} actions={[
             { id: 'approve', label: 'Aprovar', execute: async () => {
@@ -202,7 +213,8 @@ export function Sessions() {
   const resolved = all.data ? all.data.filter((r) => r.resolved_at) : null;
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
-  const [i, setI] = useState({ description: '', kind: 'other', reservationId: '' });
+  const [i, setI] = useState({ description: '', kind: '', reservationId: '' });
+  const [tried, setTried] = useState(false);
   // Botão "Ver incidente" do popup (card 501): busca a lista de novo (quem já está na tela tem a antiga),
   // destaca a linha e rola até ela depois que as sessões, acima, carregarem.
   const wanted = useSearchParams()?.get('incidente');
@@ -244,16 +256,26 @@ export function Sessions() {
         ]} />]]} /></section>
       {askDialog}
       <section className="card stack" id="incidentes"><h2>Incidentes</h2>
-        <div className="row"><select className="btn" aria-label="Tipo de incidente" value={i.kind} onChange={(e) => setI({ ...i, kind: e.target.value })}><option value="console_failure">Falha de console</option><option value="stream_failure">Falha de stream</option><option value="agent_offline">Agente offline</option><option value="platform_delay">Atraso da plataforma</option><option value="other">Outro</option></select>
-          <select className="btn" aria-label="Reserva afetada" value={i.reservationId} onChange={(e) => setI({ ...i, reservationId: e.target.value })}>
+        <form className="row" style={{ alignItems: 'flex-start' }} noValidate onSubmit={(e) => {
+          e.preventDefault();
+          setTried(true);
+          if (!i.kind || !i.description.trim()) return;
+          run(async () => {
+            await post('/admin/incidents', { description: i.description, kind: i.kind, reservation_id: i.reservationId || null });
+            setI({ description: '', kind: '', reservationId: '' });
+            setTried(false);
+            inc.reload();
+          }, 'Incidente registrado.');
+        }}>
+          <Field label="Tipo de incidente" required error={tried && !i.kind ? 'Escolha o tipo do incidente.' : undefined}>
+            <select value={i.kind} onChange={(e) => setI({ ...i, kind: e.target.value })}><option value="">Selecione</option><option value="console_failure">Falha de console</option><option value="stream_failure">Falha de stream</option><option value="agent_offline">Agente offline</option><option value="platform_delay">Atraso da plataforma</option><option value="other">Outro</option></select></Field>
+          <Field label="Reserva afetada"><select value={i.reservationId} onChange={(e) => setI({ ...i, reservationId: e.target.value })}>
             <option value="">Sem reserva associada</option>
             {s.data?.map((item) => <option key={String(item.id)} value={String(item.reservation_id)}>{String(item.code)} · {String(item.console_name)}</option>)}
-          </select>
-          <input className="btn" style={{ flex: '1 1 180px', minWidth: 0 }} aria-label="Descrição do incidente" placeholder="Descrição" value={i.description} onChange={(e) => setI({ ...i, description: e.target.value })} />
-          <button type="button" className="btn btn-wrap" onClick={() => run(async () => {
-            await post('/admin/incidents', { description: i.description, kind: i.kind, reservation_id: i.reservationId || null });
-            inc.reload();
-          }, 'Incidente registrado.')}>Registrar</button></div>
+          </select></Field>
+          <div style={{ flex: '1 1 220px', minWidth: 0 }}><Field label="Descrição do incidente" required error={tried && !i.description.trim() ? 'Descreva o que aconteceu.' : undefined}>
+            <input value={i.description} onChange={(e) => setI({ ...i, description: e.target.value })} /></Field></div>
+          <button type="submit" className="btn btn-wrap" style={{ alignSelf: 'flex-end' }} disabled={busy}>Registrar</button></form>
         <DataTable limit={5} rows={inc.data} error={inc.error?.message} empty="Nenhum incidente aberto." cols={[['Tipo', (r) => INCIDENT_LABEL[String(r.kind)] || String(r.kind)], ['Console', (r) => String(r.console_name || '—')], ['Descrição', (r) => <span className="incident-desc">{describe(r)}</span>],
           ['Desde', (r) => dateTime(String(r.started_at))], ['', (r) => <DropdownActions label={`Ações do incidente ${String(r.id)}`} actions={[
             { id: 'resolve', label: 'Resolver', execute: () => setRes({ id: String(r.id), label: String(r.description), compensation: 'none', notes: '', ownerRental: Boolean(r.owner_rental), fault: '', ownerCents: '' }) },

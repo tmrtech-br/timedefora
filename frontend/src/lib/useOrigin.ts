@@ -6,8 +6,8 @@ export type Origin = 'real' | 'test' | 'unpaid';
 
 /** Card 503 (A1): o painel abre na origem em uso (pagamentos reais desligados = "Teste e simulação"), a mesma
  *  informação da faixa de modo de teste. `view` fica `null` até saber; a escolha de quem usa sempre vale. */
-export function useOrigin() {
-  const [chosen, setView] = useState<Origin | null>(null);
+export function useOrigin(asked: Origin | null = null) {
+  const [chosen, setView] = useState<Origin | null>(asked);
   const [inUse, setInUse] = useState<Origin | null>(null);
   useEffect(() => {
     let active = true;

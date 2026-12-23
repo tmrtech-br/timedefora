@@ -86,3 +86,19 @@ test('A1: os links CSV do Financeiro só aparecem com o período e a origem defi
   release();
   await expect(page.getByRole('link', { name: 'Pagamentos (CSV)' })).toHaveAttribute('href', /date_from=.*view=test/);
 });
+
+test('A1: o ?view= do link vale sobre a origem automática', async ({ page }) => {
+  const seen: string[] = [];
+  await installMockApi(page, makeUserSession(['admin']), async ({ route, path, url }) => {
+    seen.push(`${path}${url.search}`);
+    if (path.endsWith('/health')) await route.fulfill({ json: { payments_simulated: true } });
+    else if (path.endsWith('/admin/reports/summary')) await route.fulfill({ json: summary });
+    else if (path.endsWith('/admin/payments') || path.endsWith('/admin/refunds')) await route.fulfill({ json: { items: [], total: 0 } });
+    else return false;
+    return true;
+  });
+  await page.goto('/admin/financeiro?view=real&situacao=pendentes');
+  await expect(page.getByLabel('Origem dos relatórios')).toHaveValue('real');
+  await expect.poll(() => seen.some((s) => s.includes('admin/payments?view=real&pending=true'))).toBe(true);
+  expect(seen.filter((s) => s.includes('view=test'))).toEqual([]);
+});

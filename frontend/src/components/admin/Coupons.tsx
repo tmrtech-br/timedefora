@@ -5,7 +5,7 @@ import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import DateTimeField, { isLocalDateTime } from './DateTimeField';
-import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, nowLocalInput, toLocalInput, useAction, useDelete } from './common';
+import { DataTable, DropdownActions, fromLocalInput, NewRecord, nowLocalInput, toLocalInput, useAction, useDelete } from './common';
 
 type Coupon = {
   id: string; code: string; description: string; discount_type: 'percent' | 'fixed'; discount_value: number;
@@ -40,25 +40,30 @@ const discount = (c: Pick<Coupon, 'discount_type' | 'discount_value'>) =>
 
 type Limits = { description: string; max_redemptions: string; per_user_limit: number; valid_until: string };
 
-function checkLimits(form: Limits, validUntilChanged: boolean) {
-  need(form.max_redemptions === '' || (Number.isInteger(Number(form.max_redemptions)) && Number(form.max_redemptions) >= 1), 'Limite total deve ser 1 ou mais (ou vazio para sem limite).');
-  need(Number.isInteger(form.per_user_limit) && form.per_user_limit >= 1, 'Limite por usuário deve ser 1 ou mais.');
-  need(!validUntilChanged || !form.valid_until || (isLocalDateTime(form.valid_until) && form.valid_until > nowLocalInput()), '“Válido até” deve ser uma data futura.');
-}
-
 /** Só algarismos: sinal, letra e separador não entram (o <input type="number"> aceita "-" e "e"). */
 function DigitsInput({ value, onValue, ...rest }: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'> & { value: string; onValue: (v: string) => void }) {
   return <input {...rest} inputMode="numeric" maxLength={9} autoComplete="off" value={value} onChange={(e) => { if (/^\d*$/.test(e.target.value)) onValue(e.target.value); }} />;
 }
 
-function LimitFields<T extends Limits>({ form, onChange, perUserLocked }: { form: T; onChange: (form: T) => void; perUserLocked?: boolean }) {
+/** A13: o erro aparece no próprio campo. */
+type Errors = { code?: string; discount_value?: string; max_redemptions?: string; per_user_limit?: string; valid_until?: string };
+
+function limitErrors(form: Limits, validUntilChanged: boolean): Errors {
+  return {
+    ...(!(form.max_redemptions === '' || Number(form.max_redemptions) >= 1) && { max_redemptions: 'Limite total deve ser 1 ou mais (ou vazio para sem limite).' }),
+    ...(!(Number.isInteger(form.per_user_limit) && form.per_user_limit >= 1) && { per_user_limit: 'Limite por usuário deve ser 1 ou mais.' }),
+    ...(validUntilChanged && form.valid_until && !(isLocalDateTime(form.valid_until) && form.valid_until > nowLocalInput()) && { valid_until: '“Válido até” deve ser uma data futura.' }),
+  };
+}
+
+function LimitFields<T extends Limits>({ form, onChange, perUserLocked, errors = {} }: { form: T; onChange: (form: T) => void; perUserLocked?: boolean; errors?: Errors }) {
   return <>
     <div className="grid3">
-      <Field label="Limite total" hint="Vazio = sem limite"><DigitsInput value={form.max_redemptions} onValue={(max_redemptions) => onChange({ ...form, max_redemptions })} /></Field>
-      <Field label="Limite por usuário" hint={perUserLocked ? 'Indisponível até a API ser reiniciada.' : undefined}><DigitsInput disabled={perUserLocked} value={String(form.per_user_limit || '')} onValue={(v) => onChange({ ...form, per_user_limit: Number(v) })} /></Field>
+      <Field label="Limite total" hint="Vazio = sem limite" error={errors.max_redemptions}><DigitsInput value={form.max_redemptions} onValue={(max_redemptions) => onChange({ ...form, max_redemptions })} /></Field>
+      <Field label="Limite por usuário" required error={errors.per_user_limit} hint={perUserLocked ? 'Indisponível até a API ser reiniciada.' : undefined}><DigitsInput disabled={perUserLocked} value={String(form.per_user_limit || '')} onValue={(v) => onChange({ ...form, per_user_limit: Number(v) })} /></Field>
     </div>
     <Field label="Descrição (opcional)" hint="Anotação interna"><input maxLength={200} value={form.description} onChange={(e) => onChange({ ...form, description: e.target.value })} /></Field>
-    <div className="pricing-validity"><DateTimeField label="Válido até (opcional)" min={nowLocalInput()} value={form.valid_until} onChange={(valid_until) => onChange({ ...form, valid_until })} /></div>
+    <div className="pricing-validity"><DateTimeField label="Válido até (opcional)" min={nowLocalInput()} value={form.valid_until} onChange={(valid_until) => onChange({ ...form, valid_until })} />{errors.valid_until && <p className="small" role="alert" style={{ color: 'var(--red)', margin: 0 }}>{errors.valid_until}</p>}</div>
   </>;
 }
 
@@ -69,25 +74,31 @@ const EMPTY = { code: '', discount_type: 'percent', discount_value: 10, descript
 export function useNewCoupon(onCreated: (row: Coupon) => void, streamerId?: string) {
   const creating = useAction();
   const [c, setC] = useState(EMPTY);
+  // erros só depois da primeira tentativa; a partir daí acompanham o que se digita
+  const [tried, setTried] = useState(false);
+  const errors: Errors = {
+    ...(!/^[A-Z0-9]{3,30}$/.test(c.code) && { code: 'Código do cupom: 3 a 30 letras (A-Z) ou números, sem espaços.' }),
+    ...(!(c.discount_value > 0) ? { discount_value: 'Informe um valor de desconto maior que zero.' } : c.discount_type === 'percent' && c.discount_value > 100 ? { discount_value: 'Desconto percentual deve ser no máximo 100%.' } : {}),
+    ...limitErrors(c, true),
+  };
+  const shown = tried ? errors : {};
 
   const create = (close: () => void) => creating.run(async () => {
-    need(/^[A-Z0-9]{3,30}$/.test(c.code), 'Código do cupom: 3 a 30 letras (A-Z) ou números, sem espaços.');
-    need(Number.isInteger(c.discount_value) && c.discount_value > 0, 'Informe um valor de desconto maior que zero.');
-    need(c.discount_type !== 'percent' || c.discount_value <= 100, 'Desconto percentual deve ser no máximo 100%.');
-    checkLimits(c, true);
+    setTried(true);
+    if (Object.keys(errors).length) return;
     const row = await post<Coupon>('/admin/coupons', { ...c, max_redemptions: c.max_redemptions ? Number(c.max_redemptions) : null, valid_until: fromLocalInput(c.valid_until), game_id: c.game_id || null, ...(streamerId && { streamer_id: streamerId }) });
-    setC(EMPTY); close(); onCreated(row);
+    setC(EMPTY); setTried(false); close(); onCreated(row);
   });
 
   const form = (close: () => void) => <>{creating.msg}<div className="grid3">
-    <Field label="Código"><input maxLength={30} value={c.code} onChange={(e) => setC({ ...c, code: e.target.value.toUpperCase() })} /></Field>
-    <Field label="Tipo"><select value={c.discount_type} onChange={(e) => setC({ ...c, discount_type: e.target.value })}><option value="percent">Percentual</option><option value="fixed">Valor fixo (centavos)</option></select></Field>
-    <Field label="Valor" hint={c.discount_type === 'percent' ? '1 a 100 (%)' : 'em centavos'}><DigitsInput value={String(c.discount_value || '')} onValue={(v) => setC({ ...c, discount_value: Number(v) })} /></Field>
+    <Field label="Código" required error={shown.code}><input maxLength={30} value={c.code} onChange={(e) => setC({ ...c, code: e.target.value.toUpperCase() })} /></Field>
+    <Field label="Tipo" required><select value={c.discount_type} onChange={(e) => setC({ ...c, discount_type: e.target.value })}><option value="percent">Percentual</option><option value="fixed">Valor fixo (centavos)</option></select></Field>
+    <Field label="Valor" required error={shown.discount_value} hint={c.discount_type === 'percent' ? '1 a 100 (%)' : 'em centavos'}><DigitsInput value={String(c.discount_value || '')} onValue={(v) => setC({ ...c, discount_value: Number(v) })} /></Field>
   </div>
-  <LimitFields form={c} onChange={setC} />
+  <LimitFields form={c} onChange={setC} errors={shown} />
   <button type="button" className="btn primary" disabled={creating.busy} aria-busy={creating.busy} onClick={() => create(close)}>{creating.busy ? 'Criando…' : 'Criar'}</button></>;
 
-  return { form, clear: creating.clear };
+  return { form, clear: () => { setTried(false); creating.clear(); } };
 }
 
 export default function Coupons({ games }: { games: { id: string; title: string }[] | null }) {
@@ -106,7 +117,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
     if (!edit) return;
     const before = edit.coupon;
     const validUntilChanged = edit.valid_until !== toLocalInput(before.valid_until);
-    checkLimits(edit, validUntilChanged);
+    if (Object.keys(limitErrors(edit, validUntilChanged)).length) return;
     const max = edit.max_redemptions ? Number(edit.max_redemptions) : null;
     // Só o que mudou: um cupom já vencido continua editável sem exigir nova data.
     const changes = {
@@ -147,7 +158,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
         {editing.msg}
         <p className="small muted">{discount(edit.coupon)} de desconto · {game(edit.coupon.game_id)}{edit.coupon.min_minutes ? ` · mínimo de ${edit.coupon.min_minutes} min` : ''}. Código, desconto e jogo não mudam: para outro desconto, crie um novo cupom. Reservas já feitas mantêm o preço.</p>
         <Switch label="Cupom ativado" checked={edit.active} onChange={(active) => setEdit({ ...edit, active })} />
-        <LimitFields form={edit} onChange={setEdit} perUserLocked={!edit.coupon.state} />
+        <LimitFields form={edit} onChange={setEdit} perUserLocked={!edit.coupon.state} errors={limitErrors(edit, edit.valid_until !== toLocalInput(edit.coupon.valid_until))} />
         <button className="btn primary" disabled={editing.busy} aria-busy={editing.busy} onClick={save}>{editing.busy ? 'Salvando…' : 'Salvar alterações'}</button>
       </div></Modal>}
     </section>
