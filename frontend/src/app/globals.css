@@ -226,7 +226,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .spread { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .muted { color: var(--muted); } .dim { color: var(--dim); } .small { font-size: 12.5px; }
-.launch-intro { margin: 0; text-align: justify; hyphens: auto; }
+.launch-intro { margin: 0; text-align: start; }
 /* Jogos instalados sem cadastro: três linhas à vista, o resto na rolagem. */
 .installed-pending { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .installed-pending li { display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; gap: 6px 10px; min-height: 40px; }
@@ -281,7 +281,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .skeleton { background: linear-gradient(90deg, #1a1630 0%, #241e40 50%, #1a1630 100%); background-size: 200% 100%; animation: sk 1.2s infinite; border-radius: 10px; }
 @keyframes sk { to { background-position: -200% 0; } }
 table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.table th, .table td { text-align: justify; text-align-last: start; word-break: normal; overflow-wrap: normal; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.table th, .table td { text-align: start; word-break: normal; overflow-wrap: normal; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 @media (max-width: 700px) { .table th, .table td { text-align: start; overflow-wrap: break-word; } }
 .table th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
 .table-wrap { overflow-x: auto; }
@@ -633,7 +633,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .toast.alert.ok { --notice-color: var(--green); --notice-tint: 20, 62, 42; }
 .toast.alert.error { --notice-color: var(--red); --notice-tint: 76, 30, 41; }
 .toast.alert.warn { --notice-color: var(--amber); --notice-tint: 73, 52, 20; }
-.toast-content { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: justify; hyphens: auto; }
+.toast-content { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: start; }
 .toast-icon { color: var(--notice-color); }
 .toast-close {
   flex-shrink: 0; display: grid; place-items: center; width: 26px; height: 26px; margin-block: -4px;
@@ -1617,7 +1617,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
    flutuantes estreitos. Alinha à esquerda, sem hifenizar. Fora do iOS e fora da tela de sessão; a posição dos avisos não muda. */
 @media (hover: none) and (pointer: coarse) and (max-width: 560px) {
   @supports not (-webkit-touch-callout: none) {
-    html:not(:has(.play-area)) .toast-content { text-align: start; hyphens: manual; }
+    html:not(:has(.play-area)) .toast-content { text-align: start; }
   }
 }
 
