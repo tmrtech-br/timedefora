@@ -23,3 +23,10 @@ test('L6: próximas em destaque, jogo como título', () => {
   assert.match(page, />Próximas<\/h2>/);
   assert.match(page, /<th>Jogo<\/th><th>Período<\/th>/);
 });
+
+test('L1 e L8: total e botão no topo do celular, capa em miniatura', () => {
+  const css = read('app/checkout/[id]/checkout.module.css');
+  assert.match(css, /\.side \{ display: contents; \}/);
+  assert.match(css, /\.total \{ order: 2; \}/);
+  assert.match(css, /\.cover \{ width: 96px; height: 128px;/);
+});
