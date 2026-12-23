@@ -14,3 +14,8 @@ test('R2: preço por minuto com link para os jogos', () => {
   assert.match(page(), /A partir de <b>R\$ 1,00\/min<\/b>/);
   assert.match(page(), /href="\/jogos">Ver jogos e preços/);
 });
+
+test('R3: prazo de cancelamento resumido', () => {
+  assert.match(page(), /pelo menos 120 minutos de antecedência/);
+  assert.match(page(), /reembolso integral/);
+});
