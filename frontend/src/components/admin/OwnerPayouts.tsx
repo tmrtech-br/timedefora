@@ -237,7 +237,7 @@ export default function OwnerPayouts() {
           <button className="btn" type="button" onClick={() => { setDraft(DEFAULT_FILTERS); setFilters(DEFAULT_FILTERS); }}>Limpar filtros</button>
         </div>
       </form>
-      <DataTable limit={10} rows={list.data} error={list.error?.message} empty="Nenhum repasse encontrado."
+      <DataTable mobileCards="tablet" limit={10} rows={list.data} error={list.error?.message} empty="Nenhum repasse encontrado."
         cols={[['Proprietário', (p) => <span>{p.owner_username}<br /><small className="muted">{p.owner_email}</small>
           {p.platform_funded && <><br /><span className="pill purple">Cupom integral (plataforma paga)</span></>}</span>],
           ['Valor', (p) => <b>{money(p.amount_cents)}</b>], ['Sessão', (p) => `${p.game} · ${p.reservation_code} · ${dateTime(p.session_ended_at)}`],
@@ -277,6 +277,7 @@ export default function OwnerPayouts() {
       )}
       <div className={styles.reviewTable}>
         <DataTable
+          mobileCards="tablet"
           limit={10}
           rows={reviews.error ? [] : reviews.data}
           empty={reviews.error ? 'Não foi possível carregar as apurações para revisão.' : 'Nenhuma apuração para revisão.'}
@@ -331,6 +332,7 @@ export default function OwnerPayouts() {
       )}
       <div className={styles.reviewTable}>
         <DataTable
+          mobileCards="tablet"
           limit={10}
           rows={decisions.error ? [] : decisions.data}
           empty={decisions.error ? 'Não foi possível carregar o histórico.' : 'Nenhuma decisão registrada ainda.'}
