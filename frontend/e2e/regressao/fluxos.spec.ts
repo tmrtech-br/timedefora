@@ -389,7 +389,7 @@ test.describe('Fluxos simulados · pagamento sem janela com teste automático', 
 });
 
 test.describe('Fluxos simulados · tela de cadastro (botão e chaves obrigatórias)', () => {
-  test('exige senha forte, confirmação e as duas chaves obrigatórias antes de cadastrar', async ({ page }) => {
+  test('exige senha forte, confirmação e as chaves obrigatórias antes de cadastrar', async ({ page }) => {
     const registerPayloads: Array<Record<string, unknown>> = [];
 
     await page.route('**/api/**', async (route) => {
@@ -429,18 +429,18 @@ test.describe('Fluxos simulados · tela de cadastro (botão e chaves obrigatóri
 
     await page.getByLabel(/^Confirmar senha( \*)?$/).fill('SenhaForte!2026');
     await expect(page.getByText('As senhas conferem.')).toBeVisible();
-    await expect(submitButton).toBeEnabled();
+    await expect(submitButton).toBeDisabled();   // sem os termos obrigatórios o botão não ativa (card 504)
 
-    await submitButton.click();
-    await expect(page.getByText('Aceite os termos de uso e a política de privacidade para continuar.')).toBeVisible();
+    await page.getByRole('switch', { name: /18 anos ou mais/ }).check();
+    await termsSwitch.check();
+    await expect(submitButton).toBeDisabled();
+    await privacySwitch.check();
+    await expect(submitButton).toBeEnabled();
+    await termsSwitch.uncheck();
+    await expect(submitButton).toBeDisabled();
     expect(registerPayloads).toHaveLength(0);
 
     await termsSwitch.check();
-    await submitButton.click();
-    await expect(page.getByText('Aceite os termos de uso e a política de privacidade para continuar.')).toBeVisible();
-    expect(registerPayloads).toHaveLength(0);
-
-    await privacySwitch.check();
     await submitButton.click();
     await expect(page).toHaveURL(/\/verificar-email$/);
 
