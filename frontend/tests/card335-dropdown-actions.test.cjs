@@ -223,6 +223,7 @@ function loadPeopleRoleHelpers() {
     'lucide-react': { Copy: noop, ShieldCheck: noop, ShieldPlus: noop },
     '@/components/ui': { Alert: noop, Field: noop, Modal: noop, Switch: noop },
     './AdminHeader': { default: noop, ExportButtons: noop },
+    './TicketStatus': { default: noop },
     '@/lib/reportPdf': { downloadReportPdf: noop },
     '@/components/Toaster': { toast: noop },
     '@/lib/api': { del: async () => {}, get: async () => {}, patch: async () => {}, post: async () => {}, put: async () => {} },
@@ -232,6 +233,7 @@ function loadPeopleRoleHelpers() {
     '@/lib/hooks': { useApi: () => ({ data: null, error: null, reload: async () => {}, setData: noop }) },
     '@/lib/format': { dateTime: () => '', DATA_REQUEST_STATUS: {}, TICKET_CATEGORY: {}, TICKET_STATUS: {} },
     '@/lib/permissionsLabels': { permissionLabel: (x) => x },
+    '@/lib/adminLabels': { AUDIT_TABLES: {}, CHANNEL_LABEL: {}, DELIVERY_STATUS: {} },
     '@/components/ImpedimentList': { default: noop },
     './common': {
       DataTable: noop,

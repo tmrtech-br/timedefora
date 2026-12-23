@@ -42,3 +42,19 @@ def test_remover_chamado_oculta_do_jogador_e_preserva_conversa_auditavel():
                              where action='support.ticket_hidden_by_user' and record_id=%s group by actor_user_id""", (tid,))
         assert event == {'actor_user_id': player['id'], 'total': 1}
         assert not one(conn, 'select 1 from notifications where dedupe_key=%s', (f"support:{added.json()['id']}",))
+
+
+def test_chamado_no_painel_traz_dados_do_cliente_com_mascara_para_operador():
+    """Card 503 (A10): a tela do chamado mostra o cliente; operador vê o mesmo mínimo da lista de usuários."""
+    player = make_user('cliente_chamado')
+    api = login(player)
+    tid = api.post('/support/tickets', json={'subject': 'Sem imagem', 'category': 'tecnico', 'message': 'Tela preta.'}).json()['id']
+    operator, _ = admin_api(username='operador_chamado', role='operator')
+    boss, _ = admin_api(username='admin_chamado', role='admin')
+
+    full = boss.get(f'/admin/support/tickets/{tid}').json()['client']
+    assert full['username'] == 'cliente_chamado' and '***' not in full['email']
+
+    masked = operator.get(f'/admin/support/tickets/{tid}').json()['client']
+    assert masked['email'] == full['email'][:2] + '***@' + full['email'].split('@')[-1]
+    assert masked['full_name'] == full['full_name'].split(' ')[0]
