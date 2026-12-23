@@ -41,11 +41,27 @@ test('Pagar com Pix bloqueia a tela enquanto gera a cobrança e envia uma vez s�
   const dialog = page.getByRole('dialog', { name: 'Iniciando o pagamento' });
   await expect(dialog).toContainText('Gerando a cobrança Pix…');
   await expect(dialog.getByRole('button')).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  for (let i = 0; i < 5; i += 1) await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();
   await shots(page, 'pagar');
   await expect(dialog).toContainText('Está demorando mais que o normal. Aguarde e não feche esta página.', { timeout: 12_000 });
   await expect(dialog).toHaveCount(0);
+  expect(posts).toEqual(['POST']);
+});
+
+test('requisição travada: a tela é liberada aos 30 s, sem reenviar nem cancelar', async ({ page }) => {
+  await page.clock.install();
+  const posts = await openCheckout(page, 45_000);
+  await page.getByRole('button', { name: 'Pagar com Pix' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Iniciando o pagamento' });
+  await page.clock.runFor(1_000);
+  await expect(dialog).toBeVisible();
+  await page.clock.runFor(30_000);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('Confira em Minhas sessões antes de pagar de novo.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Ver minhas sessões' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pagar com Pix' })).toBeDisabled();
+  await shots(page, 'liberado');
   expect(posts).toEqual(['POST']);
 });
 

@@ -204,7 +204,8 @@ function Checkout() {
       {termsOpen && r.connection_policy && <ConnectionTerms policy={r.connection_policy} onClose={() => setTermsOpen(false)} />}
       {confirmation}
       <BusyOverlay level={3} active={paying !== null} title="Iniciando o pagamento"
-        message={paying === 'card' ? 'Abrindo o pagamento com cartão…' : 'Gerando a cobrança Pix…'} />
+        message={paying === 'card' ? 'Abrindo o pagamento com cartão…' : 'Gerando a cobrança Pix…'}
+        stalledMessage="O pedido de pagamento continua em andamento. Confira em Minhas sessões antes de pagar de novo." />
     </div>
   );
 }

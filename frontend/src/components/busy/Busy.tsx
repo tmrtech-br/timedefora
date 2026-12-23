@@ -1,4 +1,6 @@
 'use client';
+import Link from 'next/link';
+import { useEffect } from 'react';
 import LogoIcon from '@/components/LogoIcon';
 import { ModalShell } from '@/components/ui';
 import { useBusy } from './useBusy';
@@ -22,10 +24,22 @@ type OverlayProps = {
   message: string;
   /** Só quando interromper for seguro. Aparece junto do aviso de demora. */
   onCancel?: () => void;
+  /** Nível 3: texto exibido quando a tela é liberada sem resposta. */
+  stalledMessage?: string;
 };
 
-export function BusyOverlay({ active, level, title, message, onCancel }: OverlayProps) {
-  const { visible, slow } = useBusy(active);
+export function BusyOverlay({ active, level, title, message, onCancel,
+  stalledMessage = 'O pedido continua em andamento. Confira em Minhas sessões antes de tentar de novo.' }: OverlayProps) {
+  const { visible, slow, stalled } = useBusy(active);
+  const blocking = level === 3 && visible && !stalled;
+  // O navegador fecha um <dialog> no Esc repetido mesmo com o `cancel` recusado; barrar a tecla evita isso.
+  useEffect(() => {
+    if (!blocking) return;
+    const block = (event: KeyboardEvent) => { if (event.key === 'Escape') event.preventDefault(); };
+    window.addEventListener('keydown', block, true);
+    return () => window.removeEventListener('keydown', block, true);
+  }, [blocking]);
+
   if (!visible) return level === 2 ? <div role="status" /> : null;
 
   const body = <div className={styles.body}>
@@ -35,6 +49,13 @@ export function BusyOverlay({ active, level, title, message, onCancel }: Overlay
     {slow && <p className={styles.slow} role="status">Está demorando mais que o normal.
       {level === 3 && !onCancel && ' Aguarde e não feche esta página.'}</p>}
     {slow && onCancel && <button type="button" className={`btn ${styles.cancel}`} onClick={onCancel}>Cancelar</button>}
+  </div>;
+
+  // Sem resposta por tempo demais: sai o bloqueio, sem cancelar o que já foi enviado. Os botões seguem travados.
+  if (level === 3 && stalled) return <div className={`card ${styles.released}`} role="status">
+    <b>Ainda sem resposta</b>
+    <p className={styles.message}>{stalledMessage}</p>
+    <Link className={`btn primary ${styles.cancel}`} href="/sessoes">Ver minhas sessões</Link>
   </div>;
 
   if (level === 2) return <div className={`card ${styles.floating}`}><b>{title}</b>{body}</div>;

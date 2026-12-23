@@ -35,6 +35,7 @@ function render(quote, description = game.description) {
     if (id === '@/lib/gamePreview') return { getGamePreview: () => null };
     if (id === '@/lib/api') return { ApiError: Error };
     if (id === '@/components/ui') return { Field: ({ children }) => children, Alert: ({ children }) => children, ErrorBox: empty };
+    if (id === '@/components/busy/Busy') return { BusyOverlay: empty };
     if (id.startsWith('@/components/')) return { __esModule: true, default: empty };
     return require(id);
   }).default;

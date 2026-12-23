@@ -63,12 +63,12 @@ export default function GamePage() {
   const [showPolicy, setShowPolicy] = useState(false);
   const [quoteResult, setQuote] = useState<{ key: string; value: Quote } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [reserving, setReserving] = useState(false);
   const [err, setErr] = useState('');
   const [fav, setFav] = useState(false);
   const [favBusy, setFavBusy] = useState(false);
   const [failedArt, setFailedArt] = useState<string[]>([]);
   const [confirmAdult, setConfirmAdult] = useState(false);
+  const [reserving, setReserving] = useState(false);
   const [fullText, setFullText] = useState(false);
   useEffect(() => { if (g) setFav(g.is_favorite); }, [g]);
   const now = useServerClock(g?.availability.server_time);

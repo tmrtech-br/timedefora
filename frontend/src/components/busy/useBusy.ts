@@ -3,11 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 
 /**
  * Card 506: tempos do indicador de carregamento. Só aparece se a ação passar de `delay`, fica no mínimo `min`
- * (sem piscar) e marca `slow` quando a espera passa de `slowAfter`.
+ * (sem piscar), marca `slow` quando a espera passa de `slowAfter` e `stalled` quando passa de `releaseAfter`
+ * (hora de liberar a tela; a requisição em si não é cancelada).
  */
-export function useBusy(active: boolean, { delay = 300, min = 500, slowAfter = 8000 } = {}) {
+export function useBusy(active: boolean, { delay = 300, min = 500, slowAfter = 8000, releaseAfter = 30000 } = {}) {
   const [visible, setVisible] = useState(false);
   const [slow, setSlow] = useState(false);
+  const [stalled, setStalled] = useState(false);
   const since = useRef(0);
 
   useEffect(() => {
@@ -26,5 +28,11 @@ export function useBusy(active: boolean, { delay = 300, min = 500, slowAfter = 8
     return () => { window.clearTimeout(timer); setSlow(false); };
   }, [active, slowAfter]);
 
-  return { visible, slow: slow && active };
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(() => setStalled(true), releaseAfter);
+    return () => { window.clearTimeout(timer); setStalled(false); };
+  }, [active, releaseAfter]);
+
+  return { visible, slow: slow && active, stalled: stalled && active };
 }
