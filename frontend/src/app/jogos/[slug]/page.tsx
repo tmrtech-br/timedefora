@@ -205,7 +205,7 @@ export default function GamePage() {
             {owners.map((name) => <span key={name} className="pill cyan" title={`Proprietário: ${name}`}><UserRound size={13} aria-hidden />Proprietário: {name}</span>)}
             <span className={`pill ${g.status === 'available' ? 'green' : g.status === 'unavailable' ? 'red' : 'cyan'}`}>{g.status_label}</span>
           </div>
-          {g.description && <p className={fullText || g.description.length <= 160 ? styles.description : `${styles.description} ${styles.clamped}`} style={{ margin: 0, color: '#ddd7ee' }}>{g.description}</p>}
+          {g.description && <p className={[styles.description, !fullText && g.description.length > 160 && styles.clamped].filter(Boolean).join(' ')} style={{ margin: 0, color: '#ddd7ee' }}>{g.description}</p>}
           {g.description && g.description.length > 160 && <button type="button" className={`link-btn ${styles.more}`} aria-expanded={fullText} onClick={() => setFullText((v) => !v)}>{fullText ? 'Ler menos' : 'Ler mais'}</button>}
           {g.requirements && <p className="small muted" style={{ margin: 0 }}>Requisitos de conexão: {g.requirements}</p>}
         </div>
