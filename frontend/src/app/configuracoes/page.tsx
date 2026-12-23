@@ -7,7 +7,7 @@ import { useConfirm } from '@/components/admin/common';
 import DigitCodeField from '@/components/DigitCodeField';
 import QrCode from '@/components/QrCode';
 import { toast } from '@/components/Toaster';
-import { Alert, Empty, ErrorBox, Field, PageHeader, Skeleton } from '@/components/ui';
+import { Alert, BlockError, Empty, Field, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, del, get, post, put } from '@/lib/api';
 import { canManageMfa, useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
@@ -23,7 +23,7 @@ const DR_LABEL: Record<string, string> = { access: 'Acesso aos meus dados', rect
 const DR_HELP: Record<string, string> = {
   access: 'Pede à equipe informações sobre os dados que temos sobre você.',
   rectification: 'Pede a correção de um dado errado. Diga qual nos detalhes.',
-  deletion: 'A exclusão exige senha atual e MFA no perfil. Obrigações e registros sujeitos à retenção são preservados.',
+  deletion: 'A exclusão é feita no seu perfil e pede a senha atual (e o código de dois fatores, se estiver ativado). Registros sujeitos à retenção são preservados.',
   portability: 'Pede seus dados para levar a outro serviço.',
   consent_revocation: 'Retira uma autorização que você deu antes. Diga qual nos detalhes.',
 };
@@ -104,21 +104,22 @@ function Config() {
       <div className={`grid2 ${styles.cards}`}>
         <section className={`card stack ${styles.notifications}`}>
           <h2>Notificações</h2>
-          <ErrorBox error={prefs.error} onRetry={prefs.reload} />
+          <BlockError what="as notificações" error={prefs.error} onRetry={prefs.reload} />
           {p ? <>
             {NOTIFICATION_OPTIONS.map(([key, label]) => <NotificationSwitch key={key} label={label} checked={p[key]} disabled={savingPrefs}
               onChange={(checked) => void savePrefs({ [key]: checked })} />)}
             <fieldset className={styles.reminders}>
               <legend>Quando avisar antes da sua vez</legend>
-              {[15, 10, 5, 1].map((minutes) => <NotificationSwitch key={minutes} label={`${minutes} min`}
-                checked={minutes === 5 || p.reminder_minutes.includes(minutes)} disabled={savingPrefs || minutes === 5}
-                onChange={(checked) => void savePrefs({ reminder_minutes: checked ? [...p.reminder_minutes, minutes] : p.reminder_minutes.filter((value) => value !== minutes) })} />)}
+              {[15, 10, 5, 1].map((minutes) => minutes === 5
+                ? <span key={minutes} className={styles.always}>5 min · sempre ativo</span>
+                : <NotificationSwitch key={minutes} label={`${minutes} min`} checked={p.reminder_minutes.includes(minutes)} disabled={savingPrefs}
+                  onChange={(checked) => void savePrefs({ reminder_minutes: checked ? [...p.reminder_minutes, minutes] : p.reminder_minutes.filter((value) => value !== minutes) })} />)}
             </fieldset>
             <p className="small muted" style={{ margin: 0 }}>O aviso de 5 minutos e o de “sua vez chegou” são sempre enviados.</p>
           </> : !prefs.error && <div role="status" aria-label="Carregando notificações"><Skeleton h={140} /></div>}
         </section>
         {canManageMfa(me) && <section id="mfa" className={`card stack ${styles.totp}`}>
-          <h2>Autenticação em dois fatores (TOTP)</h2>
+          <h2>Autenticação em dois fatores</h2>
           <p className="muted small">Protege sua conta Time de Fora e autoriza o vínculo do PlayStation App. Este código não é o da Sony.</p>
           {returnToOwner && me.roles.includes('owner') && <SettingsMfaRecovery enabled={me.mfa_enabled} verified={me.mfa_verified} />}
           {me.mfa_enabled ? <>
@@ -158,23 +159,23 @@ function Config() {
         </section>}
         <section className="card stack">
           <h2>Privacidade e dados (LGPD)</h2>
-          <div className="row"><button className="btn" onClick={exportData}>Baixar meus dados (JSON)</button><a className="btn" href="/privacidade">Política de privacidade</a></div>
+          <div className="row"><button className="btn" onClick={exportData}>Baixar meus dados</button><a className="btn" href="/privacidade">Política de privacidade</a></div>
           <div className={styles.request_form}>
             <Field label="O que você quer pedir" hint={DR_HELP[dr.request_type]}>
               <select value={dr.request_type} onChange={(e) => setDr({ ...dr, request_type: e.target.value })}>
                 {Object.entries(DR_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
             </Field>
-            <Field label="Detalhes (opcional)"><input maxLength={500} value={dr.details} onChange={(e) => setDr({ ...dr, details: e.target.value })} /></Field>
-            <button type="button" className="btn primary" onClick={() => void sendRequest()}>Enviar solicitação</button>
+            {dr.request_type !== 'deletion' && <Field label="Detalhes (opcional)"><input maxLength={500} value={dr.details} onChange={(e) => setDr({ ...dr, details: e.target.value })} /></Field>}
+            <button type="button" className="btn primary" onClick={() => void sendRequest()}>{dr.request_type === 'deletion' ? 'Ir para exclusão' : 'Enviar solicitação'}</button>
           </div>
-          <ErrorBox error={drs.error} onRetry={drs.reload} />
+          <BlockError what="os seus pedidos de privacidade" error={drs.error} onRetry={drs.reload} />
           {!!drs.data?.length && <LimitedScroll label="Solicitações de privacidade" limit={2}>
             {drs.data.map((d) => <div key={d.id} className={`small ${styles.request}`}>{DR_LABEL[d.request_type]} · {DATA_REQUEST_STATUS[d.status] || d.status} · {dateTime(d.created_at)} {d.resolution && `— ${d.resolution}`}</div>)}
           </LimitedScroll>}
         </section>
         <section className="card stack">
           <div className="spread"><h2>Sessões ativas</h2><button className="btn sm" disabled={!sessions.data?.some((session) => !session.current)} onClick={() => run(async () => { await post('/me/sessions/revoke-others'); await sessions.reload(); }, 'Outras sessões encerradas.')}>Encerrar as outras</button></div>
-          <ErrorBox error={sessions.error} onRetry={sessions.reload} />
+          <BlockError what="as sessões ativas" error={sessions.error} onRetry={sessions.reload} />
           {sessions.data?.length ? <LimitedScroll label="Lista de sessões ativas">
             {sessions.data.map((session) => (
               <div key={session.id} className={styles.session}>

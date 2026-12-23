@@ -46,17 +46,17 @@ test('MELH-10: /jogos/[slug] trata erro ao favoritar com toast e libera botao no
 
 test('MELH-13 e MELH-16: /configuracoes mostra carregando/erro e desabilita Confirmar com codigo incompleto', () => {
   const src = assertTsxParses('src/app/configuracoes/page.tsx');
-  assert.match(src, /<ErrorBox\s+error=\{prefs\.error\}\s+onRetry=\{prefs\.reload\}/);
+  assert.match(src, /<BlockError\s+what="as notificações"\s+error=\{prefs\.error\}\s+onRetry=\{prefs\.reload\}/);
   assert.match(src, /!prefs\.error\s*&&\s*<div[^>]*>\s*<Skeleton/);
-  assert.match(src, /<ErrorBox\s+error=\{drs\.error\}\s+onRetry=\{drs\.reload\}/);
+  assert.match(src, /<BlockError\s+what="os seus pedidos de privacidade"\s+error=\{drs\.error\}\s+onRetry=\{drs\.reload\}/);
   assert.match(src, /<button[^>]*disabled=\{code\.length !== 6\}[^>]*onClick=\{\(\) => void confirmMfa\(\)\}>Confirmar<\/button>/);
 });
 
 test('MELH-13, MELH-14 e MELH-15: /perfil trata stats/links, padroniza URL em Field e usa maxLength=120', () => {
   const src = assertTsxParses('src/app/perfil/page.tsx');
-  assert.match(src, /<ErrorBox\s+error=\{stats\.error\}\s+onRetry=\{stats\.reload\}/);
+  assert.match(src, /<BlockError\s+what="as estatísticas"\s+error=\{stats\.error\}\s+onRetry=\{stats\.reload\}/);
   assert.match(src, /!stats\.error\s*&&\s*<div[^>]*>\s*<Skeleton/);
-  assert.match(src, /<ErrorBox\s+error=\{links\.error\}\s+onRetry=\{links\.reload\}/);
+  assert.match(src, /<BlockError\s+what="as contas vinculadas"\s+error=\{links\.error\}\s+onRetry=\{links\.reload\}/);
   assert.match(src, /!links\.data\s*&&\s*!links\.error\s*&&\s*<div[^>]*>\s*<Skeleton/);
   assert.match(src, /<Field\s+label="URL do perfil público"[^>]*>/);
   assert.doesNotMatch(src, /<input\s+className="btn"/);

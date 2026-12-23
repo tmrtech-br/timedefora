@@ -66,7 +66,7 @@ test('desativação avisa o proprietário sobre novos vínculos e revogações d
         mocks['@/components/' + name] = { default: component };
       }
       mocks['@/components/ui'] = Object.fromEntries(
-        ['Alert', 'Empty', 'ErrorBox', 'Field', 'PageHeader', 'Skeleton'].map((name) => [name, component]));
+        ['Alert', 'BlockError', 'Empty', 'ErrorBox', 'Field', 'PageHeader', 'Skeleton'].map((name) => [name, component]));
       const page = load('app/configuracoes/page.tsx', mocks).default;
       const html = renderToStaticMarkup(React.createElement(page));
       const warning = 'Ao desativar, você não poderá criar novos vínculos nem revogar vínculos do PlayStation App';

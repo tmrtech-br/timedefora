@@ -1,4 +1,4 @@
-﻿.compact:global(.stack), .form { gap: 6px; }
+.compact:global(.stack), .form { gap: 6px; }
 .compact > h2 { margin-bottom: 0; }
 .form { display: grid; }
 .form button { justify-self: start; }
@@ -9,6 +9,9 @@
 .deletion { display: grid; }
 .deletion > section { align-content: start; justify-content: flex-start; }
 .stats > p, .stats > dl { margin: 0; }
+.statList > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-block: 8px; border-bottom: 1px solid var(--line2); }
+.statList dt { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
+.statList dd { margin: 0; font-weight: 600; text-align: right; }
 .actions { gap: 8px; }
 .linkForm { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px; }
 .linkForm > :global(.field) { min-width: 0; }
@@ -81,32 +84,6 @@
 }
 .avatarButton img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .avatarButton:focus-visible { outline: 2px solid var(--purple); outline-offset: 3px; }
-.avatarOverlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  gap: 4px;
-  background: rgb(15 12 25 / 78%);
-  font-size: 12px;
-  opacity: 0;
-  transition: opacity .16s ease;
-}
-.avatarButton:hover .avatarOverlay, .avatarButton:focus-visible .avatarOverlay { opacity: 1; }
-@media (hover: none) {
-  .avatarOverlay {
-    justify-content: flex-end;
-    padding-bottom: 12px;
-    background: linear-gradient(transparent 45%, rgb(15 12 25 / 95%) 100%);
-    opacity: 1;
-  }
-  .avatarOverlay svg { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .avatarOverlay { transition: none; }
-}
 @media (max-width: 900px) {
   .personal > .avatarBox { align-self: center; }
 }
