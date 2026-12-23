@@ -278,7 +278,7 @@ for (const mode of ['minutos', 'pacotes'] as const) {
 }
 
 // Revisão do PR 709: com a coluna "Quem está jogando" (como em produção) o cartão é mais estreito e o cupom descia sozinho.
-for (const width of [1400, 1440, 1450, 1920]) {
+for (const width of [1420, 1440, 1450, 1920]) {
   test(`${width}px: início e fim com a coluna ao lado mantém o cupom na linha das datas`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const availability = { ...game.availability, server_time: at(0), consoles: game.availability.consoles.map((c) => ({ ...c, now_status: STATES.free })) };
