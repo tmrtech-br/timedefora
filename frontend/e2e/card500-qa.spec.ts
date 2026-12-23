@@ -179,7 +179,8 @@ for (const [width, height] of SIZES) {
     expect(date.width).toBeGreaterThanOrEqual(170);
     expect(date.width).toBeLessThanOrEqual(200);
     if (width >= 600) {
-      expect(select.width).toBeGreaterThan(date.width);
+      // Card 509 (volta): a quantidade tem o mesmo tamanho da data.
+      expect(Math.abs(select.width - date.width)).toBeLessThanOrEqual(1);
       expect(Math.abs(select.y - date.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(coupon.y - date.y)).toBeLessThanOrEqual(1);
     }
@@ -209,5 +210,94 @@ for (const width of [320, 390, 690, 820, 1280, 1300, 1440]) {
       }).map((chip) => chip.textContent);
     });
     expect(problems).toEqual([]);
+  });
+}
+
+// Card 509 (volta): quantidade do tamanho da data, cupom fixo na direita e a sobra dividida dos dois lados.
+for (const mode of ['minutos', 'pacotes'] as const) {
+  for (const width of [820, 1440, 1920]) {
+    test(`${width}px (${mode}): quantidade igual à data, cupom fixo na direita e sobra dividida`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const consoles = game.availability.consoles.map((c) => ({ ...c, now_status: STATES.free, ...(mode === 'pacotes' ? { packages: [{ id: 'p10', name: '10 min', minutes: 10, price_cents: 1000, fits: true }] } : {}) }));
+      await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+        if (path !== '/api/catalog/games/jogo-qa') return false;
+        await route.fulfill({ json: { ...game, ...(mode === 'pacotes' ? { rate_cents_per_minute: null } : {}), availability: { ...game.availability, server_time: at(0), consoles }, public_stream: null } }); return true;
+      });
+      await page.goto('/jogos/jogo-qa');
+      const fields = page.getByRole('group', { name: 'Informar minutos' });
+      const date = (await fields.locator('.date-input').boundingBox())!;
+      const quantity = (await fields.getByRole(mode === 'pacotes' ? 'combobox' : 'spinbutton').boundingBox())!;
+      const coupon = (await page.locator('#reservar .field', { hasText: 'Cupom (opcional)' }).locator('input').boundingBox())!;
+      const line = (await page.locator('.booking-line').boundingBox())!;
+      expect(Math.abs(quantity.width - date.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(quantity.y - date.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(coupon.y - date.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(coupon.width - 200)).toBeLessThanOrEqual(1);
+      expect(Math.abs(coupon.x + coupon.width - (line.x + line.width))).toBeLessThanOrEqual(1);
+      // Espaço antes e depois do bloco da quantidade (com os atalhos) fica equilibrado.
+      const block = (await fields.locator('.booking-minutes').boundingBox())!;
+      const before = block.x - (date.x + date.width);
+      const after = coupon.x - (block.x + block.width);
+      expect(Math.abs(before - after)).toBeLessThanOrEqual(12);
+      // O texto "Escolha uma duração" cabe inteiro na lista.
+      if (mode === 'pacotes') expect(await fields.getByRole('combobox').evaluate((el: HTMLSelectElement) => {
+        const style = getComputedStyle(el);
+        const context = document.createElement('canvas').getContext('2d')!;
+        context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        return context.measureText(el.options[el.selectedIndex].text).width <= el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      })).toBe(true);
+      await shot(page, `${mode}-${width}`);
+    });
+  }
+}
+
+// Tela dividida (cartão estreito): o cupom não desce sozinho.
+for (const mode of ['minutos', 'pacotes'] as const) {
+  for (const width of [690, 1101, 1280, 1300]) {
+    test(`${width}px (${mode}): data, quantidade e cupom na mesma linha, cupom na direita`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const consoles = game.availability.consoles.map((c) => ({ ...c, now_status: STATES.free, ...(mode === 'pacotes' ? { packages: [{ id: 'p10', name: '10 min', minutes: 10, price_cents: 1000, fits: true }] } : {}) }));
+      await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+        if (path !== '/api/catalog/games/jogo-qa') return false;
+        await route.fulfill({ json: { ...game, ...(mode === 'pacotes' ? { rate_cents_per_minute: null } : {}), availability: { ...game.availability, server_time: at(0), consoles }, public_stream: null } }); return true;
+      });
+      await page.goto('/jogos/jogo-qa');
+      const fields = page.getByRole('group', { name: 'Informar minutos' });
+      const date = (await fields.locator('.date-input').boundingBox())!;
+      const quantity = (await fields.getByRole(mode === 'pacotes' ? 'combobox' : 'spinbutton').boundingBox())!;
+      const coupon = (await page.locator('#reservar .field', { hasText: 'Cupom (opcional)' }).locator('input').boundingBox())!;
+      const line = (await page.locator('.booking-line').boundingBox())!;
+      expect(Math.abs(quantity.width - date.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(quantity.y - date.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(coupon.y - date.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(coupon.x + coupon.width - (line.x + line.width))).toBeLessThanOrEqual(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      await shot(page, `estreito-${mode}-${width}`);
+    });
+  }
+}
+
+// Revisão do PR 709: com a coluna "Quem está jogando" (como em produção) o cartão é mais estreito e o cupom descia sozinho.
+for (const width of [1420, 1440, 1450, 1920]) {
+  test(`${width}px: início e fim com a coluna ao lado mantém o cupom na linha das datas`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const availability = { ...game.availability, server_time: at(0), consoles: game.availability.consoles.map((c) => ({ ...c, now_status: STATES.free })) };
+    await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+      if (path !== '/api/catalog/games/jogo-qa') return false;
+      await route.fulfill({ json: { ...game, availability, public_stream: null } }); return true;
+    });
+    await page.goto('/jogos/jogo-qa');
+    await expect(page.locator('#reservar + *')).toBeVisible();
+    await page.getByRole('radio', { name: /Digitar início e fim/ }).check();
+    const scheduled = page.getByRole('group', { name: 'Digitar início e fim' });
+    const coupon = (await page.locator('#reservar .field', { hasText: 'Cupom (opcional)' }).locator('input').boundingBox())!;
+    const first = (await scheduled.locator('.date-input').first().boundingBox())!;
+    const line = (await page.locator('.booking-line').boundingBox())!;
+    expect(Math.abs(coupon.y - first.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(coupon.x + coupon.width - (line.x + line.width))).toBeLessThanOrEqual(1);
+    const dateInput = scheduled.getByLabel('Data inicial', { exact: true });
+    await dateInput.evaluate((el: HTMLInputElement) => { el.value = '28/08/2088'; });
+    expect(await dateInput.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await shot(page, `inicio-fim-coluna-${width}`);
   });
 }
