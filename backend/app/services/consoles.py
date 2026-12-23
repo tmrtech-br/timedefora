@@ -73,8 +73,15 @@ def retire_console(conn, console_id) -> None:
     # Libera a conta PSN e os dispositivos: senão a conta seguia "presa" ao console excluído.
     conn.execute("""update console_connection_configs
                     set capture_device_id=null, control_adapter_id=null, psn_account_id=null, psn_device_uid=null,
-                        connection_status='unconfigured', method='unconfigured'
-                    where console_id=%s""", (console_id,))
+                        connection_status='unconfigured',
+                        -- Com concessão aberta (o agente não confirmou o encerramento), o método fica: sem ele o
+                        -- worker não alcança o agente para recuperá-la e o aparelho recadastrado ficaria preso.
+                        -- A rota vira 'lan' porque a rota por internet exige a conta PSN que está sendo solta.
+                        method=case when open.lease then method else 'unconfigured' end,
+                        network_route=case when open.lease then 'lan' else network_route end
+                    from (select exists(select 1 from operational_leases
+                                        where console_id=%s and released_at is null) lease) open
+                    where console_id=%s""", (console_id, console_id))
     catalog.invalidate_after_commit(conn)
 
 
