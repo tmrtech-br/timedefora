@@ -42,6 +42,7 @@ DEFAULTS = {
     'no_show_tolerance_minutes': 0,           # 0 = intervalo continua alocado até o fim (sem extensão)
     'reminder_minutes': [15, 10, 5, 1],
     'session_end_warnings_seconds': [600, 300, 60, 30],
+    'admin_popup_sticky': False,              # card 501: popup de avisos do admin fica até fechar (desligado: some em 5 s)
     'sales_paused': False,
     'sales_paused_reason': '',
     'featured_window_days': 7,

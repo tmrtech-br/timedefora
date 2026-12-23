@@ -7,6 +7,7 @@ import {
   ListChecks, Megaphone, Radio, Server, Settings2, Shield, Star, SlidersHorizontal, Tags, UserCheck, Users, type LucideIcon,
 } from 'lucide-react';
 import { usePathname } from 'next/navigation';
+import AdminPopups from '@/components/admin/AdminPopups';
 import RequireAuth from '@/components/RequireAuth';
 import { Alert } from '@/components/ui';
 import { isStaff, useAuth } from '@/lib/auth';
@@ -63,10 +64,8 @@ function Guard({ children }: { children: React.ReactNode }) {
     && (me!.admin_mfa_required === false || (me!.mfa_enabled && me!.mfa_verified));
   const rank = me ? Math.max(0, ...me.roles.map((r) => RANK[r] ?? 0)) : 0;
   const overrides = me?.permission_overrides ?? {};
-  const canSeeApprovals = staffOk
-    && rank >= RANK.admin
-    && overrides['level:admin'] !== false
-    && overrides['menu:aprovacoes'] !== false;
+  const canSeeAlerts = staffOk && rank >= RANK.admin && overrides['level:admin'] !== false;
+  const canSeeApprovals = canSeeAlerts && overrides['menu:aprovacoes'] !== false;
   const {
     data: reviewData,
     error: reviewError,
@@ -161,6 +160,7 @@ function Guard({ children }: { children: React.ReactNode }) {
       </div>
       <div style={{ minWidth: 0 }}>{denied ? <Alert inline kind="error">Você não tem acesso a esta seção.</Alert> :
         children}</div>
+      {canSeeAlerts && <AdminPopups key={me!.id} userId={me!.id} />}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Alert, Field, Loading, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import ConsoleProfileReviews from './ConsoleProfileReviews';
@@ -127,7 +128,7 @@ const DECISION_CARD_STYLE: React.CSSProperties = {
   background: 'rgba(255, 255, 255, .02)',
 };
 
-function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id: string; name: string }[]; onDone: () => void; superadmin: boolean }) {
+function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: { r: Review; agents: { id: string; name: string }[]; onDone: () => void; superadmin: boolean; initialTab?: 'summary' | 'games' }) {
   const uid = useId();
   const [agent, setAgent] = useState(r.agent_id || '');
   const [notes, setNotes] = useState('');
@@ -136,7 +137,7 @@ function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id
   const aiBtnRef = useRef<HTMLButtonElement>(null);
   const restoreAiFocus = useRef(false);
   const [viewing, setViewing] = useState<Window | null>(null);
-  const [tab, setTab] = useState<'summary' | 'games' | 'hours' | 'decision'>('summary');
+  const [tab, setTab] = useState<'summary' | 'games' | 'hours' | 'decision'>(initialTab);
   const { run, msg, busy } = useAction();
   useEffect(() => {
     if (!busy && !aiBusy && restoreAiFocus.current) {
@@ -383,10 +384,20 @@ function GameChangeDecision({ change, onDone }: { change: GameChange; onDone: ()
   </div>;
 }
 
+/** Parâmetro usado pelos botões do popup (card 501) é consumido uma vez: clicar de novo reabre, recarregar não. */
+const clearDeepLink = () => window.history.replaceState(null, '', window.location.pathname);
+
 function GameChanges() {
   const changes = useApi<GameChange[]>('/admin/owner-reviews/game-changes', 20000);
   // Conserva o snapshot aberto: polling nunca troca a versão que está sendo conferida.
   const [inspecting, setInspecting] = useState<GameChange>();
+  const wanted = useSearchParams()?.get('jogo');
+  const reloadChanges = changes.reload;
+  useEffect(() => { if (wanted) void reloadChanges(); }, [wanted, reloadChanges]);
+  useEffect(() => {
+    const found = wanted && changes.data?.find((change) => change.game_id === wanted);
+    if (found) { setInspecting(found); clearDeepLink(); }
+  }, [wanted, changes.data]);
 
   return <section className="card stack"><h2>Alterações de jogos para conferir</h2>
     {changes.error && <Alert inline kind="error">{changes.error.message}</Alert>}
@@ -437,6 +448,24 @@ export default function OwnerReviews() {
   const rows = list.data?.filter((r) => (!status || r.status === status) && (!normalized
     || [r.name, r.code, r.owner_name, r.owner_username, r.owner_email].some((value) => value?.toLocaleLowerCase('pt-BR').includes(normalized))));
   const selected = list.data?.find((r) => r.id === opened);
+  const search = useSearchParams();
+  const wantedConsole = search?.get('console');
+  const wantedTab = search?.get('aba') === 'games' ? 'games' : 'summary';
+  const wantedDetection = search?.get('reconhecimento');
+  const [openTab, setOpenTab] = useState<'summary' | 'games'>('summary');
+  const reloadList = list.reload;
+  const reloadDetections = detections.reload;
+  useEffect(() => { if (wantedConsole) void reloadList(); }, [wantedConsole, reloadList]);
+  useEffect(() => { if (wantedDetection) void reloadDetections(); }, [wantedDetection, reloadDetections]);
+  useEffect(() => {
+    if (wantedConsole && list.data?.some((r) => r.id === wantedConsole)) {
+      setOpenTab(wantedTab); setOpened(wantedConsole); clearDeepLink();
+    }
+  }, [wantedConsole, wantedTab, list.data]);
+  useEffect(() => {
+    const found = wantedDetection && detections.data?.find((r) => r.id === wantedDetection);
+    if (found) { setInspecting(found); clearDeepLink(); }
+  }, [wantedDetection, detections.data]);
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title="Aprovação de consoles" subtitle="O proprietário configura tudo. Aqui a equipe apenas confere, vincula o agente e aprova a conta PSN — ou recusa explicando o motivo." />
@@ -463,7 +492,7 @@ export default function OwnerReviews() {
           ['O que falta validar', (r) => { const todo = reviewChecks(r).filter((x) => !x.ok);
             return todo.length ? <div className="review-missing" style={{ maxWidth: '100%' }}>{todo.map((x) => <span key={x.id} className="pill amber" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: '100%' }} title={x.detail}>{x.label}</span>)}</div>
               : <span className="pill green" style={{ whiteSpace: 'normal', maxWidth: '100%' }}>Pronto para aprovar</span>; }],
-          ['Ações', (r) => <DropdownActions label={`Ações de ${r.name}`} actions={[{ id: 'view', label: 'Ver cadastro', execute: () => setOpened(r.id) }]} />],
+          ['Ações', (r) => <DropdownActions label={`Ações de ${r.name}`} actions={[{ id: 'view', label: 'Ver cadastro', execute: () => { setOpenTab('summary'); setOpened(r.id); } }]} />],
         ]} />
       </section>
       <GameChanges />
@@ -480,7 +509,7 @@ export default function OwnerReviews() {
         ]} />
       </section>
       {selected && <Modal title="Análise do cadastro" onClose={() => setOpened(undefined)} allowEscape>
-        <ReviewCard key={selected.id} r={selected} agents={agents} superadmin={superadmin} onDone={list.reload} />
+        <ReviewCard key={`${selected.id}:${openTab}`} initialTab={openTab} r={selected} agents={agents} superadmin={superadmin} onDone={list.reload} />
       </Modal>}
       {inspecting && <Modal title={`Reconhecimentos · ${inspecting.name}`} onClose={() => { setInspecting(undefined); void detections.reload(); }} allowEscape>
         <LaunchScripts base={`/admin/consoles/${inspecting.id}`} />
