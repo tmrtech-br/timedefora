@@ -1441,9 +1441,11 @@ def owner_report(date_from: str | None = None, date_to: str | None = None, conso
     if console_id:
         extra = ' and r.console_id=%s'
         args.append(console_id)
+    # Card 503 (O1): reserva paga só com teste/simulação não gera ganho e também não entra no faturamento.
+    test_only = TEST_ONLY_SETTLEMENT.replace('st.reservation_id', 'r.id')
     with tx() as conn:
         rows = all_(conn, f'''
-            select r.code, r.status, r.minutes, r.total_cents, r.starts_at, g.title game, c.name console,
+            select r.code, {test_only} test_only, r.status, r.minutes, r.total_cents, r.starts_at, g.title game, c.name console,
                    (r.starts_at at time zone '{tz}')::date as day, s.seconds_used, s.end_reason,
                    case when not {TEST_ONLY_SETTLEMENT} and st.status<>'rejected' then st.owner_cents end owner_cents,
                    case when not {TEST_ONLY_SETTLEMENT} then st.status end settlement_status,
