@@ -13,12 +13,12 @@
   /* ---------- Zoom nas capas ---------- */
   /* A imagem passa para uma camada propria: o selo "Em breve" e o coracao nao se mexem. */
   .game-art { overflow: hidden; }
-  .game-art::before { content: ''; position: absolute; inset: 0; background: inherit; transition: transform .3s cubic-bezier(.23, 1, .32, 1); }
+  .game-art-img { transition: transform .3s cubic-bezier(.23, 1, .32, 1); }
 }
 
 /* Zoom so com mouse; no toque o efeito ficaria preso depois do clique. */
 @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
-  .game-card:hover .game-art::before { transform: scale(1.07); }
+  .game-card:hover .game-art-img { transform: scale(1.07); }
 }
 
 /* a capa viaja do cartão até a página do jogo (só quando a navegação parte de um cartão) */

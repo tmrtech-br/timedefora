@@ -19,6 +19,11 @@ export function heroSlides(featured: HeroGame | null | undefined, others: G[]): 
   return featured ? [featured, ...extra] : extra;
 }
 
+/** No celular o navegador escolhe a versão 720p do banner do IGDB em vez da 1080p (card 500, P3). */
+export function bannerSources(url: string) {
+  return url.includes('/t_1080p/') ? { srcSet: `${url.replace('/t_1080p/', '/t_720p/')} 1280w, ${url} 1920w`, sizes: '100vw' } : {};
+}
+
 export default function HeroCarousel({ slides, streams, demo, paused = false }: { slides: HeroGame[]; streams: boolean; demo: boolean; paused?: boolean }) {
   const [slug, setSlug] = useState('');
   const [userPaused, setUserPaused] = useState(false);
@@ -98,12 +103,14 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
         return (
           <div key={s.slug} className={`hero-art hero-slide${i === index ? ' on' : ''}${showCustom ? ' hero-art--custom' : ''}`} aria-hidden="true">
             {showCustom && s.banner_url && (
-              <img className="hero-art-bg" src={s.banner_url} alt="" referrerPolicy="no-referrer" />
+              <img className="hero-art-bg" {...bannerSources(s.banner_url)} src={s.banner_url} alt="" fetchPriority={i === index ? 'high' : 'low'} referrerPolicy="no-referrer" />
             )}
             {showCustom && s.banner_url && (
               <img
                 className="hero-art-img"
+                {...bannerSources(s.banner_url)}
                 src={s.banner_url}
+                fetchPriority={i === index ? 'high' : 'low'}
                 alt=""
                 referrerPolicy="no-referrer"
                 onError={() => setBroken((old) => (old.includes(s.slug) ? old : [...old, s.slug]))}

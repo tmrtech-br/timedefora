@@ -25,7 +25,8 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
   return (
     <TiltSpotlight as="article" className={`game-card${g.coming_soon ? ' coming-soon' : ''}`}>
       {g.coming_soon && <span className="soon-ribbon">Em breve</span>}
-      <div className="game-art" style={g.cover_url ? { backgroundImage: `url(${g.cover_url})` } : undefined}>
+      <div className="game-art">
+        {g.cover_url && <img className="game-art-img" src={g.cover_url} alt="" loading="lazy" decoding="async" />}
         {!g.cover_url && <span className="ph"><Gamepad2 size={34} aria-hidden /></span>}
         {onFavorite && (
           <button className="fav-btn" onClick={() => onFavorite(g.id)} aria-pressed={!!favorite} aria-label={favorite ? `Remover ${g.title} dos favoritos` : `Favoritar ${g.title}`}>

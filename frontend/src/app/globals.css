@@ -134,7 +134,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .games-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 13px; margin-left: 14px; }
 .game-card { display: flex; flex-direction: column; border-radius: 9px; overflow: hidden; background: linear-gradient(180deg, #1a1630, #141126); border: 1px solid rgba(255, 255, 255, .07); transition: transform .18s, box-shadow .18s; }
 .game-card:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgba(0, 0, 0, .45), 0 0 0 1px rgba(177, 60, 255, .45); }
-.game-art { position: relative; height: 91px; background: #221a3c center / cover no-repeat; }
+.game-art { position: relative; height: 91px; background: #221a3c; }
+.game-art-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .game-art .ph { position: absolute; inset: 0; display: grid; place-items: center; color: #6e5fa3; }
 .fav-btn { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .55); display: grid; place-items: center; }
 .status-pill { position: absolute; left: 6px; bottom: 6px; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 10px; background: rgba(0, 0, 0, .6); }

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ArrowRight, BadgeDollarSign, Clock3, Gamepad2, Laptop, Monitor, Smartphone, Ticket, Radio, UserRound, ChevronsRight } from 'lucide-react';
 import GameCard from '@/components/GameCard';
 import HeroCarousel, { heroSlides } from '@/components/HeroCarousel';
+import HomeLoading from '@/components/HomeLoading';
 import { GamepadArt, PcArt, PhoneArt } from '@/components/DeviceArt';
 import { Alert, Empty, Skeleton } from '@/components/ui';
 import { safeErrorMessage } from '@/lib/api';
@@ -64,7 +65,7 @@ export default function HomePage() {
       )}
       {error && data && <div className="home-notice"><Alert kind="warn" inline>Reconectando… os dados abaixo podem estar desatualizados.</Alert></div>}
       {data?.sales_paused && <div className="home-notice"><Alert kind="warn" inline>Vendas temporariamente pausadas pela operação.</Alert></div>}
-      {!data && !error && <div className="home-loading" role="status"><span className="sr-only">Carregando a página inicial</span><Skeleton h={410} /></div>}
+      {!data && !error && <HomeLoading />}
       {data && <HeroCarousel slides={heroSlides(data.featured, [...(data.sections?.available_now ?? []), ...data.featured_games]
         .filter((g, i, all) => all.findIndex((x) => x.id === g.id) === i))}
         streams={features?.public_streams_enabled !== false} demo={data.demo_mode} paused={data.sales_paused} />}
