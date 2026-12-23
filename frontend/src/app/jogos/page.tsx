@@ -28,7 +28,6 @@ function Catalog() {
   const [genre, setGenre] = useState(sp.get('genero') || '');
   const [availability, setAvailability] = useState(sp.get('disponibilidade') || '');
   const [owner, setOwner] = useState(sp.get('proprietario') || '');
-  const [maxPrice, setMaxPrice] = useState(sp.get('preco') || '');
   const [sort, setSort] = useState(sp.get('ordem') || 'popularity');
   const [debounced, setDebounced] = useState(q);
   useEffect(() => { const t = setTimeout(() => setDebounced(q), 300); return () => clearTimeout(t); }, [q]);
@@ -36,19 +35,19 @@ function Catalog() {
     const p = new URLSearchParams();
     if (debounced) p.set('q', debounced); if (platform) p.set('platform', platform); if (genre) p.set('genre', genre);
     if (availability) p.set('availability', availability); if (owner) p.set('owner', owner);
-    if (maxPrice) p.set('max_price_cents', String(Number(maxPrice) * 100)); p.set('sort', sort);
+    p.set('sort', sort);
     return p.toString();
-  }, [debounced, platform, genre, availability, owner, maxPrice, sort]);
+  }, [debounced, platform, genre, availability, owner, sort]);
   useEffect(() => {
     const p = new URLSearchParams();
     if (debounced) p.set('q', debounced); if (platform) p.set('plataforma', platform); if (genre) p.set('genero', genre);
     if (availability) p.set('disponibilidade', availability); if (owner) p.set('proprietario', owner);
-    if (maxPrice) p.set('preco', maxPrice); if (sort !== 'popularity') p.set('ordem', sort);
+    if (sort !== 'popularity') p.set('ordem', sort);
     const nextQuery = p.toString();
     if (window.location.pathname === '/jogos' && window.location.search.slice(1) !== nextQuery) {
       window.history.replaceState(null, '', nextQuery ? `?${nextQuery}` : '/jogos');
     }
-  }, [debounced, platform, genre, availability, owner, maxPrice, sort]);
+  }, [debounced, platform, genre, availability, owner, sort]);
   const games = useApi<G[]>(`/catalog/games?${qs}`, LIST_POLL_MS);
   const { error, loading, reload } = games;
   if (games.data) lastLists.set(qs, games.data);
@@ -81,8 +80,6 @@ function Catalog() {
           <option value="">Disponibilidade</option>{filters && Object.entries(filters.statuses).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <label className="field"><span className="sr-only">Proprietário</span><select aria-label="Proprietário" value={owner} onChange={(e) => setOwner(e.target.value)}>
           <option value="">Todos os proprietários</option>{[...new Set(filters?.owners)].map((o) => <option key={o} value={o}>{o}</option>)}</select></label>
-        <label className="field"><span className="sr-only">Preço máximo</span><select value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)}>
-          <option value="">Qualquer preço</option><option value="30">Até R$ 30</option><option value="50">Até R$ 50</option><option value="100">Até R$ 100</option></select></label>
         <label className="field"><span className="sr-only">Ordenar</span><select value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="popularity">Mais populares</option><option value="price">Menor preço</option><option value="title">Nome</option><option value="release">Lançamentos</option></select></label>
       </div>
