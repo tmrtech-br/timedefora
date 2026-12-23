@@ -58,14 +58,13 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
             {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
         </form>}</NewRecord></div>
       <DataTable rows={accounts} empty="Nenhuma conta PSN cadastrada."
-        cols={[['Conta', (a) => a.label], ['ID PSN', (a) => a.online_id ?? '—'],
+        cols={[['Conta', (a) => a.label], ['ID PSN', (a) => a.online_id ?? '—'], ['Console', (a) => linkedTo(a.id) || '—'],
           ['Conta Sony', (a) => <StatusPill status={a.status === 'linked' && !a.sony_tested ? 'untested' : a.status} map={{ ...PSN_STATUS, linked: 'Testada', untested: 'Falta testar' }}
             tone={a.status === 'linked' && a.sony_tested ? 'green' : 'amber'} />],
-          ['Console', (a) => linkedTo(a.id) || '—'],
           ...(appLinkOn ? [['PlayStation App', (a: PsnAccount) => <><StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL}
             tone={a.app_link_status === 'active' ? 'green' : 'amber'} />
             {a.app_link_cleanup_pending && <div className="small muted">Limpeza no agente pendente</div>}
-            {a.app_link_status !== 'active' && !a.app_link_cleanup_pending && !!appLinkBlockReason(a) && <div className="small muted">{appLinkBlockReason(a)}</div>}</>] as [string, (a: PsnAccount) => React.ReactNode]] : []),
+            {a.app_link_status !== 'active' && !a.app_link_cleanup_pending && a.status !== 'disabled' && !!appLinkBlockReason(a) && <div className="small muted">{appLinkBlockReason(a)}</div>}</>] as [string, (a: PsnAccount) => React.ReactNode]] : []),
           ...(isPs5 ? [['Consulta PS5', (a: PsnAccount) => <StatusPill status={a.ps5_queried ? 'ok' : 'pending'} map={{ ok: 'Concluída', pending: 'Pendente' }}
             tone={a.ps5_queried ? 'green' : 'amber'} />] as [string, (a: PsnAccount) => React.ReactNode]] : []),
           ['', (a) => <DropdownActions label={`Ações da conta ${a.label}`} disabled={busy} actions={[
