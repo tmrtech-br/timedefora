@@ -128,7 +128,7 @@ function SnapshotCropper({ shot, onCancel, onSave, onUseText }: {
       {box && <span className="launch-snapshot-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
     </div>
     <div className="row">
-      <Field label="Nome do recorte"><input value={name} maxLength={40} placeholder="ex.: menu-jogo"
+      <Field label="Nome do recorte" help="Nome curto do pedaço de tela salvo."><input value={name} maxLength={40} placeholder="ex.: menu-jogo"
         onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-'))} /></Field>
       <button className="btn primary" disabled={!box || box.w < 6 || box.h < 6 || !/^[a-z0-9][a-z0-9_-]*$/.test(name)} onClick={crop}>Salvar recorte</button>
     </div>
@@ -523,7 +523,7 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
         <ManualCodeHelp />
       </div>
       {manual && <div className="row launch-manual-fields">
-        <Field label="Código do jogo (CUSA/PPSA)" error={codeWarning}><input value={code} maxLength={300} placeholder="CUSA05904 ou link da PS Store"
+        <Field label="Código do jogo (CUSA/PPSA)" help="Código do jogo ou link da PS Store." error={codeWarning}><input value={code} maxLength={300} placeholder="CUSA05904 ou link da PS Store"
           onChange={(e) => {
             const parsed = parseGameCodeInput(e.target.value);
             setCode(parsed.code);

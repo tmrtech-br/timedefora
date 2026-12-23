@@ -134,7 +134,7 @@ test('perfil preserva o erro de termos e oferece reaceite após POST negado', as
   });
   const profile = { display_name: 'Console', psn_online_id: 'Player', version: 1 };
   const Component = load('components/owner/OwnerConsoleProfile.tsx', {
-    react: harness.react, '@/components/ui': { Alert: component, Field: component, Loading: component },
+    react: harness.react, '@/components/ui': { Alert: component, Field: component, Loading: component, FieldHelp: component },
     '@/components/ConsoleProfileStatus': { default: component },
     '@/lib/api': { ApiError, post: async () => { throw new ApiError(); } },
     '@/lib/hooks': { useApi: () => ({ data: { profile, version: 1 } }) },
@@ -162,7 +162,7 @@ test('Cloud oferece reaceite em descoberta, gravação e remoção, preservando 
     });
     const Component = load('components/Ps5CloudBinding.tsx', {
       react: harness.react,
-      '@/components/ui': { Alert: component, Field: component, Modal: component, StatusPill: component },
+      '@/components/ui': { Alert: component, Field: component, Modal: component, StatusPill: component, FieldHelp: component },
       '@/lib/api': { ApiError, safeErrorMessage: (error) => error.message,
         post: async () => { if (action === 'discover') throw new ApiError(); return { options: [{ option_id: 'option', name: 'PS5' }] }; },
         put: async () => { throw new ApiError(); }, del: async () => { throw new ApiError(); } },
@@ -206,7 +206,7 @@ test('descoberta integrada oferece reaceite mesmo sem PS5 selecionado, em ambas 
     });
     const Component = load('components/NativeConnection.tsx', {
       react: harness.react, '@/app/configuracoes/settings.module.css': { default: {} },
-      '@/components/ui': { Alert: component, Field: component, Modal: component },
+      '@/components/ui': { Alert: component, Field: component, Modal: component, FieldHelp: component },
       '@/components/VideoQualityPanel': { default: component },
       '@/lib/api': { ApiError, safeErrorMessage: (error) => error.message,
         post: async (path) => { if (path.endsWith('/' + denied)) throw new ApiError(); return { options: [] }; } },

@@ -1,4 +1,5 @@
 'use client';
+import { FieldHelp } from '@/components/ui';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -23,7 +24,8 @@ function parse(text: string) {
 }
 
 /** Campo de data: digitável (dd/mm/aaaa) ou escolhida no calendário, com troca rápida de mês e ano. */
-export default function DateFilter({ label, value, onChange, min, max, isDateDisabled, disabled = false, onProblem }: {
+export default function DateFilter({ label, value, onChange, min, max, isDateDisabled, disabled = false, onProblem, required = false, help }: {
+  required?: boolean; help?: string;
   /** Para quem grava a data (ex.: pagamento): o texto recusado fica no campo, em vez de voltar ao último valor
    *  aceito, e o motivo é informado aqui ('' = sem problema) para o envio ser bloqueado. */
   onProblem?: (problem: string) => void;
@@ -114,7 +116,7 @@ export default function DateFilter({ label, value, onChange, min, max, isDateDis
   return <div className={`field date-filter${error ? ' invalid' : ''}`} ref={container} onKeyDown={(e) => {
     if (open && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
   }}>
-    <span>{label}</span>
+    <span>{label}{required && <span className="req" aria-hidden> *</span>}{help && <FieldHelp text={help} />}</span>
     <div className={`date-input${disabled ? ' disabled' : ''}`}>
       <input ref={input} type="text" inputMode="numeric" autoComplete="off" placeholder="dd/mm/aaaa" maxLength={10} aria-label={label}
         aria-invalid={!!error} disabled={disabled} value={text} onChange={(e) => typed(e.target.value)} onBlur={blur}
