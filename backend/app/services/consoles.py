@@ -62,16 +62,26 @@ def retire_console(conn, console_id) -> None:
     Quem chama já garantiu que não há reserva nem sessão pendente e cuida da liberação no agente após o commit.
     """
     from . import catalog, spectator_consoles
-    now = timeutil.now()
-    conn.execute("update consoles set deleted_at=%s, is_published=false, status='disabled' where id=%s", (now, console_id))
+    # Solta só o vínculo DESTE console (conta PSN escolhida e jogos). A conta, o login Sony, o PlayStation App e o
+    # catálogo do proprietário continuam no cadastro, inclusive para os outros consoles dele.
+    conn.execute("""update consoles set deleted_at=%s, is_published=false, status='disabled',
+                    owner_requested_psn_account_id=null, owner_pending=owner_pending - 'connection' where id=%s""",
+                 (timeutil.now(), console_id))
     spectator_consoles.prune_deleted(conn)
     conn.execute("""update console_game_assignments set status='archived' where console_id=%s
-                    and status in ('active','pending_review') and ends_at > %s""", (console_id, now))
+                    and status in ('active','pending_review')""", (console_id,))
     # Libera a conta PSN e os dispositivos: senão a conta seguia "presa" ao console excluído.
     conn.execute("""update console_connection_configs
                     set capture_device_id=null, control_adapter_id=null, psn_account_id=null, psn_device_uid=null,
-                        connection_status='unconfigured', method='unconfigured'
-                    where console_id=%s""", (console_id,))
+                        connection_status='unconfigured',
+                        -- Com concessão aberta (o agente não confirmou o encerramento), o método fica: sem ele o
+                        -- worker não alcança o agente para recuperá-la e o aparelho recadastrado ficaria preso.
+                        -- A rota vira 'lan' porque a rota por internet exige a conta PSN que está sendo solta.
+                        method=case when open.lease then method else 'unconfigured' end,
+                        network_route=case when open.lease then 'lan' else network_route end
+                    from (select exists(select 1 from operational_leases
+                                        where console_id=%s and released_at is null) lease) open
+                    where console_id=%s""", (console_id, console_id))
     catalog.invalidate_after_commit(conn)
 
 

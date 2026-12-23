@@ -137,6 +137,7 @@
     "psn.account_deleted": 7,
     "psn.account_operation_recovered": 7,
     "psn.account_owner_moderated": 7,
+    "psn.account_owner_reactivated": 7,
     "psn.app_link.*": 3,
     "psn.app_link.active": 3,
     "psn.app_link.denied": 3,

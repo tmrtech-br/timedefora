@@ -330,6 +330,7 @@ def assign_psn_agent(account_id: UUID, body: AccountConsoleIn, p: Principal = De
             if console['platform_code'] not in ('PS4', 'PS5'):
                 raise unprocessable('invalid_platform', 'Selecione um console PlayStation.')
             account = psn_accounts._account(conn, account_id, lock=True, owner_user_id=p.user_id)
+            psn_link_gates.require_not_disabled(conn, account_id)
             if account['agent_id'] is not None:
                 if console['agent_id'] and str(account['agent_id']) == str(console['agent_id']):
                     return {'ok': True}      # já herdou o agente do console
@@ -342,6 +343,12 @@ def assign_psn_agent(account_id: UUID, body: AccountConsoleIn, p: Principal = De
     except psycopg.errors.UniqueViolation:
         raise conflict('label_taken', 'Já existe uma conta PSN com esse rótulo neste agente.')
     return {'ok': True}
+
+
+@router.post('/psn-accounts/{account_id}/reactivate')
+def reactivate_account(account_id: UUID, p: Principal = Depends(enrolled_owner)):
+    row = psn_accounts.reactivate_owner_account(account_id, p.user_id)
+    return {key: row[key] for key in ('id', 'label', 'status', 'online_id')}
 
 
 @router.post('/psn-accounts/{account_id}/login/start')
@@ -370,6 +377,7 @@ def request_connection(console_id: UUID, body: ConnectionRequestIn, p: Principal
     with tx(p.user_id) as conn:
         console = owned_console(conn, console_id, p.user_id, edit=True)
         account = psn_accounts._account(conn, body.psn_account_id, lock=True, owner_user_id=p.user_id)
+        psn_link_gates.require_not_disabled(conn, body.psn_account_id)
         if console['agent_id'] and account['agent_id'] and account['agent_id'] != console['agent_id']:
             raise conflict('account_not_ready', 'Esta conta PSN pertence a outro agente. Use uma conta deste console.')
         previous = one(conn, '''select c.owner_requested_psn_account_id, cfg.psn_account_id from consoles c
@@ -418,6 +426,11 @@ def games(console_id: UUID, p: Principal = Depends(enrolled_owner)):
             where gp.platform_id=%s and g.created_by=%s and g.deleted_at is null
             order by g.title
         ''', (console['platform_id'], p.user_id))
+        # Jogo cujos períodos ficaram só em console excluído já não está no catálogo público: não é "vinculado" a nada.
+        # Continua como opção de período (o título não pode ser cadastrado de novo).
+        orphans = admin._games_only_on_deleted_consoles(conn)
+        for game in drafts:
+            game['only_deleted_console'] = str(game['id']) in orphans
     return jsonable({'games': catalog, 'assignments': assignments,
                      'drafts': [g for g in drafts if g['status'] == 'draft'], 'owned_games': drafts,
                      **({'inventory': inventory} if restricted else {})})
@@ -881,6 +894,8 @@ def _setup_issues(conn, console_id, *, require_psn_login: bool = True) -> dict[s
         psn_id = c['owner_requested_psn_account_id'] or c['psn_account_id']
         if not psn_id:
             missing['psn'] = 'Cadastre a conta PSN e associe ao console.'
+        elif one(conn, "select 1 from psn_accounts where id=%s and status='disabled'", (psn_id,)):
+            missing['psn'] = psn_link_gates.DISABLED_MESSAGE
         elif require_psn_login and not one(conn, "select 1 from psn_accounts where id=%s and status='linked'", (psn_id,)):
             missing['psn'] = 'Conclua o login Sony em Contas PSN.'
         elif require_psn_login and not one(conn, 'select 1 from psn_accounts where id=%s and sony_tested_at is not null', (psn_id,)):
@@ -987,9 +1002,9 @@ def review_state(console_id: UUID, p: Principal = Depends(enrolled_owner)):
         tests_validated = _is_connection_validated(conn, console_id)
         net = one(conn, '''select network_download_mbps download_mbps, network_upload_mbps upload_mbps, network_latency_ms latency_ms,
                            network_tested_at tested_at from consoles where id=%s''', (console_id,))
-        detections = one(conn, '''select count(*) filter (where s.title_id is null) missing,
-                                         count(*) filter (where s.title_id is not null and s.detection_approved_at is null and s.detection_submitted_at is not null) submitted,
-                                         count(*) filter (where s.title_id is not null and s.detection_approved_at is null and s.detection_submitted_at is null) unsent,
+        detections = one(conn, '''select count(*) filter (where s.detection_approved_at is null and (s.title_id is null or s.detected_at is null)) missing,
+                                         count(*) filter (where s.detected_at is not null and s.detection_approved_at is null and s.detection_submitted_at is not null) submitted,
+                                         count(*) filter (where s.detected_at is not null and s.detection_approved_at is null and s.detection_submitted_at is null) unsent,
                                          count(*) filter (where s.detection_approved_at is not null) approved, count(*) total
                                   from (select distinct a.game_id from console_game_assignments a join games g on g.id=a.game_id
                                         where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s

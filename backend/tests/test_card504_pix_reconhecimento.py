@@ -30,7 +30,7 @@ def test_envio_do_reconhecimento_exige_chave_pix(world, freeze, destination):
         if destination:
             add_pix(conn, user['id'], kind=destination)
     assert api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title',
-                   json={'title_id': 'CUSA05904', 'title_name': 'Jogo'}).status_code == 200
+                   json={'title_id': 'CUSA05904', 'title_name': 'Jogo', 'from_detection': True}).status_code == 200
     submit = f'/owner/consoles/{cid}/launch-scripts/submit'
 
     refused = api.post(submit)
@@ -61,7 +61,7 @@ def test_um_jogo_reconhecido_basta_e_so_ele_e_enviado(world, freeze):
     assert admin.get('/admin/owner-reviews/detections').json() == []
 
     assert api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title',
-                   json={'title_id': 'CUSA05904', 'title_name': 'Jogo'}).status_code == 200
+                   json={'title_id': 'CUSA05904', 'title_name': 'Jogo', 'from_detection': True}).status_code == 200
     accepted = api.post(submit)   # um reconhecido e um não
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()['submitted'] == 1

@@ -8,6 +8,12 @@ from ..core.db import audit_event, one
 from ..core.errors import conflict, not_found
 
 QUERY_ACTION = 'psn.ps5_queried'
+DISABLED_MESSAGE = 'Esta conta PSN está desativada. Para voltar a usá-la, é preciso reativar a conta.'
+
+
+def require_not_disabled(conn, account_id) -> None:
+    if one(conn, "select 1 from psn_accounts where id=%s and status='disabled'", (account_id,)):
+        raise conflict('account_disabled', DISABLED_MESSAGE)
 
 
 def app_link_required(conn) -> bool:
@@ -27,6 +33,7 @@ def require_query_ready(conn, account_id) -> None:
     """Consultar PS5 só depois do login Sony testado e, com o recurso ligado, do PlayStation App vinculado."""
     if not one(conn, 'select 1 from psn_accounts where id=%s', (account_id,)):
         raise not_found('Conta PSN não encontrada.')
+    require_not_disabled(conn, account_id)
     if not sony_tested(conn, account_id):
         raise conflict('sony_not_tested', 'Conclua e teste o login Sony da conta antes de consultar o PS5.')
     if app_link_required(conn) and not app_active(conn, account_id):
@@ -69,6 +76,8 @@ def finish_rows(conn, rows: list[dict]) -> list[dict]:
     needed = app_link_required(conn)
     for row in rows:
         recorded = row.pop('ps5_query_recorded', False)
+        if row.get('status') == 'disabled':   # o teste antigo não vale: nada aparece como concluído
+            row['sony_tested'] = False
         app_ok = row.get('app_link_status') == 'active' and not row.get('app_link_cleanup_pending')
         row['ps5_queried'] = bool(recorded and row.get('sony_tested') and row.get('status') == 'linked' and (app_ok or not needed))
     return rows

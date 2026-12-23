@@ -36,7 +36,7 @@ const ReadOnlyNotice = () => <Alert inline kind="info">Visualização: somente o
 /** Portal do proprietário: um menu por assunto (o console escolhido é compartilhado entre os menus). */
 export default function OwnerInventory({ readOnly = false }: { readOnly?: boolean }) {
   const consoles = useApi<OwnerConsole[]>('/owner/consoles');
-  const accounts = useApi<PsnAccount[]>('/owner/psn-accounts');
+  const accounts = useApi<PsnAccount[]>('/owner/psn-accounts', 8000);   // a equipe pode desativar a conta
   const [tab, setTab] = useState<Tab>('dashboard');
   const [supportOpen, setSupportOpen] = useState(false);
   const { me } = useAuth();

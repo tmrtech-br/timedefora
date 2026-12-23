@@ -355,6 +355,11 @@ def release(grant, *, confirmed, preparation=None):
         if not row:
             return False
         conn.execute('delete from operational_lease_resources where generation=%s', (grant['generation'],))
+        # Card 511: console excluído só mantém o método enquanto há concessão a recuperar.
+        conn.execute('''update console_connection_configs set method='unconfigured'
+            where console_id=%s and exists(select 1 from consoles where id=%s and deleted_at is not null)
+              and not exists(select 1 from operational_leases where console_id=%s and released_at is null)''',
+            (grant['console_id'],) * 3)
         prep = one(conn, 'delete from global_settings where key=%s returning value',
                    (PREPARATION_KEY + str(grant['generation']),))
         preparation = prep['value'] if prep else preparation

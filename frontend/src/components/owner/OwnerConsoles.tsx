@@ -98,7 +98,7 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
       ]} />
         {!readOnly && <button type="button" className="btn sm danger" aria-label={`Excluir o console ${item.name}`} onClick={() => void deletion.remove(`/owner/consoles/${item.id}`, `Excluir o console ${item.name}?`,
           (request) => run(async () => { await request(); removeDraft(item.id); await reload(); }, 'Console excluído.'),
-          'Com reservas futuras a exclusão é recusada: tire o console do ar e aguarde elas terminarem. Sem reservas, ele sai do ar e do portal.')}>Excluir</button>}
+          'Com reservas futuras a exclusão é recusada: tire o console do ar e aguarde elas terminarem. Sem reservas, ele sai do ar e do portal e perde o vínculo com a conta PSN, o PlayStation App e os períodos de jogos. Suas contas PSN e seus jogos continuam no cadastro, para usar em outro console.')}>Excluir</button>}
       </div>],
     ]} />
     {viewConsole && <Modal title={viewConsole.name} onClose={() => setView(undefined)} allowEscape>

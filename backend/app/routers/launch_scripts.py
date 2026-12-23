@@ -183,14 +183,14 @@ def _submit_detections(console_id: UUID, p: Principal):
         linked = '''select a.game_id from console_game_assignments a join games g on g.id=a.game_id
                     where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s and g.deleted_at is null'''
         now = timeutil.now()
-        if not one(conn, f'''select 1 from game_launch_scripts where console_id=%s and title_id is not null
+        if not one(conn, f'''select 1 from game_launch_scripts where console_id=%s and title_id is not null and detected_at is not null
                              and game_id in ({linked}) limit 1''', (console_id, console_id, now)):
             raise conflict('game_not_detected', 'Reconheça pelo menos um jogo antes de enviar.')
         if not owner_payouts.has_pix_key(conn, p.user_id):
             raise conflict('pix_required', 'Cadastre sua chave Pix em Configurações bancárias antes de enviar o reconhecimento: '
                                            'os repasses são feitos por Pix.')
         sent = conn.execute(f'''update game_launch_scripts set detection_submitted_at=coalesce(detection_submitted_at, %s), detection_notes=null
-                                where console_id=%s and title_id is not null and detection_approved_at is null
+                                where console_id=%s and title_id is not null and detected_at is not null and detection_approved_at is null
                                   and game_id in ({linked})''', (now, console_id, console_id, now)).rowcount
         if not sent:
             raise conflict('nothing_to_review', 'Nenhum reconhecimento novo para enviar: os jogos já estão aprovados.')

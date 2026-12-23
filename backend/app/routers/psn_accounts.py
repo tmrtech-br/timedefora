@@ -29,6 +29,9 @@ OPERATOR = require_role('operator')
 ADMIN = require_role('admin')
 log = logging.getLogger('locaplay.psn_accounts')
 
+# Card 511: marca em last_error da conta reativada pelo proprietário. O agente ainda pode guardar o token antigo,
+# por isso o teste só volta a valer depois de um novo login Sony (que limpa o campo).
+RELOGIN_REQUIRED = 'Conta reativada: faça o login Sony de novo para voltar a usá-la.'
 RECONCILE_GRACE_SECONDS = 30
 RECONCILE_HTTP_TIMEOUT = 10
 RECONCILE_BATCH_LIMIT = 5
@@ -573,6 +576,29 @@ def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = De
         return _save_account_change(conn, account_id, values)
 
 
+def reactivate_owner_account(account_id, owner_user_id: str) -> dict:
+    """Card 511: o proprietário reativa a própria conta desativada; ela volta a pedir o login Sony."""
+    target = lease = None
+    with tx(owner_user_id) as conn:
+        row = _account(conn, account_id, lock=True, owner_user_id=owner_user_id, allow_operation=True)
+        if row['agent_action'] not in (None, 'pending'):
+            raise conflict('psn_operation_pending', 'Existe uma operação pendente para a conta PSN.')
+        if row['status'] != 'disabled':
+            raise conflict('account_not_disabled', 'Esta conta PSN não está desativada.')
+        audit_event(conn, 'psn.account_owner_reactivated', 'psn_accounts', account_id)
+        # Invalida antes de falar com o agente: vale mesmo se a operação precisar ser recuperada depois.
+        update(conn, 'psn_accounts', account_id, {'credentials_enc': None, 'sony_tested_at': None,
+                                                  'login_started_at': None, 'last_error': RELOGIN_REQUIRED})
+        if row['agent_id'] is None:
+            return _save_account_change(conn, account_id, {'status': 'pending'})
+        target = _agent_target(conn, row)
+        lease = _claim_agent_action(conn, row, 'pending')
+    _execute_agent_action(account_id, target, '/enable', lease)
+    with tx(owner_user_id) as conn:
+        _check_action(conn, account_id, lease)
+        return _save_account_change(conn, account_id, {'status': 'pending'})
+
+
 def _save_account_change(conn, account_id, values):
     updated = update(conn, 'psn_accounts', account_id, {
         **values, 'updated_at': datetime.now(timezone.utc), 'agent_action': None, 'agent_action_until': None,
@@ -664,13 +690,13 @@ def _locked_account(conn, account_id, owner_user_id, disabled_message):
 
 
 def start_account_login(account_id: uuid.UUID, owner_user_id: str | None = None):
-    if (server := _server_login_account(account_id, owner_user_id, 'Ative a conta antes de iniciar o login.')):
+    if (server := _server_login_account(account_id, owner_user_id, psn_link_gates.DISABLED_MESSAGE)):
         with tx() as conn:
             conn.execute('update psn_accounts set login_started_at=now() where id=%s', (server['id'],))
             audit_event(conn, 'psn.login_started', 'psn_accounts', account_id, details={'via': 'server'})
         return {'login_url': psn_oauth.login_url(),
                 'message': 'Abra a página Sony, entre na conta e cole a URL final aqui em até 10 minutos.'}
-    row, target = _ready_account(account_id, owner_user_id, 'Ative a conta antes de iniciar o login.')
+    row, target = _ready_account(account_id, owner_user_id, psn_link_gates.DISABLED_MESSAGE)
     response = _send_agent(target, '/login/start', {'label': row['label']})
     with tx() as conn:
         _account(conn, account_id, owner_user_id=owner_user_id)
@@ -724,7 +750,7 @@ def finish_login(account_id: uuid.UUID, body: FinishLogin, p: Principal = Depend
 
 
 def finish_account_login(account_id: uuid.UUID, body: FinishLogin, owner_user_id: str | None = None):
-    message = 'Ative a conta antes de concluir o login.'
+    message = psn_link_gates.DISABLED_MESSAGE
     if (server := _server_login_account(account_id, owner_user_id, message)):
         started = server['login_started_at']
         if started is None or (datetime.now(timezone.utc) - started).total_seconds() > 600:
@@ -753,7 +779,10 @@ def test_account(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
 
 
 def test_account_login(account_id: uuid.UUID, owner_user_id: str | None = None):
-    message = 'Esta conta está desativada.'
+    message = psn_link_gates.DISABLED_MESSAGE
+    with tx() as conn:
+        if _account(conn, account_id, owner_user_id=owner_user_id)['last_error'] == RELOGIN_REQUIRED:
+            return {'ok': False, 'message': RELOGIN_REQUIRED}
     if (server := _server_login_account(account_id, owner_user_id, message)) and server['agent_id'] is None:
         if not server['credentials_enc']:
             return {'ok': False, 'message': 'Faça o login Sony desta conta primeiro.'}
@@ -813,7 +842,7 @@ def import_chiaki(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         if response.get('ok') and isinstance(response.get('account'), dict):
             account = response['account']
-            _locked_account(conn, account_id, None, 'Esta conta está desativada.')
+            _locked_account(conn, account_id, None, psn_link_gates.DISABLED_MESSAGE)
             if account.get('account_id'):
                 update(conn, 'psn_accounts', account_id, {'account_id': account['account_id']})
         audit_event(conn, 'psn.chiaki_credentials_imported', 'psn_accounts', account_id)

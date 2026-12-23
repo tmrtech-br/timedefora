@@ -3,7 +3,7 @@ import { useState } from 'react';
 import PsnLinkWizard from '@/components/PsnLinkWizard';
 import { Field, Modal, StatusPill } from '@/components/ui';
 import { post, put } from '@/lib/api';
-import { DataTable, DropdownActions, NewRecord, useAction, useDelete } from '@/components/admin/common';
+import { DataTable, DropdownActions, NewRecord, useAction, useConfirm, useDelete } from '@/components/admin/common';
 import { ConsolePicker, type OwnerConsole, type PsnAccount } from './shared';
 import { useDraftValue } from './registrationDraft';
 import { APP_LINK_LABEL } from '@/components/PsAppLinkWizard';
@@ -25,6 +25,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
   const appLinkOn = useFeatures()?.psapp_link_enabled === true;
   const { busy, msg, run } = useAction();
   const deletion = useDelete();
+  const [confirm, confirmDialog] = useConfirm();
   const playStations = (consoles ?? []).filter((c) => ['PS4', 'PS5'].includes(c.platform_code));
   const current = consoles?.find((c) => c.id === selected);
   const consoleAccount = current && accounts?.find((a) => a.id === (current.owner_requested_psn_account_id ?? current.psn_account_id));
@@ -35,10 +36,23 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
   const needsApp = appLinkOn && isPs5 && (!current?.agent_state || current.agent_state === 'assigned');
   const consoleLocked = wizard && !current?.approved_at && !(accounts ?? []).some((a) => a.status === 'linked' && a.sony_tested !== false
     && (!needsApp || a.app_link_status === 'active') && (!a.agent_id || !current?.agent_id || a.agent_id === current.agent_id));
+  // No cadastro do console, o que está concluído na conta só conta para ele depois de escolhida (console novo começa sem vínculo).
+  const thisConsole = wizard && current && ['PS4', 'PS5'].includes(current.platform_code) ? current : undefined;
+  const elsewhere = (a: PsnAccount) => !!thisConsole && consoleAccount?.id !== a.id;
+  const off = (a: PsnAccount) => a.status === 'disabled';
+  const NOT_HERE = 'Não usada aqui';
+  const use = (accountId: string) => run(async () => { await put(`/owner/consoles/${current!.id}/connection`, { psn_account_id: accountId }); reloadConsoles(); },
+    current!.approved_at ? 'Troca de conta enviada para a validação da equipe.' : 'Conta vinculada ao console.');
+  const reactivate = async (a: PsnAccount) => {
+    if (!await confirm({ title: `Reativar a conta ${a.label}?`, confirm: 'Reativar',
+      message: 'A conta volta a ficar disponível e você precisa fazer o login Sony de novo.' })) return;
+    await run(async () => { await post(`/owner/psn-accounts/${a.id}/reactivate`); reloadAccounts(); reloadConsoles(); },
+      'Conta reativada. Faça o login Sony para voltar a usá-la.');
+  };
   const linkedTo = (accountId: string) => playStations.filter((c) => (c.owner_requested_psn_account_id ?? c.psn_account_id) === accountId).map((c) => c.name).join(', ');
 
   return <section className="stack" id="psn">
-    {msg}{deletion.dialog}
+    {msg}{deletion.dialog}{confirmDialog}
     <div className="card stack">
       <div className="spread"><h2 style={{ margin: 0 }}>Contas PSN</h2>
         <NewRecord title="Nova conta PSN" intro={(accept, cancel) => <PsnSecondaryAccountNotice onAccept={accept} onClose={cancel} />}>{(close) => <form className="stack" onSubmit={(e) => {
@@ -60,15 +74,19 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
         </form>}</NewRecord></div>
       <DataTable rows={accounts} empty="Nenhuma conta PSN cadastrada."
         cols={[['Conta', (a) => a.label], ['ID PSN', (a) => a.online_id ?? '—'], ['Console', (a) => linkedTo(a.id) || '—'],
-          ['Conta Sony', (a) => <StatusPill status={a.status === 'linked' && !a.sony_tested ? 'untested' : a.status} map={{ ...PSN_STATUS, linked: 'Testada', untested: 'Falta testar' }}
+          ['Conta Sony', (a) => elsewhere(a) && a.status === 'linked' && a.sony_tested ? <span className="pill amber">{NOT_HERE}</span> : <StatusPill status={a.status === 'linked' && !a.sony_tested ? 'untested' : a.status} map={{ ...PSN_STATUS, linked: 'Testada', untested: 'Falta testar' }}
             tone={a.status === 'linked' && a.sony_tested ? 'green' : 'amber'} />],
-          ...(appLinkOn ? [['PlayStation App', (a: PsnAccount) => <><StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL}
+          ...(appLinkOn ? [['PlayStation App', (a: PsnAccount) => off(a) ? <span className="pill amber">Desativada</span>
+            : elsewhere(a) && a.app_link_status === 'active' ? <span className="pill amber">{NOT_HERE}</span> : <><StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL}
             tone={a.app_link_status === 'active' ? 'green' : 'amber'} />
             {a.app_link_cleanup_pending && <div className="small muted">Limpeza no agente pendente</div>}
             {a.app_link_status !== 'active' && !a.app_link_cleanup_pending && a.status !== 'disabled' && !!appLinkBlockReason(a) && <div className="small muted">{appLinkBlockReason(a)}</div>}</>] as [string, (a: PsnAccount) => React.ReactNode]] : []),
-          ...(isPs5 ? [['Consulta PS5', (a: PsnAccount) => <StatusPill status={a.ps5_queried ? 'ok' : 'pending'} map={{ ok: 'Concluída', pending: 'Pendente' }}
-            tone={a.ps5_queried ? 'green' : 'amber'} />] as [string, (a: PsnAccount) => React.ReactNode]] : []),
+          ...(isPs5 ? [['Consulta PS5', (a: PsnAccount) => off(a) ? <span className="pill amber">Desativada</span>
+            : <StatusPill status={a.ps5_queried && !elsewhere(a) ? 'ok' : 'pending'} map={{ ok: 'Concluída', pending: 'Pendente' }}
+              tone={a.ps5_queried && !elsewhere(a) ? 'green' : 'amber'} />] as [string, (a: PsnAccount) => React.ReactNode]] : []),
           ['', (a) => <DropdownActions label={`Ações da conta ${a.label}`} disabled={busy} actions={[
+            ...(off(a) ? [{ id: 'reactivate', label: 'Reativar', execute: () => void reactivate(a) }] : []),
+            ...(elsewhere(a) && !off(a) && current!.review_status !== 'submitted' ? [{ id: 'use', label: 'Usar neste console', execute: () => void use(a.id) }] : []),
             { id: 'link', label: a.status === 'linked' && a.sony_tested ? 'Ver vínculo' : a.status === 'linked' ? 'Continuar vínculo' : 'Vincular conta', disabled: a.status === 'disabled', execute: () => setWizardAccountId(a.id) },
             { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/psn-accounts/${a.id}`, `Excluir a conta ${a.label}?`,
               (request) => run(async () => { await request(); reloadAccounts(); reloadConsoles(); }, 'Conta PSN excluída.'),
@@ -88,18 +106,22 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
         <Field label="Conta PSN que o console vai usar" help="Conta logada no console que o sistema usa para conectar e abrir os jogos.">
           <select value={current.owner_requested_psn_account_id ?? current.psn_account_id ?? ''} disabled={busy || current.review_status === 'submitted'} onChange={(e) => {
             const psn_account_id = e.target.value;
-            if (psn_account_id) void run(async () => { await put(`/owner/consoles/${current.id}/connection`, { psn_account_id }); reloadConsoles(); },
-              current.approved_at ? 'Troca de conta enviada para a validação da equipe.' : 'Conta vinculada ao console.');
+            if (psn_account_id) void use(psn_account_id);
           }}>
             <option value="">Selecione</option>
-            {accounts?.filter((a) => !a.agent_id || !current.agent_id || a.agent_id === current.agent_id).map((a) => <option key={a.id} value={a.id}>{a.label}{a.status === 'linked' ? '' : ' (login pendente)'}</option>)}
+            {accounts?.filter((a) => !a.agent_id || !current.agent_id || a.agent_id === current.agent_id).map((a) => <option key={a.id} value={a.id} disabled={off(a)}>{a.label}{off(a) ? ' (desativada)' : a.status === 'linked' ? '' : ' (login pendente)'}</option>)}
           </select></Field>)}
       {consoleAccount && <div className="stack" style={{ gap: 8 }}>
         <div className="row" style={{ gap: 8, alignItems: 'center' }}>
           <span>Login Sony:</span><StatusPill status={consoleAccount.status} map={PSN_STATUS} />
           {consoleAccount.online_id && <span className="small muted">ID PSN: {consoleAccount.online_id}</span>}
         </div>
-        {consoleAccount.status !== 'linked'
+        {off(consoleAccount)
+          ? <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+            <p className="small" role="status" style={{ margin: 0 }}>Esta conta está desativada. Reative para voltar a usá-la, ou escolha outra.</p>
+            <button type="button" className="btn sm primary" disabled={busy} onClick={() => void reactivate(consoleAccount)}>Reativar conta</button>
+          </div>
+          : consoleAccount.status !== 'linked'
           ? <p className="small muted" style={{ margin: 0 }}>Abra “Vincular conta” na lista de contas e entre na conta Sony usada neste console.</p>
           : !consoleAccount.sony_tested
             ? <p className="small muted" style={{ margin: 0 }}>Abra “Continuar vínculo” na lista de contas e teste o login Sony.</p>

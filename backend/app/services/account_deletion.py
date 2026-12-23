@@ -117,7 +117,8 @@ def impediments(conn, user_id: str) -> list[dict]:
             and (p.status in ('pending','paired') or p.secret_reference is not null) and %s::uuid is not null'''),
         ('console_integrations', 'Conclua o desligamento assistido das conexões dos seus consoles.', '''select 1
             from console_connection_configs cfg join consoles c on c.id=cfg.console_id
-            where c.owner_user_id=%s and cfg.method not in ('unconfigured','simulated') and %s::uuid is not null'''),
+            where c.owner_user_id=%s and c.deleted_at is null and cfg.method not in ('unconfigured','simulated')
+              and %s::uuid is not null'''),
         ('shared_psn', 'Há conta PSN sob sua responsabilidade vinculada a console de outro titular. Solicite o desligamento assistido.', '''select 1
             from psn_accounts a join console_connection_configs cfg on cfg.psn_account_id=a.id
             join consoles c on c.id=cfg.console_id where a.owner_user_id=%s and c.owner_user_id is distinct from %s::uuid

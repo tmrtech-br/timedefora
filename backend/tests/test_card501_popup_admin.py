@@ -122,7 +122,7 @@ def test_reenviar_deteccao_nao_repete_o_jogo_ja_avisado(editing, world):
     before = timeutil.now()
     console_id = world['console']['id']
     with tx() as conn:
-        insert(conn, 'game_launch_scripts', {'console_id': console_id, 'game_id': world['game']['id'], 'title_id': 'PPSA12345'})
+        insert(conn, 'game_launch_scripts', {'console_id': console_id, 'game_id': world['game']['id'], 'title_id': 'PPSA12345', 'detected_at': timeutil.now()})
     with tx() as conn:   # card 504: enviar o reconhecimento exige a chave Pix do proprietário
         add_pix(conn, one(conn, 'select owner_user_id from consoles where id=%s', (console_id,))['owner_user_id'])
     submit = f'/owner/consoles/{console_id}/launch-scripts/submit'

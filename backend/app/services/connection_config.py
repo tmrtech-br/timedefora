@@ -347,9 +347,14 @@ def _ensure_idle(conn, cid):
     ledger = one(conn, "select to_regclass('public.operational_leases') ledger", ())
     if ledger and ledger.get('ledger'):
         conn.execute('select pg_advisory_xact_lock(680205)')
-        if one(conn, '''select 1 from operational_lease_resources r join consoles c
-                on r.resource='physical:'||c.physical_device_id::text where c.id=%s''', (cid,)):
-            raise conflict('operation_busy', 'Confirme a limpeza da operação antes de alterar a conexão.')
+        busy = one(conn, '''select ceil(extract(epoch from l.expires_at-clock_timestamp()))::int wait
+                from operational_lease_resources r join operational_leases l on l.generation=r.generation
+                join consoles c on r.resource='physical:'||c.physical_device_id::text where c.id=%s''', (cid,))
+        if busy:
+            wait = busy['wait']   # estimativa: validade da concessão; vencida, não há prazo a prometer
+            extra = {'retry_after': wait} if wait > 0 else {}
+            raise conflict('operation_busy', 'O console ainda está finalizando o que fazia antes. '
+                           f"Aguarde {f'{wait} segundos' if wait > 0 else 'alguns segundos'} e tente novamente.", **extra)
     if one(conn, "select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) "
                  "and status in ('ready','active')", (cid,)):
         raise conflict('active_session', 'Não é possível alterar a conexão durante uma sessão de jogo.')
