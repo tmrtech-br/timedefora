@@ -20,6 +20,9 @@ const day = (iso: string) => iso.split('-').reverse().slice(0, 2).join('/');
 const noEarning = (status: string) => ['cancelled', 'refunded', 'expired'].includes(status) ? 'sem ganho: reserva cancelada ou reembolsada'
   : ['confirmed', 'active'].includes(status) ? 'apurado depois da sessão' : 'sem valor apurado';
 
+const heldContext = (reason: string | null) => reason === 'no_show' ? ' Motivo: o jogador não apareceu.'
+  : reason === 'failure' ? ' Motivo: falha durante a sessão.' : reason === 'admin' ? ' Motivo: sessão encerrada pela equipe.' : '';
+
 /** Dashboard do proprietário: indicadores, gráficos e reservas do período, com filtros e exportação em PDF. */
 export default function OwnerDashboard() {
   const [filters, setFilters] = useState({ date_from: '', date_to: '', console_id: '' });
@@ -39,6 +42,8 @@ export default function OwnerDashboard() {
       ocupacaoMedia: done.length ? Math.round(done.reduce((s, r) => s + Math.min(1, (r.seconds_used ?? 0) / (r.minutes * 60)), 0) / done.length * 100) : 0,
     };
   }, [rows]);
+  // Card 503 (O2): retidos não entram em "A receber"; a lista mostra quais são e o motivo (só o que o portal já informa).
+  const held = rows.filter((r) => r.settlement_status === 'held');
   const byDay = useMemo(() => {
     const m = new Map<string, { n: number; c: number }>();
     rows.forEach((r) => { const x = m.get(r.day) ?? { n: 0, c: 0 }; x.n += 1; x.c += r.owner_cents ?? 0; m.set(r.day, x); });
@@ -104,7 +109,7 @@ export default function OwnerDashboard() {
           hint={k.testes ? `Sem ${k.testes} ${k.testes === 1 ? 'reserva' : 'reservas'} de teste, que não gera ganho` : undefined} />
         <KpiCard index={2} icon={CalendarCheck} tone={SERIES[3]} label="Reservas" value={String(k.reservas)} spark={series.map((d) => d.n)} hint={`${k.sessoes} concluídas`} />
         <KpiCard index={3} icon={Clock3} tone={SERIES[2]} label="Minutos jogados" value={k.minutos.toLocaleString('pt-BR')} />
-        <KpiCard index={4} icon={Hourglass} tone={SERIES[4]} label="A receber" value={money(k.aReceber)} hint="Liberado após cada sessão concluída" />
+        <KpiCard index={4} icon={Hourglass} tone={SERIES[4]} label="A receber" value={money(k.aReceber)} hint={held.length ? `Fora daqui: ${held.length} retido${held.length === 1 ? '' : 's'} (${money(held.reduce((s, r) => s + (r.owner_cents ?? 0), 0))})` : 'Liberado após cada sessão concluída'} />
       </div>
       <div className="viz-grid">
         <VizCard index={1} className="viz-span-8" title="Meu ganho por dia" subtitle="Toque ou passe o mouse para ver cada dia" icon={TrendingUp}>
@@ -124,6 +129,12 @@ export default function OwnerDashboard() {
         </VizCard>
       </div>
     </>}
+    {held.length > 0 && <section className="card" aria-labelledby="held-title"><h3 id="held-title" style={{ marginTop: 0 }}>Valores retidos no período</h3>
+      <p className="small muted">Ainda não entram em “A receber”.</p>
+      <ul className="small owner-held">{held.map((r) => <li key={r.code}>
+        <b>{r.code}</b> · {r.game} · {money(r.owner_cents)} · {r.settlement_notice ?? 'Em análise pela equipe.'}{heldContext(r.end_reason)}
+      </li>)}</ul>
+    </section>}
     <div className="card"><h3 style={{ marginTop: 0 }}>Reservas do período</h3>
       <DataTable limit={10} rows={rep.data?.rows ?? null} error={rep.error?.message} empty="Nenhuma reserva no período."
         cols={[['Reserva', (r) => r.code], ['Jogo', (r) => r.game], ['Console', (r) => r.console], ['Início', (r) => dateTime(r.starts_at)],

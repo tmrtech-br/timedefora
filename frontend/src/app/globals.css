@@ -1693,3 +1693,6 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .waiting-collapse > .stack { margin-top: 12px; }
 .waiting-cancel > summary { color: var(--muted); text-decoration: underline; text-underline-offset: 4px; }
 .waiting-cancel > .stack { margin-top: 10px; }
+
+/* Card 503 (O2, O3): retidos e efeito de cada situação no ganho. */
+.owner-held, .owner-effects { margin: 0 0 12px; padding-left: 18px; display: grid; gap: 6px; overflow-wrap: anywhere; }
