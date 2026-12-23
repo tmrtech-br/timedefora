@@ -10,7 +10,7 @@ const STEPS = [
   { icon: Search, color: 'purple', title: 'Escolha o jogo', tag: 'Catálogo',
     text: 'Veja no catálogo os jogos, consoles, janelas de disponibilidade, fila atual e transmissão ao vivo.' },
   { icon: CreditCard, color: 'pink', title: 'Compre o tempo', tag: 'Pix',
-    text: 'Escolha um pacote (ex.: 10 ou 30 minutos). Entre na fila (início estimado) ou reserve um horário fixo. A reserva fica provisória até o pagamento por Pix ser confirmado.' },
+    text: 'Escolha quantos minutos quer jogar (mínimo de 10). Entre na fila (início estimado) ou reserve um horário fixo. A reserva fica provisória até o pagamento por Pix ser confirmado.' },
   { icon: Hourglass, color: 'cyan', title: 'Aguarde sua vez', tag: 'Tempo real',
     text: 'Acompanhe sua posição em tempo real. Avisamos no site e por e-mail cerca de 5 minutos antes e quando o console estiver pronto.' },
   { icon: Gamepad2, color: 'green', title: 'Jogue no navegador', tag: 'Controle exclusivo',
