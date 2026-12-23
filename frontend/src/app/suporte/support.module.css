@@ -94,9 +94,10 @@
 .remove:hover { background: #ff4b5c1c; color: var(--red); }
 
 .conversationPage { max-width: 800px; }
-.conversationActions { display: flex; justify-content: space-between; gap: 8px; }
-.conversationActions button[type='submit'] { margin-inline-start: auto; }
-.dialogButton:global(.btn) { width: 106px; height: 38px; flex: none; justify-content: center; padding-inline: 8px; }
+.conversationActions { display: flex; justify-content: flex-end; gap: 8px; }
+.conversationTop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.conversationTop > button { margin-inline-start: auto; }
+.dialogButton:global(.btn) { min-width: 106px; width: auto; height: 38px; flex: none; justify-content: center; padding-inline: 8px; }
 .closeButton:global(.btn) { background: #c7b2ff24; border-color: #c7b2ff68; color: var(--text); }
 .closeButton:global(.btn):hover { background: #c7b2ff3a; }
 .conversationMeta { margin: 0; color: var(--muted); font-size: .85rem; }
@@ -111,6 +112,10 @@
 @media (max-width: 720px) {
   .columns { grid-template-columns: minmax(0, 1fr); }
   .faq { grid-auto-rows: auto; }
+}
+@media (max-width: 760px) {
+  .ticketScroll { --ticket-height: 6.6rem; }
+  .ticketLink strong, .ticketLink span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: reduce) {
   .question, .chevron { transition: none; }

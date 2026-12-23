@@ -6,7 +6,7 @@ import { ArrowLeft, Paperclip, Trash2, X } from 'lucide-react';
 import StatusPanel from '@/components/StatusPanel';
 import { Field, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, api, post } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { isStaff, useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { useApi } from '@/lib/hooks';
 import { TICKET_CATEGORY, TICKET_STATUS, dateTime } from '@/lib/format';
@@ -107,7 +107,7 @@ export default function TicketConversation({ id, audit = false, panel, hidden = 
   }
 
   const deleteButton = onDelete && (
-    <button type="button" className={`btn danger ${styles.dialogButton}`} onClick={onDelete}><Trash2 size={15} aria-hidden /> Excluir</button>
+    <button type="button" className={`btn danger ${styles.dialogButton}`} onClick={onDelete}><Trash2 size={15} aria-hidden /> Remover da lista</button>
   );
   // Na janela já existe o botão de fechar; só a página precisa de um caminho de volta.
   const back = !inDialog && (
@@ -126,12 +126,14 @@ export default function TicketConversation({ id, audit = false, panel, hidden = 
   return (
     <div className="stack">
       {back}
-      {inDialog ? <p className={styles.conversationMeta}>{subtitle}</p> : (
-        <PageHeader title={data.subject} subtitle={history ? `Histórico para auditoria · ${subtitle}` : subtitle} />
-      )}
+      {!inDialog && <PageHeader title={data.subject} subtitle={history ? `Histórico para auditoria · ${subtitle}` : subtitle} />}
       {panel?.(data, reload)}
+      {(inDialog || deleteButton) && <div className={styles.conversationTop}>
+        {inDialog && <p className={styles.conversationMeta}>{subtitle}</p>}
+        {deleteButton}
+      </div>}
       <div className={inDialog ? styles.conversationScroll : 'stack'} role="region" aria-label="Mensagens do chamado" tabIndex={inDialog ? 0 : undefined}>
-        {data.technical_context && (
+        {(audit || isStaff(me)) && data.technical_context && (
           <details className="card small">
             <summary><b>Dados técnicos da sessão</b></summary>
             <pre style={{ margin: '8px 0 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: '.78rem' }}>
@@ -163,7 +165,6 @@ export default function TicketConversation({ id, audit = false, panel, hidden = 
           actions={!inDialog && !audit ? <Link className="btn primary" href="/suporte">Abrir novo chamado</Link> : undefined}>
           {!audit && <p>Não é possível responder aqui. Se precisar de ajuda, abra um novo chamado{inDialog ? ' nesta página de suporte' : ''}.</p>}
         </StatusPanel>
-        {deleteButton && <div>{deleteButton}</div>}
       </> : (
         <form className="stack" onSubmit={send}>
           <Field label={history ? 'Adicionar mensagem ao histórico' : 'Responder'} error={err || undefined}><textarea maxLength={5000} rows={3} value={body} onChange={(e) => { setBody(e.target.value); setErr(''); }} /></Field>
@@ -183,7 +184,6 @@ export default function TicketConversation({ id, audit = false, panel, hidden = 
             </div>
           )}
           <div className={inDialog ? styles.conversationActions : undefined}>
-            {deleteButton}
             <button type="submit" className={`btn primary ${inDialog ? styles.dialogButton : ''}`} disabled={sending || (!body.trim() && files.length === 0)}>{sending ? 'Enviando…' : 'Enviar'}</button>
           </div>
         </form>
