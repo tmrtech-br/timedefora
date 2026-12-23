@@ -19,6 +19,8 @@ for (const [device, width, height] of [['desktop', 1440, 1000], ['tablet', 768, 
     let failSave = false;
     const writes: boolean[] = [];
     await page.addInitScript(() => sessionStorage.setItem('locaplay_network_test_v3', JSON.stringify({ savedAt: Date.now(), result: { status: 'good', mbps: 100, rttMs: 20, jitterMs: 2 } })));
+    // Card 510: este teste é de outra parte da sala; o aviso "use um controle" fica dispensado.
+    await page.addInitScript(() => localStorage.setItem('lp_controller_notice_v1', 'hidden'));
     await installMockApi(page, makeUserSession(), async ({ route, path: endpoint, method }) => {
       if (endpoint.endsWith('/spectator-preference') && method === 'GET') {
         await route.fulfill({ json: { broadcast_allowed: allowed, requires_screen_guard: required, consent_version: required ? '2:guard' : '2:unguarded', message: expectedPolicy[2] } }); return true;

@@ -111,6 +111,8 @@ test.describe('celular (toque)', () => {
   });
 
   test('nomes dos botões do controle com 12px', async ({ page }) => {
+    // Card 510: este teste é de outra parte da sala; o aviso "use um controle" fica dispensado.
+    await page.addInitScript(() => localStorage.setItem('lp_controller_notice_v1', 'hidden'));
     await mock(page);
     await page.goto('/sessoes/sala');
     await page.getByRole('heading', { name: 'Prepare-se' }).click();

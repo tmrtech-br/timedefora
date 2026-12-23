@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { withDiagnosticQuery } from '@/lib/diagnostic-query';
 import NotFoundView from '@/components/NotFoundView';
+import ControllerNotice from '@/components/ControllerNotice';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { BadgePercent, CalendarClock, Clock3, Gamepad2, Hash, Keyboard, MonitorPlay, Ticket, Volume2, Wallet } from 'lucide-react';
@@ -235,6 +236,9 @@ function Room() {
       {error && <Alert inline kind="warn">Reconectando… os dados podem estar desatualizados.</Alert>}
       {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
+      {/* Card 510: só enquanto o tempo contratado não conta (antes do horário ou console em preparo). */}
+      <ControllerNotice key={r.id} controlsLink={features?.controls_menu_enabled === true}
+        open={Boolean(features) && kbAllowed && r.status === 'confirmed' && !r.recovery && !prepExpired && (startIn > 0 || !r.console_ready)} />
       <div className="waiting-grid">
         <div className="waiting-col">
         <section className="card waiting-card-countdown">

@@ -78,6 +78,8 @@ function makeWaitingRoom() {
 
 async function setupMocks(page: Page, mode: 'high_latency' | 'poor') {
   const chunkBytes = mode === 'poor' ? 50_000 : 250_000;
+  // Card 510: este teste é de outra parte da sala; o aviso "use um controle" fica dispensado.
+  await page.addInitScript(() => localStorage.setItem('lp_controller_notice_v1', 'hidden'));
   await page.addInitScript(({ bytes }) => {
     const origFetch = window.fetch.bind(window);
     window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
