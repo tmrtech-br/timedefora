@@ -17,3 +17,5 @@ test('R13: bloco "Salvo neste navegador" com confirmação', () => {
   assert.match(kb(), />Salvo neste navegador</);
   assert.match(kb(), /Guardado neste navegador\./);
 });
+
+test('R14: voltar ao padrão pede confirmação', () => assert.match(kb(), /title: 'Voltar ao padrão\?'/));

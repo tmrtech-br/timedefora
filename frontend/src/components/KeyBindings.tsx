@@ -134,6 +134,7 @@ export default function KeyBindingsEditor() {
     setBusy(false);
   }
   async function doReset() {
+    if (!await confirm({ title: 'Voltar ao padrão?', message: 'As teclas e a sensibilidade salvas no seu perfil serão apagadas. Os ajustes salvos neste navegador continuam.', confirm: 'Voltar ao padrão', danger: true, compact: true })) return;
     setBusy(true);
     try { await reset(); toast('ok', 'Controles voltaram ao padrão do site.'); } catch { toast('error', 'Não foi possível restaurar.'); }
     setBusy(false);
