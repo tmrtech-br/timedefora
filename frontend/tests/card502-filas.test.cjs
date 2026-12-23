@@ -12,3 +12,5 @@ test('R16: erro fixo no lugar do esqueleto', () => {
 });
 
 test('R22: quem está jogando vê "Voltar ao jogo"', () => assert.match(page(), /status === 'playing' \? 'Voltar ao jogo' : 'Sala de espera'/));
+
+test('R23: estimativa de horário no cartão', () => assert.match(page(), /Sua vez por volta de/));

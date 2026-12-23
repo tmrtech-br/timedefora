@@ -5,11 +5,20 @@ import QueueList from '@/components/QueueList';
 import RequireAuth from '@/components/RequireAuth';
 import { BlockError, Empty, Modal, PageHeader, Skeleton } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
-import { dateTime, time } from '@/lib/format';
+import { dateTime, time, timeWithDay } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
 import styles from './queues.module.css';
 
 type QueuedReservation = Reservation & { console_id: string; queue: NonNullable<Reservation['queue']> };
+
+/** Quanto falta, em linguagem de jogador, a partir da estimativa que a fila já traz. */
+function estimate(reservation: QueuedReservation) {
+  if (reservation.queue.status === 'playing') return `Jogando agora · termina às ${timeWithDay(reservation.ends_at)}`;
+  const start = reservation.public_queue?.find((item) => item.is_me)?.estimated_start_at ?? reservation.starts_at;
+  const minutes = Math.round((Date.parse(start) - Date.parse(reservation.server_time)) / 60000);
+  const wait = minutes <= 0 ? ' · a qualquer momento' : minutes < 120 ? ` · em cerca de ${minutes} min` : '';
+  return `Sua vez por volta de ${timeWithDay(start)}${wait}`;
+}
 
 function Filas() {
   const { data, error, reload } = useApi<QueuedReservation[]>('/me/queues', 5000);
@@ -33,6 +42,7 @@ function Filas() {
                     <h2 title={reservation.game.title}>{reservation.game.title}</h2>
                     <span className="pill purple">{reservation.queue.status === 'playing' ? 'Jogando' : `Posição: ${reservation.queue.position}º`}</span>
                   </div>
+                  <div className={styles.estimate}>{estimate(reservation)}</div>
                   <div className={`muted ${styles.console}`} title={reservation.console_name}>{reservation.console_name} · {reservation.code}</div>
                   <div className={`small muted ${styles.schedule}`}>{reservation.mode === 'queue' ? 'Estimativa' : 'Horário reservado'} · {dateTime(reservation.starts_at)}–{time(reservation.ends_at)} · {reservation.minutes} min</div>
                 </div>
