@@ -40,7 +40,7 @@ export function BusyOverlay({ active, level, title, message, onCancel,
     return () => window.removeEventListener('keydown', block, true);
   }, [blocking]);
 
-  if (!visible) return level === 2 ? <div role="status" /> : null;
+  if (!visible) return level === 2 ? <div role="status" className="sr-only" /> : null;
 
   const body = <div className={styles.body}>
     <span className={styles.ring}><LogoIcon className={styles.logo} /></span>

@@ -188,6 +188,7 @@ export default function GamePage() {
       <h1 style={{ margin: 0 }}>{preview.title}</h1>
       {preview.short_description && <p className="small muted">{preview.short_description}</p>}
     </section>}
+    <BusyOverlay active={true} level={2} title="Disponibilidade" message="Carregando disponibilidade e fila…" />
     <div role="status" aria-label="Carregando disponibilidade"><Skeleton h={240} /></div>
   </div>;
   const total = quote?.available ? quote.price_cents : byMinute && selectedMinutes > 0

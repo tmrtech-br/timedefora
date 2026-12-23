@@ -24,6 +24,7 @@ import { ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, minutesLabel, money, moneyWithCents, shortRange, time } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
+import { BusyOverlay } from '@/components/busy/Busy';
 
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
   spectator?: SpectatorState;
@@ -75,7 +76,10 @@ function Room() {
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
   // Card 500 (E1): tela de erro só sem dados; com dados, mantém tudo e avisa em linha.
   if (error && !r) return <ErrorBox error={error} onRetry={reload} />;
-  if (!r) return <Skeleton h={300} />;
+  if (!r) return <>
+    <BusyOverlay active={true} level={2} title="Sua reserva" message="Carregando os dados da reserva…" />
+    <Skeleton h={300} />
+  </>;
   async function cancel() {
     if (cancelling) return;
     const isWithdrawal = requestKind === 'withdrawal';
@@ -232,6 +236,8 @@ function Room() {
     : [];
   return (
     <div className="stack">
+      <BusyOverlay active={joining} level={2} title="Abrindo a sessão" message="Entrando na sessão…" />
+      <BusyOverlay active={cancelling} level={2} title="Sua reserva" message="Enviando o pedido de cancelamento…" />
       <PageHeader title="Sala de espera" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
       {error && <Alert inline kind="warn">Reconectando… os dados podem estar desatualizados.</Alert>}
       {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}

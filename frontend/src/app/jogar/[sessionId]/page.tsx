@@ -36,6 +36,7 @@ import { canAutoRestoreProfile, requiresExplicitEntry, shouldAutoJoinOnLoad } fr
 import { markReload, recordReconnectEvent, reloadCause } from '@/lib/reconnect-diagnostics';
 import SessionMetrics from '@/components/SessionMetrics';
 import ForcedEndBanner from '@/components/ForcedEndBanner';
+import { BusyOverlay } from '@/components/busy/Busy';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   spectator_broadcast_allowed: boolean; platform_code?: string;
@@ -490,7 +491,10 @@ function Player() {
   const screenCovered = coverWanted && !coverExpired;
 
   if (error) return <ErrorBox error={error} onRetry={reload} />;
-  if (!s) return <Skeleton h={420} />;
+  if (!s) return <>
+    <BusyOverlay active={true} level={2} title="Abrindo o jogo" message="Carregando a sessão…" />
+    <Skeleton h={420} />
+  </>;
   const unavailableSince = (reconnecting ? s.console_connection?.since : null) || (profilePaused ? s.profile_unavailable_since : null);
   const left = sessionSecondsLeft(s.status, s.contract_ends_at, now(), unavailableSince);
   const ended = !['ready', 'active'].includes(s.status);

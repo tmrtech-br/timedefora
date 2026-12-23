@@ -110,3 +110,21 @@ test('Reservar bloqueia a tela enquanto cria a reserva e envia uma vez só', asy
   await expect(page.getByText('Falha simulada.')).toBeVisible();
   expect(posts).toBe(1);
 });
+
+test('nível 2: filas lentas mostram o cartão central sem bloquear a tela', async ({ page }) => {
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/me/session') return route.fulfill({ json: user });
+    if (path === '/api/me/queues') {
+      await sleep(4000);
+      return route.fulfill({ json: [] });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/minhas-filas');
+  const card = page.getByText('Carregando suas filas…');
+  await expect(card).toBeVisible();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(card).toBeHidden({ timeout: 15_000 });
+  await expect(page.getByText('Você não está em nenhuma fila.')).toBeVisible();
+});
