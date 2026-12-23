@@ -105,7 +105,11 @@ function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
   return <section className="stack" id="recebimento">
     <div className="card stack">
       <h2 style={{ margin: 0 }}>Onde receber</h2>
-      <p className="small muted" style={{ margin: 0 }}>Sua parte de cada sessão concluída sem problemas é apurada conforme o percentual vigente registrado na data da venda e o repasse é realizado {sla}. Os repasses são feitos apenas por Pix e ter uma chave Pix cadastrada é obrigatório para publicar um console. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização.</p>
+      <ul className="small muted owner-payout-rules" aria-label="Regra de repasse">
+        <li><b>Quando:</b> o repasse é realizado {sla}.</li>
+        <li><b>Como:</b> apenas por Pix. Sua parte de cada sessão é apurada conforme o percentual vigente registrado na data da venda.</li>
+        <li><b>O que trava:</b> só conta sessão concluída sem problemas. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização, e o console não pode ser publicado (a chave é obrigatória).</li>
+      </ul>
       {destination.data?.kind === 'pix' && (
         <Alert inline kind="ok">Atual: Pix · {destination.data.masked} (desde {dateTime(destination.data.updated_at)})</Alert>
       )}

@@ -1,7 +1,7 @@
 ﻿'use client';
 
 import Link from 'next/link';
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeft, Paperclip, Trash2, X } from 'lucide-react';
 import StatusPanel from '@/components/StatusPanel';
 import { Field, PageHeader, Skeleton } from '@/components/ui';
@@ -13,16 +13,24 @@ import { TICKET_CATEGORY, TICKET_STATUS, dateTime } from '@/lib/format';
 import styles from './support.module.css';
 
 type Attachment = { id: string; mime_type: string; size_bytes: number; created_at: string };
-type Ticket = {
+export type Ticket = {
   subject: string;
   status: string;
   category: string;
   technical_context?: Record<string, unknown> | null;
   messages: { id: string; body: string; is_staff: boolean; author: string; created_at: string }[];
   attachments?: Attachment[];
+  client?: { full_name: string; username: string; email: string; status: string; created_at: string };
 };
 
-export default function TicketConversation({ id, audit = false, inDialog = false, onDelete }: { id: string; audit?: boolean; inDialog?: boolean; onDelete?: () => void }) {
+
+export default function TicketConversation({ id, audit = false, panel, hidden = false, inDialog = false, onDelete }: {
+  id: string; audit?: boolean; hidden?: boolean; inDialog?: boolean; onDelete?: () => void;
+  /** Painel: bloco da equipe (cliente e status) acima da conversa. */
+  panel?: (ticket: Ticket, reload: () => unknown) => ReactNode;
+}) {
+  // na tela do painel só o chamado que o usuário removeu da lista é "histórico"
+  const history = audit && (!panel || hidden);
   const ticketPath = `${audit ? '/admin' : ''}/support/tickets/${id}`;
   const { data, error, reload } = useApi<Ticket>(ticketPath, 15000);
   const { me } = useAuth();
@@ -118,7 +126,8 @@ export default function TicketConversation({ id, audit = false, inDialog = false
   return (
     <div className="stack">
       {back}
-      {!inDialog && <PageHeader title={data.subject} subtitle={audit ? `Histórico para auditoria · ${subtitle}` : subtitle} />}
+      {!inDialog && <PageHeader title={data.subject} subtitle={history ? `Histórico para auditoria · ${subtitle}` : subtitle} />}
+      {panel?.(data, reload)}
       {(inDialog || deleteButton) && <div className={styles.conversationTop}>
         {inDialog && <p className={styles.conversationMeta}>{subtitle}</p>}
         {deleteButton}
@@ -158,7 +167,7 @@ export default function TicketConversation({ id, audit = false, inDialog = false
         </StatusPanel>
       </> : (
         <form className="stack" onSubmit={send}>
-          <Field label={audit ? 'Adicionar mensagem ao histórico' : 'Responder'} error={err || undefined}><textarea maxLength={5000} rows={3} value={body} onChange={(e) => { setBody(e.target.value); setErr(''); }} /></Field>
+          <Field label={history ? 'Adicionar mensagem ao histórico' : 'Responder'} error={err || undefined}><textarea maxLength={5000} rows={3} value={body} onChange={(e) => { setBody(e.target.value); setErr(''); }} /></Field>
           {audit && <div><button type="button" className="btn sm" disabled={drafting || sending} onClick={() => void suggest()}>{drafting ? 'Gerando rascunho…' : 'Sugerir resposta (IA)'}</button>
             <span className="small muted"> A IA só sugere; revise antes de enviar.</span></div>}
           {attachmentsEnabled && remainingSlots > 0 && (

@@ -9,14 +9,15 @@ import { Alert, Field, Modal, Switch } from '@/components/ui';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useReveal } from '@/lib/useScrollTo';
+import TicketStatus from './TicketStatus';
 import AdminHeader, { ExportButtons } from './AdminHeader';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { toast } from '@/components/Toaster';
-import { ApiError, del, get, patch, post, put } from '@/lib/api';
+import { ApiError, del, get, post, put } from '@/lib/api';
 import ImpedimentList, { type Impediment } from '@/components/ImpedimentList';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
-import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY, TICKET_STATUS } from '@/lib/format';
+import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY } from '@/lib/format';
 import { permissionLabel } from '@/lib/permissionsLabels';
 import { auditAction, auditChanges, auditTable, AUDIT_TABLES, CHANNEL_LABEL, DELIVERY_STATUS, eventLabel } from '@/lib/adminLabels';
 import { DataTable, DropdownActions, FIELD_LABELS, useAction, useAsk, useConfirm } from './common';
@@ -367,12 +368,11 @@ export function Support() {
         <Field label="Buscar chamados"><input type="search" placeholder="Assunto, usuário ou ID" value={query} onChange={(e) => { setQuery(e.target.value); if (e.target.value.trim()) setStatus(''); }} /></Field>
       </div>
       <section className="card"><h2>Chamados de suporte</h2><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Assunto', (r) => (
-        <div><a className="link-purple" href={`/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
+        <div><a className="link-purple" href={`/admin/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
           {Boolean(r.hidden_by_user_at) && <div className="small muted">Removido da lista pelo usuário em {dateTime(String(r.hidden_by_user_at))}</div>}</div>
       )], ['Usuário', (r) => String(r.username)], ['Categoria', (r) => TICKET_CATEGORY[String(r.category)] ?? 'Outra'],
         ['Prioridade', (r) => <span className={`pill ${PRIORITY_TONE[String(r.priority)] ?? ''}`}>{TICKET_PRIORITY[String(r.priority)] ?? '—'}</span>], ['Atualizado', (r) => dateTime(String(r.updated_at))],
-        ['Status', (r) => <select className="btn sm" aria-label={`Status do chamado ${String(r.subject)}`} value={String(r.status)} onChange={(e) => run(async () => { await patch(`/admin/support/tickets/${r.id}`, { status: e.target.value }); list.reload(); })}>
-          {Object.entries(TICKET_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>]]} /></section>
+        ['Status', (r) => <TicketStatus id={String(r.id)} subject={String(r.subject)} status={String(r.status)} run={run} onSaved={list.reload} />]]} /></section>
     </div>
   );
 }

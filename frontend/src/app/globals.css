@@ -1707,3 +1707,16 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   .owner-portal .admin-nav { flex-wrap: nowrap; overflow-x: auto; min-width: 0; }
   .owner-portal .admin-nav a { flex: 0 0 auto; white-space: nowrap; }
 }
+
+/* Card 503 (O4): regra de repasse em tópicos. */
+.owner-payout-rules { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+
+/* Card 503 (O8): "Excluir" fica fora do menu de Ver/Editar, com folga. */
+.owner-console-actions { gap: 16px; flex-wrap: nowrap; }
+
+/* Card 503 (O12): rótulos do proprietário com 12 px; alvos de 44 px só no celular. */
+.owner-summary-week small, .owner-hour-note { font-size: 12px; }
+@media (max-width: 760px) {
+  .agenda-day-picker > .btn { width: 44px; height: 44px; }
+  .owner-portal .btn, .owner-portal .admin-nav a, .owner-wizard-back { min-height: 44px; }
+}
