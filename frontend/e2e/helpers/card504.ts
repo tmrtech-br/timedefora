@@ -10,6 +10,8 @@ export type Options = {
   setup?: Partial<Record<'connection' | 'psn' | 'games' | 'price' | 'availability', boolean>>;
   review?: Record<string, unknown>;
   draftStep?: number;
+  /** Destino de repasse do proprietário: Pix (padrão) ou nenhum. */
+  pix?: boolean;
 };
 
 export async function mock(page: Page, opts: Options = {}) {
@@ -31,6 +33,7 @@ export async function mock(page: Page, opts: Options = {}) {
       email: 'dono@example.test', email_verified: true, roles: ['owner'], mfa_enabled: true, mfa_verified: true, admin_mfa_required: false } });
     if (path === '/owner/program-terms') return reply({ id: 't', version: '1', title: 'Termos', body: 'Termos', accepted_at: '2026-11-01T00:00:00Z', is_owner: true, is_staff: false });
     if (path === '/owner/consoles') return reply([record]);
+    if (path === '/owner/payout-destination') return reply(opts.pix === false ? null : { kind: 'pix', masked: '***99', updated_at: '2026-12-01T00:00:00Z' });
     if (path === '/owner/psn-accounts') return reply([{ id: ACCOUNT, label: 'Conta Teste', online_id: 'Online', status: 'linked', sony_tested: true,
       agent_id: 'ag', app_link_status: app, ps5_queried: done }]);
     if (path === `/owner/consoles/${CONSOLE}/review`) return reply({ status: 'draft', missing: [], pending: {}, pending_windows: [],

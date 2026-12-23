@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bell, Gamepad2, Home, Info, LayoutGrid, Moon, Newspaper, Search, Settings, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
 import { ModalShell } from '@/components/ui';
 import switchStyles from '@/app/configuracoes/settings.module.css';
@@ -121,9 +121,27 @@ const MENU_STEPS_PS5 = [
   { title: 'Deixe o controle parado', text: 'Com a tela inicial limpa (sem a Central de Controle nem menus abertos), deixe o controle parado: o sistema assume dali, abre o jogo do aluguel e confirma pelo próprio console.' },
 ];
 
+/** Confirmação "li e entendi como o console deve ficar", lembrada por console neste navegador.
+ *  `base` é o caminho do console na API (o mesmo do Detectar jogo), para as duas etapas compartilharem. */
+export function useConsoleGuideAck(base: string) {
+  const key = `timedefora:console-guide:${base}`;
+  const [understood, setUnderstood] = useState(false);
+  useEffect(() => {
+    try { setUnderstood(window.localStorage.getItem(key) === '1'); } catch { /* armazenamento indisponível */ }
+  }, [key]);
+  function acknowledge(value: boolean) {
+    setUnderstood(value);
+    try { if (value) window.localStorage.setItem(key, '1'); else window.localStorage.removeItem(key); } catch { /* ignora */ }
+  }
+  return [understood, acknowledge] as const;
+}
+
 /** Botão + janela que mostra como o console deve ficar (em repouso ou na tela inicial) e o passo a passo. */
-export default function ConsoleStateGuide({ label = 'Como deixar o console', acknowledged, onAcknowledge, platformCode }: {
+export default function ConsoleStateGuide({ label = 'Como deixar o console', acknowledged, onAcknowledge, platformCode,
+  intro = 'O sistema funciona com o console em uma destas duas situações. Escolha uma e siga o passo a passo.',
+  confirmLabel = 'Entendi, reconhecer jogos' }: {
   label?: string; acknowledged?: boolean; onAcknowledge?: (value: boolean) => void; platformCode?: string;
+  intro?: string; confirmLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'rest' | 'menu'>('rest');
@@ -150,7 +168,7 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
     <button type="button" className={`btn sm csg-trigger${acknowledged ? '' : ' pulse'}`} onClick={openGuide}><Bell size={14} aria-hidden /> {label}</button>
     {open && <ModalShell title="Como o console deve ficar" onClose={closeGuide} allowEscape>
       <div className="stack csg justify-text">
-        <p className="small muted" style={{ margin: 0 }}>O sistema funciona com o console em uma destas duas situações. Escolha uma e siga o passo a passo.</p>
+        <p className="small muted" style={{ margin: 0 }}>{intro}</p>
         <div className="csg-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'rest'} onClick={() => setTab('rest')}><Moon size={16} aria-hidden /> Em repouso <small>recomendado</small></button>
           <button type="button" role="tab" aria-selected={tab === 'menu'} onClick={() => setTab('menu')}>
@@ -166,7 +184,7 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
             <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={checked}
               onChange={(e) => setChecked(e.target.checked)} />
             Li e entendi como o console deve ficar (em repouso ou no menu “{menuName}”)</label>
-          <button type="button" className="btn primary" disabled={!checked} onClick={confirmGuide}>Entendi, reconhecer jogos</button>
+          <button type="button" className="btn primary" disabled={!checked} onClick={confirmGuide}>{confirmLabel}</button>
         </div>}
       </div>
     </ModalShell>}

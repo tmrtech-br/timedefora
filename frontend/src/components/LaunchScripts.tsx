@@ -4,7 +4,7 @@ import { notifyDetectionChanged } from '@/lib/detectionRefresh';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Camera, CircleHelp, FlaskConical, Plus, Save, Trash2, Wand2, X } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, ModalShell, StatusPill } from '@/components/ui';
-import ConsoleStateGuide from '@/components/owner/ConsoleStateGuide';
+import ConsoleStateGuide, { useConsoleGuideAck } from '@/components/owner/ConsoleStateGuide';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { del, get, patch, post, put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
@@ -559,12 +559,7 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
   const d = data.data;
   const game = d?.games.find((g) => g.game_id === editing);
   const staff = base.startsWith('/admin');
-  // Confirmação "li e entendi como o console deve ficar", lembrada por console neste navegador.
-  const ackKey = `timedefora:console-guide:${base}`;
-  const [understood, setUnderstood] = useState(false);
-  useEffect(() => {
-    try { setUnderstood(window.localStorage.getItem(ackKey) === '1'); } catch { /* armazenamento indisponível */ }
-  }, [ackKey]);
+  const [understood, acknowledge] = useConsoleGuideAck(base);
   useEffect(() => {
     setAnyRunning(false);
     setCooldownUntil(null);
@@ -624,10 +619,6 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
     if (el.children[1]) ro.observe(el.children[1]);
     return () => ro.disconnect();
   }, [gameCount, editing, d]);
-  function acknowledge(value: boolean) {
-    setUnderstood(value);
-    try { if (value) window.localStorage.setItem(ackKey, '1'); else window.localStorage.removeItem(ackKey); } catch { /* ignora */ }
-  }
   if (data.loading && !d) return <Loading />;
   if (data.error) return <ErrorBox error={data.error} onRetry={data.reload} />;
   if (!d) return null;

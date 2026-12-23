@@ -7,6 +7,7 @@ import { post } from '@/lib/api';
 import { dateTime, duration, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useFeatures } from '@/lib/features';
+import ConsoleStateGuide, { useConsoleGuideAck } from '@/components/owner/ConsoleStateGuide';
 import { cloudMissingBanner, type CloudBindingSummary } from '@/lib/ps5Cloud';
 import { DataTable, useAction } from '@/components/admin/common';
 import { ConnectionPendingNotice, type ConnectionSettings } from '@/components/owner/OwnerConnection';
@@ -298,9 +299,11 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
 
 /* ------------------------------------------------------------------ testes do console */
 /** Testes e diagnóstico do console (liberados depois da aprovação). A publicação só é liberada com todos aprovados. */
-function Diagnostics({ consoleId, onValidated, hasPendingConnection = false }: {
-  consoleId: string; onValidated: () => void; hasPendingConnection?: boolean;
+function Diagnostics({ consoleId, onValidated, hasPendingConnection = false, platformCode }: {
+  consoleId: string; onValidated: () => void; hasPendingConnection?: boolean; platformCode?: string;
 }) {
+  // Card 504: o teste só libera depois de ler e confirmar como deixar o console (a mesma confirmação do Detectar jogo).
+  const [understood, acknowledge] = useConsoleGuideAck(`/owner/consoles/${consoleId}`);
   const path = `/owner/consoles/${consoleId}/diagnostics`;
   const diag = useApi<DiagState>(path, 1500);
   const { run, msg, busy } = useAction();
@@ -336,7 +339,14 @@ function Diagnostics({ consoleId, onValidated, hasPendingConnection = false }: {
     })}</ul>}
     {d?.run?.status === 'cancelled' && !activeRun && <p className="small muted" style={{ margin: 0 }}>Diagnóstico cancelado.</p>}
     {d?.run?.error && !activeRun && <Alert inline kind="error">{d.run.error}</Alert>}
-    <div><button className="btn primary" disabled={busy || !!activeRun} onClick={() => run(async () => {
+    <div className={`row launch-guide${understood ? ' done' : ''}`}>
+      <span className="small" id="test-guide-note">{understood ? 'Confirmado: você sabe como deixar o console. Pode testar a conexão.'
+        : <>Antes de testar, clique em <b>Como deixar seu console para o teste</b>, leia o passo a passo e confirme que entendeu.</>}</span>
+      <ConsoleStateGuide label="Como deixar seu console para o teste" acknowledged={understood} onAcknowledge={acknowledge} platformCode={platformCode}
+        intro="Para o teste de conexão, o console precisa estar em uma destas duas situações. Escolha uma e siga o passo a passo."
+        confirmLabel="Entendi, testar a conexão" />
+    </div>
+    <div><button className="btn primary" disabled={busy || !!activeRun || !understood} aria-describedby={understood ? undefined : 'test-guide-note'} onClick={() => run(async () => {
       await post(path); await diag.reload();
     })}><RefreshCw size={16} aria-hidden /> {activeRun ? 'Testando…' : v?.validated_at && !hasPendingConnection ? 'Testar de novo' : 'Aplicar configuração e testar'}</button></div>
     {activeRun && <ProgressModal
@@ -376,9 +386,9 @@ function PublishChecklist({ items }: { items: { label: string; ok: boolean; hint
 }
 
 /** Situação da validação do console pela equipe + ações do proprietário + filas/sessões que o console teve. */
-export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublished, onGoToTest, onGoToConnection, cloudBinding }: {
+export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublished, onGoToTest, onGoToConnection, cloudBinding, platformCode }: {
   consoleId: string; onChange: () => void; phase: 'review' | 'test' | 'publish'; onPublished?: () => void; onGoToTest?: () => void;
-  onGoToConnection?: () => void; cloudBinding?: CloudBindingSummary | null;
+  onGoToConnection?: () => void; cloudBinding?: CloudBindingSummary | null; platformCode?: string;
 }) {
   const psappLinkEnabled = useFeatures()?.psapp_link_enabled === true;
   const review = useApi<Review>(`/owner/consoles/${consoleId}/review`, phase === 'publish' ? 8000 : 15000);
@@ -466,14 +476,6 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
                 : 'Confirme o vínculo Cloud do PS5 na aba Conexão e transmissão.' }]
           : []),
       ]} />}
-      {phase === 'publish' && r.approved_at && !r.is_published && !payout.loading && !payout.error && !hasPix && (
-        <Alert inline kind="warn">
-          <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span><b>Cadastre sua chave Pix para publicar.</b> Os repasses são feitos por Pix{payout.data?.kind === 'bank' ? '; a conta bancária cadastrada não libera a publicação' : ''}.</span>
-            <a className="btn sm primary" href="#recebimento">Cadastrar Pix</a>
-          </div>
-        </Alert>
-      )}
       {payout.error && <Alert inline kind="error">{payout.error.message}</Alert>}
       {cloudBanner && (
         <Alert inline kind="warn">
@@ -496,8 +498,8 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
           onClick={() => act('submit', 'Enviado para análise. A equipe foi avisada.')}><Send size={16} aria-hidden /> Enviar para análise</button>}
         {phase !== 'test' && r.status === 'submitted' && <button className="btn" disabled={busy} onClick={() => act('withdraw', 'Envio cancelado: você pode editar de novo.')}>Cancelar envio para editar</button>}
         {phase === 'publish' && r.approved_at && !r.is_published && det &&
-          <button className="btn primary" disabled={busy || !(det.unsent > 0 && det.missing === 0)}
-            title={det.missing > 0 ? 'Reconheça os jogos vinculados antes de enviar.' : det.unsent > 0 ? undefined : 'Nenhum reconhecimento novo para enviar.'} onClick={() => act('launch-scripts/submit', 'Reconhecimento enviado. A equipe vai conferir os prints.')}>
+          <button className="btn primary" disabled={busy || !(hasPix && det.unsent > 0 && det.missing === 0)}
+            title={det.missing > 0 ? 'Reconheça os jogos vinculados antes de enviar.' : !det.unsent ? 'Nenhum reconhecimento novo para enviar.' : hasPix ? undefined : 'Cadastre sua chave Pix antes de enviar.'} onClick={() => act('launch-scripts/submit', 'Reconhecimento enviado. A equipe vai conferir os prints.')}>
             <Send size={16} aria-hidden /> Enviar reconhecimento para aprovação</button>}
         {phase === 'publish' && r.approved_at && !r.is_published && <button className="btn orange" disabled={busy || !canPublish}
           title={canPublish ? undefined : 'Conclua os itens da lista acima'}
@@ -507,9 +509,17 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
           })}><Rocket size={16} aria-hidden /> Publicar para aluguel</button>}
         {phase === 'publish' && r.is_published && <button className="btn" disabled={busy} onClick={() => act('unpublish', 'Console fora do ar para novas reservas.')}>Tirar do ar</button>}
       </div>
+      {phase === 'publish' && r.approved_at && !r.is_published && !payout.loading && !payout.error && !hasPix && (
+        <Alert inline kind="warn">
+          <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span><b>Cadastre sua chave Pix para publicar.</b> Os repasses são feitos por Pix{payout.data?.kind === 'bank' ? '; a conta bancária cadastrada não libera a publicação' : ''}.</span>
+            <a className="btn sm primary" href="#recebimento">Cadastrar Pix</a>
+          </div>
+        </Alert>
+      )}
       {phase === 'test' && r.approved_at && <>
         <NetworkTest consoleId={consoleId} network={r.network} onSaved={() => { review.reload(); onChange(); }} />
-        <Diagnostics key={consoleId} consoleId={consoleId} hasPendingConnection={!!conn.data?.pending}
+        <Diagnostics key={consoleId} consoleId={consoleId} platformCode={platformCode} hasPendingConnection={!!conn.data?.pending}
           onValidated={() => { review.reload(); diag.reload(); conn.reload(); onChange(); }} />
       </>}
     </>}

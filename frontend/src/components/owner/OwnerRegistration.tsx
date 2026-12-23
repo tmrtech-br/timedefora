@@ -174,7 +174,8 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const tabsRef = useRef<HTMLElement>(null);
   // Card 503 (O7): há digitação que ainda não foi para o rascunho nem para o servidor.
   const dirty = useRef(false);
-  const touch = () => { dirty.current = true; };
+  // A confirmação do guia do console fica salva no navegador: não conta como alteração por salvar.
+  const touch = (event: React.FormEvent) => { if (!(event.target as HTMLElement).closest?.('.csg')) dirty.current = true; };
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     const unload = (event: BeforeUnloadEvent) => { if (dirty.current) event.preventDefault(); };
@@ -339,7 +340,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
               <RegistrationSummary console={current} accounts={accounts} />
               {canTest && <div className="owner-step-actions">{nextButton}</div>}</>}
             {current && index === TEST && canTest && <div className="stack justify-text">
-              <OwnerReviewPanel consoleId={current.id} phase="test" onChange={refresh} />
+              <OwnerReviewPanel consoleId={current.id} phase="test" platformCode={current.platform_code} onChange={refresh} />
               {!canDetect && <p className="small muted" role="status" style={{ margin: 0 }}>
                 Conclua e aprove o teste de conexão do console acima para liberar a etapa Detectar jogo.</p>}
               <div className="owner-step-actions">

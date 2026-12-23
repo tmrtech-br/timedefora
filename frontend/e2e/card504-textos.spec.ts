@@ -66,7 +66,7 @@ test('Como o console deve ficar: texto justificado', async ({ page }) => {
   await page.route('**/launch-scripts', (route) => route.fulfill({ json: { console: { id: 'c', name: 'Console Teste', platform_code: 'PS5' }, agent_ready: true, buttons: [], psn_online_id: null,
     games: [{ game_id: 'g1', title: 'Jogo', slug: 'jogo', steps: [], images: {}, updated_at: null, title_id: null, title_name: null, settle_seconds: null, evidence_png: null, detected_at: null }] } }));
   await open(page);
-  await page.getByRole('button', { name: 'Como deixar o console' }).click({ force: true });   // o botão pulsa até ser lido
+  await page.getByRole('button', { name: 'Como deixar o console' }).dispatchEvent('click');   // o botão pulsa e o rodapé fixo pode cobri-lo
   await expect(page.getByRole('dialog', { name: 'Como o console deve ficar' }).locator('.csg-steps p').first()).toHaveCSS('text-align', 'justify');
 });
 
