@@ -29,10 +29,11 @@
 .steps li[data-kind='run'] .icon { border: 2px solid color-mix(in srgb, var(--purple) 35%, transparent); border-top-color: var(--purple); animation: spin .9s linear infinite; }
 .steps li[data-kind='run'] .pill { color: var(--cyan); border-color: var(--purple); }
 .hero { position: sticky; top: 0; align-self: start; display: grid; justify-items: center; border-left: 1px solid var(--line); padding-left: 20px; }
-.radar { position: relative; width: min(100%, 300px); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, #24194a 0, #17132a 55%, transparent 72%); }
+/* Recorte no quadrado: a varredura, ao girar, passaria da borda e criaria rolagem lateral. */
+.radar { position: relative; overflow: hidden; width: min(100%, 300px); aspect-ratio: 1; background: radial-gradient(circle, #24194a 0, #17132a 55%, transparent 72%); }
 .radar::before, .radar::after { content: ''; position: absolute; inset: 6%; border: 1px solid #4b3c72; border-radius: 50%; }
 .radar::after { inset: 20%; border-style: dashed; }
-.radar svg { position: absolute; inset: 14% 8%; width: 84%; height: 72%; z-index: 1; filter: drop-shadow(0 10px 22px rgba(112, 69, 194, .55)); }
+.radar svg { position: absolute; inset: 14% 8%; width: 84%; height: 72%; z-index: 1; filter: drop-shadow(0 6px 10px rgba(112, 69, 194, .55)); }
 .sweep { position: absolute; inset: 6%; border-radius: 50%; background: conic-gradient(from 0deg, transparent 0 78%, rgba(158, 227, 238, .28)); animation: spin 3s linear infinite; }
 .radar[data-still] .sweep { display: none; }
 .foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--line); }
