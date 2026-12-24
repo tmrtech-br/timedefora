@@ -15,7 +15,7 @@ import { DataTable, DropdownActions, useAction } from './common';
 import { GameSummary, type Game } from './Games';
 import LaunchScripts from '@/components/LaunchScripts';
 import { CalendarClock, Check, CircleDashed, Gamepad2, Gavel, LayoutGrid, Network, Radio, UserRound } from 'lucide-react';
-import { BusyOverlay } from '@/components/busy/Busy';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
 type Window = { id: string; game_id: string; status: string; starts_at: string; ends_at: string; title: string; game_status: string; slug: string;
   cover_url: string | null; banner_url: string | null; short_description: string; age_rating: string | null; min_minutes: number; max_minutes: number };
@@ -45,6 +45,7 @@ const rateText = (r: Rate, seesMoney: boolean) => !hasRate(r, seesMoney) ? '—'
 function GameReview({ id, title, onClose, onPublished }: { id: string; title: string; onClose: () => void; onPublished: () => void }) {
   const game = useApi<Game>(`/admin/games/${id}`);
   const { run, msg, busy } = useAction();
+  const [publishing, setPublishing] = useState(false);
 
   return <Modal title={`Cadastro de ${title}`} onClose={onClose} allowEscape>
     <div className="stack" style={{ minWidth: 0 }}>
@@ -53,10 +54,13 @@ function GameReview({ id, title, onClose, onPublished }: { id: string; title: st
       {game.error && <p className="small err" role="alert">{game.error.message}</p>}
       {game.data && <><GameSummary game={game.data} />
         {game.data.status !== 'published' && <div className="row">
-          <button type="button" className="btn primary" style={{ height: 'auto', minHeight: 38, paddingBlock: 6, maxWidth: '100%', whiteSpace: 'normal' }} disabled={busy} onClick={() => run(async () => {
-            await patch(`/admin/games/${id}`, { status: 'published' });
-            await game.reload(); onPublished();
-          }, 'Jogo publicado.')}>Publicar jogo</button>
+          <BusyButton busy={publishing} busyLabel="Publicando…" className="btn primary" style={{ height: 'auto', minHeight: 38, paddingBlock: 6, maxWidth: '100%', whiteSpace: 'normal' }} disabled={busy} onClick={() => run(async () => {
+            setPublishing(true);
+            try {
+              await patch(`/admin/games/${id}`, { status: 'published' });
+              await game.reload(); onPublished();
+            } finally { setPublishing(false); }
+          }, 'Jogo publicado.')}>Publicar jogo</BusyButton>
           <Link className="btn" style={{ height: 'auto', minHeight: 38, paddingBlock: 6, maxWidth: '100%', whiteSpace: 'normal', textAlign: 'center' }} href={`/admin/jogos?jogo=${id}`}>Editar cadastro e licença</Link>
         </div>}</>}
     </div>
@@ -141,6 +145,7 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
   const [analysis, setAnalysis] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [sending, setSending] = useState<'' | 'capacity' | 'reject'>('');
   const aiBtnRef = useRef<HTMLButtonElement>(null);
   const restoreAiFocus = useRef(false);
   const [viewing, setViewing] = useState<Window | null>(null);
@@ -327,7 +332,7 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
             <Check size={16} aria-hidden style={{ flexShrink: 0 }} />Aprovar vínculo (agente + conta PSN)</button>
           <BusyOverlay active={linking} level={3} title="Vinculando console" message="Aprovando o vínculo do agente e da conta PSN…" stalledHref={null}
             stalledMessage="O pedido continua em andamento. Recarregue a página e confira o cadastro antes de tentar de novo." />
-          {!!allFull && <button type="button" className="btn" style={WRAP_BTN_STYLE} disabled={busy || r.status !== 'submitted'}
+          {!!allFull && <BusyButton busy={sending === 'capacity'} busyLabel="Devolvendo…" className="btn" style={WRAP_BTN_STYLE} disabled={busy || r.status !== 'submitted'}
             onClick={() => run(async () => {
               const available = projections.data?.flatMap(item => item.suggestions.slice(0, 1).map(
                 span => `${item.name}: ${dateTime(span.starts_at)} a ${dateTime(span.ends_at)}`,
@@ -335,12 +340,16 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
               const suggested = 'Os agentes estão com a capacidade preenchida em parte dos horários solicitados. '
                 + (available ? `Faixas com vaga para revisar: ${available}. ` : '')
                 + 'Ajuste os horários e reenvie o cadastro para conferência.';
-              await post(`/admin/owner-reviews/${r.id}/await-capacity`, { notes: notes.trim() || suggested });
-              onDone();
-            }, 'Cadastro devolvido para ajustar os horários.')}>Devolver por falta de vaga</button>}
-          <button type="button" className="btn danger" style={WRAP_BTN_STYLE} disabled={busy || notes.trim().length < 5}
-            onClick={() => run(async () => { await post(`/admin/owner-reviews/${r.id}/reject`, { notes }); onDone(); }, 'Ajustes solicitados ao proprietário.')}>
-            Recusar com motivo</button>
+              setSending('capacity');
+              try { await post(`/admin/owner-reviews/${r.id}/await-capacity`, { notes: notes.trim() || suggested }); onDone(); }
+              finally { setSending(''); }
+            }, 'Cadastro devolvido para ajustar os horários.')}>Devolver por falta de vaga</BusyButton>}
+          <BusyButton busy={sending === 'reject'} busyLabel="Recusando…" className="btn danger" style={WRAP_BTN_STYLE} disabled={busy || notes.trim().length < 5}
+            onClick={() => run(async () => {
+              setSending('reject');
+              try { await post(`/admin/owner-reviews/${r.id}/reject`, { notes }); onDone(); } finally { setSending(''); }
+            }, 'Ajustes solicitados ao proprietário.')}>
+            Recusar com motivo</BusyButton>
         </div>
       </div></div>}
     </div>
@@ -376,10 +385,14 @@ function ChangeValue({ field, value, version }: { field: string; value: unknown;
 function GameChangeDecision({ change, onDone }: { change: GameChange; onDone: () => void }) {
   const [notes, setNotes] = useState('');
   const { run, msg, busy } = useAction();
+  const [sending, setSending] = useState<'' | 'approve' | 'reject'>('');
   const changed = Object.keys(CHANGE_FIELDS).filter((key) => JSON.stringify(change.before[key]) !== JSON.stringify(change.after[key]));
   const decide = (approve: boolean) => run(async () => {
-    await post(`/admin/owner-reviews/game-changes/${change.game_id}/decision`, { revision_id: change.revision_id, approve, notes });
-    onDone();
+    setSending(approve ? 'approve' : 'reject');
+    try {
+      await post(`/admin/owner-reviews/game-changes/${change.game_id}/decision`, { revision_id: change.revision_id, approve, notes });
+      onDone();
+    } finally { setSending(''); }
   }, approve ? 'Alteração aprovada.' : 'Alteração recusada.');
   return <div className="stack">
     {msg}
@@ -391,8 +404,8 @@ function GameChangeDecision({ change, onDone }: { change: GameChange; onDone: ()
         <div style={{ minWidth: 0 }}><h4>Depois</h4><ChangeValue field={field} value={change.after[field]} version="depois" /></div></div>
     </section>)}
     <Field label="Motivo da decisão (obrigatório para recusar)"><textarea style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-    <div className="row"><button type="button" className="btn primary" style={WRAP_BTN_STYLE} disabled={busy} onClick={() => void decide(true)}>Aprovar alteração</button>
-      <button type="button" className="btn danger" style={WRAP_BTN_STYLE} disabled={busy || notes.trim().length < 5} onClick={() => void decide(false)}>Recusar com motivo</button></div>
+    <div className="row"><BusyButton busy={sending === 'approve'} busyLabel="Aprovando…" className="btn primary" style={WRAP_BTN_STYLE} disabled={busy} onClick={() => void decide(true)}>Aprovar alteração</BusyButton>
+      <BusyButton busy={sending === 'reject'} busyLabel="Recusando…" className="btn danger" style={WRAP_BTN_STYLE} disabled={busy || notes.trim().length < 5} onClick={() => void decide(false)}>Recusar com motivo</BusyButton></div>
   </div>;
 }
 
