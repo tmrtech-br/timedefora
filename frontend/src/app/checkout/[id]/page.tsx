@@ -3,7 +3,7 @@ import Link from 'next/link';
 import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Activity, CalendarCheck2, CalendarClock, Clock3, CreditCard, FileText, Gamepad2, QrCode, ShieldCheck, Tag, Timer } from 'lucide-react';
+import { Activity, CalendarCheck2, CalendarClock, Clock3, CreditCard, FileText, Gamepad2, QrCode, Tag, Timer } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
 import { policySections } from '@/components/PolicyPage';
 import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
@@ -105,7 +105,7 @@ function Checkout() {
   }
   async function cancel() {
     const confirmed = await sure({
-      title: 'Cancelar a reserva provisória?', confirm: 'Cancelar reserva', danger: true, compact: true,
+      title: 'Cancelar a reserva provisória?', confirm: 'Cancelar reserva', danger: true, compact: true, noClose: true,
       message: <>O horário de <b>{r!.game.title}</b> será liberado para outros jogadores. Se você já fez o Pix, volte e aguarde a confirmação.</>,
     });
     if (!confirmed) return;
@@ -203,8 +203,9 @@ function Checkout() {
               {r.connection_policy && <> e dos <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>requisitos de conexão e pagamento</button></>}.
             </p>
           )}
-          {waiting && <BusyButton className={`btn ${styles.cancel}`} busy={cancelling} busyLabel="Cancelando…" disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</BusyButton>}
-          {waiting && <span className={styles.provider}><ShieldCheck size={14} aria-hidden />Processado por Mercado Pago</span>}
+          {waiting && <BusyButton className={`btn danger ${styles.cancel}`} busy={cancelling} busyLabel="Cancelando…" disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</BusyButton>}
+          {waiting && <span className={styles.provider}>{/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/assets/mercado-pago.svg" alt="" width={22} height={22} />Processado por Mercado Pago</span>}
         </section>
       </div>
       <p className={`small dim ${styles.note}`}>O pagamento {cardEnabled ? 'é processado' : 'por Pix é processado'} pelo Mercado Pago.{cardEnabled ? ' A timedefora não guarda os dados do seu cartão.' : ''} Fechar esta página não cancela um pagamento em andamento.</p>
