@@ -58,6 +58,7 @@ function renderGame(game, me, calls) {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/components/admin/common': { useAction: () => ({ busy: false, run: (fn, ok) => { calls.ok = ok; return fn(); } }) },
     '@/lib/auth': { useAuth: () => ({ me }) },
+    '@/components/busy/Busy': { BusyButton: 'button' },
     '@/lib/consoleMethods': mod,
     '@/lib/gameStatusCache': cacheMod,
     '@/components/Toaster': { toast: (kind, text) => { (calls.toasts ||= []).push([kind, text]); } },

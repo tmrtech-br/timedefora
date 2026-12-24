@@ -9,6 +9,7 @@ import switchStyles from '@/app/configuracoes/settings.module.css';
 import { del, get, patch, post, put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
+import { BusyButton } from '@/components/busy/Busy';
 import { useAuth } from '@/lib/auth';
 import { canPublishDetectedGame, canStaffPublishGames, unpublishedGameNotice, unpublishedToastKey } from '@/lib/consoleMethods';
 import { toast } from '@/components/Toaster';
@@ -279,8 +280,8 @@ const STAGES: { id: string; label: string; match: RegExp }[] = [
 ];
 
 /** Acompanhamento do Reconhecer/Testar no formato do diagnóstico: etapas com estado, barra de progresso, registro e resumo. */
-function OpeningProgress({ kind, title, result, log, started, busy, onConfirm, onClose }: {
-  kind: 'detect' | 'test'; title: string; result: AgentResult; log: { at: string; text: string }[]; started: number; busy: boolean;
+function OpeningProgress({ kind, title, result, log, started, busy, sending, onConfirm, onClose }: {
+  kind: 'detect' | 'test'; title: string; result: AgentResult; log: { at: string; text: string }[]; started: number; busy: boolean; sending: string;
   onConfirm: (g: Seen) => void; onClose: () => void;
 }) {
   const running = result.state === 'connecting';
@@ -320,12 +321,12 @@ function OpeningProgress({ kind, title, result, log, started, busy, onConfirm, o
         <figcaption className="small muted">Print do console — vai junto com o jogo reconhecido para a equipe conferir.</figcaption></figure>}
       {kind === 'detect' && !running && d.title_id && result.ok && <div className="row">
         <span>É este o jogo “{title}”?</span>
-        <button className="btn primary sm" disabled={busy} onClick={() => onConfirm({ title_id: d.title_id!, title_name: d.title_name ?? '' })}>Sim, salvar</button>
+        <BusyButton busy={sending === `seen:${d.title_id}`} busyLabel="Salvando…" className="btn primary sm" disabled={busy} onClick={() => onConfirm({ title_id: d.title_id!, title_name: d.title_name ?? '' })}>Sim, salvar</BusyButton>
       </div>}
       {kind === 'detect' && !running && others.length > 0 && <div className="stack small">
         <span className="muted">Outros jogos abertos{result.ok ? '' : ' (nenhum com o nome cadastrado)'} — escolha se um deles é “{title}”:</span>
         {others.map((g) => <div className="row" key={g.title_id}><span>{g.title_name || g.title_id} ({g.title_id})</span>
-          <button className="btn sm" disabled={busy} onClick={() => onConfirm(g)}>É este</button></div>)}
+          <BusyButton busy={sending === `seen:${g.title_id}`} busyLabel="Salvando…" className="btn sm" disabled={busy} onClick={() => onConfirm(g)}>É este</BusyButton></div>)}
       </div>}
       <details className="small"><summary>Registro detalhado</summary>
         <ol className="launch-log">{log.map((l, i) => <li key={i}><span className="muted">{l.at}</span> {l.text}</li>)}</ol></details>
@@ -408,7 +409,12 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
   const [rejecting, setRejecting] = useState(false);
   const [notes, setNotes] = useState('');
   const [open, setOpen] = useState(false);
-  const review = (approve: boolean) => run(async () => {
+  const [sending, setSending] = useState('');   // só o botão da ação em andamento gira
+  const act = (key: string, request: () => Promise<void>, ok?: string) => run(async () => {
+    setSending(key);
+    try { await request(); } finally { setSending(''); }
+  }, ok);
+  const review = (approve: boolean) => act(approve ? 'approve' : 'reject', async () => {
     await post(`${base}/launch-scripts/${game.game_id}/review`, { approve, notes });
     setRejecting(false); setNotes(''); await onSaved();
   }, approve ? 'Reconhecimento aprovado.' : 'Reconhecimento recusado: o proprietário vai refazer.');
@@ -442,7 +448,7 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
     const timer = window.setInterval(() => { get<AgentResult>(`${base}/launch-test`).then(track).catch(() => undefined); }, 2000);
     return () => window.clearInterval(timer);
   }, [running, base]);
-  const start = (kind: 'detect' | 'test') => run(async () => {
+  const start = (kind: 'detect' | 'test') => act(kind, async () => {
     setOpen(true);
     setJob({ kind, result: { ok: false, message: 'Iniciando…', state: 'connecting', data: {} }, started: Date.now(), log: [] });
     try {
@@ -453,13 +459,13 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
       throw e;
     }
   });
-  const publishGame = () => run(async () => {
+  const publishGame = () => act('publish', async () => {
     await patch(`/admin/games/${game.game_id}`, { status: 'published' });
     rememberGameStatus(game.game_id, 'published');
     setFetchedStatus('published');
     await onSaved();
   }, 'Jogo publicado no catálogo.');
-  const saveTitle = (g: Seen, fromDetection: boolean) => run(async () => {
+  const saveTitle = (g: Seen, fromDetection: boolean) => act(fromDetection ? `seen:${g.title_id}` : 'code', async () => {
     await put(`${base}/launch-scripts/${game.game_id}/title`, { title_id: g.title_id, title_name: g.title_name, from_detection: fromDetection });
     setJob(undefined); await onSaved();
     if (fromDetection && statusKnown && !gamePublished) toast('warn', unpublishedGameNotice([game.title], mayPublish) ?? '', unpublishedToastKey(base.split('/').at(-1)!));
@@ -487,8 +493,8 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
       <b className="small">{game.detection_submitted_at ? 'O proprietário enviou este reconhecimento. Confira o print e aprove.' : 'Reconhecimento ainda não enviado pelo proprietário.'}</b>
       {rejecting && <Field label="O que o proprietário precisa corrigir"><textarea maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>}
       <div className="row">
-        {!rejecting && <button className="btn primary sm" disabled={busy} onClick={() => void review(true)}>Aprovar reconhecimento</button>}
-        {rejecting ? <><button className="btn danger sm" disabled={busy || notes.trim().length < 3} onClick={() => void review(false)}>Confirmar recusa</button>
+        {!rejecting && <BusyButton key="approve" busy={sending === 'approve'} busyLabel="Aprovando…" className="btn primary sm" disabled={busy} onClick={() => void review(true)}>Aprovar reconhecimento</BusyButton>}
+        {rejecting ? <><BusyButton key="reject" busy={sending === 'reject'} busyLabel="Recusando…" className="btn danger sm" disabled={busy || notes.trim().length < 3} onClick={() => void review(false)}>Confirmar recusa</BusyButton>
           <button className="btn sm" onClick={() => setRejecting(false)}>Cancelar</button></>
           : <button className="btn danger sm" disabled={busy} onClick={() => setRejecting(true)}>Recusar</button>}
       </div>
@@ -504,16 +510,16 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
       <img className="launch-evidence-thumb" src={`data:image/png;base64,${game.evidence_png}`} alt={`Print do reconhecimento de ${game.title}`} /></details>}
     {job && !running && !job.result.ok && <div className="alert error" role="alert"><div>{job.result.message}</div></div>}
     <div className="row">
-      <button className="btn primary sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('detect')}>
-        {running && job?.kind === 'detect' ? 'Reconhecendo…' : detected ? 'Reconhecer de novo' : 'Reconhecer jogo'}</button>
-      {(game.title_id || game.steps.length > 0) && <button className="btn sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('test')}>
-        {running && job?.kind === 'test' ? 'Testando…' : 'Testar abertura'}</button>}
+      <BusyButton key="detect" busy={sending === 'detect'} busyLabel="Reconhecendo…" className="btn primary sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('detect')}>
+        {running && job?.kind === 'detect' ? 'Reconhecendo…' : detected ? 'Reconhecer de novo' : 'Reconhecer jogo'}</BusyButton>
+      {(game.title_id || game.steps.length > 0) && <BusyButton key="test" busy={sending === 'test'} busyLabel="Testando…" className="btn sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('test')}>
+        {running && job?.kind === 'test' ? 'Testando…' : 'Testar abertura'}</BusyButton>}
       {job && <button className="btn sm" onClick={() => setOpen(true)}>{running ? 'Ver andamento' : 'Ver resumo'}</button>}
       {onAdvanced && <button className="btn sm" onClick={onAdvanced}>Roteiro avançado</button>}
-      {showPublish && <button className="btn sm" disabled={busy || running || !statusKnown || !canPublishDetectedGame({ ...game, game_status: gameStatus })} onClick={() => void publishGame()}
+      {showPublish && <BusyButton key="publish" busy={sending === 'publish'} busyLabel="Publicando…" className="btn sm" disabled={busy || running || !statusKnown || !canPublishDetectedGame({ ...game, game_status: gameStatus })} onClick={() => void publishGame()}
         title={gamePublished ? 'Este jogo já está publicado no catálogo' : !statusKnown ? 'Verificando se o jogo já está publicado…'
           : 'Publica este jogo no catálogo (mesma ação de Catálogo > Jogos)'}>
-        Publicar</button>}
+        Publicar</BusyButton>}
     </div>
     {staff && !gamePublished && detected && !game.detection_approved_at && <p className="small muted" style={{ margin: 0 }}>
       Aprove o reconhecimento para poder publicar este jogo.</p>}
@@ -531,11 +537,11 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
             setCode(parsed.code);
             setCodeWarning(parsed.warning);
           }} /></Field>
-        <button className="btn" disabled={busy || !GAME_CODE_RE.test(code)}
-          onClick={() => void saveTitle({ title_id: code, title_name: game.title_name ?? '' }, false)}>Salvar código</button>
+        <BusyButton busy={sending === 'code'} busyLabel="Salvando…" className="btn" disabled={busy || !GAME_CODE_RE.test(code)}
+          onClick={() => void saveTitle({ title_id: code, title_name: game.title_name ?? '' }, false)}>Salvar código</BusyButton>
       </div>}
     </div>
-    {job && open && <OpeningProgress kind={job.kind} title={game.title} result={job.result} log={job.log} started={job.started} busy={busy}
+    {job && open && <OpeningProgress kind={job.kind} title={game.title} result={job.result} log={job.log} started={job.started} busy={busy} sending={sending}
       onConfirm={(g) => void saveTitle(g, true)} onClose={() => setOpen(false)} />}
   </div>;
 }
