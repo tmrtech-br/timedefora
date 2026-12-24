@@ -72,6 +72,7 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas já alcan�
     }
     if (path === `${prefix}/review`) return reply({ status: 'draft', setup: { connection, psn: false, games: false, price: false, availability: false },
       pending: {}, pending_windows: [], missing: ['Conclua o login Sony.'] });
+    if (path === '/api/features') return reply({ ps5_psn_enabled: false, signup_enabled: true, sales_paused: false });
     return reply([]);
   });
   await page.goto('/proprietario#cadastro');
@@ -89,14 +90,14 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas já alcan�
   await expect(tabs.getByRole('button', { name: 'Conexão e transmissão' })).toHaveAttribute('aria-current', 'step');
   await expect(tabs.getByRole('button', { name: 'Dados do console' })).toBeEnabled();
   await expect(tabs.getByRole('button', { name: 'Configurações de uso' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Salvar e continuar' }).click();
-  await expect(tabs.getByRole('button', { name: 'Configurações de uso' })).toHaveAttribute('aria-current', 'step');
-  await page.getByRole('button', { name: 'Salvar e continuar' }).click();
-  await expect(page.getByText('Vincule a conta PSN e conclua o login Sony para continuar.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Salvar e continuar' })).toBeDisabled();
+  await expect(page.getByText('Por enquanto o aluguel pela internet (PSN) funciona só com PS4. Este console ainda não pode ser configurado.')).toBeVisible();
+  await expect(page.getByText('Escolha a rede e a conta PSN vinculada acima e use “Consultar consoles PS5”. A confirmação do console e o vínculo Cloud são feitos junto à configuração de conexão.')).toBeVisible();
   await page.getByRole('button', { name: 'Suporte', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Suporte do proprietário' })).toBeVisible();
   await page.getByRole('button', { name: 'Fechar suporte' }).click();
-  await expect(tabs.getByRole('button', { name: 'Configurações de uso' })).toHaveAttribute('aria-current', 'step');
+  await expect(tabs.getByRole('button', { name: 'Conexão e transmissão' })).toHaveAttribute('aria-current', 'step');
+  await expect(tabs.getByRole('button', { name: 'Configurações de uso' })).toBeDisabled();
 });
 
 test('proprietário acompanha as etapas do console, o diagnóstico e os períodos no calendário', async ({ page }) => {
@@ -141,6 +142,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
       return reply({ hours: [], pending: null });
     }
     if (path === `${prefix}/submit`) { submittedHours = true; reviewStatus = 'submitted'; return reply({ status: reviewStatus }); }
+    if (path === '/api/owner/payout-destination') return reply({ kind: 'pix' });
     return reply([]);
   });
 
