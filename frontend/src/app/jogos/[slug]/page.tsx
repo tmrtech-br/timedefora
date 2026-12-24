@@ -252,7 +252,7 @@ export default function GamePage() {
     <button type="button" className="btn" onClick={reload}>Tentar novamente</button>
   </div>;
   // Card 506: fora dos ramos e sempre na mesma posição, para não desmontar antes do mínimo de 500 ms.
-  const loading = <BusyOverlay active={!g || g.slug !== slug && !!g.slug} level={2} title="Disponibilidade" message="Carregando disponibilidade e fila…" />;
+  const loading = <BusyOverlay active={!g || g.slug !== slug && !!g.slug} level={2} backOnCancel title="Disponibilidade" message="Carregando disponibilidade e fila…" />;
   if (!g || g.slug !== slug && !!g.slug) return <>{loading}<div className="stack">
     {preview?.slug === slug && <section className="card stack">
       <h1 style={{ margin: 0 }}>{preview.title}</h1>

@@ -8,6 +8,10 @@
 .idle, .doing { display: inline-flex; align-items: center; justify-content: center; gap: inherit; }
 .idle[data-off] { visibility: hidden; }
 .doing { gap: 8px; }
+/* Demora: o rótulo sobe um pouco e o aviso entra por baixo, fora do fluxo, para o botão não mudar de tamanho. */
+.stack { position: relative; }
+.doing[data-slow] { transform: translateY(-5px); }
+.stack > .late { position: absolute; top: 100%; left: 50%; transform: translate(-50%, -6px); font-size: 10px; line-height: 1; white-space: nowrap; }
 .body { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .ring { position: relative; display: grid; place-items: center; width: 72px; height: 72px; }
 .ring::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 3px solid var(--line);

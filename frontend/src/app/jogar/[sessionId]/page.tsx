@@ -492,7 +492,7 @@ function Player() {
 
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   // Card 506: fora dos ramos e sempre na mesma posição, para não desmontar antes do mínimo de 500 ms.
-  const loading = <BusyOverlay active={!s} level={2} title="Abrindo o jogo" message="Carregando a sessão…" />;
+  const loading = <BusyOverlay active={!s} level={2} backOnCancel title="Abrindo o jogo" message="Carregando a sessão…" />;
   if (!s) return <>{loading}<Skeleton h={420} /></>;
   const unavailableSince = (reconnecting ? s.console_connection?.since : null) || (profilePaused ? s.profile_unavailable_since : null);
   const left = sessionSecondsLeft(s.status, s.contract_ends_at, now(), unavailableSince);
