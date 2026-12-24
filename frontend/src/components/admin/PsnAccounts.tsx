@@ -85,9 +85,9 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
     }
   }
 
-  const [validating, setValidating] = useState<'link' | 'test' | null>(null);
-  const [validated, setValidated] = useState<'link' | 'test'>('test');   // texto do bloqueio enquanto ele some
-  const sony = (kind: 'link' | 'test', send: () => Promise<string>) => async () => {
+  const [validating, setValidating] = useState<'link' | 'test' | 'finish' | null>(null);
+  const [validated, setValidated] = useState<'link' | 'test' | 'finish'>('test');   // texto do bloqueio enquanto ele some
+  const sony = (kind: 'link' | 'test' | 'finish', send: () => Promise<string>) => async () => {
     setValidating(kind); setValidated(kind);
     try { return await send(); } finally { setValidating(null); }
   };
@@ -136,7 +136,7 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
   }, { closeUnlinkOnStart: false });
 
   return <>
-  <BusyOverlay active={validating !== null} level={3} title="Validando conta Sony" message={validated === 'link' ? 'Iniciando o login Sony…' : 'Testando a autenticação na Sony…'} stalledHref={null} stalledMessage="O pedido continua em andamento. Recarregue a página e confira antes de tentar de novo." />
+  <BusyOverlay active={validating !== null} level={3} title="Validando conta Sony" message={validated === 'link' ? 'Iniciando o login Sony…' : validated === 'finish' ? 'Validando o login e vinculando a conta na Sony…' : 'Testando a autenticação na Sony…'} stalledHref={null} stalledMessage="O pedido continua em andamento. Recarregue a página e confira antes de tentar de novo." />
   <Modal title={`Ações da conta ${account.label}`} onClose={() => { if (!busy) onClose(); }} allowEscape>
     <div className="stack">
       <div className={styles.consoleBar}>
@@ -248,11 +248,11 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
       </>}
 
       {loginUrl && <SonyLoginForm url={loginUrl} value={redirect} onChange={setRedirect} busy={busy}
-        onSubmit={() => execute('Concluir vínculo', async () => {
+        onSubmit={() => execute('Concluir vínculo', sony('finish', async () => {
           await post(path + '/login/finish', { redirect_url: redirect.trim() });
           setLoginUrl(''); setRedirect(''); await onChange();
           return 'Conta vinculada à PSN.';
-        })} />}
+        }))} />}
       {busy && <p role="status">Executando ação…</p>}
       {result && <section className="card stack psn-action-result" role={result.error ? 'alert' : 'status'}>
         <h3>{result.label}</h3><div className={result.error ? 'err' : undefined}>{result.content}</div>

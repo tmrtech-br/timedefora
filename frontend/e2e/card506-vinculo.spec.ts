@@ -77,6 +77,51 @@ for (const [button, confirm] of [['Desativar', null], ['Desvincular conta PSN', 
   });
 }
 
+async function openPs4(page: Page, handle: (route: Route, path: string) => boolean) {
+  const account = { id: 'psn', label: 'Conta de teste', agent_name: 'Windows', agent_id: 'agent', status: 'linked', sony_tested: true, platforms: ['PS4'] };
+  await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path, method }) => {
+    if (method === 'POST' && handle(route, path)) return true;
+    if (path === '/api/admin/psn-accounts') { await route.fulfill({ json: [account] }); return true; }
+    if (path === '/api/admin/psn-accounts/options') { await route.fulfill({ json: { chiaki_import_enabled: false } }); return true; }
+    if (path === '/api/admin/agents') { await route.fulfill({ json: [{ id: 'agent', name: 'Windows', is_simulated: false }] }); return true; }
+    return false;
+  });
+  await page.goto('/admin/contas-psn');
+  await page.getByRole('button', { name: 'Ações', exact: true }).click();
+  const actions = page.getByRole('dialog', { name: `Ações da conta ${account.label}` });
+  await expect(actions.getByLabel('Console')).toHaveValue('PS4');
+  return actions;
+}
+
+test('admin: conta Sony PS4, Concluir vínculo', async ({ page }) => {
+  const writes: string[] = [];
+  const actions = await openPs4(page, (route, path) => {
+    if (path.endsWith('/login/start')) { void route.fulfill({ json: { login_url: 'https://example.test/login' } }); return true; }
+    if (path.endsWith('/login/finish')) { void slow(route, writes); return true; }
+    return false;
+  });
+  await actions.getByRole('button', { name: 'Vincular', exact: true }).click();
+  await actions.getByLabel('URL completa de retorno da Sony').fill('https://example.test/redirect?code=ficticio');
+  await actions.getByRole('button', { name: 'Concluir vínculo' }).click();
+  await blocks(page, 'Validando conta Sony');
+  expect(writes).toEqual(['POST /api/admin/psn-accounts/psn/login/finish']);
+});
+
+test('admin: aviso de 30 s fica por cima da janela aberta', async ({ page }) => {
+  await page.clock.install();
+  const actions = await openPs4(page, (_route, path) => path.endsWith('/test'));   // nunca responde
+  await actions.getByRole('button', { name: 'Testar autenticação', exact: true }).click();
+  await page.clock.runFor(1000);
+  await expect(page.getByRole('dialog', { name: 'Validando conta Sony' })).toBeVisible();
+  await page.clock.runFor(31_000);
+  const notice = page.getByText('Ainda sem resposta');
+  await expect(notice).toBeVisible();
+  expect(await notice.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  })).toBe(true);
+});
+
 for (const [button, suffix] of [['Testar autenticação', '/test'], ['Vincular', '/login/start']] as const) {
   test(`admin: conta Sony PS4, ${button}`, async ({ page }) => {
     const writes: string[] = [];
