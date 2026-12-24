@@ -1,4 +1,6 @@
-"""Card 520: título curto perdido pelo OCR e sufixo de edição do catálogo (só dados sintéticos)."""
+"""Card 520: título curto perdido pelo OCR e sufixo de edição do catálogo (sem perfil nem avatar)."""
+from pathlib import Path
+
 import pytest
 from PIL import Image
 
@@ -62,3 +64,37 @@ def test_launch_with_code_keeps_full_name(monkeypatch):
     with pytest.raises(FlowError, match='não encontrado'):
         run(monkeypatch, ps5, target=CATALOG + ' Deluxe Edition')
     assert not ps5.cross_names
+
+
+# Leituras medidas com o OCR do Windows nas faixas reais (tests/fixtures/ps5/focus_*.png).
+R6 = "Tom Clancy's Rainbow Six® Siege"
+MEDIDAS = [
+    ('focus_r6_selo', R6, "Tom Clancy's Rainbow Six@ Siegezll vati$lãd", "Tom Clancy's Rainbow Six@ Siege']) valias"),
+    ('focus_fortnite', 'Fortnite', 'Fortnite', 'Fortnite ICl /'),
+    ('focus_fortnite_vazio', 'Fortnite', '', 'Fortnite'),
+    ('focus_fortnite_cortado', 'Fortnite', 'ortnite', 'Fortnite'),
+]
+
+
+def screen_with_strip(name):
+    """Tela 720p sintética com a faixa real do título (sem perfil nem avatar) na região do foco."""
+    image = Image.new('L', (1280, 720))
+    with Image.open(Path(__file__).parent / 'fixtures' / 'ps5' / f'{name}.png') as strip:
+        image.paste(strip, (230, 160))
+    return image
+
+
+@pytest.mark.parametrize('name,title,one,two', MEDIDAS)
+def test_enlarged_reading_never_replaces_a_good_one(monkeypatch, name, title, one, two):
+    monkeypatch.setattr(vision, 'read_text', lambda image: [one if image.width == 600 else two])
+    assert vision.ps5_title_matches(vision.focused_name(screen_with_strip(name), 'PS5'), title)
+
+
+@pytest.mark.parametrize('name,title,one,two', MEDIDAS)
+def test_real_strip_with_windows_ocr(name, title, one, two):
+    image = screen_with_strip(name)
+    try:
+        vision.read_text(image)
+    except Exception as error:  # CI Linux: não há OCR do Windows
+        pytest.skip(f'OCR do Windows indisponível: {type(error).__name__}')
+    assert vision.ps5_title_matches(vision.focused_name(image, 'PS5'), title)

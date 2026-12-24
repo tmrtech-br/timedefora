@@ -164,11 +164,13 @@ def focused_name(image, platform: str) -> str:
     if region is None or image is None:
         return ''
     crop = crop_region(image, region)
-    lines = []
-    if platform == 'PS5':
-        # A faixa é quase toda vazia: título curto só é lido ampliado (card 520).
-        lines = read_text(crop.resize((crop.width * 2, crop.height * 2)))
-    return ' '.join(lines or read_text(crop)).strip()
+    one = ' '.join(read_text(crop)).strip()
+    if platform != 'PS5':
+        return one
+    # A faixa é quase toda vazia: título curto se perde (card 520). A leitura ampliada
+    # só vale se a original veio vazia ou sem o começo; o rótulo de avaliação foi medido em 1x.
+    two = ' '.join(read_text(crop.resize((crop.width * 2, crop.height * 2)))).strip()
+    return two if not one or two.endswith(one) else one
 
 
 def _ps5_trial_base(value: str) -> str:

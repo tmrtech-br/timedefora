@@ -55,7 +55,7 @@ def test_runtime_uses_ps5_focus_crop(monkeypatch):
     monkeypatch.setattr(vision, 'read_text', read)
     runtime = NS(_target=NS(platform='PS5'))
     assert ConsoleRuntime._focused_name(runtime, home()) == 'Boas-vindas'
-    assert boxes == [(1200, 80)]  # ampliada 2x (card 520)
+    assert boxes == [(600, 40), (1200, 80)]  # original e ampliada 2x (card 520)
 
 
 def setup(monkeypatch, *, responds=True, returns=True, kind='home', failure=False, real_idle=False,
