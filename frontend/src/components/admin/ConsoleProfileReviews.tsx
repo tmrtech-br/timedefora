@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Field, Loading } from '@/components/ui';
+import { BusyButton } from '@/components/busy/Busy';
 import ConsoleProfileStatus from '@/components/ConsoleProfileStatus';
 import { ApiError, get, post } from '@/lib/api';
 import { normalizeProfileName, rejectionReasonError, type ConsoleProfileState } from '@/lib/consoleProfile';
@@ -14,6 +15,7 @@ function RejectionReasonInput(props: React.ComponentProps<'textarea'>) { return 
 function ProfileReview({ entry, onDone }: { entry: Entry; onDone: () => Promise<void> }) {
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState<'' | 'aprovar' | 'recusar'>('');
   const saving = useRef(false);
   const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
@@ -25,7 +27,7 @@ function ProfileReview({ entry, onDone }: { entry: Entry; onDone: () => Promise<
   async function review(action: 'aprovar' | 'recusar') {
     if (action === 'recusar') setAttempted(true);
     if ((action === 'aprovar' ? !confirmed : !!rejectionReasonError(reason)) || stale || saving.current || profile.version !== entry.data.version) return;
-    saving.current = true; setBusy(true); setError('');
+    saving.current = true; setBusy(true); setSending(action); setError('');
     try {
       await post(`/admin/consoles/${entry.id}/profile/review`, { profile_id: profile.id, version: entry.data.version, action,
         ...(action === 'recusar' ? { reason: normalizeProfileName(reason) } : action === 'aprovar' ? { name_unique_attested: confirmed } : {}) });
@@ -33,7 +35,7 @@ function ProfileReview({ entry, onDone }: { entry: Entry; onDone: () => Promise<
     } catch (err) {
       if (err instanceof ApiError && err.code === 'stale_profile') setStale(true);
       else setError('Não foi possível analisar o perfil. Recarregue a fila e confira o cadastro.');
-    } finally { saving.current = false; setBusy(false); }
+    } finally { saving.current = false; setBusy(false); setSending(''); }
   }
   return <article className={`card stack ${styles.panel}`} aria-label={`Perfil de ${entry.name}`}>
     <h3>{entry.name} · {entry.code}</h3>
@@ -44,8 +46,8 @@ function ProfileReview({ entry, onDone }: { entry: Entry; onDone: () => Promise<
     {stale && <Alert inline kind="warn">O perfil mudou. Recarregue a fila antes de analisar novamente.</Alert>}
     <label className={styles.confirmation}><input type="checkbox" checked={confirmed} disabled={busy || stale}
       onChange={(e) => setConfirmed(e.target.checked)} />Conferi na bancada os dois nomes e que o nome é exclusivo no console</label>
-    <div className="row"><button className="btn primary" disabled={!confirmed || busy || stale || profile.version !== entry.data.version}
-      onClick={() => void review('aprovar')}>Aprovar perfil para teste</button>
+    <div className="row"><BusyButton busy={sending === 'aprovar'} busyLabel="Aprovando…" className="btn primary" disabled={!confirmed || busy || stale || profile.version !== entry.data.version}
+      onClick={() => void review('aprovar')}>Aprovar perfil para teste</BusyButton>
       <button className="btn" disabled={busy || stale || profile.version !== entry.data.version}
         onClick={() => { setRejecting(true); setAttempted(false); }}>Recusar perfil</button></div>
     {rejecting && <form className="stack" noValidate onSubmit={(event) => { event.preventDefault(); void review('recusar'); }}>
@@ -53,7 +55,7 @@ function ProfileReview({ entry, onDone }: { entry: Entry; onDone: () => Promise<
         error={attempted ? rejectionReasonError(reason) : undefined}>
         <RejectionReasonInput rows={4} value={reason} disabled={busy || stale} onChange={(event) => setReason(event.target.value)} />
       </Field>
-      <div className="row"><button className="btn" disabled={busy || stale || profile.version !== entry.data.version}>Confirmar recusa</button>
+      <div className="row"><BusyButton busy={sending === 'recusar'} busyLabel="Recusando…" type="submit" className="btn" disabled={busy || stale || profile.version !== entry.data.version}>Confirmar recusa</BusyButton>
         <button className="btn" type="button" disabled={busy} onClick={() => setRejecting(false)}>Cancelar recusa</button></div>
     </form>}
   </article>;
