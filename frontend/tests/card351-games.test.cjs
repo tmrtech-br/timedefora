@@ -47,6 +47,7 @@ test('351: resposta tardia sem nome preserva cadastro manual completo e permite 
     '@/lib/installedGameRegistration': registration,
     '@/lib/api': { api: () => response, post: async (url, payload) => { saved = payload; } },
     './common': { useAction: () => ({ busy: false, run: (fn) => fn() }) },
+    '@/components/busy/Busy': { BusyButton: 'button' },
   }, { window: { setTimeout: () => 1, clearTimeout() {} } });
   const props = { code: 'PPSA00001', accountId: 'a', consoleId: 'c', existing: [], onDone() {}, onClose() {} };
   const tree = Modal(props);

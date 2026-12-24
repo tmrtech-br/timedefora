@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, ErrorBox, Field, Modal, Skeleton, StatusPill, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
+import { BusyButton } from '@/components/busy/Busy';
 import { need, useAction } from './common';
 import { api, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -332,9 +333,9 @@ export default function AiConfig() {
           </Field>
 
           <div className="row">
-            <button type="submit" className="btn primary" disabled={busy}>
-              {busy ? 'Salvando…' : 'Salvar configuração'}
-            </button>
+            <BusyButton busy={busy} busyLabel="Salvando…" type="submit" className="btn primary" disabled={busy}>
+              Salvar configuração
+            </BusyButton>
           </div>
         </form>
       )}
