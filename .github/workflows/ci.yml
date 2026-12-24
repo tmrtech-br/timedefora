@@ -26,7 +26,7 @@ env:
   # (backend/tests/xdist_db.py). loadfile mantém os testes de um arquivo em sequência.
   INTEGRATION_CMD: pytest -q --tb=short backend/tests -n logical --dist loadfile --durations=15 --junitxml=test-results/integration.xml
   LINT_CMD: npm run lint
-  FRONTEND_TEST_CMD: npm run test:features
+  FRONTEND_TEST_CMD: npm test
   BUILD_CMD: npm run build
 
 jobs:
@@ -193,8 +193,6 @@ jobs:
       - run: npm ci
       - run: eval "$LINT_CMD"
       - run: eval "$FRONTEND_TEST_CMD"
-      - name: Regressao da lease de espectador (card 347)
-        run: node --test tests/spectator-session.test.cjs
       - run: eval "$BUILD_CMD"
 
   ci:
