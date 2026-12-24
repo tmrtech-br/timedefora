@@ -6,6 +6,7 @@ import AdminHeader from './AdminHeader';
 import { toast } from '@/components/Toaster';
 import { ApiError, del, get, patch, post, safeErrorMessage } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { BusyButton } from '@/components/busy/Busy';
 import { dateKey, dateTime, shortDateTime, shortDay, shortRange, shortTime } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
 import { DataTable, DropdownActions, need, NewRecord, useAction, useDelete } from './common';
@@ -670,7 +671,7 @@ export default function Agents() {
             <Switch label="Agente SIMULADO (desenvolvimento)" help="Agente de desenvolvimento que opera sem console físico." checked={a.is_simulated} onChange={(is_simulated) => setA({ ...a, is_simulated })} />
           </div>
           {!a.is_simulated && <ConfigTarget file={configFile} onFile={setConfigFile} disabled={busy} />}
-          <button className="btn primary" disabled={busy} onClick={() => run(async () => {
+          <BusyButton shared className="btn primary" busy={busy} busyLabel="Salvando…" disabled={busy} onClick={() => run(async () => {
             const payload = agentPayload(a);
             const file = a.is_simulated ? null : configFile;
             const existing = file ? (await readConfig(file.handle)) ?? undefined : undefined;
@@ -693,7 +694,7 @@ export default function Agents() {
             agents.reload();
             close();
             setSelectedAgent({ row: { ...payload, id: result.id, status: 'unknown' }, summary });
-          })}>{!a.is_simulated && configFile ? 'Cadastrar e atualizar config.json' : 'Cadastrar'}</button>
+          })}>{!a.is_simulated && configFile ? 'Cadastrar e atualizar config.json' : 'Cadastrar'}</BusyButton>
         </>}</NewRecord>
         <DataTable rows={agents.data} error={agents.error?.message} cols={[['Nome', (r) => String(r.name)], ['Host', (r) => String(r.host_name)], ['Status', (r) => <StatusPill status={String(r.status)} map={AGENT_STATUS} tone={({ online: 'green', offline: 'red', degraded: 'amber', unknown: '' } as Record<string, string>)[String(r.status)]} />], ['Simulado', (r) => (r.is_simulated ? 'sim' : 'não')],
           ['Proprietários', (r) => (r.is_simulated ? '—' : <Switch title="Proprietários podem escolher este agente ao cadastrar o console" label="Liberado"
@@ -718,13 +719,13 @@ export default function Agents() {
           <Field label="Device ID" help="Identificador da capturadora no sistema operacional."><input value={c.device_identifier} onChange={(e) => setC({ ...c, device_identifier: e.target.value })} /></Field>
           <Field label="Entrada" help="Porta física que recebe o sinal HDMI."><input value={c.input_port} onChange={(e) => setC({ ...c, input_port: e.target.value })} /></Field>
           <Switch label="Captura entradas simultaneamente" help="O dispositivo consegue transmitir várias entradas ao mesmo tempo." checked={c.supports_simultaneous_inputs} onChange={(supports_simultaneous_inputs) => setC({ ...c, supports_simultaneous_inputs })} /></div>
-        <button className="btn primary" disabled={busy} onClick={() => run(async () => {
+        <BusyButton shared className="btn primary" busy={busy} busyLabel="Salvando…" disabled={busy} onClick={() => run(async () => {
           need(c.agent_id, 'Selecione o agente da capturadora.');
           need(c.manufacturer.trim() && c.model.trim(), 'Informe fabricante e modelo da capturadora.');
           need(c.device_identifier.trim(), 'Informe o Device ID da capturadora.');
           need(c.input_port.trim(), 'Informe a entrada (ex.: HDMI-1).');
           if (cId) await patch(`/admin/capture-devices/${cId}`, c);
-          else await post('/admin/capture-devices', c); caps.reload(); close(); }, cId ? 'Capturadora atualizada.' : 'Capturadora cadastrada.')}>{cId ? 'Salvar' : 'Cadastrar'}</button></>}</NewRecord>
+          else await post('/admin/capture-devices', c); caps.reload(); close(); }, cId ? 'Capturadora atualizada.' : 'Capturadora cadastrada.')}>{cId ? 'Salvar' : 'Cadastrar'}</BusyButton></>}</NewRecord>
         <DataTable rows={caps.data} error={caps.error?.message} cols={[['Agente', (r) => String(r.agent_name)], ['Dispositivo', (r) => `${r.manufacturer} ${r.model}`], ['ID / entrada', (r) => `${r.device_identifier} · ${r.input_port}`],
           ['Em uso', (r) => (r.used_by_console ? 'sim' : 'não')], ['Ações', (r) => <DropdownActions label={`Ações da capturadora ${String(r.model)}`} actions={[
             { id: 'edit', label: 'Editar', execute: () => { setC(formValues(EMPTY_CAPTURE, r)); setCId(String(r.id)); } },
@@ -736,11 +737,11 @@ export default function Agents() {
           <Field label="Tipo" help="Interface usada para enviar comandos."><select value={k.adapter_type} onChange={(e) => setK({ ...k, adapter_type: e.target.value })}><option value="usb_controller_interface">Interface USB</option><option value="bluetooth_controller_interface">Interface Bluetooth</option><option value="remote_play_input">Entrada via Remote Play</option><option value="other">Outro</option></select></Field>
           <Field label="Identificador" help="Identificador usado pelo agente para localizar o adaptador."><input value={k.identifier} onChange={(e) => setK({ ...k, identifier: e.target.value })} /></Field>
           <Switch label="Compatível e autorizado (verificado)" help="Autoriza o uso deste adaptador após verificar a compatibilidade." checked={k.authorized} onChange={(authorized) => setK({ ...k, authorized })} /></div>
-        <button className="btn primary" disabled={busy} onClick={() => run(async () => {
+        <BusyButton shared className="btn primary" busy={busy} busyLabel="Salvando…" disabled={busy} onClick={() => run(async () => {
           need(k.agent_id, 'Selecione o agente do adaptador de controle.');
           need(k.identifier.trim(), 'Informe o identificador do adaptador.');
           if (kId) await patch(`/admin/control-adapters/${kId}`, k);
-          else await post('/admin/control-adapters', k); ctls.reload(); close(); }, kId ? 'Adaptador atualizado.' : 'Adaptador cadastrado.')}>{kId ? 'Salvar' : 'Cadastrar'}</button></>}</NewRecord>
+          else await post('/admin/control-adapters', k); ctls.reload(); close(); }, kId ? 'Adaptador atualizado.' : 'Adaptador cadastrado.')}>{kId ? 'Salvar' : 'Cadastrar'}</BusyButton></>}</NewRecord>
         <DataTable rows={ctls.data} error={ctls.error?.message} cols={[['Agente', (r) => String(r.agent_name)], ['Tipo', (r) => String(r.adapter_type)], ['Identificador', (r) => String(r.identifier)],
           ['Autorizado', (r) => (r.authorized ? 'sim' : 'não')], ['Em uso', (r) => (r.used_by_console ? 'sim' : 'não')],
           ['Ações', (r) => <DropdownActions label={`Ações do adaptador ${String(r.identifier)}`} actions={[

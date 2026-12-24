@@ -239,6 +239,7 @@ function loadPeopleRoleHelpers() {
     '@/lib/permissionsLabels': { permissionLabel: (x) => x },
     '@/lib/adminLabels': { AUDIT_TABLES: {}, CHANNEL_LABEL: {}, DELIVERY_STATUS: {} },
     '@/components/ImpedimentList': { default: noop },
+    '@/components/busy/Busy': { BusyButton: 'button' },
     './common': {
       DataTable: noop,
       DropdownActions: noop,
