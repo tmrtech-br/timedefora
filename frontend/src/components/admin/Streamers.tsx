@@ -255,7 +255,7 @@ export default function Streamers() {
   // Fica na tela (e não no menu) para a linha continuar ocupada mesmo se o filtro redesenhar a grade.
   const [sending, setSending] = useState<string[]>([]);
   const inFlight = useRef(new Set<string>());
-  const [deciding, setDeciding] = useState<string | null>(null);   // comissão sendo enviada
+  const [deciding, setDeciding] = useState<string[]>([]);   // comissões sendo enviadas (pode haver mais de uma)
   const reload = () => { void all.reload(); void list.reload(); void held.reload(); };
   const done = (message: string) => { reload(); void page.run(async () => {}, message); };
 
@@ -280,13 +280,13 @@ export default function Streamers() {
     const reason = await ask({ title: `${action === 'release' ? 'Liberar' : 'Rejeitar'} comissão de ${money(item.amount_cents)}?`, label: 'Motivo',
       message: `${item.streamer_name} · reserva ${item.reservation_code}. ${item.hold_reason ?? ''}`, danger: action === 'reject', confirm: action === 'release' ? 'Liberar' : 'Rejeitar' });
     if (!reason) return;
-    setDeciding(item.id);
+    setDeciding((ids) => [...ids, item.id]);
     try {
       await page.run(async () => {
         await post(`/admin/streamers/commissions/${item.id}/${action}`, { reason, expected_version: item.version, idempotency_key: newKey() });
         reload();
       }, action === 'release' ? 'Comissão liberada.' : 'Comissão rejeitada.');
-    } finally { setDeciding(null); }
+    } finally { setDeciding((ids) => ids.filter((id) => id !== item.id)); }
   };
 
   const t = list.data?.totals;
@@ -335,7 +335,7 @@ export default function Streamers() {
         ['Reserva', (h) => <>{h.reservation_code}<div className="small muted">{h.game}</div></>],
         ['Valor', (h) => money(h.amount_cents)],
         ['Motivo', (h) => h.hold_reason ?? '—'],
-        ['', (h) => <DropdownActions label={`Decidir comissão ${h.reservation_code}`} loading={deciding === h.id} loadingLabel="Salvando…" actions={[
+        ['', (h) => <DropdownActions label={`Decidir comissão ${h.reservation_code}`} loading={deciding.includes(h.id)} loadingLabel="Salvando…" actions={[
           { id: 'release', label: 'Liberar', execute: () => { void decide(h, 'release'); } },
           { id: 'reject', label: 'Rejeitar', execute: () => { void decide(h, 'reject'); } },
         ]} />],
