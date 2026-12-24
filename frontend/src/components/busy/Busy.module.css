@@ -12,6 +12,10 @@
 .stack { position: relative; }
 .doing[data-slow] { transform: translateY(-5px); }
 .stack > .late { position: absolute; top: 100%; left: 50%; transform: translate(-50%, -6px); font-size: 10px; line-height: 1; white-space: nowrap; }
+/* Chave ou lista ocupada: giro em um lugar reservado ao lado. */
+.control { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+.slot { display: inline-flex; width: 16px; flex-shrink: 0; }
+.control > .late { position: absolute; top: 100%; right: 0; font-size: 10px; line-height: 1; white-space: nowrap; color: var(--amber); }
 .body { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .ring { position: relative; display: grid; place-items: center; width: 72px; height: 72px; }
 .ring::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 3px solid var(--line);
