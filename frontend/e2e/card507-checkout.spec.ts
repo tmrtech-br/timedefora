@@ -32,13 +32,18 @@ for (const width of [390, 820, 1440]) {
     await expect(pay).toContainText('Depois disso, o horário é liberado.');
     await expect(pay).toContainText('Total a pagar');
     await expect(pay.getByText('Processado por Mercado Pago', { exact: true })).toBeVisible();
-    await expect(pay.locator('img')).toHaveCount(0);
+    // Correção do dono: o símbolo do Mercado Pago vai junto do texto, servido daqui.
+    await expect(pay.locator('img')).toHaveCount(1);
+    await expect(pay.locator('img')).toHaveAttribute('src', '/assets/mercado-pago.svg');
+    expect(await pay.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     await expect(pay.getByRole('button', { name: 'requisitos de conexão e pagamento' })).toBeVisible();
     await expect(page.getByText('Fechar esta página não cancela um pagamento em andamento.')).toBeVisible();
 
     const cancel = (await pay.getByRole('button', { name: 'Cancelar reserva provisória' }).boundingBox())!;
     const card = (await pay.boundingBox())!;
-    expect(cancel.width).toBeGreaterThan(card.width * 0.8);
+    // Correção do dono: botão menor e no vermelho de perigo do sistema.
+    expect(cancel.width).toBeLessThan(card.width * 0.8);
+    await expect(pay.getByRole('button', { name: 'Cancelar reserva provisória' })).toHaveClass(/\bdanger\b/);
     expect(cancel.height).toBeGreaterThanOrEqual(44);
 
     const summary = page.getByRole('region', { name: 'Nome do jogo reservado' });
@@ -46,7 +51,12 @@ for (const width of [390, 820, 1440]) {
     const box = (await summary.boundingBox())!;
     // Abaixo de 860px o pagamento vem primeiro; acima, ao lado do resumo.
     if (width < 860) expect(card.y).toBeLessThan(box.y);
-    else expect(card.x).toBeGreaterThan(box.x + box.width - 1);
+    else {
+      expect(card.x).toBeGreaterThan(box.x + box.width - 1);
+      // Correção do dono: as duas colunas terminam na mesma altura.
+      const net = (await page.getByRole('region', { name: 'Teste de conexão' }).boundingBox())!;
+      expect(Math.abs((net.y + net.height) - (card.y + card.height))).toBeLessThanOrEqual(1);
+    }
     await noSideScroll(page);
   });
 
@@ -58,6 +68,27 @@ for (const width of [390, 820, 1440]) {
     await expect(card).toHaveCSS('border-radius', '14px');
     const rows = await card.locator('dt').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().x)));
     expect(new Set(rows).size).toBe(1);
+    await noSideScroll(page);
+  });
+}
+
+for (const [width, height] of [[390, 844], [820, 1180], [1440, 900], [844, 390]] as const) {
+  test(`janela de cancelar em ${width}x${height}: sem "Fechar"; Esc e clique fora mantêm a reserva`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    let cancels = 0;
+    page.on('request', (request) => { if (request.url().endsWith('/reservations/r1/cancel')) cancels += 1; });
+    await open(page, '/checkout/r1');
+    const start = page.getByRole('button', { name: 'Cancelar reserva provisória' });
+    const dialog = page.getByRole('dialog', { name: 'Cancelar a reserva provisória?' });
+    await start.click();
+    await expect(dialog.getByRole('button')).toHaveText(['Cancelar reserva', 'Voltar']);
+    await expect(dialog.getByRole('button', { name: 'Voltar' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await start.click();
+    await page.mouse.click(5, 5);
+    await expect(dialog).toHaveCount(0);
+    expect(cancels).toBe(0);
     await noSideScroll(page);
   });
 }
