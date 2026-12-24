@@ -65,3 +65,29 @@ test('marcar repasse como pago: botão gira e envia uma vez', async ({ page }) =
   await expect(dialog).toHaveCount(0);
   expect(posts).toEqual(['POST /api/admin/owner-payouts/p1/mark-paid']);
 });
+
+test('registrar incidente vazio não faz o botão girar em outra ação', async ({ page }) => {
+  const posts: string[] = [];
+  const session = { id: 's1', username: 'jogador', game: 'Astro Bot', console_name: 'PS5-1', reservation_id: 'r1', code: 'R1',
+    contract_ends_at: '2026-12-01T12:00:00Z', input_device: 'gamepad', adapter_method: 'mock' };
+  await installMockApi(page, makeUserSession(['superadmin']), ({ route, path, method }) => {
+    if (method === 'POST' && path === '/api/admin/sessions/s1/terminate') { void slow(route, posts); return true; }
+    if (path === '/api/admin/sessions') { void route.fulfill({ json: [session] }); return true; }
+    if (path.startsWith('/api/admin/')) { void route.fulfill({ json: [] }); return true; }
+    return false;
+  });
+  await page.goto('/admin/sessoes');
+  const register = page.getByRole('button', { name: /^(Registrar|Registrando)/ });
+  await register.click();
+  await expect(page.getByText('Escolha o tipo do incidente.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Ações da sessão de jogador' }).click();
+  await page.getByRole('menuitem', { name: 'Falha → compensar' }).click();
+  await page.getByLabel('Descreva a falha').fill('teste automatizado');
+  await page.getByRole('button', { name: 'Encerrar e compensar' }).click();
+
+  await expect.poll(() => posts).toEqual(['POST /api/admin/sessions/s1/terminate']);
+  await expect(register).toBeDisabled();
+  await expect(register).not.toHaveAttribute('aria-busy', 'true', { timeout: 500 });
+  await expect(register.locator('[data-spinner]')).toHaveCount(0, { timeout: 500 });
+});
