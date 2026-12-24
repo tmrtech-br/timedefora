@@ -13,7 +13,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
-import { Alert, ErrorBox, Loading, PageHeader } from '@/components/ui';
+import { Alert, ErrorBox, Loading } from '@/components/ui';
 import { useApi, useServerClock } from '@/lib/hooks';
 import {
   dateTime,
@@ -46,7 +46,7 @@ function Retorno() {
   if (!r) return error ? <ErrorBox error={error} onRetry={reload} /> : <Loading label="Consultando seu pagamento…" />;
   return (
     <div className={styles.wrap}>
-      <PageHeader title="Seu pagamento" subtitle={`Reserva ${r.code} · ${r.game.title}`} />
+      <div className={styles.head}><h1>Seu pagamento</h1><span className={styles.code}>Reserva {r.code}</span></div>
       <Situacao r={r} left={r.hold_expires_at ? (new Date(r.hold_expires_at).getTime() - now()) / 1000 : 0} />
     </div>
   );

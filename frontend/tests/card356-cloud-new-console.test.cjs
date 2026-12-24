@@ -94,6 +94,7 @@ for (const change of ['selection', 'console', 'account', 'route', 'agent']) {
     const harness = createHooksHarness();
     const Native = loadTs('src/components/NativeConnection.tsx', {
     '@/components/owner/OwnerActionRecovery': { OwnerActionRecovery: () => null },
+    '@/components/busy/Busy': { BusyButton: 'button', BusyOverlay: () => null },
       react: harness.reactMock,
       '@/app/configuracoes/settings.module.css': { default: {} },
       '@/components/ui': { Alert: () => null, Field: () => null },
@@ -132,6 +133,7 @@ test('card 356: console novo (antes do primeiro salvamento) consulta ps5-cloud-o
 
   const NativeConnection = loadTs('src/components/NativeConnection.tsx', {
     '@/components/owner/OwnerActionRecovery': { OwnerActionRecovery: () => null },
+    '@/components/busy/Busy': { BusyButton: 'button', BusyOverlay: () => null },
     react: harness.reactMock,
     '@/app/configuracoes/settings.module.css': { default: { switchRow: 'sw', toggle: 'tg' } },
     '@/components/ui': {
@@ -256,6 +258,7 @@ for (const scope of ['admin', 'owner']) {
         : [{ name: match === 'same' ? 'PS5 Sala' : 'PS5 Quarto', option_id: 'cloud-1', cloud_ready: true }];
       const Native = loadTs('src/components/NativeConnection.tsx', {
     '@/components/owner/OwnerActionRecovery': { OwnerActionRecovery: () => null },
+    '@/components/busy/Busy': { BusyButton: 'button', BusyOverlay: () => null },
         react: harness.reactMock,
         '@/app/configuracoes/settings.module.css': { default: {} },
         '@/components/ui': { Alert: () => null, Field: () => null, Modal: () => null },
@@ -339,6 +342,7 @@ test('card 356: falha psapp_link_required (409) exibe erro seguro, não confirma
   }
   const NativeConnection = loadTs('src/components/NativeConnection.tsx', {
     '@/components/owner/OwnerActionRecovery': { OwnerActionRecovery: () => null },
+    '@/components/busy/Busy': { BusyButton: 'button', BusyOverlay: () => null },
     react: harness.reactMock,
     '@/app/configuracoes/settings.module.css': { default: { switchRow: 'sw', toggle: 'tg' } },
     '@/components/ui': {
@@ -461,6 +465,7 @@ test('card 356: Ps5CloudBinding abre automaticamente quando conexão já está s
   };
   const Ps5CloudBinding = loadTs('src/components/Ps5CloudBinding.tsx', {
     '@/components/owner/OwnerActionRecovery': { OwnerActionRecovery: () => null },
+    '@/components/busy/Busy': { BusyButton: 'button', BusyOverlay: () => null },
     react: reactMock,
     '@/components/ui': {
       Alert: ({ children }) => React.createElement('div', { 'data-alert': true }, children),
@@ -523,6 +528,7 @@ test('card 356: Ps5CloudBinding abre automaticamente quando conexão já está s
 test('card 359: telas reais exibem somente estado Cloud, inclusive ao reabrir conexão salva', () => {
   const Component = loadTs('src/components/Ps5CloudBinding.tsx', {
     '@/components/owner/OwnerActionRecovery': { OwnerActionRecovery: () => null },
+    '@/components/busy/Busy': { BusyButton: 'button', BusyOverlay: () => null },
     react: { useEffect: () => {}, useRef: (v) => ({ current: v }), useState: (v) => [v, () => {}] },
     '@/components/ui': { StatusPill: () => null },
     '@/lib/api': {},

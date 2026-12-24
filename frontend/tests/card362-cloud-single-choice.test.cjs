@@ -96,6 +96,7 @@ function setup({ cloudOptions, scope = 'admin', remoteName = 'PS5 Sala' }) {
   const harness = createHooksHarness();
   const Native = loadTs('src/components/NativeConnection.tsx', {
     '@/components/owner/OwnerActionRecovery': { OwnerActionRecovery: () => null },
+    '@/components/busy/Busy': { BusyButton: 'button', BusyOverlay: () => null },
     react: harness.reactMock,
     '@/app/configuracoes/settings.module.css': { default: {} },
     '@/components/ui': { Alert: () => null, Field: () => null, Modal: () => null },
