@@ -135,6 +135,7 @@
     "psn.account_changed": 7,
     "psn.account_created": 7,
     "psn.account_deleted": 7,
+    "psn.account_disable_requested": 7,
     "psn.account_operation_recovered": 7,
     "psn.account_owner_moderated": 7,
     "psn.account_owner_reactivated": 7,

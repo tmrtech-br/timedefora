@@ -567,7 +567,7 @@ def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = De
                 raise conflict('label_taken', 'Já existe uma conta PSN com esse rótulo neste agente.')
         if values.get('status') == 'disabled' and row.get('owner_user_id'):
             by_owner = str(row['owner_user_id']) == str(getattr(p, 'user_id', None))
-            audit_event(conn, DISABLE_EVENT, 'psn_accounts', account_id, details={'by': 'owner' if by_owner else 'team'})
+            audit_event(conn, 'psn.account_disable_requested', 'psn_accounts', account_id, details={'by': 'owner' if by_owner else 'team'})
         if row['agent_id'] is not None and 'status' in values:
             target = _agent_target(conn, row)
             lease = _claim_agent_action(conn, row, values['status'])
@@ -580,14 +580,13 @@ def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = De
 
 
 # Card 511: quem desativou fica na auditoria. Sem registro (contas antigas ou histórico expirado) vale como equipe.
-DISABLE_EVENT = 'psn.account_disable_requested'
 TEAM_DISABLED_MESSAGE = 'Esta conta foi desativada pela equipe. Fale com a equipe para reativar.'
 
 
 def disabled_by_team_sql(alias: str) -> str:
     """Coluna `disabled_by_team`: conta desativada cujo último pedido de desativação não foi do próprio dono."""
     return f"""({alias}.status='disabled' and coalesce((select d.details->>'by' from audit_logs d
-                 where d.action='{DISABLE_EVENT}' and d.table_name='psn_accounts' and d.record_id={alias}.id::text
+                 where d.action='psn.account_disable_requested' and d.table_name='psn_accounts' and d.record_id={alias}.id::text
                  order by d.occurred_at desc, d.id desc limit 1), 'team') <> 'owner') disabled_by_team"""
 
 
