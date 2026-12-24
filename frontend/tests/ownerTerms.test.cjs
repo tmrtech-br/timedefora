@@ -8,7 +8,7 @@ const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
 function load(file, mocks = {}) {
-  const context = { exports: {}, require: (name) => name in mocks ? mocks[name] : require(name) };
+  const context = { exports: {}, require: (name) => name in mocks ? mocks[name] : name === '@/components/busy/Busy' ? { BusyOverlay: () => null, BusyButton: 'button' } : require(name) };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, context);
@@ -24,7 +24,7 @@ test('erro de termos do vínculo explica a recuperação', () => {
     '@/components/DeviceArt': {}, '@/components/ui': {},
     '@/components/owner/OwnerActionRecovery': {},
     '@/components/LinkVideoGuide': { default: () => null },
-    '@/components/busy/Busy': { BusyOverlay: () => null },
+    '@/components/busy/Busy': { BusyOverlay: () => null, BusyButton: 'button' },
     '@/lib/api': { ApiError }, '@/components/Toaster': { toast() {} }, './PsAppLinkWizard.module.css': {},
   });
   assert.equal(wizard.friendlyError(new ApiError('owner_terms_outdated')),

@@ -23,6 +23,7 @@ import DateTimeField, { isLocalDateTime } from '@/components/admin/DateTimeField
 import { ConsolePicker, type OwnerConsole } from './shared';
 import { useDraftValue } from './registrationDraft';
 import InstalledGames, { inventoryExpired, type Inventory } from './InstalledGames';
+import { BusyButton } from '@/components/busy/Busy';
 
 export type GameWindow = { id: string; title: string; starts_at: string; ends_at: string; status: string; game_status?: string };
 type OwnedGame = { id: string; title: string; status?: string; only_deleted_console?: boolean; revision_status?: string; revision_notes?: string };
@@ -49,7 +50,7 @@ function EditGameForm({ detail, path, onSaved }: { detail: GameDetail; path: str
     <p className="small muted">Plataforma: {(detail.current.platform_codes as string[]).join(', ')}. Título, slug e plataforma identificam o jogo e permanecem bloqueados.</p>
     {detail.current.status === 'published' && <p className="small muted">A versão aprovada continua disponível para aluguel. A equipe confere as alterações antes de publicá-las. Um novo envio substitui a proposta pendente.</p>}
     <GameRegistrationFields f={form} set={(key, value) => setForm((f) => ({ ...f, [key]: value }))} owner identityLocked />
-    <button className="btn primary" disabled={busy}>{detail.current.status === 'published' ? 'Enviar alteração para análise' : 'Salvar jogo para revisão'}</button>
+    <BusyButton shared busy={busy} busyLabel="Enviando…" type="submit" className="btn primary" disabled={busy}>{detail.current.status === 'published' ? 'Enviar alteração para análise' : 'Salvar jogo para revisão'}</BusyButton>
   </form>;
 }
 
@@ -91,10 +92,10 @@ function Price({ consoleId, value, pending, locked, approved, onSaved, footer }:
       </dl>
       <div className="row owner-price-actions">
         <button className="btn sm" disabled={busy || locked || editing} onClick={() => setEditing(true)}><Pencil size={14} aria-hidden /> Alterar preço</button>
-        <button className="btn sm" disabled={busy || !value} onClick={() => value && run(async () => { await patch(`/owner/consoles/${consoleId}/availability`, { paused: !value.paused }); onSaved(); },
-          value.paused ? 'Aluguel retomado.' : 'Aluguel pausado: novas reservas bloqueadas.')}>{value?.paused ? 'Retomar aluguel' : 'Pausar aluguel'}</button>
-        {!approved && <button className="btn sm danger" disabled={busy || locked} onClick={() => deletion.remove(`/owner/consoles/${consoleId}/availability`, 'Excluir o preço?',
-          (request) => run(async () => { await request(); setEditing(true); onSaved(); }, 'Preço excluído.'))}>Excluir</button>}
+        <BusyButton shared busy={busy} busyLabel="Salvando…" type="button" className="btn sm" disabled={busy || !value} onClick={() => value && run(async () => { await patch(`/owner/consoles/${consoleId}/availability`, { paused: !value.paused }); onSaved(); },
+          value.paused ? 'Aluguel retomado.' : 'Aluguel pausado: novas reservas bloqueadas.')}>{value?.paused ? 'Retomar aluguel' : 'Pausar aluguel'}</BusyButton>
+        {!approved && <BusyButton shared busy={busy} busyLabel="Excluindo…" type="button" className="btn sm danger" disabled={busy || locked} onClick={() => deletion.remove(`/owner/consoles/${consoleId}/availability`, 'Excluir o preço?',
+          (request) => run(async () => { await request(); setEditing(true); onSaved(); }, 'Preço excluído.'))}>Excluir</BusyButton>}
       </div>
     </div>}
     {editing && <form className="stack" onSubmit={(e) => {
@@ -114,7 +115,7 @@ function Price({ consoleId, value, pending, locked, approved, onSaved, footer }:
         <Field label="Sessão mínima (min)" help="Menor tempo que o jogador pode reservar." error={!validBookingMinutes(rate.min_minutes) ? MINIMUM_DURATION_MESSAGE : undefined}><input required type="number" min={10} max={480} value={rate.min_minutes} onChange={(e) => setRate({ ...rate, min_minutes: Number(e.target.value) })} /></Field>
         <Field label="Sessão máxima (min)" help="Maior tempo que o jogador pode reservar."><input required type="number" min={rate.min_minutes} max={480} value={rate.max_minutes} onChange={(e) => setRate({ ...rate, max_minutes: Number(e.target.value) })} /></Field>
       </div>
-      <div className="row"><button className="btn primary" disabled={busy || locked}>Salvar preço</button>
+      <div className="row"><BusyButton shared busy={busy} busyLabel="Salvando…" type="submit" className="btn primary" disabled={busy || locked}>Salvar preço</BusyButton>
         {value && <button type="button" className="btn" onClick={() => setEditing(false)}>Cancelar</button>}</div>
     </form>}
     {footer && (!editing || locked) && <div className="owner-step-actions">{footer}</div>}
@@ -323,7 +324,7 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
             onTitleSelect={(sel) => { void requestOwnerMetadata(sel.title, current.platform_code); }}
             metadataPanel={renderOwnerMetaPanel()}
           />
-          <div className="row"><button className="btn primary" disabled={busy || String(gameDraft.title).trim().length < 2}>Cadastrar jogo</button>
+          <div className="row"><BusyButton shared busy={busy} busyLabel="Cadastrando…" type="submit" className="btn primary" disabled={busy || String(gameDraft.title).trim().length < 2}>Cadastrar jogo</BusyButton>
             {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
         </form>}</NewRecord>}</div>
       {inventory && current && <InstalledGames inventory={inventory} consoleId={current.id} onRefreshed={() => games.reload()} />}
@@ -354,13 +355,13 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           <DateTimeField label="Até" help="Último momento em que o jogo pode ser usado." required value={win.ends_at} min={win.starts_at || today} onChange={(v) => setWin({ ...win, ends_at: v })} />
         </div>
         {!inventory && owned.length === 0 && <p className="small muted" style={{ margin: 0 }}>Cadastre um jogo em “Cadastrar jogo” para vincular aqui.</p>}
-        <div><button className="btn" disabled={busy || !inventoryReady || !win.game_id || !isLocalDateTime(win.starts_at) || !isLocalDateTime(win.ends_at) || win.ends_at <= win.starts_at}>Adicionar período do jogo</button></div>
+        <div><BusyButton shared busy={busy} busyLabel="Adicionando…" type="submit" className="btn" disabled={busy || !inventoryReady || !win.game_id || !isLocalDateTime(win.starts_at) || !isLocalDateTime(win.ends_at) || win.ends_at <= win.starts_at}>Adicionar período do jogo</BusyButton></div>
       </form>}
       {!wizard && !locked && current.approved_at && games.data.assignments.some((item) => item.status === 'pending_review') &&
-        <div><button className="btn primary" disabled={busy} onClick={() => void run(async () => {
+        <div><BusyButton shared busy={busy} busyLabel="Enviando…" type="button" className="btn primary" disabled={busy} onClick={() => void run(async () => {
           await post(`/owner/consoles/${current.id}/submit`);
           onReviewChange();
-        }, 'Alterações enviadas para análise.')}>Enviar alterações para análise</button></div>}
+        }, 'Alterações enviadas para análise.')}>Enviar alterações para análise</BusyButton></div>}
       <DataTable limit={3} rows={games.data.assignments} empty="Nenhum período cadastrado."
         cols={[['Jogo', (a) => a.title.replace(/ \(aguardando validação\)$/, '')], ['De', (a) => dateTime(a.starts_at)], ['Até', (a) => dateTime(a.ends_at)],
           ['Situação', (a) => a.status === 'pending_review' ? 'Período aguardando aprovação' : a.game_status === 'draft' ? 'Jogo em revisão' : 'Período ativo'],

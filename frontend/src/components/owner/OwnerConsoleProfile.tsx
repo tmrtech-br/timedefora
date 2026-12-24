@@ -9,6 +9,7 @@ import type { OwnerConsole, PsnAccount } from './shared';
 import styles from '@/components/consoleProfile.module.css';
 import { OwnerActionRecovery } from './OwnerActionRecovery';
 import ProfileTutorial, { ProfileLocked, ProfileMark } from './ProfileTutorial';
+import { BusyButton } from '@/components/busy/Busy';
 
 // Field injeta id/aria/required; validação própria conta pontos Unicode, como a API,
 // sem o limite nativo em unidades UTF-16 nem um contador incorreto para emojis.
@@ -102,7 +103,7 @@ export default function OwnerConsoleProfile({ console: c, accounts, blockReason 
             </select>
           </Field>
           {!eligible.length && <p className="small">Conclua o login Sony da conta PSN para enviar o perfil.</p>}
-          <div className="row"><button className="btn primary" disabled={busy || stale || !!state.error || !!blockReason}>Enviar perfil para aprovação</button>
+          <div className="row"><BusyButton shared busy={busy} busyLabel="Enviando…" type="submit" className="btn primary" disabled={busy || stale || !!state.error || !!blockReason}>Enviar perfil para aprovação</BusyButton>
             <button type="button" className="btn" disabled={busy} onClick={() => setEditing(false)}>Cancelar edição do perfil</button></div>
         </form>}
     </>}

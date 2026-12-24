@@ -5,6 +5,7 @@ import { patch } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
 import { AGENT_PENDING_MESSAGE, type AgentState } from './step2';
+import { BusyButton } from '@/components/busy/Busy';
 
 /** Situação do agente do console, sem barrar o cadastro: aviso quando a equipe ainda não liberou, escolha quando há vários. */
 export default function AgentNotice({ consoleId, state, locked, onChanged }: {
@@ -24,7 +25,7 @@ export default function AgentNotice({ consoleId, state, locked, onChanged }: {
         <option value="">Selecione</option>
         {agents.data?.map((a) => <option key={a.id} value={a.id}>{a.name}{a.location ? ` · ${a.location}` : ''}</option>)}
       </select></Field>
-    <div><button type="button" className="btn sm primary" disabled={!agent || busy || locked}
-      onClick={() => void run(async () => { await patch(`/owner/consoles/${consoleId}`, { agent_id: agent }); onChanged(); }, 'Agente escolhido.')}>Usar este agente</button></div>
+    <div><BusyButton shared busy={busy} busyLabel="Salvando…" type="button" className="btn sm primary" disabled={!agent || busy || locked}
+      onClick={() => void run(async () => { await patch(`/owner/consoles/${consoleId}`, { agent_id: agent }); onChanged(); }, 'Agente escolhido.')}>Usar este agente</BusyButton></div>
   </div>;
 }

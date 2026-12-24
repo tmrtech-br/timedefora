@@ -11,6 +11,7 @@ import type { GameWindow } from './OwnerGames';
 import { useDraftValue } from './registrationDraft';
 import { ConsolePicker, type OwnerConsole } from './shared';
 import switchStyles from '@/app/configuracoes/settings.module.css';
+import { BusyButton } from '@/components/busy/Busy';
 
 type Hour = { weekday: number; opens_at: string; closes_at: string };
 const DAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
@@ -134,7 +135,7 @@ export default function OwnerHours({ consoles, selected, setSelected, onReviewCh
         <ul>{suggestions.map(span => <li key={span.starts_at}>{date(span.starts_at)} a {date(span.ends_at)}</li>)}</ul>
       </div>}
       <div className="row">
-        <button className="btn primary" disabled={busy || invalid || locked || data.loading} onClick={() => run(async () => {
+        <BusyButton shared busy={busy} busyLabel="Salvando…" type="button" className="btn primary" disabled={busy || invalid || locked || data.loading} onClick={() => run(async () => {
           const payload = { hours: rows.flatMap((r, weekday) => r.on
             ? [{ weekday, opens_at: r.opens_at, closes_at: r.closes_at }] : []) };
           setSuggestions([]);
@@ -155,7 +156,7 @@ export default function OwnerHours({ consoles, selected, setSelected, onReviewCh
             data.reload();
             onReviewChange();
           }
-        }, current.approved_at && !wizard ? 'Novos horários enviados para análise.' : 'Horários salvos.')}>{wizard ? 'Salvar e continuar' : current.approved_at ? 'Salvar e enviar para análise' : 'Salvar horários'}</button>
+        }, current.approved_at && !wizard ? 'Novos horários enviados para análise.' : 'Horários salvos.')}>{wizard ? 'Salvar e continuar' : current.approved_at ? 'Salvar e enviar para análise' : 'Salvar horários'}</BusyButton>
         <button className="btn" disabled={locked} onClick={() => setRows((r) => r.map((x, i) => ({ ...x, on: i >= 1 && i <= 5 })))}>Segunda a sexta</button>
         <button className="btn" disabled={locked} onClick={() => setRows((r) => r.map((x) => ({ ...x, on: true })))}>Todos os dias</button>
       </div>

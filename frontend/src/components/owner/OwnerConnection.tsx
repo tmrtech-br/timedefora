@@ -14,6 +14,7 @@ import switchStyles from '@/app/configuracoes/settings.module.css';
 import type { OwnerConsole } from './shared';
 import { useDraftValue } from './registrationDraft';
 import AgentNotice from './AgentNotice';
+import { BusyOverlay } from '@/components/busy/Busy';
 
 type Settings = { method: 'remote_play_native' | 'remote_play_chiaki'; network_route: 'lan' | 'internet_psn' | 'internet_port_forward';
   console_identifier: string; internal_host: string; public_host: string; public_port: number | null; resolution: '720p' | '1080p';
@@ -102,6 +103,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
   const [stored, setS, cached] = useDraftValue<Settings>('connection', DEFAULT);
   const s = { ...DEFAULT, ...stored };
   const { run, msg, busy } = useAction();
+  const [linking, setLinking] = useState(false);
   const [deviceCode, setDeviceCode] = useState('');
   useEffect(() => {
     const src = data.data?.pending ?? (data.data?.current && data.data.current.method !== 'unconfigured' ? data.data.current : null);
@@ -194,7 +196,9 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       </div>
     </div>
     </>}
-    <div><button className="btn primary" disabled={busy || discovering || locked || !features.data || unsupportedLegacy || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
+    <BusyOverlay active={linking} level={3} title="Conectando console" message="Salvando a conexão do console…" stalledHref={null}
+      stalledMessage="O pedido continua em andamento. Recarregue a página e confira a conexão antes de tentar de novo." />
+    <div><button className="btn primary" disabled={busy || discovering || locked || !features.data || unsupportedLegacy || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => { setLinking(true); try {
       setDeviceCode('');
       const body = { method: 'remote_play_native', network_route: 'internet_psn',
         console_identifier: s.console_identifier || null, resolution: s.resolution, fps: s.fps, bitrate_kbps: s.bitrate_kbps,
@@ -217,7 +221,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       setCloudOptionId('');
       setCloudConfirmed(false);
       data.reload(); onSaved();
-    }, 'Configuração de conexão salva.')}>{discovering ? 'Aguardando consulta PS5…' : wizard ? 'Salvar e continuar' : 'Salvar conexão e transmissão'}</button></div>
+    } finally { setLinking(false); } }, 'Configuração de conexão salva.')}>{discovering ? 'Aguardando consulta PS5…' : wizard ? 'Salvar e continuar' : 'Salvar conexão e transmissão'}</button></div>
     {!enabled && c.platform_code === 'PS5' && cloudCard()}
   </div>;
 }
