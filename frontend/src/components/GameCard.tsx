@@ -1,4 +1,5 @@
 'use client';
+import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { openWithCover } from '@/lib/coverTransition';
@@ -9,12 +10,14 @@ import type { GameCard as G } from '@/lib/types';
 import { useFeatures } from '@/lib/features';
 import { PLATFORM_SHORT } from '@/lib/format';
 import { rememberGamePreview } from '@/lib/gamePreview';
+import { BusyButton } from '@/components/busy/Busy';
 
 export function platformLabel(g: G) {
   return g.platforms.map((p) => PLATFORM_SHORT[p.code] || p.code).join(' · ') || '—';
 }
 
-export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?: boolean; onFavorite?: (id: string) => void }) {
+export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?: boolean; onFavorite?: (id: string) => void | Promise<unknown> }) {
+  const [saving, setSaving] = useState(false);
   const router = useRouter();
   const features = useFeatures();
   const ownerLabel = !g.coming_soon && g.owner_label?.trim() ? g.owner_label.trim() : null;
@@ -29,9 +32,9 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
         {g.cover_url && <img className="game-art-img" src={g.cover_url} alt="" loading="lazy" decoding="async" />}
         {!g.cover_url && <span className="ph"><Gamepad2 size={34} aria-hidden /></span>}
         {onFavorite && (
-          <button className="fav-btn" onClick={() => onFavorite(g.id)} aria-pressed={!!favorite} aria-label={favorite ? `Remover ${g.title} dos favoritos` : `Favoritar ${g.title}`}>
+          <BusyButton compact className="fav-btn" busy={saving} busyLabel="Salvando favorito…" onClick={async () => { setSaving(true); try { await onFavorite(g.id); } finally { setSaving(false); } }} aria-pressed={!!favorite} aria-label={favorite ? `Remover ${g.title} dos favoritos` : `Favoritar ${g.title}`}>
             <Heart size={15} fill={favorite ? '#c13eff' : 'none'} color={favorite ? '#c13eff' : '#fff'} />
-          </button>
+          </BusyButton>
         )}
       </div>
       <div className="game-info">

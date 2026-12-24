@@ -5,6 +5,7 @@ import Stars from './Stars';
 import { ApiError, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import styles from './SessionRating.module.css';
+import { BusyButton } from '@/components/busy/Busy';
 
 type State = { can_rate: boolean; feedback: { rating: number; comment: string } | null };
 
@@ -110,7 +111,7 @@ export default function SessionRating({ sessionId }: { sessionId: string }) {
           <small aria-hidden>{comment.length}/1000</small>
         </label>
         {error && <p className={styles.error} role="alert">{error}</p>}
-        <button type="submit" className="btn primary" disabled={sending}>{sending ? 'Enviando…' : 'Enviar avaliação'}</button>
+        <BusyButton type="submit" className="btn primary" busy={sending} busyLabel="Enviando…" disabled={sending}>Enviar avaliação</BusyButton>
       </>}
     </form>
   );

@@ -8,6 +8,7 @@ import { PasswordField, passwordExceedsLimit } from '@/components/PasswordFields
 import { Alert, Field } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { safeNextPath, useAuth } from '@/lib/auth';
+import { BusyButton } from '@/components/busy/Busy';
 
 const GOOGLE_ERR: Record<string, string> = {
   cadastro_desativado: 'Novos cadastros estão desativados no momento.',
@@ -45,7 +46,7 @@ function LoginForm() {
       <form className="stack" onSubmit={submit} noValidate>
         <Field label="E-mail" required><input maxLength={254} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
         <PasswordField label="Senha" value={password} onChange={setPassword} autoComplete="current-password" />
-        <button className="btn primary block" disabled={busy || !email || !password || passwordExceedsLimit(password)}>{busy ? 'Entrando…' : 'Entrar'}</button>
+        <BusyButton type="submit" className="btn primary block" busy={busy} busyLabel="Entrando…" disabled={busy || !email || !password || passwordExceedsLimit(password)}>Entrar</BusyButton>
       </form>
       <GoogleButton />
       <div className="spread small">

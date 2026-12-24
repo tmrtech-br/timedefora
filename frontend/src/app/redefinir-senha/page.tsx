@@ -6,6 +6,7 @@ import AuthCard from '@/components/AuthCard';
 import StatusPanel from '@/components/StatusPanel';
 import { ApiError, post } from '@/lib/api';
 import { PasswordConfirmation, PasswordField, PasswordRequirements, passwordMeetsRequirements } from '@/components/PasswordFields';
+import { BusyButton } from '@/components/busy/Busy';
 
 function Reset() {
   const token = useSearchParams().get('token') || '';
@@ -61,7 +62,7 @@ function Reset() {
           describedBy={confirmationId} invalid={mismatch} />
         <PasswordConfirmation id={confirmationId} value={pw2} mismatch={mismatch} />
         {error && <StatusPanel kind="error" title={error} />}
-        <button className="btn primary block" disabled={!canSubmit}>{saving ? 'Salvando…' : 'Salvar senha'}</button>
+        <BusyButton type="submit" className="btn primary block" busy={saving} busyLabel="Salvando…" disabled={!canSubmit}>Salvar senha</BusyButton>
       </form>
     </AuthCard>
   );

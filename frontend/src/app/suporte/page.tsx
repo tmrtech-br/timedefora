@@ -12,6 +12,7 @@ import { useFeatures } from '@/lib/features';
 import TicketConversation from './TicketConversation';
 import OwnerTermsCheck from './OwnerTermsCheck';
 import styles from './support.module.css';
+import { BusyButton } from '@/components/busy/Busy';
 
 type SupportTicket = { id: string; subject: string; category: string; status: string; updated_at: string };
 const INITIAL_FORM = { subject: '', category: 'geral', message: '', read_owner_terms: false };
@@ -117,7 +118,7 @@ export default function Suporte() {
                 {form.category === 'aluguel' && <OwnerTermsCheck checked={form.read_owner_terms} onChange={(read_owner_terms) => setForm((current) => ({ ...current, read_owner_terms }))} />}
                 <Field label="Mensagem" required hint="Evite incluir senhas, documentos pessoais ou comprovantes completos além do necessário para a análise."><textarea value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="Conte os detalhes para a equipe" rows={4} maxLength={5000} /></Field>
                 {missing && <p id="ticket-missing" className="small muted" style={{ margin: 0 }}>{missing}</p>}
-                <button className="btn primary" type="submit" aria-describedby={missing ? 'ticket-missing' : undefined} disabled={sending || !!missing}><Send size={15} aria-hidden /> {sending ? 'Enviando…' : 'Enviar chamado'}</button>
+                <BusyButton className="btn primary" type="submit" busy={sending} busyLabel="Enviando…" aria-describedby={missing ? 'ticket-missing' : undefined} disabled={sending || !!missing}><Send size={15} aria-hidden /> Enviar chamado</BusyButton>
               </form>
             )}
           </section>

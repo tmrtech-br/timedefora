@@ -9,6 +9,7 @@ import { maskPix, PIX_TYPES, pixApiType, pixError, pixKeyValue, pixTypeFromApi, 
 import AdminHeader from './AdminHeader';
 import { useNewCoupon } from './Coupons';
 import { DataTable, DropdownActions, MultiSelect, need, nowLocalInput, useAction, useAsk, useConfirm } from './common';
+import { BusyButton } from '@/components/busy/Busy';
 
 const PLATFORMS = [
   { value: 'twitch', label: 'Twitch' }, { value: 'youtube', label: 'YouTube' }, { value: 'kick', label: 'Kick' },
@@ -138,7 +139,7 @@ function StreamerForm({ editing, accounts, onSaved, onClose }: {
       </div>
       <Field label="Observações"><textarea rows={3} maxLength={500} value={f.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
       <div className="row">
-        <button type="submit" className="btn primary" disabled={busy} aria-busy={busy}>{busy ? 'Salvando…' : 'Salvar'}</button>
+        <BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Salvando…" disabled={busy}>Salvar</BusyButton>
         {f.status !== 'archived' && <button type="button" className="btn" disabled={busy} onClick={() => save(true)}>Cadastrar novo cupom do streamer</button>}
       </div>
     </form>
