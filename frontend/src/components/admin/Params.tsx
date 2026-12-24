@@ -10,6 +10,7 @@ import { invalidateFeatures } from '@/lib/features';
 import { useApi } from '@/lib/hooks';
 import { useSeesMoney } from '@/lib/useSeesMoney';
 import { useAction } from './common';
+import { BusyButton } from '@/components/busy/Busy';
 
 type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[]; psapp_unlinked_ps5?: number; psapp_unlinked_reservations?: number; supplier_readiness?: { ready: boolean; missing: string[] } };
 type Platform = { code: string; name: string; family: string };
@@ -448,7 +449,7 @@ export default function Params() {
             {confirmError ? <Alert inline kind="error">{confirmError}</Alert> : msg}
             <Alert inline kind="warn">{pending.label}</Alert>
             <Field label="Motivo (registrado na auditoria)" hint={pending.key === 'payments_live' ? 'Obrigatório: pelo menos 5 caracteres.' : 'Opcional, mas recomendado.'}><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
-            <div className="row"><button className="btn primary" disabled={busy} onClick={confirm}>Confirmar</button><button className="btn" onClick={closePending}>Cancelar</button></div>
+            <div className="row"><BusyButton className="btn primary" busy={busy} busyLabel="Salvando…" disabled={busy} onClick={confirm}>Confirmar</BusyButton><button className="btn" onClick={closePending}>Cancelar</button></div>
           </div>
         </Modal>)}
     </div>
