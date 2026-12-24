@@ -78,3 +78,12 @@ test('o selo "Não enviado à equipe" explica o que fazer', async ({ page }) => 
   await tab(page, 'Detectar jogo').click();
   await expect(page.getByText('use o botão de envio no quadro Publicação', { exact: false })).toBeVisible();
 });
+
+test('com sessão ou reserva ativa os dois botões de tirar do ar ficam desabilitados e explicados', async ({ page }) => {
+  const calls = await setup(page, { in_use: true });
+  await expect(page.getByText('Há sessão ou reserva ativa neste console. Espere terminar para tirar do ar.')).toBeVisible();
+  await expect(page.getByRole('button', { name: action })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Tirar do ar', exact: true })).toBeDisabled();
+  expect(calls).toEqual([]);
+  await shot(page, 'card518-em-uso');
+});

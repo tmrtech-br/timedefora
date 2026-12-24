@@ -27,7 +27,7 @@ type Network = { download_mbps: number | null; upload_mbps: number | null; laten
 type Detections = { missing: number; submitted: number; unsent: number; approved: number; total: number };
 type Review = {
   status: 'draft' | 'submitted' | 'approved' | 'changes_pending' | 'rejected'; notes: string; submitted_at: string | null;
-  reviewed_at: string | null; approved_at: string | null; is_published: boolean; agent_linked: boolean;
+  reviewed_at: string | null; approved_at: string | null; is_published: boolean; agent_linked: boolean; in_use?: boolean;
   pending: { rate?: { rate_cents: number; rate_unit: string; min_minutes: number; max_minutes: number } };
   missing: string[]; pending_windows: { id: string; title: string; starts_at: string; ends_at: string }[];
   network?: Network; detections?: Detections;
@@ -465,12 +465,13 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
     {msg}{review.error && <Alert inline kind="error">{review.error.message}</Alert>}
     {confirmDialog}
     {r && <>
+      {phase === 'publish' && r.is_published && r.in_use && <Alert inline kind="warn">Há sessão ou reserva ativa neste console. Espere terminar para tirar do ar.</Alert>}
       {phase === 'publish' && r.is_published && !!det?.unsent && <Alert inline kind="warn">
         <div className="stack" style={{ gap: 8 }}>
           <span>Você reconheceu jogos novos. Para a equipe aprovar, o console precisa sair do ar até a aprovação.</span>
           {!payout.loading && !payout.error && !hasPix && <span>Antes de enviar, cadastre sua chave Pix: os repasses são feitos por Pix.</span>}
           <div className="row">
-            <button type="button" className="btn primary" disabled={busy || !hasPix} onClick={() => void sendAndUnpublish()}>
+            <button type="button" className="btn primary" disabled={busy || !hasPix || r.in_use} onClick={() => void sendAndUnpublish()}>
               <Send size={16} aria-hidden /> Tirar do ar e enviar para aprovação</button>
             {!payout.loading && !payout.error && !hasPix && <a className="btn" href="#recebimento">Cadastrar Pix</a>}
           </div>
@@ -551,7 +552,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         {phase === 'publish' && r.approved_at && !r.is_published && <button className="btn orange" disabled={busy || !canPublish}
           title={canPublish ? undefined : 'Conclua os itens da lista acima'}
           onClick={() => void publish()}><Rocket size={16} aria-hidden /> Publicar para aluguel</button>}
-        {phase === 'publish' && r.is_published && <button className="btn" disabled={busy} onClick={() => act('unpublish', 'Console fora do ar para novas reservas.')}>Tirar do ar</button>}
+        {phase === 'publish' && r.is_published && <button className="btn" disabled={busy || r.in_use} onClick={() => act('unpublish', 'Console fora do ar para novas reservas.')}>Tirar do ar</button>}
       </div>
       {phase === 'publish' && !r.is_published && waiting && (
         <Alert inline kind="warn">
