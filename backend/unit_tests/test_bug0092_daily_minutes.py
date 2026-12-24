@@ -15,7 +15,7 @@ TZ = ZoneInfo('America/Fortaleza')
 def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, datetime]],
                  *, rate_cents_per_minute: int = 10):
     source = Path(__file__).parents[1] / 'app/services/scheduling.py'
-    names = {'Slot', 'join_bonus', '_ceil_minute', '_within_hours', '_next_opening',
+    names = {'Slot', 'join_bonus', '_ceil_minute', '_within_hours', '_next_opening', '_clip_to_hours',
              '_first_free_start', 'earliest_in_window', '_today_bounds', 'find_slots', '_longest_free',
              'availability_summary', '_longest_free_from_data', '_materialize_availability', 'clear_availability_cache',
              '_now_status'}
