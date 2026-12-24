@@ -163,7 +163,12 @@ def focused_name(image, platform: str) -> str:
     region = {'PS4': (0.33, 0.47, 0.98, 0.60), 'PS5': PS5_FOCUS_REGION}.get(platform)
     if region is None or image is None:
         return ''
-    return ' '.join(read_text(crop_region(image, region))).strip()
+    crop = crop_region(image, region)
+    lines = []
+    if platform == 'PS5':
+        # A faixa é quase toda vazia: título curto só é lido ampliado (card 520).
+        lines = read_text(crop.resize((crop.width * 2, crop.height * 2)))
+    return ' '.join(lines or read_text(crop)).strip()
 
 
 def _ps5_trial_base(value: str) -> str:
