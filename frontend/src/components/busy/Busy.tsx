@@ -68,17 +68,22 @@ export function BusyOverlay({ active, level, title, message, onCancel, onStalled
   }, [blocking]);
   const released = level === 3 && stalled;
   useEffect(() => { if (released) onStalled?.(); }, [released, onStalled]);
-  // Em tela cheia só o elemento em tela cheia é desenhado: o aviso de liberação vai para dentro dele.
+  // Em tela cheia só o elemento em tela cheia é desenhado, e uma janela aberta cobre o que está no `body`:
+  // o aviso de liberação vai para dentro de quem está por cima.
   const [host, setHost] = useState<Element | null>(null);
   useEffect(() => {
     if (!released) return;
     const follow = () => {
+      const open = document.querySelectorAll('dialog[open]');
       const full = document.fullscreenElement;
-      setHost(full && full !== document.documentElement ? full : document.body);
+      setHost(open[open.length - 1] ?? (full && full !== document.documentElement ? full : document.body));
     };
     follow();
+    // A janela pode fechar ou abrir depois da liberação.
+    const windows = new MutationObserver(follow);
+    windows.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
     document.addEventListener('fullscreenchange', follow);
-    return () => document.removeEventListener('fullscreenchange', follow);
+    return () => { windows.disconnect(); document.removeEventListener('fullscreenchange', follow); };
   }, [released]);
 
   if (!visible && level === 3) return null;

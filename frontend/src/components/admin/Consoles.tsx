@@ -286,6 +286,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
   const [hours, setHours] = useState(c.hours || []);
   const [since] = useState(() => new Date().toISOString());
   const calendar = useApi<{ id: string; game_title: string; starts_at: string; ends_at: string }[]>(`/admin/assignments?console_id=${c.id}&date_from=${since}`);
+  const [connecting, setConnecting] = useState(false);
   const { run, msg, busy } = useAction();
   const [refunding, setRefunding] = useState(false);
   /** Avisa (nunca publica) quando há jogo detectado neste console que ainda não foi publicado no catálogo. */
@@ -433,6 +434,10 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
     onChange();
     void warnUnpublished();
   };
+  const connect = async (send: () => Promise<void>) => {
+    setConnecting(true);
+    try { await send(); } finally { setConnecting(false); }
+  };
   const unlinkPsn = async () => {
     const confirmed = await sure({
       title: 'Desvincular conta PSN',
@@ -441,12 +446,12 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
       danger: true,
     });
     if (!confirmed) return;
-    await run(async () => {
+    await run(() => connect(async () => {
       await put(`/admin/consoles/${c.id}/connection`, {
         method: 'unconfigured', agent_id: c.connection.agent_id, reason: 'Conta PSN desvinculada no painel',
       });
       onChange();
-    }, 'Conta PSN desvinculada deste console.');
+    }), 'Conta PSN desvinculada deste console.');
   };
   const streamToggles = <>
     <ConnectionSwitch label="Perfil de baixa latência" help="Prioriza resposta rápida aos comandos durante o jogo."
@@ -462,6 +467,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
     : null;
   return (
     <div className="stack">
+      <BusyOverlay active={connecting} level={3} title="Salvando conexão" message="Salvando a conexão do console…" stalledHref={null} stalledMessage="O pedido continua em andamento. Recarregue a página e confira antes de tentar de novo." />
       {confirmation}
       {msg}
       {/* Fora das seções: o assistente desmonta a seção inativa e o bloqueio sumiria junto. */}
@@ -498,9 +504,9 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         {canSetOwnerAgent && <Field label="Agente autorizado para o proprietário" help="Agente que o proprietário pode selecionar durante o cadastro.">
           <select disabled={busy} value={c.owner_onboarding_agent_id ?? ''} onChange={(e) => {
             const agent_id = e.target.value;
-            if (agent_id) void run(async () => {
+            if (agent_id) void run(() => connect(async () => {
               await put(`/admin/console-onboardings/${c.id}/owner-agent`, { agent_id }); onChange();
-            }, 'Agente autorizado.');
+            }), 'Agente autorizado.');
           }}>
             <option value="">Selecione</option>{agents?.filter((agent) => !agent.is_simulated).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
@@ -601,7 +607,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         {warnMissingPs5 && <Alert inline kind="warn">Sem escolher o PS5, a configuração ficará incompleta. Se houver reserva paga futura, escolha o PS5 para salvar.</Alert>}
         {warnPsnToLan && <Alert inline kind="warn">Se houver reserva paga futura, resolva as reservas ou aguarde seu término antes de mudar para a rota LAN.</Alert>}
         <div className="row"><button className="btn primary" disabled={busy || discovering || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>{discovering ? 'Aguardando consulta PS5…' : 'Salvar configuração'}</button>
-          <button className="btn" disabled={busy || m === 'unconfigured'} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/connection`, { method: 'unconfigured', reason: 'Desativado no painel' }); onChange(); }, 'Conexão desativada.')}>Desativar</button>
+          <button className="btn" disabled={busy || m === 'unconfigured'} onClick={() => run(() => connect(async () => { await put(`/admin/consoles/${c.id}/connection`, { method: 'unconfigured', reason: 'Desativado no painel' }); onChange(); }), 'Conexão desativada.')}>Desativar</button>
           {c.connection.psn_account_id && <button className="btn danger" disabled={busy} onClick={unlinkPsn}>Desvincular conta PSN</button>}
         </div>
         {c.platform_code === 'PS5' && m !== 'unconfigured' && m !== 'simulated' && (
