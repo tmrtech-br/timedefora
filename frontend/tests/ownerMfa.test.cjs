@@ -62,6 +62,8 @@ test('desativação avisa o proprietário sobre novos vínculos e revogações d
         '@/components/admin/common': { useConfirm: () => [() => {}, null] },
         '@/components/Toaster': {}, './settings.module.css': { default: {} },
         '@/components/owner/OwnerActionRecovery': {},
+        '@/components/busy/Busy': { BusyButton: 'button' },
+        '@/components/busy/useActing': { useActing: () => ({ isActing: () => false, act: async () => {} }) },
       };
       for (const name of ['LimitedScroll', 'RequireAuth', 'DigitCodeField', 'QrCode']) {
         mocks['@/components/' + name] = { default: component };
