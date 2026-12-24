@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import LogoIcon from '@/components/LogoIcon';
 import { ModalShell } from '@/components/ui';
 import { useBusy } from './useBusy';
@@ -45,6 +46,18 @@ export function BusyOverlay({ active, level, title, message, onCancel, onStalled
   }, [blocking]);
   const released = level === 3 && stalled;
   useEffect(() => { if (released) onStalled?.(); }, [released, onStalled]);
+  // Em tela cheia só o elemento em tela cheia é desenhado: o aviso de liberação vai para dentro dele.
+  const [host, setHost] = useState<Element | null>(null);
+  useEffect(() => {
+    if (!released) return;
+    const follow = () => {
+      const full = document.fullscreenElement;
+      setHost(full && full !== document.documentElement ? full : document.body);
+    };
+    follow();
+    document.addEventListener('fullscreenchange', follow);
+    return () => document.removeEventListener('fullscreenchange', follow);
+  }, [released]);
 
   if (!visible) return level === 2 ? <div role="status" /> : null;
 
@@ -58,11 +71,11 @@ export function BusyOverlay({ active, level, title, message, onCancel, onStalled
   </div>;
 
   // Sem resposta por tempo demais: sai o bloqueio, sem cancelar o que já foi enviado. Os botões seguem travados.
-  if (level === 3 && stalled) return <div className={`card ${styles.released}`} role="status">
+  if (level === 3 && stalled) return host && createPortal(<div className={`card ${styles.released}`} role="status">
     <b>Ainda sem resposta</b>
     <p className={styles.message}>{stalledMessage}</p>
     {stalledHref && <Link className={`btn primary ${styles.cancel}`} href={stalledHref}>Ver minhas sessões</Link>}
-  </div>;
+  </div>, host);
 
   if (level === 2) return <div className={`card ${styles.floating}`}><b>{title}</b>{body}</div>;
   // Sem botão de fechar e sem Esc: a ação crítica não pode ser abandonada pela metade.

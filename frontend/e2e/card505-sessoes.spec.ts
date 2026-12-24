@@ -194,18 +194,47 @@ test('card 506: encerrar sessão bloqueia a tela até a resposta e envia uma vez
 });
 
 test('card 506: encerrar sem resposta libera a tela com o aviso à frente e sem segundo envio', async ({ page }) => {
-  await page.clock.install();
+  // Tempo real: adiantar o relógio estoura o limite da consulta da sessão e a tela troca pela de erro.
+  test.setTimeout(90_000);
   await openPlayer(page);
   let sent = 0;
   await page.route('**/api/sessions/jogo/end', () => { sent += 1; });
   await page.getByRole('button', { name: 'Encerrar sessão', exact: true }).first().click();
   const confirm = page.getByRole('dialog', { name: 'Encerrar a sessão agora?' });
   await confirm.getByRole('button', { name: 'Encerrar sessão' }).click();
-  await page.clock.runFor(31_000);
+  await page.evaluate(() => document.querySelector('.play-area')!.requestFullscreen());
+  const link = page.getByRole('link', { name: 'Ver minhas sessões' });
+  await expect(link).toBeVisible({ timeout: 45_000 });
   await expect(confirm).toBeHidden();
-  const link = page.locator('.play-area').getByRole('link', { name: 'Ver minhas sessões' });
-  await expect(link).toBeVisible();
+  // Em tela cheia só aparece o que está dentro do elemento em tela cheia.
+  expect(await link.evaluate((el) => !!document.fullscreenElement?.contains(el))).toBe(true);
   await link.click({ trial: true });   // falha se algo estiver na frente
+  await page.evaluate(() => document.exitFullscreen());
+  await link.click({ trial: true });
   await expect(page.getByRole('button', { name: 'Encerrar sessão', exact: true }).first()).toBeDisabled();
   expect(sent).toBe(1);
+});
+
+test('card 506: no sucesso o bloqueio fica o mínimo de 500 ms mesmo com a sessão já encerrada', async ({ page }) => {
+  await openPlayer(page);
+  let ended = false;
+  await page.route('**/api/sessions/jogo', (route) => ended
+    ? route.fulfill({ json: { ...session(0), status: 'ended' } }) : route.fallback());
+  await page.route('**/api/sessions/jogo/end', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    ended = true;
+    await route.fulfill({ json: {} });
+  });
+  await page.evaluate(() => {
+    const seen = window as unknown as { shownAt?: number; lasted?: number };
+    new MutationObserver(() => {
+      const open = document.querySelector('dialog[aria-label="Encerrando sessão"]');
+      if (open && seen.shownAt === undefined) seen.shownAt = performance.now();
+      if (!open && seen.shownAt !== undefined && seen.lasted === undefined) seen.lasted = performance.now() - seen.shownAt;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.getByRole('button', { name: 'Encerrar sessão', exact: true }).first().click();
+  await page.getByRole('dialog', { name: 'Encerrar a sessão agora?' }).getByRole('button', { name: 'Encerrar sessão' }).click();
+  await expect(page.getByRole('heading', { name: 'Sessão encerrada' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { lasted?: number }).lasted ?? 0)).toBeGreaterThanOrEqual(450);
 });

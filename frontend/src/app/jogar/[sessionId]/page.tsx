@@ -589,9 +589,6 @@ function Player() {
             <button className="play-rail-button end" aria-label="Encerrar sessão" disabled={ending} onClick={() => setConfirmEnd(true)}><Power size={22} aria-hidden /><span>Encerrar sessão</span></button>
           </div>
           <div className={`play-area${side ? ' with-support' : ''}${isMobile ? ' touch-device' : ''}${mobileFull ? ' mobile-full' : ''}`} ref={area}>
-            {/* Dentro da área de jogo para aparecer também em tela cheia; fora da janela de confirmação para valer o mínimo de 500 ms. */}
-            <BusyOverlay active={ending} level={3} title="Encerrando sessão" message="Encerrando a sessão e liberando o controle…"
-              onStalled={() => setConfirmEnd(false)} />
             {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
             {mobileFull && forcedLeft === null && <SessionClock secondsLeft={left} ended={ended} compact />}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
@@ -700,6 +697,9 @@ function Player() {
             </div>
           </div>
         </Modal>)}
+      {/* Na raiz: a área de jogo some quando a sessão encerra e levaria junto o mínimo de 500 ms. */}
+      <BusyOverlay active={ending} level={3} title="Encerrando sessão" message="Encerrando a sessão e liberando o controle…"
+        onStalled={() => setConfirmEnd(false)} />
     </div>
   );
 }
