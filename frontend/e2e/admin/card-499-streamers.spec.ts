@@ -223,7 +223,8 @@ test('números não aceitam sinal nem letra, no streamer e no cupom', async ({ p
   await page.getByRole('button', { name: 'Cadastrar novo cupom do streamer' }).click();
   const coupon = page.getByRole('dialog', { name: 'Novo cupom de Fulana' });
   for (const label of ['Valor', 'Limite total', 'Limite por usuário']) {
-    const field = coupon.getByLabel(label, { exact: true });
+    // Campo obrigatório renderiza o rótulo com asterisco.
+    const field = coupon.getByLabel(new RegExp(`^${label}( \\*)?$`));
     await field.fill('');
     await field.pressSequentially('-1e+2.3a');
     await expect(field, label).toHaveValue('123');

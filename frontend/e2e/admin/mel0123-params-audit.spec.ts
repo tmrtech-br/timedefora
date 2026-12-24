@@ -161,12 +161,14 @@ test.describe('[MEL-0123] Parâmetros críticos, permissão superadmin e auditor
 
     await page.goto('/admin/auditoria', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText(/psapp_link_enabled/i).first()).toBeVisible();
+    // A auditoria mostra o rótulo amigável do campo alterado.
+    await expect(page.getByText('psapp link enabled: não → sim')).toBeVisible();
   });
 
   test('[MEL-0123][CT-03][REAL] Backend bloqueia admin comum (403) e superadmin sem MFA (403), e audita alteração via superadmin+MFA', async ({
     request,
   }) => {
+    test.skip(process.env.E2E_ALLOW_WRITE !== '1', 'Exige backend descartável real (E2E_ALLOW_WRITE=1).');
     const qa = await createQaBackendContext(request, 'mel0123-real');
     const seed = runDbHelper<QaCoreSeed>('seed-qa-core', [], qa.databaseUrl);
 

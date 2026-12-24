@@ -6,6 +6,7 @@ const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL || '';
 const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD || '';
 
 test('jornada completa: cadastro → código → reserva → pagamento → sala de espera → jogar → encerrar', async ({ page }) => {
+  test.skip(!ADMIN_EMAIL || !ADMIN_PASSWORD, 'Exige backend de teste real e superadmin (E2E_ADMIN_EMAIL e E2E_ADMIN_PASSWORD).');
   test.setTimeout(180_000);
   const id = uid();
   const email = `e2e_${id}@teste.com`;
