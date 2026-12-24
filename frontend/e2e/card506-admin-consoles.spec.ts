@@ -111,3 +111,29 @@ test('vincular jogo: gira durante o envio e, após erro, excluir outro vínculo 
   await expect(button.locator('[data-spinner]')).toHaveCount(0);
   await expect(button).toHaveText('Vincular jogo');
 });
+
+// Sem isto dava para fechar a janela no meio do envio e abrir outro console já com "Excluindo…".
+const locked = [
+  { item: 'Excluir', title: 'Excluir console', reason: /Motivo da exclusão/, submit: /^(Excluir console|Excluindo)/, write: 'DELETE /admin/consoles/c-1', code: true },
+  { item: 'Liberar console', title: 'Liberar console', reason: /Motivo da liberação/, submit: /^(Confirmar liberação|Liberando)/, write: 'POST /admin/consoles/c-1/release', code: false },
+];
+for (const width of [390, 820, 1440]) {
+  for (const action of locked) {
+    test(`${action.title} em ${width}px: a janela não fecha durante o envio`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const writes = await mock(page);
+      await page.goto('/admin/consoles');
+      await page.getByRole('button', { name: /^Ações de/ }).first().click();
+      await page.getByRole('menuitem', { name: action.item }).click();
+      const dialog = page.getByRole('dialog', { name: action.title });
+      if (action.code) await dialog.getByLabel(/Digite o código/).fill('PS5-0001');
+      await dialog.getByLabel(action.reason).fill('teste automatizado');
+      await dialog.getByRole('button', { name: action.submit }).click();
+      await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeDisabled();
+      await dialog.getByRole('button', { name: 'Fechar' }).click();
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveCount(0);   // fecha sozinha quando o servidor responde
+      expect(writes).toEqual([action.write]);
+    });
+  }
+}
