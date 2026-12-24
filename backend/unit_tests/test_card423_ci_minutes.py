@@ -1,5 +1,6 @@
 """Card 423: menos minutos de Actions sem afrouxar o check obrigatório `CI`."""
 import importlib.util
+import json
 import re
 from pathlib import Path
 
@@ -17,11 +18,13 @@ def load(name):
 
 @pytest.mark.parametrize('files,expected', [
     (['frontend/src/app/page.tsx', 'frontend/package.json'], {'python': False, 'frontend': True}),
-    (['backend/app/main.py', 'docs/x.md'], {'python': True, 'frontend': False}),
+    # A tela lê backend/app (rótulos de auditoria) e o painel do agente: os testes dela rodam junto.
+    (['backend/app/main.py', 'docs/x.md'], {'python': True, 'frontend': True}),
+    (['backend/unit_tests/test_x.py', 'agent/session.py'], {'python': True, 'frontend': False}),
     (['frontend/a.ts', 'backend/app/main.py'], {'python': True, 'frontend': True}),
     (['frontend/a.ts', 'docs/x.md'], {'python': True, 'frontend': True}),
     (['.github/workflows/ci.yml'], {'python': True, 'frontend': True}),
-    (['agent/painel/static/index.html'], {'python': True, 'frontend': False}),
+    (['agent/painel/static/index.html'], {'python': True, 'frontend': True}),
     ([], {'python': True, 'frontend': True}),
 ])
 def test_changes_classification(files, expected):
@@ -262,3 +265,25 @@ def test_pr_run_records_the_tested_tree_only_after_the_gate_passed():
     assert 'git rev-parse HEAD^{tree}' in final
     assert 'name: ci-tree-${{ steps.tree.outputs.sha }}' in record
     assert 'REUSE: ${{ vars.CI_REUSE_PR_RESULT }}' in final
+
+
+def test_frontend_job_runs_the_whole_node_suite():
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    assert re.search(r'(?m)^  FRONTEND_TEST_CMD: npm test$', workflow)
+    job = workflow.split('\n  frontend:\n', 1)[1].split('\n  ci:\n', 1)[0]
+    assert '      - run: eval "$FRONTEND_TEST_CMD"\n' in job
+    assert 'continue-on-error' not in job
+    package = json.loads((ROOT / 'frontend/package.json').read_text(encoding='utf-8'))
+    assert package['scripts']['test'] == 'node --test tests/*.test.cjs'
+
+
+def test_folders_read_by_frontend_tests_trigger_the_frontend_job():
+    """Teste da tela que passe a ler outra pasta precisa entrar em FRONTEND_INPUTS."""
+    inputs = load('ci_changes').FRONTEND_INPUTS
+    literal = re.compile(r"""['"](backend|agent|installer|scripts|docs)['"]\s*,\s*['"]([\w.-]+)['"](?:\s*,\s*['"]([\w.-]+)['"])?""")
+    found = set()
+    for path in (ROOT / 'frontend/tests').glob('*.cjs'):
+        for parts in literal.findall(path.read_text(encoding='utf-8')):
+            found.add('/'.join(p for p in parts if p) + '/')
+    assert found, 'o padrão deixou de achar as leituras conhecidas'
+    assert not [f for f in found if not f.startswith(inputs)], f'Ajuste FRONTEND_INPUTS: {found}'

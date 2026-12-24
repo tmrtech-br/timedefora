@@ -3,12 +3,15 @@
 
 Só pula o que o PR não tem como afetar:
 - Python (unit, integração): pulado só se TODOS os arquivos estão em frontend/.
-- Tela (lint, testes, build): pulada só se nenhum arquivo está em frontend/ nem em .github/.
+- Tela (lint, testes, build): pulada só se nenhum arquivo está em frontend/, .github/ ou nas pastas que
+  os testes da tela leem (FRONTEND_INPUTS).
 Lista vazia ou truncada pela API roda tudo. Push na main não usa este script (ver ci_reuse.py).
 """
 import sys
 
 API_FILE_LIMIT = 3000  # a API de arquivos do PR não lista além disso
+# Fora de frontend/, os testes da tela (npm test) leem estas pastas: rótulos de auditoria e painel do agente.
+FRONTEND_INPUTS = ('frontend/', '.github/', 'backend/app/', 'agent/painel/static/')
 
 
 def classify(files):
@@ -16,7 +19,7 @@ def classify(files):
         return {'python': True, 'frontend': True}
     return {
         'python': not all(f.startswith('frontend/') for f in files),
-        'frontend': any(f.startswith(('frontend/', '.github/')) for f in files),
+        'frontend': any(f.startswith(FRONTEND_INPUTS) for f in files),
     }
 
 
