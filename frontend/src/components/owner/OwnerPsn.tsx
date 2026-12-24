@@ -42,6 +42,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
   const elsewhere = (a: PsnAccount) => !!thisConsole && consoleAccount?.id !== a.id;
   const off = (a: PsnAccount) => a.status === 'disabled';
   const NOT_HERE = 'Não usada aqui';
+  const TEAM_DISABLED = 'Esta conta foi desativada pela equipe. Fale com a equipe para reativar.';
   const [connecting, setConnecting] = useState(false);
   const use = (accountId: string) => run(async () => {
     setConnecting(true);
@@ -80,7 +81,8 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
         </form>}</NewRecord></div>
       <DataTable rows={accounts} empty="Nenhuma conta PSN cadastrada."
         cols={[['Conta', (a) => a.label], ['ID PSN', (a) => a.online_id ?? '—'], ['Console', (a) => linkedTo(a.id) || '—'],
-          ['Conta Sony', (a) => elsewhere(a) && a.status === 'linked' && a.sony_tested ? <span className="pill amber">{NOT_HERE}</span> : <StatusPill status={a.status === 'linked' && !a.sony_tested ? 'untested' : a.status} map={{ ...PSN_STATUS, linked: 'Testada', untested: 'Falta testar' }}
+          ['Conta Sony', (a) => off(a) && a.disabled_by_team ? <><StatusPill status={a.status} map={PSN_STATUS} tone="amber" /><div className="small muted">{TEAM_DISABLED}</div></>
+            : elsewhere(a) && a.status === 'linked' && a.sony_tested ? <span className="pill amber">{NOT_HERE}</span> : <StatusPill status={a.status === 'linked' && !a.sony_tested ? 'untested' : a.status} map={{ ...PSN_STATUS, linked: 'Testada', untested: 'Falta testar' }}
             tone={a.status === 'linked' && a.sony_tested ? 'green' : 'amber'} />],
           ...(appLinkOn ? [['PlayStation App', (a: PsnAccount) => off(a) ? <span className="pill amber">Desativada</span>
             : elsewhere(a) && a.app_link_status === 'active' ? <span className="pill amber">{NOT_HERE}</span> : <><StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL}
@@ -91,7 +93,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
             : <StatusPill status={a.ps5_queried && !elsewhere(a) ? 'ok' : 'pending'} map={{ ok: 'Concluída', pending: 'Pendente' }}
               tone={a.ps5_queried && !elsewhere(a) ? 'green' : 'amber'} />] as [string, (a: PsnAccount) => React.ReactNode]] : []),
           ['', (a) => <DropdownActions label={`Ações da conta ${a.label}`} disabled={busy} actions={[
-            ...(off(a) ? [{ id: 'reactivate', label: 'Reativar', execute: () => void reactivate(a) }] : []),
+            ...(off(a) && !a.disabled_by_team ? [{ id: 'reactivate', label: 'Reativar', execute: () => void reactivate(a) }] : []),
             ...(elsewhere(a) && !off(a) && current!.review_status !== 'submitted' ? [{ id: 'use', label: 'Usar neste console', execute: () => void use(a.id) }] : []),
             { id: 'link', label: a.status === 'linked' && a.sony_tested ? 'Ver vínculo' : a.status === 'linked' ? 'Continuar vínculo' : 'Vincular conta', disabled: a.status === 'disabled', execute: () => setWizardAccountId(a.id) },
             { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/psn-accounts/${a.id}`, `Excluir a conta ${a.label}?`,
@@ -124,8 +126,8 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
         </div>
         {off(consoleAccount)
           ? <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-            <p className="small" role="status" style={{ margin: 0 }}>Esta conta está desativada. Reative para voltar a usá-la, ou escolha outra.</p>
-            <BusyButton shared busy={busy} busyLabel="Reativando…" type="button" className="btn sm primary" disabled={busy} onClick={() => void reactivate(consoleAccount)}>Reativar conta</BusyButton>
+            <p className="small" role="status" style={{ margin: 0 }}>{consoleAccount.disabled_by_team ? TEAM_DISABLED : 'Esta conta está desativada. Reative para voltar a usá-la, ou escolha outra.'}</p>
+            {!consoleAccount.disabled_by_team && <BusyButton shared busy={busy} busyLabel="Reativando…" type="button" className="btn sm primary" disabled={busy} onClick={() => void reactivate(consoleAccount)}>Reativar conta</BusyButton>}
           </div>
           : consoleAccount.status !== 'linked'
           ? <p className="small muted" style={{ margin: 0 }}>Abra “Vincular conta” na lista de contas e entre na conta Sony usada neste console.</p>

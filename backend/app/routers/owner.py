@@ -147,7 +147,8 @@ def accounts(p: Principal = Depends(enrolled_owner)):
             select a.id, a.label, a.online_id, a.status, a.last_check_at, a.agent_id, (a.sony_tested_at is not null) sony_tested,
                    coalesce(l.state,'incomplete') app_link_status,
                    coalesce(l.cleanup_pending,false) app_link_cleanup_pending,
-                   ''' + psn_link_gates.recorded_sql('a', 'l') + ''' from psn_accounts a
+                   ''' + psn_link_gates.recorded_sql('a', 'l') + ', ' + psn_accounts.disabled_by_team_sql('a') + '''
+            from psn_accounts a
             left join psapp_links l on l.psn_account_id=a.id
             where a.owner_user_id=%s order by a.label
         ''', (p.user_id,))

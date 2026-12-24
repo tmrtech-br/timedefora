@@ -117,3 +117,15 @@ test('proprietário reativa a própria conta desativada depois de confirmar', as
   await expect(page.getByText('Conta reativada.', { exact: false })).toBeVisible();
   expect(posts).toEqual(['POST']);
 });
+
+test('proprietário: conta desativada pela equipe não oferece Reativar e explica', async ({ page }) => {
+  await mockCard504(page, { draftStep: 1 });
+  await page.route('**/api/owner/psn-accounts', (route) => route.fulfill({ json: [{ ...account, id: 'a2', label: 'Conta bloqueada', status: 'disabled',
+    sony_tested: false, disabled_by_team: true }] }));
+  await open(page);
+  await expect(page.getByRole('row', { name: /Conta bloqueada/ })).toContainText('Esta conta foi desativada pela equipe. Fale com a equipe para reativar.');
+  await page.getByRole('button', { name: 'Ações da conta Conta bloqueada' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Excluir' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Reativar' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reativar conta' })).toHaveCount(0);
+});

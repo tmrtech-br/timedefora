@@ -565,6 +565,9 @@ def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = De
             if one(conn, 'select 1 from psn_accounts where agent_id=%s and lower(label)=lower(%s) and id<>%s',
                    (row['agent_id'], values['label'], account_id)):
                 raise conflict('label_taken', 'Já existe uma conta PSN com esse rótulo neste agente.')
+        if values.get('status') == 'disabled' and row.get('owner_user_id'):
+            by_owner = str(row['owner_user_id']) == str(getattr(p, 'user_id', None))
+            audit_event(conn, 'psn.account_disable_requested', 'psn_accounts', account_id, details={'by': 'owner' if by_owner else 'team'})
         if row['agent_id'] is not None and 'status' in values:
             target = _agent_target(conn, row)
             lease = _claim_agent_action(conn, row, values['status'])
@@ -576,6 +579,17 @@ def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = De
         return _save_account_change(conn, account_id, values)
 
 
+# Card 511: quem desativou fica na auditoria. Sem registro (contas antigas ou histórico expirado) vale como equipe.
+TEAM_DISABLED_MESSAGE = 'Esta conta foi desativada pela equipe. Fale com a equipe para reativar.'
+
+
+def disabled_by_team_sql(alias: str) -> str:
+    """Coluna `disabled_by_team`: conta desativada cujo último pedido de desativação não foi do próprio dono."""
+    return f"""({alias}.status='disabled' and coalesce((select d.details->>'by' from audit_logs d
+                 where d.action='psn.account_disable_requested' and d.table_name='psn_accounts' and d.record_id={alias}.id::text
+                 order by d.occurred_at desc, d.id desc limit 1), 'team') <> 'owner') disabled_by_team"""
+
+
 def reactivate_owner_account(account_id, owner_user_id: str) -> dict:
     """Card 511: o proprietário reativa a própria conta desativada; ela volta a pedir o login Sony."""
     target = lease = None
@@ -585,6 +599,8 @@ def reactivate_owner_account(account_id, owner_user_id: str) -> dict:
             raise conflict('psn_operation_pending', 'Existe uma operação pendente para a conta PSN.')
         if row['status'] != 'disabled':
             raise conflict('account_not_disabled', 'Esta conta PSN não está desativada.')
+        if one(conn, f'select {disabled_by_team_sql("a")} from psn_accounts a where a.id=%s', (account_id,))['disabled_by_team']:
+            raise conflict('psn_disabled_by_team', TEAM_DISABLED_MESSAGE)
         audit_event(conn, 'psn.account_owner_reactivated', 'psn_accounts', account_id)
         # Invalida antes de falar com o agente: vale mesmo se a operação precisar ser recuperada depois.
         update(conn, 'psn_accounts', account_id, {'credentials_enc': None, 'sony_tested_at': None,
