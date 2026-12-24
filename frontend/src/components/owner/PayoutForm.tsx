@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Field } from '@/components/ui';
 import { ApiError, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -29,10 +29,11 @@ function pixKeyValue(type: PixType, raw: string) {
   return type === 'phone' && !key.startsWith('+') ? `+55${key.replace(/\D/g, '')}` : key;
 }
 
-export function PayoutForm({ onSaved }: { onSaved: () => void }) {
+export function PayoutForm({ onSaved, onBusy }: { onSaved: () => void; onBusy?: (busy: boolean) => void }) {
   const { me } = useAuth();
   const [pixType, setPixType] = useState<PixType>('cpf');
   const { busy, msg, run } = useAction();
+  useEffect(() => onBusy?.(busy), [busy, onBusy]);
   const showPassword = me ? me.has_password : true;
   const identityField = showPassword ? (
     <Field label="Senha atual">
