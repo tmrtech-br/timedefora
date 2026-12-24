@@ -77,7 +77,7 @@ function Room() {
   // Card 500 (E1): tela de erro só sem dados; com dados, mantém tudo e avisa em linha.
   if (error && !r) return <ErrorBox error={error} onRetry={reload} />;
   // Card 506: fora dos ramos e sempre na mesma posição, para não desmontar antes do mínimo de 500 ms.
-  const loading = <BusyOverlay active={!r} level={2} title="Sua reserva" message="Carregando os dados da reserva…" />;
+  const loading = <BusyOverlay active={!r} level={2} backOnCancel title="Sua reserva" message="Carregando os dados da reserva…" />;
   if (!r) return <>{loading}<Skeleton h={300} /></>;
   async function cancel() {
     if (cancelling) return;

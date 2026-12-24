@@ -69,7 +69,7 @@ function Filas() {
     <>
       <PageHeader title="Minhas filas" subtitle="Acompanhe cada reserva pelo código, horário e posição na fila." />
       <BlockError what="as suas filas" error={error} onRetry={reload} />
-      <BusyOverlay active={!data && !error} level={2} title="Minhas filas" message="Carregando suas filas…" />
+      <BusyOverlay active={!data && !error} level={2} backOnCancel title="Minhas filas" message="Carregando suas filas…" />
       {!data ? !error && <Skeleton h={200} /> : !data.length ? (
         <Empty>Você não está em nenhuma fila. <Link className="link-purple" href="/jogos">Escolha um jogo</Link> ou <Link className="link-purple" href="/sessoes">consulte suas reservas</Link>.</Empty>
       ) : (

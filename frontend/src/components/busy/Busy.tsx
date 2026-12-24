@@ -19,7 +19,9 @@ export function BusyButton({ busy, busyLabel, compact = false, shared = false, c
   React.ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; busyLabel: string; compact?: boolean; shared?: boolean }) {
   const id = useId();
   const mine = busy && (!shared || pressed === id);
-  const { visible } = useBusy(mine);
+  const { visible, slow } = useBusy(mine);
+  // Passados ~8 s o botão avisa que está demorando. Sem Cancelar: o pedido já saiu.
+  const waiting = slow ? 'Demorando…' : busyLabel;
   // Terminada a ação, esquece o clique: uma ação seguinte de outro controle não gira este botão.
   useEffect(() => {
     if (!busy) return;
@@ -27,13 +29,13 @@ export function BusyButton({ busy, busyLabel, compact = false, shared = false, c
   }, [busy, id]);
   const working = mine || visible;
   // Quem usa `aria-disabled` mantém o foco no botão de propósito; não sobrepor com `disabled`.
-  return <button {...props} type={type} aria-busy={working || undefined}
+  return <button {...props} type={type} aria-busy={working || undefined} title={slow ? 'Está demorando mais que o normal.' : props.title}
     onClick={(event) => { if (shared) pressed = id; onClick?.(event); }}
     disabled={disabled || (working && props['aria-disabled'] === undefined)}>
     <span className={styles.stack} data-reserve={compact ? undefined : busyLabel}>
       <span className={styles.idle} data-off={visible || undefined}>{children}</span>
       {visible && <span className={styles.doing}><span className={styles.spinner} data-spinner aria-hidden="true" />
-        <span className={compact ? 'sr-only' : undefined}>{busyLabel}</span></span>}
+        <span className={compact ? 'sr-only' : undefined}>{waiting}</span></span>}
     </span>
   </button>;
 }
@@ -47,6 +49,8 @@ type OverlayProps = {
   message: string;
   /** Só quando interromper for seguro. Aparece junto do aviso de demora. */
   onCancel?: () => void;
+  /** Só em consulta: o Cancelar do aviso volta à tela anterior, e sair da tela aborta a busca. */
+  backOnCancel?: boolean;
   /** Nível 3: texto exibido quando a tela é liberada sem resposta. */
   stalledMessage?: string;
   /** Onde conferir o resultado depois da liberação; `null` quando não há página para isso. */
@@ -55,9 +59,16 @@ type OverlayProps = {
   onStalled?: () => void;
 };
 
-export function BusyOverlay({ active, level, title, message, onCancel, onStalled, stalledHref = '/sessoes',
+// Aberta direto no endereço não há tela anterior: vai para a inicial.
+function goBack() {
+  if (window.history.length > 1) window.history.back();
+  else window.location.assign('/');
+}
+
+export function BusyOverlay({ active, level, title, message, onCancel: cancel, backOnCancel = false, onStalled, stalledHref = '/sessoes',
   stalledMessage = 'O pedido continua em andamento. Confira em Minhas sessões antes de tentar de novo.' }: OverlayProps) {
   const { visible, slow, stalled } = useBusy(active);
+  const onCancel = cancel ?? (backOnCancel ? goBack : undefined);
   const blocking = level === 3 && visible && !stalled;
   // O navegador fecha um <dialog> no Esc repetido mesmo com o `cancel` recusado; barrar a tecla evita isso.
   useEffect(() => {

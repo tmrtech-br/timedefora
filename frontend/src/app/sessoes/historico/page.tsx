@@ -31,7 +31,7 @@ function Historico() {
         <Link className="btn" href="/sessoes">Voltar para minhas sessões</Link>
       </PageHeader>
       <ErrorBox error={error} onRetry={reload} />
-      <BusyOverlay active={!data && !error} level={2} title="Histórico" message="Buscando suas sessões…" />
+      <BusyOverlay active={!data && !error} level={2} backOnCancel title="Histórico" message="Buscando suas sessões…" />
       {data?.length ? (
         <div className={`table-wrap card max10 ${table.cards}`}>
           <table className="table" role="table">
