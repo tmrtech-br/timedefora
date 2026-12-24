@@ -140,3 +140,28 @@ test('clique duplo em "Testar de novo" faz um pedido só', async ({ page }) => {
   await expect(dialog.getByText('Em andamento', { exact: true })).toBeVisible();
   expect(posts).toBe(1);
 });
+
+for (const width of [701, 820]) {
+  test(`${width}: o radar girando não cria rolagem lateral em nenhum ponto da varredura`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1180 });
+    const { start, dialog } = await setup(page);
+    await start.click();
+    await expect(dialog.getByText('Em andamento', { exact: true })).toBeVisible();
+    // Leva as animações a cada instante da volta: medir uma vez só dependeria de onde o radar está.
+    const worst = await dialog.locator('footer').evaluate((footer) => {
+      const body = footer.previousElementSibling as HTMLElement;
+      const animations = body.getAnimations({ subtree: true });
+      let most = 0;
+      for (let step = 0; step < 48; step += 1) {
+        for (const animation of animations) {
+          animation.pause();
+          animation.currentTime = step / 48 * Number(animation.effect!.getTiming().duration);
+        }
+        most = Math.max(most, body.scrollWidth - body.clientWidth);
+      }
+      return { most, count: animations.length };
+    });
+    expect(worst.count).toBeGreaterThan(0);
+    expect(worst.most).toBe(0);
+  });
+}
