@@ -1,7 +1,7 @@
 'use client';
 import SonyLoginForm from '@/components/SonyLoginForm';
 import { useEffect, useState, type ReactNode } from 'react';
-import { BusyOverlay } from '@/components/busy/Busy';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 import {
   AlertTriangle,
   Gamepad2,
@@ -65,12 +65,13 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
     setResult(undefined);
   }
 
+  const [running, setRunning] = useState('');   // ação em andamento: só o botão dela gira
   async function execute(
     label: string,
     action: () => Promise<ReactNode>,
     { closeUnlinkOnStart = true }: { closeUnlinkOnStart?: boolean } = {},
   ) {
-    setBusy(true);
+    setBusy(true); setRunning(label);
     setResult(undefined);
     if (closeUnlinkOnStart) {
       setConfirmUnlink(false);
@@ -81,7 +82,7 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
     } catch (error) {
       setResult({ label, content: error instanceof Error ? error.message : 'Não foi possível concluir a ação.', error: true });
     } finally {
-      setBusy(false);
+      setBusy(false); setRunning('');
     }
   }
 
@@ -158,10 +159,10 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
           {ps5.sonyLinked && <button type="button" className="btn danger psn-unlink" disabled={busy} onClick={() => {
             setResult(undefined); setUnlinkPassword(''); setConfirmUnlink(true);
           }}><Unlink size={16} aria-hidden="true" /> Desvincular Sony</button>}
-          {canImport && <button type="button" className="btn sm" disabled={busy || !account.agent_id || account.status === 'disabled'} onClick={() => execute('Importar Chiaki', async () => {
+          {canImport && <BusyButton busy={running === 'Importar Chiaki'} busyLabel="Importando…" className="btn sm" disabled={busy || !account.agent_id || account.status === 'disabled'} onClick={() => execute('Importar Chiaki', async () => {
             await post(path + '/import/chiaki'); await onChange();
             return 'Credencial importada. Execute o teste de autenticação.';
-          })}>Importar Chiaki</button>}
+          })}>Importar Chiaki</BusyButton>}
         </>} />
 
         {confirmUnlink && <form
@@ -218,21 +219,22 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
         <div className="psn-action-grid">
           <button type="button" className="btn" disabled={busy || !account.agent_id} onClick={() => void startSonyLink('Vincular')}>Vincular</button>
           <button type="button" className="btn" disabled={busy || !canTestPs4} onClick={() => void testAuth()}>Testar autenticação</button>
-          <button type="button" className="btn" disabled={busy || !account.agent_id} onClick={() => execute('Buscar PS4 na rede local', async () => {
+          <BusyButton busy={running === 'Buscar PS4 na rede local'} busyLabel="Buscando…" className="btn" disabled={busy || !account.agent_id} onClick={() => execute('Buscar PS4 na rede local', async () => {
             const response = await post<{ devices: LanPs4[] }>(path + '/devices/ps4-lan');
             return <DataTable rows={response.devices} empty="Nenhum PS4 respondeu à busca." cols={[
               ['Console', (item) => item.host_name || 'PS4'], ['Endereço', (item) => <code>{item.address}</code>], ['Estado', (item) => item.state],
             ]} />;
-          })}>Buscar PS4 na rede local</button>
-          <button type="button" className="btn" disabled={busy || account.status !== 'linked'} onClick={() => execute('Diagnosticar PS4 via PSN', async () => {
+          })}>Buscar PS4 na rede local</BusyButton>
+          <BusyButton busy={running === 'Diagnosticar PS4 via PSN'} busyLabel="Diagnosticando…" className="btn" disabled={busy || account.status !== 'linked'} onClick={() => execute('Diagnosticar PS4 via PSN', async () => {
             const response = await post<Ps4Diagnostic>(path + '/diagnose/ps4-psn');
             return <div className="stack"><span>{response.message}</span>{response.duid && <span>DUID <code>{response.duid}</code></span>}</div>;
-          })}>Diagnosticar PS4 via PSN</button>
-          {canImport && <button type="button" className="btn" disabled={busy || !canTestPs4} onClick={() => execute('Importar Chiaki', async () => {
+          })}>Diagnosticar PS4 via PSN</BusyButton>
+          {canImport && <BusyButton busy={running === 'Importar Chiaki'} busyLabel="Importando…" className="btn" disabled={busy || !canTestPs4} onClick={() => execute('Importar Chiaki', async () => {
             await post(path + '/import/chiaki'); await onChange();
             return 'Credencial importada. Execute o teste de autenticação.';
-          })}>Importar Chiaki</button>}
-          <button type="button" className="btn danger psn-unlink" disabled={busy || account.status === 'disabled'} onClick={() => setConfirmUnlink(true)}>Desvincular</button>
+          })}>Importar Chiaki</BusyButton>}
+          {/* A confirmação fecha ao enviar; o giro fica no botão que continua na tela. */}
+          <BusyButton busy={running === 'Desvincular'} busyLabel="Desvinculando…" className="btn danger psn-unlink" disabled={busy || account.status === 'disabled'} onClick={() => setConfirmUnlink(true)}>Desvincular</BusyButton>
         </div>
 
         {confirmUnlink && <div className="card stack">
@@ -280,17 +282,21 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
   const [confirm, confirmDialog] = useConfirm();
   const superadmin = useAuth().me?.roles.includes('superadmin') === true;
   // Conta de proprietário: a equipe só consulta; o superadministrador desativa, reativa ou recupera (contenção de incidente).
+  const [acting, setActing] = useState('');   // conta com ação em andamento, ou 'new' no cadastro
   const moderation = (a: Account) => {
-    const act = (request: () => Promise<unknown>, done: string) => run(async () => { try { await request(); } finally { await refresh(); } }, done);
+    const act = (request: () => Promise<unknown>, done: string) => run(async () => {
+      setActing(a.id);
+      try { await request(); } finally { try { await refresh(); } finally { setActing(''); } }
+    }, done);
     const path = `/admin/psn-accounts/${a.id}`;
-    if (a.agent_action) return <button className="btn sm" disabled={busy} onClick={() => act(() => post(`${path}/recover`), 'Operação conferida no agente.')}>Recuperar operação</button>;
-    if (a.status === 'disabled') return <button className="btn sm" disabled={busy} onClick={() => act(() => patch(path, { status: 'pending' }), 'Conta reativada. O proprietário precisa refazer o login.')}>Reativar</button>;
-    return <button className="btn sm danger" disabled={busy} onClick={async () => {
+    if (a.agent_action) return <BusyButton compact busy={acting === a.id} busyLabel="Recuperando…" className="btn sm" disabled={busy} onClick={() => act(() => post(`${path}/recover`), 'Operação conferida no agente.')}>Recuperar operação</BusyButton>;
+    if (a.status === 'disabled') return <BusyButton compact busy={acting === a.id} busyLabel="Reativando…" className="btn sm" disabled={busy} onClick={() => act(() => patch(path, { status: 'pending' }), 'Conta reativada. O proprietário precisa refazer o login.')}>Reativar</BusyButton>;
+    return <BusyButton compact busy={acting === a.id} busyLabel="Desativando…" className="btn sm danger" disabled={busy} onClick={async () => {
       if (await confirm({ title: 'Desativar conta do proprietário', danger: true, confirm: 'Desativar',
         message: <>A conta <strong>{a.label}</strong> deixa de ser usada até ser reativada. A ação fica registrada na auditoria.</> })) {
         await act(() => patch(path, { status: 'disabled' }), 'Conta desativada.');
       }
-    }}>Desativar</button>;
+    }}>Desativar</BusyButton>;
   };
   const refresh = async () => { await accounts.reload(); onAccountsChanged?.(); };
   const account = accounts.data?.find((item) => item.id === actionAccountId);
@@ -313,12 +319,15 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
             <option value="">Selecione um agente</option>{agentOptions}
           </select></Field>
         </div>
-        <div><button className="btn primary" disabled={busy || !agentId || newLabel.trim().length < 2} onClick={() => run(async () => {
-          const created = await post<{ id: string }>('/admin/psn-accounts', { label: newLabel.trim(), agent_id: agentId });
-          setNewLabel(''); await refresh(); close();
-          // Cards 386/387: o cadastro segue direto para o assistente de vínculo (Conta Sony > PlayStation App > Consultar PS5).
-          setNewAccountId(created.id); setActionAccountId(created.id);
-        }, 'Conta cadastrada. Siga o assistente para vincular à Sony.')}>Cadastrar conta</button></div>
+        <div><BusyButton busy={acting === 'new'} busyLabel="Cadastrando…" className="btn primary" disabled={busy || !agentId || newLabel.trim().length < 2} onClick={() => run(async () => {
+          setActing('new');
+          try {
+            const created = await post<{ id: string }>('/admin/psn-accounts', { label: newLabel.trim(), agent_id: agentId });
+            setNewLabel(''); await refresh(); close();
+            // Cards 386/387: o cadastro segue direto para o assistente de vínculo (Conta Sony > PlayStation App > Consultar PS5).
+            setNewAccountId(created.id); setActionAccountId(created.id);
+          } finally { setActing(''); }
+        }, 'Conta cadastrada. Siga o assistente para vincular à Sony.')}>Cadastrar conta</BusyButton></div>
       </>}</NewRecord>
       <section className="card stack">
         <h2>Contas vinculadas ao agente</h2>
@@ -354,11 +363,12 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
               Confira a conexão do PC se o agente estiver indisponível.</Alert>}</div>],
           ['Última verificação', (a) => dateTime(a.last_check_at)],
           ['Ações', (a) => a.owner_user_id && a.owner_active !== false ? <div className="row"><span className="small muted">Somente o proprietário altera</span>{superadmin && moderation(a)}</div> : <div className="row">
-            {a.agent_action && a.agent_action !== 'delete' ? <button className="btn sm" disabled={busy}
+            {a.agent_action && a.agent_action !== 'delete' ? <BusyButton compact busy={acting === a.id} busyLabel="Retomando…" className="btn sm" disabled={busy}
               onClick={() => run(async () => {
+                setActing(a.id);
                 try { await patch(`/admin/psn-accounts/${a.id}`, { status: a.agent_action }); }
-                finally { await refresh(); }
-              }, 'Operação confirmada pelo agente.')}>Retomar {a.agent_action === 'disabled' ? 'desvinculação' : 'reativação'}</button>
+                finally { try { await refresh(); } finally { setActing(''); } }
+              }, 'Operação confirmada pelo agente.')}>Retomar {a.agent_action === 'disabled' ? 'desvinculação' : 'reativação'}</BusyButton>
               : !a.agent_action && <button className="btn sm" onClick={() => { setActionAccountId(a.id); void accounts.reload(); }}>Ações</button>}
             <button className="btn sm danger" disabled={busy || Boolean(a.agent_action && a.agent_action !== 'delete')} onClick={() => deletion.remove(
               `/admin/psn-accounts/${a.id}`, 'Excluir conta PSN?',
