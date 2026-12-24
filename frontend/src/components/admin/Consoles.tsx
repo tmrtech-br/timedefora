@@ -32,7 +32,7 @@ import { dateTime, moneyWithCents as money } from '@/lib/format';
 import InstalledGames, { linkState, type Inventory, type PendingInstalledGame } from '@/components/owner/InstalledGames';
 import InstalledGameRegisterModal from './InstalledGameRegisterModal';
 import { DataTable, DropdownActions, type DropdownActionItem, FIELD_LABELS, fromLocalInput, type GridSort, toLocalInput, useAction, useConfirm, FilterBar } from './common';
-import { BusyOverlay } from '@/components/busy/Busy';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
 function currentGames(c: { current_assignments?: { title: string }[]; current_assignment?: { title?: string } | null }) {
@@ -236,7 +236,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
         <ConsoleDateTime label="inicial" value={window.starts_at} onChange={(starts_at) => setWindow({ ...window, starts_at })} />
         <ConsoleDateTime label="final" value={window.ends_at} min={window.starts_at || undefined} onChange={(ends_at) => setWindow({ ...window, ends_at })} />
       </div>
-      <div><button className="btn primary" disabled={busy || linking || !window.game_id || !validWindow || (restricted && expired)}>Vincular jogo</button></div>
+      <div><BusyButton type="submit" busy={linking} busyLabel="Vinculando…" className="btn primary" disabled={busy || linking || !window.game_id || !validWindow || (restricted && expired)}>Vincular jogo</BusyButton></div>
       {linkError && <Alert inline kind="error">{linkError}</Alert>}
     </form></fieldset>
     <DataTable rows={assignments.data} error={assignments.error?.message ?? games.error?.message} empty="Nenhum vínculo na agenda."
@@ -287,6 +287,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
   const [since] = useState(() => new Date().toISOString());
   const calendar = useApi<{ id: string; game_title: string; starts_at: string; ends_at: string }[]>(`/admin/assignments?console_id=${c.id}&date_from=${since}`);
   const { run, msg, busy } = useAction();
+  const [refunding, setRefunding] = useState(false);
   /** Avisa (nunca publica) quando há jogo detectado neste console que ainda não foi publicado no catálogo. */
   const warnUnpublished = async () => {
     try {
@@ -635,7 +636,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         <AvailabilityCalendar assignments={calendar.data?.map((a) => ({ ...a, title: a.game_title, status: 'active' }))} error={calendar.error ? safeErrorMessage(calendar.error) : undefined}
           week={[0, 1, 2, 3, 4, 5, 6].map((weekday) => hours.filter((h) => h.weekday === weekday).map((h) => ({ opens_at: h.opens_at.slice(0, 5), closes_at: h.closes_at.slice(0, 5) })))} />
         <ConsoleHours hours={hours} onChange={setHours} />
-        <div><button className="btn primary" disabled={busy || !openingValid || hours.some((h) => h.opens_at.slice(0, 5) >= h.closes_at.slice(0, 5))} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/hours`, { hours, starts_at: fromLocalInput(openingStart), ends_at: fromLocalInput(openingEnd) }); onChange(); }, 'Horários salvos.')}>Salvar horários</button></div>
+        <div><BusyButton shared busy={busy} busyLabel="Salvando…" className="btn primary" disabled={busy || !openingValid || hours.some((h) => h.opens_at.slice(0, 5) >= h.closes_at.slice(0, 5))} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/hours`, { hours, starts_at: fromLocalInput(openingStart), ends_at: fromLocalInput(openingEnd) }); onChange(); }, 'Horários salvos.')}>Salvar horários</BusyButton></div>
           <p className="small dim">As faixas semanais e o período informado limitam a disponibilidade dos vínculos.</p>
         </fieldset></ConsoleSection>
       <ConsoleSection group={group} title="Testes e diagnóstico" summary={c.connection.validated_at ? 'Validado' : 'Pendente'}><fieldset disabled={ownerReadOnly} className="owner-readonly-fieldset">
@@ -771,17 +772,17 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
           
           <Field label="Justificativa"><input maxLength={500} value={statusReason} onChange={(e) => setStatusReason(e.target.value)} /></Field>
           <div className="row">
-            <button className="btn" disabled={busy || statusReason.length < 3} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/status`, { status: 'maintenance', reason: statusReason }); onChange(); }, 'Em manutenção.')}>Manutenção</button>
-            <button className="btn danger" disabled={busy || statusReason.length < 3} onClick={async () => {
+            <BusyButton shared busy={busy} busyLabel="Salvando…" className="btn" disabled={busy || statusReason.length < 3} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/status`, { status: 'maintenance', reason: statusReason }); onChange(); }, 'Em manutenção.')}>Manutenção</BusyButton>
+            <BusyButton busy={refunding} busyLabel="Reembolsando…" className="btn danger" disabled={busy || statusReason.length < 3} onClick={async () => {
               const affected = await run(() => get<{ code: string; starts_at: string; refund_cents?: number }[]>(`/admin/consoles/${c.id}/maintenance-preview`));
               if (!affected) return;
               if (await sure({ title: 'Manutenção com reembolso?', danger: true, confirm: 'Confirmar manutenção',
                 message: affected.length ? <><p>{seesMoney ? 'Reservas afetadas e valores previstos de reembolso' : 'Reservas afetadas (serão reembolsadas)'}</p><ul>
                   {affected.map((r) => <li key={r.code}>{r.code} · {dateTime(r.starts_at)}{seesMoney && r.refund_cents !== undefined ? ` · ${r.refund_cents ? money(r.refund_cents) : 'Sem pagamento aprovado'}` : ''}</li>)}
                 </ul></> : 'Nenhuma reserva será afetada.' }))
-                run(async () => { await post(`/admin/consoles/${c.id}/status`, { status: 'maintenance', reason: statusReason, resolution: 'cancel_and_refund' }); onChange(); }, 'Em manutenção; reservas afetadas canceladas e reembolsadas.');
-            }}>Manutenção + reembolsar afetados</button>
-            <button className="btn" disabled={busy || statusReason.length < 3} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/status`, { status: 'online', reason: statusReason }); onChange(); }, 'Retornou à operação.')}>Retornar à operação</button>
+                run(async () => { setRefunding(true); try { await post(`/admin/consoles/${c.id}/status`, { status: 'maintenance', reason: statusReason, resolution: 'cancel_and_refund' }); onChange(); } finally { setRefunding(false); } }, 'Em manutenção; reservas afetadas canceladas e reembolsadas.');
+            }}>Manutenção + reembolsar afetados</BusyButton>
+            <BusyButton shared busy={busy} busyLabel="Salvando…" className="btn" disabled={busy || statusReason.length < 3} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/status`, { status: 'online', reason: statusReason }); onChange(); }, 'Retornou à operação.')}>Retornar à operação</BusyButton>
           </div>
         </ConsoleSection>}
       {!onboarding && <ConsoleSection group={group} title="Histórico de métodos (rollback)" summary={`${c.method_history?.length ?? 0} alterações`}><fieldset disabled={ownerReadOnly} className="owner-readonly-fieldset">
@@ -802,11 +803,11 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
             {' '}Os demais jogos podem ser publicados. Reservas existentes são mantidas.</p>}
           {ownerReadOnly && <p className="small muted" style={{ margin: 0 }}>Console de proprietário: somente o proprietário publica.</p>}
           <div className="row">
-          {!ownerReadOnly && <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); void warnUnpublished(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>}
+          {!ownerReadOnly && <BusyButton shared busy={busy} busyLabel="Publicando…" className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); void warnUnpublished(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</BusyButton>}
           {!c.is_published && cloudBanner && psappLinkEnabled && (
             <button type="button" className="btn" onClick={goToCloudBinding}>Ir para Conexão e transmissão</button>
           )}
-          <button className="btn" disabled={busy || !c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/unpublish`); onChange(); }, 'Console despublicado.')}>Despublicar</button>
+          <BusyButton shared busy={busy} busyLabel="Despublicando…" className="btn" disabled={busy || !c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/unpublish`); onChange(); }, 'Console despublicado.')}>Despublicar</BusyButton>
         </div></ConsoleSection>}
     </div>
   );
@@ -1032,7 +1033,7 @@ export function CloudSuspension({ console: c, onChange, children }: {
           <textarea minLength={10} maxLength={500} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
         </Field>
         <div className="row console-cloud-modal-actions">
-          <button type="button" className="btn primary" disabled={busy || !active || !validReason} onClick={() => void release()}>Confirmar liberação da suspensão</button>
+          <BusyButton busy={busy} busyLabel="Liberando…" className="btn primary" disabled={busy || !active || !validReason} onClick={() => void release()}>Confirmar liberação da suspensão</BusyButton>
           <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>Cancelar</button>
         </div>
         {msg}
@@ -1158,7 +1159,7 @@ export default function Consoles({ registration = false }: { registration?: bool
             <p style={{ margin: 0 }}>Excluir <b>{delC.name}</b>? Ele sai da operação e do painel; o histórico é mantido.</p>
             <Field label={`Digite o código do console para confirmar: ${delC.code}`}><input value={delTyped} onChange={(e) => setDelTyped(e.target.value.toUpperCase())} /></Field>
             <Field label="Motivo da exclusão" required><textarea maxLength={500} value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} /></Field>
-            <div className="row"><button className="btn danger" disabled={del_.busy || delTyped !== delC.code || deleteReason.trim().length < 3} onClick={confirmDelete}>Excluir console</button>
+            <div className="row"><BusyButton busy={del_.busy} busyLabel="Excluindo…" className="btn danger" disabled={del_.busy || delTyped !== delC.code || deleteReason.trim().length < 3} onClick={confirmDelete}>Excluir console</BusyButton>
               <button className="btn" onClick={() => setDelC(null)}>Cancelar</button></div>
             {del_.msg}
           </div>
@@ -1171,7 +1172,7 @@ export default function Consoles({ registration = false }: { registration?: bool
               <textarea minLength={10} maxLength={500} value={releaseReason} onChange={(e) => setReleaseReason(e.target.value)} />
             </Field>
             <div className="row">
-              <button type="button" className="btn primary" disabled={release_.busy || releaseReason.trim().length < 10} onClick={confirmRelease}>Confirmar liberação</button>
+              <BusyButton busy={release_.busy} busyLabel="Liberando…" className="btn primary" disabled={release_.busy || releaseReason.trim().length < 10} onClick={confirmRelease}>Confirmar liberação</BusyButton>
               <button type="button" className="btn" disabled={release_.busy} onClick={() => setReleaseC(null)}>Cancelar</button>
             </div>
             {release_.msg}
