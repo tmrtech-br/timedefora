@@ -90,3 +90,39 @@ for (const width of [390, 820, 1440]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 }
+
+// Pacote 8.8: roteiro avançado.
+const script = { steps: ['cross'] };
+const editor = [
+  { name: 'capturar tela', label: 'Capturando…', button: 'Capturar tela do console', write: 'POST /admin/consoles/c1/screen' },
+  { name: 'salvar roteiro', label: 'Salvando…', button: 'Salvar roteiro', write: `PUT ${root}` },
+  { name: 'testar roteiro', label: 'Testando…', button: 'Testar no console', write: `POST ${root}/test` },
+  { name: 'excluir roteiro', label: 'Excluindo…', button: 'Excluir roteiro', write: `DELETE ${root}` },
+];
+
+for (const item of editor) {
+  test(`${item.name}: só o botão clicado gira e envia uma vez`, async ({ page }) => {
+    const { writes, release } = await mock(page, [game('g1', 'Jogo', script)]);
+    await page.getByRole('button', { name: 'Roteiro avançado' }).click();
+    await page.getByRole('button', { name: item.button }).dblclick();
+    await onlyBusy(page, item.label);
+    expect(writes).toEqual([item.write]);
+    release();
+    await expect(page.locator('button[aria-busy="true"]')).toHaveCount(0);
+  });
+}
+
+for (const width of [390, 820, 1440]) {
+  test(`erro ao salvar o roteiro em ${width}px: botão volta ao normal e a página não rola de lado`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const { release } = await mock(page, [game('g1', 'Jogo', script)], 409);
+    release();
+    await page.getByRole('button', { name: 'Roteiro avançado' }).click();
+    const button = page.getByRole('button', { name: 'Salvar roteiro' });
+    await button.click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Não foi possível' })).toBeVisible();
+    await expect(button).toBeEnabled();
+    await expect(button).not.toHaveAttribute('aria-busy', 'true');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+}

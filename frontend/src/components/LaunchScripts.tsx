@@ -155,6 +155,11 @@ function Editor({ base, game, buttons, onSaved, onClose }: {
 
   const [test, setTest] = useState<AgentResult>();
   const { busy, msg, run } = useAction();
+  const [sending, setSending] = useState('');   // só o botão da ação em andamento gira
+  const act = (key: string, request: () => Promise<void>, ok?: string) => run(async () => {
+    setSending(key);
+    try { await request(); } finally { setSending(''); }
+  }, ok);
   const list = raw !== null ? raw.split('\n').map((l) => l.trim()).filter(Boolean) : steps.map(format);
   const knownButtons = buttons.length ? buttons : BUTTONS;
   const polling = test?.state === 'connecting';
@@ -232,12 +237,12 @@ function Editor({ base, game, buttons, onSaved, onClose }: {
 
     <div className="stack">
       <div className="spread"><strong>Elementos da tela (recortes)</strong>
-        <button className="btn sm" disabled={busy} onClick={() => void run(async () => {
+        <BusyButton key="screen" busy={sending === 'screen'} busyLabel="Capturando…" className="btn sm" disabled={busy} onClick={() => void act('screen', async () => {
           const r = await post<AgentResult>(`${base}/screen`);
           if (!r.ok) throw new Error(r.message);
           setShot(r.data as Shot);
 
-        })}><Camera size={15} aria-hidden /> Capturar tela do console</button></div>
+        })}><Camera size={15} aria-hidden /> Capturar tela do console</BusyButton></div>
       {Object.keys(images).length === 0 ? <p className="small muted" style={{ margin: 0 }}>Nenhuma. Abra o jogo no console, capture a tela e recorte um elemento do jogo para confirmar que ele abriu.</p>
         : <div className="launch-images">{Object.entries(images).map(([n, im]) => <figure key={n}>
           <img src={`data:image/png;base64,${im.png}`} alt={`Recorte ${n}`} />
@@ -251,15 +256,15 @@ function Editor({ base, game, buttons, onSaved, onClose }: {
 
     {test && <Alert kind={test.ok ? 'ok' : polling ? 'info' : 'error'}>{test.message}</Alert>}
     <div className="row">
-      <button className="btn primary" disabled={busy} onClick={() => void run(async () => {
+      <BusyButton key="save" busy={sending === 'save'} busyLabel="Salvando…" className="btn primary" disabled={busy} onClick={() => void act('save', async () => {
         await put(`${base}/launch-scripts/${game.game_id}`, body()); await onSaved();
-      }, 'Roteiro salvo. Ele será usado nas próximas preparações deste console.')}><Save size={16} aria-hidden /> Salvar roteiro</button>
-      <button className="btn" disabled={busy || polling || list.length === 0} onClick={() => void run(async () => {
+      }, 'Roteiro salvo. Ele será usado nas próximas preparações deste console.')}><Save size={16} aria-hidden /> Salvar roteiro</BusyButton>
+      <BusyButton key="test" busy={sending === 'test'} busyLabel="Testando…" className="btn" disabled={busy || polling || list.length === 0} onClick={() => void act('test', async () => {
         setTest(await post<AgentResult>(`${base}/launch-scripts/${game.game_id}/test`, body()));
-      })}><FlaskConical size={16} aria-hidden /> {polling ? 'Testando…' : 'Testar no console'}</button>
-      {game.steps.length > 0 && <button className="btn danger" disabled={busy} onClick={() => void run(async () => {
+      })}><FlaskConical size={16} aria-hidden /> {polling ? 'Testando…' : 'Testar no console'}</BusyButton>
+      {game.steps.length > 0 && <BusyButton key="delete" busy={sending === 'delete'} busyLabel="Excluindo…" className="btn danger" disabled={busy} onClick={() => void act('delete', async () => {
         await del(`${base}/launch-scripts/${game.game_id}`); await onSaved(); onClose();
-      }, 'Roteiro excluído.')}>Excluir roteiro</button>}
+      }, 'Roteiro excluído.')}>Excluir roteiro</BusyButton>}
     </div>
   </div>;
 }
