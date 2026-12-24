@@ -320,6 +320,12 @@ def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 
                 code = row['title_id'] or ''
                 if ls.TITLE_RE.fullmatch(code) and (console['platform_code'] == 'PS4' or code[:4] in ('PPSA', 'CUSA')):
                     payload['title_id'] = code
+        # PS5 reconhece pelo código; nome na tela só quando nenhuma fonte conhece o código (card 520).
+        if console['platform_code'] == 'PS5' and recognition_token is None and 'title_id' not in payload:
+            from ..services import psapp_inventory
+            code = psapp_inventory.known_code(conn, console_id, game_id)
+            if code.startswith(('PPSA', 'CUSA')):
+                payload['title_id'] = code
     try:
         result = adapter.script_test(ref, {'id': str(game['id']), 'slug': f"detect-{game['slug']}", 'title': game['title'],
                                          'detect': True, **payload, 'start': start})

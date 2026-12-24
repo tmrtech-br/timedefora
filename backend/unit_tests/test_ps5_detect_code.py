@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from app.routers import launch_scripts as router
-from app.services import settings_store
+from app.services import psapp_inventory, settings_store
 
 
 @pytest.mark.parametrize('platform,version,material,code,wanted', [
@@ -29,6 +29,7 @@ def test_detect_sends_only_current_valid_code(monkeypatch, platform, version, ma
     monkeypatch.setattr(router, 'guard_profile', lambda *a: version)
     monkeypatch.setattr(router.ls, '_row', lambda *a: {'title_id': code, 'profile_version': material})
     monkeypatch.setattr(settings_store, 'get_settings', lambda *a: {'game_detect_max_tiles': 3})
+    monkeypatch.setattr(psapp_inventory, 'known_code', lambda *a: '')   # sem outra fonte de código
     router._detect('synthetic-console', 'synthetic-game', None)
     assert sent[0].get('title_id') == wanted
     assert sent[0]['max_tiles'] == 3 and sent[0]['detect'] is True
