@@ -166,7 +166,7 @@ for (const viewport of [{ width: 1400, height: 900 }, { width: 390, height: 844 
         await expect(other.getByRole('heading', { name: 'Sistema em manutenção' })).toBeVisible();
         await other.close();
         await page.screenshot({ path: testInfo.outputPath('mfa.png'), fullPage: true });
-        await page.getByLabel('Código', { exact: true }).fill('123456');
+        for (const [i, digit] of [...'123456'].entries()) await page.getByLabel(`Dígito ${i + 1} de 6`).fill(digit);
         await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
         if (enroll) {
           await expect(page.getByText('CODIGO-FICTICIO')).toBeVisible();
