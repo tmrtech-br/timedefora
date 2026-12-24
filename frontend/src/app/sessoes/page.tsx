@@ -16,6 +16,7 @@ import { ApiError, post } from '@/lib/api';
 import { toast } from '@/components/Toaster';
 import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, moneyWithCents, time } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
+import { BusyOverlay } from '@/components/busy/Busy';
 
 const UPCOMING = ['pending_payment', 'confirmed', 'active', 'needs_resolution'];   // mesmo recorte do scope=upcoming da API
 const initialFilters = { search: '', status: '', mode: '', from: '', to: '' };
@@ -62,6 +63,7 @@ function DetailsModal({ id, onClose }: { id: string; onClose: () => void }) {
 
 function Sessoes() {
   const res = useApi<Reservation[]>('/me/reservations', 10000);
+  const [leaving, setLeaving] = useState('');
   const [draft, setDraft] = useState(initialFilters);
   const [filters, setFilters] = useState(initialFilters);
   const [details, setDetails] = useState<string | null>(null);
@@ -82,9 +84,11 @@ function Sessoes() {
       title: 'Desistir desta reserva?', confirm: 'Desistir da reserva', danger: true, compact: true,
       message: <>A reserva <b>{r.code}</b> ({r.game.title}) será cancelada e o horário liberado. Se você já fez o Pix, volte e aguarde a confirmação.</>,
     });
-    if (!confirmed) return;
+    if (!confirmed || leaving) return;
+    setLeaving(r.id);
     try { await post(`/reservations/${r.id}/cancel`, { reason: 'Desistiu antes de pagar' }); toast('ok', 'Reserva provisória cancelada. O horário foi liberado.'); }
     catch (e) { toast('error', e instanceof ApiError ? e.message : 'Não foi possível cancelar.'); }
+    setLeaving('');
     res.reload();
   }
   const renderTable = (list: Reservation[]) => (
@@ -95,7 +99,8 @@ function Sessoes() {
               <td role="cell" data-label="Valor">{moneyWithCents(r.total_cents)}</td><td role="cell" data-label="Status"><StatusPill status={r.status} map={RESERVATION_STATUS} /></td>
               <td role="cell" className={table.actions}>{r.status === 'pending_payment' ? <div className={detailsStyles.actions}>
                 <Link className="btn primary" href={`/checkout/${r.id}`}>Pagar</Link>
-                <DropdownActions label={`Ações da reserva ${r.code}`} actions={[{ id: 'cancel', label: 'Desistir', execute: () => giveUp(r) }]} />
+                <DropdownActions label={`Ações da reserva ${r.code}`} actions={[{ id: 'cancel', label: leaving ? (leaving === r.id ? 'Cancelando…' : 'Desistir (aguarde o cancelamento)') : 'Desistir',
+                  disabled: Boolean(leaving), execute: () => giveUp(r) }]} />
               </div> : ['confirmed', 'active'].includes(r.status) ? <Link className="btn primary" href={`/sessoes/${r.id}`}>Sala de espera</Link>
                 : <DropdownActions label={`Ações da reserva ${r.code}`} actions={[{ id: 'details', label: 'Detalhes', execute: () => setDetails(r.id) }]} />}</td></tr>
 
@@ -139,6 +144,8 @@ function Sessoes() {
           <button type="button" className="btn" onClick={() => { setDraft(initialFilters); setFilters(initialFilters); }}>Limpar filtros</button>
         </div>
       </form>
+      <BusyOverlay active={!rows && !res.error} level={2} title="Minhas sessões" message="Buscando suas reservas…" />
+      <BusyOverlay active={Boolean(leaving)} level={2} title="Desistindo da reserva" message="Cancelando a reserva provisória…" />
       {!rows ? <Skeleton h={160} /> : !rows.length ? <Empty>Nenhuma reserva encontrada. <Link className="link-purple" href="/jogos">Ver catálogo</Link></Empty> : <>
         {upcoming.length > 0 && <section aria-labelledby="sessions-next"><h2 id="sessions-next">Próximas</h2>{renderTable(upcoming)}</section>}
         {past.length > 0 && <section aria-labelledby="sessions-past"><h2 id="sessions-past">Anteriores</h2>{renderTable(past)}</section>}

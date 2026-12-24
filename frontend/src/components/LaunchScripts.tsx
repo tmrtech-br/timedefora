@@ -479,6 +479,8 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
         {staff && gamePublished && <StatusPill status="p" map={{ p: 'Jogo publicado' }} tone="green" />}
       </div></div>
     {msg}
+    {!staff && detected && !game.detection_approved_at && !game.detection_submitted_at && <p className="small muted" style={{ margin: 0 }}>
+      <b>Não enviado à equipe:</b> use o botão de envio no quadro Publicação, acima. Com o console publicado, ele sai do ar até a aprovação.</p>}
     {game.detection_notes && !game.detection_approved_at && <div className="owner-review-notes">
       <span className="owner-review-notes-label">Equipe recusou o reconhecimento</span><p>{game.detection_notes}</p></div>}
     {staff && detected && !game.detection_approved_at && <div className="launch-review stack">
