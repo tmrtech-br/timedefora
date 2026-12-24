@@ -1429,8 +1429,8 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .owner-calendar-empty { display: inline-block; padding: 5px 8px; color: var(--muted); }
 
 /* Roteiros de abertura */
-.launch-steps { display: grid; gap: 8px; margin: 0; padding-left: 22px; }
-.launch-step { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
+.launch-steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0; padding-left: 22px; }
+.launch-step { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
 .launch-step-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .launch-step-fields select, .launch-step-fields input:not([type="number"]) { flex: 1 1 180px; min-width: 0; }
 .launch-inline { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
