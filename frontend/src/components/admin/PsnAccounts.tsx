@@ -1,6 +1,7 @@
 'use client';
 import SonyLoginForm from '@/components/SonyLoginForm';
 import { useEffect, useState, type ReactNode } from 'react';
+import { BusyOverlay } from '@/components/busy/Busy';
 import {
   AlertTriangle,
   Gamepad2,
@@ -84,7 +85,14 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
     }
   }
 
-  const startSonyLink = (label: string) => execute(label, async () => {
+  const [validating, setValidating] = useState<'link' | 'test' | null>(null);
+  const [validated, setValidated] = useState<'link' | 'test'>('test');   // texto do bloqueio enquanto ele some
+  const sony = (kind: 'link' | 'test', send: () => Promise<string>) => async () => {
+    setValidating(kind); setValidated(kind);
+    try { return await send(); } finally { setValidating(null); }
+  };
+
+  const startSonyLink = (label: string) => execute(label, sony('link', async () => {
     setLoginUrl(''); setRedirect('');
     if (account.status === 'disabled') {
       await patch(path, { status: 'pending' });
@@ -93,14 +101,14 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
     const response = await post<{ login_url: string }>(path + '/login/start');
     setLoginUrl(response.login_url);
     return 'Abra o login Sony e cole a URL completa de retorno para concluir o vínculo.';
-  });
+  }));
 
-  const testAuth = () => execute('Testar autenticação', async () => {
+  const testAuth = () => execute('Testar autenticação', sony('test', async () => {
     const response = await post<{ ok: boolean; message?: string }>(path + '/test');
     await onChange();
     if (!response.ok) throw new Error(response.message || 'A conta PSN não foi validada.');
     return response.message || 'Autenticação PSN validada.';
-  });
+  }));
 
   const confirmPs5SonyUnlink = () => execute('Desvincular Sony', async () => {
     const password = unlinkPassword;
@@ -127,7 +135,9 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
     return outcome.message;
   }, { closeUnlinkOnStart: false });
 
-  return <Modal title={`Ações da conta ${account.label}`} onClose={() => { if (!busy) onClose(); }} allowEscape>
+  return <>
+  <BusyOverlay active={validating !== null} level={3} title="Validando conta Sony" message={validated === 'link' ? 'Iniciando o login Sony…' : 'Testando a autenticação na Sony…'} stalledHref={null} stalledMessage="O pedido continua em andamento. Recarregue a página e confira antes de tentar de novo." />
+  <Modal title={`Ações da conta ${account.label}`} onClose={() => { if (!busy) onClose(); }} allowEscape>
     <div className="stack">
       <div className={styles.consoleBar}>
         <div className={styles.consolePicker}>
@@ -248,7 +258,8 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
         <h3>{result.label}</h3><div className={result.error ? 'err' : undefined}>{result.content}</div>
       </section>}
     </div>
-  </Modal>;
+  </Modal>
+  </>;
 }
 
 export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all' }: {
