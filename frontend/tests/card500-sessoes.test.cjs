@@ -26,9 +26,9 @@ test('L6: próximas em destaque, jogo como título', () => {
 
 test('L1 e L8: total e botão no topo do celular, capa em miniatura', () => {
   const css = read('app/checkout/[id]/checkout.module.css');
-  assert.match(css, /\.side \{ display: contents; \}/);
-  assert.match(css, /\.total \{ order: 2; \}/);
-  assert.match(css, /\.cover \{ width: 96px; height: 128px;/);
+  assert.match(css, /\.col \{ display: contents; \}/);
+  assert.match(css, /\.payCard \{ order: 1; \}/);
+  assert.match(css, /\.cover \{ width: 84px; height: 112px;/);
 });
 
 test('L5: sala de espera recolhe teste, conexão e cancelamento', () => {
