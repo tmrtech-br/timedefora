@@ -1014,7 +1014,8 @@ def review_state(console_id: UUID, p: Principal = Depends(enrolled_owner)):
         network = {**net, 'min_download_mbps': NETWORK_MIN_DOWNLOAD_MBPS, 'min_upload_mbps': NETWORK_MIN_UPLOAD_MBPS,
                    'passed': network_ok({'network_tested_at': net['tested_at'], 'network_download_mbps': net['download_mbps'],
                                          'network_upload_mbps': net['upload_mbps']})}
-        return jsonable({**c, 'missing': list(issues.values()), 'pending_windows': pending_windows,
+        return jsonable({**c, 'in_use': bool(c['is_published']) and _console_in_use(conn, console_id),
+                         'missing': list(issues.values()), 'pending_windows': pending_windows,
                          'network': network, 'detections': detections,
                          'publication_games': game_offerings.publication_games(conn, console_id, owner=True),
                          'tests_validated': tests_validated,
@@ -1108,11 +1109,32 @@ def save_network_test(console_id: UUID, body: NetworkTestIn, p: Principal = Depe
     return {'ok': passed, 'min_download_mbps': NETWORK_MIN_DOWNLOAD_MBPS, 'min_upload_mbps': NETWORK_MIN_UPLOAD_MBPS}
 
 
+# Janela de "começa em breve": o teto do preparo configurável (prep_lead_minutes vai de 1 a 60).
+IN_USE_LEAD = timedelta(minutes=60)
+IN_USE_MESSAGE = 'Há sessão ou reserva ativa neste console. Espere terminar para tirar do ar.'
+
+
+def _console_in_use(conn, console_id) -> bool:
+    """Card 518: sessão aberta, preparo em aberto ou reserva paga não encerrada que já começou ou começa em breve.
+    Vale para o aparelho físico (cadastros do mesmo console)."""
+    now = timeutil.now()
+    return bool(one(conn, '''select 1 where exists(select 1 from game_sessions
+            where console_id in (select public.physical_console_ids(%s)) and status in ('ready','active'))
+        or exists(select 1 from reservations r
+            where r.console_id in (select public.physical_console_ids(%s)) and r.status in ('confirmed','active')
+              and r.ends_at>%s and (r.starts_at<=%s or exists(select 1 from console_preparations p
+                  where p.reservation_id=r.id and p.status in ('pending','ready'))))''',
+        (console_id, console_id, now, now + IN_USE_LEAD)))
+
+
 @router.post('/consoles/{console_id}/unpublish')
 def owner_unpublish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx(p.user_id) as conn:
         owned_console(conn, console_id, p.user_id, allow_published=True)
+        # A escrita vem antes da checagem: trava a linha do console; a recusa desfaz a transação.
         conn.execute('update consoles set is_published=false, agent_capacity_released=true where id=%s', (console_id,))
+        if _console_in_use(conn, console_id):
+            raise conflict('console_in_use', IN_USE_MESSAGE)
         catalog_service.invalidate_after_commit(conn)
         audit_event(conn, 'owner.console_unpublished', 'consoles', console_id)
     return {'ok': True, 'message': 'Console fora do ar para novas reservas. As já pagas continuam valendo.'}
