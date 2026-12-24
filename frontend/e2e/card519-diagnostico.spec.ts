@@ -126,3 +126,17 @@ test('admin: o resultado fica aberto na mesma janela e fecha no botão', async (
   await dialog.getByRole('button', { name: 'Fechar', exact: true }).click();
   await expect(dialog).toHaveCount(0);
 });
+
+test('clique duplo em "Testar de novo" faz um pedido só', async ({ page }) => {
+  const { state, start, dialog } = await setup(page);
+  let posts = 0;
+  page.on('request', (request) => { if (request.method() === 'POST' && request.url().endsWith('/diagnostics')) posts += 1; });
+  await start.click();
+  await expect(dialog).toBeVisible();
+  state.run = { id: 'run', status: 'failed', results: [] };
+  await expect(dialog.getByText('Reprovado', { exact: true })).toBeVisible();
+  posts = 0;
+  await dialog.getByRole('button', { name: 'Testar de novo' }).dblclick();
+  await expect(dialog.getByText('Em andamento', { exact: true })).toBeVisible();
+  expect(posts).toBe(1);
+});
