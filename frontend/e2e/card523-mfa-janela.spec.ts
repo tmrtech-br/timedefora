@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 
 /** Card 523: o segundo fator abre numa janela por cima do vínculo do PlayStation App. */
-async function setup(page: Page, { enabled }: { enabled: boolean }) {
+async function setup(page: Page, { enabled, confirmDelay = 0 }: { enabled: boolean; confirmDelay?: number }) {
   const state = { enabled, verified: false, posts: [] as string[] };
-  await page.route('**/api/**', (route) => {
+  await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     const reply = (json: unknown) => route.fulfill({ json });
     if (route.request().method() === 'POST') state.posts.push(path);
@@ -22,7 +22,7 @@ async function setup(page: Page, { enabled }: { enabled: boolean }) {
     if (path.endsWith('/app-link/state')) return reply({ state: 'incomplete', revision: 1, notice: {} });
     if (path.endsWith('/app-link/identify')) return reply({ account_id: '1', online_id: 'JogadorTeste', revision: 1, identity_proof: 'b'.repeat(64), notice: { version: 'v1', hash: 'a'.repeat(64), text: 'Aviso.' } });
     if (path === '/api/me/mfa/setup') return reply({ secret: 'ABCDEFGH', otpauth_uri: 'otpauth://totp/x?secret=ABCDEFGH' });
-    if (path === '/api/me/mfa/confirm') { state.enabled = true; state.verified = true; return reply({ recovery_codes: ['CODIGO0001', 'CODIGO0002'] }); }
+    if (path === '/api/me/mfa/confirm') { await new Promise((done) => setTimeout(done, confirmDelay)); state.enabled = true; state.verified = true; return reply({ recovery_codes: ['CODIGO0001', 'CODIGO0002'] }); }
     if (path === '/api/auth/mfa/verify') { state.verified = true; return reply({ ok: true }); }
     return reply([]);
   });
@@ -45,7 +45,7 @@ async function fillAndSend(page: Page) {
 
 async function typeCode(dialog: ReturnType<Page['getByRole']>) {
   await dialog.getByRole('textbox').first().click();
-  await dialog.page().keyboard.type('123456', { delay: 80 });   // o campo avança de caixa no quadro seguinte
+  await dialog.page().keyboard.type('123456', { delay: 400 });   // o campo avança de caixa no quadro seguinte, lento na webkit sem tela
 }
 
 for (const [name, size] of [['390', { width: 390, height: 844 }], ['820', { width: 820, height: 1180 }], ['1440', { width: 1440, height: 900 }], ['deitado', { width: 844, height: 390 }]] as const) {
@@ -74,6 +74,38 @@ for (const [name, size] of [['390', { width: 390, height: 844 }], ['820', { widt
     expect(state.posts.filter((path) => path === '/api/me/mfa/confirm')).toHaveLength(1);
   });
 }
+
+async function confirmActivation(page: Page) {
+  await page.getByRole('button', { name: 'Ativar MFA' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Ativar autenticação em dois fatores' });
+  await dialog.getByRole('button', { name: 'Ativar autenticação em dois fatores' }).click();
+  await expect(dialog.getByText('ABCDEFGH')).toBeVisible();
+  await typeCode(dialog);
+  await dialog.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  return dialog;
+}
+
+async function insistOnEscape(page: Page) {
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Escape');
+}
+
+test('ativação em andamento: não há Fechar e Esc não fecha', async ({ page }) => {
+  await setup(page, { enabled: false, confirmDelay: 2000 });
+  const dialog = await confirmActivation(page);
+  await expect(dialog.getByRole('button', { name: 'Confirmando…' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Fechar', exact: true })).toHaveCount(0, { timeout: 500 });
+  await insistOnEscape(page);
+  await expect(dialog.getByText('CODIGO0001')).toBeVisible();
+});
+
+test('códigos na tela: Esc repetido não fecha', async ({ page }) => {
+  await setup(page, { enabled: false });
+  const dialog = await confirmActivation(page);
+  await expect(dialog.getByText('CODIGO0001')).toBeVisible();
+  await insistOnEscape(page);
+  await expect(dialog.getByText('CODIGO0001')).toBeVisible();
+  await expect(page.getByRole('dialog', { name: /Vincular PlayStation App/ })).toBeVisible();
+});
 
 test('com MFA: a janela pede só o código; Esc fecha só ela, sem salvar', async ({ page }) => {
   const state = await setup(page, { enabled: true });

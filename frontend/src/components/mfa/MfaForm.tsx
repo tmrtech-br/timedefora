@@ -8,7 +8,11 @@ import { canManageMfa, useAuth } from '@/lib/auth';
 import { BusyButton } from '@/components/busy/Busy';
 
 /** Ativação (QR e códigos de recuperação) ou confirmação do segundo fator; usado na página /mfa e na janela. */
-export default function MfaForm({ onDone, onRecoveryCodes }: { onDone: () => void; onRecoveryCodes?: () => void }) {
+export default function MfaForm({ onDone, onLockChange }: {
+  onDone: () => void;
+  /** `true` enquanto a ativação é confirmada e os códigos estão na tela: fechar agora os perderia. */
+  onLockChange?: (locked: boolean) => void;
+}) {
   const { me, refresh } = useAuth();
   const [code, setCode] = useState('');
   const [useRecovery, setUseRecovery] = useState(false);
@@ -24,9 +28,10 @@ export default function MfaForm({ onDone, onRecoveryCodes }: { onDone: () => voi
     setError(''); setSending(true);
     try {
       if (setupRequired) {
-        const result = await post<{ recovery_codes: string[] }>('/me/mfa/confirm', { code });
+        onLockChange?.(true);
+        const result = await post<{ recovery_codes: string[] }>('/me/mfa/confirm', { code })
+          .catch((err) => { onLockChange?.(false); throw err; });
         setRecovery(result.recovery_codes);
-        onRecoveryCodes?.();
         setEnrollment(undefined);
         setCode('');
         await refresh();
