@@ -170,6 +170,9 @@ export function Users() {
   const [draft, setDraft] = useState(filters);
   const { me } = useAuth();
   const list = usePaged<R>(`/admin/users?${new URLSearchParams(filters)}`, 100, 0, USERS_PAGE);
+  // "Filtrar" gira só na consulta que ele pediu, não na troca de página.
+  const [filtering, setFiltering] = useState(false);
+  if (filtering && !list.loading) setFiltering(false);
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
   const [confirmRole, roleConfirmDialog] = useConfirm();
@@ -239,6 +242,7 @@ export function Users() {
       <form className="card stack audit-filters" onSubmit={(e) => {
         e.preventDefault();
         if (filters.q !== draft.q || filters.role !== draft.role || filters.status !== draft.status) list.setData(null);
+        setFiltering(true);
         setFilters(draft);
       }}>
         <div className="audit-filter-grid">
@@ -250,7 +254,7 @@ export function Users() {
             <option value="">Todos</option>{Object.entries(USER_STATUS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></Field>
         </div>
-        <div className="row"><button className="btn primary">Filtrar</button><button type="button" className="btn" onClick={() => {
+        <div className="row"><BusyButton compact type="submit" className="btn primary" busy={filtering && list.loading} busyLabel="Filtrando…">Filtrar</BusyButton><button type="button" className="btn" onClick={() => {
           const empty = { q: '', role: '', status: '' };
           if (filters.q || filters.role || filters.status) list.setData(null);
           setDraft(empty); setFilters(empty);
@@ -403,6 +407,8 @@ export function Audit() {
   const [draft, setDraft] = useState(AUDIT_FILTERS);
   const [query, setQuery] = useState('');
   const list = usePaged<R>(`/admin/audit?limit=300${query}`, 300);
+  const [filtering, setFiltering] = useState(false);
+  if (filtering && !list.loading) setFiltering(false);
   const [exporting, setExporting] = useState(false);
   const reportOf = (rows: R[]) => ({ title: 'Auditoria', headers: ['Quando', 'Origem', 'Ação', 'Tabela', 'Registro', 'Ator', 'Campos', 'Motivo'],
     excelWidths: [132, 112, 210, 155, 223, 115, 305, 345],
@@ -440,6 +446,7 @@ export function Audit() {
         Object.entries(fields).forEach(([key, value]) => { if (value.trim()) params.set(key, value.trim()); });
         if (from) params.set('date_from', from + 'T00:00:00-03:00');
         if (to) params.set('date_to', new Date(Date.parse(to + 'T00:00:00-03:00') + 86400000).toISOString());
+        setFiltering(true);
         applyQuery(params.size ? '&' + params.toString() : '');
       }}>
         <div className="audit-filter-grid">
@@ -454,7 +461,7 @@ export function Audit() {
           <DateFilter label="Data inicial" value={draft.from} max={draft.to} onChange={(from) => setDraft({ ...draft, from })} />
           <DateFilter label="Data final" value={draft.to} min={draft.from} onChange={(to) => setDraft({ ...draft, to })} />
         </div>
-        <div className="row"><button className="btn primary">Filtrar</button><button className="btn" type="button" onClick={() => {
+        <div className="row"><BusyButton compact type="submit" className="btn primary" busy={filtering && list.loading} busyLabel="Filtrando…">Filtrar</BusyButton><button className="btn" type="button" onClick={() => {
           setDraft(AUDIT_FILTERS); applyQuery('');
         }}>Limpar filtros</button></div>
       </form>
