@@ -134,3 +134,23 @@ for (const [item, confirm, action] of [['Liberar', 'Liberar', 'release'], ['Reje
     await expect.poll(() => posts).toEqual([`/api/admin/streamers/commissions/h1/${action}`]);
   });
 }
+
+test('duas comissões em voo: as duas linhas seguem ocupadas', async ({ page }) => {
+  const posts: string[] = [];
+  const held = ['h1', 'h2'].map((id, index) => ({ id, streamer_name: 'Canal', reservation_code: `LP-${index + 1}`, game: 'Jogo', amount_cents: 100, hold_reason: 'Teste', version: 1 }));
+  await streamers(page, posts);
+  await page.route('**/api/admin/streamers/commissions/review', (route) => route.fulfill({ json: held }));
+  await page.reload();
+  for (const code of ['LP-1', 'LP-2']) {
+    await page.getByRole('button', { name: `Decidir comissão ${code}` }).click();
+    await page.getByRole('menuitem', { name: 'Liberar' }).click();
+    await page.getByLabel('Motivo').fill('teste automatizado');
+    await page.getByRole('dialog').getByRole('button', { name: 'Liberar', exact: true }).click();
+  }
+  for (const code of ['LP-1', 'LP-2']) {
+    const menu = page.getByRole('button', { name: `Decidir comissão ${code}` });
+    await expect(menu).toHaveAttribute('aria-busy', 'true', { timeout: 500 });
+    await expect(menu).toBeDisabled({ timeout: 500 });
+  }
+  await expect.poll(() => posts.length).toBe(2);
+});
