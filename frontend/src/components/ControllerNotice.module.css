@@ -24,10 +24,20 @@ a.tip:hover { border-color: var(--purple); }
   .art { display: none; }
   .body h2.title { font-size: 21px; }
   .tip { gap: 10px; padding: 10px 12px; }
-  .body .check label { min-height: 44px; }
   .actions { grid-template-columns: minmax(0, 1fr); }
 }
 /* 44 px de toque só no celular, em pé ou deitado. */
 @media (max-width: 700px), (max-height: 500px) {
   .actions button { min-height: 44px; }
+  .body .check label { min-height: 44px; }
+}
+/* Card 517: celular deitado. Os botões ficam no rodapé da janela e o resto rola por trás. */
+@media (max-height: 500px) {
+  .dialog:global(.modal-shell) { scroll-padding-bottom: 72px; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .art { display: none; }
+  .actions { position: sticky; bottom: -24px; z-index: 1; margin-bottom: -10px; padding-block: 10px; background: var(--panel); }
+}
+@media (max-width: 700px) and (max-height: 500px) {
+  .actions { bottom: -18px; }
 }
