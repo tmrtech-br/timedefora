@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CalendarClock, Gamepad2, Undo2 } from 'lucide-react';
 import { Alert } from '@/components/ui';
+import { BusyButton } from '@/components/busy/Busy';
 import { ApiError, get, post } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 
@@ -21,6 +22,7 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState('');
+  const [sending, setSending] = useState('');   // qual botão gira: 'refund' ou a sugestão de horário
   useEffect(() => {
     let active = true;
     get<Options>(`/reservations/${reservationId}/recovery`).then((value) => { if (active) setOpts(value); })
@@ -29,7 +31,7 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
   }, [reservationId]);
 
   async function reschedule(option: Suggestion) {
-    setBusy(true); setErr('');
+    setBusy(true); setSending(`${option.game_id}:${option.console_id}`); setErr('');
     try {
       const r = await post<{ reservation_id: string; code: string }>(`/reservations/${reservationId}/reschedule`, {
         game_id: option.game_id, console_id: option.console_id, expected_starts_at: option.starts_at });
@@ -41,18 +43,18 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
         try { setOpts(await get<Options>(`/reservations/${reservationId}/recovery`)); }
         catch { setErr('Não foi possível atualizar as sugestões. Recarregue a página para escolher novamente.'); }
       }
-      setBusy(false);
+      setBusy(false); setSending('');
     }
   }
   async function refund() {
-    setBusy(true); setErr('');
+    setBusy(true); setSending('refund'); setErr('');
     try {
       const r = await post<{ status: string; amount_cents: number }>(`/reservations/${reservationId}/platform-refund`);
       if (r.status === 'failed') { setErr('O estorno foi recusado. Você pode tentar novamente ou escolher remarcar.'); return; }
       setDone(r.status === 'completed' ? `Estorno de ${money(r.amount_cents)} enviado para o seu Pix. Pode levar alguns minutos para aparecer.`
         : 'Estorno solicitado. Nossa equipe vai concluir e você será avisado.');
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Não foi possível solicitar o estorno.'); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setSending(''); }
   }
 
   if (done) return <Alert kind="ok">{done}</Alert>;
@@ -68,12 +70,12 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
           Você pode solicitar o estorno abaixo.</Alert>}
         <div className="recovery-actions">
           {opts.suggestions.map((g, i) => (
-            <button key={`${g.game_id}:${g.console_id}`} className={`btn${i === 0 ? ' primary' : ''}`} disabled={busy} onClick={() => reschedule(g)}>
+            <BusyButton key={`${g.game_id}:${g.console_id}`} className={`btn${i === 0 ? ' primary' : ''}`} busy={sending === `${g.game_id}:${g.console_id}`} busyLabel="Remarcando…" disabled={busy} onClick={() => reschedule(g)}>
               {i === 0 ? <CalendarClock size={16} aria-hidden /> : <Gamepad2 size={16} aria-hidden />}
               <span>Remarcar {g.title}: {dateTime(g.starts_at)} ({opts.minutes} min, {g.console})</span>
-            </button>))}
-          {opts.refund_cents > 0 && <button className="btn" disabled={busy} onClick={refund}>
-            <Undo2 size={16} aria-hidden /><span>Receber estorno de {money(opts.refund_cents)} via Pix</span></button>}
+            </BusyButton>))}
+          {opts.refund_cents > 0 && <BusyButton className="btn" busy={sending === 'refund'} busyLabel="Solicitando estorno…" disabled={busy} onClick={refund}>
+            <Undo2 size={16} aria-hidden /><span>Receber estorno de {money(opts.refund_cents)} via Pix</span></BusyButton>}
         </div>
       </>}
     </section>

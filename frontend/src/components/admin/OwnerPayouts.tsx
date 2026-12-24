@@ -408,17 +408,15 @@ export default function OwnerPayouts() {
           </p>
           {decisionError && <Alert inline kind="error">{decisionError}</Alert>}
           <div className="row">
-            <button
+            <BusyButton
               type="submit"
               className={`btn ${decision.action === 'release' ? 'primary' : 'danger'}`}
+              busy={decisionBusy}
+              busyLabel="Confirmando…"
               disabled={decisionBusy || (decision.action === 'reject' && !confirmDefinitive)}
             >
-              {decisionBusy
-                ? 'Confirmando…'
-                : decision.action === 'release'
-                  ? 'Confirmar liberação'
-                  : 'Confirmar rejeição'}
-            </button>
+              {decision.action === 'release' ? 'Confirmar liberação' : 'Confirmar rejeição'}
+            </BusyButton>
             <button type="button" className="btn" disabled={decisionBusy} onClick={closeDecision}>Cancelar</button>
           </div>
         </form>
