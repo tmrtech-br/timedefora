@@ -6,6 +6,7 @@ import AdminHeader from './AdminHeader';
 import Coupons from './Coupons';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { BusyButton } from '@/components/busy/Busy';
 import PriceRule from './PriceRule';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { useSeesMoney } from '@/lib/useSeesMoney';
@@ -17,7 +18,7 @@ export default function Pricing() {
   const deletion = useDelete();
   const seesMoney = useSeesMoney();
   const [p, setP] = useState({ name: '', minutes: 10, price: '30', game_id: '', platform_code: '', is_promotion: false, local_start_time: '', local_end_time: '', valid_until: '' });
-  const { run, msg } = useAction();
+  const { run, msg, busy } = useAction();
   const pkgGame = games?.find((g) => g.id === p.game_id);
   return (
     <div className="stack">
@@ -35,7 +36,7 @@ export default function Pricing() {
         <Field label="Faixa horária fim"><input type="time" value={p.local_end_time} onChange={(e) => setP({ ...p, local_end_time: e.target.value })} /></Field>
         <Switch className="field-switch" label="Promoção" checked={p.is_promotion} onChange={(is_promotion) => setP({ ...p, is_promotion })} /></div>
         <div className="pricing-validity"><DateTimeField label="Válido até (opcional)" min={nowLocalInput()} value={p.valid_until} onChange={(valid_until) => setP({ ...p, valid_until })} /></div>
-        <button className="btn primary" onClick={() => run(async () => {
+        <BusyButton shared className="btn primary" busy={busy} busyLabel="Criando…" disabled={busy} onClick={() => run(async () => {
           const price = Number(p.price.replace(',', '.'));
           need(p.name.trim().length >= 2, 'Informe o nome do pacote (mínimo 2 caracteres).');
           need(Number.isInteger(p.minutes) && p.minutes >= 10 && p.minutes <= 480, 'Minutos devem estar entre 10 e 480.');
@@ -47,7 +48,7 @@ export default function Pricing() {
           need(!p.local_start_time === !p.local_end_time, 'Preencha início e fim da faixa horária (ou deixe os dois vazios).');
           await post('/admin/packages', { name: p.name, minutes: p.minutes, price_cents: Math.round(price * 100),
           game_id: p.game_id || null, platform_code: p.platform_code || null, is_promotion: p.is_promotion, local_start_time: p.local_start_time || null, local_end_time: p.local_end_time || null,
-          valid_until: fromLocalInput(p.valid_until) }); pk.reload(); close(); }, 'Pacote criado.')}>Criar</button></>}</NewRecord>
+          valid_until: fromLocalInput(p.valid_until) }); pk.reload(); close(); }, 'Pacote criado.')}>Criar</BusyButton></>}</NewRecord>
         <DataTable limit={5} rows={pk.data} error={pk.error?.message} cols={[['Nome', (r) => String(r.name)], ['Minutos', (r) => String(r.minutes)], ...(seesMoney ? [['Preço', (r: Record<string, unknown>) => money(Number(r.price_cents))] as [string, (r: Record<string, unknown>) => React.ReactNode]] : []),
           ['Escopo', (r) => [r.game_title, r.console_name, r.platform_code].filter(Boolean).join(' · ') || 'geral'], ['Faixa', (r) => (r.local_start_time ? `${r.local_start_time}–${r.local_end_time}` : '—')],
           ['Ativo', (r) => r.active ? 'ativo' : 'inativo'],
