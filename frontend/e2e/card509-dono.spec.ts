@@ -133,3 +133,42 @@ for (const [width, height] of [[390, 844], [1440, 900]] as const) {
     await shot(page, `dono-duas-faixas-${width}`);
   });
 }
+
+type Box = { x: number; y: number; width: number; height: number };
+const overlaps = (a: Box, b: Box) => a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5;
+
+// Uma única ida ao navegador por largura: caixas dos controles, limite da linha e texto cortado.
+const measure = (page: Page) => page.locator('#reservar .booking-line').evaluate((line) => ({
+  line: line.getBoundingClientRect().toJSON() as Box,
+  boxes: [...line.querySelectorAll('.date-input, .booking-minutes input, .booking-chips .btn, .booking-line > .field input')]
+    .map((el) => el.getBoundingClientRect().toJSON() as Box),
+  cut: [...line.querySelectorAll('.booking-chips .btn')].some((el) => el.scrollWidth > el.clientWidth),
+}));
+
+test('1440px: campo curto, atalhos logo ao lado e cupom com largura própria na mesma linha', async ({ page }) => {
+  const fields = await open(page, 1440, 900);
+  const input = (await fields.getByRole('spinbutton', { name: /Quantidade de minutos/ }).boundingBox())!;
+  expect(input.width).toBeGreaterThanOrEqual(140);
+  expect(input.width).toBeLessThanOrEqual(160);
+  const chips = fields.getByRole('group', { name: 'Atalhos de duração' }).getByRole('button');
+  const first = (await chips.first().boundingBox())!;
+  expect(first.x - (input.x + input.width)).toBeLessThanOrEqual(10);
+  const coupon = await couponBox(page);
+  expect(coupon.width).toBeGreaterThanOrEqual(200);
+  expect(coupon.width).toBeLessThanOrEqual(260);
+  expect(Math.abs(coupon.y - input.y)).toBeLessThanOrEqual(1);
+});
+
+test('nenhuma largura sobrepõe ou corta campo e atalhos', async ({ page }) => {
+  test.slow();
+  await open(page, 1440, 900);
+  const bad: string[] = [];
+  for (let width = 320; width <= 2560; width += 10) {
+    await page.setViewportSize({ width, height: 900 });
+    const { line, boxes, cut } = await measure(page);
+    if (boxes.some((a, i) => boxes.slice(i + 1).some((b) => overlaps(a, b)))) bad.push(`${width}: sobreposição`);
+    if (boxes.some((b) => b.x < line.x - 0.5 || b.x + b.width > line.x + line.width + 0.5)) bad.push(`${width}: fora do cartão`);
+    if (cut) bad.push(`${width}: texto cortado`);
+  }
+  expect(bad).toEqual([]);
+});
