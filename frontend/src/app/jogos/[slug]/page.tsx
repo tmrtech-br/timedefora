@@ -251,14 +251,15 @@ export default function GamePage() {
     <Alert kind="error" inline>{safeErrorMessage(error)}</Alert>
     <button type="button" className="btn" onClick={reload}>Tentar novamente</button>
   </div>;
-  if (!g || g.slug !== slug && !!g.slug) return <div className="stack">
+  // Card 506: fora dos ramos e sempre na mesma posição, para não desmontar antes do mínimo de 500 ms.
+  const loading = <BusyOverlay active={!g || g.slug !== slug && !!g.slug} level={2} title="Disponibilidade" message="Carregando disponibilidade e fila…" />;
+  if (!g || g.slug !== slug && !!g.slug) return <>{loading}<div className="stack">
     {preview?.slug === slug && <section className="card stack">
       <h1 style={{ margin: 0 }}>{preview.title}</h1>
       {preview.short_description && <p className="small muted">{preview.short_description}</p>}
     </section>}
-    <BusyOverlay active={true} level={2} title="Disponibilidade" message="Carregando disponibilidade e fila…" />
     <div role="status" aria-label="Carregando disponibilidade"><Skeleton h={240} /></div>
-  </div>;
+  </div></>;
   const total = quote?.available ? quote.price_cents : byMinute && selectedMinutes > 0
     ? g.rate_cents_per_minute * selectedMinutes : undefined;
   const rate = total !== undefined && selectedMinutes > 0 ? total / selectedMinutes : undefined;
@@ -269,6 +270,8 @@ export default function GamePage() {
   const owners = [...new Set(g.availability.consoles.map((c) => c.owner_label?.trim()).filter((n): n is string => !!n))];
   const banner = g.banner_url && !failedArt.includes(g.banner_url) ? g.banner_url : null;
   return (
+    <>
+    {loading}
     <div className={`stack ${styles.page}`}>
       {error && <Alert kind="warn" inline>Reconectando… a disponibilidade pode estar desatualizada.</Alert>}
       {g.is_demo && <Alert kind="warn">Jogo de demonstração: console e pagamento <b>simulados</b>. Exploração comercial ainda não autorizada.</Alert>}
@@ -459,5 +462,6 @@ export default function GamePage() {
       </div>}
 
     </div>
+    </>
   );
 }
