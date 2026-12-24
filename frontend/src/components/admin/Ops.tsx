@@ -95,6 +95,7 @@ export function Reservations() {
   const onSort = Object.assign((next: GridSort) => setSort(next), { server: true });
   const crs = useApi<R[]>('/admin/cancellation-requests');
   const { run, msg } = useAction();
+  const [sending, setSending] = useState(false);
   const [ask, askDialog] = useAsk();
   const [resched, setResched] = useState<{ id: string; start: string; reason: string } | null>(null);
   return (
@@ -119,10 +120,13 @@ export function Reservations() {
         <div className="stack">
           <Field label="Novo horário"><input type="datetime-local" value={resched.start} onChange={(e) => setResched({ ...resched, start: e.target.value })} /></Field>
           <Field label="Justificativa"><input value={resched.reason} onChange={(e) => setResched({ ...resched, reason: e.target.value })} /></Field>
-          <div><button className="btn primary" onClick={() => run(async () => {
-            await post(`/admin/reservations/${resched.id}/reschedule`, { start_at: fromLocalInput(resched.start), reason: resched.reason });
-            setResched(null); list.reload();
-          }, 'Remarcada.')}>Remarcar</button></div>
+          <div><BusyButton busy={sending} busyLabel="Remarcando…" className="btn primary" disabled={sending} onClick={() => run(async () => {
+            setSending(true);
+            try {
+              await post(`/admin/reservations/${resched.id}/reschedule`, { start_at: fromLocalInput(resched.start), reason: resched.reason });
+              setResched(null); list.reload();
+            } finally { setSending(false); }
+          }, 'Remarcada.')}>Remarcar</BusyButton></div>
         </div>
       </Modal>}
       <section className="card" id="cancelamentos"><h2>Solicitações de cancelamento</h2>
@@ -213,6 +217,7 @@ export function Sessions() {
   const isSuper = !!me?.roles.includes('superadmin');
   const resolved = all.data ? all.data.filter((r) => r.resolved_at) : null;
   const { run, msg, busy } = useAction();
+  const [suggesting, setSuggesting] = useState('');
   const [ask, askDialog] = useAsk();
   const [i, setI] = useState({ description: '', kind: '', reservationId: '' });
   const [tried, setTried] = useState(false);
@@ -310,14 +315,17 @@ export function Sessions() {
           ['Solução aprovada', (r) => r.solution_guidance
             ? <span className="small incident-desc" style={{ display: 'block', maxWidth: 320 }}>{String(r.solution_guidance)}</span>
             : canPropose
-              ? <button type="button" className="btn sm btn-wrap" onClick={async () => {
+              ? <BusyButton compact busy={suggesting === String(r.id)} busyLabel="Enviando…" className="btn sm btn-wrap" disabled={suggesting !== ''} onClick={async () => {
                 const guidance = await ask({ title: `Sugerir solução para ${String(r.game_title || 'o jogo')}`, label: 'Orientação para a equipe', minLength: 5, confirm: 'Enviar para aprovação',
                   message: `Motivo: ${String(r.reason || '—')}${r.rule ? ` · Regra: ${String(r.rule)}` : ''}. A orientação só aparece nos próximos incidentes depois de aprovada por um superadministrador.` });
                 if (guidance) run(async () => {
-                  await post('/admin/incidents/solutions', { game_id: r.game_id, reason: r.reason, rule: r.rule || '', guidance });
-                  solutions.reload();
+                  setSuggesting(String(r.id));
+                  try {
+                    await post('/admin/incidents/solutions', { game_id: r.game_id, reason: r.reason, rule: r.rule || '', guidance });
+                    solutions.reload();
+                  } finally { setSuggesting(''); }
                 }, 'Solução enviada para aprovação.');
-              }}>Sugerir solução</button>
+              }}>Sugerir solução</BusyButton>
               : <span className="small muted">—</span>],
         ]} />
       </section>
@@ -396,6 +404,7 @@ export function Channels() {
   const [f, setF] = useState(EMPTY);
   const [editing, setEditing] = useState<string | null>(null);
   const { run, msg } = useAction();
+  const [saving, setSaving] = useState(false);
   function edit(r: R) {
     setF({ provider: String(r.provider || 'twitch'), channel_name: String(r.channel_name || ''), external_url: String(r.external_url || ''),
       console_id: String(r.console_id || ''), game_id: String(r.game_id || ''), privacy_mask_enabled: r.privacy_mask_enabled !== false, notes: String(r.notes || '') });
@@ -415,16 +424,19 @@ export function Channels() {
         <Field label="Jogo"><select value={f.game_id} onChange={(e) => setF({ ...f, game_id: e.target.value })}><option value="">—</option>{games?.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select></Field>
         <Switch className="field-switch" label="Máscara/corte de telas sensíveis ativo" checked={f.privacy_mask_enabled} onChange={(privacy_mask_enabled) => setF({ ...f, privacy_mask_enabled })} /></div>
         <Field label="Observações (opcional)"><input maxLength={500} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
-        <button className="btn primary" onClick={() => run(async () => {
+        <BusyButton busy={saving} busyLabel="Salvando…" className="btn primary" disabled={saving} onClick={() => run(async () => {
           need(Boolean(f.console_id || f.game_id), 'Escolha um console ou um jogo.');
           need(f.provider === 'external' ? /^https:\/\/\S+$/.test(f.external_url) : f.channel_name.trim().length > 0,
             f.provider === 'external' ? 'Informe uma URL começando com https://.' : 'Informe o nome do canal.');
           const body = { ...f, console_id: f.console_id || null, game_id: f.game_id || null,
             channel_name: f.provider === 'external' ? null : f.channel_name.trim(), external_url: f.provider === 'external' ? f.external_url.trim() : null };
-          if (editing) await patch(`/admin/channels/${editing}`, body);
-          else await post('/admin/channels', body);
+          setSaving(true);
+          try {
+            if (editing) await patch(`/admin/channels/${editing}`, body);
+            else await post('/admin/channels', body);
+          } finally { setSaving(false); }
           ch.reload(); close();
-        }, editing ? 'Transmissão atualizada.' : 'Canal cadastrado.')}>{editing ? 'Salvar alterações' : 'Cadastrar'}</button></>}</NewRecord>
+        }, editing ? 'Transmissão atualizada.' : 'Canal cadastrado.')}>{editing ? 'Salvar alterações' : 'Cadastrar'}</BusyButton></>}</NewRecord>
       <section className="card"><h2>Transmissões</h2><DataTable limit={5} rows={ch.data} error={ch.error?.message} cols={[['Plataforma', (r) => PROVIDER_LABEL[String(r.provider)] || String(r.provider)], ['Canal', (r) => String(r.channel_name || r.external_url)], ['Console / jogo', (r) => [r.console_name, r.game_title].filter(Boolean).join(' · ')],
         ['Aparece no site?', (r) => { const issues = (r.issues as string[]) || []; const shown = (r.shown_on as string[]) || [];
           return issues.length ? <div className="stack" style={{ gap: 4 }}>{shown.length > 0 && <span className="pill amber">parcial: {shown.join(', ')}</span>}
