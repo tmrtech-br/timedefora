@@ -143,3 +143,24 @@ for (const [width, height] of [[844, 390], [320, 568]] as const) {
     await shot(page, `aviso-baixo-${width}x${height}`);
   });
 }
+
+// Card 517: celular deitado não pode exigir rolagem para os botões; o interruptor tem 44 px de toque no celular.
+for (const [width, height] of [[390, 844], [844, 390], [820, 1180]] as const) {
+  test(`card 517 ${width}x${height}: botões à vista sem rolar e interruptor tocável`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    await expect(notice(page)).toBeVisible();
+    for (const name of ['Voltar', 'Entendi']) await expect(notice(page).getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+    await expect(notice(page).getByRole('heading', { name: TITLE })).toBeInViewport({ ratio: 1 });
+    const toggle = (await notice(page).getByText('Não mostrar este aviso de novo').locator('xpath=..').boundingBox())!;
+    if (width === 820) expect(toggle.height).toBeLessThan(44);   // fora do celular o tamanho não muda
+    else expect(toggle.height).toBeGreaterThanOrEqual(44);
+    // Rolando até o fim nada fica escondido atrás do rodapé.
+    await notice(page).evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    const last = (await notice(page).getByRole('switch', { name: 'Não mostrar este aviso de novo' }).boundingBox())!;
+    const actions = (await notice(page).getByRole('button', { name: 'Voltar' }).boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(actions.y);
+    await notice(page).evaluate((el) => { el.scrollTop = 0; });
+    await shot(page, `card517-${width}x${height}`);
+  });
+}
