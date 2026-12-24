@@ -325,7 +325,7 @@ function OpeningProgress({ job, title, platform, staff, busy, sending, locked, w
     : kind === 'test' ? `Abertura confirmada em ${total}` : `Concluído em ${total}`;
   const message = saved ? 'As próximas preparações abrem e confirmam este jogo sozinhas.'
     : running ? (!log.length ? 'Preparando o pedido para o agente.' : kind === 'test' ? 'Abrindo o jogo no console.' : 'Procurando o jogo no console.')
-    : startFailed ? 'Nada foi aberto no console.' : !result.ok ? 'O console foi deixado como o sistema encontrou.'
+    : startFailed ? 'Não foi possível iniciar. Tente de novo.' : !result.ok ? 'Não foi possível concluir. Confira o console.'
     : confirm ? 'Confira o print antes de salvar.' : d.title_id ? 'O console informou o código esperado.' : result.message;
   const success = saved ? (staff ? 'Falta aprovar o reconhecimento para publicar.' : 'Falta enviar para a equipe aprovar, no quadro Publicação.')
     : !running && result.ok && kind === 'test' ? 'O jogo abre pelo menu do console.' : '';

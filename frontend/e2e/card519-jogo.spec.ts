@@ -120,6 +120,7 @@ for (const flow of flows) {
     state.result = { ok: false, message: 'O jogo não abriu.', state: 'error', data: { step: 'aguardando o console abrir' } };
     await page.clock.runFor(3000);
     await expect(dialog.getByText('Não concluído', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('Não foi possível concluir. Confira o console.')).toBeVisible();
     await expect(dialog.getByRole('alert')).toContainText('O jogo não abriu.');
     const again = dialog.getByRole('button', { name: 'Testar de novo' });
     await expect(again).toBeDisabled();
