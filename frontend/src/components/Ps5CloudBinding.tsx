@@ -6,6 +6,7 @@ import { ApiError, del, post, put, safeErrorMessage } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
 import { dateTime } from '@/lib/format';
 import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 import {
   CLOUD_STATUS_LABEL,
   CLOUD_STATUS_TONE,
@@ -57,7 +58,9 @@ export default function Ps5CloudBinding({
   const [discovery, setDiscovery] = useState<{ context: string; onlineId: string | null; options: CloudOption[] }>();
   const [optionId, setOptionId] = useState('');
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
+  // Qual gravação está em curso (card 506): cada botão gira só na sua ação.
+  const [pending, setPending] = useState<'' | 'save' | 'remove'>('');
+  const saving = pending !== '';
   const [error, setError] = useState('');
   const [errorCode, setErrorCode] = useState('');
   const [okMsg, setOkMsg] = useState('');
@@ -157,7 +160,7 @@ export default function Ps5CloudBinding({
 
   async function save() {
     if (!optionId || saving || requiresSavedConnection) return;
-    setSaving(true);
+    setPending('save');
     setError('');
     setOkMsg('');
     try {
@@ -181,13 +184,13 @@ export default function Ps5CloudBinding({
           : 'Não foi possível salvar o vínculo Cloud. Consulte novamente e tente de novo.',
       );
     } finally {
-      setSaving(false);
+      setPending('');
     }
   }
 
   async function confirmRemove() {
     if (removeReason.trim().length < 5 || saving) return;
-    setSaving(true);
+    setPending('remove');
     setError('');
     setOkMsg('');
     try {
@@ -204,7 +207,7 @@ export default function Ps5CloudBinding({
           : 'Não foi possível remover o vínculo Cloud.',
       );
     } finally {
-      setSaving(false);
+      setPending('');
     }
   }
 
@@ -318,9 +321,9 @@ export default function Ps5CloudBinding({
       {!removing && errorView}
 
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <button type="button" className="btn" disabled={!canQuery} onClick={() => void discover()}>
-          {loading ? 'Consultando PS5 no PlayStation App…' : 'Consultar PS5 no PlayStation App'}
-        </button>
+        <BusyButton className="btn" busy={loading} busyLabel="Consultando PS5 no PlayStation App…" disabled={!canQuery} onClick={() => void discover()}>
+          Consultar PS5 no PlayStation App
+        </BusyButton>
         {hasBinding && (
           <button
             type="button"
@@ -377,19 +380,25 @@ export default function Ps5CloudBinding({
                 </Alert>
               )}
               <div>
-                <button
-                  type="button"
+                <BusyButton
                   className="btn primary"
+                  busy={pending === 'save'}
+                  busyLabel="Salvando vínculo Cloud…"
                   disabled={disabled || saving || requiresSavedConnection || !optionId}
                   onClick={() => void save()}
                 >
-                  {saving ? 'Salvando vínculo Cloud…' : 'Confirmar vínculo Cloud'}
-                </button>
+                  Confirmar vínculo Cloud
+                </BusyButton>
               </div>
             </>
           )}
         </div>
       )}
+
+      <BusyOverlay active={saving} level={3} stalledHref={null}
+        title={pending === 'remove' ? 'Removendo vínculo Cloud' : 'Salvando vínculo Cloud'}
+        message={pending === 'remove' ? 'Removendo o vínculo Cloud do PS5…' : 'Salvando o vínculo Cloud do PS5 no agente…'}
+        stalledMessage="O pedido continua em andamento. Recarregue a página e confira antes de tentar de novo." />
 
       {removing && (
         <Modal title="Remover vínculo Cloud do PS5" onClose={() => { if (!saving) setRemoving(false); }}>
@@ -408,14 +417,15 @@ export default function Ps5CloudBinding({
               />
             </Field>
             <div className="row">
-              <button
-                type="button"
+              <BusyButton
                 className="btn danger"
+                busy={pending === 'remove'}
+                busyLabel="Removendo…"
                 disabled={saving || removeReason.trim().length < 5}
                 onClick={() => void confirmRemove()}
               >
                 Confirmar remoção
-              </button>
+              </BusyButton>
               <button type="button" className="btn" disabled={saving} onClick={() => setRemoving(false)}>
                 Cancelar
               </button>
