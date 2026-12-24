@@ -48,6 +48,13 @@ const TEST_LABEL: Record<string, string> = { discover: 'Encontrar o console', pa
   video_audio: 'Imagem e áudio', controls: 'Controles', heartbeat: 'Agente', latency: 'Latência' };
 const RESULT_LABEL: Record<string, string> = { passed: '✓ Aprovado', failed: '✗ Falhou', inconclusive: '◌ Inconclusivo', not_available: '— Não se aplica' };
 
+/** Linha de apoio da etapa em execução. */
+const TEST_SUPPORT: Record<string, string> = {
+  connection: 'O agente usa a conta PSN vinculada para se conectar ao console.',
+  video_audio: 'O sistema captura a imagem da tela e verifica o áudio.',
+  controls: 'O sistema executa uma ação no console para verificar se o controle responde.',
+};
+
 /* ------------------------------------------------------------------ teste de internet */
 const SPEED = 'https://speed.cloudflare.com';
 const NET_WARMUP_MS = 1000;
@@ -311,8 +318,15 @@ function Diagnostics({ consoleId, onValidated, hasPendingConnection = false, pla
   const d = diag.data;
   const activeRun = d?.run && ['queued', 'running', 'cancelling'].includes(d.run.status) ? d.run : null;
   const v = d?.validation;
-  const tests = CONSOLE_TESTS.filter(([id]) => id !== 'psn_auth' || v?.network_route === 'internet_psn' || activeRun?.results.some((result) => result.test_type === id));
+  // A janela do teste acompanhado fica aberta com o resultado até a pessoa fechar.
+  const [watched, setWatched] = useState<string>();
+  useEffect(() => { if (activeRun?.id) setWatched(activeRun.id); }, [activeRun?.id]);
+  const shown = activeRun ?? (d?.run && d.run.id === watched ? d.run : null);
+  const tests = CONSOLE_TESTS.filter(([id]) => id !== 'psn_auth' || v?.network_route === 'internet_psn' || shown?.results.some((result) => result.test_type === id));
   const currentTest = tests.find(([id]) => !activeRun?.results.some((result) => result.test_type === id))?.[0];
+  const outcome = activeRun ? 'running' as const : shown?.status === 'cancelled' ? 'cancelled' as const
+    : shown?.status === 'failed' || shown?.error || shown?.results.some((result) => result.result === 'failed' && !result.blocked_by) ? 'failed' as const : 'passed' as const;
+  const start = () => run(async () => { await post(path); await diag.reload(); });
   // Só quando o console passa a ficar validado ou um diagnóstico termina (não a cada renderização).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (v?.validated_at) onValidated(); }, [v?.validated_at, d?.run?.finished_at]);
@@ -347,28 +361,27 @@ function Diagnostics({ consoleId, onValidated, hasPendingConnection = false, pla
         intro="Para o teste de conexão, o console precisa estar em uma destas duas situações. Escolha uma e siga o passo a passo."
         confirmLabel="Entendi, testar a conexão" />
     </div>
-    <div><button className="btn primary" disabled={busy || !!activeRun || !understood} aria-describedby={understood ? undefined : 'test-guide-note'} onClick={() => run(async () => {
-      await post(path); await diag.reload();
-    })}><RefreshCw size={16} aria-hidden /> {activeRun ? 'Testando…' : v?.validated_at && !hasPendingConnection ? 'Testar de novo' : 'Aplicar configuração e testar'}</button></div>
-    {activeRun && <ProgressModal
-      status={activeRun.status === 'cancelling' ? 'Cancelando diagnóstico…' : activeRun.status === 'running'
-        ? currentTest === 'connection' && v?.network_route === 'internet_psn' ? 'Aguardando a conexão com o console pela PSN. Isso pode levar alguns minutos.' : 'Executando diagnóstico…'
-        : 'Na fila de diagnósticos.'}
-      error={diag.error?.message}
-      guidance={<div className="card stack small">
-        <strong>Durante os testes, não mexa no console nem no controle.</strong>
-        <ul style={{ margin: 0, paddingLeft: 18 }}>
-          <li><strong>Conexão</strong> — O agente usa a conta PSN vinculada para se conectar ao console.</li>
-          <li><strong>Imagem e áudio</strong> — O sistema captura a imagem da tela e verifica o áudio.</li>
-          <li><strong>Controle</strong> — O sistema executa uma ação no console para verificar se o controle responde.</li>
-        </ul>
-      </div>}
+    <div><button className="btn primary" disabled={busy || !!activeRun || !understood} aria-describedby={understood ? undefined : 'test-guide-note'} onClick={start}><RefreshCw size={16} aria-hidden /> {activeRun ? 'Testando…' : v?.validated_at && !hasPendingConnection ? 'Testar de novo' : 'Aplicar configuração e testar'}</button></div>
+    {shown && <ProgressModal key={shown.id} outcome={outcome} psn={v?.network_route === 'internet_psn'}
+      status={outcome === 'passed' ? 'Todos os testes terminaram.' : outcome === 'failed' ? 'Um teste falhou e os que dependem dele não rodaram.' : outcome === 'cancelled' ? 'O teste foi cancelado.'
+        : shown.status === 'cancelling' ? 'Cancelando diagnóstico…' : shown.status === 'running'
+          ? currentTest === 'connection' && v?.network_route === 'internet_psn' ? 'Aguardando a conexão com o console pela PSN. Isso pode levar alguns minutos.' : 'Executando diagnóstico…'
+          : 'Na fila de diagnósticos.'}
+      error={diag.error?.message ?? shown.error ?? undefined}
       tests={tests.map(([id, label]) => {
-        const result = activeRun.results.find((item) => item.test_type === id);
-        return { id, label, state: result ? (result.blocked_by ? 'Não executado' : RESULT_LABEL[result.result] ?? result.result) :
-          activeRun.status === 'running' && id === currentTest ? 'Em execução' : 'Na fila' };
+        const result = shown.results.find((item) => item.test_type === id);
+        const running = !result && shown.status === 'running' && id === currentTest;
+        const pill = result ? (result.blocked_by ? 'Não executado' : RESULT_LABEL[result.result]?.replace(/^\S+\s/, '') ?? result.result)
+          : running ? 'Em execução' : activeRun ? 'Na fila' : 'Não executado';
+        const kind = result ? (result.blocked_by ? 'skip' as const : result.result === 'passed' ? (result.metrics?.close_warning ? 'warn' as const : 'ok' as const)
+          : result.result === 'failed' ? 'fail' as const : result.result === 'inconclusive' ? 'warn' as const : 'skip' as const)
+          : running ? 'run' as const : activeRun ? 'wait' as const : 'skip' as const;
+        return { id, label, pill, kind, detail: running ? TEST_SUPPORT[id] : result && !result.blocked_by && (result.result !== 'passed' || result.metrics?.close_warning) ? result.message : undefined };
       })}
-      onCancel={activeRun.can_cancel === false ? undefined : () => {
+      onClose={() => setWatched(undefined)}
+      retryDisabled={busy || !understood}
+      onRetry={() => void start()}
+      onCancel={!activeRun || activeRun.can_cancel === false ? undefined : () => {
         if (busy || activeRun.status === 'cancelling') return;
         void run(async () => {
           await post(`${path}/${activeRun.id}/cancel`);

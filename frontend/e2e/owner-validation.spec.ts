@@ -159,6 +159,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   await expect(progress.getByText('Em execução', { exact: true })).toBeVisible();
   await progress.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await expect(review.getByText('Diagnóstico cancelado.', { exact: true })).toBeVisible();
+  await progress.getByRole('button', { name: 'Fechar', exact: true }).click();   // card 519: o resultado fica na janela até fechar
 
   await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Disponibilidade' }).click();
   await expect(page.getByRole('heading', { name: 'Calendário do dia' })).toBeVisible();
