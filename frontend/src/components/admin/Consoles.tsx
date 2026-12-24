@@ -1164,18 +1164,18 @@ export default function Consoles({ registration = false }: { registration?: bool
           onChange={() => { if (detail) load(detail.id); list.reload(); }} onDelete={detail && !(detail.owner_user_id && detail.owner_active !== false) ? () => askDelete(detail) : undefined} />
       </Modal>}
       {delC && (
-        <Modal title="Excluir console" onClose={() => setDelC(null)}>
+        <Modal title="Excluir console" onClose={() => { if (!del_.busy) setDelC(null); }}>
           <div className="stack">
             <p style={{ margin: 0 }}>Excluir <b>{delC.name}</b>? Ele sai da operação e do painel; o histórico é mantido.</p>
             <Field label={`Digite o código do console para confirmar: ${delC.code}`}><input value={delTyped} onChange={(e) => setDelTyped(e.target.value.toUpperCase())} /></Field>
             <Field label="Motivo da exclusão" required><textarea maxLength={500} value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} /></Field>
             <div className="row"><BusyButton busy={del_.busy} busyLabel="Excluindo…" className="btn danger" disabled={del_.busy || delTyped !== delC.code || deleteReason.trim().length < 3} onClick={confirmDelete}>Excluir console</BusyButton>
-              <button className="btn" onClick={() => setDelC(null)}>Cancelar</button></div>
+              <button type="button" className="btn" disabled={del_.busy} onClick={() => setDelC(null)}>Cancelar</button></div>
             {del_.msg}
           </div>
         </Modal>)}
       {releaseC && (
-        <Modal title="Liberar console" onClose={() => setReleaseC(null)}>
+        <Modal title="Liberar console" onClose={() => { if (!release_.busy) setReleaseC(null); }}>
           <div className="stack">
             <p style={{ margin: 0 }}>Confirmar liberação de conexão e trava operacional de <b>{releaseC.name}</b> ({releaseC.code})? Só prossegue se não houver sessão de jogo em andamento e se o agente confirmar o encerramento.</p>
             <Field label="Motivo da liberação (10 a 500 caracteres)" required>
