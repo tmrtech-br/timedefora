@@ -81,15 +81,18 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
         </form>}</NewRecord></div>
       <DataTable rows={accounts} empty="Nenhuma conta PSN cadastrada."
         cols={[['Conta', (a) => a.label], ['ID PSN', (a) => a.online_id ?? '—'], ['Console', (a) => linkedTo(a.id) || '—'],
-          ['Conta Sony', (a) => off(a) && a.disabled_by_team ? <><StatusPill status={a.status} map={PSN_STATUS} tone="amber" /><div className="small muted">{TEAM_DISABLED}</div></>
+          // Card 504 x 511: "Desativada" tem coluna própria; as colunas de vínculo não repetem o estado nem o dão por concluído.
+          ['Status', (a) => off(a) ? <div style={{ minWidth: 120 }}><span className="pill amber">Desativada</span>
+            {a.disabled_by_team && <div className="small muted">{TEAM_DISABLED}</div>}</div> : <span className="pill green">Ativa</span>],
+          ['Conta Sony', (a) => off(a) ? '—'
             : elsewhere(a) && a.status === 'linked' && a.sony_tested ? <span className="pill amber">{NOT_HERE}</span> : <StatusPill status={a.status === 'linked' && !a.sony_tested ? 'untested' : a.status} map={{ ...PSN_STATUS, linked: 'Testada', untested: 'Falta testar' }}
             tone={a.status === 'linked' && a.sony_tested ? 'green' : 'amber'} />],
-          ...(appLinkOn ? [['PlayStation App', (a: PsnAccount) => off(a) ? <span className="pill amber">Desativada</span>
+          ...(appLinkOn ? [['PlayStation App', (a: PsnAccount) => off(a) ? '—'
             : elsewhere(a) && a.app_link_status === 'active' ? <span className="pill amber">{NOT_HERE}</span> : <><StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL}
             tone={a.app_link_status === 'active' ? 'green' : 'amber'} />
             {a.app_link_cleanup_pending && <div className="small muted">Limpeza no agente pendente</div>}
-            {a.app_link_status !== 'active' && !a.app_link_cleanup_pending && a.status !== 'disabled' && !!appLinkBlockReason(a) && <div className="small muted">{appLinkBlockReason(a)}</div>}</>] as [string, (a: PsnAccount) => React.ReactNode]] : []),
-          ...(isPs5 ? [['Consulta PS5', (a: PsnAccount) => off(a) ? <span className="pill amber">Desativada</span>
+            {a.app_link_status !== 'active' && !a.app_link_cleanup_pending && !!appLinkBlockReason(a) && <div className="small muted">{appLinkBlockReason(a)}</div>}</>] as [string, (a: PsnAccount) => React.ReactNode]] : []),
+          ...(isPs5 ? [['Consulta PS5', (a: PsnAccount) => off(a) ? '—'
             : <StatusPill status={a.ps5_queried && !elsewhere(a) ? 'ok' : 'pending'} map={{ ok: 'Concluída', pending: 'Pendente' }}
               tone={a.ps5_queried && !elsewhere(a) ? 'green' : 'amber'} />] as [string, (a: PsnAccount) => React.ReactNode]] : []),
           ['', (a) => <DropdownActions label={`Ações da conta ${a.label}`} disabled={busy} actions={[

@@ -46,8 +46,17 @@ test('proprietário: console novo não herda o concluído e conta desativada apa
   await expect(used).toContainText('Não usada aqui');
   await expect(used).not.toContainText('Concluída');
   const blocked = page.getByRole('row', { name: /Conta bloqueada/ });
-  await expect(blocked).toContainText('Desativada');
+  // Card 504 x 511: o estado aparece uma vez, na coluna Status; as colunas de vínculo ficam sem valor.
+  await expect(blocked.getByText('Desativada', { exact: true })).toHaveCount(1);
+  await expect(page.getByRole('columnheader', { name: 'Status', exact: true })).toBeVisible();
+  await expect(used.getByText('Ativa', { exact: true })).toHaveCount(1);
   await expect(blocked).not.toContainText('Vinculado');
+  await expect(blocked).not.toContainText('Concluída');
+  for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 820, height: 1180 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(size);
+    await expect(blocked.getByText('Desativada', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  }
   const select = page.getByRole('combobox', { name: /Conta PSN que o console vai usar/ });
   await expect(select.locator('option', { hasText: 'Conta bloqueada (desativada)' })).toBeDisabled();
   await shot(page, 'card511-proprietario');
