@@ -144,6 +144,18 @@ class Attempts:
                 app.store.delete(record_id)
             return {'ok': True}
 
+    def purge(self, record_id):
+        """Card 513: conta excluída/sem console. Apaga qualquer revisão guardada desta conta."""
+        app = self.factory(record_id)
+        with app._gate.lock:
+            with self.lock:
+                for key in list(self.pending):
+                    if key[0] == record_id:
+                        self._drop(key)
+            with app._vault_lock():
+                app.store.delete(record_id)      # já ausente também é remoção concluída
+            return {'ok': True, 'purged': True}
+
 
 class PrivateRoute(APIRoute):
     def get_route_handler(self):
@@ -246,6 +258,15 @@ def register(router, authorize, remote_vault, path=None, protector=None):
             return await run_in_threadpool(attempts.confirm, str(account_id), body)
         except Exception as error:
             return failed('confirm', error)
+
+    @router.post('/{account_id}/app-link/purge')
+    async def purge(account_id: UUID, request: Request):
+        if failure := authorize(request):
+            return failure
+        try:
+            return await run_in_threadpool(attempts.purge, str(account_id))
+        except Exception as error:
+            return failed('purge', error)
 
     @router.post('/{account_id}/app-link/revoke')
     async def remove(account_id: UUID, body: Remove, request: Request):

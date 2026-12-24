@@ -24,7 +24,7 @@ from .services.settings_store import get_settings, use_worker_settings_cache
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
 from .services.title_catalog import schedule_weekly_sync
 from .services.account_deletion import process_cleanup
-from .services import psapp_inventory
+from .services import psapp_cleanup, psapp_inventory
 
 log = logging.getLogger('locaplay.worker')
 LOCK_KEY = 815_2026
@@ -536,6 +536,10 @@ def tick() -> dict:
     psn_reconciled = _step(out, 'psn_operations_reconcile', _reconcile_psn_operations)
     if 'psn_operations_reconcile_error' not in out:
         out['psn_operations_reconciled'] = psn_reconciled
+    # Card 513: repete a remoção do token do PlayStation App até o agente confirmar.
+    removed = _step(out, 'psapp_token_cleanup', psapp_cleanup.run)
+    if 'psapp_token_cleanup_error' not in out:
+        out['psapp_tokens_removed'] = removed
     purged = _step(out, 'support_attachments_purge', support_attachments.purge_expired, n)
     if 'support_attachments_purge_error' not in out:
         out['support_attachments_purged'] = purged
