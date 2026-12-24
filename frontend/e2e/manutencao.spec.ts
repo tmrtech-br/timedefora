@@ -49,7 +49,7 @@ for (const device of ['Desktop Chrome', 'Pixel 7'] as const) {
 
       await page.goto('/mfa?proximo=/');
       await expect(page.getByRole('heading', { name: 'Verificação em duas etapas' })).toBeVisible();
-      await page.getByLabel('Código', { exact: true }).fill('123456');
+      for (const [i, digit] of [...'123456'].entries()) await page.getByLabel(`Dígito ${i + 1} de 6`).fill(digit);
       await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
       await expect(page).toHaveURL(/\/$/);
       await expect(page.getByRole('link', { name: 'Perfil de admin_teste' })).toBeVisible();
@@ -78,7 +78,7 @@ for (const device of ['Desktop Chrome', 'Pixel 7'] as const) {
       await page.goto('/');
       await page.getByRole('link', { name: 'Ativar autenticação em dois fatores' }).click();
       await page.getByRole('button', { name: 'Ativar autenticação em dois fatores' }).click();
-      await page.getByLabel('Código', { exact: true }).fill('123456');
+      for (const [i, digit] of [...'123456'].entries()) await page.getByLabel(`Dígito ${i + 1} de 6`).fill(digit);
       await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
       await expect(page.getByText('RECUPERACAO-TESTE')).toBeVisible();
       await page.getByRole('button', { name: 'Continuar', exact: true }).click();

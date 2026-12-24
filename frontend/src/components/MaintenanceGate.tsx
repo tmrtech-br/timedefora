@@ -72,8 +72,8 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
   const active = status?.state === 'active';
   const waiting = !authPage && !superadmin && !status && !unavailable;
   // Card 522: fora dos ramos e sempre na primeira posição, para não desmontar antes do mínimo de 500 ms.
-  // Na home quem segura a primeira pintura é o HomeLoading.
-  const loading = <BusyOverlay active={waiting && pathname !== '/'} level={2} title="Carregando" message="Verificando disponibilidade…" />;
+  // Vale também na home, por cima do HomeLoading (que mantém título e medidas da primeira pintura).
+  const loading = <BusyOverlay active={waiting} level={2} title="Carregando" message="Verificando disponibilidade…" />;
   // Não monte o AppShell nem as páginas antes da primeira resposta: isso expunha
   // navegação e disparava os efeitos das telas durante a manutenção.
   if (waiting) {
@@ -101,8 +101,9 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
         : 'Não foi possível conectar aos nossos servidores no momento. Nossa equipe já está atuando para restabelecer o acesso.');
     const formattedEnd = status?.ends_at ? maintenanceDate(status.ends_at) : '';
 
+    // Sem o `loading` aqui: o mínimo de 500 ms dele não pode cobrir a manutenção.
     return (
-      <>{loading}<main className={styles.viewport}>
+      <><main className={styles.viewport}>
         <section className={styles.card} aria-labelledby="maintenance-title">
           <header className={styles.header}>
             <div className={styles.brand}>

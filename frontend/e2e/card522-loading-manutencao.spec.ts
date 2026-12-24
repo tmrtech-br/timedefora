@@ -60,14 +60,29 @@ for (const width of [390, 1440]) {
   });
 }
 
-test('manutenção ativa continua aparecendo e o loading sai', async ({ page }) => {
-  const api = await mock(page, 'active');
-  await page.goto('/jogos');
-  await expectLoader(page);
-  api.release();
-  await expect(page.getByRole('heading', { name: 'Sistema em manutenção' })).toBeVisible();
-  await expect(card(page)).toHaveCount(0);
-});
+for (const width of [390, 820, 1440]) {
+  test(`home em ${width}px também mostra o loading novo`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const api = await mock(page);
+    await page.goto('/');
+    await expectLoader(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    api.release();
+    await expect(card(page)).toHaveCount(0);
+  });
+}
+
+for (const path of ['/jogos', '/']) {
+  test(`manutenção detectada em ${path} aparece na hora, sem o loading por cima`, async ({ page }) => {
+    const api = await mock(page, 'active');
+    await page.goto(path);
+    await expect(card(page)).toBeVisible();
+    api.release();
+    await expect(page.getByRole('heading', { name: 'Sistema em manutenção' })).toBeVisible();
+    // Sem repetição: o cartão não pode estar no mesmo quadro em que a manutenção apareceu.
+    expect(await card(page).count()).toBe(0);
+  });
+}
 
 test('resposta rápida não faz o loading piscar', async ({ page }) => {
   const api = await mock(page);
