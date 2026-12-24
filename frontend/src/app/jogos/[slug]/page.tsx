@@ -46,7 +46,7 @@ export default function GamePage() {
   );
   const [preview, setPreview] = useState<G>();
   useEffect(() => { setPreview(getGamePreview(slug)); }, [slug]);
-  const [minutes, setMinutes] = useState('');
+  const [chosenMinutes, setMinutes] = useState<string | null>(null);   // null = ainda não escolheu
   const [selectedMode, setMode] = useState<'queue' | 'scheduled' | null>(null);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -70,6 +70,8 @@ export default function GamePage() {
   const [confirmAdult, setConfirmAdult] = useState(false);
   const [reserving, setReserving] = useState(false);
   const [fullText, setFullText] = useState(false);
+  // Horário clicado: o fim entra na hora e é encurtado se o servidor disser que o tempo livre é menor.
+  const [pending, setPending] = useState<{ start: string; length: number } | null>(null);
   useEffect(() => { if (g) setFav(g.is_favorite); }, [g]);
   const now = useServerClock(g?.availability.server_time);
   const currentMinute = Math.ceil(now() / 60000) * 60000;
@@ -86,9 +88,10 @@ export default function GamePage() {
     ? Math.max(limit, window.end) : limit, 0) : 0;
   const startParameter = startLocal + ':00-03:00';
   const limitQuery = new URLSearchParams({ mode: 'scheduled', minutes: '10', start_at: startParameter, duration_limit: 'true' });
-  const limit = useApi<{ start_at: string; max_minutes: number }>(
+  const limit = useApi<{ start_at?: string; max_minutes?: number; message?: string }>(
     mode === 'scheduled' && assignmentEnd ? `/catalog/games/${slug}/quote?${limitQuery}` : null, 10000);
-  const limitReady = limit.data?.start_at === startParameter;
+  // Sem `start_at` o servidor respondeu só com o motivo (ex.: vendas pausadas): também é uma resposta.
+  const limitReady = Boolean(limit.data) && (!limit.data!.start_at || limit.data!.start_at === startParameter);
   const latestEnd = assignmentEnd && limitReady && limit.data!.max_minutes
     ? Math.min(assignmentEnd, todayEnd, startAt + limit.data!.max_minutes * 60000) : 0;
   const effectiveLatestEnd = latestEnd ? Math.min(latestEnd, todayEnd - 60000) : 0;
@@ -100,26 +103,73 @@ export default function GamePage() {
   const latestEndInput = effectiveLatestEnd ? localInput(effectiveLatestEnd) : '';
   const scheduledMinutes = startLocal && endLocal
     ? (Date.parse(endLocal + ':00-03:00') - Date.parse(startLocal + ':00-03:00')) / 60000 : 0;
-  const scheduledValid = validBookingMinutes(scheduledMinutes) && Boolean(earliestEndInput)
+  const scheduledInRange = validBookingMinutes(scheduledMinutes) && Boolean(earliestEndInput)
     && endDate === todayDate && endLocal >= earliestEndInput && endLocal <= latestEndInput;
+  // Sem tarifa por minuto da plataforma, o servidor só reserva as durações ofertadas (mesma regra do modo por minutos).
+  const offered = g?.rate_cents_per_minute ? [] : (g?.packages ?? []).map((p) => p.minutes);
+  const scheduledValid = scheduledInRange && (!offered.length || offered.includes(scheduledMinutes));
+  // Cabe o tempo pedido ou o maior que couber no intervalo livre (duração ofertada; com tarifa por minuto, de 5 em 5).
+  const free = pending?.start === startLocal && effectiveLatestEnd ? Math.floor((effectiveLatestEnd - startAt) / 60000) : 0;
+  const fitting = !free ? 0 : offered.length ? offered.filter((value) => value <= Math.min(pending!.length, free)).at(-1) ?? 0
+    : pending!.length <= free ? pending!.length : Math.floor(free / 5) * 5;
+  if (fitting >= MINIMUM_BOOKING_MINUTES) {
+    const end = localInput(startAt + fitting * 60000);
+    setEndDate(end.slice(0, 10)); setEndTime(end.slice(11)); setPending(null);
+  } else if (free && endTime) { setEndDate(''); setEndTime(''); }
+  const clock = (timestamp: number) => timestamp === todayEnd ? '23:59' : localInput(timestamp).slice(11);
+  // Períodos em que o console pode ser alugado hoje.
+  const rentable = [...windows].sort((a, b) => a.start - b.start).reduce<{ start: number; end: number }[]>((all, window) => {
+    const last = all.at(-1);
+    if (last && window.start <= last.end) last.end = Math.max(last.end, window.end); else all.push({ ...window });
+    return all;
+  }, []).map(({ start, end }) => `das ${clock(start)} às ${clock(end)}`).join(' e ');
+  const nextSlot = (g?.availability.consoles.flatMap((c) => c.now_status?.slots ?? []) ?? [])
+    .filter((slot) => Date.parse(slot) >= currentMinute).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  const knowsSlots = Boolean(g?.availability.consoles.length && g.availability.consoles.every((c) => c.now_status));
+  function durationProblem() {
+    if (scheduledMinutes < MINIMUM_BOOKING_MINUTES) return MINIMUM_DURATION_MESSAGE;
+    if (!scheduledInRange) return `Escolha um fim após o início e até ${dateTime(new Date(effectiveLatestEnd).toISOString())}.`;
+    const fits = offered.filter((value) => startAt + value * 60000 <= effectiveLatestEnd);
+    const lower = fits.filter((value) => value < scheduledMinutes).at(-1);
+    const upper = fits.find((value) => value > scheduledMinutes);
+    const times = [lower, upper].flatMap((value) => value ? [clock(startAt + value * 60000)] : []).join(' ou ');
+    if (!times) return 'Não há duração disponível a partir desse início: escolha outro horário.';
+    if (scheduledMinutes > Math.max(...offered)) return `A duração máxima é ${Math.max(...offered)} minutos: termine até ${times}.`;
+    const steps = [lower, upper].every((value) => !value || value % 5 === 0) && scheduledMinutes % 5 !== 0;
+    return `${steps ? 'A duração precisa ser de 5 em 5 minutos' : 'Duração indisponível'}: termine às ${times}.`;
+  }
   const activeQueueDate = queueDate || todayDate;
   const maximum = Math.max(0, ...(g?.availability.consoles.map((c) => c.queue_max_minutes || 0) ?? []));
   const packageMinutes = [...new Set(g?.availability.consoles.flatMap((c) => c.packages.filter((p) => p.fits && validBookingMinutes(p.minutes)).map((p) => p.minutes)) ?? [])].sort((a, b) => a - b);
   const hasQueueMax = Boolean(g?.availability.consoles.some((c) => c.queue_max_minutes !== undefined));
   const byMinute = Boolean(g?.rate_cents_per_minute && hasQueueMax);
-  const enteredMinutes = Number(minutes);
   // Card 509: sem tarifa por minuto da plataforma (console de proprietário ou pacotes), o servidor só
   // aceita as durações ofertadas; o campo é o mesmo, limitado a elas.
   const allowedMinutes = (value: number) => validBookingMinutes(value)
     && (byMinute ? value <= maximum : packageMinutes.includes(value));
+  // O campo abre com 10 (protótipo do dono) quando 10 pode ser reservado.
+  const minutes = chosenMinutes ?? (allowedMinutes(10) ? '10' : '');
+  const enteredMinutes = Number(minutes);
   const queueMinutesValid = allowedMinutes(enteredMinutes);
   const lowestMinutes = byMinute ? MINIMUM_BOOKING_MINUTES : packageMinutes[0] ?? MINIMUM_BOOKING_MINUTES;
   const highestMinutes = byMinute ? maximum : packageMinutes.at(-1) ?? 0;
-  const gaps = byMinute ? [] : packageMinutes.slice(1).map((value, i) => value - packageMinutes[i]);
-  const inSteps = gaps.length > 0 && Math.max(...gaps) === 5;
+  // Faixas seguidas de 5 em 5 (uma por proprietário); o mínimo ou o máximo de um deles pode ser um valor fora do passo.
+  const ranges = byMinute ? [] : packageMinutes.reduce<number[][]>((all, value) => {
+    const last = all.at(-1);
+    if (last && value - last.at(-1)! <= 5) last.push(value); else all.push([value]);
+    return all;
+  }, []);
+  const offStep = byMinute ? [] : packageMinutes.filter((value) => value % 5 !== 0);
+  const inSteps = ranges.length > 0 && offStep.length <= 3 && ranges.every((range) => range.filter((value) => value % 5 === 0).length >= 2);
+  const span = ranges.map((range) => `de ${range[0]} a ${range.at(-1)!.toLocaleString('pt-BR')}`).join(' ou ');
   const minutesHint = !highestMinutes ? '0 minutos disponíveis neste dia.'
-    : byMinute || inSteps ? `De ${lowestMinutes} a ${highestMinutes.toLocaleString('pt-BR')} minutos${inSteps ? ', de 5 em 5' : ''}.`
-      : `Disponíveis: ${packageMinutes.join(', ')} minutos.`;
+    : byMinute ? `De ${lowestMinutes} a ${highestMinutes.toLocaleString('pt-BR')} minutos.`
+      : inSteps ? `${span.replace('de', 'De')} minutos${offStep.length ? `: ${offStep.join(', ')} ou de 5 em 5` : ', de 5 em 5'}.`
+        : `Disponíveis: ${packageMinutes.join(', ')} minutos.`;
+  // As setas partem do primeiro múltiplo de 5, para não somar 5 a um mínimo como 12.
+  const stepBase = inSteps ? packageMinutes.find((value) => value % 5 === 0)! : lowestMinutes;
+  const minutesError = enteredMinutes < MINIMUM_BOOKING_MINUTES ? MINIMUM_DURATION_MESSAGE
+    : byMinute || !highestMinutes ? 'Informe uma quantidade inteira de minutos disponível.' : `Valor indisponível. ${minutesHint}`;
   const selectedMinutes = mode === 'queue' ? (queueMinutesValid ? enteredMinutes : 0) : mode === 'scheduled' && scheduledValid ? scheduledMinutes : 0;
   const quoteKey = mode && Number.isSafeInteger(selectedMinutes) && selectedMinutes > 0
     ? new URLSearchParams({
@@ -132,15 +182,21 @@ export default function GamePage() {
   useEffect(() => {
     if (!quoteKey) return;
     const controller = new AbortController();
+    const failed = () => setQuote({ key: quoteKey, value: { available: false, error: true, message: 'Não foi possível consultar o próximo horário disponível. Tente novamente.' } });
+    let deadline = 0;
     const timer = window.setTimeout(() => {
+      // Sem resposta, a tela não pode ficar em "consultando".
+      deadline = window.setTimeout(() => { controller.abort(); failed(); }, 15000);
       get<Quote>(`/catalog/games/${slug}/quote?${quoteKey}`, { signal: controller.signal }).then((value) => {
+        window.clearTimeout(deadline);
         if (!controller.signal.aborted) setQuote({ key: quoteKey, value });
       }).catch((e) => {
         if (controller.signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) return;
-        setQuote({ key: quoteKey, value: { available: false, error: true, message: 'Não foi possível consultar o próximo horário disponível. Tente novamente.' } });
+        window.clearTimeout(deadline);
+        failed();
       });
     }, 180);
-    return () => { controller.abort(); window.clearTimeout(timer); };
+    return () => { controller.abort(); window.clearTimeout(timer); window.clearTimeout(deadline); };
   }, [quoteKey, slug]);
   const quote = quoteResult?.key === quoteKey ? quoteResult?.value : undefined;
   const quoteLoading = Boolean(quoteKey) && !quote;
@@ -182,10 +238,12 @@ export default function GamePage() {
   }
   function chooseSlot(iso: string) {
     const start = localInput(Date.parse(iso));
-    const length = queueMinutesValid ? enteredMinutes : 30;
-    const end = localInput(Date.parse(iso) + length * 60000);
+    // Só leva o tempo que a pessoa escolheu: o 10 inicial do campo não encurta o horário clicado.
+    const length = chosenMinutes && queueMinutesValid ? enteredMinutes : 30;
     setStartDate(start.slice(0, 10)); setStartTime(start.slice(11));
+    const end = localInput(Date.parse(iso) + length * 60000);
     setEndDate(end.slice(0, 10)); setEndTime(end.slice(11));
+    setPending({ start, length });
     showForm('scheduled');
   }
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
@@ -285,11 +343,11 @@ export default function GamePage() {
           {mode === 'queue' && <fieldset className="stack booking-fields booking-queue" aria-label="Informar minutos">
                 <DateFilter label="Data" min={todayDate || undefined}
                   value={activeQueueDate}
-                  onChange={(date) => { setQueueDate(!date || date === todayDate ? '' : date); setMinutes(''); }} />
+                  onChange={(date) => { setQueueDate(!date || date === todayDate ? '' : date); setMinutes(null); }} />
                 <div className="booking-minutes">
                 <Field label="Quantidade de minutos" hint={minutesHint}
-                  error={mode === 'queue' && minutes && !queueMinutesValid ? (enteredMinutes < MINIMUM_BOOKING_MINUTES ? MINIMUM_DURATION_MESSAGE : 'Informe uma quantidade inteira de minutos disponível.') : undefined}>
-                  <input type="number" inputMode="numeric" min={lowestMinutes} max={highestMinutes} step={inSteps ? 5 : 1} disabled={!highestMinutes} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+                  error={mode === 'queue' && minutes && !queueMinutesValid ? minutesError : undefined}>
+                  <input type="number" inputMode="numeric" min={stepBase} max={highestMinutes} step={inSteps ? 5 : 1} disabled={!highestMinutes} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
                 </Field>
                 <div className="booking-chips" role="group" aria-label="Atalhos de duração">
                   {[10, 30, 60, 120].map((value) => <button key={value} type="button" className="btn sm" disabled={!allowedMinutes(value)}
@@ -304,28 +362,32 @@ export default function GamePage() {
                     disabled={!windows.length}
                     isDateDisabled={(day) => day !== todayDate || !windows.some(({ start, end }) => localInput(start).slice(0, 10) <= day
                       && localInput(Math.min(end, todayEnd - 60000) - MINIMUM_BOOKING_MINUTES * 60000).slice(0, 10) >= day)}
-                    value={startDate} onChange={(date) => { setStartDate(date); setEndDate(''); setEndTime(''); }} />
+                    value={startDate} onChange={(date) => { setStartDate(date); setEndDate(''); setEndTime(''); setPending(null); }} />
                   <label className="field">Hora inicial<input type="time" step={60} disabled={!startDate || !startWindows.length} min={firstTime?.startsWith(startDate) ? firstTime.slice(11) : undefined}
                     max={lastTime?.startsWith(startDate) ? lastTime.slice(11) : undefined} value={startTime}
-                    onChange={(e) => { setStartTime(e.target.value); setEndDate(''); setEndTime(''); }} /></label>
+                    onChange={(e) => { setStartTime(e.target.value); setEndDate(''); setEndTime(''); setPending(null); }} /></label>
                   <DateFilter label="Data final" min={earliestEndInput.slice(0, 10)} max={todayDate || undefined}
-                    disabled={!earliestEndInput} value={endDate} onChange={setEndDate} />
+                    disabled={!earliestEndInput} value={endDate} onChange={(date) => { setEndDate(date); setPending(null); }} />
                   <label className="field">Hora final<input type="time" step={60} disabled={!earliestEndInput || !endDate}
                     min={endDate && earliestEndInput.startsWith(endDate) ? earliestEndInput.slice(11) : undefined}
-                    max={endDate && latestEndInput.startsWith(endDate) ? latestEndInput.slice(11) : undefined} value={endTime} onChange={(e) => setEndTime(e.target.value)} /></label>
+                    max={endDate && latestEndInput.startsWith(endDate) ? latestEndInput.slice(11) : undefined} value={endTime} onChange={(e) => { setEndTime(e.target.value); setPending(null); }} /></label>
                 </div>
                 <p className="small dim">Horário de Brasília.</p>
                 {mode === 'scheduled' && !windows.length && <p className="small muted">0 minutos disponíveis neste dia.</p>}
-                {mode === 'scheduled' && startLocal && (!assignmentEnd || (limitReady && !latestEnd)) && <p className="small" role="status" style={{ color: '#ffb366' }}>
-                  {firstTime?.startsWith(startDate) && startTime < firstTime.slice(11)
-                    ? `Nesse dia o início precisa ser a partir de ${firstTime.slice(11)} (horário de Brasília).`
-                    : lastTime?.startsWith(startDate) && startTime > lastTime.slice(11)
-                      ? `Nesse dia o último início possível é ${lastTime.slice(11)}.`
-                      : 'Esse horário não está livre no console: escolha outro início.'}</p>}
-                {mode === 'scheduled' && assignmentEnd > 0 && !limitReady && <p className="small muted" role="status">
-                  {limit.error ? 'Não foi possível consultar a disponibilidade.' : 'Consultando o horário disponível…'}
-                </p>}
-                {mode === 'scheduled' && effectiveLatestEnd > 0 && endLocal && !scheduledValid && <p className="small muted" role="alert">{scheduledMinutes < MINIMUM_BOOKING_MINUTES ? MINIMUM_DURATION_MESSAGE : <>Escolha um fim após o início e até {dateTime(new Date(effectiveLatestEnd).toISOString())}.</>}</p>}
+                {mode === 'scheduled' && knowsSlots && (nextSlot
+                  ? <div className="booking-next small" role="status"><span>Próximo horário disponível hoje: <b>{clock(Date.parse(nextSlot))}</b></span>
+                    <button type="button" className="btn sm" onClick={() => chooseSlot(nextSlot)}>Usar esse horário</button></div>
+                  : <p className="small muted" role="status">Sem horário livre hoje.</p>)}
+                {mode === 'scheduled' && startLocal && windows.length > 0 && (!assignmentEnd || (limitReady && !earliestEndInput)) && <p className="small" role="status" style={{ color: '#ffb366' }}>
+                  {!assignmentEnd ? `Nesse dia o console pode ser alugado ${rentable} (horário de Brasília). O último início é ${lastTime?.slice(11)}.`
+                    : limit.data?.max_minutes === undefined && limit.data?.message ? limit.data.message
+                      : `Esse horário está ocupado no console. Nesse dia ele pode ser alugado ${rentable} (horário de Brasília).`}</p>}
+                {mode === 'scheduled' && assignmentEnd > 0 && !limitReady && (limit.error
+                  ? <div className="booking-next small" role="alert"><span>Não foi possível consultar a disponibilidade.</span>
+                    <button type="button" className="btn sm" onClick={() => void limit.reload()}>Tentar novamente</button></div>
+                  : <p className="small muted" role="status">Consultando o horário disponível…</p>)}
+                {mode === 'scheduled' && free > 0 && fitting < MINIMUM_BOOKING_MINUTES && <p className="small muted" role="status">Não há duração disponível a partir desse início: escolha outro horário.</p>}
+                {mode === 'scheduled' && effectiveLatestEnd > 0 && endLocal && !scheduledValid && <p className="small muted" role="alert">{durationProblem()}</p>}
           </fieldset>}
           {features?.coupons_enabled !== false && <Field label="Cupom (opcional)"><input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} maxLength={30} /></Field>}
           </div>

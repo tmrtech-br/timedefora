@@ -31,8 +31,8 @@ for (const [width, height] of SIZES) {
       expect(Math.abs(date.y - minutes.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(couponBox.y - date.y)).toBeLessThanOrEqual(1);
     }
-    // Card 509 (protótipo do dono): Data e Cupom nas laterais, do mesmo tamanho.
-    expect(Math.abs(date.width - couponBox.width)).toBeLessThanOrEqual(2);
+    // Card 509 (QA do dono): Data estreita.
+    expect(date.width).toBeLessThanOrEqual(152);
     // Atalhos de duração preenchem o campo.
     await fields.getByRole('button', { name: '30 min' }).click();
     await expect(fields.getByRole('spinbutton')).toHaveValue('30');
@@ -137,6 +137,9 @@ for (const [width, height] of SIZES) {
       await expect(page.getByRole('radio', { name: /Digitar início e fim/ })).toBeChecked();
       const chosen = new Date(STATES[state].slots[0]).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
       await expect(page.getByLabel('Hora inicial')).toHaveValue(chosen);
+      // Sem ter mexido no campo, o horário clicado reserva 30 minutos (o 10 que aparece é só o valor inicial).
+      const end = new Date(Date.parse(STATES[state].slots[0]) + 30 * 60000).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+      await expect(page.getByLabel('Hora final')).toHaveValue(end);
       await expect(slot).toHaveAttribute('aria-pressed', 'true');
       if (state === 'free') {
         await block.getByRole('button', { name: 'Agora' }).click();
@@ -205,10 +208,10 @@ for (const width of [320, 390, 690, 820, 1280, 1300, 1440]) {
   });
 }
 
-// Card 509 (protótipo do dono): Data | quantidade com os atalhos | Cupom, na mesma linha, laterais iguais.
+// Card 509: Data estreita | quantidade com os atalhos | Cupom, na mesma linha.
 for (const mode of ['minutos', 'pacotes'] as const) {
   for (const width of [690, 820, 1101, 1280, 1300, 1440, 1920]) {
-    test(`${width}px (${mode}): laterais iguais e quantidade no meio, na mesma linha`, async ({ page }) => {
+    test(`${width}px (${mode}): Data estreita e quantidade maior, na mesma linha`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       const consoles = game.availability.consoles.map((c) => ({ ...c, now_status: STATES.free, ...(mode === 'pacotes' ? { packages: [{ id: 'p10', name: '10 min', minutes: 10, price_cents: 1000, fits: true }] } : {}) }));
       await installMockApi(page, makeUserSession(), async ({ route, path }) => {
@@ -224,7 +227,8 @@ for (const mode of ['minutos', 'pacotes'] as const) {
       const block = (await fields.locator('.booking-minutes').boundingBox())!;
       expect(Math.abs(quantity.y - date.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(coupon.y - date.y)).toBeLessThanOrEqual(1);
-      expect(Math.abs(date.width - coupon.width)).toBeLessThanOrEqual(2);
+      expect(date.width).toBeLessThanOrEqual(152);
+      expect(block.width).toBeGreaterThan(date.width);
       expect(date.x + date.width).toBeLessThanOrEqual(block.x);
       expect(block.x + block.width).toBeLessThanOrEqual(coupon.x);
       expect(Math.abs(coupon.x + coupon.width - (line.x + line.width))).toBeLessThanOrEqual(1);
