@@ -98,7 +98,7 @@ export function useNewCoupon(onCreated: (row: Coupon) => void, streamerId?: stri
     <Field label="Valor" required error={shown.discount_value} hint={c.discount_type === 'percent' ? '1 a 100 (%)' : 'em centavos'}><DigitsInput value={String(c.discount_value || '')} onValue={(v) => setC({ ...c, discount_value: Number(v) })} /></Field>
   </div>
   <LimitFields form={c} onChange={setC} errors={shown} />
-  <button type="button" className="btn primary" disabled={creating.busy} aria-busy={creating.busy} onClick={() => create(close)}>{creating.busy ? 'Criando…' : 'Criar'}</button></>;
+  <BusyButton className="btn primary" busy={creating.busy} busyLabel="Criando…" disabled={creating.busy} onClick={() => create(close)}>Criar</BusyButton></>;
 
   return { form, clear: () => { setTried(false); creating.clear(); } };
 }

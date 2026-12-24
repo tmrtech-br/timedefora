@@ -11,6 +11,7 @@ import { useFeatures } from '@/lib/features';
 import AgentNotice from './AgentNotice';
 import PsnSecondaryAccountNotice from './PsnSecondaryAccountNotice';
 import { appLinkBlockReason } from './step2';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
 const PSN_STATUS: Record<string, string> = { pending: 'Login pendente', linked: 'Conectada', expired: 'Expirada', error: 'Com erro', disabled: 'Desativada' };
 
@@ -41,8 +42,12 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
   const elsewhere = (a: PsnAccount) => !!thisConsole && consoleAccount?.id !== a.id;
   const off = (a: PsnAccount) => a.status === 'disabled';
   const NOT_HERE = 'Não usada aqui';
-  const use = (accountId: string) => run(async () => { await put(`/owner/consoles/${current!.id}/connection`, { psn_account_id: accountId }); reloadConsoles(); },
-    current!.approved_at ? 'Troca de conta enviada para a validação da equipe.' : 'Conta vinculada ao console.');
+  const [connecting, setConnecting] = useState(false);
+  const use = (accountId: string) => run(async () => {
+    setConnecting(true);
+    try { await put(`/owner/consoles/${current!.id}/connection`, { psn_account_id: accountId }); reloadConsoles(); }
+    finally { setConnecting(false); }
+  }, current!.approved_at ? 'Troca de conta enviada para a validação da equipe.' : 'Conta vinculada ao console.');
   const reactivate = async (a: PsnAccount) => {
     if (!await confirm({ title: `Reativar a conta ${a.label}?`, confirm: 'Reativar',
       message: 'A conta volta a ficar disponível e você precisa fazer o login Sony de novo.' })) return;
@@ -53,6 +58,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
 
   return <section className="stack" id="psn">
     {msg}{deletion.dialog}{confirmDialog}
+    <BusyOverlay active={connecting} level={3} title="Salvando conexão" message="Salvando a conexão do console…" stalledHref={null} stalledMessage="O pedido continua em andamento. Recarregue a página e confira antes de tentar de novo." />
     <div className="card stack">
       <div className="spread"><h2 style={{ margin: 0 }}>Contas PSN</h2>
         <NewRecord title="Nova conta PSN" intro={(accept, cancel) => <PsnSecondaryAccountNotice onAccept={accept} onClose={cancel} />}>{(close) => <form className="stack" onSubmit={(e) => {
@@ -69,7 +75,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
           {!wizard && <Field label="Console PlayStation" help="Console em que esta conta PSN está logada.">
             <select required value={psnConsole} onChange={(e) => setPsnConsole(e.target.value)}>
               <option value="">Selecione</option>{playStations.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.platform_code}</option>)}</select></Field>}
-          <div className="row"><button className="btn primary" disabled={busy}>Cadastrar conta PSN</button>
+          <div className="row"><BusyButton shared busy={busy} busyLabel="Cadastrando…" type="submit" className="btn primary" disabled={busy}>Cadastrar conta PSN</BusyButton>
             {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
         </form>}</NewRecord></div>
       <DataTable rows={accounts} empty="Nenhuma conta PSN cadastrada."
@@ -119,7 +125,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
         {off(consoleAccount)
           ? <div className="row" style={{ gap: 8, alignItems: 'center' }}>
             <p className="small" role="status" style={{ margin: 0 }}>Esta conta está desativada. Reative para voltar a usá-la, ou escolha outra.</p>
-            <button type="button" className="btn sm primary" disabled={busy} onClick={() => void reactivate(consoleAccount)}>Reativar conta</button>
+            <BusyButton shared busy={busy} busyLabel="Reativando…" type="button" className="btn sm primary" disabled={busy} onClick={() => void reactivate(consoleAccount)}>Reativar conta</BusyButton>
           </div>
           : consoleAccount.status !== 'linked'
           ? <p className="small muted" style={{ margin: 0 }}>Abra “Vincular conta” na lista de contas e entre na conta Sony usada neste console.</p>

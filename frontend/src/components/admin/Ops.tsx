@@ -8,6 +8,7 @@ import DateFilter from '@/components/DateFilter';
 import { toast } from '@/components/Toaster';
 import { ApiError, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { BusyButton } from '@/components/busy/Busy';
 import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { useAuth } from '@/lib/auth';
 import { useSeesMoney } from '@/lib/useSeesMoney';
@@ -215,6 +216,7 @@ export function Sessions() {
   const [ask, askDialog] = useAsk();
   const [i, setI] = useState({ description: '', kind: '', reservationId: '' });
   const [tried, setTried] = useState(false);
+  const [registering, setRegistering] = useState(false);
   // Botão "Ver incidente" do popup (card 501): busca a lista de novo (quem já está na tela tem a antiga),
   // destaca a linha e rola até ela depois que as sessões, acima, carregarem.
   const wanted = useSearchParams()?.get('incidente');
@@ -261,10 +263,13 @@ export function Sessions() {
           setTried(true);
           if (!i.kind || !i.description.trim()) return;
           run(async () => {
-            await post('/admin/incidents', { description: i.description, kind: i.kind, reservation_id: i.reservationId || null });
-            setI({ description: '', kind: '', reservationId: '' });
-            setTried(false);
-            inc.reload();
+            setRegistering(true);
+            try {
+              await post('/admin/incidents', { description: i.description, kind: i.kind, reservation_id: i.reservationId || null });
+              setI({ description: '', kind: '', reservationId: '' });
+              setTried(false);
+              inc.reload();
+            } finally { setRegistering(false); }
           }, 'Incidente registrado.');
         }}>
           <Field label="Tipo de incidente" required error={tried && !i.kind ? 'Escolha o tipo do incidente.' : undefined}>
@@ -275,7 +280,7 @@ export function Sessions() {
           </select></Field>
           <div className="filter-wide"><Field label="Descrição do incidente" required error={tried && !i.description.trim() ? 'Descreva o que aconteceu.' : undefined}>
             <input value={i.description} onChange={(e) => setI({ ...i, description: e.target.value })} /></Field></div>
-          <button type="submit" className="btn btn-wrap" disabled={busy}>Registrar</button></FilterBar>
+          <BusyButton type="submit" className="btn btn-wrap" busy={registering} busyLabel="Registrando…" disabled={busy}>Registrar</BusyButton></FilterBar>
         <DataTable limit={5} rows={inc.data} error={inc.error?.message} empty="Nenhum incidente aberto." cols={[['Tipo', (r) => INCIDENT_LABEL[String(r.kind)] || String(r.kind)], ['Console', (r) => String(r.console_name || '—')], ['Descrição', (r) => <span className="incident-desc">{describe(r)}</span>],
           ['Desde', (r) => dateTime(String(r.started_at))], ['', (r) => <DropdownActions label={`Ações do incidente ${String(r.id)}`} actions={[
             { id: 'resolve', label: 'Resolver', execute: () => setRes({ id: String(r.id), label: String(r.description), compensation: 'none', notes: '', ownerRental: Boolean(r.owner_rental), fault: '', ownerCents: '' }) },
@@ -351,7 +356,7 @@ export function Sessions() {
             <Field label="Justificativa da decisão" required={res.ownerRental || res.compensation !== 'none'}>
               <textarea maxLength={1000} value={res.notes} onChange={(e) => setRes({ ...res, notes: e.target.value })} /></Field>
             <div className="row">
-              <button className={`btn ${res.compensation === 'refund' ? 'danger' : 'primary'}`} disabled={busy} onClick={async () => {
+              <BusyButton shared busy={busy} busyLabel="Salvando…" className={`btn ${res.compensation === 'refund' ? 'danger' : 'primary'}`} disabled={busy} onClick={async () => {
                 const ok = await run(async () => {
                   need(!res.ownerRental || res.fault, 'Informe a causa do incidente.');
                   need((!res.ownerRental && res.compensation === 'none') || res.notes.trim().length >= 5, 'Justifique a decisão (mínimo 5 caracteres).');
@@ -372,7 +377,7 @@ export function Sessions() {
                   inc.reload(); all.reload(); return true;
                 });
                 if (ok) { toast('ok', 'Incidente resolvido.'); setRes(null); }
-              }}>Resolver incidente</button>
+              }}>Resolver incidente</BusyButton>
               <button className="btn" onClick={() => setRes(null)}>Voltar</button>
             </div>
           </div>

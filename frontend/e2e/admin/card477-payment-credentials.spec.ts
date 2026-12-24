@@ -75,6 +75,10 @@ test.describe('Card 477: Credenciais do Mercado Pago em Parâmetros', () => {
         route.fulfill({ json: [] });
         return true;
       }
+      if (path === '/api/admin/settings/payment-account/pendencies') {
+        route.fulfill({ json: { items: [] } });
+        return true;
+      }
       if (path === '/api/admin/settings/payment-account' && method === 'GET') {
         route.fulfill({ json: current });
         return true;
@@ -128,6 +132,7 @@ test.describe('Card 477: Credenciais do Mercado Pago em Parâmetros', () => {
 
     await expect.poll(() => putPayloads.length).toBe(1);
     expect(putPayloads[0]).toEqual({
+      confirm_pending: false,
       environment: 'live',
       access_token: fakeToken,
       webhook_secret: fakeWebhook,
@@ -167,6 +172,10 @@ test.describe('Card 477: Credenciais do Mercado Pago em Parâmetros', () => {
       }
       if (path === '/api/admin/platforms' || path === '/api/admin/consoles') {
         route.fulfill({ json: [] });
+        return true;
+      }
+      if (path === '/api/admin/settings/payment-account/pendencies') {
+        route.fulfill({ json: { items: [] } });
         return true;
       }
       if (path === '/api/admin/settings/payment-account' && method === 'GET') {
@@ -219,6 +228,10 @@ test.describe('Card 477: Credenciais do Mercado Pago em Parâmetros', () => {
       }
       if (path === '/api/admin/platforms' || path === '/api/admin/consoles') {
         route.fulfill({ json: [] });
+        return true;
+      }
+      if (path === '/api/admin/settings/payment-account/pendencies') {
+        route.fulfill({ json: { items: [] } });
         return true;
       }
       if (path === '/api/admin/settings/payment-account' && method === 'GET') {

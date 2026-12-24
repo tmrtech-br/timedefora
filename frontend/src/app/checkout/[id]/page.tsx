@@ -10,7 +10,7 @@ import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/c
 import StatusPanel from '@/components/StatusPanel';
 import { DirectTestNotice, useDirectTest } from '@/components/DirectTest';
 import { useConfirm } from '@/components/admin/common';
-import { BusyOverlay } from '@/components/busy/Busy';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 import { Alert, ErrorBox, ModalShell, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
@@ -45,6 +45,7 @@ function Checkout() {
   }>(`/reservations/${id}`, 5000);
   const now = useServerClock(r?.server_time);
   const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [paying, setPaying] = useState<'pix' | 'card' | null>(null);
   const [err, setErr] = useState('');
   const [netStatus, setNetStatus] = useState<NetworkTestStatus>('idle');
@@ -108,12 +109,12 @@ function Checkout() {
       message: <>O horário de <b>{r!.game.title}</b> será liberado para outros jogadores. Se você já fez o Pix, volte e aguarde a confirmação.</>,
     });
     if (!confirmed) return;
-    setBusy(true); setErr('');
+    setBusy(true); setCancelling(true); setErr('');
     try {
       await post(`/reservations/${id}/cancel`, { reason: 'Desistiu no checkout' });
       router.push('/jogos');
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Não foi possível cancelar a reserva. Tente novamente.'); reload(); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setCancelling(false); }
   }
   // O teste roda sozinho ao abrir o checkout: fica montado na janela fechada, sem repetir a medição ao reabrir.
   const testWindow = (
@@ -195,7 +196,7 @@ function Checkout() {
                 {r.connection_policy && <> e dos <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>requisitos de conexão e pagamento</button></>}.
               </p>
             )}
-            {waiting && <button type="button" className={styles.cancel} disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</button>}
+            {waiting && <BusyButton className={styles.cancel} busy={cancelling} busyLabel="Cancelando…" disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</BusyButton>}
           </section>
           <p className={`small dim ${styles.note}`}><ShieldCheck size={14} aria-hidden />O pagamento {cardEnabled ? 'é processado' : 'por Pix é processado'} pelo Mercado Pago.{cardEnabled ? ' A timedefora não guarda os dados do seu cartão.' : ''} Fechar esta página não cancela um pagamento em andamento.</p>
         </div>

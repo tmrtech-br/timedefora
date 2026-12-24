@@ -291,3 +291,23 @@ def test_route_failure_logs_only_safe_reason(setup, monkeypatch, caplog):
     assert response.status_code == 503
     assert 'etapa=identify motivo=profile_http_404' in caplog.text
     assert not any(s in caplog.text for s in ('synthetic-npsso', 'derived-fake', 'refresh-fake'))
+
+
+def test_purge_removes_any_vault_revision_of_that_account_only(setup):
+    """Card 513: conta excluída apaga o token sem depender da revisão que o servidor conhece."""
+    app, attempts, ref, identity, clock = attempt(setup)
+    attempts.confirm('record', confirm(ref))
+    app.store.upsert('outra', 'PS App', access_token='fake', status='linked', vault_ref=str(uuid4()))
+    remote = setup[1].path.read_bytes()
+    assert attempts.purge('record') == {'ok': True, 'purged': True}
+    assert app.store.get('record') is None and app.store.get('outra') is not None
+    assert setup[1].path.read_bytes() == remote
+    assert attempts.purge('record') == {'ok': True, 'purged': True}   # repetição é concluída
+
+
+def test_purge_discards_pending_attempt(setup):
+    app, attempts, ref, identity, clock = attempt(setup)
+    attempts.purge('record')
+    with pytest.raises(_Failure):
+        attempts.confirm('record', confirm(ref))
+    assert app.store.get('record') is None

@@ -26,6 +26,10 @@ async function mockAdminApi(page: Page) {
     if (path.endsWith('/me/session')) {
       return route.fulfill({ json: { authenticated: true, user: ADMIN_USER } });
     }
+    // Este endpoint devolve um objeto, não uma lista.
+    if (path.includes('/admin/owner-reviews/agent-pending')) {
+      return route.fulfill({ json: { consoles: [], released_agents: 0 } });
+    }
     if (
       path.includes('/admin/owner-reviews')
       || path.includes('/admin/agents')

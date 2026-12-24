@@ -146,7 +146,8 @@ for (const vp of VIEWPORTS) {
         expect(await pill.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe('nowrap');
         expect((await pill.boundingBox())!.height).toBeLessThanOrEqual(30);
       }
-      if (vp.width > 700) {
+      // Só vale no layout de tabela: no tablet a lista vira cartões (card 503, A6), um campo por linha.
+      if (vp.name === 'desktop') {
         // A coluna não faz a linha crescer: PS5 com status tem a mesma altura com ou sem a célula.
         for (const name of ['PS5 Sala 01', 'PS5 Sala 02']) {
           const line = table.locator('tbody tr', { hasText: name });

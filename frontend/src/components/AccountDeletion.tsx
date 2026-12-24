@@ -5,6 +5,7 @@ import ImpedimentList, { type Impediment } from './ImpedimentList';
 import { ApiError, get, post } from '@/lib/api';
 import styles from './AccountDeletion.module.css';
 import settingsStyles from '../app/configuracoes/settings.module.css';
+import { BusyButton } from '@/components/busy/Busy';
 
 type Eligibility = { eligible: boolean; impediments: Impediment[]; has_password: boolean;
   mfa_required: boolean; retention_notice: string; protocol: string | null; owned_consoles?: string[] };
@@ -73,9 +74,9 @@ export default function AccountDeletion({ onDefinePassword }: { onDefinePassword
               <input autoComplete="one-time-code" maxLength={20} required value={code} disabled={busy} onChange={(e) => setCode(e.target.value)} />
             </Field>}
             <label className={`${settingsStyles.switchRow} ${styles.confirm}`}><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={confirmed} disabled={busy} required onChange={(e) => setConfirmed(e.target.checked)} /><span>Li o aviso de retenção e confirmo que desejo excluir minha conta.</span></label>
-            <button type="submit" className="btn danger" disabled={busy || !confirmed || !password || (data.mfa_required && !code)}>
-              {busy ? 'Enviando…' : data.impediments.length ? 'Registrar pedido para acompanhamento' : 'Confirmar exclusão e sair'}
-            </button>
+            <BusyButton type="submit" className="btn danger" busy={busy} busyLabel="Enviando…" disabled={busy || !confirmed || !password || (data.mfa_required && !code)}>
+              {data.impediments.length ? 'Registrar pedido para acompanhamento' : 'Confirmar exclusão e sair'}
+            </BusyButton>
           </>}
         </>}
         <button type="button" className="btn" disabled={busy} onClick={close}>Voltar ao perfil</button>

@@ -77,7 +77,7 @@ class PS5:
     def ocr(self, image):
         if image.size == (220, 40):
             return ['Jogos', 'Mídia']
-        if image.size == (600, 40):
+        if image.size in ((600, 40), (1200, 80)):
             return [self.name()]
         if self.kind == 'dialog':
             return ['O aplicativo será fechado', 'Confirmar', self.name()]

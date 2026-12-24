@@ -1,23 +1,34 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import LogoIcon from '@/components/LogoIcon';
 import { ModalShell } from '@/components/ui';
 import { useBusy } from './useBusy';
 import styles from './Busy.module.css';
 
+// Último botão `shared` clicado: numa tela em que várias ações dividem o mesmo "ocupado", só ele gira.
+let pressed = '';
+
 /**
  * Nível 1: giro no próprio botão. Aparece após 300 ms, fica ao menos 500 ms e trava o botão enquanto isso.
  * A largura não muda: o rótulo de espera já é reservado pelo CSS, sem entrar no texto da página.
  * `compact` é para botão só com ícone: o giro troca o ícone e o texto fica para leitor de tela.
  */
-export function BusyButton({ busy, busyLabel, compact = false, children, disabled, type = 'button', ...props }:
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; busyLabel: string; compact?: boolean }) {
-  const { visible } = useBusy(busy);
-  const working = busy || visible;
+export function BusyButton({ busy, busyLabel, compact = false, shared = false, children, disabled, type = 'button', onClick, ...props }:
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; busyLabel: string; compact?: boolean; shared?: boolean }) {
+  const id = useId();
+  const mine = busy && (!shared || pressed === id);
+  const { visible } = useBusy(mine);
+  // Terminada a ação, esquece o clique: uma ação seguinte de outro controle não gira este botão.
+  useEffect(() => {
+    if (!busy) return;
+    return () => { if (pressed === id) pressed = ''; };
+  }, [busy, id]);
+  const working = mine || visible;
   // Quem usa `aria-disabled` mantém o foco no botão de propósito; não sobrepor com `disabled`.
   return <button {...props} type={type} aria-busy={working || undefined}
+    onClick={(event) => { if (shared) pressed = id; onClick?.(event); }}
     disabled={disabled || (working && props['aria-disabled'] === undefined)}>
     <span className={styles.stack} data-reserve={compact ? undefined : busyLabel}>
       <span className={styles.idle} data-off={visible || undefined}>{children}</span>
@@ -57,17 +68,22 @@ export function BusyOverlay({ active, level, title, message, onCancel, onStalled
   }, [blocking]);
   const released = level === 3 && stalled;
   useEffect(() => { if (released) onStalled?.(); }, [released, onStalled]);
-  // Em tela cheia só o elemento em tela cheia é desenhado: o aviso de liberação vai para dentro dele.
+  // Em tela cheia só o elemento em tela cheia é desenhado, e uma janela aberta cobre o que está no `body`:
+  // o aviso de liberação vai para dentro de quem está por cima.
   const [host, setHost] = useState<Element | null>(null);
   useEffect(() => {
     if (!released) return;
     const follow = () => {
+      const open = document.querySelectorAll('dialog[open]');
       const full = document.fullscreenElement;
-      setHost(full && full !== document.documentElement ? full : document.body);
+      setHost(open[open.length - 1] ?? (full && full !== document.documentElement ? full : document.body));
     };
     follow();
+    // A janela pode fechar ou abrir depois da liberação.
+    const windows = new MutationObserver(follow);
+    windows.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
     document.addEventListener('fullscreenchange', follow);
-    return () => document.removeEventListener('fullscreenchange', follow);
+    return () => { windows.disconnect(); document.removeEventListener('fullscreenchange', follow); };
   }, [released]);
 
   if (!visible && level === 3) return null;

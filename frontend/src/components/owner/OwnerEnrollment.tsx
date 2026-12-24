@@ -9,6 +9,7 @@ import { ApiError, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { OWNER_RENTAL_ONLY_NOTICE } from './shared';
+import { BusyButton } from '@/components/busy/Busy';
 
 export type ProgramTerms = { id: string; version: string; title: string; body: string; published_at: string; sections: string[];
   text_hash?: string; notice?: { version: string; starts_at: string; active: boolean; title: string; body: string } | null;
@@ -112,7 +113,7 @@ function OwnerEnrollmentForm({ terms, onDone, onDecline, reaccept = false, onAcc
       </fieldset>
       {error && <Alert inline kind="error">{error}</Alert>}
       <div className="row">
-        <button className="btn primary" disabled={!all || !password || busy}><Sparkles size={16} aria-hidden />{busy ? 'Confirmando…' : reaccept ? 'Aceitar versão vigente e continuar' : 'Aceitar e liberar o portal'}</button>
+        <BusyButton shared busy={busy} busyLabel="Confirmando…" type="submit" className="btn primary" disabled={!all || !password || busy}><Sparkles size={16} aria-hidden />{reaccept ? 'Aceitar versão vigente e continuar' : 'Aceitar e liberar o portal'}</BusyButton>
         <Link className="btn" href="/alugue-seu-console">Ver como funciona</Link>
         {onDecline && <button className="btn" type="button" disabled={busy} onClick={onDecline}>Não aceitar agora</button>}
       </div>

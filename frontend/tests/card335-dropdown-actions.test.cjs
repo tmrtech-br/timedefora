@@ -54,6 +54,7 @@ function createRenderer() {
     document: { body: {}, addEventListener: () => {}, removeEventListener: () => {} },
     require(name) {
       if (name in imports) return imports[name];
+      if (name === '@/components/busy/Busy') return { BusyButton: 'button', BusyOverlay: () => null };
       if (name === 'next/link') return ({ children }) => children;
       throw new Error(`Import inesperado: ${name}`);
     },
@@ -239,6 +240,7 @@ function loadPeopleRoleHelpers() {
     '@/lib/permissionsLabels': { permissionLabel: (x) => x },
     '@/lib/adminLabels': { AUDIT_TABLES: {}, CHANNEL_LABEL: {}, DELIVERY_STATUS: {} },
     '@/components/ImpedimentList': { default: noop },
+    '@/components/busy/Busy': { BusyButton: 'button' },
     './common': {
       DataTable: noop,
       DropdownActions: noop,

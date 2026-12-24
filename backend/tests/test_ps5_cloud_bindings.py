@@ -9,7 +9,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from app.core import security
-from app.core.db import one, tx
+from app.core.db import insert, one, tx
 from app.core.errors import AppError
 from app.services import ps5_cloud, ps5_cloud_discovery, ps5_selection, psapp_flow, psapp_inventory, psapp_link
 from conftest import admin_api, enrollment_payload, login, make_user
@@ -121,6 +121,11 @@ def test_recreate_console_suggests_reconfirmation_only_for_same_hardware_never_b
     assert api.put(f'/admin/consoles/{cid}/ps5-cloud-binding', json={
         'account_id': str(aid), 'option_id': opts.json()['options'][0]['option_id'], 'confirmed': True,
     }).status_code == 200
+
+    # Card 513: excluir o ÚLTIMO console da conta revoga o PlayStation App; outro console a mantém em uso.
+    with tx() as conn:
+        insert(conn, 'consoles', {'code': 'PS5-KEEP', 'name': 'PS5 que mantem a conta', 'platform_id': plat,
+                                  'status': 'offline', 'owner_requested_psn_account_id': aid})
 
     # Exclui console -> trigger invalida o vínculo e libera unicidade GiST.
     assert api.delete(f'/admin/consoles/{cid}', json={'reason': 'Recriacao de teste'}).status_code == 200

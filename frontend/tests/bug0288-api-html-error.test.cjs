@@ -37,6 +37,7 @@ function loadModule(relPath, imports = {}) {
     require: (name) => {
       if (name in imports) return imports[name];
       if (name === 'react-dom') return { createPortal: (child) => child };
+      if (name === '@/components/busy/Busy') return { BusyOverlay: () => null };
       if (name === 'next/link') return (props) => jsx('a', props);
       throw new Error(`Import inesperado: ${name}`);
     },

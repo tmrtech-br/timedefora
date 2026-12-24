@@ -235,7 +235,7 @@ export default function OwnerPayouts() {
         <DateFilter label="Sessão a partir de" value={draft.date_from} max={draft.date_to || undefined} onChange={(date_from) => setDraft({ ...draft, date_from })} />
         <DateFilter label="Sessão até" value={draft.date_to} min={draft.date_from || undefined} onChange={(date_to) => setDraft({ ...draft, date_to })} />
         <div className="row">
-          <BusyButton className="btn primary" type="submit" busy={asked && list.loading} busyLabel="Filtrando…">Filtrar</BusyButton>
+          <BusyButton compact className="btn primary" type="submit" busy={asked && list.loading} busyLabel="Filtrando…">Filtrar</BusyButton>
           <button className="btn" type="button" onClick={() => { setDraft(DEFAULT_FILTERS); setFilters(DEFAULT_FILTERS); }}>Limpar filtros</button>
         </div>
       </form>
@@ -253,10 +253,10 @@ export default function OwnerPayouts() {
           <Field label="Link do comprovante (opcional)" hint="https://…"><input maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
           <Field label="Observação (opcional)"><input maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
           <div className="row">
-            <button className="btn primary" disabled={busy} onClick={() => run(async () => {
+            <BusyButton shared className="btn primary" busy={busy} busyLabel="Confirmando…" disabled={busy} onClick={() => run(async () => {
               await post(`/admin/owner-payouts/${paying.id}/mark-paid`, { proof_url: proof.trim() || null, notes });
               setPaying(null); list.reload();
-            }, 'Repasse marcado como pago. O proprietário foi avisado.')}>Confirmar pagamento</button>
+            }, 'Repasse marcado como pago. O proprietário foi avisado.')}>Confirmar pagamento</BusyButton>
             <button className="btn" onClick={() => setPaying(null)}>Cancelar</button>
           </div>
         </div>
@@ -408,17 +408,15 @@ export default function OwnerPayouts() {
           </p>
           {decisionError && <Alert inline kind="error">{decisionError}</Alert>}
           <div className="row">
-            <button
+            <BusyButton
               type="submit"
               className={`btn ${decision.action === 'release' ? 'primary' : 'danger'}`}
+              busy={decisionBusy}
+              busyLabel="Confirmando…"
               disabled={decisionBusy || (decision.action === 'reject' && !confirmDefinitive)}
             >
-              {decisionBusy
-                ? 'Confirmando…'
-                : decision.action === 'release'
-                  ? 'Confirmar liberação'
-                  : 'Confirmar rejeição'}
-            </button>
+              {decision.action === 'release' ? 'Confirmar liberação' : 'Confirmar rejeição'}
+            </BusyButton>
             <button type="button" className="btn" disabled={decisionBusy} onClick={closeDecision}>Cancelar</button>
           </div>
         </form>

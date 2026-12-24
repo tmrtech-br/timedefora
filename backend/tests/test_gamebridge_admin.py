@@ -338,6 +338,25 @@ def test_recusa_de_negocio_do_agente_nao_vira_erro_de_credencial(monkeypatch):
         assert ('credencial' in e.value.message) == (code == 'unauthorized')
 
 
+def test_script_test_espera_o_agente_aceitar_o_trabalho(monkeypatch):
+    """Card 520: o agente pode levar mais de 5 s para aceitar o reconhecimento (limpeza da conexão anterior)."""
+    import httpx
+
+    from app.gamebridge.agent_client import DirectRemotePlayAdapter
+    monkeypatch.setenv('AGENT_ENDPOINT_ALLOWLIST', '{"http://127.0.0.1:9":["127.0.0.1/32"]}')
+    ref = ConsoleRef('c', 'PS4', 'remote_play_direct', 'http://127.0.0.1:9', 'tok', settings={'network_route': 'lan'})
+    timeouts = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        timeouts.append(timeout)
+        return httpx.Response(200, json={'ok': False, 'message': 'Em andamento', 'state': 'connecting', 'data': {}})
+    monkeypatch.setattr(endpoint_http, 'post', fake_post)
+    adapter = DirectRemotePlayAdapter()
+    adapter.script_test(ref, {'id': 'g', 'detect': True})
+    adapter.script_status(ref)
+    assert timeouts[0] >= 20 and timeouts[1] == adapter.timeout
+
+
 def test_limpar_historico_de_testes_mantem_validacoes(freeze):
     freeze(at(1, 10))
     api, _ = admin_api()

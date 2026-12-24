@@ -491,10 +491,9 @@ function Player() {
   const screenCovered = coverWanted && !coverExpired;
 
   if (error) return <ErrorBox error={error} onRetry={reload} />;
-  if (!s) return <>
-    <BusyOverlay active={true} level={2} title="Abrindo o jogo" message="Carregando a sessão…" />
-    <Skeleton h={420} />
-  </>;
+  // Card 506: fora dos ramos e sempre na mesma posição, para não desmontar antes do mínimo de 500 ms.
+  const loading = <BusyOverlay active={!s} level={2} title="Abrindo o jogo" message="Carregando a sessão…" />;
+  if (!s) return <>{loading}<Skeleton h={420} /></>;
   const unavailableSince = (reconnecting ? s.console_connection?.since : null) || (profilePaused ? s.profile_unavailable_since : null);
   const left = sessionSecondsLeft(s.status, s.contract_ends_at, now(), unavailableSince);
   const ended = !['ready', 'active'].includes(s.status);
@@ -516,6 +515,8 @@ function Player() {
   }
 
   return (
+    <>
+    {loading}
     <div className="stack">
       <div ref={playHead} className="spread"><h1 style={{ margin: 0 }}>{s.game} <span className="small muted">· {s.console}</span></h1>
         <SessionClock secondsLeft={forcedLeft === null ? left : Math.min(left, forcedLeft)} ended={ended} forced={forcedLeft !== null} /></div>
@@ -704,6 +705,7 @@ function Player() {
       <BusyOverlay active={ending} level={3} title="Encerrando sessão" message="Encerrando a sessão e liberando o controle…"
         onStalled={() => setConfirmEnd(false)} />
     </div>
+    </>
   );
 }
 export default function Page() { return <RequireAuth><Player /></RequireAuth>; }

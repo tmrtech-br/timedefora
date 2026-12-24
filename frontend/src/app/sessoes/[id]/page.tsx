@@ -76,10 +76,9 @@ function Room() {
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
   // Card 500 (E1): tela de erro só sem dados; com dados, mantém tudo e avisa em linha.
   if (error && !r) return <ErrorBox error={error} onRetry={reload} />;
-  if (!r) return <>
-    <BusyOverlay active={true} level={2} title="Sua reserva" message="Carregando os dados da reserva…" />
-    <Skeleton h={300} />
-  </>;
+  // Card 506: fora dos ramos e sempre na mesma posição, para não desmontar antes do mínimo de 500 ms.
+  const loading = <BusyOverlay active={!r} level={2} title="Sua reserva" message="Carregando os dados da reserva…" />;
+  if (!r) return <>{loading}<Skeleton h={300} /></>;
   async function cancel() {
     if (cancelling) return;
     const isWithdrawal = requestKind === 'withdrawal';
@@ -151,7 +150,7 @@ function Room() {
       {msg && <Alert inline kind="ok">{msg}</Alert>}
     </div>
   ) : null;
-  if (ended && !endedWhileOpen) return <div className="stack">
+  if (ended && !endedWhileOpen) return <>{loading}<div className="stack">
     <PageHeader title="Detalhes da reserva" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
     {r.preparation?.message && <Alert inline kind="warn">{r.preparation.message}</Alert>}
     {(r.resolution_notes || r.cancel_reason) && <StatusPanel kind="warn" title={r.status === 'needs_resolution' ? 'Em análise pela equipe' : 'Motivo do encerramento'}>
@@ -165,7 +164,7 @@ function Room() {
     {confirmation}
     <div className="row"><Link className="btn" href="/sessoes">Voltar para sessões</Link><Link className="btn" href="/sessoes/historico">Histórico de sessões</Link>
       <Link className="btn primary" href={`/jogos/${r.game.slug}`}>{r.status === 'completed' ? 'Jogar de novo' : 'Reservar de novo'}</Link></div>
-  </div>;
+  </div></>;
   const startIn = (new Date(r.starts_at).getTime() - now()) / 1000;
   // O botão só libera com o console PRONTO (acordado e jogo aberto), informado pelo servidor; até lá a tela
   // mostra o andamento da preparação e o tempo do cliente ainda não começou.
@@ -235,6 +234,8 @@ function Room() {
     ? r.allocation_policy.replace(/([.!?])\s+/g, '$1\n').split(/\n+/).map((s) => s.trim()).filter(Boolean)
     : [];
   return (
+    <>
+    {loading}
     <div className="stack">
       <BusyOverlay active={joining} level={2} title="Abrindo a sessão" message="Entrando na sessão…" />
       <BusyOverlay active={cancelling} level={2} title="Sua reserva" message="Enviando o pedido de cancelamento…" />
@@ -344,6 +345,7 @@ function Room() {
         </div>
       </div>
     </div>
+    </>
   );
 }
 export default function Page() { return <RequireAuth><Room /></RequireAuth>; }

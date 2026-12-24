@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import one, tx, audit_event
 from ..core.context import actor_ip_var
 from ..core.errors import AppError, conflict, not_found
-from . import ps_app_link as authorization, psapp_link as data, psn_link_gates
+from . import ps_app_link as authorization, psapp_cleanup, psapp_link as data, psn_link_gates
 from .profile_policy import normalize_account
 from .settings_store import get_settings
 
@@ -165,7 +165,7 @@ def identify(p, account_id, body, *, owner_scope=False):
     with tx(p.user_id) as conn:
         binding = _grant(conn, p, account_id, token, 'link', owner_scope)
         row = _locked(conn, p, account_id, body.revision, owner_scope)
-        if row['state'] == 'active' or row['cleanup_pending']:
+        if row['state'] == 'active' or row['cleanup_pending'] or psapp_cleanup.pending(conn, account_id):
             raise conflict('psapp_relink', 'Revogue o vínculo anterior e aguarde a limpeza.')
         expected = one(conn, 'select account_id from psn_accounts where id=%s', (account_id,))['account_id']
         target = _transport(conn, account_id)
@@ -205,7 +205,7 @@ def confirm(p, account_id, body, *, owner_scope=False):
             raise conflict('psapp_identity', 'Confirme visualmente a identidade PlayStation.')
         if not hmac.compare_digest(body.identity_proof, _proof(p, account_id, token, body.revision, identity)):
             raise conflict('psapp_identity', 'Consulte novamente a identidade PlayStation.')
-        if old['state'] == 'active' or old['cleanup_pending']:
+        if old['state'] == 'active' or old['cleanup_pending'] or psapp_cleanup.pending(conn, account_id):
             raise conflict('psapp_relink', 'Revogue o vínculo anterior e aguarde a limpeza.')
         expected = one(conn, 'select account_id from psn_accounts where id=%s', (account_id,))['account_id']
         _identity({'account_id': body.account_id, 'online_id': body.online_id}, expected)

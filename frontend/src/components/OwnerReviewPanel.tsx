@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, CircleDashed, Download, Gauge, RefreshCw, Rocket, Send, ShieldCheck, Upload, Wifi, XCircle } from 'lucide-react';
 import { CONSOLE_TESTS, ProgressModal } from '@/components/admin/ProgressModal';
+import { BusyButton } from '@/components/busy/Busy';
 import { Alert, StatusPill } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { dateTime, duration, money } from '@/lib/format';
@@ -333,7 +334,7 @@ function Diagnostics({ consoleId, onValidated, hasPendingConnection = false, pla
       return <li key={t.test_type} className={state}>
         {state === 'passed' ? <CheckCircle2 size={18} aria-hidden /> : state === 'failed' ? <XCircle size={18} aria-hidden /> : <CircleDashed size={18} aria-hidden />}
         <div><b>{TEST_LABEL[t.test_type] ?? t.test_type}</b>
-          <span>{t.blocked_by ? 'Não executado' : t.in_progress ? 'Conexão ainda em tentativa' : RESULT_LABEL[t.result]?.replace(/^\S+\s/, '') ?? t.result}</span>
+          <span>{t.blocked_by ? 'Não executado' : t.in_progress ? 'Conexão ainda em tentativa' : t.result === 'passed' && t.metrics?.close_warning ? 'Aprovado com aviso' : RESULT_LABEL[t.result]?.replace(/^\S+\s/, '') ?? t.result}</span>
           {(t.result !== 'passed' || t.metrics?.close_warning) && t.message && <small>{t.message}</small>}</div>
       </li>;
     })}</ul>}
@@ -399,12 +400,19 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
     phase !== 'publish' ? `/owner/consoles/${consoleId}/connection-settings` : null, 15000);
   const { run, msg, busy } = useAction();
   const [waiting, setWaiting] = useState<{ message: string; seconds: number } | null>(null);
+  // Qual botão gira (card 506); o `busy` segue travando todos.
+  const [sending, setSending] = useState('');
+  const marked = async (key: string, send: () => Promise<void>) => {
+    setSending(key);
+    try { await send(); } finally { setSending(''); }
+  };
   useEffect(() => {
     if (!waiting || waiting.seconds <= 0) return;
     const timer = setTimeout(() => setWaiting({ ...waiting, seconds: waiting.seconds - 1 }), 1000);
     return () => clearTimeout(timer);
   }, [waiting]);
-  const publish = () => run(async () => {
+  // "Tentar novamente" some ao ser clicado: o giro fica no "Publicar para aluguel".
+  const publish = () => run(() => marked('publish', async () => {
     setWaiting(null);
     try {
       await post(`/owner/consoles/${consoleId}/publish`);
@@ -414,7 +422,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       return;
     }
     onPublished?.();
-  });
+  }));
   const [confirm, confirmDialog] = useConfirm();
   const r = review.data;
   const diag = useApi<DiagState>(phase !== 'review' && r?.approved_at ? `/owner/consoles/${consoleId}/diagnostics` : null, 15000);   // publicar exige testes ok
@@ -431,13 +439,13 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
     && cloudBinding.status !== 'unsupported' && cloudBinding.status !== 'active',
   );
   const cardStatus = r?.status === 'approved' && (!validated || !r.is_published) ? 'in_progress' : r?.status;
-  const act = (path: string, ok: string) => run(async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }, ok);
+  const act = (key: string, path: string, ok: string) => run(() => marked(key, async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }), ok);
   // Card 518: publicado, o envio só aparecia depois de "Tirar do ar" e nada explicava isso.
   const sendAndUnpublish = async () => {
     const action = 'Tirar do ar e enviar para aprovação';
     if (!await confirm({ title: `${action}?`, confirm: action,
       message: 'O console sai do catálogo e não recebe novas reservas até a equipe aprovar e você publicar de novo. As reservas já pagas continuam valendo.' })) return;
-    await run(async () => {
+    await run(() => marked('unsent', async () => {
       // Envia antes de tirar do ar: se o envio for recusado, o console continua publicado.
       await post(`/owner/consoles/${consoleId}/launch-scripts/submit`);
       try {
@@ -447,7 +455,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       } finally {
         review.reload(); onChange();
       }
-    }, 'Reconhecimento enviado e console fora do ar. Quando a equipe aprovar, publique de novo.');
+    }), 'Reconhecimento enviado e console fora do ar. Quando a equipe aprovar, publique de novo.');
   };
   const canPublish = validated && !pendingWindows && detectionsApproved && !!r?.network?.passed && !cloudRequiredPending && hasPix;
   const title = phase === 'review' ? 'Envio para aprovação' : phase === 'test' ? 'Testes do console' : 'Publicação';
@@ -471,8 +479,8 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
           <span>Você reconheceu jogos novos. Para a equipe aprovar, o console precisa sair do ar até a aprovação.</span>
           {!payout.loading && !payout.error && !hasPix && <span>Antes de enviar, cadastre sua chave Pix: os repasses são feitos por Pix.</span>}
           <div className="row">
-            <button type="button" className="btn primary" disabled={busy || !hasPix || r.in_use} onClick={() => void sendAndUnpublish()}>
-              <Send size={16} aria-hidden /> Tirar do ar e enviar para aprovação</button>
+            <BusyButton className="btn primary" busy={sending === 'unsent'} busyLabel="Enviando…" disabled={busy || !hasPix || r.in_use} onClick={() => void sendAndUnpublish()}>
+              <Send size={16} aria-hidden /> Tirar do ar e enviar para aprovação</BusyButton>
             {!payout.loading && !payout.error && !hasPix && <a className="btn" href="#recebimento">Cadastrar Pix</a>}
           </div>
         </div>
@@ -542,17 +550,17 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         {' '}Você pode publicar os demais jogos. Reservas existentes são mantidas.
       </Alert>}
       <div className="row">
-        {phase !== 'test' && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <button className="btn primary" disabled={busy || r.missing.length > 0}
-          onClick={() => act('submit', 'Enviado para análise. A equipe foi avisada.')}><Send size={16} aria-hidden /> Enviar para análise</button>}
-        {phase !== 'test' && r.status === 'submitted' && <button className="btn" disabled={busy} onClick={() => act('withdraw', 'Envio cancelado: você pode editar de novo.')}>Cancelar envio para editar</button>}
+        {phase !== 'test' && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <BusyButton className="btn primary" busy={sending === 'submit'} busyLabel="Enviando…" disabled={busy || r.missing.length > 0}
+          onClick={() => act('submit', 'submit', 'Enviado para análise. A equipe foi avisada.')}><Send size={16} aria-hidden /> Enviar para análise</BusyButton>}
+        {phase !== 'test' && r.status === 'submitted' && <BusyButton className="btn" busy={sending === 'withdraw'} busyLabel="Cancelando…" disabled={busy} onClick={() => act('withdraw', 'withdraw', 'Envio cancelado: você pode editar de novo.')}>Cancelar envio para editar</BusyButton>}
         {phase === 'publish' && r.approved_at && !r.is_published && det &&
-          <button className="btn primary" disabled={busy || !(hasPix && det.unsent > 0)}
-            title={!det.unsent ? (det.missing === det.total ? 'Reconheça pelo menos um jogo antes de enviar.' : 'Nenhum reconhecimento novo para enviar.') : hasPix ? undefined : 'Cadastre sua chave Pix antes de enviar.'} onClick={() => act('launch-scripts/submit', 'Reconhecimento enviado. A equipe vai conferir os prints.')}>
-            <Send size={16} aria-hidden /> Enviar reconhecimento para aprovação</button>}
-        {phase === 'publish' && r.approved_at && !r.is_published && <button className="btn orange" disabled={busy || !canPublish}
+          <BusyButton className="btn primary" busy={sending === 'recognition'} busyLabel="Enviando…" disabled={busy || !(hasPix && det.unsent > 0)}
+            title={!det.unsent ? (det.missing === det.total ? 'Reconheça pelo menos um jogo antes de enviar.' : 'Nenhum reconhecimento novo para enviar.') : hasPix ? undefined : 'Cadastre sua chave Pix antes de enviar.'} onClick={() => act('recognition', 'launch-scripts/submit', 'Reconhecimento enviado. A equipe vai conferir os prints.')}>
+            <Send size={16} aria-hidden /> Enviar reconhecimento para aprovação</BusyButton>}
+        {phase === 'publish' && r.approved_at && !r.is_published && <BusyButton className="btn orange" busy={sending === 'publish'} busyLabel="Publicando…" disabled={busy || !canPublish}
           title={canPublish ? undefined : 'Conclua os itens da lista acima'}
-          onClick={() => void publish()}><Rocket size={16} aria-hidden /> Publicar para aluguel</button>}
-        {phase === 'publish' && r.is_published && <button className="btn" disabled={busy || r.in_use} onClick={() => act('unpublish', 'Console fora do ar para novas reservas.')}>Tirar do ar</button>}
+          onClick={() => void publish()}><Rocket size={16} aria-hidden /> Publicar para aluguel</BusyButton>}
+        {phase === 'publish' && r.is_published && <BusyButton className="btn" busy={sending === 'unpublish'} busyLabel="Tirando do ar…" disabled={busy || r.in_use} onClick={() => act('unpublish', 'unpublish', 'Console fora do ar para novas reservas.')}>Tirar do ar</BusyButton>}
       </div>
       {phase === 'publish' && !r.is_published && waiting && (
         <Alert inline kind="warn">

@@ -173,7 +173,7 @@ function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: 
     <DateFilter label="Data do Pix" max={today} value={paidOn} onChange={setPaidOn} onProblem={setDateProblem} />
     <Field label="Link do comprovante (opcional)"><input type="url" maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
     <Field label="Observações (opcional)"><textarea rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-    <button type="button" className="btn primary" disabled={busy} aria-busy={busy} onClick={pay}>{busy ? 'Registrando…' : 'Marcar como pago'}</button>
+    <BusyButton className="btn primary" busy={busy} busyLabel="Registrando…" disabled={busy} onClick={pay}>Marcar como pago</BusyButton>
   </div></Modal>;
 }
 
@@ -255,6 +255,7 @@ export default function Streamers() {
   // Fica na tela (e não no menu) para a linha continuar ocupada mesmo se o filtro redesenhar a grade.
   const [sending, setSending] = useState<string[]>([]);
   const inFlight = useRef(new Set<string>());
+  const [deciding, setDeciding] = useState<string[]>([]);   // comissões sendo enviadas (pode haver mais de uma)
   const reload = () => { void all.reload(); void list.reload(); void held.reload(); };
   const done = (message: string) => { reload(); void page.run(async () => {}, message); };
 
@@ -278,10 +279,14 @@ export default function Streamers() {
   const decide = async (item: Held, action: 'release' | 'reject') => {
     const reason = await ask({ title: `${action === 'release' ? 'Liberar' : 'Rejeitar'} comissão de ${money(item.amount_cents)}?`, label: 'Motivo',
       message: `${item.streamer_name} · reserva ${item.reservation_code}. ${item.hold_reason ?? ''}`, danger: action === 'reject', confirm: action === 'release' ? 'Liberar' : 'Rejeitar' });
-    if (reason) await page.run(async () => {
-      await post(`/admin/streamers/commissions/${item.id}/${action}`, { reason, expected_version: item.version, idempotency_key: newKey() });
-      reload();
-    }, action === 'release' ? 'Comissão liberada.' : 'Comissão rejeitada.');
+    if (!reason) return;
+    setDeciding((ids) => [...ids, item.id]);
+    try {
+      await page.run(async () => {
+        await post(`/admin/streamers/commissions/${item.id}/${action}`, { reason, expected_version: item.version, idempotency_key: newKey() });
+        reload();
+      }, action === 'release' ? 'Comissão liberada.' : 'Comissão rejeitada.');
+    } finally { setDeciding((ids) => ids.filter((id) => id !== item.id)); }
   };
 
   const t = list.data?.totals;
@@ -330,7 +335,7 @@ export default function Streamers() {
         ['Reserva', (h) => <>{h.reservation_code}<div className="small muted">{h.game}</div></>],
         ['Valor', (h) => money(h.amount_cents)],
         ['Motivo', (h) => h.hold_reason ?? '—'],
-        ['', (h) => <DropdownActions label={`Decidir comissão ${h.reservation_code}`} actions={[
+        ['', (h) => <DropdownActions label={`Decidir comissão ${h.reservation_code}`} loading={deciding.includes(h.id)} loadingLabel="Salvando…" actions={[
           { id: 'release', label: 'Liberar', execute: () => { void decide(h, 'release'); } },
           { id: 'reject', label: 'Rejeitar', execute: () => { void decide(h, 'reject'); } },
         ]} />],
