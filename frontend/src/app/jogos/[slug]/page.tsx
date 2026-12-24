@@ -68,7 +68,7 @@ export default function GamePage() {
   const [favBusy, setFavBusy] = useState(false);
   const [failedArt, setFailedArt] = useState<string[]>([]);
   const [confirmAdult, setConfirmAdult] = useState(false);
-  const [reserving, setReserving] = useState(false);
+  const [reserving, setReserving] = useState<'queue' | 'scheduled' | null>(null);
   const [fullText, setFullText] = useState(false);
   // Horário clicado: o fim entra na hora e é encurtado se o servidor disser que o tempo livre é menor.
   const [pending, setPending] = useState<{ start: string; length: number } | null>(null);
@@ -206,7 +206,7 @@ export default function GamePage() {
     if (!mode || !quote?.available) return;
     if (!me) return router.push(`/entrar?proximo=/jogos/${slug}`);
     if (!me.email_verified) return router.push('/verificar-email');
-    setBusy(true); setReserving(true); setErr('');
+    setBusy(true); setReserving(mode); setErr('');
     try {
       const body: Record<string, unknown> = { game_id: g!.id, minutes: selectedMinutes, mode, accept_policy: true, coupon_code: coupon || null };
       if (mode === 'scheduled') body.start_at = new Date(startLocal + ':00-03:00').toISOString();
@@ -214,7 +214,7 @@ export default function GamePage() {
       const r = await post<Reservation>('/reservations', body);
       router.push(`/checkout/${r.id}`);
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro ao reservar.'); reload(); }
-    finally { setBusy(false); setReserving(false); }
+    finally { setBusy(false); setReserving(null); }
   }
   async function toggleFav() {
     if (!me) return router.push(`/entrar?proximo=/jogos/${slug}`);
@@ -449,7 +449,8 @@ export default function GamePage() {
             {showPolicy && g.cancellation_policy && <PolicyConsent key={g.cancellation_policy.version}
               policy={g.cancellation_policy} action="Reservar e ir para o pagamento" onClose={() => setShowPolicy(false)}
               onConfirm={() => { setShowPolicy(false); void reserve(); }} />}
-            <BusyOverlay level={3} active={reserving} title="Confirmando a reserva" message="Criando sua reserva…" />
+            <BusyOverlay level={3} active={reserving === 'scheduled'} title="Confirmando a reserva" message="Criando sua reserva…" />
+            <BusyOverlay level={2} active={reserving === 'queue'} title="Entrando na fila" message="Colocando você na fila…" />
           </div>
         </section>
 

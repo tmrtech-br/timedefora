@@ -79,7 +79,7 @@ test('resposta rápida não mostra o bloqueio', async ({ page }) => {
   expect(await page.evaluate(() => (window as unknown as { dialogs: number }).dialogs)).toBe(0);
 });
 
-test('Reservar bloqueia a tela enquanto cria a reserva e envia uma vez só', async ({ page }) => {
+for (const mode of ['queue', 'scheduled'] as const) test(`Reservar (${mode}): aviso do nível certo enquanto cria a reserva, uma vez só`, async ({ page }) => {
   let posts = 0;
   const day = at(48).slice(0, 10);
   await page.route('**/api/**', async (route) => {
@@ -90,7 +90,7 @@ test('Reservar bloqueia a tela enquanto cria a reserva e envia uma vez só', asy
     if (url.pathname === '/api/catalog/games/jogo') return route.fulfill({ json: {
       id: 'game', title: 'Jogo', status: 'available', status_label: 'Disponível', platforms: [], genres: [],
       rate_cents_per_minute: 100, min_minutes: 1, max_minutes: 120, packages: [], cancellation_accepted: true,
-      availability: { server_time: at(0), consoles: [{ console_id: 'c', console_name: 'Console', messages: [], queue: [], queue_size: 0,
+      availability: { server_time: `${day}T10:00:00Z`, consoles: [{ console_id: 'c', console_name: 'Console', messages: [], queue: [], queue_size: 0,
         packages: [], queue_max_minutes: 120, scheduled_windows: [{ starts_at: `${day}T11:00:00Z`, ends_at: `${day}T15:00:00Z` }] }] },
     } });
     if (url.pathname === '/api/reservations') {
@@ -101,12 +101,27 @@ test('Reservar bloqueia a tela enquanto cria a reserva e envia uma vez só', asy
     return route.fulfill({ json: {} });
   });
   await page.goto('/jogos/jogo');
-  await page.getByRole('button', { name: '30 min', exact: true }).click();
+  if (mode === 'queue') await page.getByRole('button', { name: '30 min', exact: true }).click();
+  else {
+    await page.getByRole('radio', { name: /Digitar início e fim/ }).check();
+    const group = page.getByRole('group', { name: 'Digitar início e fim' });
+    const date = day.split('-').reverse().join('/');
+    await group.getByLabel('Data inicial', { exact: true }).fill(date);
+    await group.getByLabel('Hora inicial').fill('09:00');
+    await group.getByLabel('Data final', { exact: true }).fill(date);
+    await group.getByLabel('Hora final').fill('09:30');
+  }
   await page.getByRole('button', { name: 'Reservar e ir para o pagamento' }).click();
+  // Entrar na fila é nível 2 (cartão que não bloqueia); confirmar horário marcado é nível 3.
   const dialog = page.getByRole('dialog', { name: 'Confirmando a reserva' });
-  await expect(dialog).toContainText('Criando sua reserva…');
-  await shots(page, 'reservar');
-  await expect(dialog).toHaveCount(0);
+  const notice = mode === 'queue' ? page.getByText('Colocando você na fila…') : dialog.getByText('Criando sua reserva…');
+  await expect(notice).toBeVisible();
+  if (mode === 'queue') {
+    await expect(page.getByText('Entrando na fila', { exact: true })).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+  }
+  await shots(page, `reservar-${mode}`);
+  await expect(notice).toHaveCount(0);
   await expect(page.getByText('Falha simulada.')).toBeVisible();
   expect(posts).toBe(1);
 });
