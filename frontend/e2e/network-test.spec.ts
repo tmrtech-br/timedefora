@@ -694,13 +694,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
       expect(downloads).toBeGreaterThan(0);
       expect(m.savedTests()).toBe(1);
       const reservationSummary = page.getByRole('region', { name: 'GTA VI', exact: true });
-      await expect(reservationSummary.locator('dt svg')).toHaveCount(5);
-      await expect(reservationSummary.locator('dt')).toHaveText(['Console', 'Tempo', 'Início reservado', 'Término', 'Preço']);
-      await expect(reservationSummary.locator('dd')).toHaveText(['PS5-01', '30 minutos', '01/12/2026, 12:10', '01/12/2026, 12:40 (horário de Brasília)', 'R$ 15,00']);
+      await expect(reservationSummary.locator('dt svg')).toHaveCount(3);
+      await expect(reservationSummary.getByRole('listitem')).toHaveText(['Console: PS5-01', 'Tempo: 30 minutos']);
+      await expect(reservationSummary.locator('dt')).toHaveText(['Início reservado', 'Término', 'Preço']);
+      await expect(reservationSummary.locator('dd')).toHaveText(['01/12/2026, 12:10', '01/12/2026, 12:40 (horário de Brasília)', 'R$ 15,00']);
       for (const term of await reservationSummary.locator('dt').all()) {
         expect(await term.evaluate(el => getComputedStyle(el).fontFamily)).toBe(await reservationSummary.locator('dd').first().evaluate(el => getComputedStyle(el).fontFamily));
       }
-      for (const term of (await reservationSummary.locator('dt').all()).slice(0, 4)) {
+      for (const term of (await reservationSummary.locator('dt').all()).slice(0, 2)) {
         await expect(term).toHaveCSS('border-bottom-style', 'solid');
         await expect(term).toHaveCSS('border-bottom-width', '1px');
       }
