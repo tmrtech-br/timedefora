@@ -235,7 +235,7 @@ export default function OwnerPayouts() {
         <DateFilter label="Sessão a partir de" value={draft.date_from} max={draft.date_to || undefined} onChange={(date_from) => setDraft({ ...draft, date_from })} />
         <DateFilter label="Sessão até" value={draft.date_to} min={draft.date_from || undefined} onChange={(date_to) => setDraft({ ...draft, date_to })} />
         <div className="row">
-          <BusyButton className="btn primary" type="submit" busy={asked && list.loading} busyLabel="Filtrando…">Filtrar</BusyButton>
+          <BusyButton compact className="btn primary" type="submit" busy={asked && list.loading} busyLabel="Filtrando…">Filtrar</BusyButton>
           <button className="btn" type="button" onClick={() => { setDraft(DEFAULT_FILTERS); setFilters(DEFAULT_FILTERS); }}>Limpar filtros</button>
         </div>
       </form>
