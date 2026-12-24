@@ -90,6 +90,7 @@ function makeGames() {
 async function mockAdminApi(
   page: Page,
   handler: (path: string, method: string, route: Route) => Promise<boolean> | boolean,
+  games = makeGames(),
 ) {
   await page.route('**/api/**', async (route) => {
     const req = route.request();
@@ -107,7 +108,7 @@ async function mockAdminApi(
     if (path === '/api/admin/consoles/c-ps5/launch-scripts' && method === 'GET') {
       return json(route, {
         console: { id: 'c-ps5', name: 'PS5 Sala', platform_code: 'PS5' },
-        games: makeGames(),
+        games,
         agent_ready: true,
         buttons: ['cross', 'ps'],
         psn_online_id: 'conta_teste',
@@ -176,6 +177,8 @@ test.describe('MEL-0065: rolagem de cartões e bloqueio de 30 s em LaunchScripts
       data: {},
     };
 
+    const games = makeGames();
+    games[1].detected_at = '2026-12-01T12:00:00Z';
     await mockAdminApi(page, async (path, method, route) => {
       if (path === '/api/admin/consoles/c-ps5/launch-scripts/g-1/detect' && method === 'POST') {
         await json(route, { ok: false, message: 'Conectando…', state: 'connecting', data: {} });
@@ -190,7 +193,7 @@ test.describe('MEL-0065: rolagem de cartões e bloqueio de 30 s em LaunchScripts
         return true;
       }
       return false;
-    });
+    }, games);
 
     await page.goto('/admin/roteiros');
     await page.getByLabel('Console', { exact: true }).selectOption('c-ps5');
