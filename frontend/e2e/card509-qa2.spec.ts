@@ -140,3 +140,44 @@ test('quem escolheu a quantidade leva esse tempo para o horário clicado', async
   await group.getByRole('button', { name: 'Usar esse horário' }).click();
   await expect(group.getByLabel('Hora final')).toHaveValue('11:10');
 });
+
+// Revisão do PR 716: a data não pode ser cortada em nenhuma largura, com mouse ou toque (fonte de 16px).
+async function cutDates(page: Page) {
+  const cut: string[] = [];
+  for (let width = 320; width <= 2560; width += 2) {
+    await page.setViewportSize({ width, height: 900 });
+    cut.push(...await page.locator('#reservar .date-input input').evaluateAll((inputs, width) => inputs.flatMap((el) => {
+      const input = el as HTMLInputElement;
+      return input.value && input.scrollWidth <= input.clientWidth ? [] : [`${width}px: ${input.clientWidth} para ${input.scrollWidth}`];
+    }), width));
+  }
+  return cut;
+}
+
+for (const touch of [false, true]) {
+  test.describe(touch ? 'toque' : 'mouse', () => {
+    test.use({ hasTouch: touch, isMobile: touch });
+    test('a data cabe inteira de 320 a 2560 px nas duas abas', async ({ page }) => {
+      test.setTimeout(180000);
+      await open(page);
+      await expect(page.getByRole('group', { name: 'Informar minutos' }).getByLabel('Data', { exact: true })).toHaveValue('02/12/2026');
+      expect(await cutDates(page)).toEqual([]);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await scheduled(page, '21:00', '21:30');
+      expect(await cutDates(page)).toEqual([]);
+    });
+  });
+}
+
+// Intervalo livre menor que 30 min: o clique preenche o que cabe, sem erro.
+for (const [free, end, total] of [[27, '10:35', '25 minutos'], [12, '10:20', '10 minutos'], [480, '10:40', '30 minutos']] as const) {
+  test(`"Usar esse horário" com ${free} min livres preenche até ${end} sem erro`, async ({ page }) => {
+    await open(page, 1440, 900, { body: { start_at: '2026-12-02T10:10:00-03:00', max_minutes: free } });
+    const group = await scheduled(page);
+    await group.getByRole('button', { name: 'Usar esse horário' }).click();
+    await expect(group.getByLabel('Hora final')).toHaveValue(end);
+    await expect(page.locator('.checkout-total')).toContainText(total);
+    await expect(group.getByRole('alert')).toHaveCount(0);
+    await expect(reserveButton(page)).toBeEnabled();
+  });
+}

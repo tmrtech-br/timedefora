@@ -70,6 +70,8 @@ export default function GamePage() {
   const [confirmAdult, setConfirmAdult] = useState(false);
   const [reserving, setReserving] = useState(false);
   const [fullText, setFullText] = useState(false);
+  // Horário clicado: o fim entra na hora e é encurtado se o servidor disser que o tempo livre é menor.
+  const [pending, setPending] = useState<{ start: string; length: number } | null>(null);
   useEffect(() => { if (g) setFav(g.is_favorite); }, [g]);
   const now = useServerClock(g?.availability.server_time);
   const currentMinute = Math.ceil(now() / 60000) * 60000;
@@ -106,6 +108,14 @@ export default function GamePage() {
   // Sem tarifa por minuto da plataforma, o servidor só reserva as durações ofertadas (mesma regra do modo por minutos).
   const offered = g?.rate_cents_per_minute ? [] : (g?.packages ?? []).map((p) => p.minutes);
   const scheduledValid = scheduledInRange && (!offered.length || offered.includes(scheduledMinutes));
+  // Cabe o tempo pedido ou o maior que couber no intervalo livre (duração ofertada; com tarifa por minuto, de 5 em 5).
+  const free = pending?.start === startLocal && effectiveLatestEnd ? Math.floor((effectiveLatestEnd - startAt) / 60000) : 0;
+  const fitting = !free ? 0 : offered.length ? offered.filter((value) => value <= Math.min(pending!.length, free)).at(-1) ?? 0
+    : pending!.length <= free ? pending!.length : Math.floor(free / 5) * 5;
+  if (fitting >= MINIMUM_BOOKING_MINUTES) {
+    const end = localInput(startAt + fitting * 60000);
+    setEndDate(end.slice(0, 10)); setEndTime(end.slice(11)); setPending(null);
+  } else if (free && endTime) { setEndDate(''); setEndTime(''); }
   const clock = (timestamp: number) => timestamp === todayEnd ? '23:59' : localInput(timestamp).slice(11);
   // Períodos em que o console pode ser alugado hoje.
   const rentable = [...windows].sort((a, b) => a.start - b.start).reduce<{ start: number; end: number }[]>((all, window) => {
@@ -230,9 +240,10 @@ export default function GamePage() {
     const start = localInput(Date.parse(iso));
     // Só leva o tempo que a pessoa escolheu: o 10 inicial do campo não encurta o horário clicado.
     const length = chosenMinutes && queueMinutesValid ? enteredMinutes : 30;
-    const end = localInput(Date.parse(iso) + length * 60000);
     setStartDate(start.slice(0, 10)); setStartTime(start.slice(11));
+    const end = localInput(Date.parse(iso) + length * 60000);
     setEndDate(end.slice(0, 10)); setEndTime(end.slice(11));
+    setPending({ start, length });
     showForm('scheduled');
   }
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
@@ -350,15 +361,15 @@ export default function GamePage() {
                     disabled={!windows.length}
                     isDateDisabled={(day) => day !== todayDate || !windows.some(({ start, end }) => localInput(start).slice(0, 10) <= day
                       && localInput(Math.min(end, todayEnd - 60000) - MINIMUM_BOOKING_MINUTES * 60000).slice(0, 10) >= day)}
-                    value={startDate} onChange={(date) => { setStartDate(date); setEndDate(''); setEndTime(''); }} />
+                    value={startDate} onChange={(date) => { setStartDate(date); setEndDate(''); setEndTime(''); setPending(null); }} />
                   <label className="field">Hora inicial<input type="time" step={60} disabled={!startDate || !startWindows.length} min={firstTime?.startsWith(startDate) ? firstTime.slice(11) : undefined}
                     max={lastTime?.startsWith(startDate) ? lastTime.slice(11) : undefined} value={startTime}
-                    onChange={(e) => { setStartTime(e.target.value); setEndDate(''); setEndTime(''); }} /></label>
+                    onChange={(e) => { setStartTime(e.target.value); setEndDate(''); setEndTime(''); setPending(null); }} /></label>
                   <DateFilter label="Data final" min={earliestEndInput.slice(0, 10)} max={todayDate || undefined}
-                    disabled={!earliestEndInput} value={endDate} onChange={setEndDate} />
+                    disabled={!earliestEndInput} value={endDate} onChange={(date) => { setEndDate(date); setPending(null); }} />
                   <label className="field">Hora final<input type="time" step={60} disabled={!earliestEndInput || !endDate}
                     min={endDate && earliestEndInput.startsWith(endDate) ? earliestEndInput.slice(11) : undefined}
-                    max={endDate && latestEndInput.startsWith(endDate) ? latestEndInput.slice(11) : undefined} value={endTime} onChange={(e) => setEndTime(e.target.value)} /></label>
+                    max={endDate && latestEndInput.startsWith(endDate) ? latestEndInput.slice(11) : undefined} value={endTime} onChange={(e) => { setEndTime(e.target.value); setPending(null); }} /></label>
                 </div>
                 <p className="small dim">Horário de Brasília.</p>
                 {mode === 'scheduled' && !windows.length && <p className="small muted">0 minutos disponíveis neste dia.</p>}
@@ -374,6 +385,7 @@ export default function GamePage() {
                   ? <div className="booking-next small" role="alert"><span>Não foi possível consultar a disponibilidade.</span>
                     <button type="button" className="btn sm" onClick={() => void limit.reload()}>Tentar novamente</button></div>
                   : <p className="small muted" role="status">Consultando o horário disponível…</p>)}
+                {mode === 'scheduled' && free > 0 && fitting < MINIMUM_BOOKING_MINUTES && <p className="small muted" role="status">Não há duração disponível a partir desse início: escolha outro horário.</p>}
                 {mode === 'scheduled' && effectiveLatestEnd > 0 && endLocal && !scheduledValid && <p className="small muted" role="alert">{durationProblem()}</p>}
           </fieldset>}
           {features?.coupons_enabled !== false && <Field label="Cupom (opcional)"><input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} maxLength={30} /></Field>}
