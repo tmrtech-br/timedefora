@@ -134,3 +134,21 @@ def test_scheduled_respects_existing_reservations_and_current_time(world, freeze
 
     overlap = reserve(api2, world, 30, mode='scheduled', start_at=at(2, 8, 45))
     assert overlap.status_code == 409
+
+
+def test_scheduled_windows_follow_weekly_operating_hours(world, freeze):
+    """Card 509: "Digitar início e fim" anunciava até 23:59 um console que funciona das 08:00 às 22:00."""
+    _enable_per_minute()
+    _extend_assignment(world, at(3, 10), starts_at=at(2, 0))
+    freeze(at(2, 7, 0))
+    weekday = at(2, 7).isoweekday() % 7  # 0=domingo
+    with tx() as conn:
+        for day, opens, closes in ((weekday, '08:00', '12:00'), (weekday, '13:00', '22:00'),
+                                   ((weekday + 1) % 7, '00:00', '23:00')):
+            conn.execute('insert into console_operating_hours(console_id, weekday, opens_at, closes_at) values (%s,%s,%s,%s)',
+                         (world['console']['id'], day, opens, closes))
+    api = login(make_user('jogador_horario'))
+
+    windows = api.get('/catalog/games/gta-vi').json()['availability']['consoles'][0]['scheduled_windows']
+    assert [(timeutil.local(datetime.fromisoformat(w['starts_at'])), timeutil.local(datetime.fromisoformat(w['ends_at'])))
+            for w in windows] == [(at(2, 8), at(2, 12)), (at(2, 13), at(2, 22))]

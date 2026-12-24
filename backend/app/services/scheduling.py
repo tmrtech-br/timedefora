@@ -229,6 +229,22 @@ def _within_hours(hours: list[dict], start: datetime, end: datetime) -> bool:
     return False
 
 
+def _clip_to_hours(hours: list[dict], start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """Partes de um intervalo de um mesmo dia dentro do horário de funcionamento (mesma regra de _within_hours)."""
+    if not hours:
+        return [(start, end)]
+    ls = timeutil.local(start)
+    wd = ls.isoweekday() % 7  # 0=domingo
+    out = []
+    for h in sorted((h for h in hours if h['weekday'] == wd), key=lambda h: h['opens_at']):
+        o = ls.replace(hour=h['opens_at'].hour, minute=h['opens_at'].minute, second=0, microsecond=0)
+        c = ls.replace(hour=h['closes_at'].hour, minute=h['closes_at'].minute, second=0, microsecond=0)
+        a, b = max(start, o), min(end, c)
+        if a < b:
+            out.append((a, b))
+    return out
+
+
 def _next_opening(hours: list[dict], t: datetime, minutes: int) -> datetime | None:
     """Primeiro instante >= t em que cabe uma sessão de `minutes` dentro do horário de funcionamento."""
     lt = timeutil.local(t)
@@ -1228,8 +1244,10 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
                 continue
             start = max(window['starts_at'], today_start, scheduled_lead, c['operating_starts_at'] or scheduled_lead)
             end = min(window['ends_at'], today_end, c['operating_ends_at'] or today_end)
-            if end - start >= timedelta(minutes=1):
-                info['scheduled_windows'].append({'starts_at': start.isoformat(), 'ends_at': end.isoformat()})
+            # Card 509: o horário semanal do console também limita o que a tela anuncia.
+            for a, b in _clip_to_hours(hours_by_console.get(c['id'], []), start, end):
+                if b - a >= timedelta(minutes=1):
+                    info['scheduled_windows'].append({'starts_at': a.isoformat(), 'ends_at': b.isoformat()})
 
         raw_q = queue_by_console.get(c['id'], [])
         playing_seen = False

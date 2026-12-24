@@ -29,7 +29,7 @@ for (const [width, height] of SIZES) {
     expect(Math.abs((couponBox.x + couponBox.width) - (line.x + line.width))).toBeLessThanOrEqual(1);
     if (width >= 600) {
       expect(Math.abs(date.y - minutes.y)).toBeLessThanOrEqual(1);
-      expect(Math.abs(couponBox.y - date.y)).toBeLessThanOrEqual(1);
+      if (line.width >= 700) expect(Math.abs(couponBox.y - date.y)).toBeLessThanOrEqual(1);
     }
     // Card 509 (QA do dono): Data estreita.
     expect(date.width).toBeLessThanOrEqual(152);
@@ -225,13 +225,22 @@ for (const mode of ['minutos', 'pacotes'] as const) {
       const coupon = (await page.locator('#reservar .field', { hasText: 'Cupom (opcional)' }).locator('input').boundingBox())!;
       const line = (await page.locator('.booking-line').boundingBox())!;
       const block = (await fields.locator('.booking-minutes').boundingBox())!;
-      expect(Math.abs(quantity.y - date.y)).toBeLessThanOrEqual(1);
-      expect(Math.abs(coupon.y - date.y)).toBeLessThanOrEqual(1);
+      // Cartão com menos de 490px não comporta data, quantidade e atalhos: a quantidade desce, com os atalhos ao lado.
+      const sameRow = line.width >= 490;
+      if (sameRow) expect(Math.abs(quantity.y - date.y)).toBeLessThanOrEqual(1);
+      else expect(quantity.y).toBeGreaterThan(date.y + date.height);
+      // Card 509 (tamanho do campo): quantidade curta com os atalhos ao lado; o Cupom só desce quando não cabe.
+      const chips = (await fields.getByRole('group', { name: 'Atalhos de duração' }).boundingBox())!;
+      expect(quantity.width).toBeLessThanOrEqual(160);
+      expect(chips.x).toBeGreaterThanOrEqual(quantity.x + quantity.width);
+      expect(Math.abs(chips.y + chips.height / 2 - (quantity.y + quantity.height / 2))).toBeLessThanOrEqual(3);
+      if (line.width >= 700) expect(Math.abs(coupon.y - date.y)).toBeLessThanOrEqual(1);
+      else expect(coupon.y).toBeGreaterThanOrEqual(date.y - 1);
       expect(date.width).toBeLessThanOrEqual(152);
       expect(block.width).toBeGreaterThan(date.width);
-      expect(date.x + date.width).toBeLessThanOrEqual(block.x);
-      expect(block.x + block.width).toBeLessThanOrEqual(coupon.x);
-      expect(Math.abs(coupon.x + coupon.width - (line.x + line.width))).toBeLessThanOrEqual(1);
+      if (sameRow) expect(date.x + date.width).toBeLessThanOrEqual(block.x);
+      if (line.width >= 700) expect(block.x + block.width).toBeLessThanOrEqual(coupon.x);
+      if (line.width >= 700) expect(Math.abs(coupon.x + coupon.width - (line.x + line.width))).toBeLessThanOrEqual(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
       await shot(page, `${mode}-${width}`);
     });
