@@ -151,18 +151,23 @@ def _latest(conn, context):
 
 def _catalog(conn, console_id):
     """Código -> jogo. Deste console: qualquer roteiro com código (detecção pode estar pendente);
-    de outros consoles ativos da plataforma: só jogo publicado com detecção aprovada (ignora consoles excluídos).
-    `detected` é deste console."""
-    return all_(conn, '''select g.id, g.title, g.status, s.title_id,
-        bool_or(s.console_id=c.id and s.detection_approved_at is not null) detected
+    de outros consoles ativos da plataforma: só jogo publicado com detecção aprovada.
+    De consoles excluídos: só o jogo cadastrado pelo próprio dono deste console, e apenas para código sem outro
+    mapeamento (card 511: recadastrar o console não pode fazer o jogo dele sumir). `detected` é deste console."""
+    rows = all_(conn, '''select g.id, g.title, g.status, s.title_id,
+        bool_or(s.console_id=c.id and s.detection_approved_at is not null) detected,
+        bool_and(src.deleted_at is not null) history
         from game_launch_scripts s
-        join consoles src on src.id=s.console_id and src.deleted_at is null
+        join consoles src on src.id=s.console_id
         join games g on g.id=s.game_id
         join game_platforms gp on gp.game_id=g.id
         join consoles c on c.id=%s and c.platform_id=gp.platform_id
         where g.deleted_at is null and s.title_id is not null
-        and (s.console_id=c.id or (s.detection_approved_at is not null and g.status='published'))
+        and ((src.deleted_at is null and (s.console_id=c.id or (s.detection_approved_at is not null and g.status='published')))
+             or (src.deleted_at is not null and src.owner_user_id=c.owner_user_id and g.created_by=c.owner_user_id))
         group by g.id, g.title, g.status, s.title_id''', (console_id,))
+    mapped = {normalize_code(row['title_id']) for row in rows if not row['history']}
+    return [row for row in rows if not row['history'] or normalize_code(row['title_id']) not in mapped]
 
 
 def name_unknown(conn, pending):

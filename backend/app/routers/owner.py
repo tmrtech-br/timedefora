@@ -429,8 +429,9 @@ def games(console_id: UUID, p: Principal = Depends(enrolled_owner)):
         # Jogo cujos períodos ficaram só em console excluído já não está no catálogo público: não é "vinculado" a nada.
         # Continua como opção de período (o título não pode ser cadastrado de novo).
         orphans = admin._games_only_on_deleted_consoles(conn)
+        here = {str(r['game_id']) for r in all_(conn, 'select game_id from game_launch_scripts where console_id=%s', (console_id,))}
         for game in drafts:
-            game['only_deleted_console'] = str(game['id']) in orphans
+            game['only_deleted_console'] = str(game['id']) in orphans and str(game['id']) not in here
     return jsonable({'games': catalog, 'assignments': assignments,
                      'drafts': [g for g in drafts if g['status'] == 'draft'], 'owned_games': drafts,
                      **({'inventory': inventory} if restricted else {})})
@@ -569,11 +570,18 @@ def create_game_draft(console_id: UUID, body: GameDraftIn, p: Principal = Depend
         console = owned_console(conn, console_id, p.user_id, edit=True)
         platform = one(conn, 'select code from platforms where id=%s', (console['platform_id'],))
         conn.execute('select pg_advisory_xact_lock(hashtext(%s))', (platform['code'] + ':' + title.lower(),))
-        if one(conn, '''
-            select 1 from games g join game_platforms gp on gp.game_id=g.id
+        existing = one(conn, '''
+            select g.id, g.title, g.status from games g join game_platforms gp on gp.game_id=g.id
             where gp.platform_id=%s and lower(g.title)=lower(%s) and g.deleted_at is null and g.created_by=%s
-        ''', (console['platform_id'], title, p.user_id)):
-            raise conflict('game_exists', 'Você já cadastrou um jogo com esse título para a plataforma.')
+        ''', (console['platform_id'], title, p.user_id))
+        if existing:
+            # Card 511: "Sugerir jogo" (com o código instalado) reaproveita o jogo do próprio dono neste console.
+            # A detecção e a aprovação deste console continuam obrigatórias.
+            if not body.installed_code or existing['status'] not in ('draft', 'published'):
+                raise conflict('game_exists', 'Você já cadastrou um jogo com esse título para a plataforma.')
+            psapp_inventory.register_installed_game(conn, p, console_id, body.installed_code, game_id=existing['id'])
+            _changed(conn, console)
+            return jsonable(existing)
         slug = body.slug or 'proprietario-' + security.new_token(12).lower().replace('_', '-')
         try:
             row = insert(conn, 'games', {**metadata, 'title': title, 'slug': slug, 'status': 'draft',
