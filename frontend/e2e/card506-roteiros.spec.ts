@@ -126,3 +126,21 @@ for (const width of [390, 820, 1440]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 }
+
+// Roteiro antigo com "boot:": o editor precisa abrir e salvar o passo como estava.
+for (const width of [390, 820, 1440]) {
+  test(`roteiro com passo boot em ${width}px: abre, mostra o código e salva igual`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const { release } = await mock(page, [game('g1', 'Jogo', { steps: ['boot:CUSA05904', 'cross'] })]);
+    release();
+    await page.getByRole('button', { name: 'Roteiro avançado' }).click();
+    await expect(page.getByLabel('Código do jogo', { exact: true })).toHaveValue('CUSA05904');
+    await expect(page.getByLabel('Tipo do passo 1')).toHaveValue('boot');
+    // Passo novo não oferece o tipo antigo.
+    await expect(page.getByLabel('Tipo do passo 2').locator('option[value="boot"]')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    const saved = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/launch-scripts/g1'));
+    await page.getByRole('button', { name: 'Salvar roteiro' }).click();
+    expect((await saved).postDataJSON().steps).toEqual(['boot:CUSA05904', 'cross']);
+  });
+}
