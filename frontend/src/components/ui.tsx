@@ -219,6 +219,11 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
       // Esc e clique fora são opt-in, para telas que não guardam alterações.
       event.preventDefault();
       if (allowEscape) onClose();
+    }} onClose={(event) => {
+      // Recusar o `cancel` não basta: no Esc repetido o navegador fecha o <dialog> assim mesmo, e a tela ficava
+      // achando que ele estava aberto (sem reabrir até recarregar). Quem decide é o estado: se ainda está aberto, reabre.
+      const node = event.currentTarget;
+      if (event.target === node && shown && node.isConnected && !node.open) { node.showModal(); updateNoticeDialog(); }
     }} onClick={closeOnBackdrop ? (event) => {
       // Clique no fundo chega como clique no próprio <dialog>, fora do retângulo dele.
       const box = event.currentTarget.getBoundingClientRect();
