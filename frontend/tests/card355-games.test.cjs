@@ -13,6 +13,7 @@ function render(game) {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/components/admin/common': { useAction: () => ({ busy: false, run() {} }) },
     '@/lib/auth': { useAuth: () => ({ me: null }) },
+    '@/components/busy/Busy': { BusyButton: 'button' },
     '@/lib/consoleMethods': { canPublishDetectedGame: () => false, canStaffPublishGames: () => false },
   };
   const context = { exports: {}, require: (name) => imports[name] ?? fallback };
