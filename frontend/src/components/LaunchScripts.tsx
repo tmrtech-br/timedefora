@@ -48,6 +48,8 @@ const KINDS: { kind: Kind; label: string; help: string }[] = [
   { kind: 'press_until_text', label: 'Apertar até o texto aparecer (OCR)', help: 'Leitura de texto: menos confiável que o elemento; use só como apoio.' },
   { kind: 'wait_text', label: 'Esperar o texto aparecer (OCR)', help: 'Leitura de texto: menos confiável que o elemento; use só como apoio.' },
 ];
+/** Passo de roteiro antigo: o servidor e o agente ainda aceitam, mas não se cria um novo pela tela. */
+const BOOT_KIND = { kind: 'boot' as const, label: 'Abrir jogo pelo código (passo antigo)', help: 'O PS4 abre o jogo pelo código (ex.: CUSA05904), pela rede local. Exige agente registrado com PIN.' };
 /** Recortes que o modelo PS4 usa (o proprietário captura cada um na tela do console). */
 const TEMPLATE_IMAGES: [string, string][] = [
   ['boas-vindas', 'tela "Seja bem-vindo" / seleção de usuário (ex.: o seu avatar)'],
@@ -199,14 +201,15 @@ function Editor({ base, game, buttons, onSaved, onClose }: {
       <textarea rows={Math.max(8, list.length + 2)} value={raw} onChange={(e) => setRaw(e.target.value)} spellCheck={false} />
     </Field> : <ol className="launch-steps">
       {steps.map((s, i) => {
-        const info = KINDS.find((k) => k.kind === s.kind)!;
+        const kinds = s.kind === 'boot' ? [BOOT_KIND, ...KINDS] : KINDS;
+        const info = kinds.find((k) => k.kind === s.kind)!;
         const usesButton = !['wait', 'wait_text', 'wait_image', 'boot', 'wait_app'].includes(s.kind);
         const isImage = s.kind.endsWith('_image');
         const isText = s.kind.endsWith('_text');
         return <li key={i} className="launch-step">
           <div className="launch-step-fields">
             <select aria-label={`Tipo do passo ${i + 1}`} value={s.kind} onChange={(e) => update(i, { kind: e.target.value as Kind })}>
-              {KINDS.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
+              {kinds.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
             </select>
             {s.kind === 'boot' && <input aria-label="Código do jogo" placeholder="CUSA05904" value={s.target} maxLength={9}
               onChange={(e) => update(i, { target: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') })} />}
