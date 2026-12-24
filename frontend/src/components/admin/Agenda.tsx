@@ -6,6 +6,7 @@ import { Alert, Field, Modal, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { BusyButton } from '@/components/busy/Busy';
 import { dateTime, minutesLabel, time } from '@/lib/format';
 import { useScrollToNow } from '@/lib/useScrollTo';
 import { DataTable, DropdownActions, fromLocalInput, NewRecord, toLocalInput, useAction, useDelete } from './common';
@@ -134,7 +135,7 @@ export default function Agenda() {
           <DateTimeField label="Fim" required error={fErr.ends_at} value={f.ends_at} onChange={(value) => setF({ ...f, ends_at: value })} />
           {f.repeat !== 'none' && <Field label="Ocorrências" hint="1 a 60"><input type="number" min={1} max={60} value={f.occurrences} onChange={(e) => setF({ ...f, occurrences: Math.min(60, Math.max(1, Number(e.target.value) || 1)) })} /></Field>}
         </div>
-        <div><button className="btn primary" disabled={busy} onClick={() => createAssignment(close)}>Vincular</button></div>
+        <div><BusyButton shared className="btn primary" busy={busy} busyLabel="Vinculando…" disabled={busy} onClick={() => createAssignment(close)}>Vincular</BusyButton></div>
       </>}</NewRecord>
 
       <section className="card stack">
@@ -223,9 +224,9 @@ export default function Agenda() {
             {dlgErr && <Alert inline kind="error">{dlgErr}</Alert>}
             <div className="row">
               {dlg.kind === 'end' ? <>
-                <button className="btn primary" disabled={busy} onClick={() => confirmDialog(false)}>Salvar</button>
-                <button className="btn danger" disabled={busy} onClick={() => confirmDialog(true)}>Salvar e reembolsar afetados</button>
-              </> : <button className="btn danger" disabled={busy} onClick={() => confirmDialog(false)}>Confirmar cancelamento</button>}
+                <BusyButton shared className="btn primary" busy={busy} busyLabel="Salvando…" disabled={busy} onClick={() => confirmDialog(false)}>Salvar</BusyButton>
+                <BusyButton shared className="btn danger" busy={busy} busyLabel="Salvando…" disabled={busy} onClick={() => confirmDialog(true)}>Salvar e reembolsar afetados</BusyButton>
+              </> : <BusyButton shared className="btn danger" busy={busy} busyLabel="Cancelando…" disabled={busy} onClick={() => confirmDialog(false)}>Confirmar cancelamento</BusyButton>}
               <button className="btn" onClick={() => setDlg(null)}>Voltar</button>
             </div>
           </div>

@@ -15,6 +15,7 @@ import { ApiError, del, get, post, put } from '@/lib/api';
 import ImpedimentList, { type Impediment } from '@/components/ImpedimentList';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
+import { BusyButton } from '@/components/busy/Busy';
 import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY } from '@/lib/format';
 import { permissionLabel } from '@/lib/permissionsLabels';
@@ -100,7 +101,7 @@ function PermissionProfiles() {
             })} />
           </div>;
         })}</div></div>
-        <div className="row"><button className="btn primary" type="submit" disabled={busy || editing.name.trim().length < 2}>{editing.id ? 'Salvar perfil' : 'Criar perfil'}</button>
+        <div className="row"><BusyButton className="btn primary" type="submit" busy={busy} busyLabel="Salvando…" disabled={busy || editing.name.trim().length < 2}>{editing.id ? 'Salvar perfil' : 'Criar perfil'}</BusyButton>
           <button className="btn" type="button" onClick={() => setEditing(null)}>Cancelar</button></div>
       </form>
     </Modal>}
@@ -315,7 +316,7 @@ export function Users() {
             </fieldset>)}
           </div>
           <div className="row">
-            <button className="btn primary" type="submit" disabled={busy}>Salvar permissões</button>
+            <BusyButton className="btn primary" type="submit" busy={busy} busyLabel="Salvando…" disabled={busy}>Salvar permissões</BusyButton>
             <button className="btn" type="button" disabled={busy} onClick={() => setPermissions({ ...permissions, overrides: {}, profile_id: null })}>Restaurar padrão do papel</button>
           </div>
         </form>
