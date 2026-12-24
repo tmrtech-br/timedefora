@@ -123,10 +123,10 @@ function LanConsolePicker({ consoleId, agentId, address, label, help, onSelect }
   return <div className="console-lan-picker">
     <div className="field-label"><span>{label}</span><FieldHelp text={help} /></div>
     {msg}
-    <div><button type="button" className="btn sm" disabled={!agentId || busy} onClick={() => void run(async () => {
+    <div><BusyButton busy={busy} busyLabel="Pesquisando…" className="btn sm" disabled={!agentId || busy} onClick={() => void run(async () => {
       setDevices(null);
       setDevices(await post(`/admin/consoles/${consoleId}/discover-lan`, { agent_id: agentId }));
-    })}>{busy ? 'Pesquisando…' : 'Pesquisar consoles na rede local'}</button></div>
+    })}>Pesquisar consoles na rede local</BusyButton></div>
     {devices && (devices.length ? <Field label="Consoles encontrados">
       <select value={devices.some((device) => device.address === address) ? address : ''} onChange={(e) => { if (e.target.value) onSelect(e.target.value); }}>
         <option value="">Selecione para preencher o IP</option>
@@ -279,6 +279,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
   const [cancelRequested, setCancelRequested] = useState(false);
   const [cancelError, setCancelError] = useState<string>();
   const [finishedRun, setFinishedRun] = useState<Diagnostic>();
+  const [sending, setSending] = useState<'' | 'tests' | 'clear'>('');
   const [diagNotice, setDiagNotice] = useState<{ kind: 'warn' | 'error'; text: string }>();
   const batch = useApi<Diagnostic>(runId ? `/admin/consoles/${c.id}/diagnostic-runs/${runId}` : null, 2500);
   const activeRun = batch.data?.id === runId ? batch.data : null;
@@ -366,6 +367,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
     }
     setDiagNotice(undefined);
     return run(async () => {
+      setSending(test_type ? '' : 'tests');
       try {
         const code = pinLocked ? null : (pairCode || null);
         const job = await post<{ id: string }>(`/admin/consoles/${c.id}/diagnostic-runs`, { code, test_type });
@@ -377,7 +379,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         const message = safeErrorMessage(error, 'Não foi possível iniciar o diagnóstico. Verifique sua conexão e tente novamente.');
         setDiagNotice({ kind: 'error', text: message });
         throw error;
-      }
+      } finally { setSending(''); }
     });
   };
   const savedRoute = c.connection.network_route || 'lan';
@@ -704,7 +706,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
           </div>
         )}
         <div className="row">
-          <button className="btn" disabled={testsDisabled} onClick={() => queueDiagnostic()}>Executar todos os testes</button>
+          <BusyButton busy={sending === 'tests'} busyLabel="Iniciando…" className="btn" disabled={testsDisabled} onClick={() => queueDiagnostic()}>Executar todos os testes</BusyButton>
           <DropdownActions label="Selecionar teste" placeholder="Executar um teste…" disabled={testsDisabled}
             actions={TESTS.filter(([test]) => test !== 'psn_auth' || usesPsn).map(([test, text]) => ({
               id: test, label: text, disabled: test === 'pair' && (usesPsn || pinLocked), execute: () => queueDiagnostic(test) }))} />
@@ -740,11 +742,13 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
           </li>)}</ul>
         </details>}
         <div className="spread"><h3 style={{ margin: 0 }}>Histórico de testes</h3>
-          <button className="btn sm" disabled={busy || (!c.tests?.length && !finishedRun)} title="Apaga o histórico exibido e preserva as validações"
+          <BusyButton busy={sending === 'clear'} busyLabel="Limpando…" className="btn sm" disabled={busy || (!c.tests?.length && !finishedRun)} title="Apaga o histórico exibido e preserva as validações"
             onClick={() => run(async () => {
-              await del(`/admin/consoles/${c.id}/tests`, { reason: 'Histórico limpo pelo painel' }); setFinishedRun(undefined); onChange();
+              setSending('clear');
+              try { await del(`/admin/consoles/${c.id}/tests`, { reason: 'Histórico limpo pelo painel' }); setFinishedRun(undefined); onChange(); }
+              finally { setSending(''); }
             }, 'Histórico de testes limpo.')}>
-            <Eraser size={14} aria-hidden />Limpar diagnóstico</button></div>
+            <Eraser size={14} aria-hidden />Limpar diagnóstico</BusyButton></div>
         <DataTable rows={c.tests as unknown as Record<string, unknown>[]} empty="Nenhum teste executado." cols={[['Teste', (r) => (
           <details>
             <summary>{TESTS.find(([type]) => type === r.test_type)?.[1] ?? String(r.test_type)}</summary>
