@@ -892,3 +892,48 @@ def test_card346_deleted_console_scripts_do_not_leak_to_recreated_console(invent
             {'code': 'PPSA70002', 'reason': 'unknown'},
             {'code': 'PPSA70003', 'reason': 'unknown', 'name': 'Astro Bot Peer'},
         ]
+
+
+def _detect_payload(monkeypatch, console_id, game_id):
+    """Payload enviado ao agente no Reconhecer jogo; nenhum agente real."""
+    from app.routers import launch_scripts as router
+    sent = []
+    agent = Mock(script_test=lambda ref, data: sent.append(data) or {})
+    monkeypatch.setattr(router, '_agent', lambda *a: (agent, None))
+    monkeypatch.setattr(router, 'guard_profile', lambda *a: 0)
+    router._detect(console_id, game_id, None)
+    return sent[0]
+
+
+@pytest.mark.parametrize('case,wanted', [
+    ('own_deleted_console', 'PPSA77777'),
+    ('published_on_active_console', 'PPSA77777'),
+    ('code_not_installed', None),
+    ('other_owner', None),
+    ('not_approved', None),
+    ('code_of_another_game', None),
+])
+def test_card520_detect_uses_known_installed_code_before_screen(owner_draft_world, monkeypatch, case, wanted):
+    w, _, user = owner_draft_world
+    cid = w['console']['id']
+    active_peer = case == 'published_on_active_console'
+    with tx() as conn:
+        platform = one(conn, 'select platform_id from consoles where id=%s', (cid,))['platform_id']
+        owner = make_user('card520_other')['id'] if case == 'other_owner' else user['id']
+        source = insert(conn, 'consoles', {'code': 'PS5-520', 'name': 'Cadastro anterior', 'platform_id': platform,
+            'owner_user_id': owner, 'deleted_at': None if active_peer else timeutil.now()})
+        game = insert(conn, 'games', {'title': 'Jogo 520', 'slug': 'jogo-520', 'created_by': owner,
+            'status': 'published' if active_peer else 'draft'})
+        insert(conn, 'game_platforms', {'game_id': game['id'], 'platform_id': platform})
+        code = 'PPSA55555' if case == 'code_not_installed' else 'PPSA77777'
+        if case == 'code_of_another_game':
+            code = 'PPSA12345'   # já mapeado a outro jogo no roteiro do próprio console
+        insert(conn, 'game_launch_scripts', {'console_id': source['id'], 'game_id': game['id'], 'title_id': code,
+            'detection_approved_at': None if case == 'not_approved' else timeutil.now()})
+        insert(conn, 'console_game_assignments', {'console_id': cid, 'game_id': game['id'], 'status': 'active',
+            'starts_at': timeutil.now(), 'ends_at': timeutil.now() + timedelta(hours=2)})
+    payload = _detect_payload(monkeypatch, cid, game['id'])
+    assert payload.get('title_id') == wanted
+    assert payload['detect'] is True
+    with tx() as conn:   # só pista: nada é copiado nem aprovado no console novo
+        assert not one(conn, 'select 1 from game_launch_scripts where console_id=%s and game_id=%s', (cid, game['id']))

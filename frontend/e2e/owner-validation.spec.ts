@@ -344,6 +344,7 @@ test('card 512: controle aprovado com conexão que não encerrou mostra o aviso'
   await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: /Teste/ }).click();
   const results = page.locator('#validacao .owner-test-grid');
   await expect(results.getByText('A conexão não encerrou a tempo.')).toBeVisible();
+  await expect(results.getByText('Aprovado com aviso', { exact: true })).toBeVisible();
   // Aprovado sem ressalva continua sem texto extra.
   await expect(results.getByText('Imagem e áudio medidos.')).toHaveCount(0);
 });

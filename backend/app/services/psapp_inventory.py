@@ -177,6 +177,38 @@ def _catalog(conn, console_id):
     return [row for row in rows if not row['history'] or normalize_code(row['title_id']) not in mapped]
 
 
+def known_code(conn, console_id, game_id) -> str:
+    """Pista para o "Reconhecer jogo" quando o console ainda não tem o código: código de um reconhecimento aprovado
+    deste jogo (cadastro excluído do próprio dono, com o filtro `history` de `_catalog`, ou jogo publicado em outro
+    console ativo), só se consta no inventário atual deste PS5. Não copia roteiro nem aprovação (card 520)."""
+    if get_settings(conn).get('psapp_link_enabled') is not True:
+        return ''
+    selected = _console_context(conn, console_id)
+    if not selected or not selected['psn_account_id']:
+        return ''
+    try:
+        context = _context(conn, selected['psn_account_id'], console_id)
+    except AppError:   # vínculo incompleto: segue pela tela, como antes
+        return ''
+    latest = _latest_success(conn, context)
+    if not latest:
+        return ''
+    rows = all_(conn, '''select s.title_id from game_launch_scripts s
+        join consoles src on src.id=s.console_id
+        join games g on g.id=s.game_id
+        join game_platforms gp on gp.game_id=g.id
+        join consoles c on c.id=%s and c.platform_id=gp.platform_id
+        where g.id=%s and g.deleted_at is null and src.id<>c.id
+        and s.title_id is not null and s.detection_approved_at is not null
+        and case when src.deleted_at is null then g.status='published'
+            else src.owner_user_id=c.owner_user_id and g.created_by=c.owner_user_id end
+        order by (src.deleted_at is null), s.detection_approved_at desc''', (console_id, game_id))
+    # Código que neste console já identifica outro jogo não serve de pista.
+    taken = {normalize_code(row['title_id']) for row in _catalog(conn, console_id) if str(row['id']) != str(game_id)}
+    usable = set(latest['codes']) - taken
+    return next((code for row in rows if (code := normalize_code(row['title_id'])) in usable), '')
+
+
 def name_unknown(conn, pending):
     """A Sony entrega só o código no inventário. O nome sai do que já foi reconhecido num console ativo com esse
     código, e só depois de aprovado pela equipe (o texto enviado pelo cliente não é prova; consoles excluídos são

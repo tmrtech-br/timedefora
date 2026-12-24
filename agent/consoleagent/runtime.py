@@ -1270,17 +1270,23 @@ class ConsoleRuntime:
             self._idle_release_timer = timer
             timer.start()
 
-    def release_unowned_connection(self, job) -> bool:
+    def release_unowned_connection(self, job) -> bool | int:
+        """False = não liberou; senão, em qual tentativa o encerramento concluiu (>1 = a anterior travou)."""
         with self._operations, self._lock:
             if self.session_id or self.job is not job or (job and (job.is_protected() or job.state == 'running')):
                 return False
+            stuck = None
             for attempt in range(1, self.RELEASE_ATTEMPTS + 1):
                 try:
                     self._stop_link()
-                    return True
+                    if stuck:
+                        log.warning('Conexão liberada só na tentativa=%d/%d; a anterior travou etapa=%s',
+                                    attempt, self.RELEASE_ATTEMPTS, stuck)
+                    return attempt
                 except Exception as e:
-                    log.warning('Falha ao liberar conexão ociosa tentativa=%d/%d erro=%s', attempt,
-                                self.RELEASE_ATTEMPTS, type(e).__name__)
+                    stuck = getattr(e, 'stuck_step', 'desconhecida')
+                    log.warning('Falha ao liberar conexão ociosa tentativa=%d/%d erro=%s etapa=%s', attempt,
+                                self.RELEASE_ATTEMPTS, type(e).__name__, stuck)
                     if attempt < self.RELEASE_ATTEMPTS:
                         self.d.sleep(self.RELEASE_RETRY_SECONDS)
             log.warning('Conexão ociosa ainda aberta; nova tentativa em %.0fs.', self.PANEL_CONNECTION_SECONDS)

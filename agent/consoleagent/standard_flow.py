@@ -717,13 +717,22 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
 
     progress('procurando o título na fileira do PS5')
     seen_names = set()
+    # Sem código (reconhecimento/abertura por nome) o catálogo pode trazer a edição
+    # que o console não mostra. Só o sufixo conhecido sai; a igualdade segue exata.
+    names = [target]
+    if detect and not expected:
+        base = re.sub(r'\s*[-:–—]?\s*\b(?:deluxe|ultimate|gold)\s+edition\s*$', '', target, flags=re.IGNORECASE)
+        if base and base != target and not blocked(base):
+            names.append(base)
     for tile in range(limit):
         focus = home()  # releitura do mesmo quadro para classificação e título
         name = normalize(focus)
         if name in seen_names:
             break
         seen_names.add(name)
-        if not blocked(focus) and ps5_title_matches(focus, target):
+        match = next((wanted for wanted in names if ps5_title_matches(focus, wanted)), None)
+        if not blocked(focus) and match:
+            target = match  # o resto da abertura confirma o nome que o console mostra
             p = _app_read(app_presence) if app_presence_enabled else _read(state, sleep)
             guarded_presence = _read(state, sleep) if safe_screen and app_presence_enabled else p
             if (not app_presence_enabled or safe_screen) and (guarded_presence is None or guarded_presence.online is not True):

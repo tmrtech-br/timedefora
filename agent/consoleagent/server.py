@@ -48,6 +48,7 @@ from .cleanup_retention import CleanupRetention
 log = logging.getLogger('consoleagent')
 CONTROL_LOG_ROOT = Path(__file__).resolve().parents[1] / 'logs'
 CLOSE_WARNING = 'A conexão não encerrou a tempo.'
+SLOW_CLOSE_WARNING = 'A conexão demorou a encerrar.'
 
 
 def _result(ok: bool, message: str, state: str | None = None, data: dict | None = None) -> dict:
@@ -898,9 +899,11 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                                 r.panel_controls_completed = True
                         else:
                             r._schedule_idle_release(job)
-                if not released:
-                    # O teste já foi medido: a falha no encerramento vira aviso, nunca o resultado.
-                    result['message'] = f'{result.get("message", "")} {CLOSE_WARNING}'.strip()
+                # released: False, True ou a tentativa em que o encerramento concluiu.
+                warning = CLOSE_WARNING if not released else SLOW_CLOSE_WARNING if released > 1 else None
+                if warning:
+                    # O teste já foi medido: a falha ou demora no encerramento vira aviso, nunca o resultado.
+                    result['message'] = f'{result.get("message", "")} {warning}'.strip()
                     result.setdefault('data', {})['close_warning'] = True
                 return result
         return _error(404, 'unknown_action', f'Ação desconhecida: {action}')
