@@ -20,8 +20,6 @@ export function BusyButton({ busy, busyLabel, compact = false, shared = false, c
   const id = useId();
   const mine = busy && (!shared || pressed === id);
   const { visible, slow } = useBusy(mine);
-  // Passados ~8 s o botão avisa que está demorando. Sem Cancelar: o pedido já saiu.
-  const waiting = slow ? 'Demorando…' : busyLabel;
   // Terminada a ação, esquece o clique: uma ação seguinte de outro controle não gira este botão.
   useEffect(() => {
     if (!busy) return;
@@ -34,8 +32,10 @@ export function BusyButton({ busy, busyLabel, compact = false, shared = false, c
     disabled={disabled || (working && props['aria-disabled'] === undefined)}>
     <span className={styles.stack} data-reserve={compact ? undefined : busyLabel}>
       <span className={styles.idle} data-off={visible || undefined}>{children}</span>
-      {visible && <span className={styles.doing}><span className={styles.spinner} data-spinner aria-hidden="true" />
-        <span className={compact ? 'sr-only' : undefined}>{waiting}</span></span>}
+      {visible && <span className={styles.doing} data-slow={(slow && !compact) || undefined}><span className={styles.spinner} data-spinner aria-hidden="true" />
+        <span className={compact ? 'sr-only' : undefined}>{busyLabel}</span></span>}
+      {/* Passados ~8 s avisa a demora, sem Cancelar (o pedido já saiu) e sem mudar o tamanho do botão. */}
+      {slow && <span className={compact ? 'sr-only' : styles.late}>Demorando…</span>}
     </span>
   </button>;
 }

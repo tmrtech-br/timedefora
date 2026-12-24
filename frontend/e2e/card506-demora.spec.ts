@@ -80,3 +80,40 @@ test('botão: depois de ~8 s avisa que está demorando, sem Cancelar', async ({ 
   await expect(page.getByRole('button', { name: 'Cancelar', exact: true })).toHaveCount(0);
   expect(writes).toEqual(['POST']);
 });
+
+// O aviso de demora não pode mudar o tamanho nem o lugar do botão (rótulo curto é o pior caso).
+for (const width of [390, 820, 1440]) {
+  test(`botão curto em ${width}px: o aviso de demora não muda largura nem linha`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.clock.install();
+    let calls = 0;
+    await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path }) => {
+      if (path !== '/api/admin/overview') return false;
+      if (calls++ === 0) await route.fulfill({ status: 500, json: { code: 'x', detail: 'Falhou' } });
+      return true;   // a partir da segunda consulta, nunca responde
+    });
+    await page.goto('/admin');
+    await expect.poll(() => calls).toBe(1);
+    await page.getByLabel('Mês', { exact: true }).selectOption('01');
+    const button = page.getByRole('button', { name: /Aplica/ });
+    const idle = await button.boundingBox();
+    await button.click();
+    await expect(button).toHaveAttribute('aria-busy', 'true');
+    await page.clock.runFor(1000);
+    await expect(button.locator('[data-spinner]')).toBeVisible();
+    // Na nova consulta o aviso de erro some e a página sobe: ao clicar vale o tamanho, depois o lugar também.
+    const spinning = (await button.boundingBox())!;
+    expect([spinning.width, spinning.height, spinning.x]).toEqual([idle!.width, idle!.height, idle!.x]);
+    await page.clock.runFor(8000);
+    await expect(button.getByText('Demorando…')).toBeVisible();
+    expect(await button.boundingBox()).toEqual(spinning);
+    // O aviso cabe dentro do próprio botão e não cobre o rótulo.
+    const box = (await button.boundingBox())!;
+    const note = (await button.getByText('Demorando…').boundingBox())!;
+    const label = (await button.getByText('Aplicando…').last().boundingBox())!;
+    expect(note.x).toBeGreaterThanOrEqual(box.x);
+    expect(note.x + note.width).toBeLessThanOrEqual(box.x + box.width);
+    expect(note.y + note.height).toBeLessThanOrEqual(box.y + box.height);
+    expect(note.y).toBeGreaterThanOrEqual(label.y + label.height - 3);
+  });
+}
