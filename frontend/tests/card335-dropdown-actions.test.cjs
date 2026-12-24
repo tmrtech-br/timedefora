@@ -54,6 +54,7 @@ function createRenderer() {
     document: { body: {}, addEventListener: () => {}, removeEventListener: () => {} },
     require(name) {
       if (name in imports) return imports[name];
+      if (name === '@/components/busy/Busy') return { BusyButton: 'button', BusyOverlay: () => null };
       if (name === 'next/link') return ({ children }) => children;
       throw new Error(`Import inesperado: ${name}`);
     },
