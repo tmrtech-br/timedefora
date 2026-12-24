@@ -99,11 +99,15 @@ function StreamerForm({ editing, accounts, onSaved, onClose }: {
   const today = nowLocalInput().slice(0, 10);
   const started = editing?.started_on ?? null;
   const [dateProblem, setDateProblem] = useState('');   // texto recusado no campo: não salva com o valor anterior
+  const [sendingForm, setSendingForm] = useState<'save' | 'coupon' | ''>('');   // só o botão clicado gira
   const save = (withCoupon: boolean) => run(async () => {
     need(!dateProblem, 'Data de início: informe hoje ou uma data futura, no formato dd/mm/aaaa.');
     const body = payload(f, editing, keepPix);
-    const row = editing ? await patch<Streamer>(`/admin/streamers/${editing.id}`, body) : await post<Streamer>('/admin/streamers', body);
-    onSaved(row, withCoupon);
+    setSendingForm(withCoupon ? 'coupon' : 'save');
+    try {
+      const row = editing ? await patch<Streamer>(`/admin/streamers/${editing.id}`, body) : await post<Streamer>('/admin/streamers', body);
+      onSaved(row, withCoupon);
+    } finally { setSendingForm(''); }
   });
   return <Modal title={editing ? `Editar ${editing.name}` : 'Cadastrar streamer'} onClose={onClose}>
     <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(false); }}>
@@ -139,8 +143,8 @@ function StreamerForm({ editing, accounts, onSaved, onClose }: {
       </div>
       <Field label="Observações"><textarea rows={3} maxLength={500} value={f.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
       <div className="row">
-        <BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Salvando…" disabled={busy}>Salvar</BusyButton>
-        {f.status !== 'archived' && <button type="button" className="btn" disabled={busy} onClick={() => save(true)}>Cadastrar novo cupom do streamer</button>}
+        <BusyButton key="save" type="submit" className="btn primary" busy={sendingForm === 'save'} busyLabel="Salvando…" disabled={busy}>Salvar</BusyButton>
+        {f.status !== 'archived' && <BusyButton key="coupon" className="btn" busy={sendingForm === 'coupon'} busyLabel="Salvando…" disabled={busy} onClick={() => save(true)}>Cadastrar novo cupom do streamer</BusyButton>}
       </div>
     </form>
   </Modal>;
@@ -253,7 +257,7 @@ export default function Streamers() {
   const [couponFor, setCouponFor] = useState<{ id: string; name: string } | null>(null);
   const [version, setVersion] = useState(0);
   // Fica na tela (e não no menu) para a linha continuar ocupada mesmo se o filtro redesenhar a grade.
-  const [sending, setSending] = useState<string[]>([]);
+  const [working, setWorking] = useState<Record<string, string>>({});   // linha ocupada -> rótulo da ação dela
   const inFlight = useRef(new Set<string>());
   const [deciding, setDeciding] = useState<string[]>([]);   // comissões sendo enviadas (pode haver mais de uma)
   const reload = () => { void all.reload(); void list.reload(); void held.reload(); };
@@ -262,15 +266,18 @@ export default function Streamers() {
   const sendEmail = async (s: Streamer) => {
     const ok = await confirm({ title: `Enviar e-mail para ${s.name}?`, confirm: 'Enviar', compact: true,
       message: `As boas-vindas, o cupom, a comissão, as regras de recebimento e as artes vão para ${s.email}.${s.email_sent_at ? ` Já houve um envio em ${dateTime(s.email_sent_at)}.` : ''}` });
-    if (!ok || inFlight.current.has(s.id)) return;
-    inFlight.current.add(s.id); setSending((ids) => [...ids, s.id]);
-    try { await page.run(async () => { await post(`/admin/streamers/${s.id}/email`, {}); reload(); }, 'E-mail enviado.'); }
-    finally { inFlight.current.delete(s.id); setSending((ids) => ids.filter((id) => id !== s.id)); }
+    if (ok) await rowAction(s.id, 'Enviando e-mail…', async () => { await post(`/admin/streamers/${s.id}/email`, {}); reload(); }, 'E-mail enviado.');
+  };
+  const rowAction = async (id: string, label: string, request: () => Promise<void>, done?: string) => {
+    if (inFlight.current.has(id)) return;
+    inFlight.current.add(id); setWorking((rows) => ({ ...rows, [id]: label }));
+    try { await page.run(request, done); }
+    finally { inFlight.current.delete(id); setWorking(({ [id]: _, ...rows }) => rows); }
   };
   const remove = async (s: Streamer) => {
     const reason = await ask({ title: `Excluir ${s.name}?`, label: 'Motivo da exclusão', danger: true, confirm: 'Excluir',
       message: 'Sem movimento, o cadastro e os cupons são apagados. Com histórico, o cadastro é arquivado e os cupons desativados.' });
-    if (reason) await page.run(async () => {
+    if (reason) await rowAction(s.id, 'Excluindo…', async () => {
       const r = await del<{ archived: boolean }>(`/admin/streamers/${s.id}`, { reason });
       if (only === s.id && !r.archived) setOnly('');
       reload();
@@ -317,12 +324,12 @@ export default function Streamers() {
         ['Usados /\u00a0disponíveis', (s) => couponsUsage(s)],
         ['A receber', (s) => money(s.receivable_cents)],
         ['E-mail', (s) => <span className={`pill ${s.email_sent ? 'green' : ''}`} title={s.email_sent_at ? `Enviado em ${dateTime(s.email_sent_at)}` : undefined}>{s.email_sent ? 'Sim' : 'Não'}</span>],
-        ['', (s) => <DropdownActions label={`Ações de ${s.name}`} loading={sending.includes(s.id)} loadingLabel="Enviando e-mail…" actions={[
+        ['', (s) => <DropdownActions label={`Ações de ${s.name}`} loading={s.id in working} loadingLabel={working[s.id] ?? 'Salvando…'} actions={[
           { id: 'view', label: 'Ver', execute: () => setSeeing(s.id) },
           { id: 'edit', label: 'Editar', execute: () => setForm({ editing: s }) },
           { id: 'email', label: 'E-mail', disabled: !s.email || !s.has_active_coupon, execute: () => { void sendEmail(s); } },
           ...(s.status === 'archived' ? [] : [{ id: 'pause', label: s.status === 'paused' ? 'Reativar' : 'Pausar',
-            execute: () => page.run(async () => { await patch(`/admin/streamers/${s.id}`, { status: s.status === 'paused' ? 'active' : 'paused' }); reload(); }) }]),
+            execute: () => { void rowAction(s.id, 'Salvando…', async () => { await patch(`/admin/streamers/${s.id}`, { status: s.status === 'paused' ? 'active' : 'paused' }); reload(); }); } }]),
           { id: 'delete', label: 'Excluir', execute: () => { void remove(s); } },
         ]} />],
       ]} /></div>

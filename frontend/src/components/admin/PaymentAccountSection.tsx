@@ -1,4 +1,5 @@
 'use client';
+import { BusyButton } from '@/components/busy/Busy';
 import { useEffect, useId, useState } from 'react';
 import DigitCodeField from '@/components/DigitCodeField';
 import { ApiError, get, put, safeErrorMessage } from '@/lib/api';
@@ -698,9 +699,9 @@ export default function PaymentAccountSection({ data, error, me, onRefresh }: Pr
                     </div>
 
                     <div className="row">
-                      <button type="button" className="btn primary" disabled={saving || masterKeyMissing} onClick={handleSubmit}>
-                        {saving ? 'Validando e salvando…' : 'Confirmar e salvar chaves'}
-                      </button>
+                      <BusyButton busy={saving} busyLabel="Validando e salvando…" className="btn primary" disabled={saving || masterKeyMissing} onClick={handleSubmit}>
+                        Confirmar e salvar chaves
+                      </BusyButton>
                       <button type="button" className="btn" disabled={saving} onClick={() => { setStep(1); setTopError(null); setFieldErrors({}); }}>
                         Voltar para etapa 1
                       </button>
