@@ -163,7 +163,14 @@ def focused_name(image, platform: str) -> str:
     region = {'PS4': (0.33, 0.47, 0.98, 0.60), 'PS5': PS5_FOCUS_REGION}.get(platform)
     if region is None or image is None:
         return ''
-    return ' '.join(read_text(crop_region(image, region))).strip()
+    crop = crop_region(image, region)
+    one = ' '.join(read_text(crop)).strip()
+    if platform != 'PS5':
+        return one
+    # A faixa é quase toda vazia: título curto se perde (card 520). A leitura ampliada
+    # só vale se a original veio vazia ou sem o começo; o rótulo de avaliação foi medido em 1x.
+    two = ' '.join(read_text(crop.resize((crop.width * 2, crop.height * 2)))).strip()
+    return two if not one or two.endswith(one) else one
 
 
 def _ps5_trial_base(value: str) -> str:

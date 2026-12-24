@@ -36,7 +36,7 @@ def home(index=0):
 
 def ocr(image):
     # OCR determinístico para CI Linux; geometria/pixels vêm dos recortes reais.
-    if image.height < 60:
+    if image.height <= 80:  # foco do PS5 chega ampliado 2x (card 520)
         return ['Jogos', 'Mídia'] if image.width < 300 else ['Boas-vindas']
     return ['Jogos', 'Mídia', 'Boas-vindas']
 
@@ -55,7 +55,7 @@ def test_runtime_uses_ps5_focus_crop(monkeypatch):
     monkeypatch.setattr(vision, 'read_text', read)
     runtime = NS(_target=NS(platform='PS5'))
     assert ConsoleRuntime._focused_name(runtime, home()) == 'Boas-vindas'
-    assert boxes == [(600, 40)]
+    assert boxes == [(600, 40), (1200, 80)]  # original e ampliada 2x (card 520)
 
 
 def setup(monkeypatch, *, responds=True, returns=True, kind='home', failure=False, real_idle=False,
@@ -82,7 +82,7 @@ def setup(monkeypatch, *, responds=True, returns=True, kind='home', failure=Fals
             draw.rectangle((0, 0, 300, 74), fill=0)
         return Frame(True, 'simulado', image=image)
     def read(image):
-        if image.height < 60:
+        if image.height <= 80:  # foco do PS5 chega ampliado 2x (card 520)
             if image.width < 300:
                 return ['Jogos', 'Mídia'] if image.getbbox() else []
             return ['PlayStation Store' if state.selected else 'Boas-vindas']

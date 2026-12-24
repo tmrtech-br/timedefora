@@ -419,7 +419,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
 
     # Roteiros de abertura (painel): testar no console, acompanhar e capturar a tela para montar o roteiro.
     def script_test(self, ref, game):
-        return self._call(ref, 'script/test', {'game': game, 'settings': ref.settings})
+        # O agente responde "em andamento" só depois de preparar o trabalho (card 520).
+        return self._call(ref, 'script/test', {'game': game, 'settings': ref.settings}, timeout=20.0)
 
     def script_status(self, ref):
         return self._call(ref, 'script/status', {'settings': ref.settings})
