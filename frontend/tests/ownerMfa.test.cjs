@@ -36,6 +36,7 @@ test('página MFA oferece ativação e confirmação ao proprietário e mantém 
         '@/lib/api': {},
       };
       for (const name of ['AuthCard', 'CodeField', 'DigitCodeField', 'QrCode']) mocks['@/components/' + name] = { default: component };
+      mocks['@/components/busy/Busy'] = { BusyButton: ({ busy, busyLabel, children, ...props }) => React.createElement('button', props, children) };
       const page = load('app/mfa/page.tsx', mocks).default;
       const html = renderToStaticMarkup(React.createElement(page));
       assert.match(html, /conta Time de Fora/);

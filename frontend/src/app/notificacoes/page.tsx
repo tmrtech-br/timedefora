@@ -9,6 +9,7 @@ import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime } from '@/lib/format';
 import styles from './notifications.module.css';
+import { BusyButton } from '@/components/busy/Busy';
 
 type Notification = { id: string; title: string; body: string; link: string | null; read_at: string | null; created_at: string };
 
@@ -79,7 +80,7 @@ function Notificacoes() {
     <>
       <PageHeader title="Notificações" subtitle="Avisos de fila, pagamentos, sessões e segurança.">
         <div className="row">
-          <button className="btn" disabled={busy || (!me?.unread_notifications && !data?.some((item) => !item.read_at))} onClick={readAll}>Marcar todas como lidas</button>
+          <BusyButton shared className="btn" busy={busy} busyLabel="Marcando…" disabled={busy || (!me?.unread_notifications && !data?.some((item) => !item.read_at))} onClick={readAll}>Marcar todas como lidas</BusyButton>
           <button className="btn danger" disabled={busy || !data?.length} onClick={() => setConfirm(true)}>Limpar notificações</button>
         </div>
       </PageHeader>
@@ -95,7 +96,7 @@ function Notificacoes() {
           <p>As notificações atuais sairão da sua lista. O histórico ficará disponível para auditoria.</p>
           <div className="row">
             <button className="btn" onClick={() => setConfirm(false)} autoFocus disabled={busy}>Cancelar</button>
-            <button className="btn danger" onClick={clear} disabled={busy}>{busy ? 'Limpando…' : 'Limpar'}</button>
+            <BusyButton shared className="btn danger" onClick={clear} busy={busy} busyLabel="Limpando…" disabled={busy}>Limpar</BusyButton>
           </div>
         </div>
       </Modal>}

@@ -7,6 +7,7 @@ import DigitCodeField from '@/components/DigitCodeField';
 import QrCode from '@/components/QrCode';
 import { ApiError, post } from '@/lib/api';
 import { canManageMfa, safeNextPath, useAuth } from '@/lib/auth';
+import { BusyButton } from '@/components/busy/Busy';
 
 function Mfa() {
   const router = useRouter();
@@ -63,7 +64,7 @@ function Mfa() {
         <button type="button" className="btn primary" onClick={() => router.push(destination)}>Continuar</button>
       </div> : setupRequired && !enrollment ? <>
         {error && <p role="alert">{error}</p>}
-        <button type="button" className="btn primary" disabled={sending} onClick={() => void startEnrollment()}>Ativar autenticação em dois fatores</button>
+        <BusyButton className="btn primary" busy={sending} busyLabel="Preparando…" disabled={sending} onClick={() => void startEnrollment()}>Ativar autenticação em dois fatores</BusyButton>
       </> : <form className="stack" onSubmit={submit}>
         {enrollment && <div className="stack">
           <div style={{ display: 'flex', justifyContent: 'center' }}><QrCode value={enrollment.otpauth_uri} label="QR code para configurar o aplicativo autenticador" /></div>
@@ -83,7 +84,7 @@ function Mfa() {
           <CodeField label="Código de recuperação" maxLength={20} value={code} error={error} onError={setError}
             onChange={(value) => { setCode(value.trim()); setError(''); }} fromClipboard={(copied) => copied.slice(0, 20)} />
         )}
-        <button className="btn primary block" disabled={(setupRequired || !useRecovery ? code.length !== 6 : code.length < 6) || sending}>{sending ? 'Confirmando…' : 'Confirmar'}</button>
+        <BusyButton type="submit" className="btn primary block" busy={sending} busyLabel="Confirmando…" disabled={(setupRequired || !useRecovery ? code.length !== 6 : code.length < 6) || sending}>Confirmar</BusyButton>
         {!setupRequired && (
           <button
             type="button"

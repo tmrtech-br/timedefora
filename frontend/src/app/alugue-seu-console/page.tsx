@@ -10,6 +10,7 @@ import { Alert } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { isStaff, useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
+import { BusyButton } from '@/components/busy/Busy';
 
 const money = (cents: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }).format(cents / 100);
 
@@ -84,7 +85,7 @@ export default function RentYourConsole() {
       : staff ? null
         : state === 'done' || state === 'already'
           ? <Link className="rent-cta-btn" href="/proprietario">Começar a adesão agora <ArrowRight size={18} aria-hidden /></Link>
-          : <button className="rent-cta-btn" disabled={state === 'busy'} onClick={interest}>{state === 'busy' ? 'Enviando…' : 'Tenho interesse'} <ArrowRight size={18} aria-hidden /></button>;
+          : <BusyButton className="rent-cta-btn" busy={state === 'busy'} busyLabel="Enviando…" disabled={state === 'busy'} onClick={interest}>Tenho interesse <ArrowRight size={18} aria-hidden /></BusyButton>;
 
   return (
     <div className="rent justify-text">

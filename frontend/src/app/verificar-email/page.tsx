@@ -7,6 +7,7 @@ import StatusPanel from '@/components/StatusPanel';
 import { Alert } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { safeNextPath, useAuth } from '@/lib/auth';
+import { BusyButton } from '@/components/busy/Busy';
 
 export default function Verificar() {
   const router = useRouter();
@@ -65,7 +66,7 @@ export default function Verificar() {
           onError={setError}
           onChange={(value) => { setCode(value); setError(''); }}
         />
-        <button className="btn primary block" disabled={code.length !== 6 || sending}>{sending ? 'Confirmando…' : 'Confirmar'}</button>
+        <BusyButton type="submit" className="btn primary block" busy={sending} busyLabel="Confirmando…" disabled={code.length !== 6 || sending}>Confirmar</BusyButton>
       </form>
       <button type="button" className="btn block" onClick={resend} disabled={cooldown > 0}>{cooldown > 0 ? `Reenviar em ${cooldown}s` : 'Reenviar código'}</button>
       <p className="small muted">Não chegou? Olhe a caixa de spam antes de pedir outro código. Recursos pagos ficam bloqueados até a confirmação.</p>

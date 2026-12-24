@@ -1,23 +1,29 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import LogoIcon from '@/components/LogoIcon';
 import { ModalShell } from '@/components/ui';
 import { useBusy } from './useBusy';
 import styles from './Busy.module.css';
 
+// Último botão `shared` clicado: numa tela em que várias ações dividem o mesmo "ocupado", só ele gira.
+let pressed = '';
+
 /**
  * Nível 1: giro no próprio botão. Aparece após 300 ms, fica ao menos 500 ms e trava o botão enquanto isso.
  * A largura não muda: o rótulo de espera já é reservado pelo CSS, sem entrar no texto da página.
  * `compact` é para botão só com ícone: o giro troca o ícone e o texto fica para leitor de tela.
  */
-export function BusyButton({ busy, busyLabel, compact = false, children, disabled, type = 'button', ...props }:
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; busyLabel: string; compact?: boolean }) {
-  const { visible } = useBusy(busy);
-  const working = busy || visible;
+export function BusyButton({ busy, busyLabel, compact = false, shared = false, children, disabled, type = 'button', onClick, ...props }:
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; busyLabel: string; compact?: boolean; shared?: boolean }) {
+  const id = useId();
+  const mine = busy && (!shared || pressed === id);
+  const { visible } = useBusy(mine);
+  const working = mine || visible;
   // Quem usa `aria-disabled` mantém o foco no botão de propósito; não sobrepor com `disabled`.
   return <button {...props} type={type} aria-busy={working || undefined}
+    onClick={(event) => { if (shared) pressed = id; onClick?.(event); }}
     disabled={disabled || (working && props['aria-disabled'] === undefined)}>
     <span className={styles.stack} data-reserve={compact ? undefined : busyLabel}>
       <span className={styles.idle} data-off={visible || undefined}>{children}</span>
