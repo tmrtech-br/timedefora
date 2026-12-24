@@ -15,6 +15,7 @@ import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
 import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
+import { BusyButton } from '@/components/busy/Busy';
 
 type Destination = { kind: 'pix' | 'bank'; masked: string; updated_at: string };
 type Payout = { id: string; amount_cents: number; status: string; destination_masked: string | null; paid_at: string | null; proof_url: string | null; owner_share_bps?: number; base_cents?: number; game: string };
@@ -171,9 +172,9 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
       <input name="confirmation_code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" minLength={8} maxLength={8} aria-describedby="payout-confirmation-help" required />
     </Field>
     <p id="payout-confirmation-help" className="small muted" style={{ margin: 0 }}>Confirme sua identidade com o código enviado ao seu e-mail. Ele expira em 5 minutos e só pode ser usado uma vez. Se atingir o limite de tentativas, aguarde 15 minutos.</p>
-    <div><button className="btn" type="button" disabled={busy} onClick={() => {
+    <div><BusyButton shared busy={busy} busyLabel="Enviando…" className="btn" type="button" disabled={busy} onClick={() => {
       void run(() => post('/owner/payout-destination/confirmation'), 'Código enviado ao seu e-mail. Confira também a pasta de spam.');
-    }}>Enviar novo código por e-mail</button></div>
+    }}>Enviar novo código por e-mail</BusyButton></div>
   </div>;
   return <form className="stack" onSubmit={(event) => {
     event.preventDefault();
@@ -204,7 +205,7 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
     </div>
     {!showPassword && identityField}
     <p className="small muted" style={{ margin: 0 }}>Você receberá um aviso por e-mail quando a chave Pix for alterada.</p>
-    <div><button className="btn primary" disabled={busy}>Salvar chave Pix</button></div>
+    <div><BusyButton shared busy={busy} busyLabel="Salvando…" type="submit" className="btn primary" disabled={busy}>Salvar chave Pix</BusyButton></div>
   </form>;
 }
 

@@ -22,6 +22,7 @@ import { canAdvanceStep2, profileBlockReason, step2Items, type AgentState, type 
 import { DraftFieldsContext, useDraftValue, type RegistrationDraft } from './registrationDraft';
 import { OWNER_RENTAL_ONLY_NOTICE, type OwnerConsole, type PsnAccount } from './shared';
 import { CLOUD_STATUS_LABEL } from '@/lib/ps5Cloud';
+import { BusyButton } from '@/components/busy/Busy';
 
 const STEPS = [
   { title: 'Dados do console', icon: Gamepad2 },
@@ -131,7 +132,7 @@ function ConsoleForm({ console: c, onSave }: { console?: OwnerConsole; onSave: (
           onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })} />
       </Field>} />
     {locked && <p className="small muted">Cancele o envio na aba Revisão para editar os dados.</p>}
-    <div><button className="btn primary" disabled={locked || busy}>Salvar e continuar <ArrowRight size={16} aria-hidden /></button></div>
+    <div><BusyButton shared busy={busy} busyLabel="Salvando…" type="submit" className="btn primary" disabled={locked || busy}>Salvar e continuar <ArrowRight size={16} aria-hidden /></BusyButton></div>
   </form>;
 }
 

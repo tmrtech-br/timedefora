@@ -20,6 +20,11 @@ export function BusyButton({ busy, busyLabel, compact = false, shared = false, c
   const id = useId();
   const mine = busy && (!shared || pressed === id);
   const { visible } = useBusy(mine);
+  // Terminada a ação, esquece o clique: uma ação seguinte de outro controle não gira este botão.
+  useEffect(() => {
+    if (!busy) return;
+    return () => { if (pressed === id) pressed = ''; };
+  }, [busy, id]);
   const working = mine || visible;
   // Quem usa `aria-disabled` mantém o foco no botão de propósito; não sobrepor com `disabled`.
   return <button {...props} type={type} aria-busy={working || undefined}
