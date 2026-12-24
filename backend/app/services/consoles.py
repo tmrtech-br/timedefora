@@ -61,7 +61,8 @@ def retire_console(conn, console_id) -> None:
 
     Quem chama já garantiu que não há reserva nem sessão pendente e cuida da liberação no agente após o commit.
     """
-    from . import catalog, spectator_consoles
+    from . import catalog, psapp_cleanup, spectator_consoles
+    accounts = psapp_cleanup.linked_accounts(conn, console_id)
     # Solta só o vínculo DESTE console (conta PSN escolhida e jogos). A conta, o login Sony, o PlayStation App e o
     # catálogo do proprietário continuam no cadastro, inclusive para os outros consoles dele.
     conn.execute("""update consoles set deleted_at=%s, is_published=false, status='disabled',
@@ -82,6 +83,7 @@ def retire_console(conn, console_id) -> None:
                     from (select exists(select 1 from operational_leases
                                         where console_id=%s and released_at is null) lease) open
                     where console_id=%s""", (console_id, console_id))
+    psapp_cleanup.release_unused(conn, accounts)  # card 513: último console da conta
     catalog.invalidate_after_commit(conn)
 
 

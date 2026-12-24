@@ -34,7 +34,7 @@ from ..services.consoles import console_ref, retire_console, retire_owner_consol
 from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, settings_snapshot, without_settings_snapshot
 from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
-from ..services import psapp_flow, ps5_cloud, title_catalog
+from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog
 from ..services import catalog as catalog_service
 from ..services import payment_config, auth as auth_service
 
@@ -1757,11 +1757,13 @@ def set_owner_agent(cid: uuid.UUID, body: OwnerAgentIn, p: Principal = Depends(S
             raise conflict('console_published', 'Despublique o console antes de trocar o agente do proprietário.')
         psn_accounts._agent(conn, body.agent_id)
         agent_capacity.validate(conn, body.agent_id, candidate=cid)
+        accounts = psapp_cleanup.linked_accounts(conn, cid)
         conn.execute('''
             update consoles set owner_onboarding_agent_id=%s,
               owner_requested_psn_account_id=case when owner_onboarding_agent_id=%s then owner_requested_psn_account_id end
             where id=%s
         ''', (body.agent_id, body.agent_id, cid))
+        psapp_cleanup.release_unused(conn, accounts)
         audit_event(conn, 'owner.agent_assigned', 'consoles', cid, details={'agent_id': str(body.agent_id)})
     return {'ok': True}
 

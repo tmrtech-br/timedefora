@@ -1159,9 +1159,12 @@ class PsnLink(DirectLink):
             try:
                 self._run(self._stop_remote(), 8)
             except Exception as e:
+                step = self._close_trace.pending()[0]
                 self._close_trace.report_stuck(int((time.monotonic() - started) * 1000), e)
                 # Conservar a referência: uma nova conexão só pode abrir após confirmar o fechamento.
-                raise LinkError('Encerramento da conexão PSN anterior não confirmado.') from e
+                error = LinkError('Encerramento da conexão PSN anterior não confirmado.')
+                error.stuck_step = step or 'desconhecida'
+                raise error from e
             self._opening_future = None
         if self.receiver is not None:
             self.receiver.close()

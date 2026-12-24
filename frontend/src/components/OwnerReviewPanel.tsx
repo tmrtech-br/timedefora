@@ -333,7 +333,7 @@ function Diagnostics({ consoleId, onValidated, hasPendingConnection = false, pla
       return <li key={t.test_type} className={state}>
         {state === 'passed' ? <CheckCircle2 size={18} aria-hidden /> : state === 'failed' ? <XCircle size={18} aria-hidden /> : <CircleDashed size={18} aria-hidden />}
         <div><b>{TEST_LABEL[t.test_type] ?? t.test_type}</b>
-          <span>{t.blocked_by ? 'Não executado' : t.in_progress ? 'Conexão ainda em tentativa' : RESULT_LABEL[t.result]?.replace(/^\S+\s/, '') ?? t.result}</span>
+          <span>{t.blocked_by ? 'Não executado' : t.in_progress ? 'Conexão ainda em tentativa' : t.result === 'passed' && t.metrics?.close_warning ? 'Aprovado com aviso' : RESULT_LABEL[t.result]?.replace(/^\S+\s/, '') ?? t.result}</span>
           {(t.result !== 'passed' || t.metrics?.close_warning) && t.message && <small>{t.message}</small>}</div>
       </li>;
     })}</ul>}

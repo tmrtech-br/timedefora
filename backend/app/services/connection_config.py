@@ -275,7 +275,11 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
             )
         if _is_ps5(c, body) and selection is None:
             data['ps5_selection_id'] = None
+        unlinked = cfg.get('psn_account_id')
         update(conn, 'console_connection_configs', cfg['id'], data)
+        if unlinked and str(unlinked) != str(data.get('psn_account_id')):
+            from . import psapp_cleanup
+            psapp_cleanup.release_unused(conn, [unlinked])
         if selection:
             if (body.ps5_option_id or str(cfg.get('psn_account_id')) != str(body.psn_account_id)
                     or str(cfg.get('agent_id')) != str(body.agent_id)):

@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_flow, psapp_inventory, psn_link_gates, profile_policy
+from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_cleanup, psapp_flow, psapp_inventory, psn_link_gates, profile_policy
 from ..services import catalog as catalog_service
 from ..services.owner_payouts import TEST_ONLY_SETTLEMENT
 from ..services.owner_settlements import owner_status_message
@@ -384,6 +384,7 @@ def request_connection(console_id: UUID, body: ConnectionRequestIn, p: Principal
                                 left join console_connection_configs cfg on cfg.console_id=c.id where c.id=%s''', (console_id,))
         prev_psn = previous['owner_requested_psn_account_id'] or previous['psn_account_id']
         conn.execute('update consoles set owner_requested_psn_account_id=%s where id=%s', (account['id'], console_id))
+        psapp_cleanup.release_unused(conn, [previous['owner_requested_psn_account_id']])
         if prev_psn and str(prev_psn) != str(account['id']):
             _changed(conn, console)          # trocar a conta de um console aprovado volta para análise; a 1ª conexão não
             if console['owner_approved_at'] is None:
@@ -1358,6 +1359,7 @@ def edit_console(console_id: UUID, body: ConsoleEditIn, p: Principal = Depends(e
             ''', (console_id, timeutil.now(), platform['id'])):
                 raise conflict('incompatible_games', 'Remova os períodos dos jogos incompatíveis em Jogos e preços antes de trocar a plataforma.')
             previous = console_ref(conn, console_id)
+            accounts = psapp_cleanup.linked_accounts(conn, console_id)
             fields.update(platform_id=platform['id'], status='unconfigured')
             conn.execute("update consoles set owner_pending=owner_pending - 'connection' where id=%s", (console_id,))
             conn.execute('''update console_connection_configs
@@ -1366,6 +1368,7 @@ def edit_console(console_id: UUID, body: ConsoleEditIn, p: Principal = Depends(e
                                 video_validated_at=null, audio_validated_at=null, control_validated_at=null,
                                 heartbeat_validated_at=null, validated_at=null, validated_by=null, version=version+1
                             where console_id=%s''', (console_id,))
+            psapp_cleanup.release_unused(conn, accounts)
             conn.execute("""update remote_play_pairings set status='revoked', revoked_at=%s
                             where console_id=%s and status in ('pending','paired')""", (timeutil.now(), console_id))
         if fields.get('name') is not None:

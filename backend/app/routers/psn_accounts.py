@@ -21,7 +21,7 @@ from ..core import security
 from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, conflict, forbidden, not_found, unprocessable
-from ..services import owners as owner_program, psn_link_gates, psn_oauth, ps_app_link, psapp_flow, psapp_inventory
+from ..services import owners as owner_program, psn_link_gates, psn_oauth, ps_app_link, psapp_cleanup, psapp_flow, psapp_inventory
 from .common import DeleteIn, jsonable
 
 router = APIRouter(prefix='/admin/psn-accounts', tags=['admin-psn'])
@@ -653,6 +653,7 @@ def _delete_account_record(conn, account_id, reason, owner_id, *, clear_owner_re
     if owner_id is not None or clear_owner_requests:
         conn.execute('update consoles set owner_requested_psn_account_id=null where owner_requested_psn_account_id=%s', (account_id,))
     clear_deleted_console_bindings(conn, account_id)
+    psapp_cleanup.schedule(conn, account_id)  # antes do delete: o vínculo cai em cascata
     audit_event(conn, 'owner.psn_account_deleted' if owner_id else 'psn.account_deleted',
                 'psn_accounts', account_id, reason=reason)
     conn.execute('delete from psn_accounts where id=%s', (account_id,))
