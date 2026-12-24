@@ -3,19 +3,18 @@
 import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
 import { BarChart3, CircleHelp, Headphones, Landmark, LifeBuoy, MonitorSmartphone } from 'lucide-react';
-import { Alert, Field } from '@/components/ui';
-import { ApiError, post, put } from '@/lib/api';
+import { Alert } from '@/components/ui';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
-import { DataTable, DropdownActions, useAction } from '@/components/admin/common';
+import { DataTable, DropdownActions } from '@/components/admin/common';
 import OwnerDashboard from '@/components/owner/OwnerDashboard';
 import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
+import { PayoutForm } from '@/components/owner/PayoutForm';
 import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
-import { BusyButton } from '@/components/busy/Busy';
 
 type Destination = { kind: 'pix' | 'bank'; masked: string; updated_at: string };
 type Payout = { id: string; amount_cents: number; status: string; destination_masked: string | null; paid_at: string | null; proof_url: string | null; owner_share_bps?: number; base_cents?: number; game: string };
@@ -134,79 +133,6 @@ function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
           ['Situação', (r) => PAYOUT_LABEL[r.status] ?? r.status], ['Pago em', (r) => (r.paid_at ? dateTime(r.paid_at) : '—')],
           ['', (r) => (r.proof_url ? <DropdownActions label={`Ações do repasse de ${r.game}`} actions={[{ id: 'proof', label: 'Comprovante', href: r.proof_url, target: '_blank', rel: 'noopener noreferrer' }]} /> : null)]]} /></div>
   </section>;
-}
-
-const PAYOUT_ERRORS: Record<string, string> = {
-  invalid_password: 'Confirme sua senha atual para alterar o destino do repasse.',
-  invalid_confirmation: 'Código inválido, expirado ou já utilizado. Solicite um novo código por e-mail.',
-  rate_limited: 'Limite de tentativas atingido. Aguarde 15 minutos antes de tentar novamente.',
-  invalid_pix_key: 'Informe uma chave PIX válida (CPF, CNPJ, e-mail, telefone ou chave aleatória).',
-  pix_only: 'Os repasses são feitos apenas por Pix. Cadastre uma chave Pix.',
-};
-
-const PIX_TYPES = {
-  cpf: { label: 'CPF', placeholder: '000.000.000-00', mode: 'numeric', pattern: '\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}', title: 'Informe os 11 números do CPF.' },
-  cnpj: { label: 'CNPJ', placeholder: '00.000.000/0000-00', mode: 'numeric', pattern: '\\d{2}\\.?\\d{3}\\.?\\d{3}/?\\d{4}-?\\d{2}', title: 'Informe os 14 números do CNPJ.' },
-  email: { label: 'E-mail', placeholder: 'nome@exemplo.com', mode: 'email', pattern: '[^@\\s]+@[^@\\s]+\\.[^@\\s]+', title: 'Informe um e-mail completo.' },
-  phone: { label: 'Telefone', placeholder: '(11) 91234-5678', mode: 'tel', pattern: '(\\+55)?[\\d\\s\\(\\)\\-]{10,18}', title: 'Informe o DDD e o número.' },
-  random: { label: 'Chave aleatória', placeholder: '00000000-0000-0000-0000-000000000000', mode: 'text', pattern: '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', title: 'Cole a chave aleatória completa, com os hífens.' },
-} as const;
-type PixType = keyof typeof PIX_TYPES;
-/** A API reconhece telefone só no formato +55; os outros tipos seguem como digitados. */
-function pixKeyValue(type: PixType, raw: string) {
-  const key = raw.trim();
-  return type === 'phone' && !key.startsWith('+') ? `+55${key.replace(/\D/g, '')}` : key;
-}
-
-function PayoutForm({ onSaved }: { onSaved: () => void }) {
-  const { me } = useAuth();
-  const [pixType, setPixType] = useState<PixType>('cpf');
-  const { busy, msg, run } = useAction();
-  const showPassword = me ? me.has_password : true;
-  const identityField = showPassword ? (
-    <Field label="Senha atual">
-      <input name="current_password" type="password" autoComplete="current-password" maxLength={128} required={!!me?.has_password} />
-    </Field>
-  ) : <div className="stack">
-    <Field label="Código de confirmação por e-mail">
-      <input name="confirmation_code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" minLength={8} maxLength={8} aria-describedby="payout-confirmation-help" required />
-    </Field>
-    <p id="payout-confirmation-help" className="small muted" style={{ margin: 0 }}>Confirme sua identidade com o código enviado ao seu e-mail. Ele expira em 5 minutos e só pode ser usado uma vez. Se atingir o limite de tentativas, aguarde 15 minutos.</p>
-    <div><BusyButton shared busy={busy} busyLabel="Enviando…" className="btn" type="button" disabled={busy} onClick={() => {
-      void run(() => post('/owner/payout-destination/confirmation'), 'Código enviado ao seu e-mail. Confira também a pasta de spam.');
-    }}>Enviar novo código por e-mail</BusyButton></div>
-  </div>;
-  return <form className="stack" onSubmit={(event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const values = Object.fromEntries(new FormData(form)) as Record<string, string>;
-    values.pix_key = pixKeyValue(pixType, values.pix_key);
-    values.pix_key_type = pixType === 'random' ? 'evp' : pixType;
-    void run(async () => {
-      try {
-        await put('/owner/payout-destination', { kind: 'pix', ...values });
-      } catch (err) {
-        if (err instanceof ApiError && PAYOUT_ERRORS[err.code]) {
-          throw new Error(PAYOUT_ERRORS[err.code]);
-        }
-        throw err;
-      }
-      form.reset();
-      onSaved();
-    }, 'Chave Pix salva.');
-  }}>
-    {msg}
-    <div className="payout-grid owner-payout-fields">
-      <Field label="Tipo de chave Pix"><select value={pixType} onChange={(e) => setPixType(e.target.value as PixType)}>
-        {Object.entries(PIX_TYPES).map(([id, t]) => <option key={id} value={id}>{t.label}</option>)}</select></Field>
-      <Field label="Chave Pix"><input key={pixType} name="pix_key" required minLength={5} maxLength={140} autoComplete="off"
-        inputMode={PIX_TYPES[pixType].mode} placeholder={PIX_TYPES[pixType].placeholder} pattern={PIX_TYPES[pixType].pattern} title={PIX_TYPES[pixType].title} /></Field>
-      {showPassword && identityField}
-    </div>
-    {!showPassword && identityField}
-    <p className="small muted" style={{ margin: 0 }}>Você receberá um aviso por e-mail quando a chave Pix for alterada.</p>
-    <div><BusyButton shared busy={busy} busyLabel="Salvando…" type="submit" className="btn primary" disabled={busy}>Salvar chave Pix</BusyButton></div>
-  </form>;
 }
 
 function Support({ onSupport, readOnly }: { onSupport: () => void; readOnly: boolean }) {
