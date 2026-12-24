@@ -13,6 +13,7 @@ from consoleagent.links import LinkError, PsnLink
 from test_card318_panel_idle import panel  # noqa: F401 (fixture)
 
 WARNING = 'A conexão não encerrou a tempo.'
+SLOW = 'A conexão demorou a encerrar.'
 
 
 def _measured(monkeypatch, ok, message, control_result):
@@ -55,19 +56,65 @@ def test_close_failure_keeps_measured_result_and_adds_warning(panel, monkeypatch
     assert not rt.panel_controls_completed
 
 
-def test_close_succeeding_on_retry_releases_without_warning(panel, monkeypatch):
+def test_close_succeeding_only_on_retry_approves_with_warning(panel, monkeypatch, caplog):
+    """Card 516: a 1ª tentativa travou; a 2ª concluir não pode esconder o travamento."""
     rt, link, call, timers, clock = panel
     _measured(monkeypatch, True, 'Controle aprovado.', 'passed')
-    calls = _failing_stop(monkeypatch, link, failures=1)
+    calls, stop = [], link.stop
+
+    def stuck_once():
+        calls.append(1)
+        if len(calls) == 1:
+            error = LinkError('Encerramento da conexão PSN anterior não confirmado.')
+            error.stuck_step = 'canal_controle'
+            raise error
+        stop()
+
+    monkeypatch.setattr(link, 'stop', stuck_once)
     pauses = []
     monkeypatch.setattr(rt.d, 'sleep', pauses.append)
 
-    response = call('test/controls')
+    with caplog.at_level(logging.WARNING):
+        response = call('test/controls')
 
-    assert response['ok'] and response['message'] == 'Controle aprovado.'
-    assert 'close_warning' not in response['data']
+    assert response['ok'] and response['message'] == f'Controle aprovado. {SLOW}'
+    assert response['data'] == {'control_result': 'passed', 'close_warning': True}
     assert len(calls) == 2 and pauses == [1.0]
     assert not link.running and rt._idle_release_timer is None and rt.panel_controls_completed
+    text = caplog.text
+    assert 'tentativa=1/2' in text and 'tentativa=2/2' in text and text.count('etapa=canal_controle') == 2
+
+
+def test_close_on_first_attempt_has_no_warning(panel, monkeypatch):
+    rt, link, call, timers, clock = panel
+    _measured(monkeypatch, True, 'Controle aprovado.', 'passed')
+    response = call('test/controls')
+    assert response['ok'] and response['message'] == 'Controle aprovado.'
+    assert 'close_warning' not in response['data']
+
+
+def test_real_stop_reports_the_stuck_step_and_second_attempt_concludes(monkeypatch):
+    """PsnLink.stop de verdade: a etapa presa estoura o prazo e é cancelada; a repetição volta OK."""
+    link = PsnLink()
+    real_run = link._run
+    monkeypatch.setattr(link, '_run', lambda coro, seconds: real_run(coro, .2))
+
+    async def stuck():
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            link._close_trace.enter('canal_controle')
+            await asyncio.sleep(60)
+
+    async def open_connection():
+        link._connection = asyncio.create_task(stuck())
+        await asyncio.sleep(0)
+
+    real_run(open_connection(), 2)
+    with pytest.raises(LinkError) as failure:
+        link.stop()
+    assert failure.value.stuck_step == 'canal_controle'
+    link.stop()
 
 
 def test_close_trace_points_at_the_step_that_hangs(monkeypatch):
