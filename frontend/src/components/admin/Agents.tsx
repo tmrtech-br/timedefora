@@ -247,14 +247,15 @@ function AgentCloudOrphans({ agentId, isSimulated }: { agentId: string; isSimula
               <textarea minLength={10} maxLength={500} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
             </Field>
             <div className="row">
-              <button
-                type="button"
+              <BusyButton
+                busy={busy}
+                busyLabel="Removendo…"
                 className="btn danger sm"
                 disabled={busy || confirmKey !== removing.key || reason.trim().length < 10}
                 onClick={() => void confirmRemove()}
               >
-                {busy ? 'Removendo…' : 'Confirmar remoção'}
-              </button>
+                Confirmar remoção
+              </BusyButton>
               <button type="button" className="btn sm" disabled={busy} onClick={() => setRemoving(null)}>
                 Cancelar
               </button>
@@ -581,8 +582,8 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
         </Field><Field label="Senha da sua conta" required>
           <input type="password" autoComplete="current-password" maxLength={1024} value={password} onChange={(event) => setPassword(event.target.value)} />
         </Field></>}
-        <button className={`btn ${action === 'delete' ? 'danger' : 'primary'} ${styles.actionSubmit}`} type="submit"
-          disabled={!action || busy || (action === 'delete' && (!reason.trim() || !password))}>{busy ? 'Executando…' : 'Executar'}</button>
+        <BusyButton busy={busy} busyLabel="Executando…" className={`btn ${action === 'delete' ? 'danger' : 'primary'} ${styles.actionSubmit}`} type="submit"
+          disabled={!action || busy || (action === 'delete' && (!reason.trim() || !password))}>Executar</BusyButton>
         </form>}
       </div>
       <AgentCapacity value={agent.occupancy as AgentOccupancy | undefined} id={String(agent.id)} />
