@@ -8,6 +8,7 @@ import { ApiError, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import styles from '../cadastrar/register.module.css';
 import settingsStyles from '../configuracoes/settings.module.css';
+import { BusyButton } from '@/components/busy/Busy';
 
 export default function AceiteTermosPage() {
   const router = useRouter();
@@ -104,9 +105,9 @@ export default function AceiteTermosPage() {
             />
           </label>
         </div>
-        <button className="btn primary block" disabled={busy || !acceptTerms || !acceptPrivacy || !confirmAdult}>
-          {busy ? 'Salvando…' : 'Continuar'}
-        </button>
+        <BusyButton type="submit" className="btn primary block" busy={busy} busyLabel="Salvando…" disabled={busy || !acceptTerms || !acceptPrivacy || !confirmAdult}>
+          Continuar
+        </BusyButton>
       </form>
       <p className="small muted" style={{ textAlign: 'center' }}>
         <a
