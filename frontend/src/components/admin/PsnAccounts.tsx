@@ -282,19 +282,19 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
   const [confirm, confirmDialog] = useConfirm();
   const superadmin = useAuth().me?.roles.includes('superadmin') === true;
   // Conta de proprietário: a equipe só consulta; o superadministrador desativa, reativa ou recupera (contenção de incidente).
-  const [acting, setActing] = useState('');   // conta com ação em andamento, ou 'new' no cadastro
+  const [acting, setActing] = useState('');   // '<conta>:<ação>' em andamento, ou 'new' no cadastro
   const moderation = (a: Account) => {
-    const act = (request: () => Promise<unknown>, done: string) => run(async () => {
-      setActing(a.id);
+    const act = (action: string, request: () => Promise<unknown>, done: string) => run(async () => {
+      setActing(`${a.id}:${action}`);
       try { await request(); } finally { try { await refresh(); } finally { setActing(''); } }
     }, done);
     const path = `/admin/psn-accounts/${a.id}`;
-    if (a.agent_action) return <BusyButton compact busy={acting === a.id} busyLabel="Recuperando…" className="btn sm" disabled={busy} onClick={() => act(() => post(`${path}/recover`), 'Operação conferida no agente.')}>Recuperar operação</BusyButton>;
-    if (a.status === 'disabled') return <BusyButton compact busy={acting === a.id} busyLabel="Reativando…" className="btn sm" disabled={busy} onClick={() => act(() => patch(path, { status: 'pending' }), 'Conta reativada. O proprietário precisa refazer o login.')}>Reativar</BusyButton>;
-    return <BusyButton compact busy={acting === a.id} busyLabel="Desativando…" className="btn sm danger" disabled={busy} onClick={async () => {
+    if (a.agent_action) return <BusyButton key="recover" compact busy={acting === `${a.id}:recover`} busyLabel="Recuperando…" className="btn sm" disabled={busy} onClick={() => act('recover', () => post(`${path}/recover`), 'Operação conferida no agente.')}>Recuperar operação</BusyButton>;
+    if (a.status === 'disabled') return <BusyButton key="reactivate" compact busy={acting === `${a.id}:reactivate`} busyLabel="Reativando…" className="btn sm" disabled={busy} onClick={() => act('reactivate', () => patch(path, { status: 'pending' }), 'Conta reativada. O proprietário precisa refazer o login.')}>Reativar</BusyButton>;
+    return <BusyButton key="disable" compact busy={acting === `${a.id}:disable`} busyLabel="Desativando…" className="btn sm danger" disabled={busy} onClick={async () => {
       if (await confirm({ title: 'Desativar conta do proprietário', danger: true, confirm: 'Desativar',
         message: <>A conta <strong>{a.label}</strong> deixa de ser usada até ser reativada. A ação fica registrada na auditoria.</> })) {
-        await act(() => patch(path, { status: 'disabled' }), 'Conta desativada.');
+        await act('disable', () => patch(path, { status: 'disabled' }), 'Conta desativada.');
       }
     }}>Desativar</BusyButton>;
   };
@@ -363,9 +363,9 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
               Confira a conexão do PC se o agente estiver indisponível.</Alert>}</div>],
           ['Última verificação', (a) => dateTime(a.last_check_at)],
           ['Ações', (a) => a.owner_user_id && a.owner_active !== false ? <div className="row"><span className="small muted">Somente o proprietário altera</span>{superadmin && moderation(a)}</div> : <div className="row">
-            {a.agent_action && a.agent_action !== 'delete' ? <BusyButton compact busy={acting === a.id} busyLabel="Retomando…" className="btn sm" disabled={busy}
+            {a.agent_action && a.agent_action !== 'delete' ? <BusyButton compact busy={acting === `${a.id}:retry`} busyLabel="Retomando…" className="btn sm" disabled={busy}
               onClick={() => run(async () => {
-                setActing(a.id);
+                setActing(`${a.id}:retry`);
                 try { await patch(`/admin/psn-accounts/${a.id}`, { status: a.agent_action }); }
                 finally { try { await refresh(); } finally { setActing(''); } }
               }, 'Operação confirmada pelo agente.')}>Retomar {a.agent_action === 'disabled' ? 'desvinculação' : 'reativação'}</BusyButton>

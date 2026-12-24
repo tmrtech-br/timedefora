@@ -87,3 +87,45 @@ for (const [name, account, write, label] of [
     await spins(page, label, release);
   });
 }
+
+// Resposta curta: a lista recarrega durante o giro mínimo e o botão seguinte não pode herdar o rótulo de espera.
+for (const [name, before, after, label] of [
+  ['Desativar', ownerAccount, { ...ownerAccount, status: 'disabled' }, 'Desativando…'],
+  ['Reativar', { ...ownerAccount, status: 'disabled' }, ownerAccount, 'Reativando…'],
+  ['Recuperar operação', { ...ownerAccount, agent_action: 'disabled' }, { ...ownerAccount, status: 'disabled' }, 'Recuperando…'],
+] as const) {
+  test(`${name} com resposta de 450 ms: nunca mostra a ação contrária`, async ({ page }) => {
+    let changed = false;
+    await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path }) => {
+      if (route.request().method() !== 'GET' && path.startsWith('/api/admin/psn-accounts/o1')) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        changed = true;
+        await route.fulfill({ json: { message: 'ok' } });
+        return true;
+      }
+      if (!path.startsWith('/api/admin/') && path !== '/api/features') return false;
+      await route.fulfill({ json: path === '/api/admin/psn-accounts' ? [changed ? after : before] : path === '/api/features' ? {} : [] });
+      return true;
+    });
+    await page.goto('/admin/contas-psn');
+    const button = page.getByRole('button', { name, exact: true });
+    await expect(button).toBeVisible();
+    await page.evaluate(() => {
+      const seen = new Set<string>();
+      (window as unknown as { seen: Set<string> }).seen = seen;
+      new MutationObserver(() => {
+        // O giro só aparece após 300 ms: guardar o rótulo que acompanha o giro, como o usuário vê.
+        document.querySelectorAll('button [data-spinner]').forEach((spinner) => seen.add((spinner.parentElement?.textContent ?? '').trim()));
+      }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+    await button.click();
+    if (name === 'Desativar') await page.getByRole('dialog', { name: 'Desativar conta do proprietário' }).getByRole('button', { name: 'Desativar', exact: true }).click();
+    const next = name === 'Desativar' || name === 'Recuperar operação' ? 'Reativar' : 'Desativar';
+    await expect(page.getByRole('button', { name: next, exact: true })).toBeEnabled();
+    await page.waitForTimeout(1200);
+    await expect(page.locator('button[aria-busy="true"]')).toHaveCount(0);
+    const seen = await page.evaluate(() => [...(window as unknown as { seen: Set<string> }).seen]);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const text of seen) expect(text).toContain(label);
+  });
+}
