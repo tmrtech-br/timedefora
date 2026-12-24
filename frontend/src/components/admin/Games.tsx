@@ -17,6 +17,7 @@ import {
   type TitleMetadataResponse,
 } from '@/lib/gameMetadataAutofill';
 import { useApi } from '@/lib/hooks';
+import { BusyButton } from '@/components/busy/Busy';
 import { PAGE_SIZE, useClientPage } from '@/lib/usePaged';
 import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
@@ -202,9 +203,9 @@ function TitleCatalogSync() {
     }
   }
   return <div className="stack">
-    <div className="row"><button className="btn" disabled={busy} onClick={sync}>
-      {busy ? 'Atualizando lista de jogos…' : 'Atualizar lista de jogos da PSN'}
-    </button>
+    <div className="row"><BusyButton className="btn" busy={busy} busyLabel="Atualizando lista de jogos…" disabled={busy} onClick={sync}>
+      Atualizar lista de jogos da PSN
+    </BusyButton>
       {status.data && <span className="small muted">{status.data.last_sync_at
         ? `Última atualização: ${dateTime(status.data.last_sync_at)}${status.data.complete ? '' : ' (incompleta)'}`
         : 'Lista ainda não atualizada.'}</span>}
@@ -628,7 +629,7 @@ export default function Games() {
           metadataPanel={metadataPanel}
         />
         <div className="row">
-          <button className="btn primary" disabled={busy} onClick={() => run(async () => {
+          <BusyButton shared className="btn primary" busy={busy} busyLabel="Salvando…" disabled={busy} onClick={() => run(async () => {
             need((f.platform_codes as string[]).length, 'Marque pelo menos uma plataforma.');
             const body = gameRegistrationBody(f);
             need(Number.isInteger(body.min_minutes) && Number.isInteger(body.max_minutes) && body.min_minutes >= 10 && body.max_minutes >= body.min_minutes,
@@ -636,7 +637,7 @@ export default function Games() {
             if (editing) await patch(`/admin/games/${editing}`, body);
             else await post('/admin/games', body);
             list.reload(); setFormOpen(false);
-          }, editing ? 'Jogo atualizado.' : 'Jogo criado como rascunho.')}>{editing ? 'Salvar' : 'Cadastrar'}</button>
+          }, editing ? 'Jogo atualizado.' : 'Jogo criado como rascunho.')}>{editing ? 'Salvar' : 'Cadastrar'}</BusyButton>
         </div>
       </div>
       {editing && imageRights && <section className="stack"><h2>Licenciamento comercial</h2>

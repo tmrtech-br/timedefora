@@ -253,10 +253,10 @@ export default function OwnerPayouts() {
           <Field label="Link do comprovante (opcional)" hint="https://…"><input maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
           <Field label="Observação (opcional)"><input maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
           <div className="row">
-            <button className="btn primary" disabled={busy} onClick={() => run(async () => {
+            <BusyButton shared className="btn primary" busy={busy} busyLabel="Confirmando…" disabled={busy} onClick={() => run(async () => {
               await post(`/admin/owner-payouts/${paying.id}/mark-paid`, { proof_url: proof.trim() || null, notes });
               setPaying(null); list.reload();
-            }, 'Repasse marcado como pago. O proprietário foi avisado.')}>Confirmar pagamento</button>
+            }, 'Repasse marcado como pago. O proprietário foi avisado.')}>Confirmar pagamento</BusyButton>
             <button className="btn" onClick={() => setPaying(null)}>Cancelar</button>
           </div>
         </div>
