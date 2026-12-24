@@ -236,7 +236,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
         <ConsoleDateTime label="inicial" value={window.starts_at} onChange={(starts_at) => setWindow({ ...window, starts_at })} />
         <ConsoleDateTime label="final" value={window.ends_at} min={window.starts_at || undefined} onChange={(ends_at) => setWindow({ ...window, ends_at })} />
       </div>
-      <div><BusyButton shared type="submit" busy={busy} busyLabel="Vinculando…" className="btn primary" disabled={busy || linking || !window.game_id || !validWindow || (restricted && expired)}>Vincular jogo</BusyButton></div>
+      <div><BusyButton type="submit" busy={linking} busyLabel="Vinculando…" className="btn primary" disabled={busy || linking || !window.game_id || !validWindow || (restricted && expired)}>Vincular jogo</BusyButton></div>
       {linkError && <Alert inline kind="error">{linkError}</Alert>}
     </form></fieldset>
     <DataTable rows={assignments.data} error={assignments.error?.message ?? games.error?.message} empty="Nenhum vínculo na agenda."

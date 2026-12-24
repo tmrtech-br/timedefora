@@ -75,3 +75,39 @@ test('excluir console: botão gira e envia uma vez', async ({ page }) => {
   await expect(dialog).toHaveCount(0);
   expect(writes).toEqual(['DELETE /admin/consoles/c-1']);
 });
+
+test('vincular jogo: gira durante o envio e, após erro, excluir outro vínculo não mexe no botão', async ({ page }) => {
+  await mock(page);
+  const link = { id: 'a-1', game_id: 'g-1', game_title: 'Astro Bot', starts_at: '2030-01-01T12:00:00Z', ends_at: '2030-01-02T12:00:00Z', detection_approved: true };
+  const writes: string[] = [];
+  await page.route('**/api/admin/games', (route) => route.fulfill({ json: [{ id: 'g-1', title: 'Astro Bot', status: 'published', platform_codes: ['PS5'] }] }));
+  await page.route('**/api/admin/assignments**', async (route) => {
+    const method = route.request().method();
+    if (method === 'GET') return route.fulfill({ json: [link] });
+    writes.push(method);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    return method === 'POST' ? route.fulfill({ status: 409, json: { code: 'overlap', message: 'Janela já ocupada.' } }) : route.fulfill({ json: { ok: true } });
+  });
+  await openEditor(page);
+  await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: /Vínculo de jogos/ }).click();
+  await page.getByRole('combobox', { name: /^Jogo/ }).selectOption('g-1');
+  for (const [label, date, time] of [['inicial', '01/02/2030', '10:00'], ['final', '01/02/2030', '12:00']]) {
+    await page.getByRole('textbox', { name: new RegExp(`^Data ${label}`) }).fill(date);
+    await page.getByRole('textbox', { name: new RegExp(`^Data ${label}`) }).press('Tab');
+    await page.getByLabel(new RegExp(`^Hora ${label}`)).fill(time);
+  }
+  const button = page.getByRole('button', { name: /^(Vincular jogo|Vinculando)/ });
+  await clickBusy(button, 'Vinculando…');
+  await expect(page.locator('form').getByRole('alert')).toBeVisible();
+  await expect(button).not.toHaveAttribute('aria-busy', 'true');
+
+  await page.getByRole('button', { name: /Ações do vínculo de Astro Bot/ }).click();
+  await page.getByRole('menuitem', { name: 'Excluir vínculo' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Excluir vínculo' }).click();
+  await expect.poll(() => writes).toEqual(['POST', 'DELETE']);
+  // Durante a exclusão (resposta lenta) o botão de vincular não muda.
+  await page.waitForTimeout(600);
+  await expect(button).not.toHaveAttribute('aria-busy', 'true');
+  await expect(button.locator('[data-spinner]')).toHaveCount(0);
+  await expect(button).toHaveText('Vincular jogo');
+});
