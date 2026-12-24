@@ -8,6 +8,7 @@ import { get } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import LogoIcon from './LogoIcon';
 import HomeLoading from './HomeLoading';
+import { BusyOverlay } from './busy/Busy';
 import { TestModeSpace } from './TestModeNotice';
 import { Alert } from './ui';
 import styles from './MaintenanceGate.module.css';
@@ -69,12 +70,17 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
   }, [refreshAuth]);
 
   const active = status?.state === 'active';
+  const waiting = !authPage && !superadmin && !status && !unavailable;
+  // Card 522: fora dos ramos e sempre na primeira posição, para não desmontar antes do mínimo de 500 ms.
+  // Na home quem segura a primeira pintura é o HomeLoading.
+  const loading = <BusyOverlay active={waiting && pathname !== '/'} level={2} title="Carregando" message="Verificando disponibilidade…" />;
   // Não monte o AppShell nem as páginas antes da primeira resposta: isso expunha
   // navegação e disparava os efeitos das telas durante a manutenção.
-  if (!authPage && !superadmin && !status && !unavailable) {
+  if (waiting) {
     // Na home o título e o texto fixos já aparecem, dentro de uma casca vazia do tamanho da real
     // (cabeçalho e lateral), para nada pular. Continua sem navegação e sem efeitos das telas.
     if (pathname === '/') return <>
+      {loading}
       <header className="topbar">
         <span className="icon-btn mobile-toggle" aria-hidden="true" />
         <span className="logo" aria-hidden="true"><LogoIcon /><span className="logo-text">timedefora</span></span>
@@ -85,7 +91,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
         <div className="main"><main className="content"><HomeLoading label="Verificando disponibilidade…" /></main></div>
       </div>
     </>;
-    return <main className={styles.viewport}><p role="status">Verificando disponibilidade…</p></main>;
+    return <>{loading}<main className={styles.viewport} /></>;
   }
   if (!authPage && !superadmin && (active || (unavailable && !status))) {
     const title = active ? 'Sistema em manutenção' : 'Serviço temporariamente indisponível';
@@ -96,7 +102,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
     const formattedEnd = status?.ends_at ? maintenanceDate(status.ends_at) : '';
 
     return (
-      <main className={styles.viewport}>
+      <>{loading}<main className={styles.viewport}>
         <section className={styles.card} aria-labelledby="maintenance-title">
           <header className={styles.header}>
             <div className={styles.brand}>
@@ -152,11 +158,12 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
             )}
           </div>
         </section>
-      </main>
+      </main></>
     );
   }
 
   return <>
+    {loading}
     {(status?.state === 'scheduled' || (active && superadmin)) && <div style={{ position: 'sticky', top: 0, zIndex: 40 }}>
       <Alert inline kind="warn">
         {active ? 'Sistema em manutenção.' : `Manutenção programada de ${maintenanceDate(status.starts_at)} a ${maintenanceDate(status.ends_at)} (Brasília).`}
