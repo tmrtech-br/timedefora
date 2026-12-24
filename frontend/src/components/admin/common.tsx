@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { BusyOverlay } from '@/components/busy/Busy';
 import { Alert, Field, Modal } from '@/components/ui';
 import { del, safeErrorMessage, type ApiError } from '@/lib/api';
 import cards from '@/components/ResponsiveTable.module.css';
@@ -350,11 +351,16 @@ export function useAsk(): [(o: AskOpts) => Promise<string | null>, React.ReactNo
 
 export function useDelete() {
   const [ask, dialog] = useAsk();
+  // Conta os DELETE em andamento: uma resposta não apaga o aviso de outra exclusão.
+  const [deleting, setDeleting] = useState(0);
   async function remove(path: string, title: string, perform: (request: () => Promise<unknown>) => void, message?: string) {
     const reason = await ask({ title, label: 'Motivo da exclusão', message, danger: true, confirm: 'Excluir' });
-    if (reason) perform(() => del(path, { reason }));
+    if (reason) perform(() => {
+      setDeleting((n) => n + 1);
+      return del(path, { reason }).finally(() => setDeleting((n) => n - 1));
+    });
   }
-  return { remove, dialog };
+  return { remove, dialog: <>{dialog}<BusyOverlay active={deleting > 0} level={2} title="Exclusão" message="Excluindo…" /></> };
 }
 
 export function NewRecord({ title, children, editingTitle, onClose, wide = false, intro }: { title: string; editingTitle?: string; onClose?: () => void; wide?: boolean; children: (close: () => void) => React.ReactNode;
