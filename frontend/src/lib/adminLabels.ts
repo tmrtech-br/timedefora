@@ -40,7 +40,7 @@ const AUDIT_ACTIONS: Record<string, string> = {
   'profile.proposed': 'Perfil do console proposto', 'profile.requirement_disabled': 'Exigência de perfil desligada', 'profile.session_interrupted': 'Sessão interrompida pelo perfil',
   'psn.account_changed': 'Conta PSN alterada', 'psn.account_created': 'Conta PSN criada', 'psn.account_operation_recovered': 'Operação da conta PSN retomada',
   'psn.account_owner_moderated': 'Conta PSN de proprietário moderada', 'psn.account_owner_reactivated': 'Conta PSN reativada pelo proprietário', 'psn.app_link.active': 'PlayStation App vinculado', 'psn.app_link.incomplete': 'Vínculo do PlayStation App incompleto',
-  'psn.app_link.revoked': 'PlayStation App desvinculado', 'psn.chiaki_credentials_imported': 'Credenciais do Chiaki importadas', 'psn.credentials_pushed': 'Credenciais PSN enviadas ao agente',
+  'psn.app_link.revoked': 'PlayStation App desvinculado', 'psn.app_link.cleanup_scheduled': 'Apagamento do acesso do PlayStation App agendado', 'psn.app_link.token_removed': 'Acesso do PlayStation App apagado', 'psn.chiaki_credentials_imported': 'Credenciais do Chiaki importadas', 'psn.credentials_pushed': 'Credenciais PSN enviadas ao agente',
   'psn.inventory.game_registered': 'Jogo cadastrado pelo inventário', 'psn.login_linked': 'Login PSN vinculado', 'psn.login_started': 'Login PSN iniciado',
   'psn.owner_agent_assigned': 'Agente da conta PSN definido', 'psn.owner_agent_inherited': 'Agente da conta PSN herdado', 'psn.token_expired': 'Acesso PSN expirado', 'psn.token_validated': 'Acesso PSN conferido',
   'refund.completed': 'Reembolso concluído', 'refund.payment_reversed': 'Pagamento estornado', 'refund.reconciliation_required': 'Reembolso precisa de conferência', 'report.exported': 'Relatório exportado',
