@@ -23,7 +23,8 @@
   text-align: center; }
 /* Fora do fluxo, para a região vazia não abrir espaço no layout. */
 .live { position: fixed; top: 0; left: 0; z-index: 80; }
-.released { position: fixed; z-index: 80; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(420px, calc(100vw - 32px));
+/* Acima da tela cheia do celular (.mobile-full, 1000). */
+.released { position: fixed; z-index: 1100; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(420px, calc(100vw - 32px));
   display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; border-color: var(--amber); }
 :global(.modal-shell):has(> .body) { width: min(360px, calc(100vw - 32px)); text-align: center; }
 :global(.modal-shell):has(> .body) > :global(.spread) { justify-content: center; }
