@@ -20,6 +20,7 @@ import {
   validateInstalledGameForm,
 } from '@/lib/installedGameRegistration';
 import { useAction } from './common';
+import { BusyButton } from '@/components/busy/Busy';
 import { GameRegistrationFields } from './Games';
 import styles from './Games.module.css';
 
@@ -425,9 +426,9 @@ export default function InstalledGameRegisterModal({
         )}
 
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <button type="submit" className="btn primary" disabled={busy || !canSubmit}>
+          <BusyButton busy={busy} busyLabel={existingGameId ? 'Vinculando…' : 'Cadastrando…'} type="submit" className="btn primary" disabled={busy || !canSubmit}>
             {existingGameId ? 'Vincular código ao jogo' : 'Cadastrar jogo'}
-          </button>
+          </BusyButton>
           <button type="button" className="btn" disabled={busy} onClick={onClose}>
             Cancelar
           </button>
