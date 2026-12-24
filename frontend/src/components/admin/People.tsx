@@ -42,6 +42,7 @@ function PermissionProfiles() {
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
   const [confirmRole, roleConfirmDialog] = useConfirm();
+  const [sending, setSending] = useState('');   // id do perfil em exclusão
   const [editing, setEditing] = useState<{ id?: string; role_code: string | null; name: string; description: string; overrides: Record<string, boolean>; version?: number } | null>(null);
   const menus = list.data?.catalog.filter((c) => c.kind === 'menu') ?? [];
   // Conta só as telas que o papel do perfil alcança (perfis personalizados: até o papel do usuário, contado sem limite).
@@ -62,11 +63,14 @@ function PermissionProfiles() {
       <p className="small">{visibleCount(pr.overrides, pr.role_code)} de {menus.length} telas liberadas</p>
       <div className="row">
         <button className="btn sm" onClick={() => setEditing({ id: pr.id, role_code: pr.role_code, name: pr.name, description: pr.description, overrides: pr.overrides, version: pr.version })}>Editar</button>
-        {!pr.role_code && <button className="btn sm danger" disabled={busy} onClick={async () => {
+        {!pr.role_code && <BusyButton compact busy={sending === pr.id} busyLabel="Excluindo…" className="btn sm danger" disabled={busy} onClick={async () => {
           const reason = await ask({ title: `Excluir o perfil ${pr.name}?`, label: 'Motivo da exclusão', danger: true, confirm: 'Excluir',
             message: 'Os usuários com este perfil voltam a seguir apenas o perfil do papel.' });
-          if (reason) void run(async () => { await del(`/admin/permission-profiles/${pr.id}`, { reason }); await list.reload(); }, 'Perfil excluído.');
-        }}>Excluir</button>}
+          if (reason) void run(async () => {
+            setSending(pr.id);
+            try { await del(`/admin/permission-profiles/${pr.id}`, { reason }); await list.reload(); } finally { setSending(''); }
+          }, 'Perfil excluído.');
+        }}>Excluir</BusyButton>}
       </div>
     </article>)}</div>}
     {editing && <Modal title={editing.id ? `Editar perfil ${editing.name}` : 'Novo perfil de permissão'} onClose={() => setEditing(null)}>
@@ -335,7 +339,8 @@ export function Notifications() {
   const onlyFailed = useSearchParams()?.get('status') === 'failed';
   const deliveries = useReveal(onlyFailed, Boolean(d.data));
   const [edit, setEdit] = useState<R | null>(null);
-  const { run, msg } = useAction();
+  const { run, msg, busy } = useAction();
+  const [saving, setSaving] = useState(false);
   return (
     <div className="stack">
       <AdminHeader eyebrow="Sistema" title="Notificações" subtitle="Modelos de mensagem, entregas, falhas e reenvio. Variáveis entre chaves, ex.: {nome_usuario}." />
@@ -345,7 +350,11 @@ export function Notifications() {
         <Field label="Assunto / título"><input maxLength={200} value={String(edit.subject)} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} /></Field>
         <Field label="Texto"><textarea maxLength={50000} value={String(edit.body_text)} onChange={(e) => setEdit({ ...edit, body_text: e.target.value })} /></Field>
         {edit.channel === 'email' && <Field label="HTML"><textarea maxLength={50000} value={String(edit.body_html)} onChange={(e) => setEdit({ ...edit, body_html: e.target.value })} /></Field>}
-        <div className="row"><button className="btn primary" onClick={() => run(async () => { await put(`/admin/notification-templates/${edit.id}`, { subject: edit.subject, body_text: edit.body_text, body_html: edit.body_html, active: edit.active }); setEdit(null); t.reload(); }, 'Modelo salvo.')}>Salvar</button>
+        <div className="row"><BusyButton busy={saving} busyLabel="Salvando…" className="btn primary" disabled={busy} onClick={() => run(async () => {
+          setSaving(true);
+          try { await put(`/admin/notification-templates/${edit.id}`, { subject: edit.subject, body_text: edit.body_text, body_html: edit.body_html, active: edit.active }); setEdit(null); t.reload(); }
+          finally { setSaving(false); }
+        }, 'Modelo salvo.')}>Salvar</BusyButton>
           <button className="btn" onClick={() => setEdit(null)}>Cancelar</button></div></div></Modal>}
       <section className="card"><h2>Modelos de mensagem</h2><DataTable rows={t.data} error={t.error?.message} cols={[['Modelo', (r) => <span title={String(r.code)}>{eventLabel(String(r.code))}</span>], ['Canal', (r) => CHANNEL_LABEL[String(r.channel)] ?? String(r.channel)], ['Assunto', (r) => String(r.subject)], ['Versão', (r) => String(r.version)],
         ['', (r) => <DropdownActions label={`Ações do modelo ${eventLabel(String(r.code))}`} actions={[{ id: 'edit', label: 'Editar', execute: () => setEdit(r) }]} />]]} /></section>
@@ -534,6 +543,11 @@ export function Settings() {
   const [editing, setEditing] = useState<{ id: string; kind: string; version: string; title: string; body: string; requires_legal_review: boolean } | null>(null);
   const { run, msg, busy } = useAction();
   const [confirmPub, pubDialog] = useConfirm();
+  const [sending, setSending] = useState('');   // 'create', 'edit' ou o id em publicação
+  const send = (key: string, request: () => Promise<void>, ok: string) => run(async () => {
+    setSending(key);
+    try { await request(); } finally { setSending(''); }
+  }, ok);
   const isConnVersion = (v: unknown) => String(v || '').startsWith('MEL-0015-');
   return (
     <div className="stack">
@@ -553,9 +567,9 @@ export function Settings() {
           <Switch checked={p.publish} disabled={p.requires_legal_review || isConnVersion(p.version)} onChange={(v) => setP({ ...p, publish: v })} label="Publicar imediatamente como vigente" />
         </div>
         <div className="row">
-          <button className="btn primary" disabled={busy} onClick={() => run(async () => { await post('/admin/policies', p); setP({ ...p, version: '', title: '', body: '' }); pol.reload(); }, p.publish ? 'Nova versão publicada.' : 'Rascunho salvo.')}>
+          <BusyButton busy={sending === 'create'} busyLabel={p.publish ? 'Publicando…' : 'Salvando…'} className="btn primary" disabled={busy} onClick={() => send('create', async () => { await post('/admin/policies', p); setP({ ...p, version: '', title: '', body: '' }); pol.reload(); }, p.publish ? 'Nova versão publicada.' : 'Rascunho salvo.')}>
             {p.publish ? 'Publicar nova versão' : 'Salvar rascunho'}
-          </button>
+          </BusyButton>
         </div>
         <DataTable limit={15} rows={pol.data} error={pol.error?.message} cols={[
           ['Tipo', (r) => POLICY_KIND_PT[String(r.kind)] || String(r.kind)],
@@ -584,14 +598,14 @@ export function Settings() {
                   })}>Editar rascunho</button>
                 )}
                 {canPublish && (
-                  <button className="btn sm primary" disabled={busy} onClick={async () => {
+                  <BusyButton compact busy={sending === String(r.id)} busyLabel="Publicando…" className="btn sm primary" disabled={busy} onClick={async () => {
                     if (!await confirmPub({
                       title: `Publicar ${String(r.version)} como versão vigente?`,
                       message: 'A versão anterior do mesmo tipo deixará de ser vigente e novos aceites passarão a usar este texto.',
                       confirm: 'Publicar',
                     })) return;
-                    await run(async () => { await post(`/admin/policies/${String(r.id)}/publish`, {}); pol.reload(); }, 'Versão publicada como vigente.');
-                  }}>Publicar</button>
+                    await send(String(r.id), async () => { await post(`/admin/policies/${String(r.id)}/publish`, {}); pol.reload(); }, 'Versão publicada como vigente.');
+                  }}>Publicar</BusyButton>
                 )}
               </div>
             );
@@ -608,7 +622,7 @@ export function Settings() {
             <Field label="Texto"><textarea maxLength={50000} style={{ minHeight: 240 }} value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} /></Field>
             <Switch checked={editing.requires_legal_review} onChange={(v) => setEditing({ ...editing, requires_legal_review: v })} label="Ainda exige revisão jurídica (bloqueia publicação/ativação)" />
             <div className="row">
-              <button className="btn primary" disabled={busy} onClick={() => run(async () => {
+              <BusyButton busy={sending === 'edit'} busyLabel="Salvando…" className="btn primary" disabled={busy} onClick={() => send('edit', async () => {
                 await put(`/admin/policies/${editing.id}`, {
                   title: editing.title,
                   body: editing.body,
@@ -616,7 +630,7 @@ export function Settings() {
                 });
                 setEditing(null);
                 pol.reload();
-              }, 'Rascunho atualizado.')}>Salvar alterações</button>
+              }, 'Rascunho atualizado.')}>Salvar alterações</BusyButton>
               <button className="btn" onClick={() => setEditing(null)}>Cancelar</button>
             </div>
           </div>
