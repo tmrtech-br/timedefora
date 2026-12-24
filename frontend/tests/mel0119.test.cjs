@@ -49,7 +49,7 @@ test('MELH-13 e MELH-16: /configuracoes mostra carregando/erro e desabilita Conf
   assert.match(src, /<BlockError\s+what="as notificações"\s+error=\{prefs\.error\}\s+onRetry=\{prefs\.reload\}/);
   assert.match(src, /!prefs\.error\s*&&\s*<div[^>]*>\s*<Skeleton/);
   assert.match(src, /<BlockError\s+what="os seus pedidos de privacidade"\s+error=\{drs\.error\}\s+onRetry=\{drs\.reload\}/);
-  assert.match(src, /<button[^>]*disabled=\{code\.length !== 6\}[^>]*onClick=\{\(\) => void confirmMfa\(\)\}>Confirmar<\/button>/);
+  assert.match(src, /<BusyButton[^>]*disabled=\{code\.length !== 6\}[^>]*onClick=\{\(\) => void confirmMfa\(\)\}>Confirmar<\/BusyButton>/);
 });
 
 test('MELH-13, MELH-14 e MELH-15: /perfil trata stats/links, padroniza URL em Field e usa maxLength=120', () => {
