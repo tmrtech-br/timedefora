@@ -3,7 +3,8 @@ import PixDialog from '@/components/owner/PixDialog';
 import { useEffect, useState } from 'react';
 import { CheckCircle2, CircleDashed, Download, Gauge, RefreshCw, Rocket, Send, ShieldCheck, Upload, Wifi, XCircle } from 'lucide-react';
 import { CONSOLE_TESTS, ProgressModal } from '@/components/admin/ProgressModal';
-import { BusyButton } from '@/components/busy/Busy';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
+import { useActing } from '@/components/busy/useActing';
 import { Alert, StatusPill } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { dateTime, duration, money } from '@/lib/format';
@@ -316,6 +317,9 @@ function Diagnostics({ consoleId, onValidated, hasPendingConnection = false, pla
   const path = `/owner/consoles/${consoleId}/diagnostics`;
   const diag = useApi<DiagState>(path, 1500);
   const { run, msg, busy } = useAction();
+  // O pedido aplica a conexão antes de enfileirar o teste: bloqueio nível 3 (card 506) até a resposta.
+  const { isActing, act } = useActing();
+  const starting = isActing('start');
   const d = diag.data;
   const activeRun = d?.run && ['queued', 'running', 'cancelling'].includes(d.run.status) ? d.run : null;
   const v = d?.validation;
@@ -327,7 +331,7 @@ function Diagnostics({ consoleId, onValidated, hasPendingConnection = false, pla
   const currentTest = tests.find(([id]) => !activeRun?.results.some((result) => result.test_type === id))?.[0];
   const outcome = activeRun ? 'running' as const : shown?.status === 'cancelled' ? 'cancelled' as const
     : shown?.status === 'failed' || shown?.error || shown?.results.some((result) => result.result === 'failed' && !result.blocked_by) ? 'failed' as const : 'passed' as const;
-  const start = () => run(async () => { await post(path); await diag.reload(); });
+  const start = () => act('start', () => run(async () => { await post(path); await diag.reload(); }));
   // Só quando o console passa a ficar validado ou um diagnóstico termina (não a cada renderização).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (v?.validated_at) onValidated(); }, [v?.validated_at, d?.run?.finished_at]);
@@ -362,7 +366,10 @@ function Diagnostics({ consoleId, onValidated, hasPendingConnection = false, pla
         intro="Para o teste de conexão, o console precisa estar em uma destas duas situações. Escolha uma e siga o passo a passo."
         confirmLabel="Entendi, testar a conexão" />
     </div>
-    <div><button className="btn primary" disabled={busy || !!activeRun || !understood} aria-describedby={understood ? undefined : 'test-guide-note'} onClick={start}><RefreshCw size={16} aria-hidden /> {activeRun ? 'Testando…' : v?.validated_at && !hasPendingConnection ? 'Testar de novo' : 'Aplicar configuração e testar'}</button></div>
+    <div><BusyButton className="btn primary" busy={starting} busyLabel="Iniciando…" disabled={busy || !!activeRun || !understood} aria-describedby={understood ? undefined : 'test-guide-note'} onClick={() => void start()}><RefreshCw size={16} aria-hidden /> {activeRun ? 'Testando…' : v?.validated_at && !hasPendingConnection ? 'Testar de novo' : 'Aplicar configuração e testar'}</BusyButton></div>
+    <BusyOverlay active={starting} level={3} title="Conectando console" stalledHref={null}
+      message={v?.validated_at && !hasPendingConnection ? 'Iniciando o teste do console…' : 'Aplicando a configuração e iniciando o teste…'}
+      stalledMessage="O pedido continua em andamento. Recarregue a página e confira o teste antes de tentar de novo." />
     {shown && <ProgressModal key={shown.id} outcome={outcome} psn={v?.network_route === 'internet_psn'}
       status={outcome === 'passed' ? 'Todos os testes terminaram.' : outcome === 'failed' ? 'Um teste falhou e os que dependem dele não rodaram.' : outcome === 'cancelled' ? 'O teste foi cancelado.'
         : shown.status === 'cancelling' ? 'Cancelando diagnóstico…' : shown.status === 'running'
