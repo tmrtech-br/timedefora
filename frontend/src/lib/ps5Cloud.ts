@@ -63,7 +63,7 @@ export function cloudBindingNotice(
     return {
       kind: 'info',
       text: options.scope === 'owner'
-        ? `Vínculo Cloud aprovado (${summary?.display_name || 'PS5'}). Clique em "Aplicar configuração e testar" na etapa Teste para ativar.`
+        ? `Vínculo Cloud aprovado (${summary?.display_name || 'PS5'}). Clique em "Aplicar configuração e testar" na etapa Teste de conexão com o console para ativar.`
         : `Vínculo Cloud aprovado (${summary?.display_name || 'PS5'}), aguardando aplicação nos testes do console.`,
     };
   }
