@@ -12,6 +12,8 @@ export type Options = {
   draftStep?: number;
   /** Destino de repasse do proprietário: Pix (padrão) ou nenhum. */
   pix?: boolean;
+  /** Exigência de perfil ligada no console (o card do perfil só aparece assim, card 525). */
+  profileRequired?: boolean;
 };
 
 export async function mock(page: Page, opts: Options = {}) {
@@ -39,7 +41,7 @@ export async function mock(page: Page, opts: Options = {}) {
     if (path === `/owner/consoles/${CONSOLE}/review`) return reply({ status: 'draft', missing: [], pending: {}, pending_windows: [],
       setup: { connection: false, psn: done, games: false, price: false, availability: false, ...opts.setup },
       step2: { account_selected: true, sony_linked: true, sony_tested: true, psapp_linked: done, ps5_queried: done, can_continue: done }, ...opts.review });
-    if (path === `/owner/consoles/${CONSOLE}/profile`) return reply({ profile: null, version: 0, requirement_enabled: false, deadline: null, expired_at: null });
+    if (path === `/owner/consoles/${CONSOLE}/profile`) return reply({ profile: null, version: 0, requirement_enabled: opts.profileRequired ?? false, deadline: null, expired_at: null });
     if (path === `/owner/consoles/${CONSOLE}/connection-settings`) return reply({ current: null, pending: null });
     if (path === `/owner/consoles/${CONSOLE}/games`) return reply({ games: [], assignments: [], drafts: [{ id: 'g1', title: 'Meu jogo', status: 'draft' }],
       inventory: { result: 'success', psn_account_id: ACCOUNT, captured_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString(),

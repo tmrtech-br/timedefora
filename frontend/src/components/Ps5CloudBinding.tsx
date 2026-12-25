@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { Cloud } from 'lucide-react';
 import { Alert, Field, Modal, StatusPill } from '@/components/ui';
 import { ApiError, del, post, put, safeErrorMessage } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
@@ -114,9 +115,9 @@ export default function Ps5CloudBinding({
   const errorView = error && <Alert inline kind="error"><div className="stack"><span>{error}</span>{scope === 'owner' && <OwnerActionRecovery code={errorCode} />}</div></Alert>;
 
   if (statusOnly) {
-    return <section id={id} className="owner-data" aria-label="Estado do vínculo Cloud do PS5">
+    return <section id={id} className={`owner-data${scope === 'owner' ? ' owner-cloud-card' : ''}`} aria-label="Estado do vínculo Cloud do PS5">
       <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <strong>Vínculo Cloud do PS5</strong>
+        <strong>{scope === 'owner' && <Cloud size={18} aria-hidden />}Vínculo Cloud do PS5</strong>
         <StatusPill status={status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[status]} />
       </div>
       {hasBinding && <dl className="kv">

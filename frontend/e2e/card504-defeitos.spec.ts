@@ -51,7 +51,7 @@ for (const [title, expected] of [
 }
 
 test('configuração de uso: cartões e aba Conexão só liberam depois do vínculo concluído', async ({ page }) => {
-  await mock(page, { app: 'incomplete' });
+  await mock(page, { app: 'incomplete', profileRequired: true });
   await open(page);
   await expect(page.getByLabel('Conta PSN que o console vai usar')).toBeDisabled();
   await expect(page.getByRole('region', { name: 'Perfil do console', exact: true }).getByRole('button', { name: 'Recarregar perfil' })).toBeDisabled();
@@ -59,7 +59,7 @@ test('configuração de uso: cartões e aba Conexão só liberam depois do vínc
 });
 
 test('configuração de uso concluída libera os cartões e a aba Conexão', async ({ page }) => {
-  await mock(page, { draftStep: 1 });
+  await mock(page, { draftStep: 1, profileRequired: true });
   await open(page);
   await expect(page.getByLabel('Conta PSN que o console vai usar')).toBeEnabled();
   await expect(page.getByRole('region', { name: 'Perfil do console', exact: true }).getByRole('button', { name: 'Cadastrar perfil' })).toBeEnabled();
