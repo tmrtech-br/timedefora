@@ -27,5 +27,5 @@ test('A27: letras do painel têm no mínimo 12 px', () => {
 });
 
 test('A21: só o item atual do menu do painel fica realçado', () => {
-  assert.doesNotMatch(read('app/admin/AdminLayout.tsx'), /menu-highlight/);
+  assert.doesNotMatch(read('app/admin/layout.tsx'), /menu-highlight/);
 });
