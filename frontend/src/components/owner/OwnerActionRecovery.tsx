@@ -13,8 +13,8 @@ export function ownerReturnPath(path?: string | null): string {
 }
 
 /** Abre o segundo fator numa janela: a pessoa não sai da tela. */
-function MfaRecovery({ setup, onRecovered }: { setup: boolean; onRecovered?: () => void }) {
-  const [open, setOpen] = useState(false);
+function MfaRecovery({ setup, onRecovered, autoOpen }: { setup: boolean; onRecovered?: () => void; autoOpen?: boolean }) {
+  const [open, setOpen] = useState(Boolean(autoOpen));
   const [done, setDone] = useState(false);
   if (done) return <span className="small" role="status">Autenticação confirmada. Repita a ação para continuar.</span>;
   return <>
@@ -24,9 +24,13 @@ function MfaRecovery({ setup, onRecovered }: { setup: boolean; onRecovered?: () 
   </>;
 }
 
-export function OwnerActionRecovery({ code, onRecovered }: { code: string; onRecovered?: () => void }) {
+export function OwnerActionRecovery({ code, onRecovered, autoOpen }: {
+  code: string; onRecovered?: () => void;
+  /** A janela do segundo fator abre assim que o erro chega; o botão continua para reabrir. */
+  autoOpen?: boolean;
+}) {
   if (code === 'owner_terms_outdated') return <Link className="btn primary sm" href="/proprietario/termos">Ler e aceitar termos</Link>;
-  if (code === 'mfa_setup_required' || code === 'mfa_required') return <MfaRecovery setup={code === 'mfa_setup_required'} onRecovered={onRecovered} />;
+  if (code === 'mfa_setup_required' || code === 'mfa_required') return <MfaRecovery setup={code === 'mfa_setup_required'} onRecovered={onRecovered} autoOpen={autoOpen} />;
   return null;
 }
 

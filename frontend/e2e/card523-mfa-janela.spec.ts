@@ -52,7 +52,6 @@ for (const [name, size] of [['390', { width: 390, height: 844 }], ['820', { widt
   test(`sem MFA, ${name}: ativa na janela e continua o vínculo sem sair da tela`, async ({ page }) => {
     await page.setViewportSize(size);
     const state = await setup(page, { enabled: false });
-    await page.getByRole('button', { name: 'Ativar MFA' }).click();
     const dialog = page.getByRole('dialog', { name: 'Ativar autenticação em dois fatores' });
     await dialog.getByRole('button', { name: 'Ativar autenticação em dois fatores' }).click();
     await expect(dialog.getByText('ABCDEFGH')).toBeVisible();
@@ -76,7 +75,6 @@ for (const [name, size] of [['390', { width: 390, height: 844 }], ['820', { widt
 }
 
 async function confirmActivation(page: Page) {
-  await page.getByRole('button', { name: 'Ativar MFA' }).click();
   const dialog = page.getByRole('dialog', { name: 'Ativar autenticação em dois fatores' });
   await dialog.getByRole('button', { name: 'Ativar autenticação em dois fatores' }).click();
   await expect(dialog.getByText('ABCDEFGH')).toBeVisible();
@@ -110,8 +108,8 @@ test('códigos na tela: Esc repetido não fecha', async ({ page }) => {
 test('com MFA: a janela pede só o código; Esc fecha só ela, sem salvar', async ({ page }) => {
   const state = await setup(page, { enabled: true });
   const openMfa = page.getByRole('button', { name: 'Confirmar MFA' });
-  await openMfa.click();
-  const dialog = page.getByRole('dialog', { name: 'Confirmar autenticação em dois fatores' });
+  const dialog = page.getByRole('dialog', { name: 'Confirmar autenticação em dois fatores' });   // abre sozinha (card 521)
+  await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('img')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
