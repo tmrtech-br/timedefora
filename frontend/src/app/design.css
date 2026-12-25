@@ -94,9 +94,9 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   pointer-events: none;
 }
 .hero-art::before {
-  background: linear-gradient(90deg, #15111a 0%, #15111ae8 25%, #15111a32 72%);
+  background: linear-gradient(90deg, #15111a 0%, #15111af2 34%, #15111ac4 54%, #15111a38 78%);
 }
-.hero-art::after { background: linear-gradient(0deg, #15111a 0%, transparent 63%); }
+.hero-art::after { background: linear-gradient(0deg, #15111a 0%, #15111a99 24%, transparent 65%); }
 /* Sem animação de entrada: o título já está na tela desde o esqueleto (card 500, P1) e não pode piscar nem pular. */
 .hero-copy { padding: 0; max-width: 540px; }
 
@@ -141,6 +141,9 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .link-purple { color: var(--purple); min-height: 28px; }
 .games-grid { margin-inline: var(--page-gutter); gap: 16px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .content.pad .games-grid { margin-inline: 0; }
+@media (min-width: 1281px) {
+  .content.pad .games-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+}
 @media (max-width: 1280px) {
   .games-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -177,7 +180,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .admin-grid { grid-template-columns: 190px minmax(0, 1fr); }
 .admin-grid section[id] { scroll-margin-top: 12px; }
 .admin-nav a.on { color: var(--purple); background: var(--panel2); }
-.field input, .field select, .field textarea { background: var(--bg2); }
+.field input, .field select, .field textarea { background-color: var(--bg2); }
 .field input:focus-visible, .field select:focus-visible, .field textarea:focus-visible,
 :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 
@@ -206,8 +209,8 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
     -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent 100%);
     mask-image: linear-gradient(180deg, #000 70%, transparent 100%);
   }
-  .hero-art::before { background: linear-gradient(90deg, #15111a 0%, #15111a80 57%, #15111a26); }
-  .hero-art::after { background: linear-gradient(0deg, #15111a 0%, #15111a99 22%, transparent 55%); }
+  .hero-art::before { background: linear-gradient(180deg, rgba(21, 17, 26, .64) 0%, rgba(21, 17, 26, .84) 48%, #15111a 92%); }
+  .hero-art::after { background: linear-gradient(90deg, rgba(21, 17, 26, .82) 0%, rgba(21, 17, 26, .45) 58%, rgba(21, 17, 26, .18) 100%); }
   .hero-panel { border: 0; border-top: 1px solid #ffffff58; padding: 10px 0 0; }
   .demo-tag { position: absolute; margin: 0; }
   .lower-grid { grid-template-columns: 1fr; }
@@ -223,6 +226,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 }
 
 .catalog-filters { margin-bottom: 20px; }
+.catalog-filters select { text-overflow: ellipsis; }
 .catalog-search { flex: 1 1 260px; }
 .filters-toggle { display: none; }
 .catalog-error { justify-items: start; align-items: flex-start; margin-bottom: 16px; }
@@ -253,6 +257,13 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .test-mode.pending { display: none; }
 html.test-mode-on .test-mode.pending { display: block; visibility: hidden; }
 html:has(.play-area) .test-mode { display: none; }
+/* No desktop com a faixa de modo de teste, reserva a altura da faixa no rodapé da barra lateral para o botão de recolher não cortar. */
+@media (min-width: 1025px) {
+  .test-mode:not(.pending) + .shell .sidebar,
+  html.test-mode-on .test-mode.pending + .shell .sidebar {
+    padding-bottom: 36px;
+  }
+}
 /* No celular o "Cadastrar" continua no cabeçalho; os ícones saem para caber. */
 @media (max-width: 760px) {
   .topbar .account .btn-signup { display: inline-flex; padding-inline: 12px; }
@@ -303,6 +314,18 @@ html:has(.play-area) .test-mode { display: none; }
   .hero-dots button { width: 22px; }
 }
 
+@media (max-width: 960px) and (max-height: 480px) {
+  .hero { min-height: 0; align-items: center; gap: 18px; padding-block: 14px; }
+  .hero.hero-carousel { padding-top: 14px; padding-bottom: 14px; }
+  .hero.hero-carousel:has(.hero-nav) { padding-top: 52px; }
+  .hero-art::before { background: linear-gradient(90deg, #15111a 0%, #15111af0 42%, #15111a78 66%, #15111ad8 100%); }
+  .hero h1 { font-size: clamp(32px, 5vw, 44px); }
+  .hero .hero-lead { margin: 4px 0 8px; font-size: 15px; }
+  .hero-feature-slot { height: 60px; }
+  .hero-actions { margin-top: 10px; }
+  .hero-carousel .hero-panel { min-height: 0; }
+}
+
 /* ---------- Alinhamento dos cartoes de jogo ---------- */
 /* Plataforma e fila sempre em uma linha; a etiqueta "Em breve" nao muda a altura. */
 .game-card .game-info { min-width: 0; }
@@ -340,8 +363,9 @@ html:has(.play-area) .test-mode { display: none; }
   .game-owner { gap: 4px; padding: 4px 0; font-size: 12px; }
   .game-owner svg { width: 12px; height: 12px; }
 }
-/* No catalogo o texto de preco fica fora do cartao: cartoes e textos da mesma fileira dividem as mesmas alturas. */
-.games-grid > div:has(> .game-card) { display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; }
+/* No catalogo o texto de preco fica dentro do cartao, alinhado logo acima do botao de detalhes. */
+.game-card-price { margin-top: auto; }
+.game-card-price + .btn-card { margin-top: 4px; }
 
 .auth-logo { width: 44px; height: 44px; object-fit: contain; }
 
@@ -406,6 +430,7 @@ html:has(.play-area) .test-mode { display: none; }
 @media (max-width: 760px), (max-width: 960px) and (max-height: 480px) {
   html:not(:has(.play-area)) :is(.btn, .btn.sm, .btn-card, .btn-primary, .btn-ghost, .btn-signup, .btn-outline-dark, .link-btn, .link-purple, .recovery-panel .btn) { min-height: 44px; }
   html:not(:has(.play-area)) :is(.icon-btn, .fav-btn, .hero-nav button, .toast-close) { min-width: 44px; min-height: 44px; }
+  html:not(:has(.play-area)) .topbar .logo { min-width: 44px; min-height: 44px; justify-content: center; }
   html:not(:has(.play-area)) .link-purple { display: inline-flex; align-items: center; }
   .hero-dots button { min-width: 32px; }
   html:not(:has(.play-area)) :is(.rent-cta-btn, main button[class*="groupToggle"]) { min-height: 44px; }

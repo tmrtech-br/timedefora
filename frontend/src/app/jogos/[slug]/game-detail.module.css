@@ -19,7 +19,7 @@
 .adultConsent > label { width: 100%; align-items: center; gap: 12px; line-height: 1.45; }
 .adultConsent > label > span { min-width: 0; overflow-wrap: break-word; }
 
-.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.clamped { line-height: 1.55; max-height: 4.65em; overflow: hidden; }
 .more:global(.link-btn) { align-self: flex-start; padding-inline: 0; }
 
 /* Card 500 (QA, protótipo do dono): topo compacto. */
