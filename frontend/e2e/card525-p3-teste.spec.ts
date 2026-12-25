@@ -101,6 +101,22 @@ test('alteração aprovada com diferença: a aba de conexão leva direto aos tes
   await expect(page.getByRole('heading', { name: '9. Teste de conexão com o console' })).toBeVisible();
 });
 
+// Revisão do PR 783: a lista precisa continuar avisando quando o que roda difere do que foi aprovado.
+test('lista de consoles, publicado com diferença: avisa e leva aos testes', async ({ page }) => {
+  await mock(page, { review: { ...review(true, true), is_published: true } });
+  const pending = { method: 'remote_play_native', fps: 60, resolution: '1080p' };
+  await page.route('**/api/owner/consoles', (route) => route.fulfill({ json: [{ id: CONSOLE, code: 'PS5-TESTE', name: 'Console Teste',
+    platform_code: 'PS5', status: 'available', is_published: true, review_status: 'approved', approved_at: '2026-12-01T00:00:00Z',
+    pending: { connection: pending }, agent_id: 'ag', agent_state: 'assigned', psn_account_id: null }] }));
+  await page.route(`**/api/owner/consoles/${CONSOLE}/connection-settings`, (route) =>
+    route.fulfill({ json: { current: { method: 'remote_play_native', fps: 30, resolution: '720p' }, pending } }));
+  await page.goto('/proprietario#cadastro');
+  const box = page.locator('.alert', { hasText: 'Console Teste (PS5-TESTE)' });
+  await expect(box).toContainText('Em uso: 30 fps → Pendente: 60 fps');
+  await box.getByRole('button', { name: 'Ir para os testes' }).click();
+  await expect(page.getByRole('heading', { name: '9. Teste de conexão com o console' })).toBeVisible();
+});
+
 test('clique duplo em Testar internet inicia um teste só', async ({ page }) => {
   await mock(page, { draftStep: 7, review: review(false) });
   const hits: string[] = [];
