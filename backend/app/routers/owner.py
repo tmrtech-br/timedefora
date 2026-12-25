@@ -984,7 +984,7 @@ def _is_connection_validated(conn, console_id) -> bool:
 
 def require_connection_tested(conn, console_id) -> None:
     if not _is_connection_validated(conn, console_id):
-        raise conflict('not_validated', 'Conclua e aprove o teste de conexão do console (aba Teste) antes de continuar.')
+        raise conflict('not_validated', 'Conclua e aprove o teste de conexão do console (aba Teste de conexão com o console) antes de continuar.')
 
 
 def _invalidate_connection_tests(conn, console_id) -> None:
@@ -1102,7 +1102,7 @@ def network_ok(row) -> bool:
 
 def require_network_test(row) -> None:
     if not network_ok(row):
-        raise conflict('network_too_slow', f'Faça o teste de internet na aba Teste: mínimo de {NETWORK_MIN_DOWNLOAD_MBPS} Mbps de download '
+        raise conflict('network_too_slow', f'Faça o teste de internet na aba Teste de internet: mínimo de {NETWORK_MIN_DOWNLOAD_MBPS} Mbps de download '
                        f'e {NETWORK_MIN_UPLOAD_MBPS} Mbps de upload.')
 
 

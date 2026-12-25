@@ -296,7 +296,20 @@ def test_owner_network_required_at_every_staff_entry(inventory, monkeypatch, ent
         assert error.value.status == 409
         assert error.value.code == 'network_too_slow'
         assert '50 Mbps' in error.value.message and '15 Mbps' in error.value.message
+        assert 'aba Teste de internet' in error.value.message
     assert bool(db.execute('select is_published from consoles').fetchone()['is_published']) == allowed
+
+
+def test_require_connection_tested_mentions_new_tab_name():
+    errors = {}
+    exec((ROOT / 'core' / 'errors.py').read_text(encoding='utf-8'), errors)
+    ns = {'conflict': errors['conflict'], '_is_connection_validated': lambda conn, cid: False}
+    functions('routers/owner.py', ['require_connection_tested'], ns)
+    with pytest.raises(errors['AppError']) as error:
+        ns['require_connection_tested'](None, 'c')
+    assert error.value.status == 409
+    assert error.value.code == 'not_validated'
+    assert 'aba Teste de conexão com o console' in error.value.message
 
 
 def test_house_console_does_not_require_network_test(inventory):
