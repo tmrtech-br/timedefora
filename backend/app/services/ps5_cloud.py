@@ -211,7 +211,7 @@ def _require_remote_selection(conn, console_id, account_id):
 
 def persist_verified_cloud_binding(conn, console_id, account_id, verified, principal, *,
                                    owner_user_id=None, check_idle=True,
-                                   schedule_inventory_refresh=True) -> dict:
+                                   schedule_inventory_refresh=True, trigger: str | None = None) -> dict:
     """Persiste o vínculo Cloud já verificado dentro da transação atual, respeitando todas as constraints da 105."""
     if check_idle:
         from .connection_config import _ensure_idle
@@ -250,7 +250,8 @@ def persist_verified_cloud_binding(conn, console_id, account_id, verified, princ
             conn.execute("update consoles set owner_review_status='changes_pending' where id=%s", (console_id,))
     audit_event(conn, 'console.cloud_binding_set' if is_admin else 'owner.cloud_binding_proposed',
                 'consoles', console_id,
-                details={'revision': row['revision'], 'origin': origin})
+                details={'revision': row['revision'], 'origin': origin,
+                         **({'trigger': trigger} if trigger else {})})
     if schedule_inventory_refresh:
         from .psapp_inventory import schedule_refresh
         schedule_refresh(conn, account_id, console_id)
@@ -300,18 +301,39 @@ def _saved_remote_name(conn, console_id) -> tuple[str | None, str | None]:
     return (row['account_id'], row['display_name']) if row else (None, None)
 
 
-def sync_owner_cloud_binding(console_id, principal) -> dict:
+def _sync_allowed(conn, console_id, explicit) -> tuple[str | None, str | None]:
+    """PS5 salvo que o sync pode vincular agora; (None, None) quando não pode gravar nada."""
+    from . import psapp_inventory
+    if psapp_inventory.get_settings(conn).get('psapp_link_enabled') is not True:
+        return None, None
+    if cloud_binding_summary(conn, console_id)['status'] != 'missing':
+        return None, None
+    # Console já aprovado: gravar exige nova análise da equipe, então só com o clique do proprietário.
+    if not explicit and one(conn, 'select 1 from consoles where id=%s and owner_approved_at is not null', (console_id,)):
+        return None, None
+    return _saved_remote_name(conn, console_id)
+
+
+def sync_owner_cloud_binding(console_id, principal, *, explicit: bool = False) -> dict:
     """Card 525: grava o vínculo Cloud do PS5 já escolhido, sem exigir nova consulta na aba Conexão.
 
     Mesma regra de correspondência do formulário (card 350): nome igual e único, ou o mesmo aparelho já
     vinculado antes. Sem correspondência, ou se a consulta falhar, o vínculo continua faltando.
+    Automático só antes da primeira aprovação; depois dela, apenas com confirmação explícita (`explicit`).
     """
     with tx() as conn:
         summary = cloud_binding_summary(conn, console_id)
-        if summary['status'] != 'missing' or not _table_exists(conn):
+        if not _table_exists(conn):
             return summary
-        account_id, name = _saved_remote_name(conn, console_id)
+        account_id, name = _sync_allowed(conn, console_id, explicit)
     if not account_id:
+        return summary
+    # Cada tentativa consulta a Sony duas vezes: limita para não cair no bloqueio temporário da PlayStation.
+    try:
+        security.rate_limit(f'ps5_cloud_sync:{"explicit" if explicit else "auto"}:{console_id}', 3 if explicit else 1, 60)
+    except AppError:
+        if explicit:
+            raise
         return summary
     try:
         options = discovery.discover_cloud_options(console_id, account_id,
@@ -322,9 +344,28 @@ def sync_owner_cloud_binding(console_id, principal) -> dict:
             matches = [o for o in usable if o['previously_linked_on_hardware']]
         if len(matches) != 1:
             return summary
-        return save_cloud_binding(console_id, account_id, matches[0]['option_id'], True, principal,
-                                  owner_user_id=principal.user_id)
-    except AppError:
+        prepared = prepare_cloud_binding(console_id, account_id, matches[0]['option_id'], True,
+                                         owner_user_id=principal.user_id)
+        with tx(principal.user_id) as conn:
+            # Trava o console antes de reconferir: a consulta acima demora, e nesse intervalo o
+            # proprietário pode ter enviado para análise, escolhido ou retirado o vínculo.
+            verified = verify_prepared_cloud_binding(conn, console_id, account_id, prepared,
+                                                     owner_user_id=principal.user_id)
+            if _sync_allowed(conn, console_id, explicit) != (account_id, name):
+                return cloud_binding_summary(conn, console_id)
+            return persist_verified_cloud_binding(conn, console_id, account_id, verified, principal,
+                                                  owner_user_id=principal.user_id,
+                                                  trigger='explicit' if explicit else 'automatic')
+    except (IntegrityError, DeadlockDetected, SerializationFailure):
+        log.warning('Sync do vínculo Cloud em conflito no console %s', console_id)
+        if explicit:
+            raise conflict('ps5_cloud_binding_conflict',
+                           'Este PS5 Cloud já está vinculado a outro aparelho físico ou titular. Confira o cadastro.') from None
+        return summary
+    except AppError as error:
+        log.warning('Sync do vínculo Cloud falhou no console %s: %s', console_id, error.code)
+        if explicit:
+            raise
         return summary
 
 

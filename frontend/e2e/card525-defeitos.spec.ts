@@ -40,42 +40,75 @@ test.describe('card 525: defeitos do cadastro', () => {
     await expect(page.getByText(HINT)).toBeVisible();
   });
 
-  async function publication(page: Page, synced: 'proposed' | 'missing') {
-    let calls = 0;
-    await mock(page, { setup: { connection: true, psn: true, games: true, price: true, availability: true }, review: { status: 'approved' }, draftStep: 6 });
-    let status = 'missing';
+  /** Respostas como o servidor as dá: sem `confirm`, console aprovado não é alterado; com `confirm`, vira `changes_pending`. */
+  async function server(page: Page, start: 'approved' | 'draft', match: boolean) {
+    const state = { status: start as string, cloud: 'missing', confirms: [] as boolean[] };
+    await mock(page, { setup: { connection: true, psn: true, games: true, price: true, availability: true }, draftStep: 6 });
+    const approvedAt = start === 'approved' ? '2026-12-01T00:00:00Z' : null;
     await page.route('**/api/owner/consoles', (route) => route.fulfill({ json: [{ id: CONSOLE, code: 'PS5-TESTE', name: 'Console Teste',
-      platform_code: 'PS5', status: 'available', is_published: false, review_status: 'approved', approved_at: '2026-12-01T00:00:00Z',
-      pending: {}, agent_id: 'ag', agent_state: 'assigned', cloud_binding: { status, psapp_ready: true } }] }));
+      platform_code: 'PS5', status: 'available', is_published: false, review_status: state.status, approved_at: approvedAt,
+      pending: {}, agent_id: 'ag', agent_state: 'assigned', cloud_binding: { status: state.cloud, psapp_ready: true } }] }));
     await page.route(`**/api/owner/consoles/${CONSOLE}/review`, (route) => route.fulfill({ json: {
-      status: 'approved', approved_at: '2026-12-01T00:00:00Z', is_published: false, missing: [], pending: {}, pending_windows: [],
-      setup: { connection: true, psn: true, games: true, price: true, availability: true }, tests_validated: true,
-      network: { passed: true, tested_at: '2026-12-01T00:00:00Z' }, detections: { total: 1, approved: 1, missing: 0, submitted: 0, unsent: 0 },
+      status: state.status, approved_at: approvedAt, is_published: false, missing: [], pending: {}, pending_windows: [],
+      setup: { connection: true, psn: true, games: true, price: true, availability: true }, tests_validated: start === 'approved',
+      network: { passed: start === 'approved', tested_at: approvedAt }, detections: { total: 1, approved: 1, missing: 0, submitted: 0, unsent: 0 },
       publication_games: { offered_count: 1, excluded_games: [] },
       step2: { account_selected: true, sony_linked: true, sony_tested: true, psapp_linked: true, ps5_queried: true, can_continue: true } } }));
     await page.route(`**/api/owner/consoles/${CONSOLE}/ps5-cloud-sync`, (route) => {
-      calls += 1; status = synced;
-      return route.fulfill({ json: { status: synced, psapp_ready: true } });
+      const confirm = (route.request().postDataJSON() as { confirm?: boolean } | null)?.confirm === true;
+      state.confirms.push(confirm);
+      if (match && (confirm || start !== 'approved')) {
+        state.cloud = 'proposed';
+        if (start === 'approved') state.status = 'changes_pending';
+      }
+      return route.fulfill({ json: { status: state.cloud, psapp_ready: true } });
+    });
+    await page.route(`**/api/owner/consoles/${CONSOLE}/submit`, (route) => {
+      state.status = 'submitted';
+      return route.fulfill({ json: { status: 'submitted' } });
     });
     await open(page);
-    await tab(page, 'Detectar jogo').click();
-    return () => calls;
+    return state;
   }
 
-  test('entrar na publicação completa o vínculo Cloud e não mostra bloqueio falso', async ({ page }) => {
-    const calls = await publication(page, 'proposed');
-    await expect(page.getByText('Vínculo Cloud enviado; aguarde a aprovação da equipe.')).toBeVisible();
-    await expect(page.getByText(BLOCK)).toHaveCount(0);
-    expect(calls()).toBeGreaterThan(0);
+  test('console aprovado sem vínculo Cloud não é alterado ao abrir "Detectar jogo"', async ({ page }) => {
+    const state = await server(page, 'approved', true);
+    await tab(page, 'Detectar jogo').click();
+    await expect(page.getByText(BLOCK)).toBeVisible();
+    await expect(page.getByText(/cria uma alteração que você precisa enviar para análise/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Publicar para aluguel' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Atualizar status' }).click();
+    await expect.poll(() => state.confirms.length).toBeGreaterThan(1);
+    expect(state.confirms).not.toContain(true);
+    expect(state.status).toBe('approved');
+    await expect(tab(page, 'Detectar jogo')).toBeVisible();
   });
 
-  test('vínculo que não existe continua bloqueando, e "Atualizar status" tenta de novo', async ({ page }) => {
-    const calls = await publication(page, 'missing');
+  test('confirmar o vínculo leva ao envio para análise', async ({ page }) => {
+    const state = await server(page, 'approved', true);
+    await tab(page, 'Detectar jogo').click();
+    await page.getByRole('button', { name: 'Usar o PS5 salvo na conexão' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirmar vínculo e ir para o envio' }).click();
+    await page.getByRole('button', { name: 'Enviar para análise' }).click();
+    await expect.poll(() => state.status).toBe('submitted');
+    await expect(page.getByText('O cadastro foi enviado.', { exact: false })).toBeVisible();
+  });
+
+  test('sem PS5 correspondente a confirmação não altera nada e o bloqueio continua', async ({ page }) => {
+    const state = await server(page, 'approved', false);
+    await tab(page, 'Detectar jogo').click();
+    await page.getByRole('button', { name: 'Usar o PS5 salvo na conexão' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirmar vínculo e ir para o envio' }).click();
+    await expect(page.getByText(/Não encontramos no PlayStation App/)).toBeVisible();
     await expect(page.getByText(BLOCK)).toBeVisible();
-    await expect(page.getByRole('button', { name: /Publicar para aluguel/ })).toBeDisabled();
-    const before = calls();
-    await page.getByRole('button', { name: 'Atualizar status' }).click();
-    await expect.poll(calls).toBeGreaterThan(before);
-    await expect(page.getByText(BLOCK)).toBeVisible();
+    expect(state.status).toBe('approved');
+  });
+
+  test('antes da primeira aprovação o vínculo é completado sozinho no envio', async ({ page }) => {
+    const state = await server(page, 'draft', true);
+    await tab(page, 'Revisão').click();
+    await expect.poll(() => state.cloud).toBe('proposed');
+    expect(state.confirms).not.toContain(true);
+    await expect(page.getByRole('button', { name: 'Enviar para análise' })).toBeEnabled();
   });
 });

@@ -1106,20 +1106,18 @@ def test_card356_apply_approved_cloud_binding_only_if_changed_preserves_validati
         assert other_cfg_after['ps5_cloud_binding_id'] is None
 
 
-@pytest.mark.parametrize('cloud_name,expected', [('PS5 do Dono', 'proposed'), ('PS5 de Outro Lugar', 'missing')])
-def test_card525_cloud_sync_binds_saved_console_only_when_it_really_matches(link_world, monkeypatch, cloud_name, expected):
-    """Card 525: conexão salva sem vínculo Cloud é completada depois, sem repetir a consulta na aba Conexão."""
+def _card525_saved_without_cloud(w, monkeypatch, cloud_name='PS5 do Dono'):
+    """Proprietário com o PS5 salvo na conexão e sem vínculo Cloud, num console ainda não aprovado."""
     from app.services import cloud_suspension
 
-    w = link_world
     owner_user = make_user('card525_owner', roles=('client',))
-    other_user = make_user('card525_other', roles=('client',))
     cid, aid, agid = w['console']['id'], w['account']['id'], w['agent']['id']
     with tx() as conn:
-        conn.execute("insert into global_settings(key,value) values ('ps5_psn_enabled',%s) "
-                     "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
-        conn.execute('update consoles set owner_user_id=%s, owner_onboarding_agent_id=%s, owner_requested_psn_account_id=%s, is_published=false where id=%s',
-                     (owner_user['id'], agid, aid, cid))
+        for key in ('ps5_psn_enabled', 'psapp_link_enabled'):
+            conn.execute("insert into global_settings(key,value) values (%s,%s) "
+                         "on conflict (key) do update set value=excluded.value", (key, Jsonb(True)))
+        conn.execute('update consoles set owner_user_id=%s, owner_onboarding_agent_id=%s, owner_requested_psn_account_id=%s, '
+                     'is_published=false where id=%s', (owner_user['id'], agid, aid, cid))
         conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (owner_user['id'], aid))
     activate(w)
     _mock_agent_cloud(monkeypatch, agid, {
@@ -1128,17 +1126,38 @@ def test_card525_cloud_sync_binds_saved_console_only_when_it_really_matches(link
     _mock_remote_play_discovery(monkeypatch, 'c3' * 32, 'PS5 do Dono')
     monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
 
-    owner_client, other_client = login(owner_user), login(other_user)
-    for client in (owner_client, other_client):
-        terms = client.get('/owner/program-terms').json()
-        assert client.post('/owner/self-enroll', json=enrollment_payload(terms)).status_code == 200
-
-    rp = owner_client.post(f'/owner/consoles/{cid}/ps5-options', json={'account_id': str(aid)}).json()['options'][0]
-    saved = owner_client.put(f'/owner/consoles/{cid}/connection-settings', json={
+    client = login(owner_user)
+    terms = client.get('/owner/program-terms').json()
+    assert client.post('/owner/self-enroll', json=enrollment_payload(terms)).status_code == 200
+    rp = client.post(f'/owner/consoles/{cid}/ps5-options', json={'account_id': str(aid)}).json()['options'][0]
+    saved = client.put(f'/owner/consoles/{cid}/connection-settings', json={
         'method': 'remote_play_native', 'network_route': 'internet_psn', 'ps5_option_id': rp['option_id'],
     })
     assert saved.status_code == 200, saved.text
-    assert owner_client.get(f'/owner/consoles/{cid}/connection-settings').json()['cloud_binding']['status'] == 'missing'
+    assert client.get(f'/owner/consoles/{cid}/connection-settings').json()['cloud_binding']['status'] == 'missing'
+    return client, cid
+
+
+def _card525_state(cid):
+    with tx() as conn:
+        return one(conn, '''select owner_review_status status,
+            (select count(*) from ps5_cloud_bindings b where b.console_id=consoles.id) bindings
+            from consoles where id=%s''', (cid,))
+
+
+def _card525_approve_first(cid):
+    with tx() as conn:
+        conn.execute("update consoles set owner_review_status='approved', owner_approved_at=clock_timestamp() where id=%s", (cid,))
+
+
+@pytest.mark.parametrize('cloud_name,expected', [('PS5 do Dono', 'proposed'), ('PS5 de Outro Lugar', 'missing')])
+def test_card525_cloud_sync_binds_saved_console_only_when_it_really_matches(link_world, monkeypatch, cloud_name, expected):
+    """Card 525: antes da primeira aprovação, o vínculo Cloud que faltou é completado sozinho."""
+    owner_client, cid = _card525_saved_without_cloud(link_world, monkeypatch, cloud_name)
+    other = make_user('card525_other', roles=('client',))
+    other_client = login(other)
+    terms = other_client.get('/owner/program-terms').json()
+    assert other_client.post('/owner/self-enroll', json=enrollment_payload(terms)).status_code == 200
 
     assert other_client.post(f'/owner/consoles/{cid}/ps5-cloud-sync').status_code == 404
     synced = owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-sync')
@@ -1146,8 +1165,80 @@ def test_card525_cloud_sync_binds_saved_console_only_when_it_really_matches(link
     assert synced.json()['status'] == expected
 
     if expected == 'proposed':
+        with tx() as conn:
+            log_row = one(conn, "select details from audit_logs where action='owner.cloud_binding_proposed' order by id desc limit 1")
+        assert log_row['details']['trigger'] == 'automatic'
         # Vínculo retirado de propósito pelo proprietário não volta sozinho.
         removed = owner_client.delete(f'/owner/consoles/{cid}/ps5-cloud-binding',
-                                       json={'reason': 'Retirado pelo proprietário'})
+                                      json={'reason': 'Retirado pelo proprietário'})
         assert removed.status_code == 200, removed.text
         assert owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-sync').json()['status'] == 'missing'
+
+
+def test_card525_approved_console_only_changes_with_explicit_confirmation(link_world, monkeypatch):
+    owner_client, cid = _card525_saved_without_cloud(link_world, monkeypatch)
+    _card525_approve_first(cid)
+
+    auto = owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-sync')
+    assert auto.status_code == 200 and auto.json()['status'] == 'missing', auto.text
+    assert _card525_state(cid) == {'status': 'approved', 'bindings': 0}
+
+    confirmed = owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-sync', json={'confirm': True})
+    assert confirmed.status_code == 200 and confirmed.json()['status'] == 'proposed', confirmed.text
+    assert _card525_state(cid) == {'status': 'changes_pending', 'bindings': 1}
+    with tx() as conn:
+        log_row = one(conn, "select details from audit_logs where action='owner.cloud_binding_proposed' order by id desc limit 1")
+    assert log_row['details']['trigger'] == 'explicit'
+
+    # A alteração criada pelo clique segue o fluxo normal: o dono envia e a equipe aprova, sem 409.
+    with tx() as conn:
+        conn.execute("update psn_accounts set status='linked', sony_tested_at=clock_timestamp() where id=%s",
+                     (link_world['account']['id'],))
+        conn.execute('''insert into owner_console_rates(console_id, min_minutes, max_minutes, rate_unit, rate_cents)
+                        values (%s,10,60,'minute',100) on conflict (console_id) do nothing''', (cid,))
+    assert owner_client.get(f'/owner/consoles/{cid}/review').json()['missing'] == []
+    sent = owner_client.post(f'/owner/consoles/{cid}/submit')
+    assert sent.status_code == 200, sent.text
+    admin, _ = admin_api('card525_chefe')
+    approved = admin.post(f'/admin/owner-reviews/{cid}/approve', json={'notes': 'ok'})
+    assert approved.status_code == 200, approved.text
+    assert _card525_state(cid)['status'] == 'approved'
+    binding = owner_client.get(f'/owner/consoles/{cid}/connection-settings').json()['cloud_binding']
+    assert binding['status'] in ('active', 'approved_pending_apply')
+
+
+def test_card525_sync_never_undoes_a_submission_made_during_the_sony_query(link_world, monkeypatch):
+    owner_client, cid = _card525_saved_without_cloud(link_world, monkeypatch)
+    real = ps5_cloud_discovery.discover_cloud_options
+
+    def submit_while_querying(*args, **kwargs):
+        result = real(*args, **kwargs)
+        with tx() as conn:
+            conn.execute("update consoles set owner_review_status='submitted' where id=%s", (cid,))
+        return result
+
+    monkeypatch.setattr(ps5_cloud_discovery, 'discover_cloud_options', submit_while_querying)
+    synced = owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-sync')
+    assert synced.status_code == 200 and synced.json()['status'] == 'missing', synced.text
+    assert _card525_state(cid) == {'status': 'submitted', 'bindings': 0}
+
+
+def test_card525_sync_writes_nothing_while_the_requirement_is_off(link_world, monkeypatch):
+    owner_client, cid = _card525_saved_without_cloud(link_world, monkeypatch)
+    with tx() as conn:
+        conn.execute("update global_settings set value=%s where key='psapp_link_enabled'", (Jsonb(False),))
+    before = _card525_state(cid)
+    for body in (None, {'confirm': True}):
+        assert owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-sync', json=body).json()['status'] == 'missing'
+    assert _card525_state(cid) == before
+
+
+def test_card525_automatic_sync_queries_sony_at_most_once_a_minute(link_world, monkeypatch):
+    owner_client, cid = _card525_saved_without_cloud(link_world, monkeypatch, 'PS5 de Outro Lugar')
+    calls = []
+    real = ps5_cloud_discovery.discover_cloud_options
+    monkeypatch.setattr(ps5_cloud_discovery, 'discover_cloud_options',
+                        lambda *a, **k: calls.append(1) or real(*a, **k))
+    for _ in range(3):
+        assert owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-sync').status_code == 200
+    assert len(calls) == 1
