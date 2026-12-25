@@ -2,7 +2,7 @@
 import { notifyDetectionChanged } from '@/lib/detectionRefresh';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Camera, CircleHelp, FlaskConical, Plus, Save, Trash2, Wand2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Camera, CircleHelp, CheckCircle2, FlaskConical, Gamepad2, Lock, Plus, Save, Trash2, UserRound, Wand2, X } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, ModalShell, StatusPill } from '@/components/ui';
 import ConsoleStateGuide, { useConsoleGuideAck } from '@/components/owner/ConsoleStateGuide';
 import switchStyles from '@/app/configuracoes/settings.module.css';
@@ -540,7 +540,7 @@ export function GameOpening({ base, game, agentReady, account, platform = '', jo
       </div></div>
     {msg}
     {!staff && detected && !game.detection_approved_at && !game.detection_submitted_at && <p className="small muted" style={{ margin: 0 }}>
-      <b>Não enviado à equipe:</b> use o botão de envio no quadro Publicação, acima. Com o console publicado, ele sai do ar até a aprovação.</p>}
+      <b>Não enviado à equipe:</b> use o botão de envio no quadro Publicação, abaixo. Com o console publicado, ele sai do ar até a aprovação.</p>}
     {game.detection_notes && !game.detection_approved_at && <div className="owner-review-notes">
       <span className="owner-review-notes-label">Equipe recusou o reconhecimento</span><p>{game.detection_notes}</p></div>}
     {staff && detected && !game.detection_approved_at && <div className="launch-review stack">
@@ -553,7 +553,13 @@ export function GameOpening({ base, game, agentReady, account, platform = '', jo
           : <button className="btn danger sm" disabled={busy} onClick={() => setRejecting(true)}>Recusar</button>}
       </div>
     </div>}
-    {game.title_id ? <p className="small muted" style={{ margin: 0 }}>O sistema abre <b>{game.title_name || game.title_id}</b> pelo menu do console
+    {!staff && !game.title_id ? <>
+      <ol className="launch-howto">
+        <li><span aria-hidden><Gamepad2 size={20} /></span><div><b>1. Abra este jogo uma vez no console</b><small>ele passa a ser o primeiro do menu</small></div></li>
+        <li><span aria-hidden><UserRound size={20} /></span><div><b>2. Deixe o perfil {account || 'da conta PSN vinculada'} como Online</b><small>Perfil &gt; Definir status online</small></div></li>
+      </ol>
+      <p className="small muted" style={{ margin: 0 }}>O sistema abre os últimos jogos do menu, um por um, até achar o jogo e tira print para conferência.</p>
+    </> : game.title_id ? <p className="small muted" style={{ margin: 0 }}>O sistema abre <b>{game.title_name || game.title_id}</b> pelo menu do console
       e só libera o jogador depois que o próprio console confirmar o código {game.title_id}.
       {game.detected_at && <> Reconhecido em {new Date(game.detected_at).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}.</>}</p>
       : <p className="small muted" style={{ margin: 0 }}>Antes de reconhecer: <b>abra este jogo uma vez no console</b> (ele passa a ser o primeiro do menu)
@@ -563,38 +569,71 @@ export function GameOpening({ base, game, agentReady, account, platform = '', jo
     {game.evidence_png && <details className="small"><summary>Print do reconhecimento</summary>
       <img className="launch-evidence-thumb" src={`data:image/png;base64,${game.evidence_png}`} alt={`Print do reconhecimento de ${game.title}`} /></details>}
     {job && !running && !job.result.ok && !job.saved && <div className="alert error" role="alert"><div>{job.result.message}</div></div>}
-    <div className="row">
-      <BusyButton key="detect" busy={sending === 'detect'} busyLabel="Reconhecendo…" className="btn primary sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('detect')}>
-        {running && job?.kind === 'detect' ? 'Reconhecendo…' : detected ? 'Reconhecer de novo' : 'Reconhecer jogo'}</BusyButton>
-      {(game.title_id || game.steps.length > 0) && <BusyButton key="test" busy={sending === 'test'} busyLabel="Testando…" className="btn sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('test')}>
-        {running && job?.kind === 'test' ? 'Testando…' : 'Testar abertura'}</BusyButton>}
-      {job && <button className="btn sm" onClick={() => setOpen(true)}>{running ? 'Ver andamento' : 'Ver resumo'}</button>}
-      {onAdvanced && <button className="btn sm" onClick={onAdvanced}>Roteiro avançado</button>}
-      {showPublish && <BusyButton key="publish" busy={sending === 'publish'} busyLabel="Publicando…" className="btn sm" disabled={busy || running || !statusKnown || !canPublishDetectedGame({ ...game, game_status: gameStatus })} onClick={() => void publishGame()}
-        title={gamePublished ? 'Este jogo já está publicado no catálogo' : !statusKnown ? 'Verificando se o jogo já está publicado…'
-          : 'Publica este jogo no catálogo (mesma ação de Catálogo > Jogos)'}>
-        Publicar</BusyButton>}
-    </div>
-    {staff && !gamePublished && detected && !game.detection_approved_at && <p className="small muted" style={{ margin: 0 }}>
-      Aprove o reconhecimento para poder publicar este jogo.</p>}
-    <div className="launch-manual">
-      <div className="row" style={{ gap: 8 }}>
-        <label className={`${switchStyles.switchRow} owner-switch-row`}>
-          <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={manual} onChange={(e) => setManual(e.target.checked)} />
-          Informar o código do jogo manualmente</label>
-        <ManualCodeHelp />
+    {staff ? <>
+      <div className="row">
+        <BusyButton key="detect" busy={sending === 'detect'} busyLabel="Reconhecendo…" className="btn primary sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('detect')}>
+          {running && job?.kind === 'detect' ? 'Reconhecendo…' : detected ? 'Reconhecer de novo' : 'Reconhecer jogo'}</BusyButton>
+        {(game.title_id || game.steps.length > 0) && <BusyButton key="test" busy={sending === 'test'} busyLabel="Testando…" className="btn sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('test')}>
+          {running && job?.kind === 'test' ? 'Testando…' : 'Testar abertura'}</BusyButton>}
+        {job && <button className="btn sm" onClick={() => setOpen(true)}>{running ? 'Ver andamento' : 'Ver resumo'}</button>}
+        {onAdvanced && <button className="btn sm" onClick={onAdvanced}>Roteiro avançado</button>}
+        {showPublish && <BusyButton key="publish" busy={sending === 'publish'} busyLabel="Publicando…" className="btn sm" disabled={busy || running || !statusKnown || !canPublishDetectedGame({ ...game, game_status: gameStatus })} onClick={() => void publishGame()}
+          title={gamePublished ? 'Este jogo já está publicado no catálogo' : !statusKnown ? 'Verificando se o jogo já está publicado…'
+            : 'Publica este jogo no catálogo (mesma ação de Catálogo > Jogos)'}>
+          Publicar</BusyButton>}
       </div>
-      {manual && <div className="row launch-manual-fields">
-        <Field label="Código do jogo (CUSA/PPSA)" help="Código do jogo ou link da PS Store." error={codeWarning}><input value={code} maxLength={300} placeholder="CUSA05904 ou link da PS Store"
-          onChange={(e) => {
-            const parsed = parseGameCodeInput(e.target.value);
-            setCode(parsed.code);
-            setCodeWarning(parsed.warning);
-          }} /></Field>
-        <BusyButton busy={sending === 'code'} busyLabel="Salvando…" className="btn" disabled={busy || !GAME_CODE_RE.test(code)}
-          onClick={() => void saveTitle({ title_id: code, title_name: game.title_name ?? '' }, false)}>Salvar código</BusyButton>
-      </div>}
-    </div>
+      {staff && !gamePublished && detected && !game.detection_approved_at && <p className="small muted" style={{ margin: 0 }}>
+        Aprove o reconhecimento para poder publicar este jogo.</p>}
+      <div className="launch-manual">
+        <div className="row" style={{ gap: 8 }}>
+          <label className={`${switchStyles.switchRow} owner-switch-row`}>
+            <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={manual} onChange={(e) => setManual(e.target.checked)} />
+            Informar o código do jogo manualmente</label>
+          <ManualCodeHelp />
+        </div>
+        {manual && <div className="row launch-manual-fields">
+          <Field label="Código do jogo (CUSA/PPSA)" help="Código do jogo ou link da PS Store." error={codeWarning}><input value={code} maxLength={300} placeholder="CUSA05904 ou link da PS Store"
+            onChange={(e) => {
+              const parsed = parseGameCodeInput(e.target.value);
+              setCode(parsed.code);
+              setCodeWarning(parsed.warning);
+            }} /></Field>
+          <BusyButton busy={sending === 'code'} busyLabel="Salvando…" className="btn" disabled={busy || !GAME_CODE_RE.test(code)}
+            onClick={() => void saveTitle({ title_id: code, title_name: game.title_name ?? '' }, false)}>Salvar código</BusyButton>
+        </div>}
+      </div>
+    </> : <div className="launch-bar">
+      <div className="row">
+        <BusyButton key="detect" busy={sending === 'detect'} busyLabel="Reconhecendo…" className="btn primary sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('detect')}>
+          {running && job?.kind === 'detect' ? 'Reconhecendo…' : detected ? 'Reconhecer de novo' : 'Reconhecer jogo'}</BusyButton>
+        {(game.title_id || game.steps.length > 0) && <BusyButton key="test" busy={sending === 'test'} busyLabel="Testando…" className="btn sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('test')}>
+          {running && job?.kind === 'test' ? 'Testando…' : 'Testar abertura'}</BusyButton>}
+        {job && <button className="btn sm" onClick={() => setOpen(true)}>{running ? 'Ver andamento' : 'Ver resumo'}</button>}
+        {onAdvanced && <button className="btn sm" onClick={onAdvanced}>Roteiro avançado</button>}
+        {showPublish && <BusyButton key="publish" busy={sending === 'publish'} busyLabel="Publicando…" className="btn sm" disabled={busy || running || !statusKnown || !canPublishDetectedGame({ ...game, game_status: gameStatus })} onClick={() => void publishGame()}
+          title={gamePublished ? 'Este jogo já está publicado no catálogo' : !statusKnown ? 'Verificando se o jogo já está publicado…'
+            : 'Publica este jogo no catálogo (mesma ação de Catálogo > Jogos)'}>
+          Publicar</BusyButton>}
+      </div>
+      <div className="launch-manual">
+        <div className="row" style={{ gap: 8 }}>
+          <label className={`${switchStyles.switchRow} owner-switch-row`}>
+            <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={manual} onChange={(e) => setManual(e.target.checked)} />
+            Informar o código do jogo manualmente</label>
+          <ManualCodeHelp />
+        </div>
+        {manual && <div className="row launch-manual-fields">
+          <Field label="Código do jogo (CUSA/PPSA)" help="Código do jogo ou link da PS Store." error={codeWarning}><input value={code} maxLength={300} placeholder="CUSA05904 ou link da PS Store"
+            onChange={(e) => {
+              const parsed = parseGameCodeInput(e.target.value);
+              setCode(parsed.code);
+              setCodeWarning(parsed.warning);
+            }} /></Field>
+          <BusyButton busy={sending === 'code'} busyLabel="Salvando…" className="btn" disabled={busy || !GAME_CODE_RE.test(code)}
+            onClick={() => void saveTitle({ title_id: code, title_name: game.title_name ?? '' }, false)}>Salvar código</BusyButton>
+        </div>}
+      </div>
+    </div>}
     {job && open && <OpeningProgress job={job} title={game.title} platform={platform} staff={staff}
       published={statusKnown ? gamePublished : undefined} mayPublish={mayPublish} busy={busy} sending={sending}
       locked={jobLocked || !agentReady} waitSeconds={waitSeconds}
@@ -718,12 +757,13 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
       if (!lifetime.stopped) handleJobFinish();
     }
   }
-  return <div className="stack">
+  return <div className={staff ? 'stack' : 'stack owner-detect'}>
     {!d.agent_ready && <Alert kind="info">Reconhecer e testar ficam disponíveis depois que o console for aprovado e a conexão for aplicada a um agente.</Alert>}
     {game ? <Editor key={game.game_id} base={base} game={game} buttons={d.buttons} onSaved={handleSaved} onClose={() => setEditing(undefined)} />
       : d.games.length === 0 ? <p className="muted">Nenhum jogo vinculado a este console. Vincule os jogos no cadastro do console.</p>
       : <>
         {!staff && <div className={`row launch-guide${understood ? ' done' : ''}`}>
+          {understood && <CheckCircle2 size={20} aria-hidden />}
           <span className="small">{understood ? 'Confirmado: você sabe como deixar o console. Pode reconhecer os jogos.'
             : <>Antes de reconhecer, clique em <b>Como deixar o console</b>, leia o passo a passo e confirme que entendeu.</>}</span>
           <ConsoleStateGuide acknowledged={understood} onAcknowledge={acknowledge} platformCode={d.console.platform_code} /></div>}
@@ -731,13 +771,13 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
           Aguarde {cooldownSeconds} s para o próximo reconhecimento</p>}
         <fieldset className="launch-games" disabled={!staff && !understood} aria-describedby={!staff && !understood ? 'launch-locked-note' : undefined}>
           <div className="stack" style={{ gap: 8 }}>
-            <p className="small muted launch-intro">O “Reconhecer todos”{RECOGNIZE_ALL_PAUSED && ', desativado por enquanto,'} abre, confirma e fecha os jogos vinculados um por um. Como isso
+            {(staff || !RECOGNIZE_ALL_PAUSED) && <p className="small muted launch-intro">O “Reconhecer todos”{RECOGNIZE_ALL_PAUSED && ', desativado por enquanto,'} abre, confirma e fecha os jogos vinculados um por um. Como isso
               mexe no console, ele precisa estar em manutenção e sem sessão, preparo ou reserva ativa, para não atrapalhar quem
-              vai jogar. As capturas ficam no agente.</p>
+              vai jogar. As capturas ficam no agente.</p>}
             <div className="row">
-              <button className="btn primary sm" disabled={RECOGNIZE_ALL_PAUSED || jobLocked || !d.agent_ready}
+              <button className={!staff && RECOGNIZE_ALL_PAUSED ? 'btn sm' : 'btn primary sm'} disabled={RECOGNIZE_ALL_PAUSED || jobLocked || !d.agent_ready}
                 title={RECOGNIZE_ALL_PAUSED ? 'Desativado temporariamente (MEL-0058 em ajuste).' : undefined}
-                onClick={() => void recognizeAll()}>Reconhecer todos</button>
+                onClick={() => void recognizeAll()}>{!staff && RECOGNIZE_ALL_PAUSED && <Lock size={14} aria-hidden />} Reconhecer todos</button>
               {RECOGNIZE_ALL_PAUSED && <span className="small muted">Desativado temporariamente.</span>}
               {batch.some(row => row.state === 'failed') && <button className="btn sm" disabled={RECOGNIZE_ALL_PAUSED || jobLocked || !d.agent_ready}
                 onClick={() => void recognizeAll(true)}>Repetir somente os que falharam</button>}

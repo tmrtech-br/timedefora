@@ -1,7 +1,7 @@
 'use client';
 import PixDialog from '@/components/owner/PixDialog';
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, CircleDashed, Download, Gauge, RefreshCw, Rocket, Send, ShieldCheck, Upload, Wifi, XCircle } from 'lucide-react';
+import { CheckCircle2, CircleDashed, Download, Gauge, RefreshCw, Lock, Rocket, Send, ShieldCheck, Upload, Wifi, XCircle } from 'lucide-react';
 import { CONSOLE_TESTS, ProgressModal } from '@/components/admin/ProgressModal';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 import { useActing } from '@/components/busy/useActing';
@@ -430,9 +430,13 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   const [waiting, setWaiting] = useState<{ message: string; seconds: number } | null>(null);
   // Qual botão gira (card 506); o `busy` segue travando todos.
   const [sending, setSending] = useState('');
+  // Dois cliques no mesmo quadro chegam antes de o botão desabilitar: a trava síncrona segura o segundo (card 525).
+  const locked = useRef(false);
   const marked = async (key: string, send: () => Promise<void>) => {
+    if (locked.current) return;
+    locked.current = true;
     setSending(key);
-    try { await send(); } finally { setSending(''); }
+    try { await send(); } finally { locked.current = false; setSending(''); }
   };
   useEffect(() => {
     if (!waiting || waiting.seconds <= 0) return;
@@ -545,12 +549,6 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       {r.missing.length > 0 && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <div className="owner-missing">
         <b>Pendências para enviar</b><ul>{r.missing.map((m) => <li key={m}>{m}</li>)}</ul></div>}
       {phase === 'publish' && r.approved_at && !r.is_published && det && <PublishChecklist items={[
-        { label: 'Testes do console aprovados', ok: validated, hint: 'Rode os testes na aba Teste de conexão com o console.' },
-        { label: 'Internet aprovada', ok: !!r.network?.passed, hint: 'Faça o teste na aba Teste de internet.' },
-        { label: 'Ao menos um jogo com reconhecimento aprovado (simulados dispensados)', ok: detectionsApproved,
-          hint: blocker ? 'Veja abaixo o que falta.' : 'Reconheça ao menos um jogo e envie para aprovação da equipe.' },
-        { label: 'Períodos dos jogos aprovados', ok: !pendingWindows, hint: 'Aguarde a equipe aprovar o período do jogo.' },
-        { label: 'Chave Pix cadastrada', ok: hasPix, hint: 'Os repasses são feitos por Pix.' },
         ...(psappLinkEnabled && cloudBinding && cloudBinding.status !== 'unsupported'
           ? [{ label: 'Vínculo Cloud do PS5 ativo', ok: cloudBinding.status === 'active',
             hint: cloudBinding.status === 'proposed'
@@ -559,6 +557,12 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
                 ? 'Vínculo Cloud aprovado; clique em "Aplicar configuração e testar" na aba Teste de conexão com o console.'
                 : 'Confirme o vínculo Cloud do PS5 na aba Conexão e transmissão.' }]
           : []),
+        { label: 'Períodos dos jogos aprovados', ok: !pendingWindows, hint: 'Aguarde a equipe aprovar o período do jogo.' },
+        { label: 'Chave Pix cadastrada', ok: hasPix, hint: 'Os repasses são feitos por Pix.' },
+        { label: 'Internet aprovada', ok: !!r.network?.passed, hint: 'Faça o teste na aba Teste de internet.' },
+        { label: 'Testes do console aprovados', ok: validated, hint: 'Rode os testes na aba Teste de conexão com o console.' },
+        { label: 'Ao menos um jogo com reconhecimento aprovado', ok: detectionsApproved,
+          hint: `(simulados dispensados) ${blocker ? 'Veja abaixo o que falta.' : 'Reconheça ao menos um jogo e envie para aprovação da equipe.'}` },
       ]} />}
       {pixOpen && <PixDialog onClose={() => setPixOpen(false)} onSaved={() => void payout.reload()} />}
       {payout.error && <Alert inline kind="error">{payout.error.message}</Alert>}
@@ -585,10 +589,10 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         {phase === 'publish' && r.approved_at && !r.is_published && det &&
           <BusyButton className="btn primary" busy={sending === 'recognition'} busyLabel="Enviando…" disabled={busy || !(hasPix && det.unsent > 0)}
             title={!det.unsent ? (det.missing === det.total ? 'Reconheça pelo menos um jogo antes de enviar.' : 'Nenhum reconhecimento novo para enviar.') : hasPix ? undefined : 'Cadastre sua chave Pix antes de enviar.'} onClick={() => act('recognition', 'launch-scripts/submit', 'Reconhecimento enviado. A equipe vai conferir os prints.')}>
-            <Send size={16} aria-hidden /> Enviar reconhecimento para aprovação</BusyButton>}
+            {hasPix && det.unsent > 0 ? <Send size={16} aria-hidden /> : <Lock size={16} aria-hidden />} Enviar reconhecimento para aprovação</BusyButton>}
         {phase === 'publish' && r.approved_at && !r.is_published && <BusyButton className="btn orange" busy={sending === 'publish'} busyLabel="Publicando…" disabled={busy || !canPublish}
           title={canPublish ? undefined : 'Conclua os itens da lista acima'}
-          onClick={() => void publish()}><Rocket size={16} aria-hidden /> Publicar para aluguel</BusyButton>}
+          onClick={() => void publish()}>{canPublish ? <Rocket size={16} aria-hidden /> : <Lock size={16} aria-hidden />} Publicar para aluguel</BusyButton>}
         {phase === 'publish' && r.is_published && <BusyButton className="btn" busy={sending === 'unpublish'} busyLabel="Tirando do ar…" disabled={busy || r.in_use} onClick={() => act('unpublish', 'unpublish', 'Console fora do ar para novas reservas.')}>Tirar do ar</BusyButton>}
       </div>
       {phase === 'publish' && !r.is_published && waiting && (

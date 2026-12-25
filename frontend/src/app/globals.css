@@ -1721,6 +1721,22 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .launch-opening .pill { max-width: 100%; white-space: normal; }
 .launch-cooldown { margin: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(41, 214, 240, .4); background: rgba(41, 214, 240, .08); color: #b9f2fb; }
 .launch-games:disabled .launch-opening { opacity: .45; filter: grayscale(.5); pointer-events: none; user-select: none; }
+/* Card 525: aba Detectar jogo (só a visão do proprietário). */
+.owner-detect .launch-guide > span { flex: 1 1 220px; }
+.launch-guide.done > svg { color: #2fe07c; flex: none; }
+.launch-howto { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px 24px; }
+.launch-howto li { display: flex; flex: 1 1 260px; gap: 12px; align-items: center; min-width: 0; }
+.launch-howto li > span { display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; border-radius: 11px; border: 1px solid var(--line2); color: #d8b4ff; }
+.launch-howto li > div { display: flex; flex-direction: column; min-width: 0; } .launch-howto small { color: var(--muted); }
+.launch-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.launch-bar .launch-manual { padding-top: 0; border-top: 0; margin-left: auto; min-width: 0; }
+.launch-bar .launch-manual:has(.launch-manual-fields) { flex: 1 1 100%; }
+.owner-review-card.phase-publish { container-type: inline-size; }
+.phase-publish .publish-checklist { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.phase-publish .publish-checklist li:not(.ok) { border-color: rgba(255, 154, 47, .5); }
+@container (max-width: 600px) { .phase-publish .publish-checklist { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 460px) { .phase-publish .publish-checklist { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 700px) { .owner-detect .btn, .phase-publish .btn { min-height: 44px; } }
 .launch-locked-note { margin: 0; padding: 9px 12px; border-radius: 10px; border: 1px dashed rgba(255, 154, 47, .5); color: #ffcf96; }
 .owner-price.pending .owner-price-badge { color: #ffd98a; border-color: rgba(255, 191, 60, .5); background: rgba(255, 191, 60, .08); }
 @media (prefers-reduced-motion: reduce) { .csg-trigger.pulse { animation: none; } }
