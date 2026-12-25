@@ -1474,12 +1474,13 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .owner-locked-field { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); }
 .owner-locked-field input { flex: 1 1 130px; width: auto; min-width: 0; border: 0; background: transparent; }
 .owner-locked-badge { display: inline-flex; align-items: center; gap: 6px; margin: 4px 8px; padding: 2px 8px; border-radius: 6px; background: var(--line2); color: var(--muted); font-size: 12px; }
-/* O rótulo ocupa a linha toda; contador e chave ficam lado a lado embaixo dele. */
-.owner-conn-prefs { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 18px; }
+/* O rótulo do contador ocupa a linha toda; a chave fica ao lado dele quando sobra largura para o texto, senão desce. */
+.owner-conn-prefs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; }
 .owner-conn-prefs > .field { display: contents; }
-.owner-conn-prefs > .field > :not(.owner-stepper) { grid-column: 1 / -1; }
-.owner-conn-prefs .owner-stepper { grid-column: 1; grid-row: 2; }
-.owner-conn-prefs > .console-toggle { grid-column: 2; grid-row: 2; }
+.owner-conn-prefs > .field > :not(.owner-stepper) { flex: 0 0 100%; }
+/* O rodapé do campo (erro) vem depois da chave: antes dela, forçaria a quebra em qualquer largura. */
+.owner-conn-prefs > .field > .field-foot { order: 1; }
+.owner-conn-prefs > .console-toggle { flex: 1 1 230px; min-width: 0; }
 .owner-stepper { display: flex; align-items: stretch; width: 160px; border: 1px solid var(--line); border-radius: 10px; }
 .owner-stepper input { flex: 1; width: 100%; min-width: 0; border: 0; background: transparent; text-align: center; font-variant-numeric: tabular-nums; appearance: textfield; }
 .owner-stepper input::-webkit-inner-spin-button, .owner-stepper input::-webkit-outer-spin-button { appearance: none; margin: 0; }

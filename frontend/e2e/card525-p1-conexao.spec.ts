@@ -77,10 +77,35 @@ for (const [width, height, columns] of [[390, 844, 1], [844, 390, 2], [820, 1180
     if (columns === 2) {
       expect(keep.x).toBeGreaterThan(route.x + route.width);
       expect(card.x).toBeGreaterThan(query.x + query.width);
-      expect(Math.abs(standby.y + standby.height / 2 - (keep.y + keep.height / 2))).toBeLessThan(16);
+      // Ao lado do contador quando cabe; senão logo abaixo dele (achado da revisão do PR 786).
+      // Em 1440 cabe ao lado, como na imagem do pedido.
+      if (width === 1440) expect(Math.abs(standby.y + standby.height / 2 - (keep.y + keep.height / 2))).toBeLessThan(16);
+      else expect(standby.y).toBeGreaterThan(keep.y - 16);
     } else expect(keep.y).toBeGreaterThan(save.y);
     if (width === 390) for (const item of [p.query, p.save, p.more, p.less]) expect((await box(item)).height).toBeGreaterThanOrEqual(43.5);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
+/** Largura e número de linhas do texto ao lado da chave de repouso. */
+const standbyText = (page: Page) => page.getByRole('switch', { name: /Colocar o console em repouso/ }).evaluate((input) => {
+  const text = [...input.parentElement!.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())!;
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  const rects = [...range.getClientRects()].filter((rect) => rect.width > 1);
+  const box = range.getBoundingClientRect();
+  return { width: box.width, lines: new Set(rects.map((rect) => Math.round(rect.top))).size, right: box.right };
+});
+
+for (const [width, height] of [[320, 700], [390, 844], [844, 390], [820, 1180], [1024, 768], [1280, 720], [1440, 900]]) {
+  test(`P1: texto do repouso legível em ${width}x${height}`, async ({ page }) => {
+    await connection(page);
+    await page.setViewportSize({ width, height });
+    await expect(page.getByRole('switch', { name: /Colocar o console em repouso/ })).toBeVisible();
+    const text = await standbyText(page);
+    expect(text.width).toBeGreaterThanOrEqual(140);
+    expect(text.lines).toBeLessThanOrEqual(3);
+    expect(text.right).toBeLessThanOrEqual(width);
   });
 }
 
