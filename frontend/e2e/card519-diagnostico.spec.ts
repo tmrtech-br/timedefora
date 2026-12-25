@@ -12,7 +12,7 @@ async function setup(page: Page) {
     if (path === '/api/owner/program-terms') return reply({ accepted_at: new Date().toISOString(), is_owner: true });
     if (path === '/api/owner/consoles') return reply([{ id: 'console', code: 'PS4-01', name: 'PS4 de teste', platform_code: 'PS4', review_status: 'approved', is_published: false, approved_at: new Date().toISOString() }]);
     if (path === `${prefix}/review`) return reply({ status: 'approved', approved_at: new Date().toISOString(), is_published: false, tests_validated: false, pending: {}, pending_windows: [], missing: [],
-      setup: { connection: true, psn: true, games: true, price: true, availability: true } });
+      setup: { connection: true, psn: true, games: true, price: true, availability: true }, network: { passed: true } });
     if (path === `${prefix}/diagnostics`) {
       if (route.request().method() === 'POST') state.run = { id: 'run', status: 'running', results: [{ test_type: 'discover', result: 'passed' }] };
       return reply({ run: state.run, validation: { validated_at: null } });
@@ -20,6 +20,8 @@ async function setup(page: Page) {
     if (path === `${prefix}/launch-scripts`) return reply({ games: [], buttons: [] });
     return reply([]);
   });
+  // Card 525: o teste de conexão é a etapa 9; o rascunho já abre nela (no celular o menu de etapas é outro).
+  await page.addInitScript(() => window.localStorage.setItem('lp-owner-registration:owner', JSON.stringify({ console: { version: 2, split: true, step: 8, furthest: 6, fields: {} } })));
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
   const review = page.locator('#validacao');

@@ -60,23 +60,18 @@ export function ConnectionPendingNotice({ pending, current, reviewStatus, onGoTo
   if (!pending) return null;
   const approved = reviewStatus === 'approved';
   const diffs = connectionDiffs(current, pending);
+  // Aprovada, o aviso só mostra o que muda (card 525): sem diferença, a caixa ficaria sem texto.
+  if (approved && !diffs.length) return null;
   const notApprovedMsg = reviewStatus === 'submitted'
-    ? 'Alteração de conexão em análise pela equipe. Ela precisa ser aprovada antes; depois, será necessário clicar em "Aplicar configuração e testar" na etapa Teste.'
+    ? 'Alteração de conexão em análise pela equipe. Ela precisa ser aprovada antes; depois, será necessário clicar em "Aplicar configuração e testar" na etapa Teste de conexão com o console.'
     : reviewStatus === 'changes_pending'
-      ? 'Alteração de conexão salva, mas ainda não enviada. Envie para análise e aguarde a aprovação antes; depois, será necessário clicar em "Aplicar configuração e testar" na etapa Teste.'
-      : 'Configuração de conexão salva. Ela precisa da aprovação da equipe antes; depois, será necessário clicar em "Aplicar configuração e testar" na etapa Teste.';
+      ? 'Alteração de conexão salva, mas ainda não enviada. Envie para análise e aguarde a aprovação antes; depois, será necessário clicar em "Aplicar configuração e testar" na etapa Teste de conexão com o console.'
+      : 'Configuração de conexão salva. Ela precisa da aprovação da equipe antes; depois, será necessário clicar em "Aplicar configuração e testar" na etapa Teste de conexão com o console.';
 
   return <Alert inline kind={approved ? 'warn' : 'info'}>
     <div className="stack" style={{ gap: 8 }}>
       {consoleName && <strong>{consoleName}</strong>}
-      <p style={{ margin: 0 }}>
-        {approved
-          ? 'Alteração aprovada, mas ainda não aplicada. Clique em "Aplicar configuração e testar" e aguarde os testes passarem. Até lá o console continua usando a configuração anterior.'
-          : notApprovedMsg}
-      </p>
-      {current !== undefined && (!current || current.method === 'unconfigured') && (
-        <p className="small" style={{ margin: 0 }}><strong>Em uso:</strong> Nenhuma configuração aplicada ainda.</p>
-      )}
+      {!approved && <p style={{ margin: 0 }}>{notApprovedMsg}</p>}
       {diffs.length > 0 && (
         <ul className="stack" style={{ margin: 0, paddingLeft: 18, gap: 4 }}>
           {diffs.map((d) => (
@@ -87,7 +82,7 @@ export function ConnectionPendingNotice({ pending, current, reviewStatus, onGoTo
         </ul>
       )}
       {approved && onGoToTest && (
-        <div className="row"><button type="button" className="btn sm" onClick={onGoToTest}>Ir para Teste</button></div>
+        <div className="row"><button type="button" className="btn sm" onClick={onGoToTest}>Ir para os testes</button></div>
       )}
     </div>
   </Alert>;

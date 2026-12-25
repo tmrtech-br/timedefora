@@ -31,7 +31,7 @@ async function busy(page: Page, button: Locator) {
 }
 
 async function openTest(page: Page, fail = false) {
-  await mock(page, { draftStep: 7, review: { status: 'approved', approved_at: '2026-12-01T00:00:00Z', tests_validated: false, pending_windows: [] } });
+  await mock(page, { draftStep: 7, review: { status: 'approved', approved_at: '2026-12-01T00:00:00Z', tests_validated: false, pending_windows: [], network: { passed: true } } });
   let queued = false;
   const writes: string[] = [];
   await page.route(`**/api/owner/consoles/${CONSOLE}/diagnostics`, async (route) => {
@@ -46,7 +46,7 @@ async function openTest(page: Page, fail = false) {
   });
   await page.addInitScript((id) => window.localStorage.setItem(`timedefora:console-guide:/owner/consoles/${id}`, '1'), CONSOLE);
   await open(page);
-  await tab(page, 'Teste').click();
+  await tab(page, 'Teste de conexão com o console').click();
   return { writes, button: page.getByRole('button', { name: /^(Aplicar configuração e testar|Iniciando)/ }) };
 }
 

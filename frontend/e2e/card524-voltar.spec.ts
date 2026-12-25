@@ -128,7 +128,7 @@ async function pixSetup(page: Page, { fail = false } = {}) {
     return route.fulfill({ json: { ok: true } });
   });
   await open(page);
-  await expect(page.getByText('Etapa 9 de 9')).toBeVisible();
+  await expect(page.getByText('Etapa 10 de 10')).toBeVisible();
   const dialog = page.getByRole('dialog', { name: 'Cadastrar chave Pix' });
   const opener = page.getByRole('button', { name: 'Cadastrar Pix' }).first();
   await opener.click();

@@ -18,7 +18,7 @@ async function setup(page: Page, { hold }: { hold?: Promise<void> } = {}) {
     return route.fulfill({ json: { ok: true } });
   });
   await open(page);
-  await expect(page.getByText('Etapa 9 de 9')).toBeVisible(); // o rascunho já abre em Detectar jogo
+  await expect(page.getByText('Etapa 10 de 10')).toBeVisible(); // o rascunho já abre em Detectar jogo
   const dialog = page.getByRole('dialog', { name: 'Cadastrar chave Pix' });
   return {
     state, dialog,
@@ -44,7 +44,7 @@ for (const [name, size] of [['390', { width: 390, height: 844 }], ['820', { widt
     await expect(dialog).toHaveCount(0);
     expect(state.puts).toBe(1);
     await expect(opener).toHaveCount(0);
-    await expect(page.getByText('Etapa 9 de 9')).toBeVisible();
+    await expect(page.getByText('Etapa 10 de 10')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Publicar para aluguel' })).toBeEnabled();
   });
 }

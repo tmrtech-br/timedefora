@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, BadgeCheck, CalendarClock, CircleDollarSign, Check, ClipboardCheck, FlaskConical, Gamepad2, Headphones, Radio, ScanSearch, UserRoundCheck, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BadgeCheck, CalendarClock, CircleDollarSign, Check, ClipboardCheck, FlaskConical, Wifi, Gamepad2, Headphones, Radio, ScanSearch, UserRoundCheck, X } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, Modal } from '@/components/ui';
 import { ConsoleBadge, ConsoleDataFields, ConsoleEditLayout, ConsoleHero, ConsoleSideMenu, ConsoleStepHeading, type ConsoleMenuItem } from '@/components/console-edit/ConsoleEditShell';
 import { toast } from '@/components/Toaster';
@@ -32,17 +32,18 @@ const STEPS = [
   { title: 'Preço', icon: CircleDollarSign },
   { title: 'Disponibilidade', icon: CalendarClock },
   { title: 'Revisão', icon: ClipboardCheck },
-  { title: 'Teste', icon: FlaskConical },
+  { title: 'Teste de internet', icon: Wifi },
+  { title: 'Teste de conexão com o console', icon: FlaskConical },
   { title: 'Detectar jogo', icon: ScanSearch },
 ];
-const [DATA, GAMES, PRICE, AVAILABILITY, REVIEW, TEST, DETECT] = [0, 3, 4, 5, 6, 7, 8] as const;
+const [DATA, GAMES, PRICE, AVAILABILITY, REVIEW, TEST, LINK_TEST, DETECT] = [0, 3, 4, 5, 6, 7, 8, 9] as const;
 export const EMPTY_CONSOLE = { code: '', name: '', platform_code: 'PS5', model: '', serial_number: '', location: '', description: '' };
 const PLATFORM_LABELS: Record<string, string> = {
   PS4: 'PlayStation 4 (PS4)',
   PS5: 'PlayStation 5 (PS5)',
 };
 type ConsoleFields = typeof EMPTY_CONSOLE;
-type Review = { status: string; missing: string[]; tests_validated?: boolean; agent_state?: AgentState; step2?: Step2;
+type Review = { status: string; missing: string[]; tests_validated?: boolean; network?: { passed: boolean }; agent_state?: AgentState; step2?: Step2;
   publication_games?: { detection?: { total_count: number; recognized_count: number } };
   setup: { connection: boolean; psn: boolean; games: boolean; price: boolean; availability: boolean } };
 
@@ -159,8 +160,10 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const steps = accountFirst ? [STEPS[0], STEPS[2], STEPS[1], ...STEPS.slice(3)] : STEPS;
   const CONNECTION = accountFirst ? 2 : 1;
   const USE = accountFirst ? 1 : 2;
-  const draftStep = draft?.accountFirst === accountFirst || !accountFirst && !draft?.accountFirst ? draft?.step
+  const swapped = draft?.accountFirst === accountFirst || !accountFirst && !draft?.accountFirst ? draft?.step
     : draft?.step === 1 ? 2 : draft?.step === 2 ? 1 : draft?.step;
+  // Rascunho de antes da divisão da aba Teste: "Detectar jogo" era a etapa 8.
+  const draftStep = !draft?.split && swapped === LINK_TEST ? DETECT : swapped;
   const draftFurthest = draft?.furthest === 1 && draft?.accountFirst !== accountFirst ? 2 : draft?.furthest;
   const [created, setCreated] = useState<OwnerConsole>();
   const id = initial?.id ?? created?.id;
@@ -193,10 +196,14 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const allowedFromServer = availableStep(review.data, accountFirst);
   const canTest = review.data?.status === 'approved';
   const canDetect = canTest && !!review.data?.tests_validated;
+  // Só de tela: o teste de conexão abre depois que o teste de internet passa.
+  const canLinkTest = canTest && !!review.data?.network?.passed;
   const max = Math.min(REVIEW, Math.max(visited ?? draftFurthest ?? 0, allowedFromServer));
   const defaultStep = review.data?.status === 'submitted' || review.data?.status === 'rejected' ? REVIEW
-    : canTest && (draftStep ?? REVIEW) >= REVIEW ? (canDetect && draftStep === DETECT ? DETECT : TEST) : draftStep ?? allowedFromServer;
-  const wanted = Math.min(step ?? startAt ?? defaultStep, canDetect ? DETECT : canTest ? TEST : max);
+    : canTest && (draftStep ?? REVIEW) >= REVIEW
+      ? (canDetect && draftStep === DETECT ? DETECT : canLinkTest && draftStep === LINK_TEST ? LINK_TEST : TEST) : draftStep ?? allowedFromServer;
+  const reachable = Math.min(step ?? startAt ?? defaultStep, canDetect ? DETECT : canLinkTest ? LINK_TEST : canTest ? TEST : max);
+  const wanted = reachable === LINK_TEST && !canLinkTest ? TEST : reachable;
   // Card 504: Conexão só abre com a configuração de uso concluída (cadastro já enviado/aprovado não é travado).
   const connectionLocked = accountFirst && ['PS4', 'PS5'].includes(current?.platform_code ?? '') && review.data?.status === 'draft' && !!review.data.step2
     && !(review.data.setup?.psn && canAdvanceStep2(review.data.step2, review.data.agent_state));
@@ -223,10 +230,11 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
       const { ps5_option_id: _option, ps5_selection_id: _selection, psn_device_uid: _uid, ...safe } = fields.connection as Record<string, unknown>;
       fields.connection = safe;
     }
-    return onSave(consoleId, { version: 2, accountFirst, step: next, furthest, fields: { ...fields } }, migrateFrom);
+    return onSave(consoleId, { version: 2, accountFirst, split: true, step: next, furthest, fields: { ...fields } }, migrateFrom);
   }
   function move(next: number, furthest = max) {
     if (next >= DETECT && !canDetect) return;
+    if (next === LINK_TEST && !canLinkTest) next = TEST;   // "Voltar" ou atalho com a internet ainda reprovada
     setStep(next);
     setVisited(furthest);
     persist(next, furthest);
@@ -269,15 +277,17 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
     } finally { setAdvancing(false); }
   }
 
-  const shownSteps = canTest ? steps : steps.slice(0, TEST);   // Teste e Detectar jogo só depois da aprovação
+  const shownSteps = canTest ? steps : steps.slice(0, TEST);   // Testes e Detectar jogo só depois da aprovação
   const menuItems: ConsoleMenuItem[] = shownSteps.map(({ title, icon }, position) => {
     const allowed = !(position === CONNECTION && connectionLocked)
-      && (position <= max || (position === TEST && canTest) || (position === DETECT && canDetect));
+      && (position <= max || (position === TEST && canTest)
+        || (position === LINK_TEST && canLinkTest) || (position === DETECT && canDetect));
     const detection = review.data?.publication_games?.detection;
     const total = detection?.total_count ?? 0;
     const recognized = detection?.recognized_count ?? 0;
     const done = position === DETECT ? total > 0 && recognized === total
-      : (position < max || position === REVIEW && (pending || canTest) || position === TEST && !!review.data?.tests_validated)
+      : (position < max || position === REVIEW && (pending || canTest) || position === TEST && !!review.data?.network?.passed
+        || position === LINK_TEST && !!review.data?.tests_validated)
         && position !== index;
     return { key: String(position), title, icon, done, warning: position === DETECT && total > recognized,
       disabled: !allowed, group: position >= REVIEW ? 'Operação' : 'Configuração' };
@@ -321,7 +331,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
           {review.error && <ErrorBox error={review.error} onRetry={review.reload} />}
           {id && review.loading && step == null ? <Loading /> : <>
             {index === DATA && <ConsoleForm console={current} onSave={saveConsole} />}
-            {current && index === CONNECTION && <OwnerConnection console={current} wizard onSaved={advance} onGoToTest={canTest ? () => move(TEST) : undefined} />}
+            {current && index === CONNECTION && <OwnerConnection console={current} wizard onSaved={advance} onGoToTest={canTest ? () => move(LINK_TEST) : undefined} />}
             {current && index === USE && (['PS4', 'PS5'].includes(current.platform_code)
               ? <><OwnerPsn {...picker} wizard accounts={accounts} reloadAccounts={refresh} reloadConsoles={refresh} onSaveDraft={saveDraft} />
                 <OwnerConsoleProfile key={current.id} console={current} accounts={accounts} onSaved={refresh}
@@ -340,13 +350,17 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
               <OwnerReviewPanel consoleId={current.id} phase="review" onChange={refresh} onGoToTest={canTest ? () => move(TEST) : undefined} />
               <RegistrationSummary console={current} accounts={accounts} />
               {canTest && <div className="owner-step-actions">{nextButton}</div>}</>}
-            {current && index === TEST && canTest && <div className="stack justify-text">
-              <OwnerReviewPanel consoleId={current.id} phase="test" platformCode={current.platform_code} onChange={refresh} />
-              {!canDetect && <p className="small muted" role="status" style={{ margin: 0 }}>
-                Conclua e aprove o teste de conexão do console acima para liberar a etapa Detectar jogo.</p>}
+            {current && (index === TEST || index === LINK_TEST) && canTest && <div className="stack justify-text">
+              <OwnerReviewPanel key={index} consoleId={current.id} phase="test" test={index === TEST ? 'internet' : 'console'}
+                platformCode={current.platform_code} onChange={refresh} />
+              {index === TEST ? !canLinkTest && <p className="small muted" role="status" style={{ margin: 0 }}>
+                Conclua e aprove o teste de internet acima para liberar a etapa Teste de conexão com o console.</p>
+                : !canDetect && <p className="small muted" role="status" style={{ margin: 0 }}>
+                  Conclua e aprove o teste de conexão do console acima para liberar a etapa Detectar jogo.</p>}
               <div className="owner-step-actions">
-                <button type="button" className="btn primary" disabled={!canDetect}
-                  title={canDetect ? undefined : 'Conclua e aprove o teste de conexão do console para avançar.'}
+                <button type="button" className="btn primary" disabled={index === TEST ? !canLinkTest : !canDetect}
+                  title={(index === TEST ? canLinkTest : canDetect) ? undefined
+                    : index === TEST ? 'Conclua e aprove o teste de internet para avançar.' : 'Conclua e aprove o teste de conexão do console para avançar.'}
                   onClick={() => move(index + 1)}>Avançar <ArrowRight size={16} aria-hidden /></button>
               </div></div>}
             {current && index === DETECT && canDetect && <>
