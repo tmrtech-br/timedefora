@@ -1,5 +1,7 @@
 'use client';
 import Link from 'next/link';
+import { useState } from 'react';
+import MfaDialog from '@/components/mfa/MfaDialog';
 import { safeNextPath } from '@/lib/auth';
 
 const OWNER_RETURN_PATHS = new Set(['/proprietario']);
@@ -10,14 +12,21 @@ export function ownerReturnPath(path?: string | null): string {
   return OWNER_RETURN_PATHS.has(safe) ? safe : '/proprietario';
 }
 
-export function OwnerActionRecovery({ code }: { code: string }) {
-  if (code === 'owner_terms_outdated') return <Link className="btn primary sm" href="/proprietario/termos">Ler e aceitar termos</Link>;
-  if (code === 'mfa_setup_required' || code === 'mfa_required') return <>
-    <Link className="btn primary sm" href={`/mfa?proximo=${encodeURIComponent(ownerReturnPath())}`}>
-      {code === 'mfa_setup_required' ? 'Ativar MFA' : 'Confirmar MFA'}
-    </Link>
-    <span className="small">Ao voltar, abra o vínculo novamente; senha e código PlayStation não serão guardados.</span>
+/** Abre o segundo fator numa janela: a pessoa não sai da tela. */
+function MfaRecovery({ setup, onRecovered }: { setup: boolean; onRecovered?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState(false);
+  if (done) return <span className="small" role="status">Autenticação confirmada. Repita a ação para continuar.</span>;
+  return <>
+    <button type="button" className="btn primary sm" onClick={() => setOpen(true)}>{setup ? 'Ativar MFA' : 'Confirmar MFA'}</button>
+    <span className="small">Senha e código PlayStation não são guardados: digite de novo depois de confirmar.</span>
+    {open && <MfaDialog onClose={() => setOpen(false)} onDone={() => { setOpen(false); setDone(true); onRecovered?.(); }} />}
   </>;
+}
+
+export function OwnerActionRecovery({ code, onRecovered }: { code: string; onRecovered?: () => void }) {
+  if (code === 'owner_terms_outdated') return <Link className="btn primary sm" href="/proprietario/termos">Ler e aceitar termos</Link>;
+  if (code === 'mfa_setup_required' || code === 'mfa_required') return <MfaRecovery setup={code === 'mfa_setup_required'} onRecovered={onRecovered} />;
   return null;
 }
 

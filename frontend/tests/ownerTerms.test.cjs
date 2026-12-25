@@ -33,6 +33,7 @@ test('erro de termos do vínculo explica a recuperação', () => {
 
 test('botões de recuperação levam a termos e Configurações com retorno interno', () => {
   const { OwnerActionRecovery, ownerReturnPath } = load('components/owner/OwnerActionRecovery.tsx', {
+    '@/components/mfa/MfaDialog': { default: () => null },
     '@/lib/auth': auth,
     'next/link': { default: ({ href, children, ...props }) => React.createElement('a', { href, ...props }, children) },
   });
@@ -41,7 +42,9 @@ test('botões de recuperação levam a termos e Configurações com retorno inte
   }
   for (const code of ['owner_terms_outdated', 'mfa_setup_required', 'mfa_required']) {
     const html = renderToStaticMarkup(React.createElement(OwnerActionRecovery, { code }));
-    assert.match(html, code === 'owner_terms_outdated' ? /href="\/proprietario\/termos/ : /href="\/mfa\?proximo=%2Fproprietario"/);
+    // Card 523: o segundo fator abre numa janela, sem link que tire a pessoa da tela.
+    assert.match(html, code === 'owner_terms_outdated' ? /href="\/proprietario\/termos/ : /<button type="button"[^>]*>(Ativar|Confirmar) MFA<\/button>/);
+    if (code !== 'owner_terms_outdated') assert.doesNotMatch(html, /href=/);
     assert.match(html, /class="btn/);
   }
   assert.equal(renderToStaticMarkup(React.createElement(OwnerActionRecovery, { code: 'forbidden' })), '');
@@ -69,6 +72,7 @@ test('reaceite reutiliza controles sem reinscrição', () => {
 
 test('Configurações oferece confirmação ou retorno ao vínculo conforme o MFA', () => {
   const { SettingsMfaRecovery } = load('components/owner/OwnerActionRecovery.tsx', {
+    '@/components/mfa/MfaDialog': { default: () => null },
     '@/lib/auth': auth,
     'next/link': { default: ({ href, children }) => React.createElement('a', { href }, children) },
   });
@@ -131,6 +135,7 @@ test('perfil preserva o erro de termos e oferece reaceite após POST negado', as
   const harness = hookHarness();
   class ApiError extends Error { constructor() { super('Aceite a versão vigente dos termos do proprietário para continuar'); this.code = 'owner_terms_outdated'; } }
   const recovery = load('components/owner/OwnerActionRecovery.tsx', {
+    '@/components/mfa/MfaDialog': { default: () => null },
     '@/lib/auth': auth, 'next/link': { default: ({ href, children }) => React.createElement('a', { href }, children) },
   });
   const profile = { display_name: 'Console', psn_online_id: 'Player', version: 1 };
@@ -159,6 +164,7 @@ test('Cloud oferece reaceite em descoberta, gravação e remoção, preservando 
     const harness = hookHarness();
     class ApiError extends Error { constructor() { super('Aceite a versão vigente dos termos do proprietário para continuar'); this.code = 'owner_terms_outdated'; } }
     const recovery = load('components/owner/OwnerActionRecovery.tsx', {
+    '@/components/mfa/MfaDialog': { default: () => null },
       '@/lib/auth': auth, 'next/link': { default: ({ href, children }) => React.createElement('a', { href }, children) },
     });
     const Component = load('components/Ps5CloudBinding.tsx', {
@@ -204,6 +210,7 @@ test('descoberta integrada oferece reaceite mesmo sem PS5 selecionado, em ambas 
     const harness = hookHarness();
     class ApiError extends Error { constructor() { super('Aceite a versão vigente dos termos do proprietário para continuar'); this.code = 'owner_terms_outdated'; } }
     const recovery = load('components/owner/OwnerActionRecovery.tsx', {
+    '@/components/mfa/MfaDialog': { default: () => null },
       '@/lib/auth': auth, 'next/link': { default: ({ href, children }) => React.createElement('a', { href }, children) },
     });
     const Component = load('components/NativeConnection.tsx', {
