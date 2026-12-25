@@ -1420,8 +1420,10 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .review-game-link { border: 0; padding: 0; background: transparent; font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
 .review-game img, .review-noimg { width: 96px; aspect-ratio: 3/4; object-fit: cover; border-radius: 8px; background: #221a3c; }
 .review-noimg { display: grid; place-items: center; font-size: 12px; color: var(--muted); }
-.owner-game-window { align-items: start; }
-.owner-game-window .admin-datetime-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+/* Período do jogo: três colunas cortavam a data e a hora. "Jogo" ocupa a linha inteira e os períodos ficam lado a lado só quando cabem. */
+.owner-game-window { align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+.owner-game-window > .field:first-child { grid-column: 1 / -1; }
+.owner-game-window .admin-datetime-controls { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
 .owner-calendar { min-width: 0; }
 .owner-calendar .cal2-track { height: 29px; }
 .owner-calendar .cal2-ev.reservation { top: 3px; }
