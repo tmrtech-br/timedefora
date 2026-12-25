@@ -21,7 +21,7 @@ for (const published of [false, true]) {
       }]);
       if (path === `${prefix}/review`) return reply({
         status: 'approved', approved_at: new Date().toISOString(), is_published: published,
-        tests_validated: validated, pending: {}, pending_windows: [], missing: [],
+        tests_validated: validated, network: { passed: true }, pending: {}, pending_windows: [], missing: [],
         setup: { connection: true, psn: true, games: true, price: true, availability: true },
       });
       if (path === `${prefix}/diagnostics`) return reply({ run: null, validation: { validated_at: validated ? new Date().toISOString() : null } });
@@ -31,8 +31,9 @@ for (const published of [false, true]) {
     await page.goto('/proprietario#cadastro');
     await continueOwnerRegistration(page);
     const tabs = page.getByRole('navigation', { name: 'Etapas do cadastro' });
-    await expect(tabs.getByRole('button', { name: 'Teste', exact: false })).toHaveAttribute('aria-current', 'step');
+    await expect(tabs.getByRole('button', { name: 'Teste de internet' })).toHaveAttribute('aria-current', 'step');
     await expect(tabs.getByRole('button', { name: 'Detectar jogo' })).toBeDisabled();
+    await tabs.getByRole('button', { name: 'Teste de conexão com o console' }).click();
     await expect(page.getByRole('button', { name: 'Avançar', exact: true })).toBeDisabled();
     await page.getByRole('button', { name: 'Salvar rascunho' }).click();
     await page.reload();
@@ -42,7 +43,7 @@ for (const published of [false, true]) {
     await page.reload();
     await continueOwnerRegistration(page);
     await expect(tabs.getByRole('button', { name: 'Detectar jogo' })).toBeEnabled();
-    await tabs.getByRole('button', { name: 'Teste', exact: false }).click();
+    await tabs.getByRole('button', { name: 'Teste de conexão com o console' }).click();
     await page.getByRole('button', { name: 'Avançar', exact: true }).click();
     await expect(tabs.getByRole('button', { name: 'Detectar jogo' })).toHaveAttribute('aria-current', 'step');
   });
@@ -179,6 +180,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
   const review = page.locator('#validacao');
+  await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Teste de conexão com o console' }).click();
   await expect(review.getByText('Em andamento', { exact: true })).toBeVisible();
   // Card 504: o teste só libera depois de confirmar como deixar o console.
   await review.getByRole('button', { name: 'Como deixar seu console para o teste' }).dispatchEvent('click');
@@ -383,7 +385,7 @@ test('card 512: controle aprovado com conexão que não encerrou mostra o aviso'
 
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
-  await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: /Teste/ }).click();
+  await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Teste de conexão com o console' }).click();
   const results = page.locator('#validacao .owner-test-grid');
   await expect(results.getByText('A conexão não encerrou a tempo.')).toBeVisible();
   await expect(results.getByText('Aprovado com aviso', { exact: true })).toBeVisible();
