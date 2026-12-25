@@ -1667,6 +1667,8 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .launch-games-list[data-scrollable='true'] { max-height: 520px; overflow-y: auto; overflow-x: hidden; padding-inline-end: 4px; }
 .launch-games-list > .card { flex: none; min-width: 0; max-width: 100%; }
 .launch-opening { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+/* A situação do reconhecimento é uma frase: sem quebrar, estourava a lista em 320 px. */
+.launch-opening .pill { max-width: 100%; white-space: normal; }
 .launch-cooldown { margin: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(41, 214, 240, .4); background: rgba(41, 214, 240, .08); color: #b9f2fb; }
 .launch-games:disabled .launch-opening { opacity: .45; filter: grayscale(.5); pointer-events: none; user-select: none; }
 .launch-locked-note { margin: 0; padding: 9px 12px; border-radius: 10px; border: 1px dashed rgba(255, 154, 47, .5); color: #ffcf96; }

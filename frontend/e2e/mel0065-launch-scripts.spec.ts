@@ -168,6 +168,19 @@ test.describe('MEL-0065: rolagem de cartões e bloqueio de 30 s em LaunchScripts
     expect(mobileMetrics.listOverflow).toBe(false);
   });
 
+  for (const [width, height] of [[320, 720], [360, 640], [390, 844], [820, 1180], [844, 390], [1440, 900]]) {
+    test(`lista de roteiros sem rolagem lateral em ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await mockAdminApi(page, () => false);
+      await page.goto('/admin/roteiros');
+      await page.getByLabel('Console', { exact: true }).selectOption('c-ps5');
+      const list = page.locator('.launch-games-list');
+      await expect(list.locator('.launch-opening')).toHaveCount(3);
+      expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    });
+  }
+
   test('bloqueia todos os jogos durante execução e por 30 s após término (sucesso e falha)', async ({ page }) => {
     await page.clock.install();
     let testStatus: { ok: boolean; message: string; state: string; data: Record<string, unknown> } = {
