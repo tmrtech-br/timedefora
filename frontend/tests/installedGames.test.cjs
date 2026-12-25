@@ -25,7 +25,7 @@ const { inventoryNotice, default: InstalledGames } = load('components/owner/Inst
   'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 1 },
   'lucide-react': {}, '@/lib/gameMetadataAutofill': {}, '@/components/admin/Games': {}, '@/components/TitleCombobox': { default: () => null }, '@/components/ui': {},
   '@/lib/api': { post: async () => refreshResult }, '@/lib/format': {},
-  '@/components/admin/common': { useAction: () => ({ run: (fn) => (actionPromise = fn()), busy: false }) },'@/components/busy/Busy': { BusyButton: 'button' },
+  '@/components/admin/common': { useAction: () => ({ run: (fn) => (actionPromise = fn()), busy: false }) },'@/components/busy/Busy': { BusyButton: 'button' }, '@/components/busy/useActing': { useActing: () => ({ act: (_key, task) => task() }) },
 });
 
 const inv = (result, games = []) => ({ result, games, pending: [] });

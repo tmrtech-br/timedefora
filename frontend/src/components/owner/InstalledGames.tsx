@@ -9,6 +9,7 @@ import { EMPTY_GAME, gameRegistrationBody } from '@/components/admin/Games';
 import { dateTime } from '@/lib/format';
 import { useAction } from '@/components/admin/common';
 import { BusyButton } from '@/components/busy/Busy';
+import { useActing } from '@/components/busy/useActing';
 
 export type PendingInstalledGame = {
   code: string;
@@ -101,6 +102,7 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
   onClose: () => void; onDone: () => Promise<void> | void;
 }) {
   const { busy, msg, run } = useAction();
+  const { act } = useActing();
   const [fields, setForm] = useState({ title: name ?? '', game_id: '' });
   // Capa digitada pela pessoa; sem ela vale a capa do jogo achado para o nome atual.
   const [typedCover, setTypedCover] = useState<string | null>(null);
@@ -137,8 +139,8 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
     <form className="stack" onSubmit={(e) => {
       e.preventDefault();
       const { path, body } = registerRequest(scope, accountId, consoleId, code, form, data);
-      void run(async () => { await post(path, body); await onDone(); onClose(); },
-        admin ? 'Jogo cadastrado. Agora vincule e detecte.' : 'Jogo enviado para a equipe revisar.');
+      void act('register', () => run(async () => { await post(path, body); await onDone(); onClose(); },
+        admin ? 'Jogo cadastrado. Agora vincule e detecte.' : 'Jogo enviado para a equipe revisar.'));
     }}>
       {msg}
       <p className="small muted" style={{ margin: 0 }}>Código instalado no PS5: <strong>{code}</strong>. {admin
@@ -179,6 +181,7 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
   onRegister?: (item: PendingInstalledGame) => void; readOnly?: boolean;
 }) {
   const { busy, msg, run } = useAction();
+  const { act } = useActing();
   const [now, setNow] = useState(() => Date.now());
   const [registering, setRegistering] = useState<PendingInstalledGame | null>(null);
   const [brokenCovers, setBrokenCovers] = useState<Record<string, boolean>>({});
@@ -225,11 +228,11 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
   return <div className="stack installed-games" style={{ gap: 8 }}>
     <div className="spread"><strong>Jogos instalados neste PS5</strong>
       {account && !readOnly && <BusyButton className={expired ? 'btn sm primary' : 'btn sm'} busy={busy} busyLabel="Atualizando…" disabled={busy || wait > 0}
-        onClick={() => void run(async () => {
+        onClick={() => void act('refresh', () => run(async () => {
           const result = await post<Inventory>(refreshPath(scope, account, consoleId), {});
           await onRefreshed();
           if (result.result !== 'success') throw new Error(inventoryNotice(result) ?? 'Não foi possível atualizar os jogos instalados.');
-        }, 'Lista atualizada.')}><RefreshCw size={14} aria-hidden /> {wait > 0 ? `Atualizar em ${wait}s`
+        }, 'Lista atualizada.'))}><RefreshCw size={14} aria-hidden /> {wait > 0 ? `Atualizar em ${wait}s`
           : admin ? 'Atualizar jogos instalados' : 'Atualizar lista'}</BusyButton>}
     </div>
     {msg}

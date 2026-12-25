@@ -15,7 +15,7 @@
 .reminders { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 18px; min-width: 0; margin: 0; padding: 12px 14px; border: 1px solid var(--line2); border-radius: 12px; }
 .reminders legend { padding-inline: 6px; font-size: 13.5px; }
 .reminders .switchRow { display: grid; grid-template-columns: 42px max-content; gap: 6px; white-space: nowrap; }
-@container notification-card (min-width: 440px) {
+@container notification-card (min-width: 600px) {
   .reminders { grid-template-columns: repeat(4, max-content); }
 }
 .always { align-self: center; color: var(--muted); font-size: 13.5px; white-space: nowrap; }

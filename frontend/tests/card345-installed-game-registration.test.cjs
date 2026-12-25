@@ -102,7 +102,7 @@ test('card 345: InstalledGames exibe capa, nome e mantém o código visível, de
     '@/components/ui': { Alert: () => null, Field: () => null, Modal: () => null },
     '@/lib/api': { post: async () => ({}) },
     '@/lib/format': { dateTime: (s) => s },
-    '@/components/admin/common': { useAction: () => ({ run: () => {}, busy: false, msg: null }) },'@/components/busy/Busy': { BusyButton: 'button' },
+    '@/components/admin/common': { useAction: () => ({ run: () => {}, busy: false, msg: null }) },'@/components/busy/Busy': { BusyButton: 'button' }, '@/components/busy/useActing': { useActing: () => ({ act: (_key, task) => task() }) },
   });
 
   let clickedItem = null;

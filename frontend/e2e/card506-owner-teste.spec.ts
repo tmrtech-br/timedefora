@@ -163,3 +163,44 @@ test('preferência com erro: libera a chave', async ({ page }) => {
   await expect(toggle).toBeEnabled();
   await expect(page.locator('[data-spinner]')).toHaveCount(0);
 });
+
+// Dois cliques no mesmo frame chegam antes de o React desabilitar o botão: só a trava síncrona segura.
+const sameFrame = (button: Locator) => button.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
+
+test('atualizar lista: dois cliques no mesmo frame enviam uma vez', async ({ page }) => {
+  await openGames(page);
+  const writes = await hold(page, '**/api/owner/psn-accounts/*/games/refresh*', 'POST', { result: 'success', games: [], pending: [] });
+  await open(page);
+  const button = page.getByRole('button', { name: /^(Atualizar lista|Atualizando)/ });
+  await sameFrame(button);
+  await page.waitForTimeout(1200);
+  expect(writes).toHaveLength(1);
+});
+
+test('sugerir jogo: dois cliques no mesmo frame enviam uma vez', async ({ page }) => {
+  await openGames(page);
+  const writes = await hold(page, '**/api/owner/consoles/*/game-drafts', 'POST', { id: 'g2' });
+  await open(page);
+  await page.getByRole('button', { name: 'Sugerir jogo' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sugerir jogo instalado' });
+  await expect(dialog.getByText('Um robozinho no espaço.')).toBeVisible();
+  await sameFrame(dialog.locator('button[type="submit"]'));
+  await page.waitForTimeout(1200);
+  expect(writes).toHaveLength(1);
+});
+
+for (const width of [390, 820, 1280, 1440]) {
+  test(`lembretes em ${width}px cabem no quadro e no cartão`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openPrefs(page);
+    await expect(page.getByRole('switch', { name: /^10 min/ })).toBeVisible();
+    const overflow = await page.locator('fieldset', { hasText: 'Quando avisar antes da sua vez' }).evaluate((fieldset) => {
+      const box = fieldset.getBoundingClientRect();
+      const card = fieldset.closest('section')!.getBoundingClientRect();
+      const right = Math.max(...Array.from(fieldset.querySelectorAll(':scope > :not(legend)'), (item) => item.getBoundingClientRect().right));
+      return { fieldset: Math.round(right - box.right), card: Math.round(right - card.right) };
+    });
+    expect(overflow.fieldset).toBeLessThanOrEqual(0);
+    expect(overflow.card).toBeLessThanOrEqual(0);
+  });
+}
