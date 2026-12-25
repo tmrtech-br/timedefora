@@ -1,14 +1,13 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, CheckCircle2, Clock3, Cloud, Copy, ExternalLink, Gamepad2, KeyRound, Laptop, Loader2, Lock, ShieldCheck, Smartphone } from 'lucide-react';
-import { GamepadArt } from '@/components/DeviceArt';
+import { ArrowRight, Check, CheckCircle2, Clock3, Cloud, Copy, ExternalLink, Gamepad2, KeyRound, Laptop, Loader2, Lock, ShieldAlert, ShieldCheck, Smartphone, UserCheck } from 'lucide-react';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { api, ApiError, post } from '@/lib/api';
 import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import LinkVideoGuide from '@/components/LinkVideoGuide';
 import styles from './PsAppLinkWizard.module.css';
-import { BusyOverlay } from '@/components/busy/Busy';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
 /** MEL-0074 PR 5: passo a passo do vínculo do PlayStation App (admin e proprietário). */
 export type AppLinkState = 'incomplete' | 'active' | 'revoked';
@@ -17,6 +16,7 @@ export const APP_LINK_VERSION = 'ps-app-link-security-v1';
 const SONY_SITE_URL = 'https://www.playstation.com/pt-br/';
 const GENERIC_ERROR = 'Não foi possível concluir agora. Tente novamente.';
 const SONY_CODE_URL = 'https://ca.account.sony.com/api/v1/ssocookie';
+const EXPIRED_ERROR = 'O tempo para concluir acabou (são 2 minutos depois da senha). Refaça a partir do código de acesso.';
 
 type Notice = { version: string; text: string; hash: string };
 type Identity = { account_id: string; online_id: string; revision: number; identity_proof: string; notice: Notice };
@@ -65,7 +65,7 @@ export function friendlyError(error: unknown): string {
     psapp_revision: 'Os dados mudaram. Feche e abra o passo a passo de novo.',
     psapp_notice_outdated: 'O aviso foi atualizado. Feche e abra o passo a passo para ler a versão nova.',
     app_link_busy: 'O console está em preparo ou em uso. Tente de novo quando terminar.',
-    app_link_invalid: 'O tempo para concluir acabou (são 2 minutos depois da senha). Refaça a partir do código de acesso.',
+    app_link_invalid: EXPIRED_ERROR,
     not_found: 'O vínculo do PlayStation App ainda não está liberado para uso.',
     psn_operation_pending: 'Há outra operação em andamento nesta conta PSN. Aguarde terminar e tente novamente.',
     account_disabled: 'A conta PSN está desativada. Para voltar a usá-la, é preciso reativar a conta.',
@@ -80,23 +80,14 @@ export function friendlyError(error: unknown): string {
   return error.status >= 400 && error.status < 500 && detail ? detail : GENERIC_ERROR;
 }
 
-function Art({ kind }: { kind: 'link' | 'aviso' | 'codigo' | 'senha' | 'nome' | 'pronto' }) {
-  const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 2.5, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
-  return <svg className={styles.art} viewBox="0 0 220 120" role="img" aria-hidden="true">
-    {kind === 'link' && <g {...stroke}>
-      <rect x="18" y="38" width="62" height="44" rx="8" /><path d="M32 60h18M41 51v18" /><circle cx="64" cy="60" r="3" />
-      <path d="M92 60h36" strokeDasharray="4 6" /><path d="m118 52 10 8-10 8" />
-      <path d="M150 74a16 16 0 0 1 2-31 22 22 0 0 1 42 6 14 14 0 0 1 0 25z" /><path d="m164 62 8 8 14-16" /></g>}
-    {kind === 'aviso' && <g {...stroke}>
-      <path d="M110 18 150 30v28c0 22-16 38-40 46-24-8-40-24-40-46V30z" /><path d="M110 46v22M110 78v1" /></g>}
-    {kind === 'codigo' && <g {...stroke}>
-      <rect x="22" y="20" width="176" height="80" rx="10" /><path d="M22 40h176" /><circle cx="36" cy="30" r="2" /><circle cx="46" cy="30" r="2" /><circle cx="56" cy="30" r="2" />
-      <rect x="70" y="24" width="112" height="12" rx="6" /><path d="M40 62h60M40 78h110" strokeDasharray="2 7" /><rect x="118" y="56" width="64" height="16" rx="5" /></g>}
-    {kind === 'senha' && <g {...stroke}>
-      <rect x="76" y="50" width="68" height="50" rx="9" /><path d="M90 50V38a20 20 0 0 1 40 0v12" /><circle cx="110" cy="72" r="5" /><path d="M110 77v8" /></g>}
-    {kind === 'nome' && <g {...stroke}>
-      <circle cx="82" cy="46" r="16" /><path d="M52 98c2-18 14-28 30-28s28 10 30 28" /><rect x="124" y="38" width="64" height="22" rx="11" /><path d="m134 49 6 6 12-12" /></g>}
-    {kind === 'pronto' && <g {...stroke}><circle cx="110" cy="60" r="38" /><path d="m92 60 13 13 24-26" /></g>}
+/** Controle desenhado em linha, sem logotipo nem símbolos de marca. */
+function PadArt() {
+  return <svg viewBox="0 0 220 150" aria-hidden="true">
+    <path d="M62 30c14-6 82-6 96 0 26 8 44 56 46 92 1 18-18 24-30 8l-22-28H68l-22 28c-12 16-31 10-30-8 2-36 20-84 46-92z" fill="#1d1830" stroke="#9b6cf0" strokeWidth="2" />
+    <rect x="78" y="30" width="64" height="36" rx="9" fill="#110e1d" stroke="#6d4bb0" />
+    <path d="M48 50h9v10h10v9H57v10h-9V69H38v-9h10z" fill="#c7b2ff" opacity=".85" />
+    <g fill="none" stroke="#c7b2ff" strokeWidth="2">{[[170, 49], [184, 63], [170, 77], [156, 63]].map(([x, y]) => <circle key={`${x}-${y}`} cx={x} cy={y} r="6" />)}</g>
+    <g fill="#0d0b16" stroke="#6d4bb0" strokeWidth="3"><circle cx="85" cy="86" r="13" /><circle cx="135" cy="86" r="13" /></g>
   </svg>;
 }
 
@@ -131,8 +122,9 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   const [left, setLeft] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const carried = useRef('');   // erro que acompanha a volta a um passo anterior
+  const scroller = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { heading.current?.focus(); setError(carried.current); if (carried.current) setErrorId((n) => n + 1); carried.current = ''; }, [step]);
+  useEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; heading.current?.focus({ preventScroll: true }); setError(carried.current); if (carried.current) setErrorId((n) => n + 1); carried.current = ''; }, [step]);
   useEffect(() => {
     if (step !== 'nome' || !auth) return;
     const tick = () => setLeft(Math.max(0, Math.round((auth.expires - Date.now()) / 1000)));
@@ -140,6 +132,14 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   }, [step, auth]);
   // Nada sensível sobrevive ao fechamento: senha e código só existem em memória desta tela.
   useEffect(() => () => { setNpsso(''); setPassword(''); }, []);
+
+  // O navegador fecha um <dialog> no Esc repetido mesmo com o `cancel` recusado; barrar a tecla durante o pedido evita isso.
+  useEffect(() => {
+    if (!busy) return;
+    const block = (event: KeyboardEvent) => { if (event.key === 'Escape') event.preventDefault(); };
+    window.addEventListener('keydown', block, true);
+    return () => window.removeEventListener('keydown', block, true);
+  }, [busy]);
 
   async function guarded(task: () => Promise<void>) {
     // O texto só é limpo na ação seguinte: o bloqueio ainda fica na tela o mínimo de 500 ms.
@@ -164,6 +164,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
     const state = await api<{ revision: number; notice: Notice }>(`${base}/app-link/state?action=${action}`,
       { headers: { 'X-PSApp-Authorization': r.authorization } });
     setAuth({ token: r.authorization, expires: Date.now() + 110_000 });
+    setLeft(110);
     return { token: r.authorization, revision: state.revision };
   }
   const identify = () => guarded(async () => {
@@ -200,15 +201,17 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   const guided = FLOW.includes(step);
   const at = FLOW.indexOf(step);
   // Enquanto há pedido em andamento, nem Esc nem "Fechar" interrompem.
-  return <Modal title={`${guided ? 'Vincular PlayStation App' : title} · ${accountLabel}`} onClose={() => { if (!busy) onClose(); }} allowEscape>
-    <div className={guided ? styles.layout : undefined}>
+  return <Modal title={`${guided ? 'Vincular PlayStation App' : title} · ${accountLabel}`} onClose={() => { if (!busy) onClose(); }} allowEscape
+    className={`${styles.window} ${guided ? '' : styles.compact}`}>
+    <div className={styles.layout}>
     {guided && <aside className={styles.side}>
       <h3>Vincular console</h3>
       <p className="small muted">PS5 · {accountLabel}</p>
-      <ol aria-hidden="true">{FLOW.map((s, i) => <li key={s} className={i < at ? styles.done : i === at ? styles.now : ''}><span>{i + 1}</span>{SIDE[s]}</li>)}</ol>
-      <div className={styles.sideArt} aria-hidden="true"><GamepadArt /></div>
+      <ol aria-hidden="true">{FLOW.map((s, i) => <li key={s} className={i < at ? styles.done : i === at ? styles.now : ''}>
+        <span>{i < at ? <Check size={13} strokeWidth={3} /> : i + 1}</span>{SIDE[s]}</li>)}</ol>
+      <div className={styles.sideArt} aria-hidden="true"><PadArt /></div>
     </aside>}
-    <div className={styles.wiz} aria-busy={busy}>
+    <div ref={scroller} className={styles.wiz} aria-busy={busy}>
       <Dots step={step} />
       <h3 ref={heading} tabIndex={-1} className={styles.h}>{title}</h3>
       {/* Falta o segundo fator: o recado fica no corpo, junto do botão. Um aviso flutuante cobriria a janela e sumiria sozinho. */}
@@ -237,19 +240,18 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
           <li><KeyRound size={20} aria-hidden /><span><b>O que você precisa</b>Verificação em duas etapas ativa e a senha da sua conta aqui.</span></li>
           <li><ShieldCheck size={20} aria-hidden /><span><b>Segurança</b>O código é temporário e não fica salvo no sistema.</span></li>
         </ul>
-        <div className={`${styles.actions} ${styles.end}`}><button className="btn" disabled={busy} onClick={onClose}>Agora não</button>
-          <button className="btn primary" disabled={busy} onClick={() => void loadNotice()}>{busy ? 'Carregando o aviso…' : 'Começar agora'}</button></div></>}
+        <div className={`${styles.actions} ${styles.row}`}><button className="btn" disabled={busy} onClick={onClose}>Agora não</button>
+          <BusyButton className="btn primary" busy={busy} busyLabel="Carregando o aviso…" onClick={() => void loadNotice()}>Começar agora</BusyButton></div></>}
 
       {step === 'aviso' && notice && <>
-        <Art kind="aviso" />
+        <div className={styles.hero}><ShieldAlert aria-hidden />
         <blockquote className={styles.notice} style={{ textAlign: 'justify', hyphens: 'auto' }}>{notice.text.split(/(https?:\/\/\S+)/).map((part, i) => /^https?:/.test(part)
-          ? <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part}</a> : part)}</blockquote>
-        <Switch label="Li, compreendi os riscos e autorizo o vínculo desta conta." checked={accepted} onChange={setAccepted} />
+          ? <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part}</a> : part)}</blockquote></div>
+        <Switch className={styles.consent} label="Li, compreendi os riscos e autorizo o vínculo desta conta." checked={accepted} onChange={setAccepted} />
         <div className={styles.actions}><button className="btn primary" disabled={!accepted} onClick={() => setStep('codigo')}>Continuar</button>
           <button className="btn" onClick={() => setStep('intro')}>Voltar</button></div></>}
 
       {step === 'codigo' && <>
-        <Art kind="codigo" />
         <LinkVideoGuide guideKey="app" />
         <ol className={styles.steps}>
           <li>Abra uma <b>janela anônima</b> (Ctrl+Shift+N no Chrome e no Edge; no celular, menu do navegador › nova guia anônima).</li>
@@ -268,25 +270,27 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
           <button className="btn" onClick={() => setStep('aviso')}>Voltar</button></div></>}
 
       {step === 'senha' && <form className="stack" onSubmit={(e) => { e.preventDefault(); void identify(); }}>
-        <Art kind="senha" />
-        <p>Para sua segurança, digite a senha da sua conta criada no Time de Fora. Depois disso você tem <b>2 minutos</b> para terminar.</p>
+        <div className={styles.hero}><Lock aria-hidden />
+          <p>Para sua segurança, digite a senha da sua conta criada no Time de Fora. Depois disso você tem <b>2 minutos</b> para terminar.</p></div>
         <Field label="Sua senha" help="Senha que você usa para entrar no Time de Fora."><input type="password" required autoComplete="current-password" maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
         {busy && <p className={styles.loading} role="status"><Loader2 size={18} className="spin" aria-hidden /> {phase || 'Aguarde…'}</p>}
-        <div className={styles.actions}><button className="btn primary" disabled={busy || !password}>{busy ? 'Aguarde…' : 'Confirmar e consultar a conta'}</button>
+        <div className={styles.actions}><BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Aguarde…" disabled={!password}>Confirmar e consultar a conta</BusyButton>
           <button type="button" className="btn" disabled={busy} onClick={() => setStep('codigo')}>Voltar</button></div></form>}
 
       {step === 'nome' && identity && <>
-        <Art kind="nome" />
-        <p>Esta é a conta PlayStation encontrada. Confira se é a sua:</p>
-        <p className={styles.who}><b>{identity.online_id}</b></p>
-        <p className="small muted" role="timer">Tempo para concluir: {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</p>
-        <div className={styles.actions}><button className="btn primary" disabled={busy || left === 0} onClick={() => void confirm()}>{busy ? 'Vinculando…' : 'É a minha conta, vincular'}</button>
+        <div className={styles.hero}><UserCheck aria-hidden />
+          <p>Esta é a conta PlayStation encontrada. Confira se é a sua:</p>
+          <p className={styles.who}><b>{identity.online_id}</b></p>
+          <p className={styles.timer} role="timer">Tempo para concluir: {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</p></div>
+        <div className={styles.actions}>
+          {left === 0 && !busy && <p role="alert" className={styles.expired}>{EXPIRED_ERROR}</p>}
+          <BusyButton className="btn primary" busy={busy} busyLabel="Vinculando…" disabled={left === 0} onClick={() => void confirm()}>É a minha conta, vincular</BusyButton>
           <button className="btn" disabled={busy} onClick={wrongAccount}>Não é a minha conta</button></div></>}
 
       {step === 'pronto' && <>
-        <Art kind="pronto" />
-        <p className={styles.ok}><CheckCircle2 size={20} aria-hidden /> <b>PlayStation App vinculado.</b></p>
-        <p>O console já pode abrir jogos pela nuvem. A lista de jogos instalados é atualizada a cada 5 minutos.</p>
+        <div className={`${styles.hero} ${styles.ok}`}><CheckCircle2 aria-hidden />
+          <p><b>PlayStation App vinculado.</b></p>
+          <p>O console já pode abrir jogos pela nuvem. A lista de jogos instalados é atualizada a cada 5 minutos.</p></div>
         <div className={styles.actions}><button className="btn primary" onClick={onClose}>Concluir</button></div></>}
 
       {step === 'revogar' && <form className="stack" onSubmit={(e) => { e.preventDefault(); void revoke(); }}>
@@ -294,10 +298,10 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
         <p className="small muted">Se a limpeza no agente ficou pendente, confirme a senha de novo para repeti-la.</p>
         <p className="small muted">Se houver preparo ou sessão em andamento, aguarde o fim. Em emergência, só o superadministrador pode encerrar a sessão antes.</p>
         <Field label="Sua senha" help="Senha que você usa para entrar no Time de Fora."><input type="password" required autoComplete="current-password" maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-        <div className={styles.actions}><button className="btn danger" disabled={busy || !password}>{busy ? 'Desvinculando…' : 'Desvincular'}</button>
+        <div className={styles.actions}><BusyButton type="submit" className="btn danger" busy={busy} busyLabel="Desvinculando…" disabled={!password}>Desvincular</BusyButton>
           <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancelar</button></div></form>}
 
-      {step === 'revogado' && <><p className={styles.ok}><CheckCircle2 size={20} aria-hidden /> <b>Vínculo removido.</b></p>
+      {step === 'revogado' && <><div className={`${styles.hero} ${styles.ok}`}><CheckCircle2 aria-hidden /><p><b>Vínculo removido.</b></p></div>
         <div className={styles.actions}><button className="btn primary" onClick={onClose}>Fechar</button></div></>}
     </div>
     </div>

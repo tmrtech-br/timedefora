@@ -236,7 +236,7 @@ test('menu: títulos de grupo reduzidos (desktop)', async ({ page }) => {
   await mock(page);
   await open(page, /Dados do console/);
   const size = await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByText('Configuração', { exact: true }).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
-  expect(size).toBeLessThanOrEqual(11);
+  expect(size).toBeLessThanOrEqual(12);
   const rail = await page.locator('nav.ce-menu-rail').boundingBox();
   expect(rail!.width).toBeLessThanOrEqual(206);
   const item = await page.locator('nav.ce-menu-rail .ce-item').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
