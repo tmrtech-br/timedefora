@@ -8,6 +8,7 @@ import { applyIgdbMetadata, AUTOFILL_FIELD_KEYS, type TitleMetadataResponse } fr
 import { EMPTY_GAME, gameRegistrationBody } from '@/components/admin/Games';
 import { dateTime } from '@/lib/format';
 import { useAction } from '@/components/admin/common';
+import { BusyButton } from '@/components/busy/Busy';
 
 export type PendingInstalledGame = {
   code: string;
@@ -165,7 +166,7 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
             {Array.isArray(data.genres) && <span className="muted">Gêneros: {(data.genres as string[]).join(', ')}</span>}
           </>}
       </div>}
-      <div className="row"><button className="btn primary" disabled={busy || !valid || loading}>{admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>
+      <div className="row"><BusyButton type="submit" className="btn primary" busy={busy} busyLabel={admin ? 'Cadastrando…' : 'Enviando…'} disabled={busy || !valid || loading}>{admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</BusyButton>
         <button type="button" className="btn" onClick={onClose}>Cancelar</button></div>
     </form>
   </Modal>;
@@ -223,13 +224,13 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
   }, [scrollable, inventory]);
   return <div className="stack installed-games" style={{ gap: 8 }}>
     <div className="spread"><strong>Jogos instalados neste PS5</strong>
-      {account && !readOnly && <button type="button" className={expired ? 'btn sm primary' : 'btn sm'} disabled={busy || wait > 0}
+      {account && !readOnly && <BusyButton className={expired ? 'btn sm primary' : 'btn sm'} busy={busy} busyLabel="Atualizando…" disabled={busy || wait > 0}
         onClick={() => void run(async () => {
           const result = await post<Inventory>(refreshPath(scope, account, consoleId), {});
           await onRefreshed();
           if (result.result !== 'success') throw new Error(inventoryNotice(result) ?? 'Não foi possível atualizar os jogos instalados.');
         }, 'Lista atualizada.')}><RefreshCw size={14} aria-hidden /> {wait > 0 ? `Atualizar em ${wait}s`
-          : admin ? 'Atualizar jogos instalados' : 'Atualizar lista'}</button>}
+          : admin ? 'Atualizar jogos instalados' : 'Atualizar lista'}</BusyButton>}
     </div>
     {msg}
     {inventory.captured_at && <p className="small muted" style={{ margin: 0 }}>Consultado em {dateTime(inventory.captured_at)}. A lista vale 5 minutos e mostra o que está instalado no console, não prova que a licença é da conta.</p>}
