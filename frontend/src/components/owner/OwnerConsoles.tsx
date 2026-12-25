@@ -75,7 +75,7 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
         consoleName={`${item.name} (${item.code})`}
         pending={item.pending!.connection as ConnectionSettings}
         reviewStatus={item.review_status}
-        onGoToTest={readOnly ? undefined : () => setOpen({ id: item.id, step: 7 })}
+        onGoToTest={readOnly ? undefined : () => setOpen({ id: item.id, step: 8 })}
       />
     ))}
     {localDrafts.map(([key, draft]) => {
