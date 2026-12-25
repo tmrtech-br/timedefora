@@ -1,0 +1,4 @@
+Contact: mailto:suporte@timedefora.com.br
+Expires: 2027-12-01T00:00:00Z
+Preferred-Languages: pt-BR, en
+Canonical: https://timedefora.com.br/.well-known/security.txt

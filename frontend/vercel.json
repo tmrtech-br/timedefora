@@ -5,5 +5,11 @@
       "**": false,
       "main": true
     }
-  }
+  },
+  "headers": [
+    {
+      "source": "/api/(catalog/games|catalog/filters|features)",
+      "headers": [{ "key": "x-vercel-enable-rewrite-caching", "value": "1" }]
+    }
+  ]
 }

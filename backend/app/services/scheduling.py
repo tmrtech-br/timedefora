@@ -963,6 +963,11 @@ def _queue_members(conn, console_id, n) -> list[dict]:
     return rows
 
 
+def queue_rows(conn, console_id) -> list[dict]:
+    """Fila atual com user_id (para marcar "sou eu" por pedido). Não expor as linhas na resposta."""
+    return _queue_members(conn, console_id, timeutil.now())
+
+
 def recompute_queue(conn, console_id) -> None:
     """Atualiza os registros persistidos com a posição real das reservas em aberto."""
     rows = _queue_members(conn, console_id, timeutil.now())

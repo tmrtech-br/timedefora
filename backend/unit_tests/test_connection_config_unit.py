@@ -393,7 +393,7 @@ def test_public_features_exposes_only_literal_ps5_flag(monkeypatch):
     monkeypatch.setattr(catalog, 'tx', tx)
     for flag in (True, False, None, 'true', 1):
         monkeypatch.setattr(catalog, 'get_settings', lambda conn: {**DEFAULTS, 'ps5_psn_enabled': flag})
-        assert catalog.features()['ps5_psn_enabled'] is (flag is True)
+        assert catalog._features()['ps5_psn_enabled'] is (flag is True)  # card 537: a rota agora envolve esta montagem em cache
 
 
 def test_ps5_proposal_preserves_applied_selection(ps5, monkeypatch):
