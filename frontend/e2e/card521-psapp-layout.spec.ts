@@ -203,3 +203,24 @@ test('card 521: Esc não fecha a janela com pedido em andamento, nem repetido', 
   await page.keyboard.press('Escape');
   await expect(wizard(page)).toHaveCount(0);
 });
+
+for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }, { width: 844, height: 390 }, { width: 820, height: 1180 }, { width: 1440, height: 900 }]) {
+  test(`card 521 ${viewport.width}x${viewport.height}: o aviso dos 2 minutos não cobre o título nem o "Fechar"`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.clock.install();
+    await mock(page);
+    await open(page);
+    await toName(page);
+    await page.clock.fastForward(121_000);
+    await expect(page.getByText(EXPIRED)).toBeVisible();
+    // Quem está por cima no meio de cada um precisa ser o próprio elemento.
+    for (const target of [wizard(page).getByRole('button', { name: 'Fechar', exact: true }), wizard(page).getByRole('heading', { level: 2 })]) {
+      await expect.poll(() => target.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      })).toBe(true);
+    }
+    await expect(wizard(page).getByText(EXPIRED)).toBeInViewport({ ratio: 1 });
+    await expect(button(page, 'Não é a minha conta')).toBeInViewport({ ratio: 1 });
+  });
+}

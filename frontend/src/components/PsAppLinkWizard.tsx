@@ -282,8 +282,9 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
           <p>Esta é a conta PlayStation encontrada. Confira se é a sua:</p>
           <p className={styles.who}><b>{identity.online_id}</b></p>
           <p className={styles.timer} role="timer">Tempo para concluir: {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</p></div>
-        {left === 0 && !busy && <Alert kind="error" dismissible={false}>{EXPIRED_ERROR}</Alert>}
-        <div className={styles.actions}><BusyButton className="btn primary" busy={busy} busyLabel="Vinculando…" disabled={left === 0} onClick={() => void confirm()}>É a minha conta, vincular</BusyButton>
+        <div className={styles.actions}>
+          {left === 0 && !busy && <p role="alert" className={styles.expired}>{EXPIRED_ERROR}</p>}
+          <BusyButton className="btn primary" busy={busy} busyLabel="Vinculando…" disabled={left === 0} onClick={() => void confirm()}>É a minha conta, vincular</BusyButton>
           <button className="btn" disabled={busy} onClick={wrongAccount}>Não é a minha conta</button></div></>}
 
       {step === 'pronto' && <>

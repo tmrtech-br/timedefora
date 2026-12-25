@@ -97,7 +97,8 @@
 @media (max-height: 500px) {
   .window > :global(.spread) { padding-block: 6px; }
   .wiz { gap: 8px; padding-top: 8px; scroll-padding-bottom: 64px; }
-  .actions { flex-direction: row-reverse; padding-block: 6px; }
+  .actions { flex-direction: row-reverse; flex-wrap: wrap; padding-block: 6px; }
+  .wiz .actions > .expired { flex-basis: 100%; }
   .actions > :global(.btn) { flex: 1; min-height: 40px; }
   .row { flex-direction: row; }
   .side { padding-block: 8px; }
@@ -111,3 +112,5 @@
   .ok > svg { width: 40px; height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { .ok > svg { animation: none; } }
+/* Fim dos 2 minutos: junto dos botões, sem cobrir o título nem o "Fechar". */
+.wiz .expired { flex: none; padding: 8px 12px; border: 1px solid #ff5d6c; border-radius: 10px; color: #ff8f9a; font-size: 13px; text-align: center; hyphens: manual; }
