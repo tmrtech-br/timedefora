@@ -1,6 +1,4 @@
 'use client';
-import Link from 'next/link';
-import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, Clock3, Cloud, Copy, ExternalLink, Gamepad2, KeyRound, Laptop, Loader2, Lock, ShieldCheck, Smartphone } from 'lucide-react';
 import { GamepadArt } from '@/components/DeviceArt';
@@ -116,8 +114,6 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   /** `/admin/psn-accounts/ID` ou `/owner/psn-accounts/ID`. */
   base: string; accountLabel: string; mode?: 'link' | 'revoke'; onClose: () => void; onChanged: () => void;
 }) {
-  const pathname = usePathname();
-  const [mfaRequired, setMfaRequired] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState('');
   const [step, setStep] = useState<Step>(mode === 'revoke' ? 'revogar' : 'intro');
   const [notice, setNotice] = useState<Notice>();
@@ -147,8 +143,16 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
 
   async function guarded(task: () => Promise<void>) {
     // O texto só é limpo na ação seguinte: o bloqueio ainda fica na tela o mínimo de 500 ms.
-    setCritical(''); setBusy(true); setError(''); setMfaRequired(false); setRecoveryCode('');
-    try { await task(); } catch (e) { setError(friendlyError(e)); setErrorId((n) => n + 1); setRecoveryCode(e instanceof ApiError ? e.code : ''); setMfaRequired(e instanceof ApiError && ['mfa_setup_required', 'mfa_required'].includes(e.code)); } finally { setBusy(false); }
+    setCritical(''); setBusy(true); setError(''); setRecoveryCode('');
+    try { await task(); } catch (e) {
+      const code = e instanceof ApiError ? e.code : '';
+      // Falta o segundo fator: senha e código não ficam guardados enquanto a pessoa o resolve.
+      if (code === 'mfa_setup_required' || code === 'mfa_required') {
+        setPassword(''); setNpsso('');
+        if (step === 'senha') { carried.current = friendlyError(e); setStep('codigo'); }
+      }
+      setError(friendlyError(e)); setErrorId((n) => n + 1); setRecoveryCode(code);
+    } finally { setBusy(false); }
   }
   const loadNotice = () => guarded(async () => {
     setNotice(await api<Notice>(`${base}/app-link/notice`));
@@ -207,10 +211,16 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
     <div className={styles.wiz} aria-busy={busy}>
       <Dots step={step} />
       <h3 ref={heading} tabIndex={-1} className={styles.h}>{title}</h3>
-      {error && <Alert key={errorId} kind="error"><div className="stack"><span>{error}</span>{base.startsWith('/owner/')
-        ? <OwnerActionRecovery code={recoveryCode} />
-        : mfaRequired && <><Link className="btn primary sm" href={`/mfa?proximo=${encodeURIComponent(pathname)}`}>{recoveryCode === 'mfa_setup_required' ? 'Ativar MFA' : 'Confirmar MFA'}</Link>
-          <span className="small">Ao voltar, abra o vínculo novamente; senha e código PlayStation não serão guardados.</span></>}</div></Alert>}
+      {/* Falta o segundo fator: o recado fica no corpo, junto do botão. Um aviso flutuante cobriria a janela e sumiria sozinho. */}
+      {recoveryCode === 'mfa_setup_required' || recoveryCode === 'mfa_required'
+        ? <div className="stack">
+          {error && <p role="alert">{error}</p>}
+          <OwnerActionRecovery code={recoveryCode} onRecovered={() => {
+            setRecoveryCode(''); setError(''); toast('ok', 'Autenticação confirmada. Continue o vínculo.');
+          }} />
+        </div>
+        : error && <Alert key={errorId} kind="error"><div className="stack"><span>{error}</span>{base.startsWith('/owner/') && recoveryCode === 'owner_terms_outdated'
+          && <OwnerActionRecovery code={recoveryCode} />}</div></Alert>}
 
       {step === 'intro' && <>
         <p>Vamos guiar você, passo a passo, para conectar o PlayStation 5 à timedefora de forma simples e segura.</p>

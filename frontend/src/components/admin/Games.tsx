@@ -18,6 +18,7 @@ import {
 } from '@/lib/gameMetadataAutofill';
 import { useApi } from '@/lib/hooks';
 import { BusyButton } from '@/components/busy/Busy';
+import { useActing } from '@/components/busy/useActing';
 import { PAGE_SIZE, useClientPage } from '@/lib/usePaged';
 import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
@@ -233,6 +234,7 @@ export default function Games() {
   const [f, setF] = useState<Record<string, unknown>>(EMPTY_GAME);
   const [editing, setEditing] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  const { isActing, act } = useActing();
   const [viewing, setViewing] = useState<Game | null>(null);
   const [lic, setLic] = useState({ status: 'pending', doc_url: '', notes: '' });
   const { run, msg, busy } = useAction();
@@ -644,7 +646,7 @@ export default function Games() {
         <div className="grid3"><Field label="Situação"><select value={lic.status} onChange={(e) => setLic({ ...lic, status: e.target.value })}>{Object.entries(LIC).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
           <Field label="Documento de autorização (URL)"><input maxLength={500} value={lic.doc_url} onChange={(e) => setLic({ ...lic, doc_url: e.target.value })} /></Field>
           <Field label="Observações"><input maxLength={500} value={lic.notes} onChange={(e) => setLic({ ...lic, notes: e.target.value })} /></Field></div>
-        <button className="btn" onClick={() => run(async () => { await post(`/admin/games/${editing}/license`, { ...lic, doc_url: lic.doc_url || null }); list.reload(); }, 'Licença atualizada.')}>Registrar</button></section>}
+        <BusyButton className="btn" busy={isActing('license')} busyLabel="Registrando…" onClick={() => void act('license', () => run(async () => { await post(`/admin/games/${editing}/license`, { ...lic, doc_url: lic.doc_url || null }); list.reload(); }, 'Licença atualizada.'))}>Registrar</BusyButton></section>}
       </Modal>}
       {viewing && <Modal title={viewing.title} onClose={() => setViewing(null)} allowEscape>
         <GameSummary game={viewing} />

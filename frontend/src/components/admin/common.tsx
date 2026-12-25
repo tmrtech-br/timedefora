@@ -378,15 +378,18 @@ export function NewRecord({ title, children, editingTitle, onClose, wide = false
 }
 
 /** Confirmação "sim/não" no padrão do site (substitui o confirm() do navegador). */
-type ConfirmOptions = { title: string; message: React.ReactNode; confirm?: string; danger?: boolean; compact?: boolean };
+type ConfirmOptions = { title: string; message: React.ReactNode; confirm?: string; danger?: boolean; compact?: boolean;
+  /** Sem "Fechar": só as ações da confirmação; Esc e clique fora equivalem a "Voltar". */
+  noClose?: boolean };
 
 export function ConfirmDialog({ options, onClose }: { options: ConfirmOptions; onClose: (confirmed: boolean) => void }) {
-  return <Modal title={options.title} compact={options.compact} onClose={() => onClose(false)}>
+  return <Modal title={options.title} compact={options.compact} onClose={() => onClose(false)}
+    showCloseButton={!options.noClose} allowEscape={options.noClose} closeOnBackdrop={options.noClose}>
     <div className="stack">
       <div className="small muted">{options.message}</div>
       <div className="row">
         <button type="button" className={`btn ${options.danger ? 'danger' : 'primary'}`} onClick={() => onClose(true)}>{options.confirm || 'Confirmar'}</button>
-        <button type="button" className="btn" onClick={() => onClose(false)}>Voltar</button>
+        <button type="button" className="btn" data-autofocus={options.noClose || undefined} onClick={() => onClose(false)}>Voltar</button>
       </div>
     </div>
   </Modal>;

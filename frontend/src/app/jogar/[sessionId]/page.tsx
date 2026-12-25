@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { withDiagnosticQuery } from '@/lib/diagnostic-query';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarPlus, Gamepad2, Headphones, Keyboard, ListOrdered, Maximize, Menu, Power, Unplug, X } from 'lucide-react';
+import { CalendarPlus, Gamepad2, Headphones, Keyboard, ListOrdered, Maximize, Menu, Power, Unplug, X, Loader2 } from 'lucide-react';
 import ConsoleVideo, { type VideoStats } from '@/components/ConsoleVideo';
 import SpectatorPreference from '@/components/SpectatorPreference';
 import TouchGamepad from '@/components/TouchGamepad';
@@ -92,6 +92,13 @@ function Player() {
   const [unread, setUnread] = useState(0);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [ending, setEnding] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  // Saiu: o botão segue travado até a troca de tela; recusado, volta a valer.
+  async function leave() {
+    setLeaving(true);
+    try { await post(`/sessions/${sessionId}/disconnect`); setToken(null); router.push('/sessoes'); }
+    catch (error) { setLeaving(false); throw error; }
+  }
   const [locked, setLocked] = useState(false);
   const [muted, setMuted] = useState(true);
   const features = useFeatures();
@@ -492,7 +499,7 @@ function Player() {
 
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   // Card 506: fora dos ramos e sempre na mesma posição, para não desmontar antes do mínimo de 500 ms.
-  const loading = <BusyOverlay active={!s} level={2} title="Abrindo o jogo" message="Carregando a sessão…" />;
+  const loading = <BusyOverlay active={!s} level={2} backOnCancel title="Abrindo o jogo" message="Carregando a sessão…" />;
   if (!s) return <>{loading}<Skeleton h={420} /></>;
   const unavailableSince = (reconnecting ? s.console_connection?.since : null) || (profilePaused ? s.profile_unavailable_since : null);
   const left = sessionSecondsLeft(s.status, s.contract_ends_at, now(), unavailableSince);
@@ -589,7 +596,7 @@ function Player() {
             <button className={`play-rail-button${side === 'controls' ? ' active' : ''}`} onClick={() => setSide(side === 'controls' ? null : 'controls')} aria-expanded={side === 'controls'} aria-label={side === 'controls' ? 'Ocultar comandos' : 'Ver comandos'}><Keyboard size={22} aria-hidden /><span>{side === 'controls' ? 'Ocultar comandos' : 'Ver comandos'}</span></button>
             {inputAllowed && <button type="button" className="play-rail-button" aria-label="Options (Start)" onClick={() => { send({ type: 'button', name: 'options', pressed: true }); window.setTimeout(() => send({ type: 'button', name: 'options', pressed: false }), 150); screen.current?.focus(); }}><Menu size={22} aria-hidden /><span>Options (Start)</span></button>}
             <button className={`play-rail-button${side === 'support' ? ' active' : ''}`} onClick={() => setSide(side === 'support' ? null : 'support')} aria-expanded={side === 'support'} aria-label={unread > 0 && side !== 'support' ? `Suporte, ${unread} resposta(s) nova(s)` : 'Suporte'}><Headphones size={22} aria-hidden /><span>Suporte</span>{unread > 0 && side !== 'support' && <i className="badge-dot" aria-hidden>{unread}</i>}</button>
-            <button className="play-rail-button" aria-label="Sair (posso voltar)" onClick={async () => { await post(`/sessions/${sessionId}/disconnect`); setToken(null); router.push('/sessoes'); }}><Unplug size={22} aria-hidden /><span>Sair (posso voltar)</span></button>
+            <button className="play-rail-button" aria-label="Sair (posso voltar)" aria-busy={leaving || undefined} disabled={leaving} onClick={() => void leave()}>{leaving ? <Loader2 size={22} className="spin" aria-hidden /> : <Unplug size={22} aria-hidden />}<span>{leaving ? 'Saindo…' : 'Sair (posso voltar)'}</span></button>
             <button className="play-rail-button end" aria-label="Encerrar sessão" disabled={ending} onClick={() => setConfirmEnd(true)}><Power size={22} aria-hidden /><span>Encerrar sessão</span></button>
           </div>
           <div className={`play-area${side ? ' with-support' : ''}${isMobile ? ' touch-device' : ''}${mobileFull ? ' mobile-full' : ''}`} ref={area}>

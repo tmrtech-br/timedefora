@@ -3,7 +3,7 @@ import Link from 'next/link';
 import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Activity, CalendarCheck2, CalendarClock, Clock3, CreditCard, FileText, Gamepad2, QrCode, ShieldCheck, Tag, Timer } from 'lucide-react';
+import { Activity, CalendarCheck2, CalendarClock, Clock3, CreditCard, FileText, Gamepad2, QrCode, Tag, Timer } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
 import { policySections } from '@/components/PolicyPage';
 import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
@@ -11,7 +11,7 @@ import StatusPanel from '@/components/StatusPanel';
 import { DirectTestNotice, useDirectTest } from '@/components/DirectTest';
 import { useConfirm } from '@/components/admin/common';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
-import { Alert, ErrorBox, ModalShell, PageHeader, Skeleton } from '@/components/ui';
+import { Alert, ErrorBox, ModalShell, Skeleton } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { dateTime, duration, moneyWithCents, RESERVATION_STATUS } from '@/lib/format';
@@ -105,7 +105,7 @@ function Checkout() {
   }
   async function cancel() {
     const confirmed = await sure({
-      title: 'Cancelar a reserva provisória?', confirm: 'Cancelar reserva', danger: true, compact: true,
+      title: 'Cancelar a reserva provisória?', confirm: 'Cancelar reserva', danger: true, compact: true, noClose: true,
       message: <>O horário de <b>{r!.game.title}</b> será liberado para outros jogadores. Se você já fez o Pix, volte e aguarde a confirmação.</>,
     });
     if (!confirmed) return;
@@ -126,40 +126,30 @@ function Checkout() {
   );
   return (
     <div className="stack" style={{ maxWidth: 1040 }}>
-      <PageHeader title="Pagamento" subtitle={`Reserva ${r.code}`} />
+      <div className={styles.head}><h1>Pagamento</h1><span className={styles.code}>Reserva {r.code}</span></div>
       {error && <Alert inline kind="warn">Reconectando… os dados podem estar desatualizados.</Alert>}
       <div className={styles.layout}>
-        <section className={`card ${styles.summary}`} aria-labelledby="checkout-resumo">
-          <div className={styles.cover} style={r.game.cover_url ? { backgroundImage: `url(${r.game.cover_url})` } : undefined} aria-hidden />
-          <div className={styles.summaryBody}>
-            <span className="legal-eyebrow">Resumo da reserva</span>
-            <h2 id="checkout-resumo" className={styles.gameTitle}>{r.game.title}</h2>
+        <div className={styles.col}>
+          <section className={`card ${styles.summary}`} aria-labelledby="checkout-resumo">
+            <span className={`legal-eyebrow ${styles.eyebrow}`}>Resumo da reserva</span>
+            <div className={styles.game}>
+              <div className={styles.cover} style={r.game.cover_url ? { backgroundImage: `url(${r.game.cover_url})` } : undefined} aria-hidden />
+              <div className={styles.gameInfo}>
+                <h2 id="checkout-resumo" className={styles.gameTitle}>{r.game.title}</h2>
+                <ul className={styles.chips}>
+                  <li><Gamepad2 size={15} aria-hidden />Console: {r.console_name}</li>
+                  <li><Clock3 size={15} aria-hidden />Tempo: {r.minutes} {r.minutes === 1 ? 'minuto' : 'minutos'}</li>
+                </ul>
+              </div>
+            </div>
             <dl className={`kv ${styles.details}`} aria-live="polite">
-              <dt><Gamepad2 size={18} aria-hidden />Console</dt><dd>{r.console_name}</dd>
-              <dt><Clock3 size={18} aria-hidden />Tempo</dt><dd>{r.minutes} {r.minutes === 1 ? 'minuto' : 'minutos'}</dd>
               <dt><CalendarClock size={18} aria-hidden />{r.mode === 'queue' ? 'Início estimado' : 'Início reservado'}</dt><dd>{dateTime(r.starts_at)}</dd>
               <dt><CalendarCheck2 size={18} aria-hidden />Término</dt><dd>{dateTime(r.ends_at)} (horário de Brasília)</dd>
               <dt><Tag size={18} aria-hidden />Preço</dt><dd>{moneyWithCents(r.price_cents)}</dd>
               {r.discount_cents > 0 && <><dt><Tag size={18} aria-hidden />Desconto</dt><dd>− {moneyWithCents(r.discount_cents)}</dd></>}
             </dl>
             {r.mode === 'queue' && <p className="small muted">No modo fila, o início é estimado e pode ser antecipado ou ajustado conforme as sessões anteriores, com aviso por notificação. Caso não possa jogar no novo horário, solicite cancelamento em Sessões ou fale com o Suporte.</p>}
-          </div>
-        </section>
-        <div className={styles.side}>
-          {waiting ? (
-            <StatusPanel kind="warn" title="Reserva provisória: conclua o pagamento">
-              <p className={styles.timer}><Timer size={18} aria-hidden />Tempo para pagar <strong className={styles.clock}>{duration(left)}</strong></p>
-              <p className="small muted">Depois disso, o horário é liberado. Pague o Pix dentro deste prazo, mesmo que o Mercado Pago mostre um prazo maior: pagamento atrasado pode ser devolvido.</p>
-              {refused && <p><b>O último pagamento foi recusado.</b> Você pode tentar novamente.</p>}
-            </StatusPanel>
-          ) : expired ? (
-            <StatusPanel kind="error" title="A reserva provisória expirou" actions={<Link className="btn primary" href={`/jogos/${r.game.slug}`}>Fazer nova reserva</Link>}>
-              <p>O prazo para pagar terminou e o horário foi liberado.</p>
-            </StatusPanel>
-          ) : (
-            <StatusPanel kind={r.status === 'confirmed' ? 'ok' : 'warn'} title={`Reserva ${(RESERVATION_STATUS[r.status] || r.status).toLowerCase()}`}
-              actions={r.status === 'confirmed' ? <Link className="btn primary" href={`/sessoes/${id}`}>Abrir sala de espera</Link> : <Link className="btn" href="/sessoes">Ver minhas sessões</Link>} />
-          )}
+          </section>
           <section className={`card ${styles.net}`} aria-labelledby="checkout-conexao">
             <h2 id="checkout-conexao" className={styles.cardTitle}>Teste de conexão</h2>
             <div className={styles.netActions}>
@@ -173,34 +163,52 @@ function Checkout() {
               )}
             </div>
           </section>
+        </div>
+        <section className={`card ${styles.payCard}`} aria-label="Pagamento da reserva">
+          {waiting ? (
+            <>
+              {/* só o nome é anunciado: o contador muda a cada segundo */}
+              <p className={styles.hold}><Timer size={18} aria-hidden /><span role="status">Reserva provisória</span>
+                <span><span aria-hidden>• </span><strong className={styles.clock}>{duration(left)}</strong> restantes</span></p>
+              <p className="small muted">Depois disso, o horário é liberado. Pague o Pix dentro deste prazo, mesmo que o Mercado Pago mostre um prazo maior: pagamento atrasado pode ser devolvido.</p>
+              {refused && <Alert inline kind="error"><b>O último pagamento foi recusado.</b> Você pode tentar novamente.</Alert>}
+            </>
+          ) : expired ? (
+            <StatusPanel kind="error" title="A reserva provisória expirou" actions={<Link className="btn primary" href={`/jogos/${r.game.slug}`}>Fazer nova reserva</Link>}>
+              <p>O prazo para pagar terminou e o horário foi liberado.</p>
+            </StatusPanel>
+          ) : (
+            <StatusPanel kind={r.status === 'confirmed' ? 'ok' : 'warn'} title={`Reserva ${(RESERVATION_STATUS[r.status] || r.status).toLowerCase()}`}
+              actions={r.status === 'confirmed' ? <Link className="btn primary" href={`/sessoes/${id}`}>Abrir sala de espera</Link> : <Link className="btn" href="/sessoes">Ver minhas sessões</Link>} />
+          )}
           <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
             {netStatus === 'running' ? 'Testando sua conexão…'
               : netStatus === 'good' ? (slow ? 'Download ok · resposta lenta' : 'Conexão ótima para jogar')
               : netStatus === 'poor' ? 'Download abaixo do recomendado'
               : netStatus === 'inconclusive' ? 'Teste não concluído. Isso não significa internet ruim.' : ''}
           </p>
-          <section className={`card stack ${styles.total}`}>
-            <div className="spread"><span>{waiting ? 'Total a pagar' : 'Total'}</span><strong className={styles.totalValue}>{moneyWithCents(r.total_cents)}</strong></div>
-            {err && <Alert kind="error">{err}</Alert>}
-            {waiting && <DirectTestNotice state={direct.state} onRetry={() => void direct.run()} />}
-            {waiting && (
-              <div className={styles.pay}>
-                <button className="btn primary" disabled={busy || direct.blocked} onClick={() => void pay('pix')}><QrCode aria-hidden />Pagar com Pix</button>
-                {cardEnabled && <button className="btn" disabled={busy || direct.blocked} onClick={() => void pay('card')}><CreditCard aria-hidden />Pagar com cartão</button>}
-              </div>
-            )}
-            {waiting && (
-              <p className={`small muted ${styles.accept}`}>
-                {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso integral é automático. Abaixo disso ou após o início, a equipe analisa respeitando o direito de arrependimento previsto em lei (art. 49 do CDC).<br /></>}
-                Ao pagar, você declara ciência da <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>
-                {r.connection_policy && <> e dos <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>requisitos de conexão e pagamento</button></>}.
-              </p>
-            )}
-            {waiting && <BusyButton className={styles.cancel} busy={cancelling} busyLabel="Cancelando…" disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</BusyButton>}
-          </section>
-          <p className={`small dim ${styles.note}`}><ShieldCheck size={14} aria-hidden />O pagamento {cardEnabled ? 'é processado' : 'por Pix é processado'} pelo Mercado Pago.{cardEnabled ? ' A timedefora não guarda os dados do seu cartão.' : ''} Fechar esta página não cancela um pagamento em andamento.</p>
-        </div>
+          <div className={styles.total}><span>{waiting ? 'Total a pagar' : 'Total'}</span><strong className={styles.totalValue}>{moneyWithCents(r.total_cents)}</strong></div>
+          {err && <Alert kind="error">{err}</Alert>}
+          {waiting && <DirectTestNotice state={direct.state} onRetry={() => void direct.run()} />}
+          {waiting && (
+            <div className={styles.pay}>
+              <button className="btn primary" disabled={busy || direct.blocked} onClick={() => void pay('pix')}><QrCode aria-hidden />Pagar com Pix</button>
+              {cardEnabled && <button className="btn" disabled={busy || direct.blocked} onClick={() => void pay('card')}><CreditCard aria-hidden />Pagar com cartão</button>}
+            </div>
+          )}
+          {waiting && (
+            <p className={`small muted ${styles.accept}`}>
+              {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso integral é automático. Abaixo disso ou após o início, a equipe analisa respeitando o direito de arrependimento previsto em lei (art. 49 do CDC).<br /></>}
+              Ao pagar, você declara ciência da <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>
+              {r.connection_policy && <> e dos <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>requisitos de conexão e pagamento</button></>}.
+            </p>
+          )}
+          {waiting && <BusyButton className={`btn danger ${styles.cancel}`} busy={cancelling} busyLabel="Cancelando…" disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</BusyButton>}
+          {waiting && <span className={styles.provider}>{/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/assets/mercado-pago.svg" alt="" width={22} height={22} />Processado por Mercado Pago</span>}
+        </section>
       </div>
+      <p className={`small dim ${styles.note}`}>O pagamento {cardEnabled ? 'é processado' : 'por Pix é processado'} pelo Mercado Pago.{cardEnabled ? ' A timedefora não guarda os dados do seu cartão.' : ''} Fechar esta página não cancela um pagamento em andamento.</p>
       {testWindow}
       {termsOpen && r.connection_policy && <ConnectionTerms policy={r.connection_policy} onClose={() => setTermsOpen(false)} />}
       {confirmation}

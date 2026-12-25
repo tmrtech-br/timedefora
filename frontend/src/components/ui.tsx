@@ -216,6 +216,8 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
   }, []);
   return (
     <dialog ref={dialog} className={`card modal modal-shell${compact ? ' modal-compact' : ''}${className ? ` ${className}` : ''}`} aria-modal="true" aria-label={title} onCancel={(event) => {
+      // O cancel de uma janela ou campo de dentro não fecha esta.
+      if (event.target !== event.currentTarget) return;
       // Esc e clique fora são opt-in, para telas que não guardam alterações.
       event.preventDefault();
       if (allowEscape) onClose();

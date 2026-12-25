@@ -144,7 +144,7 @@ function Sessoes() {
           <button type="button" className="btn" onClick={() => { setDraft(initialFilters); setFilters(initialFilters); }}>Limpar filtros</button>
         </div>
       </form>
-      <BusyOverlay active={!rows && !res.error} level={2} title="Minhas sessões" message="Buscando suas reservas…" />
+      <BusyOverlay active={!rows && !res.error} level={2} backOnCancel title="Minhas sessões" message="Buscando suas reservas…" />
       <BusyOverlay active={Boolean(leaving)} level={2} title="Desistindo da reserva" message="Cancelando a reserva provisória…" />
       {!rows ? <Skeleton h={160} /> : !rows.length ? <Empty>Nenhuma reserva encontrada. <Link className="link-purple" href="/jogos">Ver catálogo</Link></Empty> : <>
         {upcoming.length > 0 && <section aria-labelledby="sessions-next"><h2 id="sessions-next">Próximas</h2>{renderTable(upcoming)}</section>}

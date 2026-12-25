@@ -59,7 +59,7 @@ test('envio recusado: mostra o motivo e o console continua publicado', async ({ 
 test('sem chave Pix o botão fica desabilitado e a tela leva ao cadastro', async ({ page }) => {
   await setup(page, {}, { pix: false });
   await expect(page.getByRole('button', { name: action })).toBeDisabled();
-  await expect(page.getByRole('link', { name: 'Cadastrar Pix' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cadastrar Pix' })).toBeVisible();
 });
 
 test('sem jogo reconhecido pendente não há aviso', async ({ page }) => {
