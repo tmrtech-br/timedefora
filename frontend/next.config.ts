@@ -29,6 +29,8 @@ const securityHeaders = [
   },
 ];
 
+const iconCache = [{ key: 'Cache-Control', value: 'public, max-age=604800, stale-while-revalidate=86400' }];
+
 // Áreas autenticadas (card 534): o shell segue estático na CDN, sem cache no navegador/proxy e sem o
 // Access-Control-Allow-Origin "*" que a Vercel põe em arquivos estáticos. Nada de force-dynamic aqui:
 // a pré-busca dos links do menu invocaria função a cada página pública.
@@ -53,6 +55,10 @@ const nextConfig: NextConfig = {
     return [
       { source: '/:path*', headers: securityHeaders },
       { source: `/:area(${PRIVATE_AREAS})/:path*`, headers: privateHeaders },
+      // Card 537: ícones mudam raramente. Sem nome versionado, por isso 1 semana e não "immutable".
+      { source: '/assets/brand-icon.png', headers: iconCache },
+      { source: '/icon.png', headers: iconCache },
+      { source: '/apple-icon.png', headers: iconCache },
     ];
   },
 };
