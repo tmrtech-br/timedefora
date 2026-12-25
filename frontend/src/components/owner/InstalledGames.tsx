@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useId, useRef, useState } from 'react';
-import { PackagePlus, RefreshCw } from 'lucide-react';
+import { Gamepad2, PackagePlus, RefreshCw } from 'lucide-react';
 import { Alert, Field, Modal } from '@/components/ui';
 import TitleCombobox from '@/components/TitleCombobox';
 import { api, post } from '@/lib/api';
@@ -175,10 +175,12 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
 }
 
 /** Painel "Jogos instalados neste PS5" (admin e proprietário): lista com data/hora, expiração, sem cadastro e atualizar com espera. */
-export default function InstalledGames({ inventory, consoleId, onRefreshed, scope = 'owner', accountId, allGames = [], onRegister, readOnly = false }: {
+export default function InstalledGames({ inventory, consoleId, onRefreshed, scope = 'owner', accountId, allGames = [], onRegister, readOnly = false, header }: {
   inventory: Inventory; consoleId: string; onRefreshed: () => Promise<void> | void; scope?: Scope; accountId?: string;
   allGames?: { id: string; title: string }[];
   onRegister?: (item: PendingInstalledGame) => void; readOnly?: boolean;
+  /** Cabeçalho de quem usa o painel (card 525): recebe o "Atualizar lista", que sai de dentro do quadro. */
+  header?: (refresh: React.ReactNode) => React.ReactNode;
 }) {
   const { busy, msg, run } = useAction();
   const { act } = useActing();
@@ -225,15 +227,16 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
     rows.forEach((row) => observer.observe(row));
     return () => observer.disconnect();
   }, [scrollable, inventory]);
-  return <div className="stack installed-games" style={{ gap: 8 }}>
+  const refreshButton = account && !readOnly && <BusyButton className={`btn${header ? '' : ' sm'}${expired ? ' primary' : ''}`} busy={busy} busyLabel="Atualizando…" disabled={busy || wait > 0}
+    onClick={() => void act('refresh', () => run(async () => {
+      const result = await post<Inventory>(refreshPath(scope, account, consoleId), {});
+      await onRefreshed();
+      if (result.result !== 'success') throw new Error(inventoryNotice(result) ?? 'Não foi possível atualizar os jogos instalados.');
+    }, 'Lista atualizada.'))}><RefreshCw size={14} aria-hidden /> {wait > 0 ? `Atualizar em ${wait}s`
+      : admin ? 'Atualizar jogos instalados' : 'Atualizar lista'}</BusyButton>;
+  const panel = <div className={`stack installed-games${header ? ' owner-installed' : ''}`} style={{ gap: 8 }}>
     <div className="spread"><strong>Jogos instalados neste PS5</strong>
-      {account && !readOnly && <BusyButton className={expired ? 'btn sm primary' : 'btn sm'} busy={busy} busyLabel="Atualizando…" disabled={busy || wait > 0}
-        onClick={() => void act('refresh', () => run(async () => {
-          const result = await post<Inventory>(refreshPath(scope, account, consoleId), {});
-          await onRefreshed();
-          if (result.result !== 'success') throw new Error(inventoryNotice(result) ?? 'Não foi possível atualizar os jogos instalados.');
-        }, 'Lista atualizada.'))}><RefreshCw size={14} aria-hidden /> {wait > 0 ? `Atualizar em ${wait}s`
-          : admin ? 'Atualizar jogos instalados' : 'Atualizar lista'}</BusyButton>}
+      {!header && refreshButton}
     </div>
     {msg}
     {inventory.captured_at && <p className="small muted" style={{ margin: 0 }}>Consultado em {dateTime(inventory.captured_at)}. A lista vale 5 minutos e mostra o que está instalado no console, não prova que a licença é da conta.</p>}
@@ -241,17 +244,19 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
     {!expired && inventory.games.length > 0 && <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
       {inventory.games.map((g) => <li key={g.id}>{g.title}{admin && <span className="muted"> · {g.detected ? 'detecção aprovada' : 'Instalado no PS5 - ainda sem detecção neste console'}</span>}</li>)}
     </ul>}
+    {header && unregistered.length > 0 && <hr aria-label="Fim dos jogos instalados" />}
     {unregistered.length > 0 && <div className="stack" style={{ gap: 4 }}>
       <strong className="small" id={headingId}>Jogos instalados sem cadastro</strong>
       <ul ref={listRef} role="list" aria-labelledby={headingId} tabIndex={scrollable ? 0 : undefined}
         className={scrollable ? 'small installed-pending scroll' : 'small installed-pending'}
         style={scrollable && listMaxHeight ? { maxHeight: listMaxHeight } : undefined}>{unregistered.map((p) => <li key={p.code}>
-        {p.cover_url && !brokenCovers[p.code] && <img src={p.cover_url} alt={p.name ? `Capa de ${p.name}` : `Capa de ${p.code}`}
+        {p.cover_url && !brokenCovers[p.code] ? <img src={p.cover_url} alt={p.name ? `Capa de ${p.name}` : `Capa de ${p.code}`}
           className="installed-pending-cover" referrerPolicy="no-referrer"
-          onError={() => setBrokenCovers((prev) => ({ ...prev, [p.code]: true }))} />}
+          onError={() => setBrokenCovers((prev) => ({ ...prev, [p.code]: true }))} />
+          : !admin && <Gamepad2 size={18} aria-hidden />}
         <span title={p.name}>{p.name && <><strong>{p.name}</strong> · </>}<code>{p.code}</code> — {REASON[p.reason]}</span>
         {account && !expired && !readOnly && <button type="button" className="btn sm" onClick={() => (onRegister ? onRegister(p) : setRegistering(p))}>
-          <PackagePlus size={14} aria-hidden /> {admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>}
+          {admin ? <PackagePlus size={14} aria-hidden /> : <Gamepad2 size={14} aria-hidden />} {admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>}
       </li>)}</ul>
       {unregistered.some((p) => !p.name) && <p className="small muted" style={{ margin: 0 }}>
         {inventory.metadata_pending ? 'Consultando nomes na Sony. Você já pode informar o nome manualmente.'
@@ -264,4 +269,5 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
     {registering && account && <RegisterGame scope={scope} accountId={account} consoleId={consoleId} code={registering.code} name={registering.name}
       existing={allGames} onClose={() => setRegistering(null)} onDone={onRefreshed} />}
   </div>;
+  return header ? <>{header(refreshButton)}{panel}</> : panel;
 }
