@@ -456,6 +456,22 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
     onPublished?.();
   }));
   const [confirm, confirmDialog] = useConfirm();
+  // Card 525: ao entrar na publicação (e no "Atualizar status") o servidor completa o vínculo Cloud do PS5 já
+  // escolhido; sem isso o aviso de bloqueio só sumia depois de voltar à aba Conexão.
+  const [syncedCloud, setSyncedCloud] = useState<CloudBindingSummary>();
+  const [checkingCloud, setCheckingCloud] = useState(false);
+  const cloudSync = useRef<Promise<void> | null>(null);
+  const syncCloud = () => cloudSync.current ??= (async () => {
+    if (phase !== 'publish' || !cloudBinding) return;
+    setCheckingCloud(true);
+    try {
+      const fresh = await post<CloudBindingSummary>(`/owner/consoles/${consoleId}/ps5-cloud-sync`);
+      setSyncedCloud(fresh);
+      if (fresh?.status && fresh.status !== cloudBinding.status) onChange();
+    } catch { /* consulta indisponível: vale o estado gravado, e o aviso continua */ } finally { setCheckingCloud(false); }
+  })().finally(() => { cloudSync.current = null; });
+  useEffect(() => { void syncCloud(); }, [consoleId, !!cloudBinding]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const cloud = cloudBinding?.status === 'missing' && syncedCloud?.status ? syncedCloud : cloudBinding;
   const r = review.data;
   const diag = useApi<DiagState>(phase !== 'review' && r?.approved_at ? `/owner/consoles/${consoleId}/diagnostics` : null, 15000);   // publicar exige testes ok
   const validated = !!diag.data?.validation?.validated_at;
@@ -463,12 +479,12 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   const det = r?.detections;
   const detectionsApproved = (r?.publication_games?.offered_count ?? 0) > 0;
   const blocker = phase === 'publish' && r?.approved_at && !r.is_published ? r.publication_games?.blocker : undefined;
-  const cloudBanner = phase === 'publish' && r?.approved_at && !r.is_published && psappLinkEnabled && cloudBinding
-    ? cloudMissingBanner(cloudBinding, { scope: 'owner', psappLinkEnabled: true, method: diag.data?.validation?.method || 'remote_play_native' })
+  const cloudBanner = phase === 'publish' && r?.approved_at && !r.is_published && psappLinkEnabled && cloud && !checkingCloud
+    ? cloudMissingBanner(cloud, { scope: 'owner', psappLinkEnabled: true, method: diag.data?.validation?.method || 'remote_play_native' })
     : null;
   const cloudRequiredPending = Boolean(
-    phase === 'publish' && psappLinkEnabled && cloudBinding
-    && cloudBinding.status !== 'unsupported' && cloudBinding.status !== 'active',
+    phase === 'publish' && psappLinkEnabled && cloud
+    && cloud.status !== 'unsupported' && cloud.status !== 'active',
   );
   const cardStatus = r?.status === 'approved' && (!validated || !r.is_published) ? 'in_progress' : r?.status;
   const act = (key: string, path: string, ok: string) => run(() => marked(key, async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }), ok);
@@ -499,10 +515,12 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       <div className="row">
         {cardStatus && <StatusPill status={cardStatus} map={STATUS} />}
         <BusyButton className="btn sm" busy={sending === 'refresh'} busyLabel="Atualizando…" disabled={busy} onClick={() => void run(() => marked('refresh', async () => {
+          await syncCloud();
           await Promise.all([review.reload(), diag.reload(), conn.reload(), payout.reload()]); onChange();
         }), 'Status atualizado.')}><RefreshCw size={14} aria-hidden /> Atualizar status</BusyButton>
       </div></div>
     {msg}{review.error && <Alert inline kind="error">{review.error.message}</Alert>}
+    {checkingCloud && <p className="small muted" role="status" style={{ margin: 0 }}>Conferindo o vínculo Cloud do PS5…</p>}
     {confirmDialog}
     {r && <>
       {phase === 'publish' && r.is_published && r.in_use && <Alert inline kind="warn">Há sessão ou reserva ativa neste console. Espere terminar para tirar do ar.</Alert>}
@@ -549,11 +567,11 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       {r.missing.length > 0 && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <div className="owner-missing">
         <b>Pendências para enviar</b><ul>{r.missing.map((m) => <li key={m}>{m}</li>)}</ul></div>}
       {phase === 'publish' && r.approved_at && !r.is_published && det && <PublishChecklist items={[
-        ...(psappLinkEnabled && cloudBinding && cloudBinding.status !== 'unsupported'
-          ? [{ label: 'Vínculo Cloud do PS5 ativo', ok: cloudBinding.status === 'active',
-            hint: cloudBinding.status === 'proposed'
+        ...(psappLinkEnabled && cloud && cloud.status !== 'unsupported'
+          ? [{ label: 'Vínculo Cloud do PS5 ativo', ok: cloud.status === 'active',
+            hint: cloud.status === 'proposed'
               ? 'Vínculo Cloud enviado; aguarde a aprovação da equipe.'
-              : cloudBinding.status === 'approved_pending_apply'
+              : cloud.status === 'approved_pending_apply'
                 ? 'Vínculo Cloud aprovado; clique em "Aplicar configuração e testar" na aba Teste de conexão com o console.'
                 : 'Confirme o vínculo Cloud do PS5 na aba Conexão e transmissão.' }]
           : []),

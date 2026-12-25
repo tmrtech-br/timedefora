@@ -1562,6 +1562,13 @@ def set_ps5_cloud_binding(console_id: UUID, body: admin.Ps5CloudBindingIn,
     ))
 
 
+@router.post('/consoles/{console_id}/ps5-cloud-sync')
+def sync_ps5_cloud_binding(console_id: UUID, p: Principal = Depends(enrolled_owner)):
+    with tx() as conn:
+        owned_console(conn, console_id, p.user_id)
+    return jsonable(ps5_cloud.sync_owner_cloud_binding(console_id, p))
+
+
 @router.delete('/consoles/{console_id}/ps5-cloud-binding')
 def delete_ps5_cloud_binding(console_id: UUID, body: DeleteIn,
                              p: Principal = Depends(enrolled_owner)):

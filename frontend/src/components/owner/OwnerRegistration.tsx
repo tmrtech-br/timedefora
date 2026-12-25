@@ -298,9 +298,12 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const picker = { consoles: current ? [current] : [], selected: id ?? '', setSelected: () => {} };
   // Botão principal de cada etapa: dentro do cartão, à esquerda, como em "Dados do console".
   const useBlocked = index === USE && !!review.data && !(review.data.setup?.psn && canAdvanceStep2(review.data.step2, review.data.agent_state));
-  const validateButton = <button type="button" className="btn primary" disabled={advancing || useBlocked}
+  // Jogos: sem período vigente não há o que alugar; só o "Salvar e continuar" trava (abas e Voltar seguem livres).
+  const gamesBlocked = index === GAMES && !!review.data && !review.data.setup?.games;
+  const validateButton = <><button type="button" className="btn primary" disabled={advancing || useBlocked || gamesBlocked}
     title={useBlocked ? 'Conclua os itens pendentes da lista acima para continuar.' : undefined} onClick={() => void validateAndAdvance()}>
-    Salvar e continuar <ArrowRight size={16} aria-hidden /></button>;
+    Salvar e continuar <ArrowRight size={16} aria-hidden /></button>
+    {gamesBlocked && <span className="small muted" role="status">Informe ao menos um período de jogo para continuar.</span>}</>;
   const nextButton = <button type="button" className="btn primary" onClick={() => move(index + 1)}>Avançar <ArrowRight size={16} aria-hidden /></button>;
   if (featureState.loading) return <Loading />;
   return <DraftFieldsContext.Provider value={fields}>

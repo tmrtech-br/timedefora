@@ -280,6 +280,54 @@ def save_cloud_binding(console_id, account_id, option_id, confirmed, principal, 
                        'Este PS5 Cloud já está vinculado a outro aparelho físico ou titular. Confira o cadastro.') from None
 
 
+def _saved_remote_name(conn, console_id) -> tuple[str | None, str | None]:
+    """Conta e nome do PS5 já salvo na conexão, quando o vínculo Cloud ainda pode ser completado sozinho."""
+    row = one(conn, '''select s.psn_account_id account_id, s.display_name
+        from consoles c
+        join platforms p on p.id=c.platform_id
+        join console_connection_configs cfg on cfg.console_id=c.id
+        join ps5_console_selections s on s.id in (c.owner_ps5_selection_id, cfg.ps5_selection_id)
+        where c.id=%s and p.code='PS5' and not c.is_published
+          and c.owner_review_status is distinct from 'submitted'
+          and s.console_id=c.id and s.invalidated_at is null
+          and s.psn_account_id=coalesce(c.owner_requested_psn_account_id, cfg.psn_account_id)
+          and s.physical_device_id=c.physical_device_id
+          and s.owner_user_id is not distinct from c.owner_user_id
+          and not exists(select 1 from ps5_cloud_bindings b
+                         where b.console_id=c.id and b.invalidation_reason='manual_unlinked')
+        order by (s.id=c.owner_ps5_selection_id) desc nulls last
+        limit 1''', (console_id,))
+    return (row['account_id'], row['display_name']) if row else (None, None)
+
+
+def sync_owner_cloud_binding(console_id, principal) -> dict:
+    """Card 525: grava o vínculo Cloud do PS5 já escolhido, sem exigir nova consulta na aba Conexão.
+
+    Mesma regra de correspondência do formulário (card 350): nome igual e único, ou o mesmo aparelho já
+    vinculado antes. Sem correspondência, ou se a consulta falhar, o vínculo continua faltando.
+    """
+    with tx() as conn:
+        summary = cloud_binding_summary(conn, console_id)
+        if summary['status'] != 'missing' or not _table_exists(conn):
+            return summary
+        account_id, name = _saved_remote_name(conn, console_id)
+    if not account_id:
+        return summary
+    try:
+        options = discovery.discover_cloud_options(console_id, account_id,
+                                                   owner_user_id=principal.user_id)['options']
+        usable = [o for o in options if o['option_id'] and not o['duplicate_name']]
+        matches = [o for o in usable if o['name'].strip().casefold() == (name or '').strip().casefold()]
+        if not matches:
+            matches = [o for o in usable if o['previously_linked_on_hardware']]
+        if len(matches) != 1:
+            return summary
+        return save_cloud_binding(console_id, account_id, matches[0]['option_id'], True, principal,
+                                  owner_user_id=principal.user_id)
+    except AppError:
+        return summary
+
+
 def approve_owner_cloud_binding(conn, console_id, actor_user_id):
     """Aprova a proposta Cloud do proprietário durante /admin/owner-reviews/{cid}/approve."""
     if not _table_exists(conn):

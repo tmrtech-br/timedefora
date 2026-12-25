@@ -1104,3 +1104,50 @@ def test_card356_apply_approved_cloud_binding_only_if_changed_preserves_validati
         ps5_cloud.apply_approved_cloud_binding(conn, other_cid)
         other_cfg_after = one(conn, 'select ps5_cloud_binding_id from console_connection_configs where console_id=%s', (other_cid,))
         assert other_cfg_after['ps5_cloud_binding_id'] is None
+
+
+@pytest.mark.parametrize('cloud_name,expected', [('PS5 do Dono', 'proposed'), ('PS5 de Outro Lugar', 'missing')])
+def test_card525_cloud_sync_binds_saved_console_only_when_it_really_matches(link_world, monkeypatch, cloud_name, expected):
+    """Card 525: conexão salva sem vínculo Cloud é completada depois, sem repetir a consulta na aba Conexão."""
+    from app.services import cloud_suspension
+
+    w = link_world
+    owner_user = make_user('card525_owner', roles=('client',))
+    other_user = make_user('card525_other', roles=('client',))
+    cid, aid, agid = w['console']['id'], w['account']['id'], w['agent']['id']
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('ps5_psn_enabled',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+        conn.execute('update consoles set owner_user_id=%s, owner_onboarding_agent_id=%s, owner_requested_psn_account_id=%s, is_published=false where id=%s',
+                     (owner_user['id'], agid, aid, cid))
+        conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (owner_user['id'], aid))
+    activate(w)
+    _mock_agent_cloud(monkeypatch, agid, {
+        str(aid): [{'platform': 'PS5', 'duid': 'cloud-duid-owner-525', 'name': cloud_name, 'cloud_ready': True}],
+    })
+    _mock_remote_play_discovery(monkeypatch, 'c3' * 32, 'PS5 do Dono')
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
+
+    owner_client, other_client = login(owner_user), login(other_user)
+    for client in (owner_client, other_client):
+        terms = client.get('/owner/program-terms').json()
+        assert client.post('/owner/self-enroll', json=enrollment_payload(terms)).status_code == 200
+
+    rp = owner_client.post(f'/owner/consoles/{cid}/ps5-options', json={'account_id': str(aid)}).json()['options'][0]
+    saved = owner_client.put(f'/owner/consoles/{cid}/connection-settings', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn', 'ps5_option_id': rp['option_id'],
+    })
+    assert saved.status_code == 200, saved.text
+    assert owner_client.get(f'/owner/consoles/{cid}/connection-settings').json()['cloud_binding']['status'] == 'missing'
+
+    assert other_client.post(f'/owner/consoles/{cid}/ps5-cloud-sync').status_code == 404
+    synced = owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-sync')
+    assert synced.status_code == 200, synced.text
+    assert synced.json()['status'] == expected
+
+    if expected == 'proposed':
+        # Vínculo retirado de propósito pelo proprietário não volta sozinho.
+        removed = owner_client.delete(f'/owner/consoles/{cid}/ps5-cloud-binding',
+                                       json={'reason': 'Retirado pelo proprietário'})
+        assert removed.status_code == 200, removed.text
+        assert owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-sync').json()['status'] == 'missing'

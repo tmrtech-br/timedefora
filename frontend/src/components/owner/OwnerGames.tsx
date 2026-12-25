@@ -340,7 +340,7 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           ['', (g) => !locked && <DropdownActions label={`Ações do jogo ${g.title}`} actions={[
             { id: 'edit', label: 'Editar jogo', execute: () => setEditingGame(g.id) },
             { id: 'delete', label: 'Excluir jogo', execute: () => deletion.remove(`/owner/consoles/${current.id}/game-drafts/${g.id}`, `Excluir o jogo ${g.title}?`,
-              (request) => run(async () => { await request(); await games.reload(); }, 'Jogo excluído.'), 'Os períodos deste jogo também são removidos.') },
+              (request) => run(async () => { await request(); await games.reload(); onReviewChange(); }, 'Jogo excluído.'), 'Os períodos deste jogo também são removidos.') },
           ]} />]]} /></div>}
       {!locked && <form key={winKey} className="stack owner-window-form" onSubmit={(e) => {
         e.preventDefault();
@@ -370,7 +370,7 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           ['Situação', (a) => <span className={a.status === 'pending_review' ? 'pill amber' : 'pill'}>{a.status === 'pending_review' ? 'Período aguardando aprovação' : a.game_status === 'draft' ? 'Jogo em revisão' : 'Período ativo'}</span>],
           ['', (a) => !locked && <DropdownActions label={`Ações do período de ${a.title}`} actions={[
             { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/consoles/${current.id}/games/${a.id}`, `Excluir o período de ${a.title}?`,
-              (request) => run(async () => { await request(); await games.reload(); }, 'Período excluído.'), 'Não é possível excluir um período com reservas.') },
+              (request) => run(async () => { await request(); await games.reload(); onReviewChange(); }, 'Período excluído.'), 'Não é possível excluir um período com reservas.') },
           ]} />]]} /></div>
       {games.data.assignments.length > 0 && <p className="small muted owner-games-note"><Info size={16} aria-hidden /><span>Depois da aprovação e dos testes, reconheça cada jogo na aba Detectar jogo
         para o sistema abrir e confirmar o jogo sozinho a cada aluguel.</span></p>}
