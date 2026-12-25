@@ -170,7 +170,7 @@ async function ownerMock(page: Page, state: { tested: boolean; app: boolean; pro
       sony_tested: state.tested, app_link_status: state.app ? 'active' : 'incomplete', app_link_cleanup_pending: false, ps5_queried: state.tested && state.app }]);
     if (path === '/api/owner/consoles/console/games') return reply({ games: [], drafts: [], assignments: [] });
     if (path === '/api/owner/consoles/console/availability') return route.fulfill({ body: 'null', contentType: 'application/json' });
-    if (path === '/api/owner/consoles/console/profile') { profileCalls += 1; return reply({ profile: null, version: 0, requirement_enabled: false }); }
+    if (path === '/api/owner/consoles/console/profile') { profileCalls += 1; return reply({ profile: null, version: 0, requirement_enabled: true }); }
     return reply([]);
   });
   return { profileCalls: () => profileCalls };

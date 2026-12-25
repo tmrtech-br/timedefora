@@ -13,7 +13,7 @@ test('A1: coluna Console vem antes de Conta Sony', async ({ page }) => {
   expect(headers.indexOf('Console')).toBeLessThan(headers.indexOf('Conta Sony'));
 });
 
-test('A2/A3: rota, consulta e console lado a lado; cartão Cloud aparece ao escolher o console', async ({ page }) => {
+test('A2/A3: rota, consulta e console em coluna; cartão Cloud ao lado, ativo ao escolher o console', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mock(page, { draftStep: 2, setup: { psn: true } });
   await page.route(`**/api/owner/consoles/${CONSOLE}/ps5-options`, (route) =>
@@ -23,14 +23,18 @@ test('A2/A3: rota, consulta e console lado a lado; cartão Cloud aparece ao esco
   await open(page);
   await expect(page.getByText('Vincule a conta e conclua o login Sony antes de escolher')).toHaveCount(0);
   const card = page.getByRole('region', { name: 'Estado do vínculo Cloud do PS5' });
-  await expect(card).toHaveCount(0);
+  // Card 525: o cartão fica sempre no layout, desabilitado até escolher o console.
+  await expect(card).toBeVisible();
+  await expect(page.locator('.owner-conn-cloud')).toHaveAttribute('aria-disabled', 'true');
   const query = page.getByRole('button', { name: 'Consultar consoles PS5' });
   await query.click();
   const select = page.getByRole('combobox', { name: /Console PS5 da conta/ });
   await select.selectOption('o1');
   await expect(card).toContainText('é o mesmo console escolhido acima');
-  const route = await page.getByRole('combobox', { name: /Rota de rede/ }).boundingBox();
-  for (const box of [await query.boundingBox(), await select.boundingBox()]) expect(Math.abs(box!.y - route!.y)).toBeLessThan(8);
+  const [route, search, choice] = [await page.getByLabel('Rota de rede', { exact: false }).boundingBox(), await query.boundingBox(), await select.boundingBox()];
+  expect(search!.y).toBeGreaterThan(route!.y);
+  expect(choice!.y).toBeGreaterThan(search!.y);
+  expect((await card.boundingBox())!.x).toBeGreaterThan(search!.x + search!.width);
   const keep = await page.getByRole('spinbutton', { name: /Manter ligado/ }).boundingBox();
   const standby = await page.getByRole('switch', { name: /Colocar o console em repouso/ }).boundingBox();
   expect(Math.abs((standby!.y + standby!.height / 2) - (keep!.y + keep!.height / 2))).toBeLessThan(16);

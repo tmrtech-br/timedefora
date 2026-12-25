@@ -143,7 +143,7 @@ test('perfil preserva o erro de termos e oferece reaceite após POST negado', as
     react: harness.react, '@/components/ui': { Alert: component, Field: component, Loading: component, FieldHelp: component },
     '@/components/ConsoleProfileStatus': { default: component },
     '@/lib/api': { ApiError, post: async () => { throw new ApiError(); } },
-    '@/lib/hooks': { useApi: () => ({ data: { profile, version: 1 } }) },
+    '@/lib/hooks': { useApi: () => ({ data: { profile, version: 1, requirement_enabled: true } }) },
     '@/lib/consoleProfile': load('lib/consoleProfile.ts'), '@/components/consoleProfile.module.css': { default: {} },
     './OwnerActionRecovery': recovery,
     './ProfileTutorial': { default: () => null, ProfileLocked: () => null },
@@ -224,7 +224,7 @@ test('descoberta integrada oferece reaceite mesmo sem PS5 selecionado, em ambas 
     const props = { scope: 'owner', platform: 'PS5', consoleId: 'console', accountId: 'account',
       value: { agent_id: 'agent', network_route: 'internet_psn' }, set() {}, onSelect() {}, onSelectCloud() {} };
     const tree = harness.render(Component, props);
-    findElement(tree, (el) => el.type === 'button' && el.props.children === 'Consultar consoles PS5').props.onClick();
+    findElement(tree, (el) => el.type === 'button' && [el.props.children].flat().includes(' Consultar consoles PS5')).props.onClick();
     await new Promise(setImmediate);
     const html = renderToStaticMarkup(harness.render(Component, props));
     assert.match(html, /Aceite a versão vigente/);
