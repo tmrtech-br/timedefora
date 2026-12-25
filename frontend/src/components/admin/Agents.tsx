@@ -180,9 +180,9 @@ function AgentCloudOrphans({ agentId, isSimulated }: { agentId: string; isSimula
           Inspeciona vínculos Cloud órfãos no banco e entradas legadas em <code>config.json</code>. Nenhuma entrada é removida sem confirmação explícita.
         </p>
         <div>
-          <button type="button" className="btn sm" disabled={loading || busy} onClick={() => void inspect()}>
-            {loading ? 'Inspecionando…' : 'Inspecionar entradas órfãs'}
-          </button>
+          <BusyButton className="btn sm" busy={loading} busyLabel="Inspecionando…" disabled={loading || busy} onClick={() => void inspect()}>
+            Inspecionar entradas órfãs
+          </BusyButton>
         </div>
         {okMsg && <Alert inline kind="ok">{okMsg}</Alert>}
         {error && <Alert inline kind="error">{error}</Alert>}

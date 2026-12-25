@@ -16,7 +16,7 @@ let pressed = '';
  * `compact` é para botão só com ícone: o giro troca o ícone e o texto fica para leitor de tela.
  */
 export function BusyButton({ busy, busyLabel, compact = false, shared = false, children, disabled, type = 'button', onClick, ...props }:
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; busyLabel: string; compact?: boolean; shared?: boolean }) {
+  React.ComponentPropsWithRef<'button'> & { busy: boolean; busyLabel: string; compact?: boolean; shared?: boolean }) {
   const id = useId();
   const mine = busy && (!shared || pressed === id);
   const { visible, slow } = useBusy(mine);

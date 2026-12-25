@@ -102,13 +102,13 @@ function Perfil() {
             <button type="button" className={styles.avatarButton} aria-label="Trocar avatar" aria-busy={uploadingAvatar || removingAvatar || undefined} disabled={uploadingAvatar || removingAvatar} onClick={() => avatarInput.current?.click()}>
               <UserAvatar src={me.avatar_url} username={me.username} fullName={me.full_name} />
             </button>
-            <button type="button" className={`btn sm ${styles.removeAvatar}`} disabled={uploadingAvatar || removingAvatar} onClick={() => avatarInput.current?.click()}>
-              {uploadingAvatar ? 'Enviando…' : 'Trocar foto'}
-            </button>
+            <BusyButton className={`btn sm ${styles.removeAvatar}`} busy={uploadingAvatar} busyLabel="Enviando…" disabled={uploadingAvatar || removingAvatar} onClick={() => avatarInput.current?.click()}>
+              Trocar foto
+            </BusyButton>
             {me.avatar_url && (
-              <button type="button" className={`btn sm ${styles.removeAvatar}`} aria-busy={removingAvatar || undefined} disabled={uploadingAvatar || removingAvatar} onClick={() => void removeAvatar()}>
-                {removingAvatar ? 'Removendo…' : 'Remover foto'}
-              </button>
+              <BusyButton className={`btn sm ${styles.removeAvatar}`} busy={removingAvatar} busyLabel="Removendo…" disabled={uploadingAvatar || removingAvatar} onClick={() => void removeAvatar()}>
+                Remover foto
+              </BusyButton>
             )}
           </div>
           <input ref={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {

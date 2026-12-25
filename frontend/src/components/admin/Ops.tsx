@@ -168,6 +168,7 @@ function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label
     }
   }, [busy]);
   const analyze = async () => {
+    if (busy) return;
     restoreFocus.current = document.activeElement === analyzeBtn.current;
     setBusy(true); setError('');
     try {
@@ -198,8 +199,8 @@ function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label
           )) : <p className="ai-analysis-text muted">A análise não retornou observações.</p>}
         </div>
       </>}
-      <div className="ai-analysis-actions"><button ref={analyzeBtn} type="button" className="btn primary btn-wrap" disabled={busy || (!saved.data && !saved.error)} aria-busy={busy} onClick={analyze}>
-        {busy ? 'Analisando…' : current ? 'Analisar de novo' : 'Analisar agora'}</button></div>
+      <div className="ai-analysis-actions"><BusyButton ref={analyzeBtn} className="btn primary btn-wrap" busy={busy} busyLabel="Analisando…" aria-disabled={busy} disabled={!saved.data && !saved.error} onClick={analyze}>
+        {current ? 'Analisar de novo' : 'Analisar agora'}</BusyButton></div>
     </div>
   </Modal>;
 }

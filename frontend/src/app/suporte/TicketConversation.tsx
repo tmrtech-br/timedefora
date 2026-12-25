@@ -169,7 +169,7 @@ export default function TicketConversation({ id, audit = false, panel, hidden = 
       </> : (
         <form className="stack" onSubmit={send}>
           <Field label={history ? 'Adicionar mensagem ao histórico' : 'Responder'} error={err || undefined}><textarea maxLength={5000} rows={3} value={body} onChange={(e) => { setBody(e.target.value); setErr(''); }} /></Field>
-          {audit && <div><button type="button" className="btn sm" disabled={drafting || sending} onClick={() => void suggest()}>{drafting ? 'Gerando rascunho…' : 'Sugerir resposta (IA)'}</button>
+          {audit && <div><BusyButton className="btn sm" busy={drafting} busyLabel="Gerando rascunho…" disabled={drafting || sending} onClick={() => void suggest()}>Sugerir resposta (IA)</BusyButton>
             <span className="small muted"> A IA só sugere; revise antes de enviar.</span></div>}
           {attachmentsEnabled && remainingSlots > 0 && (
             <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
