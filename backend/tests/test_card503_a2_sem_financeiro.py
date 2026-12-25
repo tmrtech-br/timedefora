@@ -1,6 +1,7 @@
 """Card 503 (A2): sem o Financeiro, admin e operador não recebem valor nenhum; superadmin (sempre) e admin com Financeiro recebem."""
 import json
 import re
+from urllib.parse import quote
 
 from psycopg.types.json import Jsonb
 
@@ -85,8 +86,8 @@ def test_telas_so_de_dinheiro(world):
     assert hidden.post('/admin/payment-lab/simulations', json=body).status_code == 403
     assert hidden.delete('/admin/payment-lab/simulations').status_code == 403
     assert hidden.post('/admin/owner-payouts/00000000-0000-0000-0000-000000000000/mark-paid', json={}).status_code == 403
-    for path in ('/admin/payments', '/admin/reports/summary', '/admin/refunds', '/admin/streamers',
-                 '/admin/cancellation-requests'):
+    for path in ('/admin/payments', '/admin/reports/summary?date_from=2026-12-01&date_to=2026-12-31',
+                 '/admin/refunds', '/admin/streamers', '/admin/cancellation-requests'):
         assert hidden.get(path).status_code == 403, path
         assert super_sem.get(path).status_code == 200, path
 
@@ -243,3 +244,20 @@ def test_pendencias_conta_pagamento_sem_financeiro(world, freeze):
 
     for api in (admin_sem, admin_com, operator):
         assert api.get(path).status_code == 403
+
+
+def test_popup_alerts_superadmin_com_menu_negado(world, freeze):
+    freeze(at(2, 8))
+    since = quote(at(2, 7, 55).isoformat())
+    with tx() as conn:
+        insert(conn, 'service_incidents', {'console_id': world['console']['id'], 'kind': 'other',
+                                           'description': 'Incidente popup', 'created_at': at(2, 8)})
+    super_sem, super_user = admin_api(username='super_popup_sem', role='superadmin')
+    admin_sem, admin_user = admin_api(username='admin_popup_sem', role='admin')
+    with tx() as conn:
+        for uid in (super_user['id'], admin_user['id']):
+            insert(conn, 'user_permissions', {'user_id': uid, 'overrides': Jsonb({'menu:sessoes': False})})
+    s_res = super_sem.get(f'/admin/popup-alerts?since={since}')
+    a_res = admin_sem.get(f'/admin/popup-alerts?since={since}')
+    assert s_res.status_code == 200 and any(i['kind'] == 'incident' for i in s_res.json()['items'])
+    assert a_res.status_code == 200 and not any(i['kind'] == 'incident' for i in a_res.json()['items'])

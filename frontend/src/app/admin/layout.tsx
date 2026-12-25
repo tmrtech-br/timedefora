@@ -70,7 +70,7 @@ function Guard({ children }: { children: React.ReactNode }) {
   const isSuper = Boolean(me?.roles.includes('superadmin'));
   const rank = me ? Math.max(0, ...me.roles.map((r) => RANK[r] ?? 0)) : 0;
   const overrides = me?.permission_overrides ?? {};
-  const canSeeAlerts = staffOk && (isSuper || (rank >= RANK.admin && overrides['level:admin'] !== false));
+  const canSeeAlerts = staffOk && rank >= RANK.admin && overrides['level:admin'] !== false;
   const canSeeApprovals = canSeeAlerts && (isSuper || overrides['menu:aprovacoes'] !== false);
   const {
     data: reviewData,
@@ -109,7 +109,8 @@ function Guard({ children }: { children: React.ReactNode }) {
   if (me!.admin_mfa_required !== false && !me!.mfa_enabled) return <Alert inline kind="warn"><span>Ative a autenticação em dois fatores em <Link className="link-purple" href="/configuracoes">Configurações</Link> para acessar o painel.</span></Alert>;
   if (me!.admin_mfa_required !== false && !me!.mfa_verified) return <Alert inline kind="warn"><span>Confirme o segundo fator: <Link className="link-purple" href={`/mfa?proximo=${path}`}>verificar código</Link>.</span></Alert>;
   const sections = SECTIONS.filter(([section, , minimum]) =>
-    isSuper || ((seesMoney || !MONEY_ONLY.includes(section)) && rank >= RANK[minimum] && overrides[`level:${minimum}`] !== false && overrides[`menu:${MENU_KEY[section] || section || 'overview'}`] !== false));
+    (isSuper || ((seesMoney || !MONEY_ONLY.includes(section)) && overrides[`menu:${MENU_KEY[section] || section || 'overview'}`] !== false))
+    && rank >= RANK[minimum] && overrides[`level:${minimum}`] !== false);
   const current = path.split('/')[2] ?? '';
   const denied = SECTIONS.some(([section]) => section === current) && !sections.some(([section]) => section === current);
   const hasReviewError = isApprovalsPage ? syncError : !!reviewError;
