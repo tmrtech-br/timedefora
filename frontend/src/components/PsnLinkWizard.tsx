@@ -77,6 +77,8 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
   const sonyDone = steps[0].status === 'done';
   const disabledAccount = account.status === 'disabled' && scope === 'owner';
   const needsAgent = scope === 'admin' && !account.agent_id;
+  // Card 526: login/start não muda o estado da conta; refazer em conta testada precisa abrir o passo a passo mesmo assim.
+  const showLogin = !sonyDone || Boolean(loginUrl) || expired;
 
   async function run(label: string, task: () => Promise<Feedback | void>) {
     setBusy(label); setFeedback(undefined);
@@ -178,7 +180,7 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
         {needsAgent && <p className={`${styles.feedback} ${styles.locked}`}><Lock size={16} aria-hidden="true" /> Associe um agente Windows à conta para vincular o login Sony.</p>}
         {disabledAccount && <p className={`${styles.feedback} ${styles.locked}`}><Lock size={16} aria-hidden="true" /> Esta conta está desativada. Para voltar a usá-la, é preciso reativar a conta.</p>}
         <LinkVideoGuide key="sony" guideKey="sony" />
-        {sonyDone ? <>
+        {!showLogin ? <>
           <p className={`${styles.feedback} ${styles.ok}`} role="status"><CheckCircle2 size={18} aria-hidden="true" />
             <span>Conta Sony vinculada e testada{account.online_id ? <>: <b>{account.online_id}</b></> : ''}. Se a Sony pedir um novo login, refaça o vínculo abaixo.</span></p>
           <div className={styles.actions}>
