@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const ts = require('typescript');
 
 function harness(hasPassword, failSave = false, component = 'PayoutForm') {
-  const file = component === 'PayoutForm' ? 'OwnerInventory' : 'PasswordForm';
+  const file = component === 'PayoutForm' ? 'owner/PayoutForm' : 'PasswordForm';
   const source = fs.readFileSync(require('node:path').join(__dirname, `../src/components/${file}.tsx`), 'utf8');
   const states = [];
   let cursor = 0;

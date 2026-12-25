@@ -1,4 +1,5 @@
 'use client';
+import PixDialog from '@/components/owner/PixDialog';
 import { useEffect, useState } from 'react';
 import { CheckCircle2, CircleDashed, Download, Gauge, RefreshCw, Rocket, Send, ShieldCheck, Upload, Wifi, XCircle } from 'lucide-react';
 import { CONSOLE_TESTS, ProgressModal } from '@/components/admin/ProgressModal';
@@ -409,6 +410,8 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   // Repasses são por Pix: conta bancária não libera a publicação (o servidor recusa com `pix_required`).
   const payout = useApi<{ kind: 'pix' | 'bank' }>(phase === 'publish' ? '/owner/payout-destination' : null, 15000);
   const hasPix = payout.data?.kind === 'pix';
+  // A janela fica no painel: uma falha na atualização periódica não a fecha com o formulário preenchido.
+  const [pixOpen, setPixOpen] = useState(false);
   const conn = useApi<{ current: ConnectionSettings | null; pending: ConnectionSettings | null }>(
     phase !== 'publish' ? `/owner/consoles/${consoleId}/connection-settings` : null, 15000);
   const { run, msg, busy } = useAction();
@@ -494,7 +497,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
           <div className="row">
             <BusyButton className="btn primary" busy={sending === 'unsent'} busyLabel="Enviando…" disabled={busy || !hasPix || r.in_use} onClick={() => void sendAndUnpublish()}>
               <Send size={16} aria-hidden /> Tirar do ar e enviar para aprovação</BusyButton>
-            {!payout.loading && !payout.error && !hasPix && <a className="btn" href="#recebimento">Cadastrar Pix</a>}
+            {!payout.loading && !payout.error && !hasPix && <button type="button" className="btn" onClick={() => setPixOpen(true)}>Cadastrar Pix</button>}
           </div>
         </div>
       </Alert>}
@@ -545,6 +548,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
                 : 'Confirme o vínculo Cloud do PS5 na aba Conexão e transmissão.' }]
           : []),
       ]} />}
+      {pixOpen && <PixDialog onClose={() => setPixOpen(false)} onSaved={() => void payout.reload()} />}
       {payout.error && <Alert inline kind="error">{payout.error.message}</Alert>}
       {cloudBanner && (
         <Alert inline kind="warn">
@@ -589,7 +593,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         <Alert inline kind="warn">
           <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <span><b>Cadastre sua chave Pix para publicar.</b> Os repasses são feitos por Pix{payout.data?.kind === 'bank' ? '; a conta bancária cadastrada não libera a publicação' : ''}.</span>
-            <a className="btn sm primary" href="#recebimento">Cadastrar Pix</a>
+            <button type="button" className="btn sm primary" onClick={() => setPixOpen(true)}>Cadastrar Pix</button>
           </div>
         </Alert>
       )}

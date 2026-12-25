@@ -76,6 +76,7 @@ function renderOwnerReviewPanel(payoutData) {
 
 function renderPayments(destinationData) {
   const source = fs.readFileSync(path.join(__dirname, '../src/components/OwnerInventory.tsx'), 'utf8');
+  const formSource = fs.readFileSync(path.join(__dirname, '../src/components/owner/PayoutForm.tsx'), 'utf8');
   const context = {
     exports: {},
     require(name) {
@@ -99,25 +100,31 @@ function renderPayments(destinationData) {
     },
   };
   vm.runInNewContext(
-    ts.transpileModule(source + '\nexports.Payments = Payments;\nexports.PayoutForm = PayoutForm;', {
+    ts.transpileModule(source + '\nexports.Payments = Payments;', {
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
     }).outputText,
     context,
   );
+  const formContext = { exports: {}, require: context.require };
+  vm.runInNewContext(
+    ts.transpileModule(formSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
+    formContext,
+  );
   return {
     payments: context.exports.Payments(),
-    form: context.exports.PayoutForm({ onSaved() {} }),
+    form: formContext.exports.PayoutForm({ onSaved() {} }),
   };
 }
 
-test('Publicação bloqueada sem Pix: botão desabilitado, aviso e atalho #recebimento', () => {
+test('Publicação bloqueada sem Pix: botão desabilitado, aviso e botão que abre a janela do Pix', () => {
   const tree = renderOwnerReviewPanel(null);
   const publishBtn = nodes(tree, (n) => n.type === 'button' && textOf(n).includes('Publicar para aluguel'))[0];
   assert.ok(publishBtn);
   assert.equal(publishBtn.props.disabled, true);
 
-  const link = nodes(tree, (n) => n.type === 'a' && n.props?.href === '#recebimento')[0];
-  assert.ok(link, 'deve oferecer atalho para #recebimento');
+  // Card 523: o cadastro do Pix abre numa janela, sem sair do cadastro do console.
+  const link = nodes(tree, (n) => n.type === 'button' && textOf(n) === 'Cadastrar Pix')[0];
+  assert.ok(link, 'deve oferecer o botão Cadastrar Pix');
   assert.match(textOf(link), /Cadastrar Pix/);
 
   const warn = nodes(tree, (n) => n.type === 'Alert' && n.props?.kind === 'warn')[0];
