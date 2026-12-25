@@ -8,7 +8,8 @@ import DateFilter from '@/components/DateFilter';
 import { toast } from '@/components/Toaster';
 import { ApiError, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
-import { BusyButton } from '@/components/busy/Busy';
+import { BusyButton, BusyControl } from '@/components/busy/Busy';
+import { useActing } from '@/components/busy/useActing';
 import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { useAuth } from '@/lib/auth';
 import { useSeesMoney } from '@/lib/useSeesMoney';
@@ -404,6 +405,7 @@ export function Channels() {
   const [f, setF] = useState(EMPTY);
   const [editing, setEditing] = useState<string | null>(null);
   const { run, msg } = useAction();
+  const { isActing, act } = useActing();
   const [saving, setSaving] = useState(false);
   function edit(r: R) {
     setF({ provider: String(r.provider || 'twitch'), channel_name: String(r.channel_name || ''), external_url: String(r.external_url || ''),
@@ -442,7 +444,7 @@ export function Channels() {
           return issues.length ? <div className="stack" style={{ gap: 4 }}>{shown.length > 0 && <span className="pill amber">parcial: {shown.join(', ')}</span>}
             {!shown.length && <span className="pill red">não aparece</span>}<ul className="small" style={{ margin: 0, paddingLeft: 16 }}>{issues.map((x) => <li key={x}>{x}</li>)}</ul></div>
             : <span className="pill green">sim — {shown.join(', ')}</span>; }],
-        ['Status', (r) => <select className="btn sm" value={String(r.status)} onChange={(e) => run(async () => { await patch(`/admin/channels/${r.id}`, { status: e.target.value }); ch.reload(); })}><option value="offline">offline</option><option value="live">ao vivo</option><option value="disabled">desativado</option></select>],
+        ['Status', (r) => <BusyControl busy={isActing(String(r.id))} label="Salvando…">{(working) => <select className="btn sm" value={String(r.status)} disabled={working} onChange={(e) => { const status = e.target.value; void act(String(r.id), () => run(async () => { await patch(`/admin/channels/${r.id}`, { status }); await ch.reload(); })); }}><option value="offline">offline</option><option value="live">ao vivo</option><option value="disabled">desativado</option></select>}</BusyControl>],
         ['', (r) => <DropdownActions label={`Ações do canal ${String(r.channel_name || r.external_url)}`} actions={[
           { id: 'edit', label: 'Editar', execute: () => edit(r) },
           { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/channels/${r.id}`, 'Excluir canal?', (request) => run(async () => { await request(); ch.reload(); }, 'Removido.')) },

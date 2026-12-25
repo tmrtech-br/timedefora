@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { BusyButton } from '@/components/busy/Busy';
 import { useApi } from '@/lib/hooks';
 import { Alert } from '../ui';
 import { useConfirm } from './common';
@@ -69,7 +70,7 @@ function Controls() {
       </div>
       <div className={styles.actions}>
         <button type="button" className="btn sm" disabled={busy} onClick={reload}>Atualizar</button>
-        <button type="button" className="btn sm danger" disabled={busy || !data} onClick={release}>Liberar conexões ociosas</button>
+        <BusyButton className="btn sm danger" busy={busy} busyLabel="Liberando…" disabled={busy || !data} onClick={release}>Liberar conexões ociosas</BusyButton>
       </div>
     </div>
     {data && <ul className={styles.statusRow} style={{ flexDirection: 'column', alignItems: 'flex-start', paddingLeft: 18 }}>

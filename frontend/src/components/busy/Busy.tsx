@@ -40,6 +40,22 @@ export function BusyButton({ busy, busyLabel, compact = false, shared = false, c
   </button>;
 }
 
+/**
+ * Nível 1 para controle que não é botão (chave ou lista): giro ao lado, com os mesmos tempos.
+ * O filho recebe `working` e se desabilita com ele. O lugar do giro fica reservado para a tela não pular.
+ */
+export function BusyControl({ busy, label, before = false, children }:
+  { busy: boolean; label: string; before?: boolean; children: (working: boolean) => React.ReactNode }) {
+  const { visible, slow } = useBusy(busy);
+  const working = busy || visible;
+  const slot = <span className={styles.slot} role="status">{visible && <><span className={styles.spinner} data-spinner aria-hidden="true" />
+    <span className="sr-only">{label}</span></>}</span>;
+  return <span className={styles.control} aria-busy={working || undefined} title={slow ? 'Está demorando mais que o normal.' : undefined}>
+    {before && slot}{children(working)}{!before && slot}
+    {slow && <span className={styles.late}>Demorando…</span>}
+  </span>;
+}
+
 type OverlayProps = {
   active: boolean;
   /** 2: cartão central que não bloqueia a tela. 3: bloqueio total, só para ação crítica. */
