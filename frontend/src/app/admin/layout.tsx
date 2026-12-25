@@ -176,4 +176,10 @@ function Guard({ children }: { children: React.ReactNode }) {
     </div>
   );
 }
-export default function AdminLayout({ children }: { children: React.ReactNode }) { return <RequireAuth><Guard>{children}</Guard></RequireAuth>; }
+function GuardBoundary({ children }: { children: React.ReactNode }) {
+  const { me } = useAuth();
+  return <Guard key={me?.id ?? ''}>{children}</Guard>;
+}
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  return <RequireAuth><GuardBoundary>{children}</GuardBoundary></RequireAuth>;
+}
