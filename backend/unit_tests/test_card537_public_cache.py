@@ -93,3 +93,21 @@ def test_se_a_recarga_falha_quem_esperava_nao_faz_fila():
     for t in threads:
         t.join(15)
     assert errors == ['RuntimeError'] * 10
+
+
+def test_recarga_travada_nao_segura_quem_espera(monkeypatch):
+    monkeypatch.setattr(public_cache, '_MAX_WAIT', 0.1)
+    release, started, results = threading.Event(), threading.Event(), []
+
+    def travado():
+        started.set()
+        release.wait(5)
+        return 'lento'
+
+    leader = _run(1, lambda: public_cache.cached('k', travado))
+    assert started.wait(5)
+    follower = _run(1, lambda: results.append(public_cache.cached('k', lambda: 'proprio')))
+    follower[0].join(2)
+    release.set()
+    leader[0].join(5)
+    assert results == ['proprio']

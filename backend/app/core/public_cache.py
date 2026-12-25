@@ -12,6 +12,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 _DEFAULT_TTL = 10.0
+_MAX_WAIT = 10.0
 # Só a CDN da Vercel lê este cabeçalho (ele não chega ao navegador, que continua com no-store).
 _CDN_POLICY = 'max-age=5, stale-while-revalidate=10'
 
@@ -56,7 +57,7 @@ def cached(key: Hashable, loader: Callable[[], Any], bucket: str = 'main') -> An
     if not leader:
         if hit and time.monotonic() - hit[0] < 2 * ttl:
             return hit[1]
-        gate.wait()
+        gate.wait(_MAX_WAIT)  # recarga travada não segura a thread: passado o limite, lê por conta própria
         with _lock:
             new = entries.get(key)
         # Só vale o que foi lido enquanto esperávamos.
