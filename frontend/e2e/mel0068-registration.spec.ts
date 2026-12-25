@@ -80,7 +80,7 @@ test('proprietário preserva rota antiga incompatível até conversão explícit
   await expect(page.getByRole('button', { name: 'Salvar e continuar', exact: true })).toBeDisabled();
   expect(saved).toHaveLength(0);
   await page.getByRole('button', { name: 'Usar Outra rede (PSN)' }).click();
-  await expect(page.getByLabel('Rota de rede', { exact: false })).toHaveValue('internet_psn');
+  await expect(page.getByLabel('Rota de rede', { exact: false })).toHaveValue('Outra rede (PSN)');
   await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
   await page.getByLabel('Console PS5 da conta').selectOption('opaque-a');
   await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
@@ -94,7 +94,7 @@ test('proprietário preserva Chiaki em PSN até conversão explícita', async ({
   await expect(page.getByRole('button', { name: 'Salvar e continuar', exact: true })).toBeDisabled();
   expect(saved).toHaveLength(0);
   await page.getByRole('button', { name: 'Usar Outra rede (PSN)' }).click();
-  await expect(page.getByLabel('Rota de rede', { exact: false })).toHaveValue('internet_psn');
+  await expect(page.getByLabel('Rota de rede', { exact: false })).toHaveValue('Outra rede (PSN)');
   await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
   await page.getByLabel('Console PS5 da conta').selectOption('opaque-a');
   await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
@@ -188,7 +188,7 @@ for (const owner of [false, true]) {
       await expect.poll(() => attempts.length).toBe(1);
       expect(attempts[0]).not.toHaveProperty('ps5_option_id');
     } else {
-      await expect(page.getByLabel('Rota de rede', { exact: false }).locator('option')).toHaveCount(1);
+      await expect(page.getByLabel('Rota de rede', { exact: false })).toBeDisabled();   // card 525: rota única, somente leitura
     }
     if (owner) {
       await tabs.getByRole('button', { name: 'Configurações de uso' }).click();
@@ -275,7 +275,7 @@ test('proprietário: salva e retoma rascunho sem persistir a opção PS5', async
   expect(JSON.stringify(draft)).not.toContain('opaque-a');
   await page.reload();
   await continueOwnerRegistration(page);
-  await expect(page.getByLabel('Rota de rede', { exact: false })).toHaveValue('internet_psn');
+  await expect(page.getByLabel('Rota de rede', { exact: false })).toHaveValue('Outra rede (PSN)');
   await expect(page.getByRole('button', { name: 'Salvar e continuar', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
   await expect(page.getByLabel('Console PS5 da conta')).toHaveValue('');

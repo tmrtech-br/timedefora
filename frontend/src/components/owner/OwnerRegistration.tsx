@@ -270,7 +270,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
       const state = await get<Review>(`${path}/review`);
       const ready = index === USE ? state.setup?.psn && canAdvanceStep2(state.step2, state.agent_state) : index === GAMES ? state.setup?.games : state.setup?.price;
       if (ready) advance();
-      else toast('error', index === USE ? 'Escolha a conta PSN do console, conclua o login Sony testado, o PlayStation App, a consulta do PS5 e o Perfil do console para continuar.'
+      else toast('error', index === USE ? `Escolha a conta PSN do console, conclua o login Sony testado, o PlayStation App${state.step2?.profile_required ? ', a consulta do PS5 e o Perfil do console' : ' e a consulta do PS5'} para continuar.`
         : index === GAMES ? 'Vincule pelo menos um jogo a um período para continuar.' : 'Salve o preço antes de continuar.');
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Não foi possível conferir a etapa.');
@@ -328,6 +328,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
         <div className="stack">
           <ConsoleStepHeading icon={EditorIcon} title={`${index + 1}. ${config.title}`}
             subtitle={index === DATA ? 'Gerencie as informações de identificação e operação do console.'
+              : index === CONNECTION ? 'Defina como o agente se conecta ao console e a qualidade da imagem enviada ao jogador.'
               : index === DETECT ? 'Reconheça cada jogo vinculado: o sistema abre o jogo no seu console, confirma o código e tira um print. Envie para aprovação.' : undefined} />
           {review.error && <ErrorBox error={review.error} onRetry={review.reload} />}
           {id && review.loading && step == null ? <Loading /> : <>

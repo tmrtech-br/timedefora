@@ -73,7 +73,7 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas j√° alcan√
       if (request.method() === 'PUT') { connection = true; connectionPuts += 1; }
       return reply({ current: null, pending: null });
     }
-    if (path === `${prefix}/profile`) return reply({ profile: null, version: 1, requirement_enabled: false, deadline: null, expired_at: null });
+    if (path === `${prefix}/profile`) return reply({ profile: null, version: 1, requirement_enabled: true, deadline: null, expired_at: null });
     if (path === `${prefix}/review`) return reply({ status: 'draft', setup: { connection, psn: false, games: false, price: false, availability: false },
       pending: {}, pending_windows: [], missing: ['Conclua o login Sony.'],
       step2: { account_selected: false, sony_linked: false, sony_tested: false, psapp_linked: false, ps5_queried: false, profile_filled: false, can_continue: false } });

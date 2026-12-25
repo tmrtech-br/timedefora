@@ -4,7 +4,7 @@ import { CONSOLE, mock, open } from './helpers/card504';
 
 test('B1: perfil do console mostra os dados em quadro com rótulos alinhados', async ({ page }) => {
   await mock(page, { draftStep: 1 });
-  await page.route(`**/api/owner/consoles/${CONSOLE}/profile`, (route) => route.fulfill({ json: { version: 1, requirement_enabled: false, deadline: null, expired_at: null,
+  await page.route(`**/api/owner/consoles/${CONSOLE}/profile`, (route) => route.fulfill({ json: { version: 1, requirement_enabled: true, deadline: null, expired_at: null,
     profile: { id: 'p', version: 1, display_name: 'Jogador Um', psn_online_id: 'jogador_um', state: 'proposto', is_current: true } } }));
   await open(page);
   const card = page.getByRole('region', { name: 'Perfil do console', exact: true }).locator('.owner-data');

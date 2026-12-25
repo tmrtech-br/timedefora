@@ -17,7 +17,7 @@ async function setup(page: Page, platform: 'PS5' | 'PS4') {
     if (path === '/api/owner/consoles') return route.fulfill({ json: [record] });
     if (path === '/api/owner/psn-accounts') return route.fulfill({ json: [{ id: accountId, label: 'Conta Teste', online_id: 'OnlineTeste', status: 'linked', agent_id: null }] });
     if (path === `/api/owner/consoles/${consoleId}/review`) return route.fulfill({ json: { status: 'draft', missing: [], setup: { connection: true, psn: false, games: false, price: false, availability: false }, step2: { sony_linked: true, sony_tested: true, psapp_linked: true, ps5_queried: false, account_selected: true, can_continue: false } } });
-    if (path === `/api/owner/consoles/${consoleId}/profile`) return route.fulfill({ json: { profile: null, version: 0, requirement_enabled: false, deadline: null, expired_at: null } });
+    if (path === `/api/owner/consoles/${consoleId}/profile`) return route.fulfill({ json: { profile: null, version: 0, requirement_enabled: true, deadline: null, expired_at: null } });
     return route.fulfill({ status: 200, json: [] });
   });
   await page.goto('/proprietario#cadastro');

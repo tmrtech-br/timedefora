@@ -68,6 +68,9 @@ export default function OwnerConsoleProfile({ console: c, accounts, blockReason 
     } finally { saving.current = false; setBusy(false); }
   }
 
+  // Card 525: com a exigência desligada o card não aparece. Ligada (inclusive no prazo de adequação), ou sem resposta
+  // do servidor, continua na tela: é nela que o perfil que o envio exige é preenchido.
+  if (!state.error && !state.data?.requirement_enabled) return null;
   return <section className={`card stack ${styles.panel}`} aria-label="Perfil do console">
     <h3>Perfil do console</h3>
     {state.loading && <Loading />}

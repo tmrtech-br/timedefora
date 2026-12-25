@@ -4,7 +4,7 @@ import Ps5CloudBinding from '@/components/Ps5CloudBinding';
 import { unifiedCloudFields, type CloudBindingSummary } from '@/lib/ps5Cloud';
 import { useFeaturesState } from '@/lib/features';
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Wifi } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Wifi } from 'lucide-react';
 import { Alert, Field } from '@/components/ui';
 import { put } from '@/lib/api';
 import { ps5DeviceSupportHint } from '@/lib/ps5SelectionErrors';
@@ -153,9 +153,35 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
         }}
       >{preview || undefined}</Ps5CloudBinding>
   );
+  const saveButton = <div><button type="button" className="btn primary" disabled={busy || discovering || locked || !features.data || unsupportedLegacy || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => { setLinking(true); try {
+    setDeviceCode('');
+    const body = { method: 'remote_play_native', network_route: 'internet_psn',
+      console_identifier: s.console_identifier || null, resolution: s.resolution, fps: s.fps, bitrate_kbps: s.bitrate_kbps,
+      standby_after_session: s.standby_after_session, keep_awake_minutes: s.keep_awake_minutes };
+    const payload = enabled ? nativePayload(c.platform_code, { ...body, network_route: s.network_route, internal_host: s.internal_host || null, ps5_selection_id: savedSelection }, optionId) : body;
+    Object.assign(payload, unifiedCloudFields({ optionId: cloudOptionId, confirmed: cloudConfirmed }));
+    if (enabled && data.data?.current?.version) (payload as Record<string, unknown>).expected_version = data.data.current.version;
+    // O endpoint do proprietário não aceita codec nem campos administrativos.
+    delete (payload as Record<string, unknown>).codec;
+    try {
+      await put(`/owner/consoles/${c.id}/connection-settings`, payload);
+    } catch (error) {
+      setDeviceCode(String((error as { code?: unknown })?.code ?? ''));
+      if (needsOption) selectOption('');
+      setCloudOptionId('');
+      setCloudConfirmed(false);
+      throw error;
+    }
+    setDeviceCode('');
+    setCloudOptionId('');
+    setCloudConfirmed(false);
+    data.reload(); onSaved();
+  } finally { setLinking(false); } }, 'Configuração de conexão salva.')}>{discovering ? 'Aguardando consulta PS5…' : wizard ? <>Salvar e continuar <ArrowRight size={16} aria-hidden /></> : 'Salvar conexão e transmissão'}</button></div>;
+  // Card 525: no PS5 pela internet o botão fica no fim da coluna do fluxo de conexão.
+  const inColumn = enabled && c.platform_code === 'PS5' && s.network_route === 'internet_psn';
   return <div className="card stack">
     {!wizard && <h2 style={{ margin: 0 }}>Conexão e transmissão</h2>}
-    <p className="small muted" style={{ margin: 0 }}>Defina como o agente se conecta ao console e a qualidade da imagem enviada ao jogador.</p>
+    {!wizard && <p className="small muted" style={{ margin: 0 }}>Defina como o agente se conecta ao console e a qualidade da imagem enviada ao jogador.</p>}
     {msg}
     {ps5DeviceSupportHint(deviceCode) && <Alert inline kind="warn"><span role="note">{ps5DeviceSupportHint(deviceCode)}</span></Alert>}
     {wizard && <AgentNotice consoleId={c.id} state={c.agent_state} locked={locked || !!c.approved_at} onChanged={() => { void data.reload(); }} />}
@@ -165,7 +191,8 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       accountId={accountId} optionId={optionId} onSelect={selectOption}
       cloudOptionId={cloudOptionId} onSelectCloud={setCloudOptionId} cloudConfirmed={cloudConfirmed} onConfirmCloud={setCloudConfirmed}
       onDiscoveringChange={setDiscovering}
-      renderCloudCard={(preview) => (optionId || savedSelection || hasCloudBinding) ? cloudCard(preview) : null}
+      renderCloudCard={(preview) => cloudCard(preview)}
+      footer={inColumn ? saveButton : undefined}
       disabled={locked || busy} /> : <>
     {!isPs4 && <Alert inline kind="warn">Por enquanto o aluguel pela internet (PSN) funciona só com PS4. Este console ainda não pode ser configurado.</Alert>}
     <div className="stack" style={{ gap: 6 }}>
@@ -193,30 +220,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
     </>}
     <BusyOverlay active={linking} level={3} title="Conectando console" message="Salvando a conexão do console…" stalledHref={null}
       stalledMessage="O pedido continua em andamento. Recarregue a página e confira a conexão antes de tentar de novo." />
-    <div><button className="btn primary" disabled={busy || discovering || locked || !features.data || unsupportedLegacy || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => { setLinking(true); try {
-      setDeviceCode('');
-      const body = { method: 'remote_play_native', network_route: 'internet_psn',
-        console_identifier: s.console_identifier || null, resolution: s.resolution, fps: s.fps, bitrate_kbps: s.bitrate_kbps,
-        standby_after_session: s.standby_after_session, keep_awake_minutes: s.keep_awake_minutes };
-      const payload = enabled ? nativePayload(c.platform_code, { ...body, network_route: s.network_route, internal_host: s.internal_host || null, ps5_selection_id: savedSelection }, optionId) : body;
-      Object.assign(payload, unifiedCloudFields({ optionId: cloudOptionId, confirmed: cloudConfirmed }));
-      if (enabled && data.data?.current?.version) (payload as Record<string, unknown>).expected_version = data.data.current.version;
-      // O endpoint do proprietário não aceita codec nem campos administrativos.
-      delete (payload as Record<string, unknown>).codec;
-      try {
-        await put(`/owner/consoles/${c.id}/connection-settings`, payload);
-      } catch (error) {
-        setDeviceCode(String((error as { code?: unknown })?.code ?? ''));
-        if (needsOption) selectOption('');
-        setCloudOptionId('');
-        setCloudConfirmed(false);
-        throw error;
-      }
-      setDeviceCode('');
-      setCloudOptionId('');
-      setCloudConfirmed(false);
-      data.reload(); onSaved();
-    } finally { setLinking(false); } }, 'Configuração de conexão salva.')}>{discovering ? 'Aguardando consulta PS5…' : wizard ? 'Salvar e continuar' : 'Salvar conexão e transmissão'}</button></div>
+    {!inColumn && saveButton}
     {!enabled && c.platform_code === 'PS5' && cloudCard()}
   </div>;
 }

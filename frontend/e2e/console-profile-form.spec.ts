@@ -9,7 +9,7 @@ const consoleRecord = { id: consoleId, code: 'PS4-TESTE', name: 'Console Teste',
   review_status: 'draft', pending: {}, agent_id: null, psn_account_id: accountId };
 
 async function setup(page: Page, admin = false, initial: typeof profile | null = null) {
-  const state = { profile: initial, version: initial?.version ?? 0, requirement_enabled: false, deadline: null as string | null, expired_at: null as string | null };
+  const state = { profile: initial, version: initial?.version ?? 0, requirement_enabled: !admin, deadline: null as string | null, expired_at: null as string | null };
   const proposals: Record<string, unknown>[] = [];
   const reviews: Record<string, unknown>[] = [];
   let stale = false;
@@ -105,8 +105,15 @@ test('proprietário: estados, prazo, erro recuperável e exigência desligada', 
   const mock = await setup(page, false, { ...profile, state: 'aprovado_para_teste' });
   const card = page.getByRole('region', { name: 'Perfil do console', exact: true });
   await expect(card.getByText('Aprovado para teste', { exact: true })).toBeVisible();
-  await expect(card.getByText('A exigência de perfil está desligada para este console.')).toBeVisible();
-  mock.state.requirement_enabled = true; mock.state.deadline = '2026-12-09T12:00:00Z'; mock.state.expired_at = '2026-12-10T12:00:00Z';
+  // Card 525: com a exigência desligada o card sai da tela.
+  mock.state.requirement_enabled = false;
+  await card.getByRole('button', { name: 'Recarregar perfil', exact: true }).click();
+  await expect(card).toHaveCount(0);
+  mock.state.requirement_enabled = true;
+  await page.reload();
+  await continueOwnerRegistration(page);
+  await expect(card.getByText('Aprovado para teste', { exact: true })).toBeVisible();
+  mock.state.deadline = '2026-12-09T12:00:00Z'; mock.state.expired_at = '2026-12-10T12:00:00Z';
   await card.getByRole('button', { name: 'Recarregar perfil', exact: true }).click();
   await expect(card.getByText('Expirado', { exact: true })).toBeVisible();
   await expect(card.getByText(/Prazo de adequação:/)).toBeVisible();
