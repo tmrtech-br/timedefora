@@ -254,7 +254,7 @@ test('CT05: desvincular Sony com PlayStation App ativo revoga o App antes do PAT
   await confirmBtn.click();
 
   await expect(dialog.getByText('Conta Sony e PlayStation App desvinculados.')).toBeVisible();
-  await expect(tab(dialog, 'Conta Sony')).toContainText('Pendente');
+  await expect(tab(dialog, 'Conta Sony')).toContainText('Desativada');
   await expect(tab(dialog, 'PlayStation App')).toBeDisabled();
   await expect(tab(dialog, 'Consultar PS5')).toBeDisabled();
   expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([

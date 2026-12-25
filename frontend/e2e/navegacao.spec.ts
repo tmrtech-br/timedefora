@@ -1,12 +1,133 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Route } from '@playwright/test';
 import { selectQueueMinutes, SHOTS } from './helpers';
+
+const FEATURES = {
+  sales_paused: false,
+  sales_paused_reason: '',
+  signup_enabled: true,
+  google_login_enabled: false,
+  queue_mode_enabled: true,
+  scheduled_mode_enabled: true,
+  coupons_enabled: false,
+  keyboard_mouse_enabled: false,
+  controls_menu_enabled: false,
+  public_streams_enabled: true,
+  support_tickets_enabled: true,
+  share_button_enabled: false,
+  disabled_platforms: [],
+};
+
+const PS = (code: string, name: string, family: string) => [{ code, name, family }];
+
+const GAMES = [
+  { id: 'gta', slug: 'gta-vi', title: 'GTA VI', cover_url: null, banner_url: null, short_description: 'Ação', platforms: PS('PS5', 'PlayStation 5', 'playstation'), genres: ['ação'], release_date: null, is_demo: false, status: 'available', status_label: 'Disponível', queue_size: 0, estimated_wait_minutes: null, next_start_at: null, starting_price_cents: 3000 },
+  { id: 'zelda', slug: 'zelda', title: 'Zelda', cover_url: null, banner_url: null, short_description: 'Aventura', platforms: PS('PS5', 'PlayStation 5', 'playstation'), genres: ['aventura'], release_date: null, is_demo: false, status: 'available', status_label: 'Disponível', queue_size: 0, estimated_wait_minutes: null, next_start_at: null, starting_price_cents: 3000 },
+  { id: 'gow', slug: 'god-of-war', title: 'God of War', cover_url: null, banner_url: null, short_description: 'Ação', platforms: PS('PS5', 'PlayStation 5', 'playstation'), genres: ['ação'], release_date: null, is_demo: false, status: 'available', status_label: 'Disponível', queue_size: 1, estimated_wait_minutes: null, next_start_at: null, starting_price_cents: 3000 },
+  { id: 'spider', slug: 'spider-man', title: 'Spider-Man', cover_url: null, banner_url: null, short_description: 'Ação', platforms: PS('PS5', 'PlayStation 5', 'playstation'), genres: ['ação'], release_date: null, is_demo: false, status: 'available', status_label: 'Disponível', queue_size: 0, estimated_wait_minutes: null, next_start_at: null, starting_price_cents: 3000 },
+  { id: 'forza', slug: 'forza', title: 'Forza', cover_url: null, banner_url: null, short_description: 'Corrida', platforms: PS('NSW', 'Nintendo Switch', 'nintendo'), genres: ['corrida'], release_date: null, is_demo: false, status: 'available', status_label: 'Disponível', queue_size: 0, estimated_wait_minutes: null, next_start_at: null, starting_price_cents: 3000 },
+  { id: 'fc', slug: 'ea-fc', title: 'EA FC', cover_url: null, banner_url: null, short_description: 'Esporte', platforms: PS('PS5', 'PlayStation 5', 'playstation'), genres: ['esporte'], release_date: null, is_demo: false, status: 'available', status_label: 'Disponível', queue_size: 0, estimated_wait_minutes: null, next_start_at: null, starting_price_cents: 3000 },
+];
+
+function json(route: Route, body: unknown) {
+  return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+}
+
+function homePayload() {
+  const featured = GAMES.find((game) => game.slug === 'zelda')!;
+  return {
+    demo_mode: false,
+    sales_paused: false,
+    featured: {
+      ...featured,
+      packages: [{ minutes: 10, price_cents: 3000 }, { minutes: 30, price_cents: 5000 }],
+      console: { name: 'Console', available: true, status_label: 'Livre' },
+    },
+    featured_games: GAMES,
+    live_queue: null,
+  };
+}
+
+function gameDetail(slug: string) {
+  const game = GAMES.find((item) => item.slug === slug);
+  if (!game) return null;
+  return {
+    ...game,
+    rate_cents_per_minute: 0,
+    description: `${game.title} no catálogo.`,
+    age_rating: null,
+    requirements: '',
+    min_minutes: 10,
+    max_minutes: 120,
+    packages: [{ minutes: 10, price_cents: 3000, promotion: false }, { minutes: 30, price_cents: 5000, promotion: false }],
+    availability: {
+      server_time: new Date().toISOString(),
+      notice: 'Horários estimados.',
+      consoles: [{
+        console_id: 'console',
+        console_name: 'Console de teste',
+        messages: [],
+        queue_size: game.queue_size,
+        playing_now: null,
+        current_window: null,
+        next_window: null,
+        packages: [
+          { minutes: 10, price_cents: 3000, fits: true, estimated_start_at: null, estimated_end_at: null },
+          { minutes: 30, price_cents: 5000, fits: true, estimated_start_at: null, estimated_end_at: null },
+        ],
+        queue: [],
+      }],
+    },
+    public_stream: { provider: 'external', channel_name: null, external_url: 'https://example.invalid', status: 'live' },
+    is_favorite: false,
+    commercially_licensed: true,
+    cancellation_policy: null,
+  };
+}
+
+test.beforeEach(async ({ context }) => {
+  await context.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (path === '/api/maintenance') return json(route, { state: 'off' });
+    if (path === '/api/health') return json(route, { payment_provider: 'mercadopago', payments_simulated: true });
+    if (path === '/api/features') return json(route, FEATURES);
+    if (path === '/api/me/session') return json(route, { authenticated: false });
+    if (path === '/api/catalog/home') return json(route, homePayload());
+    if (path === '/api/catalog/filters') return json(route, {
+      platforms: [
+        { code: 'PS5', name: 'PlayStation 5', family: 'playstation' },
+        { code: 'NSW', name: 'Nintendo Switch', family: 'nintendo' },
+      ],
+      genres: ['ação', 'aventura', 'corrida', 'esporte'],
+      statuses: {},
+      owners: [],
+    });
+    if (path === '/api/catalog/games') {
+      const q = (url.searchParams.get('q') || '').toLowerCase();
+      const platform = url.searchParams.get('platform') || '';
+      return json(route, GAMES.filter((game) => {
+        const text = `${game.title} ${game.genres.join(' ')}`.toLowerCase();
+        if (q && !text.includes(q)) return false;
+        if (platform && !game.platforms.some((item) => item.family === platform)) return false;
+        return true;
+      }));
+    }
+    const detail = path.match(/^\/api\/catalog\/games\/([^/]+)$/);
+    if (detail) {
+      const body = gameDetail(decodeURIComponent(detail[1]));
+      return json(route, body ?? {});
+    }
+    if (/^\/api\/catalog\/games\/[^/]+\/quote$/.test(path)) return json(route, { available: true, price_cents: 3000 });
+    return json(route, []);
+  });
+});
 
 test.describe('Página inicial e navegação', () => {
   test('home desktop apresenta marca, destaque e catálogo sem overflow', async ({ page }) => {
     await page.setViewportSize({ width: 1536, height: 864 });
-    const home = await (await page.request.get('/api/catalog/home')).json();
-    expect(home.featured?.title).toBeTruthy();
     await page.goto('/');
+    const home = await page.evaluate(async () => (await fetch('/api/catalog/home')).json());
+    expect(home.featured?.title).toBeTruthy();
     const hero = page.locator('.hero');
     await expect(hero.getByRole('heading', { level: 1 })).toHaveText('timedefora');
     await expect(hero.locator('.hero-feature')).toContainText(home.featured.title);
@@ -47,7 +168,8 @@ test.describe('Página inicial e navegação', () => {
       await page.goto('/');
       await expect(page.getByRole('heading', { name: 'timedefora' })).toBeVisible();
       await page.locator('.top-nav').getByRole('link', { name: label }).click();
-      await expect(page).toHaveURL(url, { timeout: 20_000 });
+      // A primeira compilação de /como-funciona levou 25,2 s neste dev server; 20 s encerrava antes do 200.
+      await expect(page).toHaveURL(url, { timeout: 40_000 });
     }
     await page.goto('/');
     await page.getByRole('link', { name: 'Entrar' }).click();
@@ -59,21 +181,15 @@ test.describe('Página inicial e navegação', () => {
     await page.getByRole('link', { name: 'Ver detalhes de Zelda' }).click();
     await expect(page).toHaveURL(/\/jogos\/zelda$/);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Zelda');
-    // Card 500 (C9): o botão só existe com transmissão no ar; simula uma sobre a resposta real.
-    await page.route('**/api/catalog/games/*', async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, json: { ...(await response.json()), public_stream: { provider: 'external', channel_name: null, external_url: 'https://example.com/aovivo', status: 'live' } } });
-    });
     await page.goto('/');
     await page.getByRole('link', { name: 'Assistir ao vivo' }).click();
     await expect(page).toHaveURL(/\/jogos\/[^/#]+#ao-vivo$/);
     await expect(page.locator('#ao-vivo')).toContainText('Somente espectadores');
-    await page.unroute('**/api/catalog/games/*');
     await page.goto('/');
     await page.getByRole('link', { name: 'Jogar agora' }).click();
     await expect(page).toHaveURL(/\/jogos\/[^/#]+#reservar$/);
     await expect(page.locator('#reservar')).toBeVisible();
-    const games = await (await page.request.get('/api/catalog/games')).json();
+    const games = await page.evaluate(async () => (await fetch('/api/catalog/games')).json());
     const available = games.find((game: { status: string }) => game.status === 'available');
     expect(available).toBeTruthy();
     await page.goto(`/jogos/${available.slug}#reservar`);
