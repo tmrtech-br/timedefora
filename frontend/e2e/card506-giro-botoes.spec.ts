@@ -17,7 +17,7 @@ function gate(json: unknown = {}) {
     await answered;
     await route.fulfill({ json });
   };
-  return { hold, seen, release: () => release() };
+  return { hold, seen, answered, release: () => release() };
 }
 
 const width = (button: Locator) => button.evaluate((el) => (el as HTMLElement).offsetWidth);
@@ -258,5 +258,76 @@ for (const size of [390, 820, 1440]) test.describe(`${size}px`, () => {
     await page.getByRole('dialog').getByRole('button', { name: /^Etapa 1/ }).click();
     const button = page.getByRole('button', { name: 'Refazer login Sony' });
     await spins(page, 'Gerando login…', held, () => button.click(), button);
+  });
+
+  // O pedido responde logo depois do giro aparecer; o giro fica até completar 500 ms e o botão não pode aceitar outro clique.
+  async function tail(page: Page, button: Locator, held: ReturnType<typeof gate>, answered: Locator) {
+    await page.clock.pauseAt(new Date(Date.now() + 60_000));
+    await button.evaluate((el) => (el as HTMLElement).click());
+    await page.clock.runFor(350);
+    const busy = page.locator('button[aria-busy="true"]');
+    await expect(busy.locator('[data-spinner]')).toBeVisible();
+    held.release();
+    await expect(answered).toBeVisible();
+    await expect(busy.locator('[data-spinner]')).toBeVisible();
+    await expect(busy).toHaveAttribute('aria-disabled', 'true');
+    await expect(busy).toHaveCSS('opacity', '0.5');
+    await expect(busy).toHaveCSS('cursor', 'not-allowed');
+    await busy.evaluate((el) => (el as HTMLElement).click());
+    await page.clock.runFor(1_000);
+    await expect(busy).toHaveCount(0);
+    expect(held.seen).toHaveLength(1);
+  }
+
+  test('admin: analisar não reenvia durante o giro mínimo nem no clique duplo', async ({ page }) => {
+    const held = gate({ content: 'Nova leitura.', created_at: '2026-12-12T15:30:00Z' });
+    await page.clock.install();
+    await installMockApi(page, makeUserSession(['admin', 'superadmin']), async ({ route, path, method }) => {
+      if (path === '/api/admin/incidents/ai-status') { await route.fulfill({ json: { enabled: true } }); return true; }
+      if (path === '/api/admin/incidents') { await route.fulfill({ json: [{ id: 'inc-1', kind: 'console_failure', console_name: 'PS5-01',
+        description: 'Falha', started_at: '2026-12-09T12:00:00Z', resolved_at: null, compensation: 'none' }] }); return true; }
+      if (path === '/api/admin/incidents/inc-1/ai-analysis') {
+        if (method === 'POST') await held.hold(route);
+        else await route.fulfill({ json: { analysis: null } });
+        return true;
+      }
+      return false;
+    });
+    await page.goto('/admin/sessoes');
+    await page.getByRole('button', { name: /^Ações do incidente / }).click();
+    await page.getByRole('menuitem', { name: 'Analisar com a IA' }).click();
+    const button = page.getByRole('dialog').getByRole('button', { name: 'Analisar agora' });
+    await expect(button).toBeEnabled();
+    await tail(page, button, held, page.getByText('Nova leitura.'));
+    const again = page.getByRole('dialog').getByRole('button', { name: 'Analisar de novo' });
+    await expect(again).toBeEnabled();
+    // Dois cliques no mesmo quadro, antes de a tela redesenhar.
+    await again.evaluate((el) => { (el as HTMLElement).click(); (el as HTMLElement).click(); });
+    await expect.poll(() => held.seen.length).toBe(2);
+    await page.clock.runFor(1_000);
+    expect(held.seen).toHaveLength(2);
+  });
+
+  test('sessão: tentar de novo não reenvia durante o giro mínimo', async ({ page }) => {
+    const held = gate({});
+    let joins = 0;
+    await page.clock.install();
+    await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+      if (path === '/api/reservations/next/join') {
+        if (++joins === 1) await route.fulfill({ status: 503, json: { detail: 'Falha' } });
+        else { held.seen.push(path); await held.answered; await route.fulfill({ status: 503, json: { detail: 'Falha' } }); }
+        return true;
+      }
+      if (path.startsWith('/api/sessions/')) { await route.fulfill({ json: { id: 'old', status: 'expired', game: 'Jogo', console: 'PS5', remaining_seconds: 0,
+        server_time: new Date().toISOString(), contract_ends_at: new Date().toISOString(), input_device: 'gamepad', simulated: false, metrics: null,
+        end_reason: 'time_up', continued_by: { reservation_id: 'next', session_id: 'new' } } }); return true; }
+      return false;
+    });
+    await page.goto('/jogar/old');
+    const button = page.getByRole('button', { name: 'Tentar de novo' });
+    await expect(button).toBeFocused();
+    await tail(page, button, held, page.locator('.session-over').getByText('Não foi possível continuar na próxima reserva.'));
+    await expect(button).toBeEnabled();
+    await expect(button).toBeFocused();
   });
 });

@@ -157,6 +157,8 @@ function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label
   const [error, setError] = useState('');
   const analyzeBtn = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
+  // Trava síncrona: dois cliques no mesmo quadro chegam antes de o `busy` redesenhar.
+  const inFlight = useRef(false);
   const current = fresh ?? saved.data?.analysis ?? null;
   useEffect(() => {
     if (!busy && restoreFocus.current) {
@@ -168,7 +170,8 @@ function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label
     }
   }, [busy]);
   const analyze = async () => {
-    if (busy) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     restoreFocus.current = document.activeElement === analyzeBtn.current;
     setBusy(true); setError('');
     try {
@@ -176,6 +179,7 @@ function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Não foi possível analisar agora.');
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
