@@ -9,7 +9,6 @@ import VideoQualityPanel from '@/components/VideoQualityPanel';
 import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
 import { nextCloudSelection, normalizeConsoleName, type CloudSelectionEvent, type CloudOption } from '@/lib/ps5Cloud';
-import { BusyButton } from '@/components/busy/Busy';
 
 type Values = Record<string, unknown>;
 type Option = { name: string; platform: string; remoteplay_enabled: boolean; option_id: string | null; reason?: string };
@@ -319,7 +318,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
         {value.method !== 'remote_play_native' ? routeField
           : <Field label="Rota de rede" help="Como o agente alcança o console: na mesma rede ou pela PSN."><LockedRoute /></Field>}
         <div className="stack owner-conn-query">
-          <BusyButton className="btn primary" busy={loading} busyLabel="Consultando consoles…" disabled={disabled || !accountId} onClick={() => void discover()}>
+          <BusyButton className="btn primary" busy={loading} busyLabel="Consultando consoles…" disabled={disabled || loading || !accountId} onClick={() => void discover()}>
             <Search size={18} aria-hidden /> Consultar consoles PS5</BusyButton>
           <p className="small muted">Clique para buscar os consoles na conta</p>
         </div>
