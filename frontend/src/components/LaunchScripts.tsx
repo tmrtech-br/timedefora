@@ -10,6 +10,7 @@ import { del, get, patch, post, put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
 import { BusyButton } from '@/components/busy/Busy';
+import StepWindow, { formatElapsed, type StepKind } from '@/components/steps/StepWindow';
 import { useAuth } from '@/lib/auth';
 import { canPublishDetectedGame, canStaffPublishGames, unpublishedGameNotice, unpublishedToastKey } from '@/lib/consoleMethods';
 import { toast } from '@/components/Toaster';
@@ -278,23 +279,36 @@ type JobData = { title_id?: string; title_name?: string; path?: string; tile?: n
 const PATH_LABEL: Record<string, string> = { 'perfil+menu': 'tela de boas-vindas → perfil → menu → jogo', menu: 'menu do console → jogo',
   'já aberto': 'o jogo já estava aberto', 'outro jogo fechado': 'outro jogo estava aberto: fechou e abriu o certo' };
 
-const STAGES: { id: string; label: string; match: RegExp }[] = [
-  { id: 'connect', label: 'Conectar ao console (acorda se estiver em repouso)', match: /conectando|imagem do console|procurando o console|acordando|verificando|iniciando/i },
-  { id: 'state', label: 'Ler o estado do console', match: /lendo o estado/i },
-  { id: 'profile', label: 'Tela de boas-vindas: PS e ✕ no perfil', match: /selecionando o perfil/i },
-  { id: 'menu', label: 'Procurar o jogo pelo nome no menu do console', match: /pelo nome|abrindo o jogo pelo menu|abrindo ".*"|ler o código|não é um jogo/i },
-  { id: 'confirm', label: 'Confirmar o código do jogo pelo console', match: /aguardando o console abrir|jogo aberto|já aberto|conferindo|fechando/i },
-  { id: 'evidence', label: 'Tirar o print para a equipe', match: /print/i },
+const STAGES: { id: string; label: string; match: RegExp; help: string }[] = [
+  { id: 'connect', label: 'Conectar ao console (acorda se estiver em repouso)', match: /conectando|imagem do console|procurando o console|acordando|verificando|iniciando/i, help: 'Pode demorar se o console estiver em repouso.' },
+  { id: 'state', label: 'Ler o estado do console', match: /lendo o estado/i, help: 'Vendo qual tela está aberta.' },
+  { id: 'profile', label: 'Tela de boas-vindas: PS e ✕ no perfil', match: /selecionando o perfil/i, help: 'Entrando no perfil vinculado.' },
+  { id: 'menu', label: 'Procurar o jogo pelo nome no menu do console', match: /pelo nome|abrindo o jogo pelo menu|abrindo ".*"|ler o código|não é um jogo/i, help: 'Abre os últimos jogos do menu, um por vez.' },
+  { id: 'confirm', label: 'Confirmar o código do jogo pelo console', match: /aguardando o console abrir|jogo aberto|já aberto|conferindo|fechando/i, help: 'O console informa o código do jogo aberto.' },
+  { id: 'evidence', label: 'Tirar o print para a equipe', match: /print/i, help: 'Guardando a imagem para conferência.' },
 ];
 
-/** Acompanhamento do Reconhecer/Testar no formato do diagnóstico: etapas com estado, barra de progresso, registro e resumo. */
-function OpeningProgress({ kind, title, result, log, started, busy, sending, onConfirm, onClose }: {
-  kind: 'detect' | 'test'; title: string; result: AgentResult; log: { at: string; text: string }[]; started: number; busy: boolean; sending: string;
-  onConfirm: (g: Seen) => void; onClose: () => void;
+/** Espera antes do aviso de demora (decisão do dono): 3 min na conexão (fala com o console pela PSN), 90 s nas demais. */
+const SLOW_CONNECT_MS = 180_000;
+const SLOW_STAGE_MS = 90_000;
+const STAGE_KIND: Record<string, StepKind> = { 'Concluído': 'ok', 'Não necessário': 'ok', 'Em execução': 'run', Falhou: 'fail', 'Na fila': 'wait' };
+
+type Job = { kind: 'detect' | 'test'; result: AgentResult; started: number; finished?: number; saved?: Seen; log: { at: string; text: string }[] };
+
+/** Janela do Reconhecer/Testar na mesma moldura do diagnóstico (card 519). */
+function OpeningProgress({ job, title, platform, staff, published, mayPublish, busy, sending, locked, waitSeconds, onConfirm, onRetry, onClose }: {
+  job: Job; title: string; platform: string; staff: boolean;
+  /** `undefined`: estado de publicação ainda desconhecido (não se presume nada). */
+  published?: boolean; mayPublish: boolean; busy: boolean; sending: string; locked: boolean; waitSeconds: number;
+  onConfirm: (g: Seen) => void; onRetry: () => void; onClose: () => void;
 }) {
+  const { kind, result, log, started, finished, saved } = job;
   const running = result.state === 'connecting';
+  // Salvo depois de uma falha ("É este"): a janela passa a falar só do que ficou salvo.
+  const failed = !running && !result.ok && !saved;
+  const startFailed = result.state === 'error' && log.length === 0;
   const d = result.data as JobData;
-  const seconds = Math.round((Date.now() - started) / 1000);
+  const total = formatElapsed(Math.round(((finished ?? started) - started) / 1000));
   const others = (d.seen ?? []).filter((g) => g.title_id !== d.title_id);
   const stages = STAGES.filter((s) => kind === 'detect' || s.id !== 'evidence');
   const reached = (id: string) => log.some((l) => STAGES.find((s) => s.id === id)!.match.test(l.text));
@@ -306,40 +320,68 @@ function OpeningProgress({ kind, title, result, log, started, busy, sending, onC
     if (!running && result.ok) return s.id === 'profile' && !reached('profile') ? 'Não necessário' : 'Concluído';
     if (i < lastIdx) return s.id === 'profile' && !reached('profile') ? 'Não necessário' : 'Concluído';
     if (i === lastIdx) return running ? 'Em execução' : 'Falhou';
-    return running ? 'Na fila' : '—';
+    return running ? 'Na fila' : 'Não executado';
   });
   const done = states.filter((st) => ['Concluído', 'Não necessário'].includes(st)).length;
-  const tone = (st: string) => st === 'Concluído' ? 'green' : st === 'Falhou' ? 'red' : st === 'Em execução' ? 'cyan' : '';
-  return <ModalShell title={kind === 'detect' ? `Reconhecer jogo — ${title}` : `Testar abertura — ${title}`}
-    closeLabel={running ? 'Fechar (continua no console)' : 'Fechar'} onClose={onClose}>
-    <div className="stack">
-      <p role="status">{running ? <><b>Em andamento ({seconds} s).</b> Não mexa no console nem no controle até terminar.</>
-        : result.ok ? <b>Concluído em {seconds} s.</b> : <b>Não concluído.</b>}</p>
-      <progress className="admin-diagnostic-progress" aria-label="Progresso" value={done} max={stages.length} />
-      <ul className="stack">{stages.map((s, i) => <li className="spread" key={s.id}>
-        <span>{s.label}</span><span className={`pill ${tone(states[i])}`}>{states[i]}</span></li>)}</ul>
-      {!running && !result.ok && <div className="alert error" role="alert"><div><b>Motivo:</b> {result.message}</div></div>}
-      {!running && <div className="card stack small"><strong>Resumo</strong>
-        <span>Tempo total: {seconds} s</span>
+  const current = stages[states.indexOf('Em execução')]?.id ?? '';
+  const steps = startFailed || (saved && !result.ok) ? [] : stages.map((s, i) => ({ id: s.id, label: s.label, kind: STAGE_KIND[states[i]] ?? 'skip', pill: states[i],
+    detail: states[i] === 'Em execução' ? s.help : undefined }));
+  const confirm = kind === 'detect' && !running && !saved && result.ok && Boolean(d.title_id);
+  const heading = saved ? 'Jogo reconhecido' : running ? (log.length ? 'Em andamento' : 'Iniciando…')
+    : startFailed ? 'Não foi possível iniciar' : !result.ok ? 'Não concluído'
+    : kind === 'test' ? `Abertura confirmada em ${total}` : `Concluído em ${total}`;
+  const message = saved ? 'As próximas preparações abrem e confirmam este jogo sozinhas.'
+    : running ? (!log.length ? 'Preparando o pedido para o agente.' : kind === 'test' ? 'Abrindo o jogo no console.' : 'Procurando o jogo no console.')
+    : startFailed ? 'Não foi possível iniciar. Tente de novo.' : !result.ok ? 'Não foi possível concluir. Confira o console.'
+    : confirm ? 'Confira o print antes de salvar.' : d.title_id ? 'O console informou o código esperado.' : result.message;
+  // Salvo pela equipe já vale como aprovado no servidor: o que pode faltar é publicar.
+  const pending = !staff ? 'Falta enviar para a equipe aprovar, no quadro Publicação.'
+    : published !== false ? '' : mayPublish ? 'Falta publicar o jogo no catálogo.' : 'Peça a um administrador para publicar o jogo.';
+  const success = saved ? pending
+    : !running && result.ok && kind === 'test' ? 'O jogo abre pelo menu do console.' : '';
+
+  return <StepWindow title={kind === 'detect' ? 'Reconhecer jogo' : 'Testar abertura'} heading={heading} message={message}
+    error={failed ? `Motivo: ${result.message}` : undefined}
+    warning={running ? 'Não mexa no console nem no controle até terminar.' : undefined}
+    progressLabel={kind === 'detect' ? 'Progresso do reconhecimento' : 'Progresso do teste'} done={done} total={stages.length} steps={steps}
+    hideMeter={!running && !result.ok} running={running} startedAt={started}
+    slowAfter={current === 'connect' ? SLOW_CONNECT_MS : SLOW_STAGE_MS} slowKey={current}
+    slowMessage="Está demorando mais que o normal. O processo continua mesmo se você fechar esta janela."
+    still={!running} onDismiss={running || busy ? undefined : onClose}
+    before={<>
+      <div className="spread"><strong>{title}</strong>{platform && <span className="pill">{platform}</span>}</div>
+      {success && <div className="alert ok" role="status">{success}</div>}
+      {d.screenshot && !running && !(saved && !result.ok) && <figure className="launch-evidence"><img src={`data:image/png;base64,${d.screenshot}`} alt="Tela do console com o jogo aberto" />
+        <figcaption className="small muted">Print do console — vai junto com o jogo reconhecido para a equipe conferir.</figcaption></figure>}
+      {!running && !startFailed && <div className="card stack small"><strong>Resumo</strong>
+        <span>Tempo total: {total}</span>
         {d.path && <span>Caminho: {PATH_LABEL[d.path] ?? d.path}{d.tile ? ` (ícone ${d.tile} do menu)` : ''}</span>}
-        {d.title_id && <span>Jogo confirmado pelo console: <b>{d.title_name || d.title_id}</b> ({d.title_id})</span>}
+        {saved && saved.title_id !== d.title_id ? <span>Jogo salvo: <b>{saved.title_name || saved.title_id}</b> ({saved.title_id})</span>
+          : d.title_id && <span>Jogo confirmado pelo console: <b>{d.title_name || d.title_id}</b> ({d.title_id})</span>}
         {(d.seen?.length ?? 0) > 0 && <span>Jogos abertos no caminho: {d.seen!.map((g) => `${g.title_name || g.title_id} (${g.title_id})`).join(', ')}</span>}
       </div>}
-      {d.screenshot && !running && <figure className="launch-evidence"><img src={`data:image/png;base64,${d.screenshot}`} alt="Tela do console com o jogo aberto" />
-        <figcaption className="small muted">Print do console — vai junto com o jogo reconhecido para a equipe conferir.</figcaption></figure>}
-      {kind === 'detect' && !running && d.title_id && result.ok && <div className="row">
-        <span>É este o jogo “{title}”?</span>
-        <BusyButton busy={sending === `seen:${d.title_id}`} busyLabel="Salvando…" className="btn primary sm" disabled={busy} onClick={() => onConfirm({ title_id: d.title_id!, title_name: d.title_name ?? '' })}>Sim, salvar</BusyButton>
-      </div>}
-      {kind === 'detect' && !running && others.length > 0 && <div className="stack small">
+      {confirm && <div className="card"><b>É este o jogo “{title}”?</b></div>}
+    </>}
+    after={<>
+      {kind === 'detect' && !running && !saved && others.length > 0 && <div className="card stack small">
         <span className="muted">Outros jogos abertos{result.ok ? '' : ' (nenhum com o nome cadastrado)'} — escolha se um deles é “{title}”:</span>
-        {others.map((g) => <div className="row" key={g.title_id}><span>{g.title_name || g.title_id} ({g.title_id})</span>
+        {others.map((g) => <div className="spread" key={g.title_id}><span>{g.title_name || g.title_id} ({g.title_id})</span>
           <BusyButton busy={sending === `seen:${g.title_id}`} busyLabel="Salvando…" className="btn sm" disabled={busy} onClick={() => onConfirm(g)}>É este</BusyButton></div>)}
       </div>}
-      <details className="small"><summary>Registro detalhado</summary>
-        <ol className="launch-log">{log.map((l, i) => <li key={i}><span className="muted">{l.at}</span> {l.text}</li>)}</ol></details>
-    </div>
-  </ModalShell>;
+      {failed && waitSeconds > 0 && <p className="small muted" style={{ margin: 0 }}>Aguarde {waitSeconds} s para o próximo reconhecimento</p>}
+      {log.length > 0 && <details className="small"><summary>Registro detalhado</summary>
+        <ol className="launch-log">{log.map((l, i) => <li key={i}><span className="muted">{l.at}</span> {l.text}</li>)}</ol></details>}
+    </>}
+    actions={running
+      // `detail > 1`: o segundo clique de um duplo em "Testar de novo" cairia neste botão e fecharia a janela.
+      ? <button type="button" className="btn" data-autofocus onClick={(e) => { if (e.detail < 2) onClose(); }}>Fechar (continua no console)</button>
+      : <>
+        <button type="button" className={`btn ${!failed && !confirm ? 'primary' : ''}`} data-autofocus disabled={busy} onClick={onClose}>Fechar</button>
+        {confirm && <BusyButton busy={sending === `seen:${d.title_id}`} busyLabel="Salvando…" className="btn primary" disabled={busy}
+          onClick={() => onConfirm({ title_id: d.title_id!, title_name: d.title_name ?? '' })}>Sim, salvar</BusyButton>}
+        {failed && <BusyButton busy={sending === kind} busyLabel={kind === 'detect' ? 'Reconhecendo…' : 'Testando…'} className="btn primary"
+          disabled={busy || locked} onClick={onRetry}>{startFailed ? 'Tentar de novo' : kind === 'detect' ? 'Reconhecer de novo' : 'Testar de novo'}</BusyButton>}
+      </>} />;
 }
 
 function ManualCodeHelp() {
@@ -387,9 +429,9 @@ function parseGameCodeInput(raw: string): { code: string; warning?: string } {
   return { code: upper.replace(/[^A-Z0-9_]/g, '').slice(0, 12) };
 }
 
-export function GameOpening({ base, game, agentReady, account, jobLocked, onJobStart, onJobFinish, onSaved, onAdvanced }: {
-  base: string; game: GameScript; agentReady: boolean; account: string | null;
-  jobLocked: boolean; onJobStart: () => void; onJobFinish: () => void;
+export function GameOpening({ base, game, agentReady, account, platform = '', jobLocked, waitSeconds = 0, onJobStart, onJobFinish, onSaved, onAdvanced }: {
+  base: string; game: GameScript; agentReady: boolean; account: string | null; platform?: string;
+  jobLocked: boolean; waitSeconds?: number; onJobStart: () => void; onJobFinish: () => void;
   onSaved: () => Promise<void>; onAdvanced?: () => void;
 }) {
   const staff = base.startsWith('/admin');
@@ -410,7 +452,7 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
     void loadGameStatus(game.game_id, (id) => get<{ status?: string }>(`/admin/games/${id}`)).then((st) => { if (alive && st) setFetchedStatus(st); });
     return () => { alive = false; };
   }, [showPublish, game.game_id, game.game_status]);
-  const [job, setJob] = useState<{ kind: 'detect' | 'test'; result: AgentResult; started: number; log: { at: string; text: string }[] }>();
+  const [job, setJob] = useState<Job>();
   const [code, setCode] = useState(game.title_id ?? '');
   const [codeWarning, setCodeWarning] = useState<string>();
   const [manual, setManual] = useState(false);
@@ -449,7 +491,8 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
     const text = (r.state === 'connecting' ? String((r.data as JobData).step || r.message).replace(/^"[^"]*":\s*/, '') : r.message).trim();
     const last = j.log[j.log.length - 1]?.text;
     const at = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Fortaleza' });
-    return { ...j, result: r, log: text && text !== last ? [...j.log, { at, text }] : j.log };
+    const finished = r.state === 'connecting' ? undefined : j.finished ?? Date.now();
+    return { ...j, result: r, finished, log: text && text !== last ? [...j.log, { at, text }] : j.log };
   });
   useEffect(() => {
     if (!running) return;
@@ -463,7 +506,7 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
       const r = await post<AgentResult>(`${base}/launch-scripts/${game.game_id}/${kind}`, { start: 'auto' });
       track(r);
     } catch (e) {
-      setJob((j) => j ? { ...j, result: { ok: false, message: (e as Error).message || 'Erro ao iniciar.', state: 'error', data: {} } } : j);
+      setJob((j) => j ? { ...j, finished: Date.now(), result: { ok: false, message: (e as Error).message || 'Erro ao iniciar.', state: 'error', data: {} } } : j);
       throw e;
     }
   });
@@ -475,7 +518,10 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
   }, 'Jogo publicado no catálogo.');
   const saveTitle = (g: Seen, fromDetection: boolean) => act(fromDetection ? `seen:${g.title_id}` : 'code', async () => {
     await put(`${base}/launch-scripts/${game.game_id}/title`, { title_id: g.title_id, title_name: g.title_name, from_detection: fromDetection });
-    setJob(undefined); await onSaved();
+    // A janela com o resultado fica aberta até a pessoa fechar (decisão do dono).
+    if (fromDetection && open) setJob((j) => j ? { ...j, saved: g } : j);
+    else setJob(undefined);
+    await onSaved();
     if (fromDetection && statusKnown && !gamePublished) toast('warn', unpublishedGameNotice([game.title], mayPublish) ?? '', unpublishedToastKey(base.split('/').at(-1)!));
   }, fromDetection ? 'Jogo reconhecido. As próximas preparações abrem e confirmam este jogo automaticamente.'
     : 'Código salvo. Reconheça o jogo no console para confirmar a detecção.');
@@ -516,7 +562,7 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
         até achar o que tem o nome deste jogo, e tira um print para a equipe conferir.</p>}
     {game.evidence_png && <details className="small"><summary>Print do reconhecimento</summary>
       <img className="launch-evidence-thumb" src={`data:image/png;base64,${game.evidence_png}`} alt={`Print do reconhecimento de ${game.title}`} /></details>}
-    {job && !running && !job.result.ok && <div className="alert error" role="alert"><div>{job.result.message}</div></div>}
+    {job && !running && !job.result.ok && !job.saved && <div className="alert error" role="alert"><div>{job.result.message}</div></div>}
     <div className="row">
       <BusyButton key="detect" busy={sending === 'detect'} busyLabel="Reconhecendo…" className="btn primary sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('detect')}>
         {running && job?.kind === 'detect' ? 'Reconhecendo…' : detected ? 'Reconhecer de novo' : 'Reconhecer jogo'}</BusyButton>
@@ -549,8 +595,11 @@ export function GameOpening({ base, game, agentReady, account, jobLocked, onJobS
           onClick={() => void saveTitle({ title_id: code, title_name: game.title_name ?? '' }, false)}>Salvar código</BusyButton>
       </div>}
     </div>
-    {job && open && <OpeningProgress kind={job.kind} title={game.title} result={job.result} log={job.log} started={job.started} busy={busy} sending={sending}
-      onConfirm={(g) => void saveTitle(g, true)} onClose={() => setOpen(false)} />}
+    {job && open && <OpeningProgress job={job} title={game.title} platform={platform} staff={staff}
+      published={statusKnown ? gamePublished : undefined} mayPublish={mayPublish} busy={busy} sending={sending}
+      locked={jobLocked || !agentReady} waitSeconds={waitSeconds}
+      onConfirm={(g) => void saveTitle(g, true)} onRetry={() => void start(job.kind)}
+      onClose={() => { setOpen(false); if (job.saved) setJob(undefined); }} />}
   </div>;
 }
 
@@ -707,7 +756,7 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
             aria-label={scrollable ? 'Jogos vinculados ao console' : undefined}
           >
             {d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id}
-              jobLocked={jobLocked} onJobStart={handleJobStart} onJobFinish={handleJobFinish}
+              platform={d.console.platform_code} waitSeconds={cooldownSeconds} jobLocked={jobLocked} onJobStart={handleJobStart} onJobFinish={handleJobFinish}
               onSaved={handleSaved} onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
           </div>
         </fieldset>
