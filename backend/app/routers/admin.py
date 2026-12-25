@@ -2292,7 +2292,7 @@ def coupons(p: Principal = Depends(OPERATOR)):
 
 def _require_finance(p: Principal, streamer_id) -> None:
     """Cupom de streamer gera comissão: exige também o menu Financeiro (card 499)."""
-    if streamer_id and not is_allowed(p.permissions, menu_key('financeiro')):
+    if streamer_id and not _money_visible(p):
         raise forbidden()
 
 

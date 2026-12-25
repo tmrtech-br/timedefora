@@ -78,7 +78,7 @@ def popup_alerts(since: AwareDatetime | None = Query(None), p: Principal = Depen
     if since is not None:
         since = max(min(since, now), now - LOOKBACK) - OVERLAP
         for section, queries in SOURCES.items():
-            if is_allowed(p.permissions, menu_key(section)):
+            if p.has('superadmin') or is_allowed(p.permissions, menu_key(section)):
                 parts.extend(queries)
     items = (f"""(select coalesce(jsonb_agg(x order by x."at"), '[]'::jsonb)
                   from (select * from ({' union all '.join(parts)}) u(kind, "key", "at", a, b, ref)

@@ -1,4 +1,4 @@
-"""Card 503 (A2): sem o Financeiro, admin e operador não recebem valor nenhum; com ele, admin e superadmin recebem."""
+"""Card 503 (A2): sem o Financeiro, admin e operador não recebem valor nenhum; superadmin (sempre) e admin com Financeiro recebem."""
 import json
 import re
 
@@ -48,6 +48,7 @@ def test_rotas_sem_financeiro_e_com_financeiro(world, freeze):
     player, client, rid = _cenario(world, freeze)
     cid = world['console']['id']
     hidden = _sem_financeiro('admin_sem', 'admin')
+    super_sem = _sem_financeiro('super_sem_rotas', 'superadmin')
     operator, _ = admin_api(username='operador_a2f', role='operator')
     boss, _ = admin_api(username='admin_com', role='admin')
     root, _ = admin_api(username='super_com', role='superadmin')
@@ -67,22 +68,27 @@ def test_rotas_sem_financeiro_e_com_financeiro(world, freeze):
             continue  # a visão do console não traz valor para ninguém
         assert _money(boss.get(path)), path
         assert _money(root.get(path)), path
+        assert _money(super_sem.get(path)), path
     assert _money(player.get(f'/reservations/{rid}'))  # o dono da reserva continua vendo
 
 
 def test_telas_so_de_dinheiro(world):
     hidden = _sem_financeiro('admin_sem2', 'admin')
+    super_sem = _sem_financeiro('super_sem2', 'superadmin')
     boss, _ = admin_api(username='admin_com2', role='admin')
     for path in ('/admin/owner-payouts', '/admin/owner-payouts/review', '/admin/owner-payouts/review/decisions',
                  '/admin/payment-lab/providers', '/admin/payment-lab/simulations'):
         assert hidden.get(path).status_code == 403, path
         assert boss.get(path).status_code == 200, path
+        assert super_sem.get(path).status_code == 200, path
     body = {'provider': 'mercadopago', 'method': 'pix', 'amount_cents': 1000}
     assert hidden.post('/admin/payment-lab/simulations', json=body).status_code == 403
     assert hidden.delete('/admin/payment-lab/simulations').status_code == 403
     assert hidden.post('/admin/owner-payouts/00000000-0000-0000-0000-000000000000/mark-paid', json={}).status_code == 403
-    for path in ('/admin/payments', '/admin/reports/summary', '/admin/refunds', '/admin/streamers'):
+    for path in ('/admin/payments', '/admin/reports/summary', '/admin/refunds', '/admin/streamers',
+                 '/admin/cancellation-requests'):
         assert hidden.get(path).status_code == 403, path
+        assert super_sem.get(path).status_code == 200, path
 
 
 def test_respostas_de_escrita(world):
@@ -113,22 +119,28 @@ def test_recusa_de_cupom_nao_revela_o_limite(world):
 
 def test_edicao_pendencias_visao_geral_e_demais_recusas(world, freeze):
     _, _, _ = _cenario(world, freeze)
-    hidden = _sem_financeiro('super_sem', 'superadmin')
+    hidden = _sem_financeiro('admin_sem5', 'admin')
+    super_sem = _sem_financeiro('super_sem5', 'superadmin')
     root, _ = admin_api(username='super_com5', role='superadmin')
     with tx() as conn:
         coupon = one(conn, "select id from coupons where code='A2FIN'")['id']
         conn.execute("update service_incidents set description='Cobrado R$ 9,00', resolved_at=null, started_at=%s", (at(2, 8),))
     patched = hidden.patch(f'/admin/coupons/{coupon}', json={'description': 'Ajuste'})
     assert patched.status_code == 200 and 'discount_value' not in patched.json(), patched.text
+    assert super_sem.patch(f'/admin/coupons/{coupon}', json={'description': 'Ajuste super'}).json()['discount_value'] == 500
     assert root.patch(f'/admin/coupons/{coupon}', json={'description': 'Ajuste 2'}).json()['discount_value'] == 500
     assert not _money(hidden.get('/admin/overview'))
+    assert _money(super_sem.get('/admin/overview'))
     assert _money(root.get('/admin/overview'))
     sid = '00000000-0000-0000-0000-000000000000'
     decision = {'reason': 'Conferido', 'expected_version': 1, 'idempotency_key': 'a2-decisao-1'}
     for action in ('release', 'reject'):
         assert hidden.post(f'/admin/owner-payouts/review/{sid}/{action}', json=decision).status_code == 403
+        assert super_sem.post(f'/admin/owner-payouts/review/{sid}/{action}', json=decision).status_code != 403
         assert root.post(f'/admin/owner-payouts/review/{sid}/{action}', json=decision).status_code != 403
     assert hidden.post(f'/admin/payment-lab/simulations/{sid}/actions', json={'action': 'approve'}).status_code == 403
+    assert super_sem.post(f'/admin/payment-lab/simulations/{sid}/actions', json={'action': 'approve'}).status_code != 403
+    assert super_sem.post(f'/admin/owner-payouts/{sid}/mark-paid', json={}).status_code != 403
     assert root.post(f'/admin/owner-payouts/{sid}/mark-paid', json={}).status_code != 403
 
 
@@ -143,20 +155,21 @@ def test_put_parametros_monetarios_exige_financeiro(world):
     super_com, _ = admin_api(username='super_com_put', role='superadmin')
     operator, _ = admin_api(username='op_put', role='operator')
 
-    for api in (admin_sem, super_sem, operator):
+    for api in (admin_sem, operator):
         assert api.put('/admin/settings/booking_rate_cents_per_minute', json={'value': 99, 'reason': 'teste'}).status_code == 403
         assert api.put('/admin/settings/owner_share_bps', json={'value': 4500, 'reason': 'teste'}).status_code == 403
     with tx() as conn:
         assert one(conn, "select value from global_settings where key='booking_rate_cents_per_minute'")['value'] == 50
         assert one(conn, "select value from global_settings where key='owner_share_bps'")['value'] == 3000
 
-    # Parâmetros não monetários continuam liberados para quem não abre o Financeiro.
+    # Parâmetros não monetários continuam liberados para admin sem Financeiro.
     assert admin_sem.put('/admin/settings/instagram_handle', json={'value': 'timedefora_a2', 'reason': 'teste'}).status_code == 200
-    assert super_sem.put('/admin/settings/instagram_handle', json={'value': 'timedefora_a2s', 'reason': 'teste'}).status_code == 200
 
-    # Com Financeiro: admin altera taxa geral (não a parcela crítica); superadmin altera ambos.
+    # Admin com Financeiro altera taxa geral (não a parcela crítica); superadmin (mesmo sem Financeiro) altera ambos.
     assert admin_com.put('/admin/settings/booking_rate_cents_per_minute', json={'value': 75, 'reason': 'teste'}).status_code == 200
     assert admin_com.put('/admin/settings/owner_share_bps', json={'value': 3500, 'reason': 'teste'}).status_code == 403
+    assert super_sem.put('/admin/settings/booking_rate_cents_per_minute', json={'value': 85, 'reason': 'teste'}).status_code == 200
+    assert super_sem.put('/admin/settings/owner_share_bps', json={'value': 3200, 'reason': 'teste'}).status_code == 200
     assert super_com.put('/admin/settings/booking_rate_cents_per_minute', json={'value': 80, 'reason': 'teste'}).status_code == 200
     assert super_com.put('/admin/settings/owner_share_bps', json={'value': 3500, 'reason': 'teste'}).status_code == 200
 
@@ -174,10 +187,11 @@ def test_post_incidente_e_analises_ia_sem_financeiro(world, monkeypatch):
         assert created.status_code == 201, created.text
         assert not _money(created), created.json()
         assert 'R$ •••' in created.json()['description']
-    created_com = admin_com.post('/admin/incidents', json=body)
-    assert created_com.status_code == 201, created_com.text
-    assert 'owner_approved_cents' in created_com.json() and 'R$ 19,90' in created_com.json()['description']
-    iid = created_com.json()['id']
+    for api in (admin_com, super_sem):
+        created_ok = api.post('/admin/incidents', json=body)
+        assert created_ok.status_code == 201, created_ok.text
+        assert 'owner_approved_cents' in created_ok.json() and 'R$ 19,90' in created_ok.json()['description']
+    iid = created_ok.json()['id']
 
     _liga(super_com, ai_incident_analysis_enabled=True, ai_console_review_enabled=True)
     monkeypatch.setattr(ai_chat, '_call_provider', lambda *a, **kw: 'Valor observado R$ 45,00. Recomendação: pedir ajustes.')
@@ -185,14 +199,19 @@ def test_post_incidente_e_analises_ia_sem_financeiro(world, monkeypatch):
     ai_op = operator.post(f'/admin/incidents/{iid}/ai-analysis')
     assert ai_op.status_code == 200, ai_op.text
     assert not _money(ai_op) and 'R$ •••' in ai_op.json()['content']
+    ai_admin_sem = admin_sem.post(f'/admin/incidents/{iid}/ai-analysis')
+    assert ai_admin_sem.status_code == 200, ai_admin_sem.text
+    assert not _money(ai_admin_sem) and 'R$ •••' in ai_admin_sem.json()['content']
     for api in (operator, admin_sem):
         got = api.get(f'/admin/incidents/{iid}/ai-analysis')
         assert got.status_code == 200, got.text
         assert not _money(got) and 'R$ •••' in got.json()['analysis']['content']
-    got_com = admin_com.get(f'/admin/incidents/{iid}/ai-analysis')
-    assert got_com.status_code == 200 and 'R$ 45,00' in got_com.json()['analysis']['content']
-    ai_com = super_com.post(f'/admin/incidents/{iid}/ai-analysis')
-    assert ai_com.status_code == 200 and 'R$ 45,00' in ai_com.json()['content']
+    for api in (admin_com, super_sem):
+        got_ok = api.get(f'/admin/incidents/{iid}/ai-analysis')
+        assert got_ok.status_code == 200 and 'R$ 45,00' in got_ok.json()['analysis']['content']
+    for api in (super_sem, super_com):
+        ai_ok = api.post(f'/admin/incidents/{iid}/ai-analysis')
+        assert ai_ok.status_code == 200 and 'R$ 45,00' in ai_ok.json()['content']
 
     owner = make_user('dono_a2_ia', roles=('client', 'owner'))
     cid = world['console']['id']
@@ -200,32 +219,27 @@ def test_post_incidente_e_analises_ia_sem_financeiro(world, monkeypatch):
         conn.execute('update consoles set owner_user_id=%s, owner_review_status=%s, owner_pending=%s::jsonb where id=%s',
                      (owner['id'], 'submitted', json.dumps({'rate': {'rate_unit': 'minute', 'rate_cents': 321,
                                                                      'min_minutes': 10, 'max_minutes': 60}}), cid))
-    rev_sem = super_sem.post(f'/admin/owner-reviews/{cid}/ai-review')
-    assert rev_sem.status_code == 201, rev_sem.text
-    assert not _money(rev_sem) and 'R$ •••' in rev_sem.json()['content']
-    rev_com = super_com.post(f'/admin/owner-reviews/{cid}/ai-review')
-    assert rev_com.status_code == 201 and 'R$ 45,00' in rev_com.json()['content']
+    for api in (super_sem, super_com):
+        rev = api.post(f'/admin/owner-reviews/{cid}/ai-review')
+        assert rev.status_code == 201 and 'R$ 45,00' in rev.json()['content']
 
 
 def test_pendencias_conta_pagamento_sem_financeiro(world, freeze):
     _pendencias(world, freeze)
     super_sem = _sem_financeiro('super_sem_pend', 'superadmin')
     super_com, _ = admin_api(username='super_com_pend', role='superadmin')
+    admin_sem = _sem_financeiro('admin_sem_pend', 'admin')
     admin_com, _ = admin_api(username='admin_com_pend', role='admin')
     operator, _ = admin_api(username='op_pend', role='operator')
 
     path = '/admin/settings/payment-account/pendencies'
-    hidden = super_sem.get(path)
-    assert hidden.status_code == 200, hidden.text
-    assert not _money(hidden), hidden.json()
-    hbody = hidden.json()
-    assert hbody['pending_payments'] == 1 and hbody['open_refunds'] == 1
-    assert len(hbody['items']) == 2 and all(i['reservation_code'] and 'amount_cents' not in i for i in hbody['items'])
+    for api in (super_sem, super_com):
+        res = api.get(path)
+        assert res.status_code == 200, res.text
+        assert _money(res)
+        body = res.json()
+        assert body['pending_payments'] == 1 and body['open_refunds'] == 1
+        assert len(body['items']) == 2 and all(i['reservation_code'] and i['amount_cents'] > 0 for i in body['items'])
 
-    visible = super_com.get(path)
-    assert visible.status_code == 200, visible.text
-    assert _money(visible)
-    assert all(i['amount_cents'] > 0 for i in visible.json()['items'])
-
-    assert admin_com.get(path).status_code == 403
-    assert operator.get(path).status_code == 403
+    for api in (admin_sem, admin_com, operator):
+        assert api.get(path).status_code == 403
