@@ -61,7 +61,7 @@ function renderGamePage({ adultConfirmed, confirmAdult = false, quote }) {
     if (id === '@/lib/gamePreview') return { getGamePreview: () => null };
     if (id === '@/lib/api') return { ApiError: Error };
     if (id === '@/components/ui') return { Field: ({ children }) => children, Alert: ({ children }) => children, ErrorBox: empty, Skeleton: empty, Switch: ui.Switch };
-    if (id === '@/components/busy/Busy') return { BusyOverlay: empty, BusyButton: empty };
+    if (id === '@/components/busy/Busy') return { BusyOverlay: empty, BusyButton: ({ busy, busyLabel, children, ...props }) => React.createElement('button', props, children) };
     if (id.startsWith('@/components/')) return { __esModule: true, default: empty };
     return require(id);
   }).default;

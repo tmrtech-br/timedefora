@@ -489,9 +489,9 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         <h2 style={{ margin: 0 }}>{title}</h2></div>
       <div className="row">
         {cardStatus && <StatusPill status={cardStatus} map={STATUS} />}
-        <button className="btn sm" disabled={busy} onClick={() => void run(async () => {
+        <BusyButton className="btn sm" busy={sending === 'refresh'} busyLabel="Atualizando…" disabled={busy} onClick={() => void run(() => marked('refresh', async () => {
           await Promise.all([review.reload(), diag.reload(), conn.reload(), payout.reload()]); onChange();
-        }, 'Status atualizado.')}><RefreshCw size={14} aria-hidden /> Atualizar status</button>
+        }), 'Status atualizado.')}><RefreshCw size={14} aria-hidden /> Atualizar status</BusyButton>
       </div></div>
     {msg}{review.error && <Alert inline kind="error">{review.error.message}</Alert>}
     {confirmDialog}

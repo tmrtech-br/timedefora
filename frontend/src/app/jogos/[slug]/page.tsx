@@ -423,7 +423,7 @@ export default function GamePage() {
               />
             )}
             {err && <Alert kind="error">{err}</Alert>}
-            <button className="btn primary block" disabled={Boolean(me) && (busy || !quote?.available || (me?.adult_confirmed === false && !confirmAdult))} onClick={async () => {
+            <BusyButton className="btn primary block" busy={busy} busyLabel="Reservando…" disabled={Boolean(me) && (busy || !quote?.available || (me?.adult_confirmed === false && !confirmAdult))} onClick={async () => {
               if (!me) return router.push(`/cadastrar?proximo=${encodeURIComponent(`/jogos/${g.slug}`)}`);
               if (!me.email_verified) return router.push('/verificar-email');
               if (me.adult_confirmed === false) {
@@ -443,8 +443,8 @@ export default function GamePage() {
               else if (g.cancellation_policy) setShowPolicy(true);
               else setErr('A política de agendamento está indisponível.');
             }}>
-              {busy ? 'Reservando…' : me ? 'Reservar e ir para o pagamento' : 'Entrar para reservar'}
-            </button>
+              {me ? 'Reservar e ir para o pagamento' : 'Entrar para reservar'}
+            </BusyButton>
             <p className="small dim">A reserva fica provisória por alguns minutos até o pagamento ser confirmado.</p>
             {showPolicy && g.cancellation_policy && <PolicyConsent key={g.cancellation_policy.version}
               policy={g.cancellation_policy} action="Reservar e ir para o pagamento" onClose={() => setShowPolicy(false)}

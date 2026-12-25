@@ -24,7 +24,7 @@ import { ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, minutesLabel, money, moneyWithCents, shortRange, time } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
-import { BusyOverlay } from '@/components/busy/Busy';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
   spectator?: SpectatorState;
@@ -134,9 +134,9 @@ function Room() {
             <input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
           </Field>
           {cancelError && <Alert inline kind="error">{cancelError}</Alert>}
-          <button className="btn danger" disabled={cancelling || (requestKind === 'cancellation' && reason.trim().length < 3)} onClick={cancel}>
-            {cancelling ? 'Enviando…' : requestKind === 'withdrawal' ? 'Registrar arrependimento (CDC)' : 'Solicitar cancelamento'}
-          </button>
+          <BusyButton className="btn danger" busy={cancelling} busyLabel="Enviando…" disabled={cancelling || (requestKind === 'cancellation' && reason.trim().length < 3)} onClick={cancel}>
+            {requestKind === 'withdrawal' ? 'Registrar arrependimento (CDC)' : 'Solicitar cancelamento'}
+          </BusyButton>
         </div>
         </details>
       )}
