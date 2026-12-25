@@ -245,6 +245,13 @@ test.describe('Card 535: ajustes visuais do site público (UX-03, 04, 06, 07, 08
       await expect(page.locator('#reservar')).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 
+      // UX-07: em 390px, o scrim vertical do banner (::after) é aplicado corretamente (não anulado pela regra base 90deg)
+      if (vp.width <= 560) {
+        const afterBg = await page.locator('.game-hero.has-banner').evaluate((el) => getComputedStyle(el, '::after').backgroundImage);
+        expect(afterBg).not.toContain('90deg');
+        expect(afterBg).toMatch(/linear-gradient\((?:180deg,\s*|to bottom,\s*)?rgba\(15,\s*12,\s*32,\s*0\.68\)/);
+      }
+
       // UX-07: descrição truncada sem -webkit-line-clamp (evita "....") preservando o texto integral
       const desc = page.locator('.game-hero p').first();
       await expect(desc).toBeVisible();
@@ -289,6 +296,27 @@ test.describe('Card 535: ajustes visuais do site público (UX-03, 04, 06, 07, 08
         const coupon = (await page.locator('#reservar .booking-line > .field', { hasText: 'Cupom' }).boundingBox())!;
         expect(Math.abs(coupon.x - line.x)).toBeLessThanOrEqual(1);
       }
+    });
+  }
+
+  for (const width of [1115, 1199, 1552, 1600]) {
+    test(`${width}x820: atalhos de minutos permanecem em linha única sem quebrar (RV788)`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 820 });
+      await mockPublicSite(page);
+      await page.goto('/jogos/rocket-league');
+      await expect(page.locator('#reservar')).toBeVisible();
+      const chips = await page.locator('.booking-chips > button').evaluateAll((els) =>
+        els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return { text: el.textContent?.trim(), top: r.top, left: r.left, right: r.right };
+        }),
+      );
+      expect(chips).toHaveLength(4);
+      for (let i = 0; i < chips.length - 1; i++) {
+        expect(Math.abs(chips[i + 1].top - chips[i].top)).toBeLessThanOrEqual(2);
+        expect(chips[i + 1].left - chips[i].right).toBeGreaterThanOrEqual(3.5);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     });
   }
 

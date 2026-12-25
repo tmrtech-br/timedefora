@@ -354,15 +354,15 @@ html:has(.modal-shell[open]) { overflow: hidden; }
 .game-queue-details { margin-top: 8px; display: flex; }
 .game-queue-details summary { color: var(--purple2); cursor: pointer; font-size: 0.875rem; }
 @media (max-width: 1100px) { .game-top { grid-template-columns: 1fr; } }
-@media (max-width: 560px) {
-  .game-top .game-hero { grid-template-columns: 1fr; }
-  .game-hero.has-banner::after { background: linear-gradient(180deg, rgba(15, 12, 32, .68) 0%, rgba(15, 12, 32, .88) 38%, rgba(15, 12, 32, .95) 100%); }
-}
+@media (max-width: 560px) { .game-top .game-hero { grid-template-columns: 1fr; } }
 /* Banner do jogo no fundo da área de informações, atrás do texto (escurecido para manter a leitura). */
 .game-hero.has-banner { position: relative; isolation: isolate; padding: 22px; border-radius: 16px; overflow: hidden; border: 1px solid var(--line2); }
 .game-hero.has-banner::before { content: ''; position: absolute; inset: 0; z-index: -2; background: var(--game-banner) center / cover no-repeat; }
 .game-hero.has-banner::after { content: ''; position: absolute; inset: 0; z-index: -1;
   background: linear-gradient(90deg, rgba(15, 12, 32, .74) 0%, rgba(15, 12, 32, .88) 34%, rgba(15, 12, 32, .94) 100%); }
+@media (max-width: 560px) {
+  .game-hero.has-banner::after { background: linear-gradient(180deg, rgba(15, 12, 32, .68) 0%, rgba(15, 12, 32, .88) 38%, rgba(15, 12, 32, .95) 100%); }
+}
 .game-hero.has-banner img { box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
 .player { position: relative; aspect-ratio: 16/9; border-radius: 14px; overflow: hidden; background: #050409; border: 1px solid var(--line2); display: grid; place-items: center; }
 .player iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
@@ -887,12 +887,12 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .booking-line > .field { flex: 0 0 200px; min-width: 0; margin-left: auto; }
 .booking-line > .field input { width: 100%; min-width: 0; }
 .booking-fields { border: 0; margin: 0; padding: 0; min-inline-size: 0; gap: 6px; }
-.booking-queue { flex: 1 1 566px; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }
+.booking-queue { flex: 1 1 580px; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }
 .booking-queue > .field { flex: 0 0 150px; min-width: 0; }
 .booking-queue > p { flex-basis: 100%; margin: 0; }
 /* O Cupom cresce até 260px antes de a sobra ir para o bloco da quantidade. */
 .booking-line > .booking-queue ~ .field { flex: 100 0 200px; max-width: 260px; }
-.booking-minutes { flex: 1 1 400px; min-width: 0; display: grid; grid-template-columns: 150px minmax(0, max-content); justify-content: start; align-content: start; column-gap: 6px; row-gap: 6px; }
+.booking-minutes { flex: 1 1 414px; min-width: 0; display: grid; grid-template-columns: 150px minmax(0, max-content); justify-content: start; align-content: start; column-gap: 6px; row-gap: 6px; }
 .booking-minutes > .field { display: contents; }
 .booking-minutes .field-label { grid-column: 1 / -1; grid-row: 1; font-size: 13px; }
 .booking-minutes input[type='number'] { grid-column: 1; grid-row: 2; width: 100%; min-width: 0; padding-inline: 12px 4px; }
@@ -908,7 +908,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 /* Computador com o cartão mais estreito (1440px com a coluna ao lado): tudo um pouco mais justo para seguir numa linha.
    Abaixo de 700px de cartão o Cupom desce alinhado à esquerda; os atalhos continuam com folga ao lado da quantidade. */
 @media (min-width: 761px) {
-  @container booking (max-width: 775px) {
+  @container booking (max-width: 795px) {
     .booking-queue { flex-basis: 520px; column-gap: 6px; }
     .booking-queue > .field { flex-basis: 144px; }
     .booking-minutes { flex-basis: 370px; grid-template-columns: 140px minmax(0, max-content); column-gap: 4px; }
@@ -922,11 +922,16 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
     .booking-chips > .btn { padding-inline: 1px; }
   }
   @container booking (max-width: 699px) {
-    .booking-queue { flex-basis: 488px; }
-    .booking-minutes { flex-basis: 336px; }
+    .booking-queue { flex-basis: 100%; }
+    .booking-minutes { flex-basis: 404px; }
     .booking-line > .booking-queue ~ .field { flex: 1 1 100%; max-width: none; margin-left: 0; }
     .booking-chips { gap: 6px; }
     .booking-chips > .btn { padding-inline: 8px; }
+  }
+  @container booking (max-width: 559px) {
+    .booking-minutes { flex-basis: 340px; }
+    .booking-chips { gap: 4px; }
+    .booking-chips > .btn { padding-inline: 1px; }
   }
 }
 /* Sem largura para os quatro atalhos ao lado da quantidade, eles descem para baixo dela. */
