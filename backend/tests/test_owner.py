@@ -411,6 +411,7 @@ def test_sem_teste_aprovado_recusa_deteccao_envio_e_publicacao(world, freeze):
 
     r_publish = api.post(f'/owner/consoles/{cid}/publish')
     assert r_publish.status_code == 409 and r_publish.json()['code'] == 'not_validated'
+    assert 'aba Teste de conexão com o console' in r_publish.json()['detail']
 
 
 def test_com_teste_aprovado_segue_e_alterar_conexao_invalida(world, freeze, monkeypatch):

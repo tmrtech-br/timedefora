@@ -2,7 +2,7 @@
 import { useDetectionRefresh } from '@/lib/detectionRefresh';
 import { useEffect, useRef, useState } from 'react';
 import { MINIMUM_DURATION_MESSAGE, validBookingMinutes } from '@/lib/bookingDuration.mjs';
-import { AlertTriangle, CalendarRange, Clock3, Library, Loader2, Pause, Pencil, RotateCcw, ShieldCheck, Sparkles, Tag, Timer } from 'lucide-react';
+import { AlertTriangle, CalendarRange, CirclePlus, Clock3, Info, Library, Loader2, Pause, Pencil, RotateCcw, ShieldCheck, Sparkles, Tag, Timer } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, Modal, StatusPill } from '@/components/ui';
 import { api, patch, post, put } from '@/lib/api';
 import {
@@ -308,8 +308,9 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
       }} />
     </Modal>}
     {current && games.data && <div className="card stack">
-      <div className="spread"><h2 style={{ margin: 0 }}>Jogos</h2>
-        {!locked && <NewRecord title="Cadastrar jogo" wide>{(close) => <form className="stack" onSubmit={(e) => {
+      {(() => {
+        const header = (refresh: React.ReactNode) => <div className="spread owner-games-head"><h2>Jogos</h2><div className="owner-games-actions">
+          {!locked && <NewRecord title="Cadastrar jogo" wide primary>{(close) => <form className="stack" onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
             const g = await post<{ id: string }>(`/owner/consoles/${current.id}/game-drafts`, gameRegistrationBody(gameDraft));
@@ -326,12 +327,14 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           />
           <div className="row"><BusyButton shared busy={busy} busyLabel="Cadastrando…" type="submit" className="btn primary" disabled={busy || String(gameDraft.title).trim().length < 2}>Cadastrar jogo</BusyButton>
             {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
-        </form>}</NewRecord>}</div>
-      {inventory && current && <InstalledGames inventory={inventory} consoleId={current.id} onRefreshed={() => games.reload()} />}
+        </form>}</NewRecord>}
+          {refresh}</div></div>;
+        return inventory ? <InstalledGames inventory={inventory} consoleId={current.id} onRefreshed={() => games.reload()} header={header} /> : header(null);
+      })()}
       {listed.length > 0 && <div className="owner-games-owned">
         <div className="owner-section-divider" role="separator"><span><Library size={15} aria-hidden /> Meus jogos</span></div>
         <p className="small muted" style={{ margin: 0 }}>Jogos que você cadastrou. Vincule cada um a um período abaixo para ele entrar no aluguel.</p>
-        <DataTable limit={3} rows={listed} cols={[['Jogo', (g) => g.title], ['Status', (g) => <><StatusPill status={g.status ?? 'draft'} />
+        <DataTable limit={3} rows={listed} cols={[['Jogo', (g) => g.title], ['Status', (g) => <><StatusPill status={g.status ?? 'draft'} tone={g.status === 'published' ? 'green' : undefined} />
           {g.revision_status === 'pending' && <p className="small">Alteração aguardando análise</p>}
           {g.revision_status === 'rejected' && <p className="small">Alteração recusada: {g.revision_notes}</p>}</>],
           ['', (g) => !locked && <DropdownActions label={`Ações do jogo ${g.title}`} actions={[
@@ -339,7 +342,7 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
             { id: 'delete', label: 'Excluir jogo', execute: () => deletion.remove(`/owner/consoles/${current.id}/game-drafts/${g.id}`, `Excluir o jogo ${g.title}?`,
               (request) => run(async () => { await request(); await games.reload(); }, 'Jogo excluído.'), 'Os períodos deste jogo também são removidos.') },
           ]} />]]} /></div>}
-      {!locked && <form key={winKey} className="stack" onSubmit={(e) => {
+      {!locked && <form key={winKey} className="stack owner-window-form" onSubmit={(e) => {
         e.preventDefault();
         void run(async () => {
           await post(`/owner/consoles/${current.id}/games`, { game_id: win.game_id, starts_at: fromLocalInput(win.starts_at), ends_at: fromLocalInput(win.ends_at) });
@@ -355,22 +358,22 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           <DateTimeField label="Até" help="Último momento em que o jogo pode ser usado." required value={win.ends_at} min={win.starts_at || today} onChange={(v) => setWin({ ...win, ends_at: v })} />
         </div>
         {!inventory && owned.length === 0 && <p className="small muted" style={{ margin: 0 }}>Cadastre um jogo em “Cadastrar jogo” para vincular aqui.</p>}
-        <div><BusyButton shared busy={busy} busyLabel="Adicionando…" type="submit" className="btn" disabled={busy || !inventoryReady || !win.game_id || !isLocalDateTime(win.starts_at) || !isLocalDateTime(win.ends_at) || win.ends_at <= win.starts_at}>Adicionar período do jogo</BusyButton></div>
+        <div><BusyButton shared busy={busy} busyLabel="Adicionando…" type="submit" className="btn" disabled={busy || !inventoryReady || !win.game_id || !isLocalDateTime(win.starts_at) || !isLocalDateTime(win.ends_at) || win.ends_at <= win.starts_at}><CirclePlus size={16} aria-hidden /> Adicionar período do jogo</BusyButton></div>
       </form>}
       {!wizard && !locked && current.approved_at && games.data.assignments.some((item) => item.status === 'pending_review') &&
         <div><BusyButton shared busy={busy} busyLabel="Enviando…" type="button" className="btn primary" disabled={busy} onClick={() => void run(async () => {
           await post(`/owner/consoles/${current.id}/submit`);
           onReviewChange();
         }, 'Alterações enviadas para análise.')}>Enviar alterações para análise</BusyButton></div>}
-      <DataTable limit={3} rows={games.data.assignments} empty="Nenhum período cadastrado."
+      <div className="owner-windows"><DataTable limit={3} rows={games.data.assignments} empty="Nenhum período cadastrado."
         cols={[['Jogo', (a) => a.title.replace(/ \(aguardando validação\)$/, '')], ['De', (a) => dateTime(a.starts_at)], ['Até', (a) => dateTime(a.ends_at)],
-          ['Situação', (a) => a.status === 'pending_review' ? 'Período aguardando aprovação' : a.game_status === 'draft' ? 'Jogo em revisão' : 'Período ativo'],
+          ['Situação', (a) => <span className={a.status === 'pending_review' ? 'pill amber' : 'pill'}>{a.status === 'pending_review' ? 'Período aguardando aprovação' : a.game_status === 'draft' ? 'Jogo em revisão' : 'Período ativo'}</span>],
           ['', (a) => !locked && <DropdownActions label={`Ações do período de ${a.title}`} actions={[
             { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/consoles/${current.id}/games/${a.id}`, `Excluir o período de ${a.title}?`,
               (request) => run(async () => { await request(); await games.reload(); }, 'Período excluído.'), 'Não é possível excluir um período com reservas.') },
-          ]} />]]} />
-      {games.data.assignments.length > 0 && <p className="small muted" style={{ margin: 0 }}>Depois da aprovação e dos testes, reconheça cada jogo na aba Detectar jogo
-        para o sistema abrir e confirmar o jogo sozinho a cada aluguel.</p>}
+          ]} />]]} /></div>
+      {games.data.assignments.length > 0 && <p className="small muted owner-games-note"><Info size={16} aria-hidden /><span>Depois da aprovação e dos testes, reconheça cada jogo na aba Detectar jogo
+        para o sistema abrir e confirmar o jogo sozinho a cada aluguel.</span></p>}
       {actions && <div className="owner-step-actions">{actions}</div>}
     </div>}
   </section>;

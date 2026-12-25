@@ -25,6 +25,7 @@ async function mockApprovalsRoutes(page: Page, gameChanges: unknown[]) {
     if (path === '/api/admin/owner-reviews/game-changes') return route.fulfill({ json: gameChanges });
     if (path === '/api/admin/owner-reviews') return route.fulfill({ json: [] });
     if (path === '/api/admin/owner-reviews/detections') return route.fulfill({ json: [] });
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (path === '/api/admin/agents') return route.fulfill({ json: [] });
     return route.fulfill({ json: [] });
   });
@@ -75,7 +76,8 @@ for (const width of [1280, 390]) {
   test(`mantém ordem das seções com alteração de jogo pendente em ${width}px`, async ({ page }) => {
     await mockApprovalsRoutes(page, [pendingGameChange]);
     await expectSectionOrderAndNoHorizontalScroll(page, width);
-    await expect(page.getByRole('cell', { name: 'Jogo Alterado' })).toBeVisible();
+    // Em 390px, o CSS inclui data-label ("Jogo") no nome acessível da célula; buscar o texto exato dentro da célula evita colisão com "Ações de Jogo Alterado".
+    await expect(page.getByRole('cell').getByText('Jogo Alterado', { exact: true })).toBeVisible();
   });
 
   test(`mantém ordem das seções sem alteração de jogo pendente em ${width}px`, async ({ page }) => {

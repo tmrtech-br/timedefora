@@ -26,6 +26,7 @@ test('card lista 2 alterações pendentes simuladas e não exibe botão Atualiza
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/me/session') return route.fulfill({ json: { authenticated: true, user: adminUser } });
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (path === '/api/admin/owner-reviews/game-changes') return route.fulfill({ json: changes });
     return route.fulfill({ json: [] });
   });
@@ -42,6 +43,7 @@ test('card vazio exibe mensagem padrão sem botão Atualizar alterações', asyn
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/me/session') return route.fulfill({ json: { authenticated: true, user: adminUser } });
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (path === '/api/admin/owner-reviews/game-changes') return route.fulfill({ json: [] });
     return route.fulfill({ json: [] });
   });
@@ -62,6 +64,7 @@ test('polling de 20s continua buscando a rota e atualiza a lista com a segunda r
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/me/session') return route.fulfill({ json: { authenticated: true, user: adminUser } });
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
     if (path === '/api/admin/owner-reviews/game-changes') {
       if (phase === 'empty') return route.fulfill({ json: [] });
       requestsAfterChange += 1;

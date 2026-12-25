@@ -187,7 +187,7 @@ test('selo atualiza sem recarregar ao recusar cadastro, evita requisições dupl
   expect(reviewRequests).toBe(requestsAfterLoad + 2);
 });
 
-test('selo fica visível com menu recolhido e no menu do celular', async ({ page }) => {
+test('selo fica visível com menu principal recolhido e no menu do celular', async ({ page }) => {
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
@@ -197,15 +197,69 @@ test('selo fica visível com menu recolhido e no menu do celular', async ({ page
   });
 
   await page.goto('/admin/jogos');
-  await page.getByRole('button', { name: 'Recolher menu lateral' }).click();
+  // MEL-0087 (6209f8f8) removeu o botão "Recolher menu lateral" do painel; só existe "Recolher menu principal".
+  await expect(page.getByRole('button', { name: 'Recolher menu lateral' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Recolher menu principal' }).click();
+
   const nav = page.getByRole('navigation', { name: 'Seções do painel' });
-  const collapsedLink = nav.getByRole('link', { name: 'Aprovação de consoles (1 console aguardando aprovação)' });
-  await expect(collapsedLink).toBeVisible();
-  await expect(collapsedLink).toContainText('1');
+  const groupButton = nav.getByRole('button', { name: 'Consoles (1 console aguardando aprovação)' });
+  await expect(groupButton).toBeVisible();
+  await expect(groupButton).toContainText('1');
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: /Menu:/ }).click();
-  await expect(nav.getByRole('link', { name: 'Aprovação de consoles (1 console aguardando aprovação)' })).toBeVisible();
+  await expect(groupButton).toBeVisible();
+  await expect(groupButton).toContainText('1');
+  await groupButton.click();
+  const mobileLink = nav.getByRole('link', { name: 'Aprovação de consoles (1 console aguardando aprovação)' });
+  await expect(mobileLink).toBeVisible();
+  await expect(mobileLink).toContainText('1');
+});
+
+test('selo limpa contagem sincronizada ao trocar de conta sem sair de /admin/aprovacoes', async ({ page }) => {
+  let currentUser: Record<string, unknown> = {
+    ...adminUser,
+    id: 'admin-1',
+    username: 'admin1',
+    roles: ['superadmin'],
+    maintenance_access: true,
+  };
+  let maintenanceState: 'off' | 'active' = 'off';
+  let reviews = [makeReview('1', 'submitted'), makeReview('2', 'submitted')];
+
+  await page.clock.install();
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/maintenance') return route.fulfill({ json: { state: maintenanceState } });
+    if (path === '/api/admin/owner-reviews/agent-pending') return route.fulfill({ json: { consoles: [], released_agents: 0 } });
+    if (path === '/api/me/session') return route.fulfill({ json: { authenticated: true, user: currentUser } });
+    if (path === '/api/admin/agents') return route.fulfill({ json: [{ id: 'agent', name: 'Agente' }] });
+    if (path === '/api/admin/owner-reviews') return route.fulfill({ json: reviews });
+    return route.fulfill({ json: [] });
+  });
+
+  await page.goto('/admin/aprovacoes');
+  const nav = page.getByRole('navigation', { name: 'Seções do painel' });
+  await expect(nav.getByRole('link', { name: 'Aprovação de consoles (2 consoles aguardando aprovação)' })).toBeVisible();
+
+  // Simula atualização de sessão in-place (ex.: retorno de manutenção) trocando de conta sem sair de /admin/aprovacoes.
+  maintenanceState = 'active';
+  await page.clock.fastForward(5100);
+  await expect(page.getByText('Sistema em manutenção.')).toBeVisible();
+
+  currentUser = {
+    ...adminUser,
+    id: 'admin-2',
+    username: 'admin2',
+    roles: ['admin'],
+    maintenance_access: false,
+  };
+  reviews = [];
+  maintenanceState = 'off';
+  await page.clock.fastForward(5100);
+
+  await expect(page.getByText('Papel: admin')).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Aprovação de consoles', exact: true })).toBeVisible({ timeout: 3000 });
 });
 
 test('usuário sem acesso à aprovação de consoles não faz requisição para /admin/owner-reviews', async ({ page }) => {
