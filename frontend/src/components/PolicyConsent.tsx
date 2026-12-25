@@ -50,7 +50,7 @@ export default function PolicyConsent({ policy, action, onClose, onConfirm }: {
           {s.paragraphs.map((p, j) => <p key={j}>{p}</p>)}
         </section>;
       })}
-      <p className="small muted policy-link">Versão completa em <Link className="link-purple" href="/politica-cancelamento" target="_blank">Política de cancelamento e reembolso</Link>.</p>
+      <p className="small muted policy-link">Versão completa em <Link className="link-purple" href="/politica-cancelamento" target="_blank" rel="noopener noreferrer">Política de cancelamento e reembolso</Link>.</p>
     </div>
     <footer className="policy-dialog-foot">
       {!read && <p className="small muted policy-hint"><ArrowDown size={14} aria-hidden />Role até o fim do documento para liberar o aceite.</p>}
