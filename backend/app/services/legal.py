@@ -14,6 +14,9 @@ REVISED_CONNECTION_POLICY_VERSION = 'MEL-0015-v2'
 UNRESOLVED_MARKERS = ('[PREENCHER', '[COMPLETAR', '[VALIDAR', 'MINUTA')
 _EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 _NOREPLY_RE = re.compile(r'^(?:nao[-_.]?responda|no[-_.]?reply|noreply)(?:\+.*)?@', re.I)
+_LTDA_SUFFIX_RE = re.compile(r'[\s,]+ltda\.?$', re.I)
+# Trecho "Fulano Ltda, inscrito no CPF <11 dígitos>" como foi congelado em aceites antigos.
+_CPF_LABEL_RE = re.compile(r'(?:\s+ltda\.?)?,\s*inscrit[oa] no (?:CNPJ/)?CPF (?:\D{0,3}\d){11}(?!\d)', re.I)
 
 
 def unresolved_markers(text: str | None) -> list[str]:
@@ -53,6 +56,11 @@ def document_kind(raw: str | None) -> str | None:
     if len(digits) == 14:
         return 'CNPJ'
     return None
+
+
+def redact_cpf(text: str) -> str:
+    """Card 530: tira o CPF de um texto já renderizado, só na exibição (o registro do aceite não muda)."""
+    return _CPF_LABEL_RE.sub('', text)
 
 
 def is_noreply_email(email: str | None) -> bool:
@@ -194,15 +202,13 @@ def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str
     privacy_email = str(st.get('privacy_email') or '').strip() or support_email
     dpo_contact = str(st.get('dpo_contact') or '').strip() or privacy_email
     support_fallback = 'o Suporte do site (timedefora.com.br/suporte)'
-    if doc:
-        doc_label = f', inscrito no CPF {doc}' if kind == 'CPF' else (
-            f', inscrita no CNPJ {doc}' if kind == 'CNPJ' else f', inscrita no CNPJ/CPF {doc}'
-        )
-    else:
-        doc_label = ''
+    # Card 530: documentos publicados só mostram CNPJ; CPF é dado pessoal e sem CNPJ não há "Ltda".
+    name = str(st.get('company_legal_name') or 'timedefora').strip()
+    if kind != 'CNPJ':
+        name = _LTDA_SUFFIX_RE.sub('', name)
     return {
-        '{empresa}': str(st.get('company_legal_name') or 'timedefora').strip(),
-        '{empresa_documento}': doc_label,
+        '{empresa}': name,
+        '{empresa_documento}': f', inscrita no CNPJ {doc}' if kind == 'CNPJ' else '',
         '{empresa_endereco}': (f', com endereço em {address}' if kind == 'CPF' else f', com sede em {address}') if address else '',
         '{canal_suporte}': 'Suporte do site (timedefora.com.br/suporte)',
         '{email_suporte}': support_email or support_fallback,

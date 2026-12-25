@@ -1,5 +1,6 @@
 """Rotas públicas: home/dashboard, catálogo, página do jogo, filas públicas, políticas."""
 from datetime import date, datetime
+from uuid import UUID
 import os
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -288,7 +289,7 @@ def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MI
 
 
 @router.get('/queues/console/{console_id}')
-def console_queue(console_id: str, p: Principal | None = Depends(optional_user)):
+def console_queue(console_id: UUID, p: Principal | None = Depends(optional_user)):
     with tx() as conn:
         c = one(conn, 'select id, name from consoles where id=%s and is_published', (console_id,))
         if not c:

@@ -81,7 +81,7 @@ const ADVANCED: Advanced[] = [
   { key: 'company_legal_name', kind: 'line', title: 'Nome civil ou razão social do fornecedor',
     desc: 'Identificação legal da operadora carregada automaticamente em todos os termos e na Política de Privacidade (obrigatória antes da publicação comercial).', example: 'Ex.: Razão Social Ltda. ou Nome Civil Completo' },
   { key: 'company_document', kind: 'line', optional: true, title: 'CNPJ ou CPF do fornecedor',
-    desc: 'CPF (11 dígitos) ou CNPJ (14 dígitos) da operadora carregado automaticamente nos documentos legais.', example: 'Ex.: 12.345.678/0001-90' },
+    desc: 'CPF (11 dígitos) ou CNPJ (14 dígitos) da operadora. Somente o CNPJ aparece nos documentos legais; o CPF não é exibido.', example: 'Ex.: 12.345.678/0001-90' },
   { key: 'company_address', kind: 'line', optional: true, title: 'Endereço completo do fornecedor',
     desc: 'Endereço completo da operadora carregado automaticamente nos termos e na Política de Privacidade (Decreto 7.962/2013).', example: 'Ex.: Rua Exemplo, 100, Bairro, Fortaleza/CE, CEP 60000-000' },
   { key: 'support_email', kind: 'line', optional: true, title: 'E-mail monitorado do suporte',

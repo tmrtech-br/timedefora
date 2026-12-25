@@ -414,6 +414,9 @@ section.rent-cta .rent-cta-glow { width: 220px; height: 220px; }
 .rent .rent-final .rent-final-risk { display: flex; align-items: flex-start; justify-content: center; gap: 8px; margin-top: 6px; font-size: 13.5px; color: #f2d6da; }
 .rent-final-risk svg { flex-shrink: 0; margin-top: 2px; color: #ff7a87; }
 .rent-final-risk a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 760px), (max-width: 960px) and (max-height: 480px) {
+  .rent-final-risk a { display: inline-flex; align-items: center; min-height: 44px; }
+}
 .rent .rent-risk { scroll-margin-top: calc(var(--header-h) + 16px); }
 
 .enroll-bar { position: sticky; top: calc(var(--header-h) + 8px); z-index: 15; display: flex; align-items: center; gap: 10px; padding: 10px 16px;

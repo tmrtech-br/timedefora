@@ -16,7 +16,7 @@ export function platformLabel(g: G) {
   return g.platforms.map((p) => PLATFORM_SHORT[p.code] || p.code).join(' · ') || '—';
 }
 
-export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?: boolean; onFavorite?: (id: string) => void | Promise<unknown> }) {
+export default function GameCard({ g, favorite, onFavorite, priceMeta }: { g: G; favorite?: boolean; onFavorite?: (id: string) => void | Promise<unknown>; priceMeta?: string | null }) {
   const [saving, setSaving] = useState(false);
   const router = useRouter();
   const features = useFeatures();
@@ -57,6 +57,7 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
             <span className="game-owner-name">{ownerLabel}</span>
           </div>
         )}
+        {priceMeta && <div className="small muted game-card-price">{priceMeta}</div>}
         <Link className="btn-card" href={`/jogos/${g.slug}`} onClick={(event) => { rememberGamePreview(g); openWithCover(event, `/jogos/${g.slug}`, (href) => router.push(href)); }} aria-label={`Ver detalhes de ${g.title}`}>Ver detalhes</Link>
       </div>
     </TiltSpotlight>
