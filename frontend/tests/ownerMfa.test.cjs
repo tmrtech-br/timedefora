@@ -37,6 +37,7 @@ test('página MFA oferece ativação e confirmação ao proprietário e mantém 
       };
       for (const name of ['AuthCard', 'CodeField', 'DigitCodeField', 'QrCode']) mocks['@/components/' + name] = { default: component };
       mocks['@/components/busy/Busy'] = { BusyButton: ({ busy, busyLabel, children, ...props }) => React.createElement('button', props, children) };
+      mocks['@/components/mfa/MfaForm'] = load('components/mfa/MfaForm.tsx', mocks);
       const page = load('app/mfa/page.tsx', mocks).default;
       const html = renderToStaticMarkup(React.createElement(page));
       assert.match(html, /conta Time de Fora/);
@@ -62,6 +63,8 @@ test('desativação avisa o proprietário sobre novos vínculos e revogações d
         '@/components/admin/common': { useConfirm: () => [() => {}, null] },
         '@/components/Toaster': {}, './settings.module.css': { default: {} },
         '@/components/owner/OwnerActionRecovery': {},
+        '@/components/busy/Busy': { BusyButton: 'button' },
+        '@/components/busy/useActing': { useActing: () => ({ isActing: () => false, act: async () => {} }) },
       };
       for (const name of ['LimitedScroll', 'RequireAuth', 'DigitCodeField', 'QrCode']) {
         mocks['@/components/' + name] = { default: component };
@@ -94,12 +97,13 @@ test('vínculo identifica o TOTP local e oferece retorno sem guardar credenciais
     assert.match(wizard.friendlyError(new ApiError(code)), /conta Time de Fora/);
   }
   const source = fs.readFileSync(path.join(__dirname, '../src/components/PsAppLinkWizard.tsx'), 'utf8');
-  assert.match(source, /\/mfa\?proximo=\$\{encodeURIComponent\(pathname\)\}/);
-  assert.match(source, /Ao voltar, abra o vínculo novamente/);
+  assert.match(source, /<OwnerActionRecovery code=\{recoveryCode\} onRecovered=/);
+  assert.match(source, /code === 'mfa_required'\) \{\s*setPassword\(''\); setNpsso\(''\);/);
+  assert.doesNotMatch(source, /href=\{`\/mfa/);
   assert.doesNotMatch(source, /(?:localStorage|sessionStorage)\.setItem/);
 });
 
-test('card 395: vínculo usa toast, leva ao /mfa e explica erros conhecidos', () => {
+test('card 395: vínculo usa toast e explica erros conhecidos', () => {
   class ApiError extends Error { constructor(code, status = 409, data = {}) { super(code); this.code = code; this.status = status; this.data = data; } }
   const wizard = load('components/PsAppLinkWizard.tsx', {
     'next/link': {}, 'next/navigation': {}, 'lucide-react': {},

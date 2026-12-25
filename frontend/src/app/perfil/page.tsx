@@ -1,5 +1,6 @@
 'use client';
 import { BusyButton } from '@/components/busy/Busy';
+import { useActing } from '@/components/busy/useActing';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { Clock, Gamepad2, Heart, Wallet } from 'lucide-react';
@@ -28,6 +29,7 @@ function Perfil() {
   const sp = useSearchParams();
   const stats = useApi<Stats>('/me/stats');
   const links = useApi<Link_[]>('/me/linked-accounts');
+  const { isActing, act } = useActing();
   const [f, setF] = useState({ full_name: '', username: '' });
   const msgSeq = useRef(1);
   const [msg, setMsg] = useState<{ id: number; k: 'ok' | 'error'; t: string } | null>(sp.get('google') === 'vinculado' ? { id: 1, k: 'ok', t: 'Conta Google vinculada.' } : sp.get('google') === 'ja_vinculado' ? { id: 1, k: 'error', t: 'Esta conta Google já está vinculada a outro usuário.' } : null);
@@ -84,7 +86,7 @@ function Perfil() {
     const name = providerNames[link.provider] ?? link.provider;
     if (!await sure({ title: `Remover a conta ${name}?`, confirm: 'Remover', danger: true, compact: true,
       message: link.provider === 'google' ? 'Você deixará de entrar com esta conta Google.' : 'O link do perfil público sairá da sua conta.' })) return;
-    await run(async () => { await del(`/me/linked-accounts/${link.id}`); links.reload(); }, 'Conta removida.');
+    await act(`link:${link.id}`, () => run(async () => { await del(`/me/linked-accounts/${link.id}`); links.reload(); }, 'Conta removida.'));
   }
   if (!me) return null;
   const changed = f.full_name.trim() !== me.full_name || f.username.trim() !== me.username;
@@ -161,7 +163,7 @@ function Perfil() {
                     <a className="link-purple" href={l.public_url} target="_blank" rel="noopener noreferrer">{l.display_name || 'Abrir perfil'}</a>
                   ) : <span>{l.provider_email || l.display_name || 'Conta vinculada'}</span>}
                 </span>
-                <button type="button" className="btn sm danger" onClick={() => void removeLink(l)}>Remover</button>
+                <BusyButton className="btn sm danger" busy={isActing(`link:${l.id}`)} busyLabel="Removendo…" onClick={() => void removeLink(l)}>Remover</BusyButton>
               </div>
             );
           })}
@@ -176,8 +178,8 @@ function Perfil() {
               <input type="url" placeholder="https://..." maxLength={500} value={profile.public_url}
                 onChange={(e) => { setProfile({ ...profile, public_url: e.target.value }); setFields((current) => ({ ...current, public_url: '' })); }} />
             </Field>
-            <button type="button" className="btn" disabled={!profile.public_url.trim()}
-              onClick={() => run(async () => { await post('/me/linked-accounts', { ...profile, public_url: profile.public_url.trim() }); setProfile({ ...profile, public_url: '' }); links.reload(); }, 'Perfil público adicionado.')}>Adicionar</button>
+            <BusyButton className="btn" busy={isActing('link-add')} busyLabel="Adicionando…" disabled={!profile.public_url.trim()}
+              onClick={() => void act('link-add', () => run(async () => { await post('/me/linked-accounts', { ...profile, public_url: profile.public_url.trim() }); setProfile({ ...profile, public_url: '' }); links.reload(); }, 'Perfil público adicionado.'))}>Adicionar</BusyButton>
           </div>
           <p className="small dim">Só o link do seu perfil público. Não pedimos login nem senha desses serviços.</p>
         </section>

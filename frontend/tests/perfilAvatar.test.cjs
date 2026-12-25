@@ -111,6 +111,7 @@ function createPerfilHarness({ fetchImpl, initialAvatarUrl = '/api/media/avatars
     '@/components/GoogleButton': { default: () => null },
     '@/components/busy/Busy': { BusyButton: ({ busy, busyLabel, children, ...props }) => jsxRuntime.jsx('button', { ...props, 'aria-busy': busy || undefined, children: busy ? busyLabel : children }) },
     '@/components/PasswordForm': { default: () => null },
+    '@/components/busy/useActing': { useActing: () => ({ isActing: () => false, act: (key, task) => task() }) },
     '@/components/AccountDeletion': { default: () => null },
     '@/components/RequireAuth': { default: ({ children }) => children },
     '@/components/UserAvatar': userAvatarMod,

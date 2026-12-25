@@ -4,6 +4,8 @@ import Link from 'next/link';
 import LimitedScroll from '@/components/LimitedScroll';
 import RequireAuth from '@/components/RequireAuth';
 import { useConfirm } from '@/components/admin/common';
+import { BusyButton } from '@/components/busy/Busy';
+import { useActing } from '@/components/busy/useActing';
 import DigitCodeField from '@/components/DigitCodeField';
 import QrCode from '@/components/QrCode';
 import { toast } from '@/components/Toaster';
@@ -51,6 +53,7 @@ function Config() {
   const sessions = useApi<Sess[]>('/me/sessions');
   const drs = useApi<DR[]>('/me/data-requests');
   const [savingPrefs, setSavingPrefs] = useState(false);
+  const { isActing, act } = useActing();
   const [sure, confirmation] = useConfirm();
   const [mfa, setMfa] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [code, setCode] = useState('');
@@ -76,7 +79,7 @@ function Config() {
       setSavingPrefs(false);
     }
   }
-  async function exportData() {
+  const exportData = () => act('export', async () => {
     try {
       const data = await get('/me/export');
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
@@ -84,18 +87,18 @@ function Config() {
     } catch (error) {
       toast('error', error instanceof ApiError ? error.message : 'Não foi possível baixar seus dados. Tente novamente.');
     }
-  }
+  });
   async function sendRequest() {
     if (dr.request_type === 'deletion') { window.location.assign('/perfil#account-deletion-title'); return; }
-    await run(async () => { await post('/me/data-requests', dr); setDr({ ...dr, details: '' }); drs.reload(); }, 'Solicitação registrada.');
+    await act('dsr', () => run(async () => { await post('/me/data-requests', dr); setDr({ ...dr, details: '' }); drs.reload(); }, 'Solicitação registrada.'));
   }
-  const confirmMfa = () => run(async () => {
+  const confirmMfa = () => act('mfa-confirm', () => run(async () => {
     const r = await post<{ recovery_codes: string[] }>('/me/mfa/confirm', { code });
     setRecovery(r.recovery_codes);
     setMfa(null);
     setCode('');
     await refresh();
-  }, 'Autenticação em dois fatores ativada.');
+  }, 'Autenticação em dois fatores ativada.'));
   if (!me) return null;
   const p = prefs.data;
   return (
@@ -133,8 +136,8 @@ function Config() {
               onError={(message) => toast('error', message)}
               onChange={setCode}
             />
-            <button className="btn danger" disabled={code.length !== 6} onClick={() => run(async () => { await post('/me/mfa/disable', { code }); setCode(''); await refresh(); }, 'Autenticação em dois fatores desativada.')}>Desativar</button>
-          </> : !mfa ? <button className="btn primary" onClick={() => run(async () => setMfa(await post('/me/mfa/setup')), 'Escaneie ou digite a chave no seu app autenticador.', 'info')}>Ativar</button> : <>
+            <BusyButton className="btn danger" busy={isActing('mfa-disable')} busyLabel="Desativando…" disabled={code.length !== 6} onClick={() => void act('mfa-disable', () => run(async () => { await post('/me/mfa/disable', { code }); setCode(''); await refresh(); }, 'Autenticação em dois fatores desativada.'))}>Desativar</BusyButton>
+          </> : !mfa ? <BusyButton className="btn primary" busy={isActing('mfa-setup')} busyLabel="Preparando…" onClick={() => void act('mfa-setup', () => run(async () => setMfa(await post('/me/mfa/setup')), 'Escaneie ou digite a chave no seu app autenticador.', 'info'))}>Ativar</BusyButton> : <>
             <div className="mfa-qr">
               <p className="small" style={{ margin: 0 }}>Escaneie o QR code com o aplicativo autenticador (Google Authenticator, Microsoft Authenticator, Authy…):</p>
               <QrCode value={mfa.otpauth_uri} label="QR code para configurar o aplicativo autenticador" />
@@ -149,7 +152,7 @@ function Config() {
               onChange={setCode}
               onSubmit={() => { if (code.length === 6) void confirmMfa(); }}
             />
-            <button className="btn primary" disabled={code.length !== 6} onClick={() => void confirmMfa()}>Confirmar</button>
+            <BusyButton className="btn primary" busy={isActing('mfa-confirm')} busyLabel="Confirmando…" disabled={code.length !== 6} onClick={() => void confirmMfa()}>Confirmar</BusyButton>
           </>}
           {mfaError && <Alert kind="warn" dismissible={false}><span>{mfaError.message}{' '}
             {mfaError.code === 'recent_login_required' && <Link href="/entrar?proximo=/configuracoes">Entrar novamente</Link>}
@@ -159,14 +162,14 @@ function Config() {
         </section>}
         <section className="card stack">
           <h2>Privacidade e dados (LGPD)</h2>
-          <div className="row"><button className="btn" onClick={exportData}>Baixar meus dados</button><a className="btn" href="/privacidade">Política de privacidade</a></div>
+          <div className="row"><BusyButton className="btn" busy={isActing('export')} busyLabel="Preparando…" onClick={() => void exportData()}>Baixar meus dados</BusyButton><a className="btn" href="/privacidade">Política de privacidade</a></div>
           <div className={styles.request_form}>
             <Field label="O que você quer pedir" hint={DR_HELP[dr.request_type]}>
               <select value={dr.request_type} onChange={(e) => setDr({ ...dr, request_type: e.target.value })}>
                 {Object.entries(DR_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
             </Field>
             {dr.request_type !== 'deletion' && <Field label="Detalhes (opcional)"><input maxLength={500} value={dr.details} onChange={(e) => setDr({ ...dr, details: e.target.value })} /></Field>}
-            <button type="button" className="btn primary" onClick={() => void sendRequest()}>{dr.request_type === 'deletion' ? 'Ir para exclusão' : 'Enviar solicitação'}</button>
+            <BusyButton className="btn primary" busy={isActing('dsr')} busyLabel="Enviando…" onClick={() => void sendRequest()}>{dr.request_type === 'deletion' ? 'Ir para exclusão' : 'Enviar solicitação'}</BusyButton>
           </div>
           <BlockError what="os seus pedidos de privacidade" error={drs.error} onRetry={drs.reload} />
           {!!drs.data?.length && <LimitedScroll label="Solicitações de privacidade" limit={2}>
@@ -174,7 +177,7 @@ function Config() {
           </LimitedScroll>}
         </section>
         <section className="card stack">
-          <div className="spread"><h2>Sessões ativas</h2><button className="btn sm" disabled={!sessions.data?.some((session) => !session.current)} onClick={() => run(async () => { await post('/me/sessions/revoke-others'); await sessions.reload(); }, 'Outras sessões encerradas.')}>Encerrar as outras</button></div>
+          <div className="spread"><h2>Sessões ativas</h2><BusyButton className="btn sm" busy={isActing('revoke-others')} busyLabel="Encerrando…" disabled={!sessions.data?.some((session) => !session.current)} onClick={() => void act('revoke-others', () => run(async () => { await post('/me/sessions/revoke-others'); await sessions.reload(); }, 'Outras sessões encerradas.'))}>Encerrar as outras</BusyButton></div>
           <BlockError what="as sessões ativas" error={sessions.error} onRetry={sessions.reload} />
           {sessions.data?.length ? <LimitedScroll label="Lista de sessões ativas">
             {sessions.data.map((session) => (
@@ -183,7 +186,7 @@ function Config() {
                   <p><b>{describeDevice(session.user_agent)}</b>{session.current && <span className="pill green">Esta sessão</span>}</p>
                   <p className="small muted">Último acesso em {dateTime(session.last_seen_at)} · IP {session.ip}</p>
                 </div>
-                {!session.current && <button type="button" className="btn sm danger" onClick={() => run(async () => { await del(`/me/sessions/${session.id}`); await sessions.reload(); }, 'Sessão encerrada.')}>Encerrar</button>}
+                {!session.current && <BusyButton className="btn sm danger" busy={isActing(`session:${session.id}`)} busyLabel="Encerrando…" onClick={() => void act(`session:${session.id}`, () => run(async () => { await del(`/me/sessions/${session.id}`); await sessions.reload(); }, 'Sessão encerrada.'))}>Encerrar</BusyButton>}
               </div>
             ))}
           </LimitedScroll> : !sessions.error && (sessions.data ? <Empty>Nenhuma sessão ativa.</Empty> : <Skeleton h={100} />)}
