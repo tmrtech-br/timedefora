@@ -59,7 +59,6 @@ async function mfaSetup(page: Page, { enabled = false, fail = false } = {}) {
   await page.getByRole('button', { name: 'Continuar' }).click();
   await page.getByLabel('Sua senha').fill('Senha-de-teste-1');
   await page.getByRole('button', { name: 'Confirmar e consultar a conta' }).click();
-  await page.getByRole('button', { name: enabled ? 'Confirmar MFA' : 'Ativar MFA' }).click();
   const dialog = page.getByRole('dialog', { name: enabled ? 'Confirmar autenticação em dois fatores' : 'Ativar autenticação em dois fatores' });
   if (!enabled) await dialog.getByRole('button', { name: 'Ativar autenticação em dois fatores' }).click();
   await dialog.getByRole('textbox').first().click();
