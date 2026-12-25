@@ -81,6 +81,7 @@ const TEST_DETAILS: Record<string, [string, string]> = {
   psn_auth: ['Verifica a autenticação da conta PSN configurada para a rota pela internet.', 'Login Sony expirado ou agente sem acesso à PSN.'],
 };
 const RESULT_PT: Record<string, string> = { passed: 'aprovado', failed: 'falhou', inconclusive: 'inconclusivo', not_available: 'não disponível' };
+const DIAGNOSTIC_KIND: Record<string, 'ok' | 'fail' | 'warn' | 'skip'> = { passed: 'ok', failed: 'fail', inconclusive: 'warn', not_available: 'skip' };
 const ACTIVE_SESSION_DIAGNOSTIC_MSG =
   'O teste não foi executado porque há uma sessão de jogo em andamento neste console. Aguarde a sessão terminar para testar depois.';
 
@@ -279,6 +280,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
   const [cancelRequested, setCancelRequested] = useState(false);
   const [cancelError, setCancelError] = useState<string>();
   const [finishedRun, setFinishedRun] = useState<Diagnostic>();
+  const [showResult, setShowResult] = useState(false);   // a janela fica aberta com o resultado até a pessoa fechar
   const [sending, setSending] = useState<'' | 'tests' | 'clear'>('');
   const [diagNotice, setDiagNotice] = useState<{ kind: 'warn' | 'error'; text: string }>();
   const batch = useApi<Diagnostic>(runId ? `/admin/consoles/${c.id}/diagnostic-runs/${runId}` : null, 2500);
@@ -316,6 +318,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
   useEffect(() => {
     if (!activeRun || !['completed', 'failed', 'cancelled'].includes(activeRun.status)) return;
     setFinishedRun(activeRun);
+    setShowResult(true);
     if (activeRun.status === 'cancelled' && activeRun.results.length === 0) {
       setDiagNotice({
         kind: 'warn',
@@ -712,17 +715,27 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
               id: test, label: text, disabled: test === 'pair' && (usesPsn || pinLocked), execute: () => queueDiagnostic(test) }))} />
         </div>
         {diagNotice && <Alert inline kind={diagNotice.kind}>{diagNotice.text}</Alert>}
-        {runId && <ProgressModal
-          status={cancelRequested || activeRun?.status === 'cancelling' ? 'Cancelando diagnóstico…' : activeRun?.status === 'running' ? 'Executando diagnóstico…' : 'Na fila de diagnósticos.'}
-          error={cancelError ?? (batch.error ? safeErrorMessage(batch.error) : undefined)}
+        {(runId || (showResult && finishedRun)) && (() => {
+          const shown = runId ? activeRun : finishedRun;
+          const outcome = runId ? 'running' as const : shown?.status === 'cancelled' ? 'cancelled' as const
+            : shown?.status === 'failed' || shown?.results.some((item) => item.result === 'failed') ? 'failed' as const : 'passed' as const;
+          return <ProgressModal outcome={outcome} psn={usesPsn}
+          status={outcome === 'passed' ? 'Diagnóstico concluído.' : outcome === 'failed' ? (shown?.error ?? 'Um teste falhou.') : outcome === 'cancelled' ? 'Diagnóstico cancelado.'
+            : cancelRequested || activeRun?.status === 'cancelling' ? 'Cancelando diagnóstico…' : activeRun?.status === 'running' ? 'Executando diagnóstico…' : 'Na fila de diagnósticos.'}
+          error={runId ? cancelError ?? (batch.error ? safeErrorMessage(batch.error) : undefined) : undefined}
           tests={TESTS.filter(([test]) => {
-            const selected = activeRun ? activeRun.test_type : requestedTest;
+            const selected = shown ? shown.test_type : requestedTest;
             return selected ? test === selected : test !== 'psn_auth' || usesPsn;
           }).map(([id, label], index) => {
-            const result = activeRun?.results.find((item) => item.test_type === id);
-            return { id, label, state: result ? (RESULT_PT[result.result] || result.result) :
-              activeRun?.status === 'running' && index === activeRun.results.length ? 'Em execução' : 'Na fila' };
+            const result = shown?.results.find((item) => item.test_type === id);
+            const running = !result && shown?.status === 'running' && index === shown.results.length;
+            const text = result ? (RESULT_PT[result.result] || result.result) : running ? 'Em execução' : runId ? 'Na fila' : 'Não executado';
+            return { id, label, pill: text.charAt(0).toUpperCase() + text.slice(1), detail: result && result.result !== 'passed' ? result.message : undefined,
+              kind: result ? DIAGNOSTIC_KIND[result.result] ?? 'skip' : running ? 'run' as const : runId ? 'wait' as const : 'skip' as const };
           })}
+          onClose={() => setShowResult(false)}
+          retryDisabled={testsDisabled}
+          onRetry={() => void queueDiagnostic(shown?.test_type)}
           onCancel={async () => {
             if (cancelRequested) return;
             setCancelError(undefined);
@@ -734,7 +747,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
               setCancelRequested(false);
               setCancelError(safeErrorMessage(error, 'Erro ao cancelar diagnóstico.'));
             }
-          }} />}
+          }} />;
+        })()}
         {finishedRun && <details><summary>Resultado do diagnóstico</summary>
           <p role="status">{finishedRun.status === 'cancelled' ? 'Diagnóstico cancelado.' : finishedRun.status === 'failed' ? (finishedRun.error ?? 'Diagnóstico interrompido.') : 'Diagnóstico concluído.'}</p>
           <ul>{finishedRun.results.map((item) => <li key={item.test_type}>
