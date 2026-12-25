@@ -96,7 +96,8 @@ def authorize_staff(p: Principal, minimum: str, method: str, path: str, *, requi
     """Autoridade única para rotas administrativas e acessos transversais equivalentes."""
     if not p.has(minimum):
         raise forbidden()
-    if not is_allowed(p.permissions, f'level:{minimum}', route_menu(path), action_key(method, path)):
+    menu = None if p.has('superadmin') else route_menu(path)
+    if not is_allowed(p.permissions, f'level:{minimum}', menu, action_key(method, path)):
         raise forbidden()
     if (settings.require_admin_mfa or require_mfa) and minimum in STAFF_ROLES:
         if not p.mfa_enabled:
