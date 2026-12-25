@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import MfaForm from '@/components/mfa/MfaForm';
 import { ModalShell } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
+import { useKeepOpen } from '@/components/useKeepOpen';
 import styles from './MfaDialog.module.css';
 
 /** Segundo fator numa janela por cima da tela atual, que não perde o que já foi preenchido. */
@@ -13,18 +14,12 @@ export default function MfaDialog({ onClose, onDone }: { onClose: () => void; on
   const [enabled] = useState(Boolean(me?.mfa_enabled));
   const [locked, setLocked] = useState(false);
   useEffect(() => { void refresh(); }, [refresh]);
-  // Durante a ativação e com os códigos na tela, fechar os perderia para sempre: só "Continuar" sai.
-  // O navegador fecha um <dialog> no Esc repetido mesmo com o `cancel` recusado; barrar a tecla evita isso.
-  useEffect(() => {
-    if (!locked) return;
-    const block = (event: KeyboardEvent) => { if (event.key === 'Escape') event.preventDefault(); };
-    window.addEventListener('keydown', block, true);
-    return () => window.removeEventListener('keydown', block, true);
-  }, [locked]);
+  // Com pedido em andamento ou códigos na tela, fechar os perderia: só "Continuar" sai depois da ativação.
+  const content = useKeepOpen(locked);
   return createPortal(
     <ModalShell title={enabled ? 'Confirmar autenticação em dois fatores' : 'Ativar autenticação em dois fatores'}
       onClose={onClose} allowEscape={!locked} showCloseButton={!locked} className={styles.window}>
-      <div className="stack">
+      <div ref={content} className="stack" data-own-save>
         <p className="small muted">Use o autenticador da sua conta Time de Fora. Não é o código da Sony.</p>
         <MfaForm onDone={onDone} onLockChange={setLocked} />
       </div>

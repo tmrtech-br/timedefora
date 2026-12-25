@@ -10,7 +10,7 @@ import { BusyButton } from '@/components/busy/Busy';
 /** Ativação (QR e códigos de recuperação) ou confirmação do segundo fator; usado na página /mfa e na janela. */
 export default function MfaForm({ onDone, onLockChange }: {
   onDone: () => void;
-  /** `true` enquanto a ativação é confirmada e os códigos estão na tela: fechar agora os perderia. */
+  /** `true` enquanto há pedido em andamento ou códigos de recuperação na tela: fechar agora perderia o retorno. */
   onLockChange?: (locked: boolean) => void;
 }) {
   const { me, refresh } = useAuth();
@@ -26,11 +26,10 @@ export default function MfaForm({ onDone, onLockChange }: {
     e.stopPropagation();   // dentro de uma janela, o envio não pode chegar ao formulário de baixo
     if (sending) return;
     setError(''); setSending(true);
+    onLockChange?.(true);
     try {
       if (setupRequired) {
-        onLockChange?.(true);
-        const result = await post<{ recovery_codes: string[] }>('/me/mfa/confirm', { code })
-          .catch((err) => { onLockChange?.(false); throw err; });
+        const result = await post<{ recovery_codes: string[] }>('/me/mfa/confirm', { code });
         setRecovery(result.recovery_codes);
         setEnrollment(undefined);
         setCode('');
@@ -42,14 +41,15 @@ export default function MfaForm({ onDone, onLockChange }: {
         onDone();
       }
     }
-    catch (err) { setError(err instanceof ApiError ? err.message : 'Não foi possível confirmar. Tente novamente.'); setSending(false); }
+    catch (err) { onLockChange?.(false); setError(err instanceof ApiError ? err.message : 'Não foi possível confirmar. Tente novamente.'); setSending(false); }
   }
   async function startEnrollment() {
     setError('');
     setSending(true);
+    onLockChange?.(true);
     try { setEnrollment(await post('/me/mfa/setup')); }
     catch (err) { setError(err instanceof ApiError ? err.message : 'Não foi possível iniciar a configuração.'); }
-    finally { setSending(false); }
+    finally { onLockChange?.(false); setSending(false); }
   }
   return <>
     {recovery.length > 0 ? <div className="stack">
