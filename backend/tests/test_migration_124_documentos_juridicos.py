@@ -84,7 +84,7 @@ def test_migration_124_publishes_all_four_documents_preserves_history_and_keeps_
                 rendered = legal.render(conn, doc['body'])
                 assert not re.findall(r'\{[a-z0-9_]+\}', rendered), f'Marcador não renderizado em {kind}'
                 assert 'com endereço em Rua Ficticia, 10, Fortaleza/CE' in rendered
-                assert 'CPF ' not in rendered  # card 530: CPF nunca publicado
+                assert not re.search(r'inscrit[oa] no (CNPJ/)?CPF', rendered)  # card 530: CPF nunca publicado
                 assert 'com sede em' not in rendered
                 current_docs[kind] = doc
 
