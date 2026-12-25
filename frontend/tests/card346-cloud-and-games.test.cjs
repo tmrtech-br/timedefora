@@ -153,7 +153,7 @@ test('card 346: InstalledGames e Consoles exibem rótulo claro para jogo instala
       Field: ({ children }) => React.createElement('label', null, children),
       Modal: ({ children }) => React.createElement('div', null, children),
     },
-    '@/components/admin/common': { useAction: () => ({ run: async () => {}, msg: null, busy: false }) },
+    '@/components/admin/common': { useAction: () => ({ run: async () => {}, msg: null, busy: false }) },'@/components/busy/Busy': { BusyButton: 'button' },
     '@/lib/gameMetadataAutofill': {}, '@/components/admin/Games': {}, '@/components/TitleCombobox': { default: () => null },
     '@/lib/api': { post: async () => ({}) },
     '@/lib/format': { dateTime: (s) => s },
