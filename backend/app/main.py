@@ -118,6 +118,10 @@ def _public_health_details() -> bool:
         'development', 'dev', 'local', 'test', 'qa')
 
 
+# Só JSON, mídia e downloads saem daqui: nada precisa carregar sub-recurso nem ser emoldurado.
+API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+
 app = FastAPI(title='LocaPlay API', version='1.0.0', lifespan=lifespan,
               dependencies=[Depends(bind_route_context), Depends(validate_json_text)],
               docs_url=None if _harden_public_endpoints() else '/docs',
@@ -210,6 +214,10 @@ async def security_middleware(request: Request, call_next):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['X-Frame-Options'] = 'DENY'
     response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    # A API responde direto (api.*) sem passar pelos cabeçalhos do Next. O Swagger local precisa de scripts.
+    response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
+    if not (app.docs_url and path.startswith(app.docs_url)):
+        response.headers['Content-Security-Policy'] = API_CSP
     response.headers['Cache-Control'] = response.headers.get('Cache-Control', 'no-store')
     if settings.cookie_secure:
         response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
