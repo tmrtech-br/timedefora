@@ -99,8 +99,8 @@ export default function Cadastro() {
             </header>
             <div className={styles.consents}>
               <label className={settingsStyles.switchRow}><span>Declaro ter <b>18 anos ou mais</b> (a contratação é exclusiva para maiores de 18 anos).</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.confirm_adult} onChange={(e) => set('confirm_adult', e.target.checked)} /></label>
-              <label className={settingsStyles.switchRow}><span>Li e aceito os <Link className="link-purple" href="/termos" target="_blank">termos de uso</Link> e a <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_terms} onChange={(e) => set('accept_terms', e.target.checked)} /></label>
-              <label className={settingsStyles.switchRow}><span>Li e aceito a <Link className="link-purple" href="/privacidade" target="_blank">política de privacidade</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_privacy} onChange={(e) => set('accept_privacy', e.target.checked)} /></label>
+              <label className={settingsStyles.switchRow}><span>Li e aceito os <Link className="link-purple" href="/termos" target="_blank" rel="noopener noreferrer">termos de uso</Link> e a <Link className="link-purple" href="/politica-cancelamento" target="_blank" rel="noopener noreferrer">política de cancelamento e reembolso</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_terms} onChange={(e) => set('accept_terms', e.target.checked)} /></label>
+              <label className={settingsStyles.switchRow}><span>Li e aceito a <Link className="link-purple" href="/privacidade" target="_blank" rel="noopener noreferrer">política de privacidade</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_privacy} onChange={(e) => set('accept_privacy', e.target.checked)} /></label>
             </div>
           </section>
           <section className={`${styles.section} ${styles.divided}`} aria-labelledby="cad-opcionais">
@@ -109,7 +109,7 @@ export default function Cadastro() {
               <h2 id="cad-opcionais">Preferências opcionais</h2>
             </header>
             <div className={styles.consents}>
-              <label className={settingsStyles.switchRow}><span>Tenho interesse em <b>alugar o meu console</b> e ganhar dinheiro com ele (opcional). <Link className="link-purple" href="/alugue-seu-console" target="_blank">Saiba como</Link></span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.owner_interest} onChange={(e) => set('owner_interest', e.target.checked)} /></label>
+              <label className={settingsStyles.switchRow}><span>Tenho interesse em <b>alugar o meu console</b> e ganhar dinheiro com ele (opcional). <Link className="link-purple" href="/alugue-seu-console" target="_blank" rel="noopener noreferrer">Saiba como</Link></span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.owner_interest} onChange={(e) => set('owner_interest', e.target.checked)} /></label>
               <label className={settingsStyles.switchRow}><span>Quero receber novidades e promoções por e-mail. Posso cancelar a qualquer momento (opcional).</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.marketing_opt_in} onChange={(e) => set('marketing_opt_in', e.target.checked)} /></label>
             </div>
           </section>

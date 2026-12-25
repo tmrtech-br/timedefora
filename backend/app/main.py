@@ -154,6 +154,22 @@ async def pool_timeout_handler(request: Request, exc: PoolTimeout):
     return await unhandled(request, exc)
 
 
+def _secure_response(response, rid: str, path: str):
+    """Cabeçalhos de toda resposta da API, inclusive as recusas antecipadas do middleware."""
+    response.headers['X-Request-ID'] = rid[:64]
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    # A API responde direto (api.*) sem passar pelos cabeçalhos do Next. O Swagger local precisa de scripts.
+    response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
+    if not (app.docs_url and path.startswith(app.docs_url)):
+        response.headers['Content-Security-Policy'] = API_CSP
+    response.headers['Cache-Control'] = response.headers.get('Cache-Control', 'no-store')
+    if settings.cookie_secure:
+        response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
+    return response
+
+
 @app.middleware('http')
 async def security_middleware(request: Request, call_next):
     raw_rid = request.headers.get('x-request-id') or ''
@@ -173,11 +189,13 @@ async def security_middleware(request: Request, call_next):
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and not path.startswith(CSRF_EXEMPT_PREFIXES):
         origin = request.headers.get('origin')
         if origin and origin not in settings.cors_origins:
-            return JSONResponse({'detail': 'Origem não permitida.', 'code': 'bad_origin'}, status_code=403)
+            return _secure_response(
+                JSONResponse({'detail': 'Origem não permitida.', 'code': 'bad_origin'}, status_code=403), rid, path)
         if token:
             header, cookie = request.headers.get('x-csrf-token'), request.cookies.get(CSRF_COOKIE)
             if not header or not cookie or not consteq(header, cookie):
-                return JSONResponse({'detail': 'Falha na verificação CSRF. Recarregue a página.', 'code': 'csrf'}, status_code=403)
+                return _secure_response(JSONResponse(
+                    {'detail': 'Falha na verificação CSRF. Recarregue a página.', 'code': 'csrf'}, status_code=403), rid, path)
     if token and not is_net_ping:
         # Acesso síncrono ao pool: no event loop congelaria o servidor inteiro enquanto espera conexão.
         p = await run_in_threadpool(load_principal, token)
@@ -210,17 +228,7 @@ async def security_middleware(request: Request, call_next):
             response.headers['Vary'] = 'Origin'
     else:
         response = await call_next(request)
-    response.headers['X-Request-ID'] = rid[:64]
-    response.headers['X-Content-Type-Options'] = 'nosniff'
-    response.headers['X-Frame-Options'] = 'DENY'
-    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
-    # A API responde direto (api.*) sem passar pelos cabeçalhos do Next. O Swagger local precisa de scripts.
-    response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
-    if not (app.docs_url and path.startswith(app.docs_url)):
-        response.headers['Content-Security-Policy'] = API_CSP
-    response.headers['Cache-Control'] = response.headers.get('Cache-Control', 'no-store')
-    if settings.cookie_secure:
-        response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
+    _secure_response(response, rid, path)
     return response
 
 

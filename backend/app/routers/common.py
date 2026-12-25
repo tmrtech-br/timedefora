@@ -39,8 +39,11 @@ def set_session_cookies(resp: Response, token: str) -> None:
 
 
 def clear_session_cookies(resp: Response) -> None:
-    resp.delete_cookie(SESSION_COOKIE, path='/', domain=settings.cookie_domain)
-    resp.delete_cookie(CSRF_COOKIE, path='/', domain=settings.cookie_domain)
+    # Mesmos atributos do set_session_cookies: sem eles o navegador pode ignorar a remoção.
+    resp.delete_cookie(SESSION_COOKIE, path='/', domain=settings.cookie_domain, secure=settings.cookie_secure,
+                       httponly=True, samesite='lax')
+    resp.delete_cookie(CSRF_COOKIE, path='/', domain=settings.cookie_domain, secure=settings.cookie_secure,
+                       httponly=False, samesite='lax')
 
 
 def jsonable(v):
