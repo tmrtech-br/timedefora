@@ -53,6 +53,8 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas já alcan�
   const prefix = '/api/owner/consoles/console';
   let console: Record<string, unknown> | null = null;
   let connection = false;
+  let connectionPuts = 0;
+  let platformCode = 'PS5';
   await page.route('**/api/**', (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -61,17 +63,19 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas já alcan�
     if (path === '/api/owner/program-terms') return reply({ accepted_at: new Date().toISOString(), is_owner: true });
     if (path === '/api/owner/consoles') {
       if (request.method() === 'POST') {
-        console = { ...request.postDataJSON(), id: 'console', review_status: 'draft' };
+        console = { ...request.postDataJSON(), id: 'console', review_status: 'draft', platform_code: platformCode };
         return reply(console);
       }
-      return reply(console ? [console] : []);
+      return reply(console ? [{ ...console, platform_code: platformCode }] : []);
     }
     if (path === `${prefix}/connection-settings`) {
-      if (request.method() === 'PUT') connection = true;
+      if (request.method() === 'PUT') { connection = true; connectionPuts += 1; }
       return reply({ current: null, pending: null });
     }
+    if (path === `${prefix}/profile`) return reply({ profile: null, version: 1, requirement_enabled: false, deadline: null, expired_at: null });
     if (path === `${prefix}/review`) return reply({ status: 'draft', setup: { connection, psn: false, games: false, price: false, availability: false },
-      pending: {}, pending_windows: [], missing: ['Conclua o login Sony.'] });
+      pending: {}, pending_windows: [], missing: ['Conclua o login Sony.'],
+      step2: { account_selected: false, sony_linked: false, sony_tested: false, psapp_linked: false, ps5_queried: false, profile_filled: false, can_continue: false } });
     if (path === '/api/features') return reply({ ps5_psn_enabled: false, signup_enabled: true, sales_paused: false });
     return reply([]);
   });
@@ -93,11 +97,35 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas já alcan�
   await expect(page.getByRole('button', { name: 'Salvar e continuar' })).toBeDisabled();
   await expect(page.getByText('Por enquanto o aluguel pela internet (PSN) funciona só com PS4. Este console ainda não pode ser configurado.')).toBeVisible();
   await expect(page.getByText('Escolha a rede e a conta PSN vinculada acima e use “Consultar consoles PS5”. A confirmação do console e o vínculo Cloud são feitos junto à configuração de conexão.')).toBeVisible();
+  expect(connectionPuts).toBe(0);
   await page.getByRole('button', { name: 'Suporte', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Suporte do proprietário' })).toBeVisible();
   await page.getByRole('button', { name: 'Fechar suporte' }).click();
   await expect(tabs.getByRole('button', { name: 'Conexão e transmissão' })).toHaveAttribute('aria-current', 'step');
   await expect(tabs.getByRole('button', { name: 'Configurações de uso' })).toBeDisabled();
+
+  // PS4 ainda salva a conexão. As etapas seguintes do teste original voltam com esse mock.
+  platformCode = 'PS4';
+  await page.reload();
+  await continueOwnerRegistration(page);
+  await expect(page.getByText('Por enquanto o aluguel pela internet (PSN) funciona só com PS4. Este console ainda não pode ser configurado.')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Salvar e continuar' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Salvar e continuar' }).click();
+  await expect(tabs.getByRole('button', { name: 'Configurações de uso' })).toHaveAttribute('aria-current', 'step');
+  expect(connectionPuts).toBe(1);
+  const pendencias = page.getByRole('list', { name: 'Pendências da etapa' });
+  await expect(pendencias.getByRole('listitem').filter({ hasText: 'Login Sony feito' })).toContainText('Pendente');
+  await expect(pendencias.getByRole('listitem').filter({ hasText: 'Login Sony testado' })).toContainText('Pendente');
+  await expect(pendencias.getByRole('listitem').filter({ hasText: 'Conta PSN escolhida para o console' })).toContainText('Pendente');
+  await expect(page.getByRole('status').filter({ hasText: 'Vincule e teste o login Sony da conta para preencher o perfil.' })).toBeVisible();
+  const continuar = page.getByRole('button', { name: 'Salvar e continuar' });
+  await expect(continuar).toBeDisabled();
+  await expect(continuar).toHaveAttribute('title', 'Conclua os itens pendentes da lista acima para continuar.');
+  await page.getByRole('button', { name: 'Suporte', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Suporte do proprietário' })).toBeVisible();
+  await page.getByRole('button', { name: 'Fechar suporte' }).click();
+  await expect(tabs.getByRole('button', { name: 'Configurações de uso' })).toHaveAttribute('aria-current', 'step');
+  await expect(continuar).toBeDisabled();
 });
 
 test('proprietário acompanha as etapas do console, o diagnóstico e os períodos no calendário', async ({ page }) => {
@@ -110,6 +138,8 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   let published = false;
   let validated = false;
   let submittedHours = false;
+  let payoutKind: 'pix' | 'bank' = 'bank';
+  let publishPosts = 0;
 
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -134,7 +164,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
         validation: { validated_at: validated ? now.toISOString() : null, network_route: 'internet_psn' } });
     }
     if (path === `${prefix}/diagnostics/run/cancel`) { diagnosticStatus = 'cancelled'; return reply({ status: diagnosticStatus }); }
-    if (path === `${prefix}/publish`) { published = true; return reply({ is_published: true }); }
+    if (path === `${prefix}/publish`) { publishPosts += 1; published = true; return reply({ is_published: true }); }
     if (path === `${prefix}/games`) return reply({ games: [], drafts: [], assignments: [window] });
     if (path === `${prefix}/launch-scripts`) return reply({ games: [], buttons: [] });
     if (path === `${prefix}/hours`) {
@@ -142,7 +172,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
       return reply({ hours: [], pending: null });
     }
     if (path === `${prefix}/submit`) { submittedHours = true; reviewStatus = 'submitted'; return reply({ status: reviewStatus }); }
-    if (path === '/api/owner/payout-destination') return reply({ kind: 'pix' });
+    if (path === '/api/owner/payout-destination') return reply({ kind: payoutKind });
     return reply([]);
   });
 
@@ -187,8 +217,17 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   await continueOwnerRegistration(page);
   await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Detectar jogo' }).click();
   await expect(page.getByText(/Jogos ocultos ao cliente por falta de reconhecimento aprovado: Jogo sem reconhecimento/)).toBeVisible();
-  await expect(review.getByRole('button', { name: 'Publicar para aluguel' })).toBeEnabled();
-  await review.getByRole('button', { name: 'Publicar para aluguel' }).click();
+  const publish = review.getByRole('button', { name: 'Publicar para aluguel' });
+  await expect(publish).toBeDisabled();
+  await expect(review.getByText('Cadastre sua chave Pix para publicar.')).toBeVisible();
+  await expect(review.getByText('a conta bancária cadastrada não libera a publicação')).toBeVisible();
+  expect(publishPosts).toBe(0);
+  payoutKind = 'pix';
+  await page.reload();
+  await continueOwnerRegistration(page);
+  await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Detectar jogo' }).click();
+  await expect(publish).toBeEnabled();
+  await publish.click();
   await expect(page.getByRole('heading', { name: 'Meus cadastros' })).toBeVisible();
   await expect(page.getByText('Publicado', { exact: true })).toBeVisible();
 });

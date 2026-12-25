@@ -1,4 +1,4 @@
-import { expect, test, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { selectQueueMinutes, SHOTS } from './helpers';
 
 const FEATURES = {
@@ -30,6 +30,11 @@ const GAMES = [
 
 function json(route: Route, body: unknown) {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+}
+
+/** A compilação fria passa de 5 s. Espera a URL mudar (commit) e só então afirma no prazo normal. */
+async function arrive(page: Page, url: RegExp) {
+  await page.waitForURL(url, { waitUntil: 'commit' });
 }
 
 function homePayload() {
@@ -162,7 +167,8 @@ test.describe('Página inicial e navegação', () => {
 
   test('botões e links levam ao destino correto', async ({ page }) => {
     await page.setViewportSize({ width: 1536, height: 864 });
-    test.setTimeout(120_000);
+    // Várias rotas compilam frias neste teste ( /jogos/zelda levou 23 s ). O prazo de cada asserção continua 5 s.
+    test.setTimeout(240_000);
     const cases: [string, RegExp][] = [['Jogos', /\/jogos$/], ['Como Funciona', /\/como-funciona$/], ['Suporte', /\/suporte$/]];
     for (const [label, url] of cases) {
       await page.goto('/');
@@ -172,21 +178,28 @@ test.describe('Página inicial e navegação', () => {
       await expect(page).toHaveURL(url, { timeout: 40_000 });
     }
     await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'timedefora' })).toBeVisible();
     await page.getByRole('link', { name: 'Entrar' }).click();
+    await arrive(page, /\/entrar/);
     await expect(page).toHaveURL(/\/entrar/);
     await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'timedefora' })).toBeVisible();
     await page.getByRole('link', { name: 'Cadastrar' }).click();
+    await arrive(page, /\/cadastrar/);
     await expect(page.getByRole('heading', { name: 'Criar conta' })).toBeVisible();
     await page.goto('/');
     await page.getByRole('link', { name: 'Ver detalhes de Zelda' }).click();
+    await arrive(page, /\/jogos\/zelda$/);
     await expect(page).toHaveURL(/\/jogos\/zelda$/);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Zelda');
     await page.goto('/');
     await page.getByRole('link', { name: 'Assistir ao vivo' }).click();
+    await arrive(page, /\/jogos\/[^/#]+#ao-vivo$/);
     await expect(page).toHaveURL(/\/jogos\/[^/#]+#ao-vivo$/);
     await expect(page.locator('#ao-vivo')).toContainText('Somente espectadores');
     await page.goto('/');
     await page.getByRole('link', { name: 'Jogar agora' }).click();
+    await arrive(page, /\/jogos\/[^/#]+#reservar$/);
     await expect(page).toHaveURL(/\/jogos\/[^/#]+#reservar$/);
     await expect(page.locator('#reservar')).toBeVisible();
     const games = await page.evaluate(async () => (await fetch('/api/catalog/games')).json());
@@ -195,9 +208,11 @@ test.describe('Página inicial e navegação', () => {
     await page.goto(`/jogos/${available.slug}#reservar`);
     await selectQueueMinutes(page, 10);
     await page.getByRole('button', { name: 'Entrar para reservar' }).click();
+    await arrive(page, /\/cadastrar/);
     await expect(page).toHaveURL(/\/cadastrar/);
     for (const p of ['/minhas-filas', '/sessoes', '/perfil', '/configuracoes']) {
       await page.goto(p);
+      await arrive(page, /\/entrar\?proximo=/);
       await expect(page).toHaveURL(/\/entrar\?proximo=/);
     }
   });

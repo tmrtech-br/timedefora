@@ -1,6 +1,25 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { installMockApi, makeUserSession } from './fixtures/mockApi';
 import { continueOwnerRegistration } from './helpers/ownerActions';
+
+/** Largura depois que a reserva do rótulo e a fonte já entraram no layout. Medir antes disso oscila (125 e 133). */
+async function settledWidth(button: Locator) {
+  await button.page().evaluate(async () => { await document.fonts.ready; });
+  let previous = -1;
+  let stable = 0;
+  await expect.poll(async () => {
+    const current = await button.evaluate((el) => {
+      const stack = el.querySelector('[data-reserve]');
+      const reserved = stack ? getComputedStyle(stack, '::after').content : '';
+      if (reserved !== '"Salvando…"') return 0;
+      return (el as HTMLElement).offsetWidth;
+    });
+    stable = current > 0 && current === previous ? current : 0;
+    previous = current;
+    return stable;
+  }).toBeGreaterThan(0);
+  return stable;
+}
 
 /** Card 506, nível 1 no portal do proprietário: o botão clicado gira e envia uma vez. */
 test('salvar preço: o botão gira até a resposta', async ({ page }) => {
@@ -30,13 +49,13 @@ test('salvar preço: o botão gira até a resposta', async ({ page }) => {
   await continueOwnerRegistration(page);
   await page.getByLabel('Preço (R$)').fill('2,00');
   const button = page.locator('button', { hasText: 'Salvar preço' });
-  const width = () => button.evaluate((el) => (el as HTMLElement).offsetWidth);
-  const before = await width();
+  await expect(button).toBeEnabled();
+  const before = await settledWidth(button);
   await button.click();
   await expect(button).toHaveAttribute('aria-busy', 'true');
   await expect(button).toBeDisabled();
   await expect(button.locator('[data-spinner]')).toBeVisible();
-  expect(await width()).toBe(before);
+  expect(await settledWidth(button)).toBe(before);
   await expect(page.locator('[data-spinner]')).toHaveCount(1);
   await expect(page.locator('[data-spinner]')).toHaveCount(0, { timeout: 10_000 });
   expect(puts).toBe(1);
