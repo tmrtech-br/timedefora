@@ -282,7 +282,6 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
     const allowed = !(position === CONNECTION && connectionLocked)
       && (position <= max || (position === TEST && canTest)
         || (position === LINK_TEST && canLinkTest) || (position === DETECT && canDetect));
-    const gated = position === LINK_TEST && !canLinkTest;
     const detection = review.data?.publication_games?.detection;
     const total = detection?.total_count ?? 0;
     const recognized = detection?.recognized_count ?? 0;
@@ -291,7 +290,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
         || position === LINK_TEST && !!review.data?.tests_validated)
         && position !== index;
     return { key: String(position), title, icon, done, warning: position === DETECT && total > recognized,
-      disabled: !allowed || gated, group: position >= REVIEW ? 'Operação' : 'Configuração' };
+      disabled: !allowed, group: position >= REVIEW ? 'Operação' : 'Configuração' };
   });
   function navigation(vertical: boolean) {
     return <ConsoleSideMenu navRef={vertical ? undefined : tabsRef} vertical={vertical} items={menuItems} active={String(index)} onSelect={(key) => move(Number(key))} />;

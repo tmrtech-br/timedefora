@@ -69,6 +69,38 @@ test('alteração aprovada: as duas mensagens saíram, as diferenças ficam', as
   await expect(page.getByText('Nenhuma configuração aplicada ainda')).toHaveCount(0);
 });
 
+// Achado da revisão do PR 783: sem nada em uso não há o que comparar, e a caixa amarela ficava sem texto.
+test('alteração aprovada sem nada em uso: nenhuma caixa de aviso na lista, na conexão nem na aba 9', async ({ page }) => {
+  await mock(page, { draftStep: 7, review: review(true) });
+  const pending = { method: 'remote_play_native', fps: 60, resolution: '720p' };
+  await page.route('**/api/owner/consoles', (route) => route.fulfill({ json: [{ id: CONSOLE, code: 'PS5-TESTE', name: 'Console Teste',
+    platform_code: 'PS5', status: 'unconfigured', is_published: false, review_status: 'approved', approved_at: '2026-12-01T00:00:00Z',
+    pending: { connection: pending }, agent_id: 'ag', agent_state: 'assigned', psn_account_id: null }] }));
+  await page.route(`**/api/owner/consoles/${CONSOLE}/connection-settings`, (route) => route.fulfill({ json: { current: null, pending } }));
+  const boxes = page.locator('.alert', { has: page.getByRole('button', { name: /Ir para/ }) });
+  await page.goto('/proprietario#cadastro');
+  await expect(page.getByRole('heading', { name: 'Meus cadastros' })).toBeVisible();
+  await expect(page.locator('.alert', { hasText: 'Console Teste (PS5-TESTE)' })).toHaveCount(0);
+  await open(page);
+  await tab(page, 'Conexão e transmissão').click();
+  await expect(page.getByRole('heading', { name: /Conexão e transmissão/ }).first()).toBeVisible();
+  await expect(boxes).toHaveCount(0);
+  await tab(page, CONNECTION).click();
+  await expect(page.getByRole('button', { name: 'Aplicar configuração e testar' })).toBeVisible();
+  await expect(boxes).toHaveCount(0);
+});
+
+test('alteração aprovada com diferença: a aba de conexão leva direto aos testes', async ({ page }) => {
+  await mock(page, { draftStep: 7, review: review(true) });
+  await page.route(`**/api/owner/consoles/${CONSOLE}/connection-settings`, (route) =>
+    route.fulfill({ json: { current: { method: 'remote_play_native', fps: 30, resolution: '720p' },
+      pending: { method: 'remote_play_native', fps: 60, resolution: '720p' } } }));
+  await open(page);
+  await tab(page, 'Conexão e transmissão').click();
+  await page.getByRole('button', { name: 'Ir para os testes' }).click();
+  await expect(page.getByRole('heading', { name: '9. Teste de conexão com o console' })).toBeVisible();
+});
+
 test('clique duplo em Testar internet inicia um teste só', async ({ page }) => {
   await mock(page, { draftStep: 7, review: review(false) });
   const hits: string[] = [];
