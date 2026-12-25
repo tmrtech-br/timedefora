@@ -177,4 +177,86 @@ for (const size of [390, 820, 1440]) test.describe(`${size}px`, () => {
     const button = page.getByRole('button', { name: 'Inspecionar entradas órfãs' });
     await spins(page, 'Inspecionando…', held, () => button.click(), button);
   });
+
+  test('sessão: jogar aqui', async ({ page }) => {
+    const held = gate({});
+    let joins = 0;
+    await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+      if (path === '/api/reservations/res1/join') {
+        // A entrada automática é recusada; a do clique fica presa.
+        if (++joins === 1) await route.fulfill({ status: 403, json: { code: 'forbidden', detail: 'Negado' } });
+        else await held.hold(route);
+        return true;
+      }
+      if (path === '/api/sessions/sess1') { await route.fulfill({ json: { id: 'sess1', status: 'active', game: 'Jogo', console: 'PS5', reservation_id: 'res1',
+        input_device: 'gamepad', simulated: false, remaining_seconds: 3600, server_time: new Date().toISOString(),
+        contract_ends_at: new Date(Date.now() + 3_600_000).toISOString(), metrics: null } }); return true; }
+      return false;
+    });
+    await page.goto('/jogar/sess1');
+    await expect(page.getByText('Não foi possível abrir o jogo nesta tela.', { exact: false })).toBeVisible();
+    const rotate = page.getByRole('button', { name: 'Continuar assim mesmo' });
+    if (await rotate.isVisible()) await rotate.click();
+    const button = page.getByRole('button', { name: 'Jogar aqui' });
+    await spins(page, 'Retomando…', held, () => button.click(), button);
+  });
+
+  test('sessão: tentar de novo a continuação', async ({ page }) => {
+    const held = gate({ session_id: 'new', input_token: 't', connection_id: 'c' });
+    let joins = 0;
+    await installMockApi(page, makeUserSession(), async ({ route, path }) => {
+      if (path === '/api/reservations/next/join') {
+        if (++joins === 1) await route.fulfill({ status: 503, json: { detail: 'Falha' } });
+        else await held.hold(route);
+        return true;
+      }
+      if (path.startsWith('/api/sessions/')) { await route.fulfill({ json: { id: 'old', status: 'expired', game: 'Jogo', console: 'PS5', remaining_seconds: 0,
+        server_time: new Date().toISOString(), contract_ends_at: new Date().toISOString(), input_device: 'gamepad', simulated: false, metrics: null,
+        end_reason: 'time_up', continued_by: { reservation_id: 'next', session_id: 'new' } } }); return true; }
+      return false;
+    });
+    await page.goto('/jogar/old');
+    const button = page.getByRole('button', { name: 'Tentar de novo' });
+    await expect(button).toBeFocused();
+    await spins(page, 'Tentando…', held, () => button.click(), button);
+  });
+
+  test('admin: analisar agora', async ({ page }) => {
+    const held = gate({ content: 'Nova leitura.', created_at: '2026-12-12T15:30:00Z' });
+    await installMockApi(page, makeUserSession(['admin', 'superadmin']), async ({ route, path, method }) => {
+      if (path === '/api/admin/incidents/ai-status') { await route.fulfill({ json: { enabled: true } }); return true; }
+      if (path === '/api/admin/incidents') { await route.fulfill({ json: [{ id: 'inc-1', kind: 'console_failure', console_name: 'PS5-01',
+        description: 'Falha', started_at: '2026-12-09T12:00:00Z', resolved_at: null, compensation: 'none' }] }); return true; }
+      if (path === '/api/admin/incidents/inc-1/ai-analysis') {
+        if (method === 'POST') await held.hold(route);
+        else await route.fulfill({ json: { analysis: null } });
+        return true;
+      }
+      return false;
+    });
+    await page.goto('/admin/sessoes');
+    await page.getByRole('button', { name: /^Ações do incidente / }).click();
+    await page.getByRole('menuitem', { name: 'Analisar com a IA' }).click();
+    const button = page.getByRole('dialog').getByRole('button', { name: 'Analisar agora' });
+    await expect(button).toBeEnabled();
+    await spins(page, 'Analisando…', held, () => button.click(), button);
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Analisar de novo' })).toBeFocused();
+  });
+
+  test('admin: refazer login Sony', async ({ page }) => {
+    const held = gate({ login_url: 'https://ca.account.sony.com/authorize?x=1' });
+    await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path }) => {
+      if (path === '/api/admin/psn-accounts/p1/login/start') { await held.hold(route); return true; }
+      if (path === '/api/admin/agents') { await route.fulfill({ json: [{ id: 'ag', name: 'Agente', is_simulated: false }] }); return true; }
+      if (path === '/api/admin/psn-accounts/options') { await route.fulfill({ json: { chiaki_import_enabled: false } }); return true; }
+      if (path === '/api/admin/psn-accounts') { await route.fulfill({ json: [{ id: 'p1', agent_id: 'ag', agent_name: 'Agente', label: 'Conta PS5', status: 'linked',
+        online_id: 'psn', platforms: ['PS5'], last_check_at: null, last_error: '', app_link_status: 'incomplete', sony_tested: true, ps5_queried: false }] }); return true; }
+      return false;
+    });
+    await page.goto('/admin/contas-psn');
+    await page.getByRole('button', { name: 'Ações', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: /^Etapa 1/ }).click();
+    const button = page.getByRole('button', { name: 'Refazer login Sony' });
+    await spins(page, 'Gerando login…', held, () => button.click(), button);
+  });
 });
