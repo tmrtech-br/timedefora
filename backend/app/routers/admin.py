@@ -2292,7 +2292,7 @@ def coupons(p: Principal = Depends(OPERATOR)):
 
 def _require_finance(p: Principal, streamer_id) -> None:
     """Cupom de streamer gera comissão: exige também o menu Financeiro (card 499)."""
-    if streamer_id and not is_allowed(p.permissions, menu_key('financeiro')):
+    if streamer_id and not _money_visible(p):
         raise forbidden()
 
 
@@ -2642,13 +2642,13 @@ def incident_ai_status(p: Principal = Depends(OPERATOR)):
 def incident_ai_latest(iid: uuid.UUID, p: Principal = Depends(OPERATOR)):
     from ..services import ai_incident
     with tx() as conn:
-        return jsonable({'analysis': ai_incident.latest(conn, iid)})
+        return _scrub(p, jsonable({'analysis': ai_incident.latest(conn, iid)}))
 
 
 @router.post('/incidents/{iid}/ai-analysis')
 def incident_ai_analyze(iid: uuid.UUID, p: Principal = Depends(OPERATOR)):
     from ..services import ai_incident
-    return jsonable(ai_incident.analyze(iid, p.user_id))
+    return _scrub(p, jsonable(ai_incident.analyze(iid, p.user_id)))
 
 
 @router.get('/incidents/cloud')
@@ -2759,7 +2759,7 @@ def create_incident(body: IncidentIn, p: Principal = Depends(OPERATOR)):
             owner_settlements.refresh(conn, body.reservation_id)
         audit_event(conn, 'incident.opened', 'service_incidents', incident['id'],
                     details={'reservation_id': str(body.reservation_id) if body.reservation_id else None})
-        return jsonable(incident)
+        return _scrub(p, jsonable(incident))
 
 
 class ResolveIncidentIn(BaseModel):
@@ -3470,7 +3470,7 @@ def support_ai_draft(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
 def owner_review_ai(cid: uuid.UUID, p: Principal = Depends(SUPER)):
     """MEL-0086 fase 4: pré-análise do console; quem aprova continua sendo o superadmin."""
     from ..services import ai_assist
-    return jsonable(ai_assist.run_review_console(cid, p.user_id))
+    return _scrub(p, jsonable(ai_assist.run_review_console(cid, p.user_id)))
 
 
 @router.get('/support/ai-conversations')
@@ -3706,6 +3706,8 @@ class SettingIn(BaseModel):
 def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
     if key not in DEFAULTS:
         raise not_found('Configuração desconhecida.')
+    if key in MONEY_SETTINGS:
+        _require_money(p)
     if key == 'payments_real_since':
         raise forbidden('A data de corte é definida automaticamente.')
     if key == 'payments_live':

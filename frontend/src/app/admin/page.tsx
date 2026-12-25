@@ -81,7 +81,8 @@ export default function Overview() {
 
   // Financeiro e Notificações exigem nível de administrador: sem acesso, fica só a contagem.
   const canOpen = (section: string) => Boolean(me?.roles.some((r) => r === 'admin' || r === 'superadmin'))
-    && me?.permission_overrides?.['level:admin'] !== false && me?.permission_overrides?.[`menu:${section}`] !== false;
+    && me?.permission_overrides?.['level:admin'] !== false
+    && (Boolean(me?.roles.includes('superadmin')) || me?.permission_overrides?.[`menu:${section}`] !== false);
   const k = data?.kpis ?? {};
   const daily = data?.daily ?? [];
   const prev = data?.previous_revenue_month ?? 0;
