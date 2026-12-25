@@ -26,7 +26,7 @@ test('E2: falha passageira não apaga a página do jogo', () => {
 test('L4: descrição recolhida e disponibilidade antes da reserva no celular', () => {
   assert.match(page(), /Ler mais/);
   const css = read('app/jogos/[slug]/game-detail.module.css');
-  assert.match(css, /-webkit-line-clamp: 3/);
+  assert.match(css, /\.clamped\s*\{[^}]*max-height:\s*4\.65em[^}]*overflow:\s*hidden/);
   assert.doesNotMatch(css, /game-availability[^}]*order:/);
 });
 

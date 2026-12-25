@@ -110,7 +110,7 @@ function Catalog() {
         <label className="field"><span className="sr-only">Disponibilidade</span><select value={availability} onChange={(e) => setAvailability(e.target.value)}>
           <option value="">Disponibilidade</option>{filters && Object.entries(filters.statuses).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <label className="field"><span className="sr-only">Proprietário</span><select aria-label="Proprietário" value={owner} onChange={(e) => setOwner(e.target.value)}>
-          <option value="">Todos os proprietários</option>{[...new Set(filters?.owners)].map((o) => <option key={o} value={o}>{o}</option>)}</select></label>
+          <option value="">Proprietários</option>{[...new Set(filters?.owners)].map((o) => <option key={o} value={o}>{o}</option>)}</select></label>
         <label className="field"><span className="sr-only">Ordenar</span><select value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="popularity">Mais populares</option><option value="price">Menor preço</option><option value="title">Nome</option><option value="release">Lançamentos</option></select></label>
         {(active > 0 || q) && <button type="button" className="btn filters-clear" onClick={clearFilters}>Limpar</button>}
@@ -127,8 +127,11 @@ function Catalog() {
       {loading && !data && !error ? <div className="games-grid" style={{ marginLeft: 0 }}>{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} h={182} />)}</div>
         : data && data.length ? (
           <div className="games-grid" style={{ marginLeft: 0 }}>
-            {data.map((g) => <div key={g.id}><GameCard g={g} favorite={favs.data?.includes(g.id)} onFavorite={toggleFav} />
-              <div className="small muted" style={{ padding: '4px 2px' }}>{g.coming_soon ? null : [availability !== 'available' && g.status_label, g.price_per_minute_cents != null && `${perMinute(g.price_per_minute_cents)}/min`].filter(Boolean).join(' · ')}</div></div>)}
+            {data.map((g) => {
+              const priceMeta = g.coming_soon ? null
+                : [availability !== 'available' && g.status_label, g.price_per_minute_cents != null && `${perMinute(g.price_per_minute_cents)}/min`].filter(Boolean).join(' · ') || null;
+              return <GameCard key={g.id} g={g} favorite={favs.data?.includes(g.id)} onFavorite={toggleFav} priceMeta={priceMeta} />;
+            })}
           </div>
         ) : !error && <Empty>
           <p>{availability === 'available' && chips.length === 1 ? 'Nenhum jogo livre agora.' : 'Nenhum jogo encontrado para estes filtros.'}</p>
