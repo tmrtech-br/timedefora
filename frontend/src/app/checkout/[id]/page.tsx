@@ -199,7 +199,7 @@ function Checkout() {
           {waiting && (
             <p className={`small muted ${styles.accept}`}>
               {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso integral é automático. Abaixo disso ou após o início, a equipe analisa respeitando o direito de arrependimento previsto em lei (art. 49 do CDC).<br /></>}
-              Ao pagar, você declara ciência da <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>
+              Ao pagar, você declara ciência da <Link className="link-purple" href="/politica-cancelamento" target="_blank" rel="noopener noreferrer">política de cancelamento e reembolso</Link>
               {r.connection_policy && <> e dos <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>requisitos de conexão e pagamento</button></>}.
             </p>
           )}

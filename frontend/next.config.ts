@@ -5,6 +5,8 @@ import type { NextConfig } from 'next';
 const API_URL = process.env.API_URL || 'http://localhost:8000';
 
 const securityHeaders = [
+  // Sem preload: a lista dos navegadores é praticamente irreversível.
+  { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
   { key: 'X-Frame-Options', value: 'DENY' },
@@ -27,6 +29,15 @@ const securityHeaders = [
   },
 ];
 
+// Áreas autenticadas (card 534): o shell segue estático na CDN, sem cache no navegador/proxy e sem o
+// Access-Control-Allow-Origin "*" que a Vercel põe em arquivos estáticos. Nada de force-dynamic aqui:
+// a pré-busca dos links do menu invocaria função a cada página pública.
+const PRIVATE_AREAS = 'aceite-termos|admin|configuracoes|favoritos|mfa|minhas-filas|notificacoes|pagamentos|perfil|proprietario|sessoes';
+const privateHeaders = [
+  { key: 'Cache-Control', value: 'private, no-store' },
+  { key: 'Access-Control-Allow-Origin', value: 'https://timedefora.com.br' },
+];
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   // O proxy /api corta em 30 s por padrão; o teste de conexão do painel espera o console até 60 s.
@@ -39,7 +50,10 @@ const nextConfig: NextConfig = {
     return [{ source: '/api/:path*', destination: `${API_URL}/:path*` }];
   },
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      { source: `/:area(${PRIVATE_AREAS})/:path*`, headers: privateHeaders },
+    ];
   },
 };
 export default nextConfig;
