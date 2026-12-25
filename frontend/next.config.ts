@@ -27,6 +27,8 @@ const securityHeaders = [
   },
 ];
 
+const iconCache = [{ key: 'Cache-Control', value: 'public, max-age=604800, stale-while-revalidate=86400' }];
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   // O proxy /api corta em 30 s por padrão; o teste de conexão do painel espera o console até 60 s.
@@ -39,7 +41,13 @@ const nextConfig: NextConfig = {
     return [{ source: '/api/:path*', destination: `${API_URL}/:path*` }];
   },
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      // Card 537: ícones mudam raramente. Sem nome versionado, por isso 1 semana e não "immutable".
+      { source: '/assets/brand-icon.png', headers: iconCache },
+      { source: '/icon.png', headers: iconCache },
+      { source: '/apple-icon.png', headers: iconCache },
+    ];
   },
 };
 export default nextConfig;

@@ -4,19 +4,25 @@ import os
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from ..core import security, timeutil
+from ..core import public_cache, security, timeutil
 from ..core.db import all_, one, tx
-from ..core.deps import Principal, client_ip, optional_user
+from ..core.deps import SESSION_COOKIE, Principal, client_ip, optional_user
 from ..core.errors import not_found
 from ..services import catalog, game_offerings, legal, scheduling, support_attachments
-from ..services.settings_store import PUBLIC_FLAGS, disabled_platforms, get_settings, settings_snapshot
+from ..services.settings_store import (PUBLIC_FLAGS, disabled_platforms, get_settings, settings_generation,
+                                       settings_snapshot)
 from .common import jsonable
 
 router = APIRouter(tags=['catálogo'])
 
 
-@router.get('/catalog/home')
-def home(p: Principal | None = Depends(optional_user)):
+def _version() -> tuple:
+    """Salvar parâmetros ou mudar o catálogo neste processo descarta na hora o que está em cache."""
+    return settings_generation(), catalog.cache_version()
+
+
+def _home_base() -> dict:
+    """Parte da home igual para todos. Nada de usuário e nada da fila ao vivo: o resultado vai para o cache."""
     with tx() as conn, settings_snapshot():
         games = catalog.published_games(conn)
         feat, label = catalog.featured(conn, games)
@@ -27,9 +33,9 @@ def home(p: Principal | None = Depends(optional_user)):
         offer_keys = game_offerings.offer_cache_keys(conn, [g['id'] for g in games])
         cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, labels=labels,
                               offer_key=offer_keys[str(g['id'])]) for g in games]
-        out = {'server_time': timeutil.now().isoformat(), 'demo_mode': any(g['is_demo'] for g in games),
-               'sales_paused': bool(st['sales_paused']), 'support_hours_text': st['support_hours_text'],
-               'featured': None, 'featured_games': cards[:6], 'live_queue': None, 'sections': {}}
+        head = {'demo_mode': any(g['is_demo'] for g in games), 'sales_paused': bool(st['sales_paused']),
+                'support_hours_text': st['support_hours_text'], 'featured': None, 'featured_games': cards[:6]}
+        live = None
         if feat:
             fc = next(c for c in cards if c['id'] == str(feat['id']))
             packages = scheduling.offered_minutes(conn, feat)
@@ -39,44 +45,64 @@ def home(p: Principal | None = Depends(optional_user)):
                 c = consoles[0]
                 console_info = {'name': c['name'], 'available': fc['status'] in ('available', 'queue_open', 'in_use'),
                                 'status_label': 'disponível' if fc['status'] in ('available', 'queue_open', 'in_use') else fc['status_label'].lower()}
-            out['featured'] = {**fc, 'highlight_label': label, 'description': feat['description'],
-                               'packages': [{'minutes': x['minutes'], 'price_cents': x['price_cents']} for x in packages],
-                               'console': console_info}
-            # Fila ao vivo do jogo em destaque (console com mais movimento)
-            best_q, best_c = [], None
-            for c in consoles:
-                q = scheduling.public_queue(conn, c['id'], p.user_id if p else None)
-                if len(q) >= len(best_q):
-                    best_q, best_c = q, c
-            if best_c is not None:
-                mine = next((x for x in best_q if x['is_me']), None)
-                out['live_queue'] = {
-                    'game_title': feat['title'], 'game_slug': feat['slug'], 'cover_url': feat['cover_url'],
-                    'console_name': best_c['name'],
-                    'playing': next((x['username'] for x in best_q if x['status'] == 'playing'), None),
-                    'next': next((x['username'] for x in best_q if x['status'] == 'next'), None),
-                    'my_position': mine['position'] if mine else None,
-                    'estimated_wait_minutes': fc['estimated_wait_minutes'], 'size': len(best_q)}
+                live = {'consoles': [(c['id'], c['name']) for c in consoles],
+                        'game': {'game_title': feat['title'], 'game_slug': feat['slug'], 'cover_url': feat['cover_url']},
+                        'estimated_wait_minutes': fc['estimated_wait_minutes']}
+            head['featured'] = {**fc, 'highlight_label': label, 'description': feat['description'],
+                                'packages': [{'minutes': x['minutes'], 'price_cents': x['price_cents']} for x in packages],
+                                'console': console_info}
         pop = catalog.popularity(conn, 7, 'minutes_played')
         n = timeutil.now()
         promo_ids = {str(r['game_id']) for r in all_(conn, '''select distinct game_id from price_packages where active and is_promotion
                      and game_id is not null and (valid_until is null or valid_until > %s)''', (n,))}
-        favs = set()
-        recent = []
-        if p:
-            favs = {str(r['game_id']) for r in all_(conn, 'select game_id from favorites where user_id=%s', (p.user_id,))}
-            recent = all_(conn, '''select distinct on (r.game_id) r.game_id from reservations r where r.user_id=%s
-                                   and r.status in ('completed','active','confirmed') order by r.game_id, r.created_at desc''', (p.user_id,))
-    out['sections'] = {
+    sections = {
         'available_now': [c for c in cards if c['status'] in ('available', 'in_use', 'queue_open')][:12],
         'most_played_week': sorted([c for c in cards if pop.get(c['id'])], key=lambda c: -pop[c['id']])[:12],
         'launches': sorted([c for c in cards if c['release_date']], key=lambda c: c['release_date'], reverse=True)[:12],
         'coming_soon': [c for c in cards if c['status'] == 'scheduled'][:12],
         'promotions': [c for c in cards if c['id'] in promo_ids][:12],
-        'favorites': [c for c in cards if c['id'] in favs][:12],
     }
+    return {'head': head, 'live': live, 'sections': sections, 'cards': cards}
+
+
+def _queues(console_ids: list) -> list[list[dict]]:
+    with tx() as conn:
+        return [scheduling.queue_rows(conn, console_id) for console_id in console_ids]
+
+
+def _live_queue(live: dict | None, viewer_id) -> dict | None:
+    """Fila ao vivo do jogo em destaque (console com mais movimento). Nunca vem de cache."""
+    if not live:
+        return None
+    ids = [console_id for console_id, _ in live['consoles']]
+    queues = _queues(ids)
+    best_q, best_name = [], None
+    for (_, name), q in zip(live['consoles'], queues):
+        if len(q) >= len(best_q):
+            best_q, best_name = q, name
+    mine = next((x for x in best_q if viewer_id is not None and str(x['user_id']) == str(viewer_id)), None)
+    return {**live['game'], 'console_name': best_name,
+            'playing': next((x['username'] for x in best_q if x['status'] == 'playing'), None),
+            'next': next((x['username'] for x in best_q if x['status'] == 'next'), None),
+            'my_position': mine['position'] if mine else None,
+            'estimated_wait_minutes': live['estimated_wait_minutes'], 'size': len(best_q)}
+
+
+@router.get('/catalog/home')
+def home(p: Principal | None = Depends(optional_user)):
+    # Sem cache na CDN: a mesma URL leva fila ao vivo e, para quem está logado, favoritos e posição.
+    base = public_cache.cached(('home', *_version()), _home_base)
+    cards = base['cards']
+    out = {'server_time': timeutil.now().isoformat(), **base['head'],
+           'live_queue': _live_queue(base['live'], p.user_id if p else None), 'sections': dict(base['sections'])}
+    favs, ids = set(), set()
     if p:
-        ids = {str(r['game_id']) for r in recent}
+        with tx() as conn:
+            favs = {str(r['game_id']) for r in all_(conn, 'select game_id from favorites where user_id=%s', (p.user_id,))}
+            ids = {str(r['game_id']) for r in all_(conn, '''select distinct on (r.game_id) r.game_id from reservations r where r.user_id=%s
+                   and r.status in ('completed','active','confirmed') order by r.game_id, r.created_at desc''', (p.user_id,))}
+    out['sections']['favorites'] = [c for c in cards if c['id'] in favs][:12]
+    if p:
         out['sections']['recent'] = [c for c in cards if c['id'] in ids][:12]
         # Recomendações: mesmos gêneros dos jogos já jogados/favoritos
         liked = {g for c in cards if c['id'] in ids | favs for g in c['genres']}
@@ -84,9 +110,7 @@ def home(p: Principal | None = Depends(optional_user)):
     return out
 
 
-@router.get('/catalog/games')
-def games(q: str = '', platform: str = '', genre: str = '', availability: str = '', owner: str = '', max_price_cents: int | None = None,
-          sort: str = Query('popularity', pattern='^(popularity|price|title|release)$')):
+def _games_base(owner: str) -> tuple[list[dict], dict]:
     with tx() as conn, settings_snapshot():
         games_list = catalog.published_games(conn, owner=owner)
         ratings_enabled = bool(get_settings(conn).get('catalog_ratings_enabled', True))
@@ -96,6 +120,19 @@ def games(q: str = '', platform: str = '', genre: str = '', availability: str = 
         cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner,
                               labels=labels, offer_key=offer_keys[str(g['id'])]) for g in games_list]
         pop = catalog.popularity(conn, 30, 'minutes_played')
+    return cards, pop
+
+
+@router.get('/catalog/games')
+def games(request: Request, response: Response, q: str = '', platform: str = '', genre: str = '', availability: str = '',
+          owner: str = '', max_price_cents: int | None = None,
+          sort: str = Query('popularity', pattern='^(popularity|price|title|release)$')):
+    # Só o dono entra na chave; os demais filtros rodam em memória sobre a lista guardada.
+    owner_key = owner.strip().lower()
+    base, pop = public_cache.cached(('games', owner_key, *_version()), lambda: _games_base(owner_key),
+                                    bucket='owner' if owner_key else 'main')
+    public_cache.allow_cdn(request, response, SESSION_COOKIE)
+    cards = list(base)  # a ordenação abaixo não pode mexer na lista compartilhada
     ql = q.strip().lower()
     if ql:
         cards = [c for c in cards if ql in c['title'].lower() or any(ql in g.lower() for g in c['genres'])]
@@ -131,9 +168,7 @@ def net_download(request: Request, kb: int = Query(1024, ge=64, le=4096)):
                     headers={'Cache-Control': 'no-store', 'Content-Encoding': 'identity'})
 
 
-@router.get('/features')
-def features():
-    """Parâmetros liga/desliga públicos, para a interface esconder o que estiver desativado (o servidor também bloqueia)."""
+def _features() -> dict:
     with tx() as conn:
         st = get_settings(conn)
     out = {k: st[k] for k in PUBLIC_FLAGS}
@@ -143,18 +178,37 @@ def features():
     return out
 
 
+@router.get('/features')
+def features(request: Request, response: Response):
+    """Parâmetros liga/desliga públicos, para a interface esconder o que estiver desativado (o servidor também bloqueia)."""
+    out = public_cache.cached(('features', *_version()), _features)
+    public_cache.allow_cdn(request, response, SESSION_COOKIE)
+    return out
+
+
 AVAILABILITY_RANK = {'available': 0, 'in_use': 1, 'queue_open': 1, 'scheduled': 2, 'unavailable': 3, 'maintenance': 3,
                      'closed': 3, 'coming_soon': 4}
 
 
-@router.get('/catalog/filters')
-def filters():
-    with tx() as conn:
+def _filters() -> dict:
+    with tx() as conn, settings_snapshot():
         off = disabled_platforms(conn)
+        # Só gêneros de jogos que o catálogo público mostra (mesma regra de /catalog/games): rascunhos, jogos
+        # ocultos ou sem oferta não criam opção no filtro.
+        visible = [g['id'] for g in catalog.published_games(conn)]
         return {'platforms': jsonable(all_(conn, 'select code, name, family from platforms where not (code = any(%s)) order by name', (off,))),
-                'genres': [r['name'] for r in all_(conn, 'select name from genres order by name')],
+                'genres': [r['name'] for r in all_(conn, '''select name from genres where exists (
+                    select 1 from game_genres gg where gg.genre_id = genres.id and gg.game_id = any(%s::uuid[]))
+                    order by name''', (visible,))],
                 'statuses': catalog.STATUS_LABEL,
                 'owners': catalog.registered_owners(conn)}
+
+
+@router.get('/catalog/filters')
+def filters(request: Request, response: Response):
+    out = public_cache.cached(('filters', *_version()), _filters)
+    public_cache.allow_cdn(request, response, SESSION_COOKIE)
+    return out
 
 
 @router.get('/catalog/games/{slug}')

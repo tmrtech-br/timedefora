@@ -55,6 +55,10 @@ def invalidate_catalog_cache() -> None:
         _shared_epoch += 1
 
 
+def cache_version() -> int:
+    return _shared_epoch
+
+
 def invalidate_after_commit(conn) -> None:
     """Invalida só depois do commit (senão uma leitura concorrente repovoaria com dado antigo)."""
     from ..core.db import after_commit
