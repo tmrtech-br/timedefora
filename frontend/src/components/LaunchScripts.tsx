@@ -293,15 +293,19 @@ const SLOW_CONNECT_MS = 180_000;
 const SLOW_STAGE_MS = 90_000;
 const STAGE_KIND: Record<string, StepKind> = { 'Concluído': 'ok', 'Não necessário': 'ok', 'Em execução': 'run', Falhou: 'fail', 'Na fila': 'wait' };
 
-type Job = { kind: 'detect' | 'test'; result: AgentResult; started: number; finished?: number; saved?: boolean; log: { at: string; text: string }[] };
+type Job = { kind: 'detect' | 'test'; result: AgentResult; started: number; finished?: number; saved?: Seen; log: { at: string; text: string }[] };
 
 /** Janela do Reconhecer/Testar na mesma moldura do diagnóstico (card 519). */
-function OpeningProgress({ job, title, platform, staff, busy, sending, locked, waitSeconds, onConfirm, onRetry, onClose }: {
-  job: Job; title: string; platform: string; staff: boolean; busy: boolean; sending: string; locked: boolean; waitSeconds: number;
+function OpeningProgress({ job, title, platform, staff, published, mayPublish, busy, sending, locked, waitSeconds, onConfirm, onRetry, onClose }: {
+  job: Job; title: string; platform: string; staff: boolean;
+  /** `undefined`: estado de publicação ainda desconhecido (não se presume nada). */
+  published?: boolean; mayPublish: boolean; busy: boolean; sending: string; locked: boolean; waitSeconds: number;
   onConfirm: (g: Seen) => void; onRetry: () => void; onClose: () => void;
 }) {
   const { kind, result, log, started, finished, saved } = job;
   const running = result.state === 'connecting';
+  // Salvo depois de uma falha ("É este"): a janela passa a falar só do que ficou salvo.
+  const failed = !running && !result.ok && !saved;
   const startFailed = result.state === 'error' && log.length === 0;
   const d = result.data as JobData;
   const total = formatElapsed(Math.round(((finished ?? started) - started) / 1000));
@@ -320,7 +324,7 @@ function OpeningProgress({ job, title, platform, staff, busy, sending, locked, w
   });
   const done = states.filter((st) => ['Concluído', 'Não necessário'].includes(st)).length;
   const current = stages[states.indexOf('Em execução')]?.id ?? '';
-  const steps = startFailed ? [] : stages.map((s, i) => ({ id: s.id, label: s.label, kind: STAGE_KIND[states[i]] ?? 'skip', pill: states[i],
+  const steps = startFailed || (saved && !result.ok) ? [] : stages.map((s, i) => ({ id: s.id, label: s.label, kind: STAGE_KIND[states[i]] ?? 'skip', pill: states[i],
     detail: states[i] === 'Em execução' ? s.help : undefined }));
   const confirm = kind === 'detect' && !running && !saved && result.ok && Boolean(d.title_id);
   const heading = saved ? 'Jogo reconhecido' : running ? (log.length ? 'Em andamento' : 'Iniciando…')
@@ -330,11 +334,14 @@ function OpeningProgress({ job, title, platform, staff, busy, sending, locked, w
     : running ? (!log.length ? 'Preparando o pedido para o agente.' : kind === 'test' ? 'Abrindo o jogo no console.' : 'Procurando o jogo no console.')
     : startFailed ? 'Não foi possível iniciar. Tente de novo.' : !result.ok ? 'Não foi possível concluir. Confira o console.'
     : confirm ? 'Confira o print antes de salvar.' : d.title_id ? 'O console informou o código esperado.' : result.message;
-  const success = saved ? (staff ? 'Falta aprovar o reconhecimento para publicar.' : 'Falta enviar para a equipe aprovar, no quadro Publicação.')
+  // Salvo pela equipe já vale como aprovado no servidor: o que pode faltar é publicar.
+  const pending = !staff ? 'Falta enviar para a equipe aprovar, no quadro Publicação.'
+    : published !== false ? '' : mayPublish ? 'Falta publicar o jogo no catálogo.' : 'Peça a um administrador para publicar o jogo.';
+  const success = saved ? pending
     : !running && result.ok && kind === 'test' ? 'O jogo abre pelo menu do console.' : '';
 
   return <StepWindow title={kind === 'detect' ? 'Reconhecer jogo' : 'Testar abertura'} heading={heading} message={message}
-    error={!running && !result.ok ? `Motivo: ${result.message}` : undefined}
+    error={failed ? `Motivo: ${result.message}` : undefined}
     warning={running ? 'Não mexa no console nem no controle até terminar.' : undefined}
     progressLabel={kind === 'detect' ? 'Progresso do reconhecimento' : 'Progresso do teste'} done={done} total={stages.length} steps={steps}
     hideMeter={!running && !result.ok} running={running} startedAt={started}
@@ -344,12 +351,13 @@ function OpeningProgress({ job, title, platform, staff, busy, sending, locked, w
     before={<>
       <div className="spread"><strong>{title}</strong>{platform && <span className="pill">{platform}</span>}</div>
       {success && <div className="alert ok" role="status">{success}</div>}
-      {d.screenshot && !running && <figure className="launch-evidence"><img src={`data:image/png;base64,${d.screenshot}`} alt="Tela do console com o jogo aberto" />
+      {d.screenshot && !running && !(saved && !result.ok) && <figure className="launch-evidence"><img src={`data:image/png;base64,${d.screenshot}`} alt="Tela do console com o jogo aberto" />
         <figcaption className="small muted">Print do console — vai junto com o jogo reconhecido para a equipe conferir.</figcaption></figure>}
       {!running && !startFailed && <div className="card stack small"><strong>Resumo</strong>
         <span>Tempo total: {total}</span>
         {d.path && <span>Caminho: {PATH_LABEL[d.path] ?? d.path}{d.tile ? ` (ícone ${d.tile} do menu)` : ''}</span>}
-        {d.title_id && <span>Jogo confirmado pelo console: <b>{d.title_name || d.title_id}</b> ({d.title_id})</span>}
+        {saved && saved.title_id !== d.title_id ? <span>Jogo salvo: <b>{saved.title_name || saved.title_id}</b> ({saved.title_id})</span>
+          : d.title_id && <span>Jogo confirmado pelo console: <b>{d.title_name || d.title_id}</b> ({d.title_id})</span>}
         {(d.seen?.length ?? 0) > 0 && <span>Jogos abertos no caminho: {d.seen!.map((g) => `${g.title_name || g.title_id} (${g.title_id})`).join(', ')}</span>}
       </div>}
       {confirm && <div className="card"><b>É este o jogo “{title}”?</b></div>}
@@ -360,7 +368,7 @@ function OpeningProgress({ job, title, platform, staff, busy, sending, locked, w
         {others.map((g) => <div className="spread" key={g.title_id}><span>{g.title_name || g.title_id} ({g.title_id})</span>
           <BusyButton busy={sending === `seen:${g.title_id}`} busyLabel="Salvando…" className="btn sm" disabled={busy} onClick={() => onConfirm(g)}>É este</BusyButton></div>)}
       </div>}
-      {!running && !result.ok && waitSeconds > 0 && <p className="small muted" style={{ margin: 0 }}>Aguarde {waitSeconds} s para o próximo reconhecimento</p>}
+      {failed && waitSeconds > 0 && <p className="small muted" style={{ margin: 0 }}>Aguarde {waitSeconds} s para o próximo reconhecimento</p>}
       {log.length > 0 && <details className="small"><summary>Registro detalhado</summary>
         <ol className="launch-log">{log.map((l, i) => <li key={i}><span className="muted">{l.at}</span> {l.text}</li>)}</ol></details>}
     </>}
@@ -368,10 +376,10 @@ function OpeningProgress({ job, title, platform, staff, busy, sending, locked, w
       // `detail > 1`: o segundo clique de um duplo em "Testar de novo" cairia neste botão e fecharia a janela.
       ? <button type="button" className="btn" data-autofocus onClick={(e) => { if (e.detail < 2) onClose(); }}>Fechar (continua no console)</button>
       : <>
-        <button type="button" className={`btn ${result.ok && !confirm ? 'primary' : ''}`} data-autofocus disabled={busy} onClick={onClose}>Fechar</button>
+        <button type="button" className={`btn ${!failed && !confirm ? 'primary' : ''}`} data-autofocus disabled={busy} onClick={onClose}>Fechar</button>
         {confirm && <BusyButton busy={sending === `seen:${d.title_id}`} busyLabel="Salvando…" className="btn primary" disabled={busy}
           onClick={() => onConfirm({ title_id: d.title_id!, title_name: d.title_name ?? '' })}>Sim, salvar</BusyButton>}
-        {!result.ok && <BusyButton busy={sending === kind} busyLabel={kind === 'detect' ? 'Reconhecendo…' : 'Testando…'} className="btn primary"
+        {failed && <BusyButton busy={sending === kind} busyLabel={kind === 'detect' ? 'Reconhecendo…' : 'Testando…'} className="btn primary"
           disabled={busy || locked} onClick={onRetry}>{startFailed ? 'Tentar de novo' : kind === 'detect' ? 'Reconhecer de novo' : 'Testar de novo'}</BusyButton>}
       </>} />;
 }
@@ -511,7 +519,7 @@ export function GameOpening({ base, game, agentReady, account, platform = '', jo
   const saveTitle = (g: Seen, fromDetection: boolean) => act(fromDetection ? `seen:${g.title_id}` : 'code', async () => {
     await put(`${base}/launch-scripts/${game.game_id}/title`, { title_id: g.title_id, title_name: g.title_name, from_detection: fromDetection });
     // A janela com o resultado fica aberta até a pessoa fechar (decisão do dono).
-    if (fromDetection && open) setJob((j) => j ? { ...j, saved: true } : j);
+    if (fromDetection && open) setJob((j) => j ? { ...j, saved: g } : j);
     else setJob(undefined);
     await onSaved();
     if (fromDetection && statusKnown && !gamePublished) toast('warn', unpublishedGameNotice([game.title], mayPublish) ?? '', unpublishedToastKey(base.split('/').at(-1)!));
@@ -554,7 +562,7 @@ export function GameOpening({ base, game, agentReady, account, platform = '', jo
         até achar o que tem o nome deste jogo, e tira um print para a equipe conferir.</p>}
     {game.evidence_png && <details className="small"><summary>Print do reconhecimento</summary>
       <img className="launch-evidence-thumb" src={`data:image/png;base64,${game.evidence_png}`} alt={`Print do reconhecimento de ${game.title}`} /></details>}
-    {job && !running && !job.result.ok && <div className="alert error" role="alert"><div>{job.result.message}</div></div>}
+    {job && !running && !job.result.ok && !job.saved && <div className="alert error" role="alert"><div>{job.result.message}</div></div>}
     <div className="row">
       <BusyButton key="detect" busy={sending === 'detect'} busyLabel="Reconhecendo…" className="btn primary sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('detect')}>
         {running && job?.kind === 'detect' ? 'Reconhecendo…' : detected ? 'Reconhecer de novo' : 'Reconhecer jogo'}</BusyButton>
@@ -587,7 +595,8 @@ export function GameOpening({ base, game, agentReady, account, platform = '', jo
           onClick={() => void saveTitle({ title_id: code, title_name: game.title_name ?? '' }, false)}>Salvar código</BusyButton>
       </div>}
     </div>
-    {job && open && <OpeningProgress job={job} title={game.title} platform={platform} staff={staff} busy={busy} sending={sending}
+    {job && open && <OpeningProgress job={job} title={game.title} platform={platform} staff={staff}
+      published={statusKnown ? gamePublished : undefined} mayPublish={mayPublish} busy={busy} sending={sending}
       locked={jobLocked || !agentReady} waitSeconds={waitSeconds}
       onConfirm={(g) => void saveTitle(g, true)} onRetry={() => void start(job.kind)}
       onClose={() => { setOpen(false); if (job.saved) setJob(undefined); }} />}

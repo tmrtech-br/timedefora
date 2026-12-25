@@ -11,13 +11,13 @@ const GAME = { game_id: 'g1', title: 'Astro Bot', slug: 'astro', steps: ['cross'
 const flows = ['proprietário', 'admin'] as const;
 type Flow = (typeof flows)[number];
 
-async function setup(page: Page, flow: Flow) {
+async function setup(page: Page, flow: Flow, options: { status?: string; overrides?: Record<string, boolean> } = {}) {
   const state = { result: running('Lendo o estado do console') };
   const writes: string[] = [];
   const base = flow === 'admin' ? '/api/admin/consoles/c1' : `/api/owner/consoles/${CONSOLE}`;
-  const list = { console: { id: 'c1', name: 'PS5 Sala', platform_code: 'PS5' }, games: [GAME], agent_ready: true, buttons: ['cross'], psn_online_id: 'conta' };
+  const list = { console: { id: 'c1', name: 'PS5 Sala', platform_code: 'PS5' }, games: [{ ...GAME, game_status: options.status ?? 'draft' }], agent_ready: true, buttons: ['cross'], psn_online_id: 'conta' };
   if (flow === 'admin') {
-    await installMockApi(page, makeUserSession(['superadmin']), async ({ route: request, path }) => {
+    await installMockApi(page, makeUserSession(['superadmin'], { permission_overrides: options.overrides ?? {} }), async ({ route: request, path }) => {
       if (path === '/api/admin/consoles') { await request.fulfill({ json: [{ id: 'c1', code: 'PS5-01', name: 'PS5 Sala', platform_code: 'PS5', owner_user_id: null }] }); return true; }
       if (path === '/api/admin/owner-reviews') { await request.fulfill({ json: [] }); return true; }
       return false;
@@ -69,6 +69,52 @@ async function frame(page: Page, name: 'Reconhecer jogo' | 'Testar abertura', bu
   expect(layout.sideways).toEqual([]);
 }
 
+/** Falha na busca pelo nome, com outro jogo aberto para a pessoa apontar ("É este"). */
+async function saveSeen(page: Page) {
+  await page.getByRole('button', { name: 'Reconhecer jogo', exact: true }).click();
+  const dialog = dialogOf(page, 'Reconhecer jogo');
+  await expect(dialog.getByText('Em andamento', { exact: true })).toBeVisible();
+  return dialog;
+}
+const notFound: Result = { ok: false, message: 'Jogo não encontrado no menu.', state: 'error',
+  data: { step: 'procurando pelo nome', seen: [{ title_id: 'PPSA00001_00', title_name: 'Astro Bot Deluxe' }] } };
+
+for (const flow of flows) {
+  test(`${flow}: "É este" depois de falha mostra só o reconhecimento salvo`, async ({ page }) => {
+    const { state, writes } = await setup(page, flow);
+    const dialog = await saveSeen(page);
+    state.result = notFound;
+    await expect(dialog.getByText('Não concluído', { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'É este' }).click();
+    await expect(dialog.getByText('Jogo reconhecido', { exact: true })).toBeVisible();
+    await expect(dialog.getByText(/Jogo salvo: Astro Bot Deluxe/)).toBeVisible();
+    await expect(dialog.getByText('Jogo não encontrado no menu.')).not.toBeVisible();   // só fica no registro recolhido
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await expect(dialog.getByText('Falhou', { exact: true })).toHaveCount(0);
+    await expect(dialog.getByText(/Aguarde \d+ s/)).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Reconhecer de novo' })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Fechar', exact: true })).toHaveClass(/primary/);
+    await expect(page.locator('.launch-opening .alert.error')).toHaveCount(0);   // o cartão atrás também
+    expect(writes).toEqual(['POST detect', 'PUT title']);
+  });
+}
+
+for (const [name, options, expected] of [
+  ['jogo já publicado', { status: 'published' }, null],
+  ['equipe sem permissão de publicar', { overrides: { 'menu:jogos': false } }, 'Peça a um administrador para publicar o jogo.'],
+] as const) {
+  test(`admin, ${name}: depois de salvar não manda aprovar`, async ({ page }) => {
+    const { state } = await setup(page, 'admin', options);
+    const dialog = await saveSeen(page);
+    state.result = { ok: true, message: 'Pronto.', state: 'done', data: { ...found, path: 'menu' } };
+    await dialog.getByRole('button', { name: 'Sim, salvar' }).click();
+    await expect(dialog.getByText('Jogo reconhecido', { exact: true })).toBeVisible();
+    await expect(dialog.getByText(/Falta aprovar/)).toHaveCount(0);
+    if (expected) await expect(dialog.getByText(expected)).toBeVisible();
+    else await expect(dialog.getByText(/publicar/)).toHaveCount(0);
+  });
+}
+
 const sizes = [['390', 390, 844], ['820', 820, 1180], ['1440', 1440, 900], ['deitado', 844, 390]] as const;
 for (const flow of flows) {
   for (const [label, width, height] of sizes) {
@@ -104,7 +150,7 @@ for (const flow of flows) {
     await frame(page, 'Reconhecer jogo', 'Sim, salvar');
     await dialog.getByRole('button', { name: 'Sim, salvar' }).dblclick();
     await expect(dialog.getByText('Jogo reconhecido', { exact: true })).toBeVisible();
-    await expect(dialog.getByText(flow === 'admin' ? 'Falta aprovar o reconhecimento para publicar.' : 'Falta enviar para a equipe aprovar, no quadro Publicação.')).toBeVisible();
+    await expect(dialog.getByText(flow === 'admin' ? 'Falta publicar o jogo no catálogo.' : 'Falta enviar para a equipe aprovar, no quadro Publicação.')).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Sim, salvar' })).toHaveCount(0);
     expect(writes).toEqual(['POST detect', 'PUT title']);
     await page.keyboard.press('Escape');
