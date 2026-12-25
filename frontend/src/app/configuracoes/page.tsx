@@ -4,7 +4,7 @@ import Link from 'next/link';
 import LimitedScroll from '@/components/LimitedScroll';
 import RequireAuth from '@/components/RequireAuth';
 import { useConfirm } from '@/components/admin/common';
-import { BusyButton } from '@/components/busy/Busy';
+import { BusyButton, BusyControl } from '@/components/busy/Busy';
 import { useActing } from '@/components/busy/useActing';
 import DigitCodeField from '@/components/DigitCodeField';
 import QrCode from '@/components/QrCode';
@@ -36,10 +36,10 @@ const NOTIFICATION_OPTIONS = [
   ['email_marketing', 'Novidades e promoções (opcional)'],
 ] as const;
 
-function NotificationSwitch({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void }) {
+function NotificationSwitch({ label, checked, disabled, busy, onChange }: { label: string; checked: boolean; disabled: boolean; busy: boolean; onChange: (checked: boolean) => void }) {
   return <label className={styles.switchRow}>
     <span>{label}</span>
-    <input type="checkbox" role="switch" className={`switch ${styles.toggle}`} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+    <BusyControl busy={busy} label="Salvando…" before>{(working) => <input type="checkbox" role="switch" className={`switch ${styles.toggle}`} checked={checked} disabled={disabled || working} onChange={(event) => onChange(event.target.checked)} />}</BusyControl>
   </label>;
 }
 
@@ -52,8 +52,10 @@ function Config() {
   const prefs = useApi<Prefs>('/me/notification-preferences');
   const sessions = useApi<Sess[]>('/me/sessions');
   const drs = useApi<DR[]>('/me/data-requests');
-  const [savingPrefs, setSavingPrefs] = useState(false);
   const { isActing, act } = useActing();
+  // Qual chave gira (card 506); enquanto salva, todas ficam travadas.
+  const [savingPref, setSavingPref] = useState('');
+  const savingPrefs = isActing('prefs');
   const [sure, confirmation] = useConfirm();
   const [mfa, setMfa] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [code, setCode] = useState('');
@@ -70,15 +72,10 @@ function Config() {
       toast('error', error instanceof ApiError ? error.message : 'Não foi possível concluir a ação.');
     }
   };
-  async function savePrefs(patch: Partial<Prefs>) {
-    if (savingPrefs) return;
-    setSavingPrefs(true);
-    try {
-      await run(async () => prefs.setData(await put<Prefs>('/me/notification-preferences', patch)), 'Preferências salvas.');
-    } finally {
-      setSavingPrefs(false);
-    }
-  }
+  const savePrefs = (key: string, patch: Partial<Prefs>) => act('prefs', async () => {
+    setSavingPref(key);
+    await run(async () => prefs.setData(await put<Prefs>('/me/notification-preferences', patch)), 'Preferências salvas.');
+  });
   const exportData = () => act('export', async () => {
     try {
       const data = await get('/me/export');
@@ -109,14 +106,14 @@ function Config() {
           <h2>Notificações</h2>
           <BlockError what="as notificações" error={prefs.error} onRetry={prefs.reload} />
           {p ? <>
-            {NOTIFICATION_OPTIONS.map(([key, label]) => <NotificationSwitch key={key} label={label} checked={p[key]} disabled={savingPrefs}
-              onChange={(checked) => void savePrefs({ [key]: checked })} />)}
+            {NOTIFICATION_OPTIONS.map(([key, label]) => <NotificationSwitch key={key} label={label} checked={p[key]} disabled={savingPrefs} busy={savingPrefs && savingPref === key}
+              onChange={(checked) => void savePrefs(key, { [key]: checked })} />)}
             <fieldset className={styles.reminders}>
               <legend>Quando avisar antes da sua vez</legend>
               {[15, 10, 5, 1].map((minutes) => minutes === 5
                 ? <span key={minutes} className={styles.always}>5 min · sempre ativo</span>
-                : <NotificationSwitch key={minutes} label={`${minutes} min`} checked={p.reminder_minutes.includes(minutes)} disabled={savingPrefs}
-                  onChange={(checked) => void savePrefs({ reminder_minutes: checked ? [...p.reminder_minutes, minutes] : p.reminder_minutes.filter((value) => value !== minutes) })} />)}
+                : <NotificationSwitch key={minutes} label={`${minutes} min`} checked={p.reminder_minutes.includes(minutes)} disabled={savingPrefs} busy={savingPrefs && savingPref === `reminder:${minutes}`}
+                  onChange={(checked) => void savePrefs(`reminder:${minutes}`, { reminder_minutes: checked ? [...p.reminder_minutes, minutes] : p.reminder_minutes.filter((value) => value !== minutes) })} />)}
             </fieldset>
             <p className="small muted" style={{ margin: 0 }}>O aviso de 5 minutos e o de “sua vez chegou” são sempre enviados.</p>
           </> : !prefs.error && <div role="status" aria-label="Carregando notificações"><Skeleton h={140} /></div>}

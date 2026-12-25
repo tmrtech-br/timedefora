@@ -47,7 +47,7 @@ test('351: resposta tardia sem nome preserva cadastro manual completo e permite 
     '@/lib/installedGameRegistration': registration,
     '@/lib/api': { api: () => response, post: async (url, payload) => { saved = payload; } },
     './common': { useAction: () => ({ busy: false, run: (fn) => fn() }) },
-    '@/components/busy/Busy': { BusyButton: 'button' },
+    '@/components/busy/Busy': { BusyButton: 'button' }, '@/components/busy/useActing': { useActing: () => ({ act: (_key, task) => task() }) },
   }, { window: { setTimeout: () => 1, clearTimeout() {} } });
   const props = { code: 'PPSA00001', accountId: 'a', consoleId: 'c', existing: [], onDone() {}, onClose() {} };
   const tree = Modal(props);
@@ -75,7 +75,7 @@ test('351: lista relê nomes pendentes e cancela o timer ao sair', () => {
     const effects = [], timers = [], cleared = [];
     let reloads = 0;
     const { default: InstalledGames } = load('components/owner/InstalledGames.tsx', {
-      react: { ...react, useEffect: (fn) => effects.push(fn) },
+      '@/components/busy/useActing': { useActing: () => ({ act: (_key, task) => task() }) }, react: { ...react, useEffect: (fn) => effects.push(fn) },
       '@/components/admin/common': { useAction: () => ({ busy: false }) },
     }, { window: { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return 1; },
       clearTimeout: (id) => cleared.push(id) } });
@@ -108,7 +108,7 @@ test('354: atualizações do formulário não adiam a releitura dos nomes', () =
     },
   };
   const { default: InstalledGames } = load('components/owner/InstalledGames.tsx', {
-    react: hooks, '@/components/admin/common': { useAction: () => ({ busy: false }) },
+    '@/components/busy/useActing': { useActing: () => ({ act: (_key, task) => task() }) }, react: hooks, '@/components/admin/common': { useAction: () => ({ busy: false }) },
   }, { window: { setTimeout: (fn) => { timers.push(fn); return timers.length; },
     clearTimeout: () => assert.fail('A mudança do callback não deve cancelar a consulta pendente') } });
   const inventory = { result: 'success', games: [], pending: [], metadata_pending: true };

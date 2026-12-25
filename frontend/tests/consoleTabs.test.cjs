@@ -29,7 +29,7 @@ const iconStub = new Proxy({}, { get: (_t, prop) => String(prop) });
 const inventoryHelpers = load('components/owner/InstalledGames.tsx', {
   react: {}, 'react/jsx-runtime': runtime, 'lucide-react': iconStub,
   '@/components/ui': {}, '@/lib/gameMetadataAutofill': {}, '@/components/admin/Games': {}, '@/components/TitleCombobox': {}, '@/lib/api': {},
-  '@/lib/format': {}, '@/components/admin/common': {},
+  '@/lib/format': {}, '@/components/admin/common': {},'@/components/busy/Busy': { BusyButton: 'button' }, '@/components/busy/useActing': { useActing: () => ({ act: (_key, task) => task() }) },
 });
 let inventoryError = null;
 function InstalledGames() {}

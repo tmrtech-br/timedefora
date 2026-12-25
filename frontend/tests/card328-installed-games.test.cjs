@@ -19,7 +19,7 @@ function load(file, imports) {
 const lib = load('components/owner/InstalledGames.tsx', {
   react: { useEffect() {}, useState: (v) => [typeof v === 'function' ? v() : v, () => {}] },
   'react/jsx-runtime': { jsx() {}, jsxs() {}, Fragment: 1 },
-  'lucide-react': {}, '@/lib/gameMetadataAutofill': {}, '@/components/admin/Games': {}, '@/components/TitleCombobox': { default: () => null }, '@/components/ui': {}, '@/lib/api': {}, '@/lib/format': {}, '@/components/admin/common': {},
+  'lucide-react': {}, '@/lib/gameMetadataAutofill': {}, '@/components/admin/Games': {}, '@/components/TitleCombobox': { default: () => null }, '@/components/ui': {}, '@/lib/api': {}, '@/lib/format': {}, '@/components/admin/common': {},'@/components/busy/Busy': { BusyButton: 'button' }, '@/components/busy/useActing': { useActing: () => ({ act: (_key, task) => task() }) },
 });
 
 const T0 = Date.parse('2026-12-14T12:00:00Z');
