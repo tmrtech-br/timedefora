@@ -41,8 +41,9 @@ test('A2/A3: rota, consulta e console em coluna; cartão Cloud ao lado, ativo ao
 });
 
 test('A4: o teste de conexão só libera depois de confirmar como deixar o console', async ({ page }) => {
-  await mock(page, { draftStep: 7, review: approved });
+  await mock(page, { draftStep: 7, review: { ...approved, network: { passed: true } } });
   await open(page);
+  await tab(page, 'Teste de conexão com o console').click();
   const run = page.getByRole('button', { name: 'Aplicar configuração e testar' });
   await expect(run).toBeDisabled();
   await page.getByRole('button', { name: 'Como deixar seu console para o teste' }).click({ force: true });   // o botão pulsa até ser lido

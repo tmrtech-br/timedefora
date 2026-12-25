@@ -62,19 +62,20 @@ function Guard({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [syncedReviews, setSyncedReviews] = useState<OwnerReviewSummary[] | null>(null);
   const [syncError, setSyncError] = useState(false);
   const here = path.split('/')[2] ?? '';
   const isApprovalsPage = here === 'aprovacoes';
   const staffOk = isStaff(me)
     && (me!.admin_mfa_required === false || (me!.mfa_enabled && me!.mfa_verified));
+  const isSuper = Boolean(me?.roles.includes('superadmin'));
   const rank = me ? Math.max(0, ...me.roles.map((r) => RANK[r] ?? 0)) : 0;
   const overrides = me?.permission_overrides ?? {};
   const canSeeAlerts = staffOk && rank >= RANK.admin && overrides['level:admin'] !== false;
-  const canSeeApprovals = canSeeAlerts && overrides['menu:aprovacoes'] !== false;
+  const canSeeApprovals = canSeeAlerts && (isSuper || overrides['menu:aprovacoes'] !== false);
   const {
     data: reviewData,
     error: reviewError,
-    setData: setReviewData,
   } = useApi<OwnerReviewSummary[]>(
     canSeeApprovals && !isApprovalsPage ? '/admin/owner-reviews' : null,
     30000,
@@ -91,29 +92,35 @@ function Guard({ children }: { children: React.ReactNode }) {
       if (!detail) return;
       if (detail.error) {
         setSyncError(true);
+        setSyncedReviews(null);
         return;
       }
       setSyncError(false);
-      setReviewData(detail.data);
+      setSyncedReviews(detail.data);
     };
     window.addEventListener('lp:owner-reviews-sync', onSync);
     return () => window.removeEventListener('lp:owner-reviews-sync', onSync);
-  }, [setReviewData]);
+  }, []);
   useEffect(() => {
-    if (!isApprovalsPage) setSyncError(false);
-  }, [isApprovalsPage, reviewData, reviewError]);
+    if (!isApprovalsPage || !canSeeApprovals) {
+      setSyncError(false);
+      setSyncedReviews(null);
+    }
+  }, [isApprovalsPage, canSeeApprovals]);
 
   const toggleGroup = (name: string) => setOpenGroup((current) => (current === name ? null : name));
   if (!isStaff(me)) return <Alert inline kind="error">Acesso restrito à equipe timedefora.</Alert>;
   if (me!.admin_mfa_required !== false && !me!.mfa_enabled) return <Alert inline kind="warn"><span>Ative a autenticação em dois fatores em <Link className="link-purple" href="/configuracoes">Configurações</Link> para acessar o painel.</span></Alert>;
   if (me!.admin_mfa_required !== false && !me!.mfa_verified) return <Alert inline kind="warn"><span>Confirme o segundo fator: <Link className="link-purple" href={`/mfa?proximo=${path}`}>verificar código</Link>.</span></Alert>;
   const sections = SECTIONS.filter(([section, , minimum]) =>
-    (seesMoney || !MONEY_ONLY.includes(section)) && rank >= RANK[minimum] && overrides[`level:${minimum}`] !== false && overrides[`menu:${MENU_KEY[section] || section || 'overview'}`] !== false);
+    (isSuper || ((seesMoney || !MONEY_ONLY.includes(section)) && overrides[`menu:${MENU_KEY[section] || section || 'overview'}`] !== false))
+    && rank >= RANK[minimum] && overrides[`level:${minimum}`] !== false);
   const current = path.split('/')[2] ?? '';
   const denied = SECTIONS.some(([section]) => section === current) && !sections.some(([section]) => section === current);
+  const activeReviews = isApprovalsPage ? syncedReviews : reviewData;
   const hasReviewError = isApprovalsPage ? syncError : !!reviewError;
-  const pendingApprovals = !hasReviewError && Array.isArray(reviewData)
-    ? reviewData.filter((item) => item.status === 'submitted').length
+  const pendingApprovals = canSeeApprovals && !hasReviewError && Array.isArray(activeReviews)
+    ? activeReviews.filter((item) => item.status === 'submitted').length
     : 0;
   const approvalBadge = pendingApprovals > 99 ? '99+' : String(pendingApprovals);
   const approvalCountLabel = pendingApprovals === 1
@@ -169,4 +176,10 @@ function Guard({ children }: { children: React.ReactNode }) {
     </div>
   );
 }
-export default function AdminLayout({ children }: { children: React.ReactNode }) { return <RequireAuth><Guard>{children}</Guard></RequireAuth>; }
+function GuardBoundary({ children }: { children: React.ReactNode }) {
+  const { me } = useAuth();
+  return <Guard key={me?.id ?? ''}>{children}</Guard>;
+}
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  return <RequireAuth><GuardBoundary>{children}</GuardBoundary></RequireAuth>;
+}

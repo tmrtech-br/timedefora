@@ -49,7 +49,7 @@ test('352: wizard proprietário usa reconhecimento de todos e recarrega ao recon
       './registrationDraft': { DraftFieldsContext: { Provider: 'Provider' } },
     });
     const tree = OwnerRegistration({ initial: { id: 'c', name: 'Console', platform_code: 'PS5' },
-      startAt: 8, records: [], accounts: [], draftKey: 'draft', reload() {}, reloadAccounts() {}, onSave() {} });
+      startAt: 9, records: [], accounts: [], draftKey: 'draft', reload() {}, reloadAccounts() {}, onSave() {} });
     const all = nodes(tree);
     const layout = all.find((n) => n.type === 'ConsoleEditLayout');
     const detection = layout.props.menu.props.items.find((item) => item.title === 'Detectar jogo');

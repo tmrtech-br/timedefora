@@ -1508,6 +1508,25 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .btn.orange:disabled { background: #3a2c22; color: #a08672; box-shadow: none; cursor: not-allowed; }
 
 /* Divisor entre os períodos e "Meus jogos" */
+/* Card 525: aba Jogos vinculados. */
+.owner-games-head h2 { margin: 0; }
+.owner-games-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.owner-installed { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; }
+.owner-installed hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
+.owner-installed .installed-pending li > svg { flex: none; color: var(--muted); }
+.owner-installed .installed-pending li span { flex-basis: 180px; }
+.owner-installed .installed-pending li .btn { margin-left: auto; }
+.owner-window-form { container-type: inline-size; }
+@container (min-width: 790px) {
+  .owner-game-window.grid3 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 2fr); }
+  .owner-game-window.grid3 > .field:first-child { grid-column: auto; }
+  .owner-game-window.grid3 .admin-datetime-controls { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+}
+.owner-windows .table td { vertical-align: middle; padding-block: 12px; }
+.owner-windows .table td:last-child { text-align: end; }
+.owner-games-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; }
+.owner-games-note > svg { flex: none; }
+@media (max-width: 700px) { .owner-games-actions .btn, .owner-installed .btn { min-height: 44px; } }
 .owner-games-owned { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; padding: 14px; border-radius: 12px;
   border: 1px solid rgba(177, 60, 255, .28); background: rgba(120, 45, 205, .07); }
 .owner-section-divider { display: flex; align-items: center; gap: 12px; margin-top: -26px; }

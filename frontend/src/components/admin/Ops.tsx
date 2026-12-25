@@ -157,6 +157,8 @@ function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label
   const [error, setError] = useState('');
   const analyzeBtn = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
+  // Trava síncrona: dois cliques no mesmo quadro chegam antes de o `busy` redesenhar.
+  const inFlight = useRef(false);
   const current = fresh ?? saved.data?.analysis ?? null;
   useEffect(() => {
     if (!busy && restoreFocus.current) {
@@ -168,6 +170,8 @@ function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label
     }
   }, [busy]);
   const analyze = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     restoreFocus.current = document.activeElement === analyzeBtn.current;
     setBusy(true); setError('');
     try {
@@ -175,6 +179,7 @@ function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Não foi possível analisar agora.');
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -198,8 +203,8 @@ function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label
           )) : <p className="ai-analysis-text muted">A análise não retornou observações.</p>}
         </div>
       </>}
-      <div className="ai-analysis-actions"><button ref={analyzeBtn} type="button" className="btn primary btn-wrap" disabled={busy || (!saved.data && !saved.error)} aria-busy={busy} onClick={analyze}>
-        {busy ? 'Analisando…' : current ? 'Analisar de novo' : 'Analisar agora'}</button></div>
+      <div className="ai-analysis-actions"><BusyButton ref={analyzeBtn} className="btn primary btn-wrap" busy={busy} busyLabel="Analisando…" aria-disabled={busy} disabled={!saved.data && !saved.error} onClick={analyze}>
+        {current ? 'Analisar de novo' : 'Analisar agora'}</BusyButton></div>
     </div>
   </Modal>;
 }

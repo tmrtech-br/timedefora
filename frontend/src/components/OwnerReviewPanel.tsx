@@ -1,6 +1,6 @@
 'use client';
 import PixDialog from '@/components/owner/PixDialog';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, CircleDashed, Download, Gauge, RefreshCw, Rocket, Send, ShieldCheck, Upload, Wifi, XCircle } from 'lucide-react';
 import { CONSOLE_TESTS, ProgressModal } from '@/components/admin/ProgressModal';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
@@ -250,7 +250,10 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
   const minUp = network?.min_upload_mbps ?? 15;
   const passed = live ? (live.download ?? 0) >= minDown && (live.upload ?? 0) >= minUp : !!network?.passed;
   const tested = !!live || !!network?.tested_at;
+  const running = useRef(false);
   async function start() {
+    if (running.current) return;
+    running.current = true;
     setError('');
     setInconclusive(false);
     const result = { download: null as number | null, upload: null as number | null, latency: null as number | null };
@@ -276,7 +279,7 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
       onSaved();
     } catch (e) {
       setError(e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'Não foi possível salvar o teste de internet. Tente de novo.');
-    } finally { setPhase(''); }
+    } finally { running.current = false; setPhase(''); }
   }
   const PHASE: Record<string, string> = { latency: 'Medindo a resposta da rede…', download: 'Medindo o download…', upload: 'Medindo o upload…', saving: 'Salvando o resultado…' };
   return <section className={`owner-test-block net-test${phase ? ' running' : ''}`}>
@@ -408,9 +411,11 @@ function PublishChecklist({ items }: { items: { label: string; ok: boolean; hint
 }
 
 /** Situação da validação do console pela equipe + ações do proprietário + filas/sessões que o console teve. */
-export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublished, onGoToTest, onGoToConnection, cloudBinding, platformCode }: {
+export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublished, onGoToTest, onGoToConnection, cloudBinding, platformCode, test }: {
   consoleId: string; onChange: () => void; phase: 'review' | 'test' | 'publish'; onPublished?: () => void; onGoToTest?: () => void;
   onGoToConnection?: () => void; cloudBinding?: CloudBindingSummary | null; platformCode?: string;
+  /** Na fase de testes, qual das duas abas está aberta (sem valor: as duas). */
+  test?: 'internet' | 'console';
 }) {
   const psappLinkEnabled = useFeatures()?.psapp_link_enabled === true;
   const review = useApi<Review>(`/owner/consoles/${consoleId}/review`, phase === 'publish' ? 8000 : 15000);
@@ -489,9 +494,9 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         <h2 style={{ margin: 0 }}>{title}</h2></div>
       <div className="row">
         {cardStatus && <StatusPill status={cardStatus} map={STATUS} />}
-        <button className="btn sm" disabled={busy} onClick={() => void run(async () => {
+        <BusyButton className="btn sm" busy={sending === 'refresh'} busyLabel="Atualizando…" disabled={busy} onClick={() => void run(() => marked('refresh', async () => {
           await Promise.all([review.reload(), diag.reload(), conn.reload(), payout.reload()]); onChange();
-        }, 'Status atualizado.')}><RefreshCw size={14} aria-hidden /> Atualizar status</button>
+        }), 'Status atualizado.')}><RefreshCw size={14} aria-hidden /> Atualizar status</BusyButton>
       </div></div>
     {msg}{review.error && <Alert inline kind="error">{review.error.message}</Alert>}
     {confirmDialog}
@@ -508,14 +513,14 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
           </div>
         </div>
       </Alert>}
-      {phase !== 'publish' && conn.data?.pending && <ConnectionPendingNotice
+      {phase !== 'publish' && test !== 'internet' && conn.data?.pending && <ConnectionPendingNotice
         pending={conn.data.pending}
         current={conn.data.current}
         reviewStatus={r.status}
         onGoToTest={phase === 'review' ? onGoToTest : undefined}
       />}
-      {phase === 'review' && r.status === 'submitted' && <p className="small muted" style={{ margin: 0 }}>O cadastro foi enviado. A aba Teste será liberada após a aprovação da equipe.</p>}
-      {phase === 'review' && r.status === 'approved' && <p className="small muted" style={{ margin: 0 }}>Cadastro aprovado. Abra a aba Teste para validar o console.</p>}
+      {phase === 'review' && r.status === 'submitted' && <p className="small muted" style={{ margin: 0 }}>O cadastro foi enviado. Os testes serão liberados após a aprovação da equipe.</p>}
+      {phase === 'review' && r.status === 'approved' && <p className="small muted" style={{ margin: 0 }}>Cadastro aprovado. Abra a aba Teste de internet para validar o console.</p>}
       {phase === 'review' && ['draft', 'rejected', 'changes_pending'].includes(r.status) && r.missing.length === 0 &&
         <p className="small muted" style={{ margin: 0 }}>Tudo pronto. Confira o resumo abaixo e envie o cadastro para a equipe aprovar.</p>}
       {r.status === 'rejected' && <div className="owner-review-rejected" role="alert">
@@ -540,8 +545,8 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       {r.missing.length > 0 && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <div className="owner-missing">
         <b>Pendências para enviar</b><ul>{r.missing.map((m) => <li key={m}>{m}</li>)}</ul></div>}
       {phase === 'publish' && r.approved_at && !r.is_published && det && <PublishChecklist items={[
-        { label: 'Testes do console aprovados', ok: validated, hint: 'Rode os testes na aba Teste.' },
-        { label: 'Internet aprovada', ok: !!r.network?.passed, hint: 'Faça o teste de internet na aba Teste.' },
+        { label: 'Testes do console aprovados', ok: validated, hint: 'Rode os testes na aba Teste de conexão com o console.' },
+        { label: 'Internet aprovada', ok: !!r.network?.passed, hint: 'Faça o teste na aba Teste de internet.' },
         { label: 'Ao menos um jogo com reconhecimento aprovado (simulados dispensados)', ok: detectionsApproved,
           hint: blocker ? 'Veja abaixo o que falta.' : 'Reconheça ao menos um jogo e envie para aprovação da equipe.' },
         { label: 'Períodos dos jogos aprovados', ok: !pendingWindows, hint: 'Aguarde a equipe aprovar o período do jogo.' },
@@ -551,7 +556,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
             hint: cloudBinding.status === 'proposed'
               ? 'Vínculo Cloud enviado; aguarde a aprovação da equipe.'
               : cloudBinding.status === 'approved_pending_apply'
-                ? 'Vínculo Cloud aprovado; clique em "Aplicar configuração e testar" na aba Teste.'
+                ? 'Vínculo Cloud aprovado; clique em "Aplicar configuração e testar" na aba Teste de conexão com o console.'
                 : 'Confirme o vínculo Cloud do PS5 na aba Conexão e transmissão.' }]
           : []),
       ]} />}
@@ -605,9 +610,9 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         </Alert>
       )}
       {phase === 'test' && r.approved_at && <>
-        <NetworkTest consoleId={consoleId} network={r.network} onSaved={() => { review.reload(); onChange(); }} />
-        <Diagnostics key={consoleId} consoleId={consoleId} platformCode={platformCode} hasPendingConnection={!!conn.data?.pending}
-          onValidated={() => { review.reload(); diag.reload(); conn.reload(); onChange(); }} />
+        {test !== 'console' && <NetworkTest consoleId={consoleId} network={r.network} onSaved={() => { review.reload(); onChange(); }} />}
+        {test !== 'internet' && <Diagnostics key={consoleId} consoleId={consoleId} platformCode={platformCode} hasPendingConnection={!!conn.data?.pending}
+          onValidated={() => { review.reload(); diag.reload(); conn.reload(); onChange(); }} />}
       </>}
     </>}
   </section>;

@@ -9,6 +9,7 @@ import { maintenanceDate, type MaintenanceState } from '../MaintenanceGate';
 import DateTimeField, { isLocalDateTime } from './DateTimeField';
 import { fromLocalInput, nowLocalInput, toLocalInput, useConfirm } from './common';
 import styles from './MaintenanceControls.module.css';
+import { BusyButton } from '@/components/busy/Busy';
 
 const messageDefault = 'Estamos realizando uma manutenção. Tente acessar novamente mais tarde.';
 const stateLabels = { off: 'Desligada', scheduled: 'Programada', active: 'Ativa' };
@@ -160,7 +161,7 @@ function Controls() {
         </li>)}</ul>}
         <div className={styles.modalActions}>
           <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>Cancelar</button>
-          <button className="btn primary" disabled={busy} type="submit">{busy ? 'Salvando…' : 'Revisar período'}</button>
+          <BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Salvando…" disabled={busy}>Revisar período</BusyButton>
         </div>
       </form>
     </Modal>}

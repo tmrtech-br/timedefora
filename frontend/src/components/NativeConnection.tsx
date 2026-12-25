@@ -9,6 +9,7 @@ import VideoQualityPanel from '@/components/VideoQualityPanel';
 import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
 import { nextCloudSelection, normalizeConsoleName, type CloudSelectionEvent, type CloudOption } from '@/lib/ps5Cloud';
+import { BusyButton } from '@/components/busy/Busy';
 
 type Values = Record<string, unknown>;
 type Option = { name: string; platform: string; remoteplay_enabled: boolean; option_id: string | null; reason?: string };
@@ -194,7 +195,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     </div> : <select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', e.target.value); }}>
       {scope === 'admin' && <option value="lan">Mesma rede (LAN)</option>}<option value="internet_psn">Outra rede (PSN)</option>
     </select>}</Field>;
-  const queryButton = <button type="button" className="btn" disabled={disabled || loading || !accountId} onClick={() => void discover()}>{loading ? 'Consultando consoles…' : 'Consultar consoles PS5'}</button>;
+  const queryButton = <BusyButton className="btn" busy={loading} busyLabel="Consultando consoles…" disabled={disabled || loading || !accountId} onClick={() => void discover()}>Consultar consoles PS5</BusyButton>;
   const consoleField = !!options.length && <Field label="Console PS5 da conta" help="O PS5 desta conta que corresponde a este cadastro." hint="Ao escolher este console, confirmo que ele pertence a este cadastro e autorizo o vínculo Cloud correspondente ao salvar a configuração."><select value={optionId} onChange={e => handleSelectRemote(e.target.value)}>
         <option value="">Selecione o console</option>
         {options.map((o, i) => {

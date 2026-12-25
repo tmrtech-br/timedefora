@@ -59,7 +59,6 @@ async function mfaSetup(page: Page, { enabled = false, fail = false } = {}) {
   await page.getByRole('button', { name: 'Continuar' }).click();
   await page.getByLabel('Sua senha').fill('Senha-de-teste-1');
   await page.getByRole('button', { name: 'Confirmar e consultar a conta' }).click();
-  await page.getByRole('button', { name: enabled ? 'Confirmar MFA' : 'Ativar MFA' }).click();
   const dialog = page.getByRole('dialog', { name: enabled ? 'Confirmar autenticação em dois fatores' : 'Ativar autenticação em dois fatores' });
   if (!enabled) await dialog.getByRole('button', { name: 'Ativar autenticação em dois fatores' }).click();
   await dialog.getByRole('textbox').first().click();
@@ -129,7 +128,7 @@ async function pixSetup(page: Page, { fail = false } = {}) {
     return route.fulfill({ json: { ok: true } });
   });
   await open(page);
-  await expect(page.getByText('Etapa 9 de 9')).toBeVisible();
+  await expect(page.getByText('Etapa 10 de 10')).toBeVisible();
   const dialog = page.getByRole('dialog', { name: 'Cadastrar chave Pix' });
   const opener = page.getByRole('button', { name: 'Cadastrar Pix' }).first();
   await opener.click();

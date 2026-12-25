@@ -308,6 +308,9 @@ test.describe('MEL-0056: opção "menu" adaptada à plataforma em LaunchScripts'
 
     await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: /^Ações de / }).click();
     await page.getByRole('menuitem', { name: 'Continuar cadastro', exact: true }).click();
+    // Card 525: do teste de internet ao de conexão e daí ao Detectar jogo.
+    await page.getByRole('button', { name: 'Avançar' }).click();
+    await expect(page.getByRole('heading', { name: '9. Teste de conexão com o console' })).toBeVisible();
     await page.getByRole('button', { name: 'Avançar' }).click();
     await expect(startSelect).toHaveCount(0);
 
@@ -318,6 +321,9 @@ test.describe('MEL-0056: opção "menu" adaptada à plataforma em LaunchScripts'
     await page.getByRole('button', { name: 'Cadastros' }).click();
     await page.locator('tr', { hasText: 'Meu PS4' }).getByRole('button', { name: /^Ações de / }).click();
     await page.getByRole('menuitem', { name: 'Continuar cadastro', exact: true }).click();
+    // Card 525: do teste de internet ao de conexão e daí ao Detectar jogo.
+    await page.getByRole('button', { name: 'Avançar' }).click();
+    await expect(page.getByRole('heading', { name: '9. Teste de conexão com o console' })).toBeVisible();
     await page.getByRole('button', { name: 'Avançar' }).click();
     await expect(startSelect).toHaveCount(0);
   });
@@ -479,6 +485,9 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
 
     await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: /^Ações de / }).click();
     await page.getByRole('menuitem', { name: 'Continuar cadastro', exact: true }).click();
+    // Card 525: do teste de internet ao de conexão e daí ao Detectar jogo.
+    await page.getByRole('button', { name: 'Avançar' }).click();
+    await expect(page.getByRole('heading', { name: '9. Teste de conexão com o console' })).toBeVisible();
     await page.getByRole('button', { name: 'Avançar' }).click();
     await page.getByRole('button', { name: 'Como deixar o console' }).click();
 
@@ -521,6 +530,9 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
     await page.getByRole('button', { name: 'Cadastros' }).click();
     await page.locator('tr', { hasText: 'Meu PS4' }).getByRole('button', { name: /^Ações de / }).click();
     await page.getByRole('menuitem', { name: 'Continuar cadastro', exact: true }).click();
+    // Card 525: do teste de internet ao de conexão e daí ao Detectar jogo.
+    await page.getByRole('button', { name: 'Avançar' }).click();
+    await expect(page.getByRole('heading', { name: '9. Teste de conexão com o console' })).toBeVisible();
     await page.getByRole('button', { name: 'Avançar' }).click();
     await page.getByRole('button', { name: 'Como deixar o console' }).click();
 
@@ -555,6 +567,9 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
 
     await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: /^Ações de / }).click();
     await page.getByRole('menuitem', { name: 'Continuar cadastro', exact: true }).click();
+    // Card 525: do teste de internet ao de conexão e daí ao Detectar jogo.
+    await page.getByRole('button', { name: 'Avançar' }).click();
+    await expect(page.getByRole('heading', { name: '9. Teste de conexão com o console' })).toBeVisible();
     await page.getByRole('button', { name: 'Avançar' }).click();
     await page.getByRole('button', { name: 'Como deixar o console' }).click();
 

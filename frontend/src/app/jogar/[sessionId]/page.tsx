@@ -36,7 +36,7 @@ import { canAutoRestoreProfile, requiresExplicitEntry, shouldAutoJoinOnLoad } fr
 import { markReload, recordReconnectEvent, reloadCause } from '@/lib/reconnect-diagnostics';
 import SessionMetrics from '@/components/SessionMetrics';
 import ForcedEndBanner from '@/components/ForcedEndBanner';
-import { BusyOverlay } from '@/components/busy/Busy';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   spectator_broadcast_allowed: boolean; platform_code?: string;
@@ -532,13 +532,13 @@ function Player() {
       {s.simulated && <Alert kind="warn">Sessão <b>SIMULADA</b>: não há vídeo de console real. Os comandos são validados pelo servidor e aceitos pelo simulador GameBridge.</Alert>}
       {warn && <Alert kind="warn">{warn}</Alert>}
       {profilePaused && <Alert kind="warn"><span role="status">Aguardando nova confirmação do perfil cadastrado. Imagem e controle permanecem bloqueados. O tempo de espera está sendo registrado.</span></Alert>}
-      {s.status === 'active' && profileRestoreFailed && <Alert kind="warn">Perfil reconfirmado. <button className="btn sm" disabled={reclaiming} onClick={playHere}>Retomar imagem e controle</button></Alert>}
+      {s.status === 'active' && profileRestoreFailed && <Alert kind="warn">Perfil reconfirmado. <BusyButton shared className="btn sm" busy={reclaiming} busyLabel="Retomando…" disabled={reclaiming} onClick={playHere}>Retomar imagem e controle</BusyButton></Alert>}
       {showReconnectBanner && <Alert kind="warn"><span role="status"><b>{banner.title}</b>. {banner.body}</span></Alert>}
       {!ended && screenRecoveryMessage && <Alert kind="warn"><span role="status">{screenRecoveryMessage}</span></Alert>}
       {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
         Parte do tempo perdido não coube nesta sessão. Ao encerrar, você poderá remarcar ou pedir o estorno proporcional na sua reserva.</Alert>}
       {takenOver && <Alert kind="warn" dismissible={false}><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
-        <button className="btn sm" disabled={reclaiming} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button></span></Alert>}
+        <BusyButton shared className="btn sm" busy={reclaiming} busyLabel="Retomando…" disabled={reclaiming} onClick={playHere}>Jogar aqui</BusyButton></span></Alert>}
 
       {ended && s.forced_end_cause ? (
         <section className="card session-over">
@@ -562,8 +562,8 @@ function Player() {
             <p className="muted">O tempo desta reserva terminou e a próxima (mesmo jogo e console) já começou. O jogo continua de onde parou.</p>
           </>}
           {(continuationFailed || continuing) && <div className="row" style={{ justifyContent: 'center' }}>
-            <button ref={retryContinuationButton} type="button" className="btn primary" disabled={continuing}
-              onClick={continueReservation}>{continuing ? 'Tentando…' : 'Tentar de novo'}</button>
+            <BusyButton ref={retryContinuationButton} className="btn primary" busy={continuing} busyLabel="Tentando…" aria-disabled={continuing}
+              onClick={continueReservation}>Tentar de novo</BusyButton>
             <Link className="btn" href={withDiagnosticQuery(`/sessoes/${nextReservation}`, diagnosticSearch)}>Abrir sala de espera</Link>
           </div>}
         </section>
@@ -612,7 +612,7 @@ function Player() {
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
                   {!token && <p role="status">{entryFailed ? 'Não foi possível abrir o jogo nesta tela. ' : manualEntryRequired ? 'Confirme para entrar no jogo nesta tela. ' : 'Preparando o jogo nesta tela. '}{s.status === 'active' && s.reservation_id
-                    ? <button className="btn sm" disabled={reclaiming || profilePaused} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button>
+                    ? <BusyButton shared className="btn sm" busy={reclaiming} busyLabel="Retomando…" disabled={reclaiming || profilePaused} onClick={playHere}>Jogar aqui</BusyButton>
                     : <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button>}</p>}</div>}
               {screenCovered && <div className="screen-cover" aria-hidden><Gamepad2 size={48} /><p>{screenRecoveryMessage ?? 'A imagem volta assim que conferirmos a tela do console.'}</p></div>}
               {touchMode && !s.simulated && (

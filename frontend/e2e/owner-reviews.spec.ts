@@ -115,7 +115,9 @@ test.describe('OwnerReviews e contador de aprovações', () => {
         return route.fulfill({
           json: {
             authenticated: true,
-            user: denyApprovals ? { ...admin, permission_overrides: { 'menu:aprovacoes': false } } : admin,
+            user: denyApprovals
+              ? { ...admin, roles: ['admin'], permission_overrides: { 'menu:aprovacoes': false } }
+              : admin,
           },
         });
       }

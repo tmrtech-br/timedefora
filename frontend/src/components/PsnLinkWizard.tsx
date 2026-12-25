@@ -7,7 +7,7 @@ import { getLinkSteps, firstOpenStep, isExpiredLogin, isLinkComplete, type LinkA
 import PsAppLinkWizard from '@/components/PsAppLinkWizard';
 import LinkVideoGuide from '@/components/LinkVideoGuide';
 import styles from './PsnLinkWizard.module.css';
-import { BusyOverlay } from '@/components/busy/Busy';
+import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
 export type WizardAccount = LinkAccount & { id: string; label: string; online_id?: string | null };
 type Device = { name: string; remoteplay_enabled: boolean; message?: string | null; platform?: string };
@@ -77,6 +77,8 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
   const sonyDone = steps[0].status === 'done';
   const disabledAccount = account.status === 'disabled' && scope === 'owner';
   const needsAgent = scope === 'admin' && !account.agent_id;
+  // Card 526: login/start não muda o estado da conta; refazer em conta testada precisa abrir o passo a passo mesmo assim.
+  const showLogin = !sonyDone || Boolean(loginUrl) || expired;
 
   async function run(label: string, task: () => Promise<Feedback | void>) {
     setBusy(label); setFeedback(undefined);
@@ -178,22 +180,22 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
         {needsAgent && <p className={`${styles.feedback} ${styles.locked}`}><Lock size={16} aria-hidden="true" /> Associe um agente Windows à conta para vincular o login Sony.</p>}
         {disabledAccount && <p className={`${styles.feedback} ${styles.locked}`}><Lock size={16} aria-hidden="true" /> Esta conta está desativada. Para voltar a usá-la, é preciso reativar a conta.</p>}
         <LinkVideoGuide key="sony" guideKey="sony" />
-        {sonyDone ? <>
+        {!showLogin ? <>
           <p className={`${styles.feedback} ${styles.ok}`} role="status"><CheckCircle2 size={18} aria-hidden="true" />
             <span>Conta Sony vinculada e testada{account.online_id ? <>: <b>{account.online_id}</b></> : ''}. Se a Sony pedir um novo login, refaça o vínculo abaixo.</span></p>
           <div className={styles.actions}>
             <button type="button" className="btn" disabled={Boolean(busy) || needsAgent} onClick={() => void retest()}>
               {busy === 'test' ? <Loader2 size={16} className={styles.spin} aria-hidden="true" /> : <ShieldCheck size={16} aria-hidden="true" />} Testar novamente</button>
-            <button type="button" className="btn" disabled={Boolean(busy) || needsAgent} onClick={() => void startLogin()}><RefreshCw size={16} aria-hidden="true" /> Refazer login Sony</button>
+            <BusyButton className="btn" busy={busy === 'start'} busyLabel="Gerando login…" disabled={Boolean(busy) || needsAgent} onClick={() => void startLogin()}><RefreshCw size={16} aria-hidden="true" /> Refazer login Sony</BusyButton>
           </div>
         </> : <>
           <ol className={styles.steps}>
             <li className={loginUrl || account.status === 'linked' ? styles.doneItem : undefined}><div className={styles.stepBody}>
               <span><b>Abra o login oficial da Sony.</b> Ele abre em uma nova aba, na página da própria Sony.</span>
               <div className={styles.actions}>
-                {!loginUrl && <button type="button" className="btn primary" disabled={Boolean(busy) || needsAgent || disabledAccount} onClick={() => void startLogin()}>
-                  {busy === 'start' ? <Loader2 size={16} className={styles.spin} aria-hidden="true" /> : <KeyRound size={16} aria-hidden="true" />}
-                  {expired ? 'Gerar novo login Sony' : 'Iniciar login Sony'}</button>}
+                {!loginUrl && <BusyButton className="btn primary" busy={busy === 'start'} busyLabel="Gerando login…" disabled={Boolean(busy) || needsAgent || disabledAccount} onClick={() => void startLogin()}>
+                  <KeyRound size={16} aria-hidden="true" />
+                  {expired ? 'Gerar novo login Sony' : 'Iniciar login Sony'}</BusyButton>}
                 {loginUrl && <a className="btn primary" href={loginUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true" /> Abrir login Sony</a>}
                 {loginUrl && <button type="button" className="btn" disabled={Boolean(busy)} onClick={() => void startLogin()}><RefreshCw size={16} aria-hidden="true" /> Gerar outro</button>}
               </div>

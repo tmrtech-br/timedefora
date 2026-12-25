@@ -16,7 +16,7 @@ let pressed = '';
  * `compact` é para botão só com ícone: o giro troca o ícone e o texto fica para leitor de tela.
  */
 export function BusyButton({ busy, busyLabel, compact = false, shared = false, children, disabled, type = 'button', onClick, ...props }:
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; busyLabel: string; compact?: boolean; shared?: boolean }) {
+  React.ComponentPropsWithRef<'button'> & { busy: boolean; busyLabel: string; compact?: boolean; shared?: boolean }) {
   const id = useId();
   const mine = busy && (!shared || pressed === id);
   const { visible, slow } = useBusy(mine);
@@ -26,10 +26,18 @@ export function BusyButton({ busy, busyLabel, compact = false, shared = false, c
     return () => { if (pressed === id) pressed = ''; };
   }, [busy, id]);
   const working = mine || visible;
-  // Quem usa `aria-disabled` mantém o foco no botão de propósito; não sobrepor com `disabled`.
+  // Quem usa `aria-disabled` mantém o foco no botão de propósito: sem `disabled`, a trava do giro é o
+  // próprio `aria-disabled` e o clique barrado aqui.
+  const keepsFocus = props['aria-disabled'] !== undefined;
   return <button {...props} type={type} aria-busy={working || undefined} title={slow ? 'Está demorando mais que o normal.' : props.title}
-    onClick={(event) => { if (shared) pressed = id; onClick?.(event); }}
-    disabled={disabled || (working && props['aria-disabled'] === undefined)}>
+    aria-disabled={keepsFocus ? working || props['aria-disabled'] : undefined}
+    onClick={(event) => {
+      // `preventDefault` também segura o envio do formulário.
+      if (keepsFocus && working) { event.preventDefault(); return; }
+      if (shared) pressed = id;
+      onClick?.(event);
+    }}
+    disabled={disabled || (working && !keepsFocus)}>
     <span className={styles.stack} data-reserve={compact ? undefined : busyLabel}>
       <span className={styles.idle} data-off={visible || undefined}>{children}</span>
       {visible && <span className={styles.doing} data-slow={(slow && !compact) || undefined}><span className={styles.spinner} data-spinner aria-hidden="true" />
