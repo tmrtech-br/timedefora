@@ -3,13 +3,15 @@ from datetime import datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from ..core import timeutil
-from ..core.db import audit_event
+from ..core import public_cache, timeutil
+from ..core.db import after_commit, audit_event, get_pool
 from ..core.errors import conflict, unprocessable
 from .settings_store import get_settings
 
 KEY = 'system_maintenance'
 DEFAULT_MESSAGE = 'Estamos realizando uma manutenção. Tente acessar novamente mais tarde.'
+CACHE_SECONDS = 5
+_generation = 0
 
 
 def lock(conn, *, shared=False):
@@ -17,11 +19,36 @@ def lock(conn, *, shared=False):
     conn.execute(f'select {operation}(%s)', (50502026,))
 
 
-def status(conn):
+def read(conn):
     row = conn.execute('select value from global_settings where key=%s', (KEY,)).fetchone()
-    if not row:
+    return row['value'] if row else None
+
+
+def status(conn):
+    return _evaluate(read(conn))
+
+
+def cached_status():
+    """Card 539: só para leituras das telas. Guarda a linha gravada, igual para todos, e recalcula os horários a
+    cada pedido. Salvar ou encerrar por esta API descarta na hora; escritas e cobranças continuam lendo o banco."""
+    def load():
+        with get_pool().connection() as conn:
+            return read(conn)
+
+    return _evaluate(public_cache.cached(('maintenance', _generation), load, 'live', CACHE_SECONDS))
+
+
+def _changed(conn):
+    def bump():
+        global _generation
+        _generation += 1
+
+    after_commit(conn, bump)
+
+
+def _evaluate(data):
+    if not data:
         return {'state': 'off'}
-    data = row['value']
     now = timeutil.now()
     starts = datetime.fromisoformat(data['starts_at'])
     ends = datetime.fromisoformat(data['ends_at'])
@@ -107,6 +134,7 @@ def save(conn, starts, ends, message, *, extend=False):
     conn.execute('insert into global_settings(key,value) values (%s,%s) on conflict (key) do update set value=excluded.value',
                  (KEY, Jsonb(value)))
     audit_event(conn, 'maintenance.changed' if extend else 'maintenance.created', 'global_settings', KEY, details=value)
+    _changed(conn)
     return status(conn)
 
 
@@ -115,6 +143,7 @@ def stop(conn):
     current = status(conn)
     if current['state'] != 'off':
         conn.execute('delete from global_settings where key=%s', (KEY,))
+        _changed(conn)
         action = 'maintenance.cancelled' if current['state'] == 'scheduled' else 'maintenance.ended'
         audit_event(conn, action, 'global_settings', KEY, details=current)
     return {'state': 'off'}

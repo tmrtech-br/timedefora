@@ -24,8 +24,7 @@ class MaintenanceEndIn(BaseModel):
 
 @router.get('/maintenance')
 def public_status():
-    with tx() as conn:
-        return maintenance.status(conn)
+    return maintenance.cached_status()
 
 
 @router.put('/admin/maintenance', dependencies=[Depends(superadmin)])

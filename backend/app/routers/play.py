@@ -18,7 +18,7 @@ from .. import turn
 from ..core import security, timeutil
 from ..core.permissions import money_visible
 from ..core.money import scrub_money
-from ..core.db import all_, audit_event, insert, one, tx
+from ..core.db import all_, audit_event, get_pool, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..services import console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, support, support_attachments, video_diag_store
@@ -187,29 +187,60 @@ def my_reservations(p: Principal = Depends(current_user), scope: str = 'all'):
     ]
 
 
+_MY_QUEUES_SQL = """
+    select r.*, g.title as _game_title, g.slug as _game_slug, g.cover_url as _game_cover_url, c.name as _console_name,
+           s.status='active' and s.contract_starts_at <= %(now)s and s.contract_ends_at > %(now)s as _playing,
+           case when s.id is not null then jsonb_build_object('id', s.id, 'status', s.status) end as _session,
+           (select jsonb_build_object('id', p.id, 'status', p.status, 'method', p.method,
+                                      'checkout_url', p.checkout_url, 'provider', p.provider)
+              from payments p where p.reservation_id=r.id order by p.created_at desc limit 1) as _payment,
+           (select jsonb_build_object('status', cr.status, 'decision_notes', cr.decision_notes,
+                                      'request_kind', coalesce(to_jsonb(cr)->>'request_kind', 'cancellation'))
+              from cancellation_requests cr where cr.reservation_id=r.id
+             order by cr.created_at desc limit 1) as _cancellation
+      from reservations r
+      join games g on g.id=r.game_id
+      join consoles c on c.id=r.console_id
+      left join game_sessions s on s.reservation_id=r.id
+     where r.user_id=%(user)s and r.status in ('confirmed','active') and r.ends_at > %(now)s
+     order by r.starts_at, r.id"""
+
+
+def _is_current(cached: list[dict], mine: list[dict]) -> bool:
+    """A fila guardada ainda descreve as reservas do próprio jogador (lidas agora do banco)?"""
+    rows = {x['id']: x for x in cached}
+    return all((x := rows.get(r['id'])) is not None and x['starts_at'] == r['starts_at']
+               and x['ends_at'] == r['ends_at'] and bool(x['playing']) == bool(r['_playing']) for r in mine)
+
+
 @router.get('/me/queues')
 def my_queues(p: Principal = Depends(current_user)):
     n = timeutil.now()
-    with tx() as conn:
-        rows = all_(conn, """select * from reservations
-                             where user_id=%s and status in ('confirmed','active') and ends_at > %s
-                             order by starts_at, id""", (p.user_id, n))
-        out = []
-        snapshots = {}
-        for r in rows:
-            console_id = r['console_id']
-            if console_id not in snapshots:
-                snapshots[console_id] = scheduling.queue_snapshot(conn, console_id, p.user_id, now=n)
-            snapshot = snapshots[console_id]
-            entry = snapshot.get(r['id'])
-            if not entry:
-                continue
-            v = _reservation_view(conn, r)
-            v['console_id'] = str(console_id)
-            v['queue'] = {'position': entry['position'], 'status': entry['status']}
-            v['public_queue'] = list(snapshot.values())
-            out.append(v)
-        return out
+    # Card 539: tela consultada por muita gente. Uma consulta só, sem transação (nada é gravado), e a conexão é
+    # devolvida antes de ler a fila do console, que é igual para todos e fica guardada por poucos segundos.
+    with get_pool().connection() as conn:
+        rows = all_(conn, _MY_QUEUES_SQL, {'user': p.user_id, 'now': n})
+    snapshots = {}
+    for console_id in {r['console_id'] for r in rows}:
+        queue = scheduling.cached_queue_rows(console_id)
+        if not _is_current(queue, [r for r in rows if r['console_id'] == console_id]):
+            queue = scheduling.fresh_queue_rows(console_id)
+        snapshots[console_id] = scheduling.public_entries(queue, p.user_id)
+    server_time = timeutil.now().isoformat()
+    out = []
+    for r in rows:
+        snapshot = snapshots[r['console_id']]
+        entry = snapshot.get(r['id'])
+        if not entry:
+            continue
+        v = _build_reservation_view(
+            r, {'title': r['_game_title'], 'slug': r['_game_slug'], 'cover_url': r['_game_cover_url']},
+            r['_console_name'], {'position': entry['position'], 'status': entry['status']},
+            r['_session'], r['_payment'], r['_cancellation'], server_time)
+        v['console_id'] = str(r['console_id'])
+        v['public_queue'] = list(snapshot.values())
+        out.append(v)
+    return out
 
 
 @router.get('/reservations/{rid}')

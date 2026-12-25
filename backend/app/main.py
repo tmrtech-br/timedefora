@@ -18,6 +18,7 @@ from psycopg.errors import (CheckViolation, ExclusionViolation, IdleInTransactio
 
 from .config import settings
 from .core.context import actor_id_var, actor_ip_var, bind_route_context, request_id_var, route_var
+from .core import polling_gate
 from .core.db import audit_event, close_pool, get_pool, is_invalid_text_db_error, tx
 from .core.db_egress import EgressMiddleware, flush as flush_egress_metrics
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal, require_role
@@ -68,10 +69,10 @@ def _maintenance_status():
                       (entered - started) * 1000, (monotonic() - entered) * 1000)
 
 
-def _timed_maintenance_status(queued_at):
+def _timed_maintenance_status(queued_at, probe=None):
     started = monotonic()
     try:
-        return _maintenance_status()
+        return (probe or _maintenance_status)()
     finally:
         log.debug('maintenance_dispatch thread_queue_ms=%.3f service_ms=%.3f',
                   (started - queued_at) * 1000, (monotonic() - started) * 1000)
@@ -184,7 +185,8 @@ async def security_middleware(request: Request, call_next):
     route_var.set(None)
     request.state.principal = None
     path = request.url.path
-    is_net_ping = request.method == 'GET' and path == '/net/ping'
+    # Card 539: respostas iguais para todos, que não usam o usuário; consultar a sessão só gastaria conexão.
+    skips_principal = request.method == 'GET' and path in ('/net/ping', '/maintenance')
     token = request.cookies.get(SESSION_COOKIE)
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and not path.startswith(CSRF_EXEMPT_PREFIXES):
         origin = request.headers.get('origin')
@@ -196,7 +198,10 @@ async def security_middleware(request: Request, call_next):
             if not header or not cookie or not consteq(header, cookie):
                 return _secure_response(JSONResponse(
                     {'detail': 'Falha na verificação CSRF. Recarregue a página.', 'code': 'csrf'}, status_code=403), rid, path)
-    if token and not is_net_ping:
+    if token and request.method == 'GET' and path == '/features':
+        # Sem manutenção ativa o usuário não muda nada nesta resposta (só o superadmin passa pela manutenção).
+        skips_principal = (await run_in_threadpool(maintenance.cached_status))['state'] != 'active'
+    if token and not skips_principal:
         # Acesso síncrono ao pool: no event loop congelaria o servidor inteiro enquanto espera conexão.
         p = await run_in_threadpool(load_principal, token)
         request.state.principal = p
@@ -210,7 +215,10 @@ async def security_middleware(request: Request, call_next):
     )
     current = None
     if not (superadmin or superadmin_mfa_session) and request.method != 'OPTIONS' and (request.method, path) not in MAINTENANCE_OPEN:
-        current = await run_in_threadpool(_timed_maintenance_status, monotonic())
+        # Leituras muito consultadas pelas telas aceitam o estado guardado por poucos segundos.
+        cheap = request.method == 'GET' and path in ('/me/queues', '/features')
+        probe = maintenance.cached_status if cheap else None
+        current = await run_in_threadpool(_timed_maintenance_status, monotonic(), probe)
     if current and current['state'] == 'active':
         request.state.video_failure_origin = 'maintenance'
         if request.method == 'GET' and path == '/me/session':
@@ -230,6 +238,17 @@ async def security_middleware(request: Request, call_next):
         response = await call_next(request)
     _secure_response(response, rid, path)
     return response
+
+
+# Card 539: registrado depois do security_middleware para ficar POR FORA dele: quem espera a vez não consultou
+# sessão nem manutenção e não segura conexão.
+@app.middleware('http')
+async def polling_gate_middleware(request: Request, call_next):
+    gate = polling_gate.gate_for(request.method, request.url.path)
+    if gate is None:
+        return await call_next(request)
+    async with gate:
+        return await call_next(request)
 
 
 # Registrado depois do security_middleware para ficar por fora e medir a requisição inteira.
