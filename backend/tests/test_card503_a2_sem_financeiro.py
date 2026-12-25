@@ -5,7 +5,10 @@ import re
 from psycopg.types.json import Jsonb
 
 from app.core.db import insert, one, tx
+from app.services import ai_chat
 from conftest import admin_api, at, login, make_user, pay, reserve
+from test_ai_assist import _liga
+from test_card480_troca_com_pendencias import _pendencias
 
 MONEY = re.compile(r'"[a-z_]*(_cents[a-z_]*|_bps|amount|price|discount_value|rate_unit|checkout_url)"\s*:|R\$\s*\d')
 
@@ -18,7 +21,7 @@ def _sem_financeiro(username, role):
 
 
 def _money(response):
-    assert response.status_code == 200, response.text
+    assert response.status_code in (200, 201), response.text
     return MONEY.search(json.dumps(response.json(), ensure_ascii=False))
 
 
@@ -127,3 +130,102 @@ def test_edicao_pendencias_visao_geral_e_demais_recusas(world, freeze):
         assert root.post(f'/admin/owner-payouts/review/{sid}/{action}', json=decision).status_code != 403
     assert hidden.post(f'/admin/payment-lab/simulations/{sid}/actions', json={'action': 'approve'}).status_code == 403
     assert root.post(f'/admin/owner-payouts/{sid}/mark-paid', json={}).status_code != 403
+
+
+def test_put_parametros_monetarios_exige_financeiro(world):
+    with tx() as conn:
+        for key, value in (('booking_rate_cents_per_minute', '50'), ('owner_share_bps', '3000')):
+            conn.execute("""insert into global_settings(key, value) values (%s, %s::jsonb)
+                            on conflict (key) do update set value=excluded.value""", (key, value))
+    admin_sem = _sem_financeiro('admin_sem_put', 'admin')
+    super_sem = _sem_financeiro('super_sem_put', 'superadmin')
+    admin_com, _ = admin_api(username='admin_com_put', role='admin')
+    super_com, _ = admin_api(username='super_com_put', role='superadmin')
+    operator, _ = admin_api(username='op_put', role='operator')
+
+    for api in (admin_sem, super_sem, operator):
+        assert api.put('/admin/settings/booking_rate_cents_per_minute', json={'value': 99, 'reason': 'teste'}).status_code == 403
+        assert api.put('/admin/settings/owner_share_bps', json={'value': 4500, 'reason': 'teste'}).status_code == 403
+    with tx() as conn:
+        assert one(conn, "select value from global_settings where key='booking_rate_cents_per_minute'")['value'] == 50
+        assert one(conn, "select value from global_settings where key='owner_share_bps'")['value'] == 3000
+
+    # Parâmetros não monetários continuam liberados para quem não abre o Financeiro.
+    assert admin_sem.put('/admin/settings/instagram_handle', json={'value': 'timedefora_a2', 'reason': 'teste'}).status_code == 200
+    assert super_sem.put('/admin/settings/instagram_handle', json={'value': 'timedefora_a2s', 'reason': 'teste'}).status_code == 200
+
+    # Com Financeiro: admin altera taxa geral (não a parcela crítica); superadmin altera ambos.
+    assert admin_com.put('/admin/settings/booking_rate_cents_per_minute', json={'value': 75, 'reason': 'teste'}).status_code == 200
+    assert admin_com.put('/admin/settings/owner_share_bps', json={'value': 3500, 'reason': 'teste'}).status_code == 403
+    assert super_com.put('/admin/settings/booking_rate_cents_per_minute', json={'value': 80, 'reason': 'teste'}).status_code == 200
+    assert super_com.put('/admin/settings/owner_share_bps', json={'value': 3500, 'reason': 'teste'}).status_code == 200
+
+
+def test_post_incidente_e_analises_ia_sem_financeiro(world, monkeypatch):
+    operator, _ = admin_api(username='op_inc_ia', role='operator')
+    admin_sem = _sem_financeiro('admin_sem_ia', 'admin')
+    super_sem = _sem_financeiro('super_sem_ia', 'superadmin')
+    admin_com, _ = admin_api(username='admin_com_ia', role='admin')
+    super_com, _ = admin_api(username='super_com_ia', role='superadmin')
+
+    body = {'console_id': str(world['console']['id']), 'kind': 'other', 'description': 'Cobrança de R$ 19,90 duplicada'}
+    for api in (operator, admin_sem):
+        created = api.post('/admin/incidents', json=body)
+        assert created.status_code == 201, created.text
+        assert not _money(created), created.json()
+        assert 'R$ •••' in created.json()['description']
+    created_com = admin_com.post('/admin/incidents', json=body)
+    assert created_com.status_code == 201, created_com.text
+    assert 'owner_approved_cents' in created_com.json() and 'R$ 19,90' in created_com.json()['description']
+    iid = created_com.json()['id']
+
+    _liga(super_com, ai_incident_analysis_enabled=True, ai_console_review_enabled=True)
+    monkeypatch.setattr(ai_chat, '_call_provider', lambda *a, **kw: 'Valor observado R$ 45,00. Recomendação: pedir ajustes.')
+
+    ai_op = operator.post(f'/admin/incidents/{iid}/ai-analysis')
+    assert ai_op.status_code == 200, ai_op.text
+    assert not _money(ai_op) and 'R$ •••' in ai_op.json()['content']
+    for api in (operator, admin_sem):
+        got = api.get(f'/admin/incidents/{iid}/ai-analysis')
+        assert got.status_code == 200, got.text
+        assert not _money(got) and 'R$ •••' in got.json()['analysis']['content']
+    got_com = admin_com.get(f'/admin/incidents/{iid}/ai-analysis')
+    assert got_com.status_code == 200 and 'R$ 45,00' in got_com.json()['analysis']['content']
+    ai_com = super_com.post(f'/admin/incidents/{iid}/ai-analysis')
+    assert ai_com.status_code == 200 and 'R$ 45,00' in ai_com.json()['content']
+
+    owner = make_user('dono_a2_ia', roles=('client', 'owner'))
+    cid = world['console']['id']
+    with tx() as conn:
+        conn.execute('update consoles set owner_user_id=%s, owner_review_status=%s, owner_pending=%s::jsonb where id=%s',
+                     (owner['id'], 'submitted', json.dumps({'rate': {'rate_unit': 'minute', 'rate_cents': 321,
+                                                                     'min_minutes': 10, 'max_minutes': 60}}), cid))
+    rev_sem = super_sem.post(f'/admin/owner-reviews/{cid}/ai-review')
+    assert rev_sem.status_code == 201, rev_sem.text
+    assert not _money(rev_sem) and 'R$ •••' in rev_sem.json()['content']
+    rev_com = super_com.post(f'/admin/owner-reviews/{cid}/ai-review')
+    assert rev_com.status_code == 201 and 'R$ 45,00' in rev_com.json()['content']
+
+
+def test_pendencias_conta_pagamento_sem_financeiro(world, freeze):
+    _pendencias(world, freeze)
+    super_sem = _sem_financeiro('super_sem_pend', 'superadmin')
+    super_com, _ = admin_api(username='super_com_pend', role='superadmin')
+    admin_com, _ = admin_api(username='admin_com_pend', role='admin')
+    operator, _ = admin_api(username='op_pend', role='operator')
+
+    path = '/admin/settings/payment-account/pendencies'
+    hidden = super_sem.get(path)
+    assert hidden.status_code == 200, hidden.text
+    assert not _money(hidden), hidden.json()
+    hbody = hidden.json()
+    assert hbody['pending_payments'] == 1 and hbody['open_refunds'] == 1
+    assert len(hbody['items']) == 2 and all(i['reservation_code'] and 'amount_cents' not in i for i in hbody['items'])
+
+    visible = super_com.get(path)
+    assert visible.status_code == 200, visible.text
+    assert _money(visible)
+    assert all(i['amount_cents'] > 0 for i in visible.json()['items'])
+
+    assert admin_com.get(path).status_code == 403
+    assert operator.get(path).status_code == 403
