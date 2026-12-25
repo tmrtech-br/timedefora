@@ -52,8 +52,8 @@ def is_allowed(overrides: dict[str, bool], *keys: str | None) -> bool:
 
 
 def money_visible(p) -> bool:
-    """Card 503 (A2): dinheiro só para admin ou superadmin com o menu Financeiro liberado."""
-    return p.has('admin') and is_allowed(p.permissions, menu_key('financeiro'), 'level:admin')
+    """Card 503 (A2): dinheiro para superadmin (sempre) e para admin com o menu Financeiro liberado."""
+    return p.has('superadmin') or (p.has('admin') and is_allowed(p.permissions, menu_key('financeiro'), 'level:admin'))
 
 
 def effective_permissions_sql(user_id_expr: str) -> str:
