@@ -236,7 +236,7 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
         if cp:
             snap = cp.get('details') if isinstance(cp.get('details'), dict) else {}
             if isinstance(snap.get('body'), str) and snap['body']:
-                cp = {'title': snap.get('title') or cp['title'], 'body': snap['body'], 'version': snap.get('version') or cp['version']}
+                cp = {'title': snap.get('title') or cp['title'], 'body': legal.redact_cpf(snap['body']), 'version': snap.get('version') or cp['version']}
             else:
                 cp = {'title': cp['title'], 'body': legal.render(conn, cp['body']), 'version': cp['version']}
         else:

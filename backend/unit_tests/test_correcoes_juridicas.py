@@ -132,7 +132,10 @@ def test_dynamic_variables_and_historical_acceptance_snapshot(monkeypatch):
     st['company_document'] = '123.456.789-01'
     st['owner_share_bps'] = 4000
     live = legal.render(None, doc['body'])
-    assert 'inscrito no CPF 123.456.789-01, com endereço em Rua A, 10, Fortaleza/CE' in live
+    # Card 530: o CPF não é publicado e, sem CNPJ, o sufixo "Ltda" sai do nome.
+    assert 'Operado por Fornecedor A, com endereço em Rua A, 10, Fortaleza/CE' in live
+    assert 'CPF' not in live
+    assert st['company_document'] not in live
     assert 'com sede em' not in live
     assert 'novo-suporte@exemplo.com.br' in live
     assert '40%/60%' in live
