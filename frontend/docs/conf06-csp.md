@@ -171,3 +171,32 @@ Em `/api/*` pelo site, o cabeçalho da API **substitui** o CSP e o `Permissions-
 `GET /api/media` (sem arquivo) continua respondendo 307 para `https://api.timedefora.com.br/media/`:
 é o redirecionamento de barra final do `StaticFiles`. O site não usa essa URL (só `/api/media/<arquivo>`),
 e o host já é público no DNS. Não foi alterado.
+
+## Card 533 — Etapa B: decisão e próximos passos
+
+**Decisão do coordenador (25/12/2026):** o card encerra na etapa A. A etapa B não foi implementada:
+o nonce torna todas as páginas dinâmicas e tira o HTML da CDN, com risco de desempenho e gasto novo.
+`script-src` continua com `'unsafe-inline'` em produção, então o SEC-02 segue aberto.
+
+O que a etapa B com nonce exigiria:
+
+1. `CSP_REPORT_ONLY_NONCE=1` no build e na execução (primeiro só em Report-Only) e, depois,
+   `CSP_ENFORCE=1`, seguido de novo build/deployment. O mecanismo já existe; não precisa de código novo.
+2. Aceite do dono para o custo de renderização dinâmica, medido antes (abaixo).
+3. QA pendente: iframes Twitch/Kick, imagens reais, teste de velocidade, WebRTC com console e TURN,
+   checkout Mercado Pago, Safari/iPhone e 5G.
+
+**Alternativa a avaliar depois do lançamento:** hash/SRI do Next (`experimental.sri`) no lugar do nonce,
+para manter as páginas estáticas. É hipótese, não solução testada: o SRI cobre arquivos externos e é
+experimental; os scripts inline de hidratação variam por página e precisariam de hashes gerados no build.
+Se não der para cobrir todos, `'unsafe-inline'` não pode sair por esse caminho.
+
+**Como medir TTFB e custo antes:**
+
+- Publicar a mesma revisão duas vezes em ambiente de teste na Vercel (flag desligada e ligada). Os previews
+  estão desligados em `vercel.json`; habilitar um é decisão do coordenador/dono.
+- TTFB: ao menos 30 GETs por rota (`/`, `/jogos`, `/entrar`, um jogo), separando a primeira chamada
+  (fria) das demais, da mesma rede: `curl -s -o /dev/null -w "%{time_starttransfer}\n" <url>`. Comparar p50 e p95
+  e conferir `x-vercel-cache` (hoje o HTML é servido da CDN).
+- Custo: visitas mensais de páginas (Web Analytics ou logs da Vercel) × invocações e CPU por página medidas
+  no ambiente com nonce, comparadas com a cota do plano atual. Não fazer teste de carga em produção.
