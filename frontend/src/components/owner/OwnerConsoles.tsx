@@ -8,6 +8,7 @@ import { OwnerConsoleHistory } from '@/components/OwnerReviewPanel';
 import { DataTable, DropdownActions, useAction, useDelete } from '@/components/admin/common';
 import OwnerRegistration, { RegistrationSummary } from './OwnerRegistration';
 import { ConnectionPendingNotice, type ConnectionSettings } from './OwnerConnection';
+import { useApi } from '@/lib/hooks';
 import { readRegistrationDrafts, type RegistrationDraft, type RegistrationDrafts } from './registrationDraft';
 import type { OwnerConsole, PsnAccount } from './shared';
 
@@ -17,6 +18,19 @@ function registrationStatus(console: OwnerConsole): keyof typeof LABELS {
   if (console.review_status === 'submitted') return 'submitted';
   if (console.is_published) return 'published';
   return console.approved_at || console.status === 'disabled' ? 'inactive' : 'draft';
+}
+
+/** Aviso da lista: a diferença depende da configuração em uso, que a lista de consoles não traz. */
+function ListPendingNotice({ item, onGoToTest }: { item: OwnerConsole; onGoToTest?: () => void }) {
+  const approved = item.review_status === 'approved';
+  const settings = useApi<{ current: ConnectionSettings | null }>(approved ? `/owner/consoles/${item.id}/connection-settings` : null);
+  return <ConnectionPendingNotice
+    consoleName={`${item.name} (${item.code})`}
+    pending={item.pending!.connection as ConnectionSettings}
+    current={approved ? settings.data?.current : undefined}
+    reviewStatus={item.review_status}
+    onGoToTest={onGoToTest}
+  />;
 }
 
 export default function OwnerConsoles({ consoles, accounts, reload, reloadAccounts, ownerId, onSupport, readOnly = false }: {
@@ -70,13 +84,8 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
     </div>
     {msg}{deletion.dialog}
     {consoles?.filter((item) => item.pending?.connection).map((item) => (
-      <ConnectionPendingNotice
-        key={`pending-${item.id}`}
-        consoleName={`${item.name} (${item.code})`}
-        pending={item.pending!.connection as ConnectionSettings}
-        reviewStatus={item.review_status}
-        onGoToTest={readOnly ? undefined : () => setOpen({ id: item.id, step: 8 })}
-      />
+      <ListPendingNotice key={`pending-${item.id}`} item={item}
+        onGoToTest={readOnly ? undefined : () => setOpen({ id: item.id, step: 8 })} />
     ))}
     {localDrafts.map(([key, draft]) => {
       const unsaved = draft.fields.console as { name?: string; code?: string; platform_code?: string } | undefined;

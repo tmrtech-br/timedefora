@@ -60,8 +60,8 @@ export function ConnectionPendingNotice({ pending, current, reviewStatus, onGoTo
   if (!pending) return null;
   const approved = reviewStatus === 'approved';
   const diffs = connectionDiffs(current, pending);
-  // Aprovada, o aviso só mostra o que muda (card 525): sem diferença nem atalho, não há o que mostrar.
-  if (approved && !diffs.length && !onGoToTest && !consoleName) return null;
+  // Aprovada, o aviso só mostra o que muda (card 525): sem diferença, a caixa ficaria sem texto.
+  if (approved && !diffs.length) return null;
   const notApprovedMsg = reviewStatus === 'submitted'
     ? 'Alteração de conexão em análise pela equipe. Ela precisa ser aprovada antes; depois, será necessário clicar em "Aplicar configuração e testar" na etapa Teste de conexão com o console.'
     : reviewStatus === 'changes_pending'
@@ -82,7 +82,7 @@ export function ConnectionPendingNotice({ pending, current, reviewStatus, onGoTo
         </ul>
       )}
       {approved && onGoToTest && (
-        <div className="row"><button type="button" className="btn sm" onClick={onGoToTest}>Ir para Teste</button></div>
+        <div className="row"><button type="button" className="btn sm" onClick={onGoToTest}>Ir para os testes</button></div>
       )}
     </div>
   </Alert>;
