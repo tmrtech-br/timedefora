@@ -175,8 +175,8 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const tabsRef = useRef<HTMLElement>(null);
   // Card 503 (O7): há digitação que ainda não foi para o rascunho nem para o servidor.
   const dirty = useRef(false);
-  // A confirmação do guia do console fica salva no navegador: não conta como alteração por salvar.
-  const touch = (event: React.FormEvent) => { if (!(event.target as HTMLElement).closest?.('.csg')) dirty.current = true; };
+  // Não contam como alteração por salvar: o guia do console (fica salvo no navegador) e as janelas que salvam por conta própria.
+  const touch = (event: React.FormEvent) => { if (!(event.target as HTMLElement).closest?.('.csg, [data-own-save]')) dirty.current = true; };
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     const unload = (event: BeforeUnloadEvent) => { if (dirty.current) event.preventDefault(); };

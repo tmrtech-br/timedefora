@@ -6,7 +6,8 @@ import AdminHeader from './AdminHeader';
 import { toast } from '@/components/Toaster';
 import { ApiError, del, get, patch, post, safeErrorMessage } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
-import { BusyButton } from '@/components/busy/Busy';
+import { BusyButton, BusyControl } from '@/components/busy/Busy';
+import { useActing } from '@/components/busy/useActing';
 import { dateKey, dateTime, shortDateTime, shortDay, shortRange, shortTime } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
 import { DataTable, DropdownActions, need, NewRecord, useAction, useDelete } from './common';
@@ -637,6 +638,7 @@ export default function Agents() {
   const [selectedAgent, setSelectedAgent] = useState<{ row: AgentRow; summary?: string } | null>(null);
   const [configFile, setConfigFile] = useState<ConfigTargetFile | null>(null);
   const { run, msg, busy } = useAction();
+  const { isActing, act } = useActing();
   const deletion = useDelete();
   const agentOpts = agents.data?.filter((x) => !x.is_simulated).map((x) => <option key={String(x.id)} value={String(x.id)}>{String(x.name)}</option>);
 
@@ -698,10 +700,10 @@ export default function Agents() {
           })}>{!a.is_simulated && configFile ? 'Cadastrar e atualizar config.json' : 'Cadastrar'}</BusyButton>
         </>}</NewRecord>
         <DataTable rows={agents.data} error={agents.error?.message} cols={[['Nome', (r) => String(r.name)], ['Host', (r) => String(r.host_name)], ['Status', (r) => <StatusPill status={String(r.status)} map={AGENT_STATUS} tone={({ online: 'green', offline: 'red', degraded: 'amber', unknown: '' } as Record<string, string>)[String(r.status)]} />], ['Simulado', (r) => (r.is_simulated ? 'sim' : 'não')],
-          ['Proprietários', (r) => (r.is_simulated ? '—' : <Switch title="Proprietários podem escolher este agente ao cadastrar o console" label="Liberado"
-            checked={Boolean(r.available_to_owners)} onChange={(on) => run(async () => {
-              await patch(`/admin/agents/${r.id}`, { available_to_owners: on }); agents.reload();
-            }, on ? 'Agente liberado para proprietários.' : 'Agente retirado da lista dos proprietários.')} />)],
+          ['Proprietários', (r) => (r.is_simulated ? '—' : <BusyControl busy={isActing(`agent:${r.id}`)} label="Salvando…">{(working) => <Switch title="Proprietários podem escolher este agente ao cadastrar o console" label="Liberado"
+            checked={Boolean(r.available_to_owners)} disabled={working} onChange={(on) => void act(`agent:${r.id}`, () => run(async () => {
+              await patch(`/admin/agents/${r.id}`, { available_to_owners: on }); await agents.reload();
+            }, on ? 'Agente liberado para proprietários.' : 'Agente retirado da lista dos proprietários.'))} />}</BusyControl>)],
           ['Pico de uso', r => {
             const occupancy = r.occupancy as AgentOccupancy | undefined;
             return occupancy ? `${occupancy.peak}/${occupancy.capacity}` : '—';
