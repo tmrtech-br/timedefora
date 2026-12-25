@@ -138,3 +138,36 @@ Next 16 renomeou a convencao: `src/middleware.ts` virou `src/proxy.ts` (funcao e
 Referências oficiais: [Proxy e runtime Node.js](https://nextjs.org/docs/app/api-reference/file-conventions/proxy#runtime) e [codemod middleware-to-proxy](https://nextjs.org/docs/app/guides/upgrading/codemods#middleware-to-proxy). A renomeação segue a transformação oficial, sem alterar dependências.
 
 Validação MEL-0137 em Next 16.5.1: build off/on, lint, tsc, 9 testes IP/CSP/proxy e 6 guardas e2e aprovados. Chromium local com flag off aprovou as 10 rotas. Com flag on, `tests/csp-browser.cjs:79` falha em `Next hydration scripts carry the response nonce`; a mesma falha foi reproduzida com o middleware original de `origin/main` (`b70ee12`), sem a migração. A ativação da candidata continua pendente dessa investigação independente; a flag permanece desligada por padrão.
+
+## Card 533 — Etapa A: o que quebraria sem `unsafe-inline` em `script-src` (25/12/2026)
+
+Base `967d6fc4`. Build local Turbopack (o mesmo tipo de produção) com `CSP_REPORT_ONLY_NONCE=1` e
+`CSP_ENFORCE=1`, ou seja, a política candidata **aplicada**, com `report-uri` temporário para um coletor
+em loopback (não versionado). Suíte e2e inteira no Chromium, APIs simuladas, sem backend real.
+
+- 1.498 testes: 1.411 passaram, 6 pulados, 81 falharam.
+- Violações de CSP coletadas: **nenhuma vinda das telas** (o único registro foi a sonda manual do coletor).
+- As falhas foram rodadas de novo no build padrão (sem nonce): as mesmas falham (dependem de backend real)
+  ou são instáveis nos dois modos (`card506-nivel1.spec.ts:108`, `card507-checkout.spec.ts:27`).
+- `tests/csp-browser.cjs` (build Webpack) passou nos modos desligado, Report-Only e enforce.
+
+Portanto, nos fluxos cobertos, nada quebra ao tirar `unsafe-inline` de `script-src` com nonce.
+`style-src` mantém `unsafe-inline`: os atributos `style={}` do React não podem ser autorizados por nonce.
+
+Não coberto: iframes Twitch/Kick reais, imagens de registros reais, `speed.cloudflare.com` real, vídeo
+WebRTC com console/TURN reais, Mercado Pago real, Safari/iPhone e a toolbar/injeções da Vercel
+(os previews estão desligados em `vercel.json`, então não houve preview). Custo/TTFB da renderização
+dinâmica exigida pelo nonce não foi medido.
+
+## Card 533 — SEC-04: cabeçalhos da API
+
+`api.timedefora.com.br` precisa continuar acessível: é o destino do rewrite `/api/*` da Vercel
+(`API_URL`), do webhook do Mercado Pago (`API_PUBLIC_URL`) e dos agentes. A API passou a enviar CSP
+mínima (`default-src 'none'`) e `Permissions-Policy`; o roteamento não mudou.
+
+Em `/api/*` pelo site, o cabeçalho da API **substitui** o CSP e o `Permissions-Policy` do Next
+(verificado com `next start` e API simulada). Essas rotas só entregam JSON, mídia e downloads.
+
+`GET /api/media` (sem arquivo) continua respondendo 307 para `https://api.timedefora.com.br/media/`:
+é o redirecionamento de barra final do `StaticFiles`. O site não usa essa URL (só `/api/media/<arquivo>`),
+e o host já é público no DNS. Não foi alterado.
