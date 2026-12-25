@@ -6,7 +6,7 @@ import pytest
 from conftest import Api
 
 
-@pytest.mark.parametrize('console_id', ['not-a-uuid', '123', str(uuid4()) + 'x'])
+@pytest.mark.parametrize('console_id', ['not-a-uuid', '123', '00000000-0000-0000-0000-000000000000x'])
 def test_fila_publica_recusa_uuid_invalido(console_id):
     r = Api().get(f'/queues/console/{console_id}')
     assert r.status_code == 422, f'{r.status_code}: {r.text}'
