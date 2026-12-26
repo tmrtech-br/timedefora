@@ -33,6 +33,7 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
   const [broken, setBroken] = useState<string[]>([]);  // banners que falharam ao carregar
   const [details, setDetails] = useState<Record<string, Detail>>({});
   const touch = useRef<number | null>(null);
+  const dots = useRef<HTMLDivElement>(null);
 
   const count = slides.length;
   const index = Math.max(0, slides.findIndex((s) => s.slug === slug));
@@ -56,6 +57,15 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
     const timer = window.setTimeout(() => setSlug(nextSlug), INTERVAL_MS);
     return () => window.clearTimeout(timer);
   }, [playing, nextSlug, game?.slug]);
+
+  // No celular os pontos rolam de lado: o do jogo atual fica sempre a vista (sem mexer na rolagem da pagina).
+  useEffect(() => {
+    const row = dots.current;
+    const dot = row?.children[index];
+    if (!row || !dot) return;
+    const [a, b] = [row.getBoundingClientRect(), dot.getBoundingClientRect()];
+    row.scrollLeft += b.left - a.left - (a.width - b.width) / 2;
+  }, [index, count]);
 
   // Carrega so o banner atual e o proximo.
   useEffect(() => {
@@ -153,7 +163,8 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
       {many && (
         <div className="hero-nav" role="group" aria-label="Trocar o jogo em destaque" {...hold}>
           <button type="button" onClick={() => go(-1)} aria-label="Jogo anterior"><ChevronLeft size={18} aria-hidden /></button>
-          <div className="hero-dots">
+          {/* Arrastar aqui rola os pontos; nao conta como passar de jogo. */}
+          <div className="hero-dots" ref={dots} onTouchStart={(e) => e.stopPropagation()} onTouchEnd={(e) => e.stopPropagation()}>
             {slides.map((s, i) => (
               <button type="button" key={s.slug} onClick={() => setSlug(s.slug)} aria-label={`Mostrar ${s.title}`} aria-current={i === index ? 'true' : undefined}><span /></button>
             ))}
