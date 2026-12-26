@@ -725,6 +725,14 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             # admitted: sid conferido acima contra a sessão ativa; o hub só usa com fechamento preso.
             answer, msg = await hub.answer(console_id, sid, offer, r.link,
                                            on_input=on_input, admitted=True, **options)
+            # AUD-008: a sessão pode ter sido revogada durante a negociação; a revogação não achou
+            # conexão para fechar porque ela ainda não existia.
+            if r.session_id != sid:
+                try:
+                    await hub.close(console_id, sid)
+                except Exception as e:
+                    log.warning('Falha ao fechar vídeo de sessão revogada (%s).', type(e).__name__)
+                return _error(403, 'input_revoked', 'Vídeo só para a sessão ativa neste console.')
         except WebRtcUnavailable as e:
             log.warning('Falha ao negociar WebRTC: %s', e)
             return _result(False, str(e), 'degraded', {'code': e.code} if getattr(e, 'code', None) else None)
