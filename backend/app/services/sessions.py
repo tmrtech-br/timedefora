@@ -341,6 +341,7 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
         policy = get_settings(conn)
         ref.settings['input_policy'] = {'share_button_enabled': policy.get('share_button_enabled') is True}
         max_kbps = int(policy.get('player_video_max_kbps') or 4000)   # Parâmetros do painel
+        ref.settings['video_60fps'] = policy.get('player_video_60fps_enabled') is True
     adapter = get_adapter(ref.method)
     agent_offer = {'type': 'offer', 'sdp': offer['sdp']}
     ice_servers = turn.offer_servers(session_id, offer.get('turn_ticket'))

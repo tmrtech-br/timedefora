@@ -265,6 +265,8 @@ class HardwareH264(PresetH264):
                         slot.claim(self)
                 if slot is None:
                     raise ValueError('Capacidade NVENC local esgotada.')
+                if slot.shrink_pending and self._frame_rate() <= 30:
+                    slot.resize(30)
             try:
                 context = self._open_hardware(frame, bitrate)
             except BaseException:

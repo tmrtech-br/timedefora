@@ -34,6 +34,7 @@ const TOGGLES: { key: string; title: string; desc: string; invert?: boolean }[] 
   { key: 'psapp_link_enabled', title: 'Vínculo do PlayStation App', desc: 'Ligado: PS5 só recebe reservas com o PlayStation App vinculado, e a tela de contas PSN mostra o passo a passo. Desligado (padrão): a exigência e o passo a passo ficam ocultos.' },
   { key: 'ai_incident_analysis_enabled', title: 'Análise de incidentes pela IA', desc: 'Ligado: a equipe vê "Analisar com a IA" nos incidentes. A IA só recomenda e não recebe nome, e-mail nem senhas. Precisa do Assistente de IA ativo e com chave.' },
   { key: 'ai_send_ticket_attachments_enabled', title: 'Enviar anexos de chamados para a IA', desc: 'Desligado (padrão recomendado pela LGPD): a IA analisa apenas o texto do chamado, sem enviar imagens ou comprovantes ao provedor externo.' },
+  { key: 'player_video_60fps_enabled', title: 'Vídeo a 60 FPS', desc: 'Desligado (recomendado): todo jogador recebe 30 FPS. Ligado: 60 só quando sobrar capacidade na placa. Ligue apenas depois de medir 60 FPS contínuos no PC do console.' },
   { key: 'share_button_enabled', title: 'Botão Share do controle', desc: 'Desligado (recomendado): o cliente não abre o menu de compartilhar/transmitir nem publica capturas pela conta do console.' },
 ];
 

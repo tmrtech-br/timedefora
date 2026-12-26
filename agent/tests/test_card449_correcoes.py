@@ -86,7 +86,7 @@ def test_m3_extra_point_is_reserved_before_going_up_and_returned_going_down(monk
     encode()
     assert encoder.codec.framerate == 60 and slots.used() == 2
     switch(30)
-    assert slots.used() == 1
+    assert slots.used() == 2  # o encoder a 60 ainda está aberto
     encode()
     assert encoder.codec.framerate == 30 and encoder.hardware == 'nvenc' and slots.used() == 1
     encoder.close_fallback()

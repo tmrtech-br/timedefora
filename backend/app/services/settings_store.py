@@ -49,6 +49,7 @@ DEFAULTS = {
     'featured_metric': 'minutes_played',      # minutes_played | sessions_sold | revenue
     'console_reconnect_timeout_seconds': 120,  # prazo da queda console-agente; 15 a 300 segundos
     'agent_heartbeat_timeout_seconds': 90,
+    'player_video_60fps_enabled': False,      # card 449: 60 FPS só com sobra na placa; ligar após medir no PC real
     'player_video_max_kbps': 4000,            # teto da taxa do vídeo console→navegador por jogador (o navegador regula abaixo)
     'min_download_mbps': 50,                  # download mínimo recomendado para jogar (Mbps)
     'max_rtt_ms': 100,                        # latência máxima provisória para jogar (ms)

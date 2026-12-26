@@ -723,6 +723,7 @@ def poll_console_sessions(n, stop_event=None):
                 continue
             ref = profile_guard.bind_session(console_ref(conn, s['console_id']), s)
             ref.settings['control_epoch'] = control_epoch(conn, s['id'], server=True)
+            ref.settings['video_60fps'] = get_settings(conn).get('player_video_60fps_enabled') is True
             if s['profile_guard_enabled'] and s['console_down_since'] and n < failure_boundary(conn, s):
                 game = conn.execute('select g.* from games g join reservations r on r.game_id=g.id where r.id=%s',
                                     (s['reservation_id'],)).fetchone()

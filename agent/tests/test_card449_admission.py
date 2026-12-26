@@ -279,6 +279,7 @@ def test_legacy_sixty_uses_extra_point_only_when_available(monkeypatch):
     slots = n12_slots.NvencSlots()
     monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
     hub = webrtc.WebRtcHub(prefer_h264=True, video_h264_hardware='nvenc')
+    hub.set_video_60fps(True)  # 60 exige o parâmetro do painel
     costs = []
     async def negotiate(*args, **kwargs):
         costs.append(kwargs['legacy_slot']._cost)

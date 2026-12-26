@@ -344,7 +344,14 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         return self._res(self._call(ref, 'stream/stop', {'session_id': '', 'standby': bool(standby),
                               'preparation_only': True, 'reservation_id': str(reservation_id or '')}, timeout=15.0))
 
-    def get_stream_status(self, ref, session_id): return self._res(self._call(ref, 'stream/status', {'session_id': session_id}))
+    @staticmethod
+    def _video_60fps(ref):
+        """Parâmetro do painel (card 449); ausente mantém o contrato antigo."""
+        value = (ref.settings or {}).get('video_60fps')
+        return {} if value is None else {'video_60fps': value is True}
+
+    def get_stream_status(self, ref, session_id):
+        return self._res(self._call(ref, 'stream/status', {'session_id': session_id, **self._video_60fps(ref)}))
 
     def get_metrics(self, ref, session_id=None):
         if ref.settings is not None:
@@ -375,7 +382,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         require_live(self, ref, session_id)
         # O agente coleta os candidatos de rede (STUN) antes de responder: pode levar alguns segundos.
         return self._res(self._call(ref, 'stream/webrtc', {'session_id': session_id, 'offer': offer, 'video_max_kbps': max_kbps,
-                        'input_policy': ref.settings.get('input_policy', {})},
+                        'input_policy': ref.settings.get('input_policy', {}), **self._video_60fps(ref)},
                                     timeout=40.0))
     def disconnect(self, ref, *, diagnostic_only=False):
         return self._res(self._call(ref, 'disconnect', {'diagnostic_only': True} if diagnostic_only else None))

@@ -47,6 +47,7 @@ class NvencSlot:
         self._cost = cost
         self._released = False
         self._claimant = None
+        self.shrink_pending = False  # saída já em 30: o ponto extra sai quando o encoder reabrir
 
     def claim(self, encoder):
         with self._owner._lock:
@@ -65,6 +66,7 @@ class NvencSlot:
                 return False
             owner._used += cost - self._cost
             self._cost = cost
+            self.shrink_pending = False
             return True
 
     def release(self):

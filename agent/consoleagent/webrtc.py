@@ -470,7 +470,20 @@ def release_for_direct(entry, track, n12_context=None):
         n12_context['slot'] = None
 
 
-def attach_fps_adapter(sender, track, controller, *, entry=None):
+def set_output_fps(entry, track, fps):
+    """Troca a saída entre 30 e 60; só sobe com o ponto extra reservado. Devolve False sem sobra."""
+    if fps == track.frame_rate:
+        return True
+    slot = entry.get('n12_slot') if entry is not None else None
+    if fps == 60 and slot is not None and not slot.resize(60):
+        return False
+    track.frame_rate = fps
+    if fps == 30 and slot is not None:
+        slot.shrink_pending = True
+    return True
+
+
+def attach_fps_adapter(sender, track, controller, *, entry=None, allowed=None):
     """MEL-0135: REMB e perda do navegador escolhem 30 ou 60 FPS; falha aqui nunca derruba o vídeo."""
     from aiortc import rtp
 
@@ -478,20 +491,17 @@ def attach_fps_adapter(sender, track, controller, *, entry=None):
     ssrc = sender._ssrc
     track.frame_rate = controller.fps
 
-    def resize(fps):
-        slot = entry.get('n12_slot') if entry is not None else None
-        return slot is None or slot.resize(fps)
-
-    resize(controller.fps)  # a admissão pode ter reservado 60: o ponto extra volta a ficar livre.
+    slot = entry.get('n12_slot') if entry is not None else None
+    if slot is not None and controller.fps == 30:
+        slot.resize(30)  # nenhum encoder aberto ainda: o ponto extra da admissão volta a ficar livre.
 
     def apply(new):
         if new is not None and new != track.frame_rate:
             # Reserva antes de subir: sem sobra continua em 30, sem cair para o processador.
-            if not resize(new):
+            if (new == 60 and allowed is not None and not allowed()) or not set_output_fps(entry, track, new):
                 controller.deny_up()
                 log.info('event=fps.adapt fps=30 motivo=sem_vaga')
                 return
-            track.frame_rate = new
             log.info('event=fps.adapt fps=%s motivo=%s trocas=%s', new, controller.reason, controller.switches)
 
     async def handle(packet):
@@ -696,7 +706,7 @@ async def n12_host_sample():
     return cpu, gpu, sampled_at
 
 
-async def n12_admission(offer, link, config, *, host_sample=None):
+async def n12_admission(offer, link, config, *, host_sample=None, allow_60=True):
     """Reserva antes de trocar o peer, conservando-o em caso de recusa."""
     from .n12_policy import h264_decision_details, initial_admission, source_compatible, source_profile_name
     from .n12_slots import NVENC_SLOTS
@@ -709,7 +719,7 @@ async def n12_admission(offer, link, config, *, host_sample=None):
     profile = source_profile_name(buffer) if compatible is True else None
     if compatible is True and profile is None:
         compatible = False
-    fps = 60 if getattr(link, 'video_fps', 30) == 60 else 30
+    fps = 60 if allow_60 and getattr(link, 'video_fps', 30) == 60 else 30
     cpu, gpu, sampled_at = host_sample if host_sample is not None else await n12_host_sample()
     age = time.monotonic() - sampled_at
     if age < 0 or age > 5:
@@ -935,6 +945,7 @@ class WebRtcHub:
         self.video_diagnostics_enabled = video_diagnostics_enabled
         self.video_frame_driven_enabled = video_frame_driven_enabled
         self.video_fps_adaptive_enabled = video_fps_adaptive_enabled
+        self.video_60fps_enabled = False  # parâmetro do painel (card 449): desligado = sempre 30
         self.ice = ice_servers or DEFAULT_ICE
         self.max_width, self.audio = max_width, audio
         self.android_disable_n12_auto_video = android_disable_n12_auto_video
@@ -955,6 +966,21 @@ class WebRtcHub:
         self._negotiating = weakref.WeakValueDictionary()
         self.max_kbps = max_kbps
         self.on_stuck = None          # card 468: chamado quando um fechamento passa do limite
+
+    def set_video_60fps(self, enabled):
+        """Aplica o parâmetro do painel, inclusive em sessões ativas, sem reconectar ninguém.
+
+        Chamado a cada consulta de status: quem ficou sem ponto extra tenta de novo quando sobrar.
+        """
+        self.video_60fps_enabled = enabled is True
+        for entry in list(self.peers.values()):
+            output = entry.get('fps_output')
+            if output is None:
+                continue
+            controller = output['controller']
+            up = (self.video_60fps_enabled and output['can60']
+                  and (controller is None or controller.fps == 60))
+            set_output_fps(entry, output['track'], 60 if up else 30)
 
     async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None,
                      *, admitted=False) -> tuple[dict, str]:
@@ -991,7 +1017,8 @@ class WebRtcHub:
             n12_context = None
             n12_slot = None
             if getattr(n12, 'enabled', False) is True:
-                n12_context = await n12_admission(offer, link, n12, host_sample=host_sample)
+                n12_context = await n12_admission(offer, link, n12, host_sample=host_sample,
+                                                  allow_60=self.video_60fps_enabled)
                 n12_slot = n12_context['slot']
             software_lease = None
             if n12_context is not None and n12_context.get('mode') == 'software':
@@ -1012,7 +1039,7 @@ class WebRtcHub:
                               and getattr(link, 'video_max_width', 0) != 1920)
             if n12_context is None and h264_possible and (standard_nvenc or quality_nvenc):
                 from .n12_slots import NVENC_SLOTS
-                wanted_fps = 60 if getattr(link, 'video_fps', 30) == 60 else 30
+                wanted_fps = 60 if self.video_60fps_enabled and getattr(link, 'video_fps', 30) == 60 else 30
                 legacy_slot = NVENC_SLOTS.try_acquire(wanted_fps)
                 if legacy_slot is None and wanted_fps == 60:
                     legacy_slot = NVENC_SLOTS.try_acquire(30)
@@ -1396,6 +1423,7 @@ class WebRtcHub:
             entry['loop_delay_probe'] = LoopLagProbe(loop, record_loop_delay).start()
         decoded = make_link_video_track(link, self.max_width, diagnostics=diagnostics,
                                         frame_driven=self.video_frame_driven_enabled)
+        source_fps = decoded.frame_rate
         if legacy_slot is not None:
             decoded.frame_rate = 60 if legacy_slot._cost == 2 else 30
         elif n12_context is not None and n12_context['mode'] == 'nvenc':
@@ -1410,6 +1438,13 @@ class WebRtcHub:
         if mobile_capacity is not None:
             decoded.max_width = mobile_capacity.width
             decoded.frame_rate = min(getattr(link, 'video_fps', 30), mobile_capacity.fps)
+        # Card 449: "possível a 60" (origem e limites fixos) é separado de "sair a 60 agora"
+        # (parâmetro do painel e ponto disponível), que pode mudar durante a sessão.
+        eligible_60 = (source_fps == 60 and not quality_fallback and not ps5_h264
+                       and (mobile_capacity is None or mobile_capacity.fps >= 60))
+        if (not self.video_60fps_enabled or (legacy_slot is not None and legacy_slot._cost < 2)
+                or (n12_context is not None and n12_context['mode'] == 'nvenc' and n12_context['fps'] < 60)):
+            decoded.frame_rate = min(decoded.frame_rate, 30)
         encoded = None
         passthrough = (n12_context is not None or (not quality_fallback and ((quality.mode == 'passthrough') if quality_on else (self.experimental_h264_passthrough and not ps5_h264))))
         if passthrough and hasattr(link, 'encoded_video_track'):
@@ -1541,7 +1576,7 @@ class WebRtcHub:
                 encoder = BudgetedEncoder(encoder, resource_lease)
             return encoder
         h264_60 = mobile_capacity is not None or quality_on or (self.prefer_h264 and (self.video_h264_hardware in ('nvenc', 'qsv') or bool(self.video_h264_preset)))
-        source_60 = decoded.frame_rate == 60     # MEL-0135: origem a 60 FPS → encoder acompanha a taxa real
+        source_60 = eligible_60     # MEL-0135: origem a 60 FPS → encoder acompanha a taxa real
         max_kbps = offer.get('max_kbps', self.max_kbps)
         if quality_on:
             cap = quality.ceiling(decoded.frame_rate, 1920 if ps5_1080p else 1280)
@@ -1579,7 +1614,7 @@ class WebRtcHub:
             mobile_capacity = None
             decoded.max_width = min(decoded.max_width, 1280)
             decoded.frame_rate = 30
-            ps5_h264, h264_60, source_60 = False, False, False
+            ps5_h264, h264_60, source_60, eligible_60 = False, False, False, False
             log.warning('event=h264.mobile_capacity motivo=observador_indisponivel acao=padrao_720p30')
         if (resource_lease is not None or quality_on) and not observed:
             raise WebRtcUnavailable('Observador necessário para aplicar orçamento de vídeo.')
@@ -1688,16 +1723,20 @@ class WebRtcHub:
             warning = 'Limitado a 30 FPS: o codec H.264 negociado suporta até 720p30 neste agente.'
         elif getattr(link, 'requested_fps', 30) == 60 and getattr(link, 'kind', '') == 'chiaki':
             warning = 'Limitado a 30 FPS: a captura do chiaki-ng não aplica a configuração de 60 FPS.'
-        if (self.video_fps_adaptive_enabled and decoded.frame_rate == 60 and encoded is None
-                and not ps5_h264 and entry['video'] is decoded):
+        can60 = (eligible_60 and encoded is None and entry['video'] is decoded
+                 and (h264_60 or video.rtp.codecs[0].mimeType.lower() == 'video/vp8'))
+        controller = None
+        if self.video_fps_adaptive_enabled and can60:
             from .fps_adapter import FpsController
             if quality_on and quality.stable_fps and floor_source is not None:
                 # Limiares relaxados (3,5 Mbps/8 s) somente com evidencia de rota saudavel.
                 controller = FpsController(healthy=lambda: floor_source() > 0)
             else:
                 controller = FpsController()
-            attach_fps_adapter(video_sender, decoded, controller, entry=entry)
+            attach_fps_adapter(video_sender, decoded, controller, entry=entry,
+                               allowed=lambda: self.video_60fps_enabled)
             log.info('event=fps.adapt fps=30 motivo=inicio')
+        entry['fps_output'] = {'track': decoded, 'can60': can60, 'controller': controller}
         await step('coletar rotas de rede (STUN)', pc.setLocalDescription(answer), 15)
         if performance is not None:
             await performance.network_sample()
