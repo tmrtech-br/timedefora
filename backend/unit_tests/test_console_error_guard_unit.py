@@ -138,6 +138,7 @@ def test_failure_offers_choices_without_automatic_refund(monkeypatch):
     from app.services import sessions, recovery, payments
     conn = Mock()
     conn.execute.return_value.fetchone.return_value = {'title': 'Jogo'}
+    conn.execute.return_value.fetchall.return_value = []  # card 449: sem episódio de lotação
     s = dict(id='s', status='active', user_id='u', reservation_id='r', console_id='c', uncredited_seconds=30)
     monkeypatch.setattr(sessions, 'lock_session', lambda *a: s)
     monkeypatch.setattr(sessions, 'used_seconds', lambda *a: 120)

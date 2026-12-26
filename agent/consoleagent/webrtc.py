@@ -1469,8 +1469,8 @@ class WebRtcHub:
             decoded.frame_rate = min(getattr(link, 'video_fps', 30), mobile_capacity.fps)
         # Card 449: "possível a 60" (origem e limites fixos) é separado de "sair a 60 agora"
         # (parâmetro do painel e ponto disponível), que pode mudar durante a sessão.
-        eligible_60 = (source_fps == 60 and not quality_fallback and not ps5_h264
-                       and (mobile_capacity is None or mobile_capacity.fps >= 60))
+        eligible_60 = source_fps == 60 and (mobile_capacity.fps >= 60 if mobile_capacity is not None
+                                            else not quality_fallback and not ps5_h264)
         if (not self.video_60fps_enabled or (legacy_slot is not None and legacy_slot._cost < 2)
                 or (n12_context is not None and n12_context['mode'] == 'nvenc' and n12_context['fps'] < 60)):
             decoded.frame_rate = min(decoded.frame_rate, 30)

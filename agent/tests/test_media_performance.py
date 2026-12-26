@@ -159,6 +159,7 @@ def test_two_loopback_offers_keep_video_control_and_feedback_independent(fps):
 
     async def run():
         hub = WebRtcHub(audio=True, prefer_h264=True)
+        hub.set_video_60fps(True)  # card 449: 60 exige o parâmetro do painel
         hub.ice = []
         clients = [RTCPeerConnection(RTCConfiguration(iceServers=[])) for _ in range(2)]
         applied = [[], []]

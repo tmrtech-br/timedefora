@@ -59,6 +59,13 @@ function iceRoundTrip(report: RTCStatsReport): number | null {
  * Vídeo do console (WebRTC). A oferta vai para a API com o token de controle; o agente do console responde.
  * Métricas vêm do próprio navegador (getStats): valores medidos, nunca estimados.
  */
+/** Tablet Android em "site para computador" (diz Linux): toque sem mouse. Só escolhe o vídeo. */
+function androidTabletHint() {
+  return typeof navigator !== 'undefined' && /Linux/i.test(navigator.userAgent ?? '') && navigator.maxTouchPoints > 0
+    && typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && !window.matchMedia('(any-pointer: fine)').matches;
+}
+
 export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, diagVideo = false, reportVideoDiag = false, onToggleSound, onStats, onVideoDiag, awaitingVideo = false, onVideoReady, hadVideo = true }: {
   sessionId: string; token: string; muted: boolean; onToggleSound: () => void; onStats?: (s: VideoStats | null) => void;
   onVideoDiag?: (d: VideoDiagnostic | null) => void;
@@ -411,9 +418,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         if (closed || attemptFailed) return;
         const res = await call('webrtc', { method: 'POST', signal: abort.signal, body: JSON.stringify({ offer: {
           type: 'offer', sdp: conn.localDescription?.sdp,
-          ...(/Linux/i.test(navigator.userAgent) && navigator.maxTouchPoints > 0 &&
-            typeof window.matchMedia === 'function' && !window.matchMedia('(any-pointer: fine)').matches
-            ? { video_android_tablet: true } : {}),
+          ...(androidTabletHint() ? { video_android_tablet: true } : {}),
           ...(cfg.turn_ticket ? { turn_ticket: cfg.turn_ticket } : {}),
         } }) });
         if (closed || attemptFailed) return;
