@@ -240,15 +240,34 @@ async def security_middleware(request: Request, call_next):
     return response
 
 
+def _busy_response(request: Request):
+    # 429 e não 5xx: é só excesso de pedidos; a tela tenta de novo no próximo ciclo.
+    response = JSONResponse({'detail': 'Muita gente agora. Vamos tentar de novo em instantes.', 'code': 'busy'},
+                            status_code=429, headers={'Retry-After': '5'})
+    # Criada por fora do security_middleware e do CORS: os cabeçalhos entram aqui.
+    origin = request.headers.get('origin')
+    if origin in settings.cors_origins:
+        response.headers['Access-Control-Allow-Origin'] = origin
+        response.headers['Access-Control-Allow-Credentials'] = 'true'
+        response.headers['Vary'] = 'Origin'
+    _secure_response(response, uuid.uuid4().hex, request.url.path)
+    return response
+
+
 # Card 539: registrado depois do security_middleware para ficar POR FORA dele: quem espera a vez não consultou
 # sessão nem manutenção e não segura conexão.
 @app.middleware('http')
 async def polling_gate_middleware(request: Request, call_next):
-    gate = polling_gate.gate_for(request.method, request.url.path)
-    if gate is None:
+    entry = polling_gate.gate_for(request.method, request.url.path)
+    if entry is None:
         return await call_next(request)
-    async with gate:
+    gate, urgent = entry
+    if not await gate.acquire(urgent, polling_gate.WAIT_SECONDS):
+        return _busy_response(request)
+    try:
         return await call_next(request)
+    finally:
+        gate.release()
 
 
 # Registrado depois do security_middleware para ficar por fora e medir a requisição inteira.
