@@ -1208,7 +1208,8 @@ def _safe_int(value) -> int:
 
 def _copy_psn_diagnostics(src: BaseException, dst: LinkError) -> None:
     from remoteplay.psn.connection import PsnAccountBusy
-    dst.console_code = connection_errors.busy_code(getattr(src, 'console_code', None))
+    code = getattr(src, 'console_code', None) or getattr(getattr(src, '__cause__', None), 'console_code', None)
+    dst.console_code = connection_errors.busy_code(code)
     dst.psn_account_busy = isinstance(src, PsnAccountBusy) or getattr(src, 'psn_account_busy', False) is True
     from remoteplay.psn.negotiation import REASONS, STAGE_LABELS
     stage = getattr(src, 'stage', None)
@@ -1229,6 +1230,11 @@ def _safe_psn_network_message(error):
     from remoteplay.psn.connection import PsnAccountBusy
     if isinstance(error, PsnAccountBusy) or getattr(error, 'psn_account_busy', False) is True:
         return str(PsnAccountBusy())
+    from remoteplay.psn.play_session import RemotePlaySessionError
+    # A limpeza PSN pode embrulhar a recusa; o texto dela é fixo e sem dados da conta.
+    for candidate in (error, getattr(error, '__cause__', None)):
+        if isinstance(candidate, RemotePlaySessionError) and candidate.console_code is not None:
+            return str(candidate)
     from remoteplay.remote.holepunch import PunchFailed
     stage, reason = getattr(error, 'stage', None), getattr(error, 'reason', None)
     if stage in ('control_udp', 'media_udp') and reason in ('udp_blocked', 'symmetric_nat', 'invalid_candidates'):

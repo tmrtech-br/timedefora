@@ -210,6 +210,7 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
         progress('remote_session_init', f'O {platform} aceitou a abertura da sessão Remote Play.')
         cipher, initial = await authenticate_ps4_control(channel, registration, nonce, **profile)
         control = Ps4Control(channel, cipher, initial)
+        control.platform = platform
         stack.push_async_callback(control.close)
         closing('canal_controle')
         progress('control_authenticated', f'O {platform} autenticou o canal de controle.')
