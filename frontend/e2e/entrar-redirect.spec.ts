@@ -8,7 +8,8 @@ async function mockAuth(page: Page, options: { mfaRequired: boolean; roles?: str
     '/features': { google_login_enabled: false },
     '/health': { payments_simulated: true },
     '/auth/google/status': { configured: false },
-    '/catalog/home': { featured: null, featured_games: [], live_queue: null, demo_mode: true, sales_paused: false },
+    // A home pede ?part=public e ?part=live.
+    '/catalog/home**': { featured: null, featured_games: [], live_queue: null, demo_mode: true, sales_paused: false },
     '/me/queues': [],
   };
   for (const [path, json] of Object.entries(responses)) {
