@@ -310,15 +310,18 @@ html:has(.play-area) .test-mode { display: none; }
     border: 1px solid rgba(255, 255, 255, .16);
     backdrop-filter: blur(8px);
   }
-  .hero-dots { flex-wrap: wrap; }
-  .hero-dots button { width: 22px; }
+  /* Uma linha so: com muitos jogos os pontos encolhem, senao o controle cobre o titulo. */
+  .hero-dots { min-width: 0; }
+}
+@media (max-width: 359px) {
+  .hero-nav { gap: 0; padding-inline: 0; }
 }
 
 @media (max-width: 960px) and (max-height: 480px) {
   .hero { min-height: 0; align-items: center; gap: 18px; padding-block: 14px; }
   .hero.hero-carousel { padding-top: 14px; padding-bottom: 14px; }
-  .hero.hero-carousel:has(.hero-nav) { padding-top: 52px; }
-  .hero-art::before { background: linear-gradient(90deg, #15111a 0%, #15111af0 42%, #15111a78 66%, #15111ad8 100%); }
+  .hero.hero-carousel:has(.hero-nav) { padding-top: 74px; }
+  .hero-art::before { background: linear-gradient(90deg, #15111a 0%, #15111af0 42%, #15111a90 56%, #15111ad8 70%, #15111ad8 100%); }
   .hero h1 { font-size: clamp(32px, 5vw, 44px); }
   .hero .hero-lead { margin: 4px 0 8px; font-size: 15px; }
   .hero-feature-slot { height: 60px; }
@@ -432,7 +435,7 @@ html:has(.play-area) .test-mode { display: none; }
   html:not(:has(.play-area)) :is(.icon-btn, .fav-btn, .hero-nav button, .toast-close) { min-width: 44px; min-height: 44px; }
   html:not(:has(.play-area)) .topbar .logo { min-width: 44px; min-height: 44px; justify-content: center; }
   html:not(:has(.play-area)) .link-purple { display: inline-flex; align-items: center; }
-  .hero-dots button { min-width: 32px; }
+  html:not(:has(.play-area)) .hero-dots button { width: 44px; min-width: 24px; }
   html:not(:has(.play-area)) :is(.rent-cta-btn, main button[class*="groupToggle"]) { min-height: 44px; }
   html:not(:has(.play-area)) .date-input { height: 46px; }
   html:not(:has(.play-area)) .date-input-toggle { flex-basis: 44px; height: 44px; margin-right: 0; }
