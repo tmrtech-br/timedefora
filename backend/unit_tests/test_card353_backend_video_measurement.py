@@ -210,3 +210,20 @@ def test_tablet_android_desktop_hint_is_consistent_and_not_authoritative(monkeyp
     play.session_webrtc(uuid.uuid4(), play.WebRtcOfferIn(offer={'device_family': 'desktop'}),
                         'token', linux, '"Android"')
     assert captured['device_family'] == 'android'
+
+
+def test_webrtc_tablet_hint_only_changes_video_family(monkeypatch):
+    from app.routers import play
+    seen = []
+    monkeypatch.setattr(play.sessions, 'webrtc_offer', lambda sid, token, offer: seen.append((token, offer)) or {})
+    linux = 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130'
+    play.session_webrtc(uuid.uuid4(), play.WebRtcOfferIn(offer={'type': 'offer', 'sdp': 'x', 'video_android_tablet': True}),
+                        'control-token', linux, '"Linux"')
+    assert seen[-1][0] == 'control-token' and seen[-1][1]['device_family'] == 'android'
+    assert 'video_android_tablet' not in seen[-1][1]
+    play.session_webrtc(uuid.uuid4(), play.WebRtcOfferIn(offer={'video_android_tablet': True}),
+                        'control-token', 'Mozilla/5.0 (Windows NT 10.0)', '"Windows"')
+    assert seen[-1][1]['device_family'] == 'desktop'
+    play.session_webrtc(uuid.uuid4(), play.WebRtcOfferIn(offer={'video_android_tablet': 'true'}),
+                        'control-token', linux, '"Linux"')
+    assert seen[-1][1]['device_family'] == 'desktop'

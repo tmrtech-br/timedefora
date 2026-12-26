@@ -150,3 +150,47 @@ test('PC sem vaga na entrada mostra texto simples, sem culpar a rede', async ({ 
   await expect(page.getByText('O vídeo está ocupado no momento. Tente novamente em instantes.')).toBeVisible();
   await expect(page.locator('.cv-overlay')).not.toContainText(/Suporte|Wi-Fi|VPN/);
 });
+
+
+for (const [name, ua, touch, fine, expected] of [
+  ['tablet em modo computador', 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130', 5, false, true],
+  ['computador Linux com mouse', 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130', 10, true, undefined],
+  ['computador Windows com toque', 'Mozilla/5.0 (Windows NT 10.0) Chrome/130', 10, false, undefined],
+] as const) {
+  test(`indicação de tablet na oferta: ${name}`, async ({ page }) => {
+    await page.addInitScript(({ ua, touch, fine }) => {
+      sessionStorage.setItem('lp_input_layout', 'fake');
+      sessionStorage.setItem('lp_input_capacity', 'fake-token');
+      Object.defineProperty(navigator, 'userAgent', { configurable: true, value: ua });
+      Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: touch });
+      const original = window.matchMedia.bind(window);
+      window.matchMedia = query => query === '(any-pointer: fine)'
+        ? { ...original(query), matches: fine } as MediaQueryList : original(query);
+      Object.defineProperty(window, 'RTCPeerConnection', { value: class {
+        iceGatheringState = 'complete'; localDescription = { sdp: 'v=0' };
+        createDataChannel() { return { readyState: 'connecting', addEventListener() {}, removeEventListener() {}, send() {} }; }
+        addTransceiver() {}
+        async createOffer() { return this.localDescription; }
+        async setLocalDescription() {}
+        async setRemoteDescription() {}
+        async getStats() { return new Map(); }
+        close() {}
+      }});
+    }, { ua, touch, fine });
+    let offer: Record<string, unknown> | undefined;
+    await page.route('**/api/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/webrtc')) offer = route.request().postDataJSON().offer;
+      const now = new Date();
+      const json = path.endsWith('/me/session') ? { authenticated: true, user: { roles: ['client'], username: 'Teste', unread_notifications: 0 } }
+        : path.endsWith('/sessions/capacity') ? { id: 'capacity', status: 'active', game: 'Sessão de teste', console: 'Console',
+            remaining_seconds: 3600, server_time: now.toISOString(), contract_ends_at: new Date(+now + 3600000).toISOString(),
+            input_device: 'keyboard_mouse', simulated: false, metrics: null, end_reason: null }
+        : path.endsWith('/webrtc') ? { answer: { type: 'answer', sdp: 'v=0' } } : {};
+      await route.fulfill({ json });
+    });
+    await page.goto('/jogar/capacity', { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => offer).toBeTruthy();
+    expect(offer?.video_android_tablet).toBe(expected);
+  });
+}

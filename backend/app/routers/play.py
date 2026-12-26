@@ -1007,7 +1007,11 @@ class WebRtcOfferIn(BaseModel):
 def session_webrtc(sid: uuid.UUID, body: WebRtcOfferIn, x_input_token: str = Header(default=''),
                    user_agent: str = Header(default=''), sec_ch_ua_platform: str = Header(default='')):
     family = _device_family_from_ua(user_agent, sec_ch_ua_platform)
-    return sessions.webrtc_offer(sid, x_input_token, {**body.offer, 'device_family': family})
+    video_offer = dict(body.offer)
+    tablet_hint = video_offer.pop('video_android_tablet', False)
+    if tablet_hint is True and 'linux' in (user_agent or '').lower() and family == 'desktop':
+        family = 'android'  # Apenas seleção de vídeo; não altera autenticação ou autorização.
+    return sessions.webrtc_offer(sid, x_input_token, {**video_offer, 'device_family': family})
 
 
 @router.get('/sessions/{sid}')

@@ -390,7 +390,11 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         });
         if (closed || attemptFailed) return;
         const res = await call('webrtc', { method: 'POST', signal: abort.signal, body: JSON.stringify({ offer: {
-          type: 'offer', sdp: conn.localDescription?.sdp, ...(cfg.turn_ticket ? { turn_ticket: cfg.turn_ticket } : {}),
+          type: 'offer', sdp: conn.localDescription?.sdp,
+          ...(/Linux/i.test(navigator.userAgent) && navigator.maxTouchPoints > 0 &&
+            typeof window.matchMedia === 'function' && !window.matchMedia('(any-pointer: fine)').matches
+            ? { video_android_tablet: true } : {}),
+          ...(cfg.turn_ticket ? { turn_ticket: cfg.turn_ticket } : {}),
         } }) });
         if (closed || attemptFailed) return;
         if (res.answer?.controls_robust_enabled === true) {
