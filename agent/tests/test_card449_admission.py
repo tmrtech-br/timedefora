@@ -429,7 +429,7 @@ def test_five_mixed_admissions_keep_existing_sessions(monkeypatch, direct_first)
     asyncio.run(scenario())
 
 
-def test_saturated_concurrent_reconnections_preserve_peers_then_recover(monkeypatch):
+def test_saturated_concurrent_reconnections_reuse_own_point_and_refuse_newcomer(monkeypatch):
     from consoleagent import n12_slots, webrtc
     class MeasuredSlots(n12_slots.NvencSlots):
         peak = 0
@@ -440,10 +440,11 @@ def test_saturated_concurrent_reconnections_preserve_peers_then_recover(monkeypa
     slots = MeasuredSlots()
     monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
     hub = webrtc.WebRtcHub(prefer_h264=True, video_h264_hardware='nvenc')
-    previous = {}
-    for index in range(4):
-        reservation = slots.try_acquire(30)
-        previous[str(index)] = {'session_id': 'old', 'n12_slot': reservation}
+    class Peer:
+        async def close(self):
+            await asyncio.sleep(0)
+    previous = {str(index): {'session_id': 'old', 'video': None, 'audio': None, 'pc': Peer(),
+                             'n12_slot': slots.try_acquire(30)} for index in range(4)}
     hub.peers.update(previous)
     link = SimpleNamespace(video_fps=30, video_max_width=1280)
     async def scenario():
@@ -451,19 +452,15 @@ def test_saturated_concurrent_reconnections_preserve_peers_then_recover(monkeypa
             hub.peers[console] = {'session_id': session, 'n12_slot': kwargs['legacy_slot']}
             return {}, 'ok'
         monkeypatch.setattr(hub, '_answer', attach)
-        outcomes = await asyncio.gather(*(hub.answer(str(i), 'new', {}, link) for i in range(4)),
-                                        return_exceptions=True)
-        assert all(isinstance(item, webrtc.N12HostCapacity) for item in outcomes)
+        with pytest.raises(webrtc.N12HostCapacity):
+            await hub.answer('novo', 'new', {}, link)
         assert all(hub.peers[key] is value for key, value in previous.items())
+        outcomes = await asyncio.gather(*(hub.answer(str(i), 'new', {}, link) for i in range(4)))
+        assert outcomes == [({}, 'ok')] * 4
         assert slots.used() == slots.peak == 4
-        previous['0']['n12_slot'].release()
-        hub.peers.pop('0')
-        await hub.answer('0', 'new', {}, link)
-        assert slots.used() == 4 and slots.peak == 4
-        hub.peers['0']['n12_slot'].release()
-        hub.peers['0']['n12_slot'].release()
-        for key in ('1', '2', '3'):
-            previous[key]['n12_slot'].release()
+        for entry in hub.peers.values():
+            entry['n12_slot'].release()
+            entry['n12_slot'].release()
         assert slots.used() == 0
     asyncio.run(scenario())
 

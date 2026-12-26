@@ -128,3 +128,51 @@ def test_m2_network_drop_is_detected_within_20_seconds():
 
     worst = aioice.ice.CONSENT_FAILURES * (aioice.ice.CONSENT_INTERVAL * 1.2 + aioice.ice.stun.RETRY_RTO)
     assert worst <= 20
+
+
+def _full_pc_with_previous_connection(monkeypatch):
+    """PC cheio (4 pontos), um deles da conexão anterior do próprio console."""
+    from consoleagent import n12_slots, webrtc
+
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    others = [slots.try_acquire(30) for _ in range(3)]
+    hub = webrtc.WebRtcHub(prefer_h264=True, video_h264_hardware='nvenc')
+    received = []
+
+    async def negotiate(*args, **kwargs):
+        received.append(kwargs['legacy_slot'])
+        hub.peers['console'] = {'session_id': 's', 'video': None, 'audio': None, 'n12_slot': kwargs['legacy_slot']}
+        return {}, 'ok'
+
+    monkeypatch.setattr(hub, '_answer', negotiate)
+
+    class Peer:
+        async def close(self):
+            await asyncio.sleep(.05)
+
+    hub.peers['console'] = {'session_id': 's', 'video': None, 'audio': None, 'pc': Peer(),
+                            'n12_slot': slots.try_acquire(30)}
+    return slots, hub, others, received
+
+
+@pytest.mark.parametrize('already_closing', [False, True])
+def test_m2_reconnect_with_full_pc_reuses_own_point(monkeypatch, already_closing):
+    slots, hub, others, received = _full_pc_with_previous_connection(monkeypatch)
+
+    async def scenario():
+        if already_closing:
+            await hub.close('console')  # queda já detectada, fechamento ainda em curso
+        return await hub.answer('console', 's', {'type': 'offer'}, SimpleNamespace(video_fps=30))
+
+    assert asyncio.run(scenario()) == ({}, 'ok')
+    assert len(received) == 1 and slots.used() == 4
+
+
+def test_m2_other_console_is_still_refused_and_nobody_is_closed(monkeypatch):
+    from consoleagent import webrtc
+    slots, hub, others, received = _full_pc_with_previous_connection(monkeypatch)
+    previous = hub.peers['console']
+    with pytest.raises(webrtc.N12HostCapacity):
+        asyncio.run(hub.answer('outro', 's2', {'type': 'offer'}, SimpleNamespace(video_fps=30)))
+    assert hub.peers['console'] is previous and not received and slots.used() == 4

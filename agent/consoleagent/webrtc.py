@@ -983,6 +983,7 @@ class WebRtcHub:
                 except FallbackCapacityError:
                     raise N12HostCapacity('Capacidade de vídeo indisponível; tente novamente.') from None
             legacy_slot = None
+            reuse_own_slot = False
             from .n12_policy import offer_has_h264
             sdp = offer.get('sdp')
             h264_possible = not sdp or offer_has_h264(sdp)
@@ -998,7 +999,12 @@ class WebRtcHub:
                 if legacy_slot is None and wanted_fps == 60:
                     legacy_slot = NVENC_SLOTS.try_acquire(30)
                 if legacy_slot is None:
-                    raise N12HostCapacity('Capacidade NVENC indisponível; tente novamente.')
+                    # PC cheio: a reconexão do mesmo console aproveita o ponto da conexão anterior.
+                    reuse_own_slot = console_id not in stuck and any(
+                        e.get('n12_slot') is not None and not e['n12_slot']._released for e in
+                        [self.peers.get(console_id) or {}, *self._closing.get(console_id, [])])
+                    if not reuse_own_slot:
+                        raise N12HostCapacity('Capacidade NVENC indisponível; tente novamente.')
                 n12_slot = legacy_slot
             try:
                 lease = None
@@ -1041,6 +1047,13 @@ class WebRtcHub:
                         raise WebRtcUnavailable(f'Orçamento de vídeo indisponível: {error}.') from None
                 answer_started = False
                 try:
+                    if reuse_own_slot:
+                        # O ponto só volta depois do fechamento comprovado do encoder anterior.
+                        await self.confirm_closed(console_id)
+                        legacy_slot = NVENC_SLOTS.try_acquire(wanted_fps) or NVENC_SLOTS.try_acquire(30)
+                        if legacy_slot is None:
+                            raise N12HostCapacity('Capacidade NVENC indisponível; tente novamente.')
+                        n12_slot = legacy_slot
                     extra = {'console_name': console_name} if console_name else {}
                     if n12_context is not None:
                         extra['n12_context'] = n12_context
