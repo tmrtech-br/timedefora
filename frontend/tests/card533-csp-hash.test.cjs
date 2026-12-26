@@ -127,6 +127,13 @@ test('o proxy põe nonce em todas as rotas dinâmicas e em nenhuma estática', a
   }
 });
 
+test('nome de pasta sem page.tsx cai na rota dinâmica e também recebe nonce', async () => {
+  const run = await proxyWith({ CSP_DEFAULT_HASHES: "'sha256-layout'" });
+  for (const url of ['/admin/suporte', '/admin/aprovacoes', '/admin/usuarios']) {
+    assert.match(run(url).headers.get('content-security-policy') ?? '', /'nonce-/, url);
+  }
+});
+
 test('sem o build de hashes o proxy não muda as rotas dinâmicas', async () => {
   const run = await proxyWith({ CSP_DEFAULT_HASHES: '' });
   assert.equal(run('/checkout/abc').headers.get('content-security-policy'), null);

@@ -7,7 +7,7 @@ const nonceEnabled = process.env.CSP_REPORT_ONLY_NONCE === '1';
 
 // Card 533 etapa B: estas rotas já são renderizadas a cada pedido (ƒ no build), então o nonce não tira
 // nada da CDN. NUNCA incluir rota estática aqui: o HTML dela não tem nonce e a tela parava.
-const DYNAMIC_PAGES = /^\/(?:checkout\/(?!retorno$)[^/]+|checkout\/simulado\/[^/]+|jogar\/[^/]+|sessoes\/(?!historico$)[^/]+|suporte\/[^/]+|admin\/suporte\/[^/]+|admin\/(?!cadastro-console$|contas-psn$|suporte$)[^/]+)$/;
+const DYNAMIC_PAGES = /^\/(?:checkout\/(?!retorno$)[^/]+|checkout\/simulado\/[^/]+|jogar\/[^/]+|sessoes\/(?!historico$)[^/]+|suporte\/[^/]+|admin\/suporte\/[^/]+|admin\/(?!cadastro-console$|contas-psn$)[^/]+)$/;
 
 function dynamicPageCsp(request: NextRequest) {
   const hashes = process.env.CSP_DEFAULT_HASHES;
