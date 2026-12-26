@@ -10,6 +10,7 @@ from ..core.db import all_, one, tx
 from ..core.deps import SESSION_COOKIE, Principal, client_ip, optional_user
 from ..core.errors import not_found
 from ..services import catalog, game_offerings, legal, scheduling, support_attachments
+from ..services.catalog_batch import LiveBatch
 from ..services.settings_store import (PUBLIC_FLAGS, disabled_platforms, get_settings, settings_generation,
                                        settings_snapshot)
 from .common import jsonable
@@ -32,15 +33,16 @@ def _home_base() -> dict:
         ratings_map = catalog.ratings_by_game_owner(conn, [g['id'] for g in games]) if ratings_enabled else {}
         labels = catalog.labels_by_game(conn, [g['id'] for g in games])
         offer_keys = game_offerings.offer_cache_keys(conn, [g['id'] for g in games])
+        batch = LiveBatch(conn, games)
         cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, labels=labels,
-                              offer_key=offer_keys[str(g['id'])]) for g in games]
+                              offer_key=offer_keys[str(g['id'])], batch=batch) for g in games]
         head = {'demo_mode': any(g['is_demo'] for g in games), 'sales_paused': bool(st['sales_paused']),
                 'support_hours_text': st['support_hours_text'], 'featured': None, 'featured_games': cards[:6]}
         live = None
         if feat:
             fc = next(c for c in cards if c['id'] == str(feat['id']))
-            packages = scheduling.offered_minutes(conn, feat)
-            consoles = scheduling.eligible_consoles(conn, feat['id'])
+            consoles = batch.consoles(feat['id'])
+            packages = batch.offers(feat, consoles)
             console_info = None
             if consoles:
                 c = consoles[0]
@@ -90,12 +92,21 @@ def _live_queue(live: dict | None, viewer_id) -> dict | None:
 
 
 @router.get('/catalog/home')
-def home(p: Principal | None = Depends(optional_user)):
-    # Sem cache na CDN: a mesma URL leva fila ao vivo e, para quem está logado, favoritos e posição.
+def home(request: Request, response: Response, part: str = Query('', pattern='^(public|live)?$'),
+         p: Principal | None = Depends(optional_user)):
+    # `part=public` é igual para todos (pode ir para a CDN); `part=live` é a fila ao vivo, por pedido.
+    # Sem `part`, a resposta completa de sempre. É parâmetro, e não rota nova, para o site novo continuar
+    # funcionando com um backend ainda não reiniciado, que ignora `part` e devolve tudo.
     base = public_cache.cached(('home', *_version()), _home_base)
+    if part == 'public':
+        public_cache.allow_cdn(request, response, SESSION_COOKIE)
+        return {**base['head'], 'sections': {**base['sections'], 'favorites': []}}
+    live_queue = _live_queue(base['live'], p.user_id if p else None)
+    if part == 'live':
+        return {'server_time': timeutil.now().isoformat(), 'live_queue': live_queue}
     cards = base['cards']
     out = {'server_time': timeutil.now().isoformat(), **base['head'],
-           'live_queue': _live_queue(base['live'], p.user_id if p else None), 'sections': dict(base['sections'])}
+           'live_queue': live_queue, 'sections': dict(base['sections'])}
     favs, ids = set(), set()
     if p:
         with tx() as conn:
@@ -118,8 +129,9 @@ def _games_base(owner: str) -> tuple[list[dict], dict]:
         ratings_map = catalog.ratings_by_game_owner(conn, [g['id'] for g in games_list]) if ratings_enabled else {}
         labels = catalog.labels_by_game(conn, [g['id'] for g in games_list])
         offer_keys = game_offerings.offer_cache_keys(conn, [g['id'] for g in games_list])
+        batch = LiveBatch(conn, games_list)
         cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner,
-                              labels=labels, offer_key=offer_keys[str(g['id'])]) for g in games_list]
+                              labels=labels, offer_key=offer_keys[str(g['id'])], batch=batch) for g in games_list]
         pop = catalog.popularity(conn, 30, 'minutes_played')
     return cards, pop
 
