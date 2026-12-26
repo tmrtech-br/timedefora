@@ -123,29 +123,46 @@ def test_interval_of_one_console_does_not_affect_another(clock):
     assert second.starts == 1
 
 
+def _paid(rt, target=None):
+    game = {'slug': 'jogo-a', 'title': 'Jogo A', 'reservation_id': 'r1'}
+    return rt.start_job(target or _target(), 'prepare', game, wait=5.0)
+
+
 def test_paid_preparation_waits_for_the_interval_and_completes(clock, monkeypatch):
     link = RefusingLink(B12, failures=1)
     rt = make(link, clock)
     _stub_open(monkeypatch, rt)
     connect(rt)
-    clock.now += 20
+    clock.now += 80
     clock.sleeps.clear()
-    job = rt.start_job(_target(), 'prepare', {'slug': 'jogo-a', 'title': 'Jogo A', 'reservation_id': 'r1'}, wait=5.0)
+    job = _paid(rt)
     assert job.state == 'ok'
     assert link.starts == 2
-    assert sum(clock.sleeps) == pytest.approx(100)
+    assert sum(clock.sleeps) == pytest.approx(40)
 
 
-def test_paid_preparation_wait_has_a_ceiling(clock, monkeypatch):
-    link = RefusingLink(B12, failures=1)
+@pytest.mark.parametrize('route, grace', [('lan', 90), ('internet_psn', 180)])
+def test_paid_preparation_wait_fits_the_api_deadline(clock, monkeypatch, route, grace):
+    """A API cancela o preparo que passa do prazo: o intervalo não pode consumir o prazo inteiro."""
+    link = RefusingLink(B12, failures=0)
     rt = make(link, clock)
     _stub_open(monkeypatch, rt)
-    monkeypatch.setattr(runtime_module, 'CONSOLE_BUSY_COOLDOWN_SECONDS', 600.0)
+    rt._console_busy_until = clock.now + runtime_module.CONSOLE_BUSY_COOLDOWN_SECONDS
+    target = _target() if route == 'lan' else Target(console_id='c1', route=route, host=None, platform='PS5',
+                                                     identifier='ps5', nickname='ps5', psn_account_id='acc')
+    job = _paid(rt, target)
+    assert job.state == 'ok' and link.starts == 1
+    cap = runtime_module.PAID_PREPARE_MAX_WAIT_SECONDS[route]
+    assert sum(clock.sleeps) == pytest.approx(cap) and cap <= grace / 2
+
+
+def test_panel_prepare_without_reservation_shows_only_the_wait(clock):
+    link = RefusingLink(B12)
+    rt = make(link, clock)
     connect(rt)
-    clock.sleeps.clear()
-    job = rt.start_job(_target(), 'prepare', {'slug': 'jogo-a', 'title': 'Jogo A', 'reservation_id': 'r1'}, wait=5.0)
-    assert job.state == 'ok'
-    assert sum(clock.sleeps) == pytest.approx(runtime_module.CONSOLE_BUSY_MAX_WAIT_SECONDS)
+    job = rt.start_job(_target(), 'prepare', {'slug': 'jogo-a', 'title': 'Jogo A'}, wait=5.0)
+    assert job.message == 'O PS4 ainda não liberou a sessão. Tente de novo em 120 s.'
+    assert link.starts == 1
 
 
 @pytest.mark.parametrize('action', ['test/video-audio', 'test/controls'])

@@ -37,7 +37,10 @@ MEDIA_INCONCLUSIVE = ('Inconclusivo: sem quadro atual do console no agente. '
 JOB_STOP_TIMEOUT_SECONDS = 5
 # MEL-0052: depois de B10/B12/B13/B26 o console não recebe nova conexão por este intervalo.
 CONSOLE_BUSY_COOLDOWN_SECONDS = 120.0
-CONSOLE_BUSY_MAX_WAIT_SECONDS = 150.0  # teto da espera do preparo pago antes de tentar mesmo assim
+# Teto da espera antes de tentar mesmo assim. A API cancela o preparo que não fica pronto em 90 s (LAN) ou
+# 3 min (PSN) depois do início (backend/app/services/preparation.py): o teto do preparo pago precisa caber aí.
+PAID_PREPARE_MAX_WAIT_SECONDS = {'lan': 45.0, 'internet_psn': 90.0}
+CONSOLE_BUSY_MAX_WAIT_SECONDS = 150.0  # reconexão de jogador já em sessão (a API dá mais prazo)
 
 
 @dataclass
@@ -191,6 +194,10 @@ class Cancelled(Exception):
 
 class Fail(Exception):
     pass
+
+
+class ConsoleBusy(Fail):
+    """Pedido não pago dentro do intervalo: o console nem foi chamado."""
 
 
 @dataclass
@@ -1229,7 +1236,9 @@ class ConsoleRuntime:
                             'divergente' if self._profile_verdict == 'divergente' else 'inconclusivo', t)
                         self._profile_check = j.data['profile_check']
                 j.message = f'{j.step}: {e}'
-                if j.kind == 'prepare' and not self.session_id and not self.media_ready() and str(e) != MEDIA_INCONCLUSIVE:
+                if isinstance(e, ConsoleBusy):
+                    j.message = str(e)                      # frase pronta, sem etapa nem diagnóstico de imagem
+                elif j.kind == 'prepare' and not self.session_id and not self.media_ready() and str(e) != MEDIA_INCONCLUSIVE:
                     j.message = f'{MEDIA_INCONCLUSIVE} {j.message}'
                 if j.data.get('cloud_launch'):
                     log.warning('preparação falhou cloud motivo=%s blocked_until=%s',
@@ -1338,9 +1347,12 @@ class ConsoleRuntime:
         paid = bool(j.reservation_id and not j.panel_test) or bool(j.reconnect_session or j.activation_session)
         if not paid:
             j.step = 'aguardando liberação do console'
-            raise Fail(self.console_busy_message(t.platform))
+            raise ConsoleBusy(self.console_busy_message(t.platform))
         j.step = 'conectando ao console: aguardando a liberação da sessão anterior'
-        left = min(remaining, CONSOLE_BUSY_MAX_WAIT_SECONDS)
+        cap = CONSOLE_BUSY_MAX_WAIT_SECONDS
+        if not (j.reconnect_session or j.activation_session):
+            cap = PAID_PREPARE_MAX_WAIT_SECONDS.get(t.route, PAID_PREPARE_MAX_WAIT_SECONDS['lan'])
+        left = min(remaining, cap)
         while left > 0:
             j.message = self.console_busy_message(t.platform)
             pause = min(5.0, left)
