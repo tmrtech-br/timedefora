@@ -287,3 +287,22 @@ def test_folders_read_by_frontend_tests_trigger_the_frontend_job():
             found.add('/'.join(p for p in parts if p) + '/')
     assert found, 'o padrão deixou de achar as leituras conhecidas'
     assert not [f for f in found if not f.startswith(inputs)], f'Ajuste FRONTEND_INPUTS: {found}'
+
+
+def test_unit_tests_run_in_parallel_without_dropping_any_path():
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    command = re.search(r'(?m)^  UNIT_CMD: (.+)$', workflow).group(1)
+    # Comando inteiro: pasta a menos, filtro ou "|| true" deixariam o `CI` verde sem cobrar os testes.
+    assert command == ('pytest -q --tb=short backend/unit_tests agent/tests '
+                       'installer/tests/test_media_requirements.py -n logical --dist loadfile '
+                       '--durations=15 --junitxml=test-results/unit.xml')
+    job = workflow.split('\n  unit:\n', 1)[1].split('\n  integration:\n', 1)[0]
+    assert '      - run: eval "$UNIT_CMD"\n' in job
+    assert 'continue-on-error' not in job
+
+
+@pytest.mark.parametrize('job', ['changes', 'unit', 'integration', 'frontend', 'ci'])
+def test_every_ci_job_has_a_timeout(job):
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    body = re.split(r'(?m)^  [\w-]+:\n', workflow.split(f'\n  {job}:\n', 1)[1], maxsplit=1)[0]
+    assert re.search(r'(?m)^    timeout-minutes: \d+$', body)
