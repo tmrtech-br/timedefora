@@ -203,7 +203,7 @@ def test_five_mixed_direct_and_four_encodes(monkeypatch, direct_first):
     monkeypatch.setattr(n12_policy, 'source_compatible', lambda *args: True)
     monkeypatch.setattr(n12_policy, 'source_profile_name', lambda *args: 'main')
     monkeypatch.setattr(n12_policy, 'h264_decision_details', lambda *args: (None, None, []))
-    link = SimpleNamespace(video_fps=30, receiver=SimpleNamespace(encoded=object(), _session=SimpleNamespace(codec='h264')))
+    link = SimpleNamespace(video_fps=30, encoded_video_track=lambda track: track, receiver=SimpleNamespace(encoded=object(), _session=SimpleNamespace(codec='h264')))
     sample = (10, {'nvenc_pct': 10}, webrtc.time.monotonic())
     async def direct():
         return await webrtc.n12_admission({'sdp': ''}, link, N12Config(enabled=True), host_sample=sample)
@@ -427,3 +427,114 @@ def test_five_mixed_admissions_keep_existing_sessions(monkeypatch, direct_first)
             await asyncio.gather(*tasks)
         assert slots.used() == 0
     asyncio.run(scenario())
+
+
+def test_saturated_concurrent_reconnections_preserve_peers_then_recover(monkeypatch):
+    from consoleagent import n12_slots, webrtc
+    class MeasuredSlots(n12_slots.NvencSlots):
+        peak = 0
+        def try_acquire(self, fps):
+            result = super().try_acquire(fps)
+            self.peak = max(self.peak, self.used())
+            return result
+    slots = MeasuredSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    hub = webrtc.WebRtcHub(prefer_h264=True, video_h264_hardware='nvenc')
+    previous = {}
+    for index in range(4):
+        reservation = slots.try_acquire(30)
+        previous[str(index)] = {'session_id': 'old', 'n12_slot': reservation}
+    hub.peers.update(previous)
+    link = SimpleNamespace(video_fps=30, video_max_width=1280)
+    async def scenario():
+        async def attach(console, session, *args, **kwargs):
+            hub.peers[console] = {'session_id': session, 'n12_slot': kwargs['legacy_slot']}
+            return {}, 'ok'
+        monkeypatch.setattr(hub, '_answer', attach)
+        outcomes = await asyncio.gather(*(hub.answer(str(i), 'new', {}, link) for i in range(4)),
+                                        return_exceptions=True)
+        assert all(isinstance(item, webrtc.N12HostCapacity) for item in outcomes)
+        assert all(hub.peers[key] is value for key, value in previous.items())
+        assert slots.used() == slots.peak == 4
+        previous['0']['n12_slot'].release()
+        hub.peers.pop('0')
+        await hub.answer('0', 'new', {}, link)
+        assert slots.used() == 4 and slots.peak == 4
+        hub.peers['0']['n12_slot'].release()
+        hub.peers['0']['n12_slot'].release()
+        for key in ('1', '2', '3'):
+            previous[key]['n12_slot'].release()
+        assert slots.used() == 0
+    asyncio.run(scenario())
+
+
+def test_automatic_direct_fallback_respects_reservation_guard():
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    track = EncodedH264Buffer().make_track(lambda: None, SimpleNamespace(stop=lambda: None))
+    track.on_fallback_request = lambda: False
+    track.use_fallback('dano')
+    assert not track.fallback
+    track.on_fallback_request = lambda: True
+    track.use_fallback('dano')
+    assert track.fallback
+    track.stop()
+
+
+@pytest.mark.parametrize('occupied,expected_fps,expected_used', [(2, 60, 4), (3, 30, 4)])
+def test_n12_sixty_falls_back_to_thirty_if_only_one_point_left(monkeypatch, occupied, expected_fps, expected_used):
+    from consoleagent import n12_policy, n12_slots, webrtc
+    from consoleagent.config import N12Config
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    monkeypatch.setattr(n12_policy, 'source_compatible', lambda *args: False)
+    monkeypatch.setattr(n12_policy, 'source_profile_name', lambda *args: None)
+    monkeypatch.setattr(n12_policy, 'h264_decision_details', lambda *args: (None, None, []))
+    leases = [slots.try_acquire(30) for _ in range(occupied)]
+    link = SimpleNamespace(video_fps=60, receiver=SimpleNamespace(encoded=object(), _session=SimpleNamespace(codec='h264')))
+    context = asyncio.run(webrtc.n12_admission({'sdp': ''}, link, N12Config(enabled=True),
+                                              host_sample=(10, {'nvenc_pct': 10}, webrtc.time.monotonic())))
+    assert context['mode'] == 'nvenc' and context['fps'] == expected_fps
+    assert slots.used() == expected_used
+    context['slot'].release()
+    for lease in leases: lease.release()
+    assert slots.used() == 0
+
+
+def test_direct_track_waits_without_decoding_until_reservation_returns():
+    from unittest.mock import AsyncMock
+    import av
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    fallback = SimpleNamespace(recv=AsyncMock(return_value=av.VideoFrame(16, 16, 'yuv420p')),
+                               stop=lambda: None)
+    track = EncodedH264Buffer().make_track(lambda: None, fallback)
+    available = [False]
+    track.on_fallback_request = lambda: available[0]
+    async def scenario():
+        task = asyncio.create_task(track.recv())
+        try:
+            await asyncio.sleep(2.2)
+            assert not task.done() and not track.fallback
+            fallback.recv.assert_not_awaited()
+            available[0] = True
+            frame = await asyncio.wait_for(task, 3)
+            assert frame.width == 16 and track.fallback
+            fallback.recv.assert_awaited_once()
+        finally:
+            if not task.done(): task.cancel()
+            track.stop()
+    asyncio.run(scenario())
+
+
+def test_n12_compatible_source_without_direct_track_requires_reservation(monkeypatch):
+    from consoleagent import n12_policy, n12_slots, webrtc
+    from consoleagent.config import N12Config
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    monkeypatch.setattr(n12_policy, 'source_compatible', lambda *args: True)
+    monkeypatch.setattr(n12_policy, 'h264_decision_details', lambda *args: (None, None, []))
+    link = SimpleNamespace(video_fps=30, receiver=SimpleNamespace(encoded=object(), _session=SimpleNamespace(codec='h264')))
+    context = asyncio.run(webrtc.n12_admission({'sdp': ''}, link, N12Config(enabled=True),
+                                              host_sample=(10, {'nvenc_pct': 10}, webrtc.time.monotonic())))
+    assert context['mode'] == 'nvenc' and context['slot'] is not None and slots.used() == 1
+    context['slot'].release()
+    assert slots.used() == 0

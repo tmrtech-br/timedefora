@@ -11,6 +11,16 @@ import pytest_asyncio
 from consoleagent.resource_budget import BudgetPolicy, ResourceBudget, Resources, ResourceDenied
 
 
+@pytest.fixture
+def independent_nvenc(monkeypatch):
+    """Isola o orçamento NVENC dos testes do contrato ResourceBudget de cinco leases."""
+    from consoleagent import n12_slots
+    slots = n12_slots.NvencSlots(capacity=10)
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    yield slots
+    assert slots.used() == 0
+
+
 def budget(**overrides):
     policy = dict(total=Resources(10, 5, 1000, 10),
                   per_session=Resources(1, 1, 100, 1),
@@ -254,7 +264,7 @@ async def test_hub_failure_before_peer_attachment_returns_new_reservation():
 
 
 @pytest.mark.asyncio
-async def test_five_concurrent_reconnections_swap_without_extra_capacity():
+async def test_five_concurrent_reconnections_swap_without_extra_capacity(independent_nvenc):
     from consoleagent.webrtc import WebRtcHub
     controller = budget(total=Resources(5, 5, 500, 5))
     hub = WebRtcHub(resource_budget=controller, prefer_h264=True, video_h264_hardware='nvenc')
@@ -387,7 +397,7 @@ async def offline_ice(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('hardware,count', [(False, 1), (True, 1), (True, 5)])
-async def test_real_hub_answer_reconnect_close_without_network_or_encoder(offline_ice, hardware, count):
+async def test_real_hub_answer_reconnect_close_without_network_or_encoder(offline_ice, hardware, count, independent_nvenc):
     from aiortc import RTCConfiguration, RTCPeerConnection
     from consoleagent.webrtc import WebRtcHub
     controller = budget()

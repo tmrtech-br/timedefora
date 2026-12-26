@@ -39,8 +39,11 @@ test('aguarda capacidade sem reiniciar prazo e permite nova tentativa manual', a
   });
   await page.clock.install();
   await page.goto('/jogar/capacity');
-  await page.clock.runFor(10000);
+  await expect.poll(() => offers).toBe(1);
+  await page.clock.runFor(100);
+  await page.clock.runFor(6100);
   await expect.poll(() => offers).toBe(2);
+  await page.clock.runFor(100);
   await expect(page.getByText('O vídeo está indisponível. Estamos tentando recuperá-lo.', { exact: true })).toBeVisible();
   await page.clock.runFor(10000);
   await page.evaluate(() => window.dispatchEvent(new Event('repeat-capacity')));
@@ -52,3 +55,63 @@ test('aguarda capacidade sem reiniciar prazo e permite nova tentativa manual', a
   await expect(page.getByText('O vídeo continua indisponível. Toque em Tentar de novo.', { exact: true })).toHaveCount(0);
 });
 
+
+test('recupera quadro antes do prazo e cancela temporizador ao sair', async ({ page }) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem('lp_input_layout', 'fake');
+    sessionStorage.setItem('lp_input_capacity', 'fake-token');
+    let frame: (() => void) | null = null;
+    let currentChannel: any;
+    Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, get() { return null; }, set() {} });
+    Object.defineProperty(HTMLMediaElement.prototype, 'play', { configurable: true, value: () => Promise.resolve() });
+    Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', { configurable: true, value: (cb: () => void) => { frame = cb; return 1; } });
+    Object.defineProperty(HTMLVideoElement.prototype, 'cancelVideoFrameCallback', { configurable: true, value: () => { frame = null; } });
+    Object.defineProperty(window, 'MediaStream', { configurable: true, value: class { getTracks() { return []; } } });
+    window.addEventListener('fake-frame', () => { const cb = frame; frame = null; cb?.(); });
+    window.addEventListener('fake-capacity', () => currentChannel?.onmessage?.({ data: JSON.stringify({ reason: 'capacidade_esgotada' }) }));
+    Object.defineProperty(window, 'RTCPeerConnection', { configurable: true, value: class {
+      iceGatheringState = 'complete'; iceConnectionState = 'connected'; connectionState = 'connected'; localDescription = { sdp: 'v=0' };
+      ontrack?: (event: any) => void;
+      channel = { readyState: 'open', bufferedAmount: 0, onmessage: null as null | ((e: {data: string}) => void),
+        addEventListener() {}, removeEventListener() {}, send() {} };
+      createDataChannel() { currentChannel = this.channel; return this.channel; }
+      addTransceiver() {}
+      async createOffer() { return this.localDescription; }
+      async setLocalDescription() {}
+      async setRemoteDescription() { setTimeout(() => this.ontrack?.({ receiver: {}, track: { kind: 'video', stop() {} } }), 50); }
+      async getStats() { return new Map(); }
+      close() {}
+    }});
+  });
+  let offers = 0;
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/webrtc')) offers++;
+    const now = new Date();
+    const json = path.endsWith('/me/session') ? { authenticated: true, user: { roles: ['client'], username: 'Teste', unread_notifications: 0 } }
+      : path.endsWith('/sessions/capacity') ? { id: 'capacity', status: 'active', game: 'Sessão de teste', console: 'Console',
+          remaining_seconds: 3600, server_time: now.toISOString(), contract_ends_at: new Date(+now + 3600000).toISOString(),
+          input_device: 'keyboard_mouse', simulated: false, metrics: null, end_reason: null }
+      : path.endsWith('/webrtc') ? { answer: { type: 'answer', sdp: 'v=0' } } : {};
+    await route.fulfill({ json });
+  });
+  await page.clock.install();
+  await page.goto('/jogar/capacity');
+  await expect.poll(() => offers).toBe(1);
+  await page.clock.runFor(200);
+  await page.evaluate(() => window.dispatchEvent(new Event('fake-frame')));
+  await expect(page.getByLabel('Imagem do console')).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('fake-capacity')));
+  await expect(page.getByText('O vídeo está indisponível. Estamos tentando recuperá-lo.')).toBeVisible();
+  await page.clock.runFor(5000);
+  await page.evaluate(() => window.dispatchEvent(new Event('fake-frame')));
+  await expect(page.getByText('O vídeo está indisponível. Estamos tentando recuperá-lo.')).toHaveCount(0);
+  await page.clock.runFor(21000);
+  await expect(page.getByText('O vídeo continua indisponível. Toque em Tentar de novo.')).toHaveCount(0);
+  expect(offers).toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event('fake-capacity')));
+  await expect(page.getByText('O vídeo está indisponível. Estamos tentando recuperá-lo.')).toBeVisible();
+  await page.goto('/');
+  await page.clock.runFor(21000);
+  await expect(page.getByText('O vídeo continua indisponível. Toque em Tentar de novo.')).toHaveCount(0);
+});

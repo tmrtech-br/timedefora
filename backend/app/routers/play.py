@@ -944,18 +944,22 @@ class VideoDiagIn(BaseModel):
     metrics: VideoDiagMetricsIn
 
 
-def _device_family_from_ua(user_agent: str) -> str | None:
+def _device_family_from_ua(user_agent: str, sec_ch_ua_platform: str = "") -> str | None:
     ua = (user_agent or '').lower()
     if any(device in ua for device in ('iphone', 'ipad', 'ipod')):
         return 'ios'
     if 'android' in ua:
+        return 'android'
+    hint = sec_ch_ua_platform.strip().lower() if isinstance(sec_ch_ua_platform, str) else ''
+    if 'linux' in ua and hint == '"android"':
         return 'android'
     return 'desktop' if ua else None
 
 
 @router.post('/sessions/{sid}/video-diag')
 def session_video_diag(sid: uuid.UUID, body: VideoDiagIn, x_input_token: str = Header(default=''),
-                       user_agent: str = Header(default=''), p: Principal | None = Depends(optional_user)):
+                       user_agent: str = Header(default=''), p: Principal | None = Depends(optional_user),
+                       sec_ch_ua_platform: str = Header(default='')):
     """Telemetria amostrada de diagnóstico de vídeo (somente admin/equipe, opt-in, sem PII e sem banco)."""
     with tx() as conn:
         s = sessions._token_session(conn, sid, x_input_token, recovery=True)
@@ -970,7 +974,7 @@ def session_video_diag(sid: uuid.UUID, body: VideoDiagIn, x_input_token: str = H
         if not allowed:
             raise forbidden('Telemetria de diagnóstico de vídeo disponível apenas para a equipe.')
     security.rate_limit(f'video-diag:{sid}', 12, 60)
-    family = _device_family_from_ua(user_agent)
+    family = _device_family_from_ua(user_agent, sec_ch_ua_platform)
     entry = video_diag_store.record_sample(
         str(sid),
         device_family=family,
@@ -1001,14 +1005,8 @@ class WebRtcOfferIn(BaseModel):
 
 @router.post('/sessions/{sid}/webrtc')
 def session_webrtc(sid: uuid.UUID, body: WebRtcOfferIn, x_input_token: str = Header(default=''),
-                   user_agent: str = Header(default='')):
-    ua = user_agent.lower()
-    if any(device in ua for device in ('iphone', 'ipad', 'ipod')):
-        family = 'ios'
-    elif 'android' in ua:
-        family = 'android'
-    else:
-        family = 'desktop' if ua else None
+                   user_agent: str = Header(default=''), sec_ch_ua_platform: str = Header(default='')):
+    family = _device_family_from_ua(user_agent, sec_ch_ua_platform)
     return sessions.webrtc_offer(sid, x_input_token, {**body.offer, 'device_family': family})
 
 

@@ -675,6 +675,8 @@ async def n12_admission(offer, link, config, *, host_sample=None):
     buffer = getattr(receiver, 'encoded', None)
     source_codec = getattr(getattr(receiver, '_session', None), 'codec', None)
     compatible = source_compatible(offer.get('sdp'), buffer) if source_codec == 'h264' else None
+    if compatible is True and not callable(getattr(link, 'encoded_video_track', None)):
+        compatible = False
     profile = source_profile_name(buffer) if compatible is True else None
     if compatible is True and profile is None:
         compatible = False
@@ -686,6 +688,11 @@ async def n12_admission(offer, link, config, *, host_sample=None):
     gpu_pct = gpu.get('nvenc_pct') if isinstance(gpu, dict) else None
     state, reason, slot = initial_admission(compatible=compatible, fps=fps, cpu_percent=cpu,
         nvenc_percent=gpu_pct, slots=NVENC_SLOTS, config=config, now=time.monotonic())
+    if fps == 60 and state.mode in ('software', 'reject'):
+        base_state, base_reason, base_slot = initial_admission(compatible=compatible, fps=30, cpu_percent=cpu,
+            nvenc_percent=gpu_pct, slots=NVENC_SLOTS, config=config, now=time.monotonic())
+        if base_state.mode == 'nvenc':
+            fps, state, reason, slot = 30, base_state, base_reason, base_slot
     source_id, source_level, offered = h264_decision_details(offer.get('sdp'), buffer)
     log.info('event=n12.decisao modo=%s motivo=%s perfil_fonte=%s nivel_fonte=%s perfis_oferta=%s',
              state.mode, reason, source_id, source_level, offered)
@@ -958,7 +965,7 @@ class WebRtcHub:
                 n12_context = await n12_admission(offer, link, n12, host_sample=host_sample)
                 n12_slot = n12_context['slot']
             software_lease = None
-            if n12_context is not None and n12_context['mode'] == 'software':
+            if n12_context is not None and n12_context.get('mode') == 'software':
                 from .video_encoder import FallbackCapacityError
                 try:
                     software_lease = self.fallback_slots.reserve()
@@ -1142,7 +1149,7 @@ class WebRtcHub:
             # antes da criação do track. Coberto por asserções de SDP/sender.
             pc.addTransceiver('video', direction='sendonly')
             width = 1920 if getattr(link, 'video_max_width', 0) == 1920 else 1280
-            fps = getattr(link, 'video_fps', 30)
+            fps = n12_context['fps'] if n12_context is not None and n12_context['mode'] != 'passthrough' else getattr(link, 'video_fps', 30)
             fps = fps if fps in (30, 60) else 30
             cause = enable_quality_for_connection(pc, offer['sdp'], profile=quality.profile,
                                                   width=width, fps=fps)
@@ -1344,6 +1351,8 @@ class WebRtcHub:
                                         frame_driven=self.video_frame_driven_enabled)
         if legacy_slot is not None:
             decoded.frame_rate = 60 if legacy_slot._cost == 2 else 30
+        elif n12_context is not None and n12_context['mode'] == 'nvenc':
+            decoded.frame_rate = min(decoded.frame_rate, n12_context['fps'])
         ps5_1080p = getattr(link, 'video_max_width', 0) == 1920
         ps5_h264 = not generic_quality_fallback and (quality_fallback or (ps5_1080p and (self.prefer_h264 or quality_on)))
         if quality_fallback:
@@ -1368,6 +1377,29 @@ class WebRtcHub:
                 encoded.configure_tolerance(True, n12_context['config'].bad_seconds)
                 encoded.n12_policy_enabled = True
                 encoded.n12_recovery_ready = False
+                def reserve_direct_fallback():
+                    from .n12_slots import NVENC_SLOTS
+                    if n12_context['mode'] == 'software':
+                        return True
+                    slot = n12_context.get('slot')
+                    if slot is not None and not slot._released:
+                        return True
+                    fps = n12_context['fps']
+                    slot = NVENC_SLOTS.try_acquire(fps)
+                    if slot is None and fps == 60:
+                        slot = NVENC_SLOTS.try_acquire(30)
+                        if slot is not None:
+                            n12_context['fps'] = 30
+                            decoded.frame_rate = min(decoded.frame_rate, 30)
+                    if slot is None:
+                        n12_context['metrics']['capacidade_aguardando'] += 1
+                        return False
+                    n12_context['slot'] = slot
+                    entry['n12_slot'] = slot
+                    for encoder in n12_context.get('encoders', ()):
+                        encoder.n12_preallocated_slot = slot
+                    return True
+                encoded.on_fallback_request = reserve_direct_fallback
                 if n12_context['mode'] != 'passthrough':
                     encoded.use_fallback('n12_inicial')
             elif self.video_h264_passthrough_tolerant_enabled:

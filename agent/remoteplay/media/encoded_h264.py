@@ -191,6 +191,7 @@ class EncodedH264Buffer:
                 self.recoverable = False
                 self.damage = deque(maxlen=DAMAGE_MAX_EVENTS)
                 self.queue_age = 0
+                self.on_fallback_request = lambda: True
                 self.on_fallback_frame = lambda: None
                 self._force_fallback_idr = False
                 with buffer._lock:
@@ -449,6 +450,8 @@ class EncodedH264Buffer:
                     if cause is None:
                         self.recoverable = False
                     return
+                if not self.on_fallback_request():
+                    return False
                 if self.tolerant_enabled or getattr(self, 'n12_policy_enabled', False):
                     now = time.monotonic()
                     self.fallback_count += 1
@@ -548,6 +551,10 @@ class EncodedH264Buffer:
                                         *(str(v).lower() for v in diagnostic))
                         if not self.fallback:
                             self.use_fallback()
+                        if not self.fallback:
+                            await asyncio.sleep(0.05)
+                            deadline = time.monotonic() + 2
+                            continue
                         if self.tolerant_enabled:
                             with self._state_lock:
                                 while (item := buffer._pop(self.seq)) is not None:
