@@ -54,7 +54,8 @@ async function main() {
       const response = await page.goto(base + route, { waitUntil: 'networkidle' });
       const headers = response.headers();
       const script = (headers['content-security-policy'] || '').split('; ').find(d => d.startsWith('script-src ')) || '';
-      const violations = await page.evaluate(() => window.__csp);
+      // A toolbar da Vercel (vercel.live) só é injetada em preview e é bloqueada de propósito.
+      const violations = (await page.evaluate(() => window.__csp)).filter(v => !external || !v.includes('https://vercel.live/'));
       // Hidratou: o React anexa as propriedades internas aos nós.
       const hydrated = await page.evaluate(() => [...document.querySelectorAll('body *')].some(n => Object.keys(n).some(k => k.startsWith('__react'))));
       const unsafe = script.includes("'unsafe-inline'");
