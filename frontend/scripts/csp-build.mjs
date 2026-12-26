@@ -24,6 +24,9 @@ if (process.env.CSP_HASHES === '0' || process.env.CSP_REPORT_ONLY_NONCE === '1')
   build({ CSP_HASHES: '0' });
 } else {
   build({ CSP_HASHES: '0', CSP_BUILD_ID: buildId });
+  // DIAGNOSTICO TEMPORARIO
+  console.log('NEXT env:', Object.keys(process.env).filter(k => /^(NEXT|NOW|__NEXT)/.test(k)).join(' '));
+  console.log('html:', (await import('node:fs')).readdirSync('.next', { recursive: true }).map(String).filter(f => /\.(html|rsc|body)$|prerender-manifest/.test(f)).slice(0, 80).join(' '));
   const hashes = collectInlineHashes(APP);
   writeFileSync(FILE, JSON.stringify(hashes));
   build({ CSP_HASHES: '1', CSP_BUILD_ID: buildId });
