@@ -949,7 +949,7 @@ class WebRtcHub:
         self.video_fps_adaptive_enabled = video_fps_adaptive_enabled
         from .capacity_outages import CapacityOutages
         self.capacity_outages = CapacityOutages()
-        self.video_60fps_enabled = False  # parâmetro do painel (card 449): desligado = sempre 30
+        self.video_60fps_enabled = False  # parâmetro do painel (card 449): desligado = vídeo recodificado sai a 30
         self.ice = ice_servers or DEFAULT_ICE
         self.max_width, self.audio = max_width, audio
         self.android_disable_n12_auto_video = android_disable_n12_auto_video
