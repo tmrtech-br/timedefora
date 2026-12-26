@@ -24,7 +24,7 @@ function textOf(tree) {
 const NETWORK = { download_mbps: 120, upload_mbps: 60, latency_ms: 12, tested_at: '2026-11-01T10:00:00Z',
   min_download_mbps: 50, min_upload_mbps: 15, passed: false, expired: true, max_age_days: 30 };
 
-function load(network, isPublished = false, overrides = {}) {
+function load(network, isPublished = false, overrides = {}, suffix = '') {
   const source = fs.readFileSync(path.join(__dirname, '../src/components/OwnerReviewPanel.tsx'), 'utf8');
   const review = { status: 'approved', notes: '', approved_at: '2026-12-20T10:00:00Z', is_published: isPublished, missing: [],
     pending: {}, pending_windows: [], network, detections: { missing: 0, submitted: 0, unsent: 0, approved: 1, total: 1 },
@@ -52,7 +52,7 @@ function load(network, isPublished = false, overrides = {}) {
     },
   };
   vm.runInNewContext(
-    ts.transpileModule(source + '\nexports.NetworkTest = NetworkTest;', { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
+    ts.transpileModule(source + '\nexports.NetworkTest = NetworkTest;' + suffix, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
     context,
   );
   return context.exports;
@@ -121,4 +121,29 @@ test('Cadastro: internet sem teste ou abaixo do mínimo continua trancando o tes
     assert.equal(menu['Teste de conexão com o console'].disabled, true);
     assert.equal(menu['Teste de internet'].done, false);
   }
+});
+
+test('Aba do teste: se salvar o novo teste falhar, continua "Teste vencido" e mostra o erro', async () => {
+  const slots = [];
+  let cursor = 0;
+  const hooks = {
+    useEffect() {},
+    useRef: (v) => (slots[cursor++] ??= { current: v }),
+    useState: (v) => {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = v;
+      return [slots[i], (next) => { slots[i] = typeof next === 'function' ? next(slots[i]) : next; }];
+    },
+  };
+  const panel = load(NETWORK, false, {
+    react: hooks,
+    '@/lib/api': { post: async () => { throw new Error('Servidor indisponível'); } },
+    // As medições são funções do próprio componente: trocadas aqui para não usar rede.
+  }, '\nmeasureLatency = async () => 10; measureDownload = async () => 200; measureUpload = async () => 100;');
+  const render = () => { cursor = 0; return panel.NetworkTest({ consoleId: 'c1', network: NETWORK, onSaved() {} }); };
+  nodes(render(), (n) => n.type === 'button')[0].props.onClick();
+  await new Promise((resolve) => setImmediate(resolve));
+  const tree = render();
+  assert.equal(textOf(nodes(tree, (n) => n.type === 'span' && String(n.props?.className).startsWith('pill'))[0]), 'Teste vencido');
+  assert.match(textOf(nodes(tree, (n) => n.type === 'Alert' && n.props?.kind === 'error')[0]), /Não foi possível salvar o teste de internet|Servidor indisponível/);
 });

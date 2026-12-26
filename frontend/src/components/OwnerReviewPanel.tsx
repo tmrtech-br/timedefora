@@ -279,6 +279,7 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
       await post(`/owner/consoles/${consoleId}/network-test`, { download_mbps: result.download, upload_mbps: result.upload, latency_ms: result.latency });
       onSaved();
     } catch (e) {
+      setLive(null);   // nada foi salvo: a tela volta a mostrar o último teste gravado
       setError(e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'Não foi possível salvar o teste de internet. Tente de novo.');
     } finally { running.current = false; setPhase(''); }
   }
