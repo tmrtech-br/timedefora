@@ -58,7 +58,7 @@ def apply(session_id, events, observed_at):
 
 def _pieces(conn, session_id, start, end):
     """Trechos de [start, end] ainda não contados em nenhuma queda (do console ou de lotação)."""
-    pieces = [(start, end)]
+    pieces = [(start, end)] if end > start else []  # trecho vazio não vira crédito nem aviso
     for o in conn.execute('''select started_at, ended_at from session_console_outages
             where session_id=%s and ended_at is not null and ended_at>%s and started_at<%s
             order by started_at''', (session_id, start, end)).fetchall():

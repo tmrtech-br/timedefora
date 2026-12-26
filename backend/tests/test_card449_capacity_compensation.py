@@ -121,3 +121,16 @@ def test_quitting_after_refusal_on_first_entry_keeps_the_time(world, freeze, mon
         sessions.end_session(conn, one(conn, 'select * from game_sessions where id=%s', (sid,)), 'user_ended')
     ended = row(sid)
     assert (ended['uncredited_seconds'], ended['seconds_used']) == (60, 0)
+
+
+def capacity_notes(sid):
+    with tx() as conn:
+        return conn.execute("""select details from session_events
+            where session_id=%s and event_type='console_reconnected'""", (sid,)).fetchall()
+
+
+def test_episode_entirely_before_first_video_creates_no_zero_credit(world, freeze):
+    api, rid, sid = active(world, freeze)
+    n = freeze(at(2, 8, 5))
+    capacity(sid, n, ('episodio-antigo', 900, 800))
+    assert extension(sid) == 0 and not outages(sid) and not capacity_notes(sid)
