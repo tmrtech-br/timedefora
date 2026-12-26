@@ -452,6 +452,24 @@ def make_audio_track(*, allow_global_loopback=False):
     return LoopbackAudioTrack()
 
 
+DIRECT_RELEASE_SECONDS = 1.0  # folga para uma codificação ainda em andamento terminar
+
+
+def release_for_direct(entry, track, n12_context=None):
+    """Card 449: "direto custa 0" também depois de uma recodificação."""
+    if track is None or track.fallback:
+        return
+    for encoder in entry.get('n12_encoders', ()):
+        release = getattr(encoder, 'release_direct', None)
+        if callable(release):
+            release()
+    slot, entry['n12_slot'] = entry.get('n12_slot'), None
+    if slot is not None:
+        slot.release()
+    if n12_context is not None:
+        n12_context['slot'] = None
+
+
 def attach_fps_adapter(sender, track, controller, *, entry=None):
     """MEL-0135: REMB e perda do navegador escolhem 30 ou 60 FPS; falha aqui nunca derruba o vídeo."""
     from aiortc import rtp
@@ -1435,6 +1453,10 @@ class WebRtcHub:
                     encoded.use_fallback('n12_inicial')
             elif self.video_h264_passthrough_tolerant_enabled:
                 encoded.configure_tolerance(True, self.video_h264_passthrough_low_seconds)
+            loop, track_ref = asyncio.get_running_loop(), weakref.ref(encoded)
+            encoded.on_direct_resumed = lambda: loop.call_soon_threadsafe(
+                loop.call_later, DIRECT_RELEASE_SECONDS,
+                lambda: release_for_direct(entry, track_ref(), n12_context))
             encoded.video_diagnostics = diagnostics
             guard_track(encoded, media_allowed)
         entry['video'] = encoded or decoded
@@ -1493,9 +1515,9 @@ class WebRtcHub:
                 encoder.on_fallback_capacity = capacity_from_encoder
             if legacy_slot is not None and isinstance(encoder, HardwareH264):
                 encoder.n12_preallocated_slot = legacy_slot
-                entry['n12_encoders'].append(encoder)
+            if n12_context is not None or isinstance(encoder, HardwareH264):
+                entry.setdefault('n12_encoders', []).append(encoder)
             if n12_context is not None:
-                entry['n12_encoders'].append(encoder)
                 if n12_context.get('relay_cap_kbps') is not None:
                     n12_relay_ceiling(encoder, n12_context['relay_cap_kbps'])
                 encoder.n12_enabled = True

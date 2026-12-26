@@ -196,6 +196,7 @@ class EncodedH264Buffer:
                 self._fallback_block_direct = False
                 self.on_fallback_request = lambda: True
                 self.on_fallback_frame = lambda: None
+                self.on_direct_resumed = lambda: None
                 self._force_fallback_idr = False
                 with buffer._lock:
                     self.initial_received = buffer.received_frames
@@ -537,6 +538,7 @@ class EncodedH264Buffer:
                 self.first_packet = False
                 self._h264_repasse_logged = getattr(self, '_h264_repasse_logged', set()) - {'ativo'}
                 self._transition_log('volta_idr', now)
+                self.on_direct_resumed()
                 return self._stamp(av.Packet(data), arrival)
 
             def _stamp(self, frame, clock):

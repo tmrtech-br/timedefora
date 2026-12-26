@@ -176,3 +176,45 @@ def test_m2_other_console_is_still_refused_and_nobody_is_closed(monkeypatch):
     with pytest.raises(webrtc.N12HostCapacity):
         asyncio.run(hub.answer('outro', 's2', {'type': 'offer'}, SimpleNamespace(video_fps=30)))
     assert hub.peers['console'] is previous and not received and slots.used() == 4
+
+
+def test_return_to_direct_video_releases_the_point(monkeypatch):
+    from consoleagent import n12_slots, video_encoder
+    from consoleagent.webrtc import release_for_direct
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    lease = slots.try_acquire(30)
+    encoder = video_encoder.HardwareH264(6000, None, 'nvenc')
+    encoder.n12_preallocated_slot = lease
+    monkeypatch.setattr(encoder, '_open_hardware', lambda frame, bitrate: _Codec(encoder, bitrate))
+    encoder.codec = encoder._open(None, 1_000_000)
+    context = {'slot': lease}
+    entry = {'n12_slot': lease, 'n12_encoders': [encoder]}
+    release_for_direct(entry, SimpleNamespace(fallback=True), context)
+    assert slots.used() == 1  # voltou a recodificar antes da soltura: mantém
+    release_for_direct(entry, SimpleNamespace(fallback=False), context)
+    assert slots.used() == 0 and context['slot'] is None and entry['n12_slot'] is None
+    assert encoder.codec is None
+    encoder.codec = encoder._open(None, 1_000_000)  # nova recodificação reserva de novo
+    assert slots.used() == 1
+    encoder.close_fallback()
+    assert slots.used() == 0
+
+
+def test_direct_recovery_notifies_the_hub(monkeypatch):
+    import time
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    buffer = EncodedH264Buffer()
+    track = buffer.make_track(lambda: None, SimpleNamespace(stop=lambda: None))
+    resumed = []
+    track.on_direct_resumed = lambda: resumed.append(True)
+    now = time.monotonic()
+    track.tolerant_enabled, track.fallback, track.recoverable = True, True, True
+    track.bandwidth_samples.append((now, 9_000_000))
+    track.recovery_since = track.last_change = now - 3600
+    track.recovery_armed = now - 1
+    monkeypatch.setattr(track, '_compatible', lambda data: True)
+    buffer.push(b'\x00\x00\x01\x67\x42\xe0\x1f\x00\x00\x01\x68\xce\x00\x00\x01\x65\x88')
+    assert track._recovery_packet(time.monotonic()) is not None
+    assert not track.fallback and resumed == [True]
+    track.stop()

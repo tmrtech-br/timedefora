@@ -310,6 +310,17 @@ class HardwareH264(PresetH264):
                 slot.release()
         self._nvenc_slot_borrowed = False
 
+    def release_direct(self):
+        """O vídeo voltou ao direto: fecha o encoder e devolve as vagas até a próxima recodificação."""
+        self._pending_recreation_reason = 'direto'
+        self.reset()
+        slot, self.n12_preallocated_slot = getattr(self, 'n12_preallocated_slot', None), None
+        if slot is not None:
+            slot.release()
+        if self._fallback_slot and self._fallback_lease is None:
+            self._fallback_slot = False
+            self.fallback_slots.release()
+
     def close_fallback(self):
         self._capacity_closed = True
         self.reset()
