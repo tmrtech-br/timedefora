@@ -20,7 +20,14 @@ export function buildCandidateCsp(nonce) {
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",
+    'report-uri http://127.0.0.1:3999/r',
   ].join('; ');
+}
+
+/** Card 533: política aplicada nas rotas dinâmicas (nonce nos scripts do Next, hash no script do layout). */
+export function buildDynamicPageCsp(nonce, hashes) {
+  return buildCandidateCsp(nonce)
+    .replace(" 'strict-dynamic'", ` ${hashes}`);
 }
 
 /** An absent, misspelled or truthy-looking value never promotes enforcement. */

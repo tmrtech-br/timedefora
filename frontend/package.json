@@ -7,7 +7,7 @@
     "test": "node --test tests/*.test.cjs",
     "test:features": "node --test tests/features.test.cjs tests/ownerMfa.test.cjs tests/ownerTerms.test.cjs",
     "dev": "next dev -H 0.0.0.0",
-    "build": "next build",
+    "build": "node scripts/csp-build.mjs",
     "build:csp:browser": "next build --webpack",
     "start": "next start",
     "lint": "tsc --noEmit",

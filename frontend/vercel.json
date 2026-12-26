@@ -3,7 +3,8 @@
   "git": {
     "deploymentEnabled": {
       "**": false,
-      "main": true
+      "main": true,
+      "orca/card-533-etapa-b": true
     }
   },
   "headers": [
