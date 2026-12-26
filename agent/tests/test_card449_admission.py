@@ -379,3 +379,51 @@ def test_software_lease_cannot_be_shared_by_two_encoders():
     lease.release()
     lease.release()
     assert slots.used == 0
+
+
+@pytest.mark.parametrize('direct_first', [True, False])
+def test_five_mixed_admissions_keep_existing_sessions(monkeypatch, direct_first):
+    from collections import Counter
+    from consoleagent import n12_policy, n12_slots, webrtc
+    from consoleagent.config import N12Config
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    monkeypatch.setattr(n12_policy, 'offer_has_h264', lambda _: True)
+    monkeypatch.setattr(n12_policy, 'offer_has_supported_h264', lambda _: True)
+    config = N12Config(enabled=True)
+    hub = webrtc.WebRtcHub(prefer_h264=True, video_h264_hardware='nvenc')
+    async def sample(): return 10, {'nvenc_pct': 10}, 0
+    async def admission(*args, **kwargs):
+        return {'mode': 'passthrough', 'slot': None, 'config': config, 'fps': 30,
+                'profile': 'main', 'compatible': True, 'metrics': Counter()}
+    monkeypatch.setattr(webrtc, 'n12_host_sample', sample)
+    monkeypatch.setattr(webrtc, 'n12_admission', admission)
+    async def scenario():
+        release = asyncio.Event()
+        entered = []
+        async def negotiate(console_id, *args, **kwargs):
+            entered.append(console_id)
+            await release.wait()
+            return {}, 'ok'
+        monkeypatch.setattr(hub, '_answer', negotiate)
+        offer = {'sdp': 'offer', 'type': 'offer'}
+        legacy = SimpleNamespace(video_fps=30, video_max_width=1280)
+        direct = SimpleNamespace(video_fps=30, video_max_width=1280, n12_auto_video=config)
+        links = ([direct] + [legacy] * 4) if direct_first else ([legacy] * 4 + [direct])
+        tasks = []
+        try:
+            for index, link in enumerate(links):
+                tasks.append(asyncio.create_task(hub.answer(str(index), str(index), offer, link)))
+                await asyncio.sleep(0)
+            for _ in range(20):
+                if len(entered) == 5: break
+                await asyncio.sleep(0)
+            assert len(entered) == 5 and slots.used() == 4
+            with pytest.raises(webrtc.N12HostCapacity):
+                await hub.answer('overflow', 'overflow', offer, legacy)
+            assert all(not task.done() for task in tasks) and slots.used() == 4
+        finally:
+            release.set()
+            await asyncio.gather(*tasks)
+        assert slots.used() == 0
+    asyncio.run(scenario())
