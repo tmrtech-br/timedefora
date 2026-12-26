@@ -24,7 +24,7 @@ function textOf(tree) {
 const NETWORK = { download_mbps: 120, upload_mbps: 60, latency_ms: 12, tested_at: '2026-11-01T10:00:00Z',
   min_download_mbps: 50, min_upload_mbps: 15, passed: false, expired: true, max_age_days: 30 };
 
-function load(network, isPublished = false) {
+function load(network, isPublished = false, overrides = {}) {
   const source = fs.readFileSync(path.join(__dirname, '../src/components/OwnerReviewPanel.tsx'), 'utf8');
   const review = { status: 'approved', notes: '', approved_at: '2026-12-20T10:00:00Z', is_published: isPublished, missing: [],
     pending: {}, pending_windows: [], network, detections: { missing: 0, submitted: 0, unsent: 0, approved: 1, total: 1 },
@@ -32,6 +32,7 @@ function load(network, isPublished = false) {
   const context = {
     exports: {},
     require(name) {
+      if (overrides[name]) return overrides[name];
       if (name === 'react') return { useEffect() {}, useRef: (v) => ({ current: v }), useState: (v) => [typeof v === 'function' ? v() : v, () => {}] };
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
       if (name === 'lucide-react') return new Proxy({}, { get: (_, prop) => String(prop) });
@@ -84,4 +85,40 @@ test('Teste dentro do prazo: nenhum aviso de vencimento', () => {
   const fresh = { ...NETWORK, passed: true, expired: false };
   assert.doesNotMatch(warnings(publish(fresh)), /vencido/);
   assert.doesNotMatch(warnings(load(fresh).NetworkTest({ consoleId: 'c1', network: fresh, onSaved() {} })), /vencido/);
+});
+
+function registrationMenu(network, startAt) {
+  const source = fs.readFileSync(path.join(__dirname, '../src/components/owner/OwnerRegistration.tsx'), 'utf8');
+  const review = { status: 'approved', missing: [], network, setup: {} };
+  const mocks = {
+    react: { useEffect() {}, useRef: (v) => ({ current: v }), useState: (v) => [typeof v === 'function' ? v() : v, () => {}] },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    '@/lib/features': { useFeaturesState: () => ({ data: {}, loading: false }) },
+    '@/lib/hooks': { useApi: () => ({ data: review, reload: async () => {} }) },
+    './registrationDraft': { DraftFieldsContext: { Provider: 'Provider' } },
+  };
+  const context = { exports: {}, require: (name) => mocks[name] ?? new Proxy({}, { get: (_, prop) => String(prop) }) };
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, context);
+  const tree = context.exports.default({ initial: { id: 'c', name: 'Console', platform_code: 'PS5' }, startAt, records: [], accounts: [],
+    draftKey: 'draft', reload() {}, reloadAccounts() {}, onSave() {} });
+  const items = nodes(tree, (n) => n.type === 'ConsoleEditLayout')[0].props.menu.props.items;
+  return Object.fromEntries(items.map((item) => [item.title, item]));
+}
+
+test('Cadastro: teste só vencido não tranca o teste de conexão nem tira o "concluído" da internet', () => {
+  const menu = registrationMenu(NETWORK, 9);
+  assert.equal(menu['Teste de conexão com o console'].disabled, false);
+  assert.equal(menu['Teste de internet'].done, true);
+});
+
+test('Cadastro: internet sem teste ou abaixo do mínimo continua trancando o teste de conexão', () => {
+  for (const network of [
+    { ...NETWORK, expired: false, tested_at: null, download_mbps: null, upload_mbps: null },
+    { ...NETWORK, expired: false, upload_mbps: 5 },
+    { ...NETWORK, expired: true, upload_mbps: 5 },
+  ]) {
+    const menu = registrationMenu(network, 9);
+    assert.equal(menu['Teste de conexão com o console'].disabled, true);
+    assert.equal(menu['Teste de internet'].done, false);
+  }
 });
