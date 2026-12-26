@@ -147,3 +147,27 @@ test('Aba do teste: se salvar o novo teste falhar, continua "Teste vencido" e mo
   assert.equal(textOf(nodes(tree, (n) => n.type === 'span' && String(n.props?.className).startsWith('pill'))[0]), 'Teste vencido');
   assert.match(textOf(nodes(tree, (n) => n.type === 'Alert' && n.props?.kind === 'error')[0]), /Não foi possível salvar o teste de internet|Servidor indisponível/);
 });
+
+async function takeDown(network, label) {
+  const asked = [];
+  const posted = [];
+  const panel = load(network, true, {
+    '@/components/admin/common': { DataTable: 'DataTable', useAction: () => ({ busy: false, msg: null, run: async (fn) => fn() }),
+      useConfirm: () => [async (options) => { asked.push(options); return false; }, null] },
+    '@/lib/api': { post: async (url) => { posted.push(url); return {}; } },
+  });
+  const tree = panel.default({ consoleId: 'c1', phase: 'publish', onChange() {} });
+  nodes(tree, (n) => n.type === 'button' && textOf(n).trim() === label)[0].props.onClick();
+  await new Promise((resolve) => setImmediate(resolve));
+  return { asked, posted };
+}
+
+test('"Tirar do ar" com teste vencido pede confirmação avisando que só volta depois de novo teste', async () => {
+  const { asked, posted } = await takeDown(NETWORK, 'Tirar do ar');
+  assert.equal(asked.length, 1);
+  assert.match(asked[0].message, /vencido.*novo teste/);
+  assert.deepEqual(posted, []);                       // recusou a confirmação: nada acontece
+  const fresh = await takeDown({ ...NETWORK, passed: true, expired: false }, 'Tirar do ar');
+  assert.equal(fresh.asked.length, 0);
+  assert.deepEqual(fresh.posted, ['/owner/consoles/c1/unpublish']);
+});

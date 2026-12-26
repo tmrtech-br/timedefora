@@ -506,11 +506,18 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   );
   const cardStatus = r?.status === 'approved' && (!validated || !r.is_published) ? 'in_progress' : r?.status;
   const act = (key: string, path: string, ok: string) => run(() => marked(key, async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }), ok);
+  // AUD-016: com o teste vencido, quem sai do ar só volta depois de um novo teste.
+  const expiredNotice = r?.network?.expired ? ' O teste de internet está vencido: para publicar de novo será preciso fazer um novo teste.' : '';
+  const unpublish = async () => {
+    if (expiredNotice && !await confirm({ title: 'Tirar do ar?', confirm: 'Tirar do ar',
+      message: `O console sai do catálogo e não recebe novas reservas.${expiredNotice}` })) return;
+    await act('unpublish', 'unpublish', 'Console fora do ar para novas reservas.');
+  };
   // Card 518: publicado, o envio só aparecia depois de "Tirar do ar" e nada explicava isso.
   const sendAndUnpublish = async () => {
     const action = 'Tirar do ar e enviar para aprovação';
     if (!await confirm({ title: `${action}?`, confirm: action,
-      message: 'O console sai do catálogo e não recebe novas reservas até a equipe aprovar e você publicar de novo. As reservas já pagas continuam valendo.' })) return;
+      message: 'O console sai do catálogo e não recebe novas reservas até a equipe aprovar e você publicar de novo. As reservas já pagas continuam valendo.' + expiredNotice })) return;
     await run(() => marked('unsent', async () => {
       // Envia antes de tirar do ar: se o envio for recusado, o console continua publicado.
       await post(`/owner/consoles/${consoleId}/launch-scripts/submit`);
@@ -635,7 +642,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         {phase === 'publish' && r.approved_at && !r.is_published && <BusyButton className="btn orange" busy={sending === 'publish'} busyLabel="Publicando…" disabled={busy || !canPublish}
           title={canPublish ? undefined : 'Conclua os itens da lista acima'}
           onClick={() => void publish()}>{canPublish ? <Rocket size={16} aria-hidden /> : <Lock size={16} aria-hidden />} Publicar para aluguel</BusyButton>}
-        {phase === 'publish' && r.is_published && <BusyButton className="btn" busy={sending === 'unpublish'} busyLabel="Tirando do ar…" disabled={busy || r.in_use} onClick={() => act('unpublish', 'unpublish', 'Console fora do ar para novas reservas.')}>Tirar do ar</BusyButton>}
+        {phase === 'publish' && r.is_published && <BusyButton className="btn" busy={sending === 'unpublish'} busyLabel="Tirando do ar…" disabled={busy || r.in_use} onClick={() => void unpublish()}>Tirar do ar</BusyButton>}
       </div>
       {phase === 'publish' && !r.is_published && waiting && (
         <Alert inline kind="warn">
