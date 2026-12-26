@@ -36,6 +36,8 @@ SLOW_TICK_ALERT_MS = 10_000.0
 SLOW_TICK_LOG_SECONDS = 300.0
 _slow_tick_logged = float('-inf')
 _slow_ticks_suppressed = 0
+# Resumo de tempo por etapa (AUD-029): um por intervalo, nunca por ciclo. Sai como WARNING porque a API em
+# produção não mostra INFO.
 METRICS_LOG_INTERVAL_SECONDS = 300.0
 _METRICS_MAX_STEPS = 64
 _metrics_lock = threading.Lock()
@@ -361,7 +363,7 @@ def _finalize_tick_metrics(out: dict, tick_started: float) -> None:
             _metrics_tick_max_ms = 0.0
             _metrics_steps.clear()
     if summary_line is not None:
-        log.info(summary_line)
+        log.warning(summary_line)
 
 
 def step_metrics_snapshot() -> dict:

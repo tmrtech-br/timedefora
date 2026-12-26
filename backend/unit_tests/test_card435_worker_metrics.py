@@ -135,7 +135,7 @@ def test_worker_logs_slow_step_slow_tick_and_periodic_summary(monkeypatch, caplo
         assert snap['steps']['refunds_dispatched']['errors'] == 1
         assert snap['steps']['prepare_upcoming']['max_ms'] == 1250.0
 
-        # Avança janela para disparar o resumo periódico INFO e zerar os contadores da janela.
+        # Avança janela para disparar o resumo periódico e zerar os contadores da janela.
         clock['mono'] += 61.0
         worker.tick()
 
@@ -144,3 +144,33 @@ def test_worker_logs_slow_step_slow_tick_and_periodic_summary(monkeypatch, caplo
     assert any('event=worker.tick_slow total_ms=2150.00' in m for m in messages)
     assert any('event=worker.metrics_summary ticks=2' in m for m in messages)
     assert worker.step_metrics_snapshot()['ticks'] == 0
+
+
+def test_metrics_summary_is_warning_and_emitted_once_per_interval(monkeypatch, caplog):
+    """A API em produção só mostra WARNING ou acima: o resumo precisa desse nível, sem sair a cada ciclo."""
+    clock = {'mono': 1000.0}
+    monkeypatch.setattr(worker.time, 'monotonic', lambda: clock['mono'])
+    worker.reset_step_metrics()
+
+    def run_tick_at(elapsed_seconds):
+        clock['mono'] = 1000.0 + elapsed_seconds
+        worker._finalize_tick_metrics({'step_durations_ms': {'emails': 10.0}}, worker.time.perf_counter())
+
+    def summaries():
+        return [r for r in caplog.records if 'event=worker.metrics_summary' in r.getMessage()]
+
+    interval = worker.METRICS_LOG_INTERVAL_SECONDS
+    assert interval == 300.0
+    with caplog.at_level('DEBUG', logger='locaplay.worker'):
+        run_tick_at(1)
+        run_tick_at(interval - 1)
+        assert summaries() == []
+        run_tick_at(interval)
+        assert [r.levelname for r in summaries()] == ['WARNING']
+        assert 'ticks=3' in summaries()[0].getMessage()
+        run_tick_at(interval + 1)
+        run_tick_at(2 * interval - 1)
+        assert len(summaries()) == 1
+        run_tick_at(2 * interval)
+        assert [r.levelname for r in summaries()] == ['WARNING', 'WARNING']
+    worker.reset_step_metrics()
