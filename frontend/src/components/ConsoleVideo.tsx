@@ -413,6 +413,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         if (closed || attemptFailed) return;
         const err = e as Error & { status?: number; code?: string };
         if (err.status === 403) { failAttempt('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.', 'acesso_encerrado', true); return; }
+        if (err.code === 'n12_capacidade_host') {
+          failAttempt('O vídeo está ocupado no momento. Tente novamente em instantes.', 'capacidade_esgotada', true, false);
+          return;
+        }
         recovering.current = err.code === 'agent_restart_pending';
         failAttempt('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.', 'erro_sinalizacao',
           false, !recovering.current);

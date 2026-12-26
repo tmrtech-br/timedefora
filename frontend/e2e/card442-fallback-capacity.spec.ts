@@ -115,3 +115,38 @@ test('recupera quadro antes do prazo e cancela temporizador ao sair', async ({ p
   await page.clock.runFor(21000);
   await expect(page.getByText('O vídeo continua indisponível. Toque em Tentar de novo.')).toHaveCount(0);
 });
+
+
+test('PC sem vaga na entrada mostra texto simples, sem culpar a rede', async ({ page }) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem('lp_input_layout', 'fake');
+    sessionStorage.setItem('lp_input_capacity', 'fake-token');
+    Object.defineProperty(window, 'RTCPeerConnection', { value: class {
+      iceGatheringState = 'complete'; iceConnectionState = 'new'; connectionState = 'new'; localDescription = { sdp: 'v=0' };
+      createDataChannel() { return { readyState: 'connecting', addEventListener() {}, removeEventListener() {}, send() {} }; }
+      addTransceiver() {}
+      async createOffer() { return this.localDescription; }
+      async setLocalDescription() {}
+      async setRemoteDescription() {}
+      async getStats() { return new Map(); }
+      close() {}
+    }});
+  });
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/webrtc')) {
+      await route.fulfill({ status: 503, json: { code: 'n12_capacidade_host', message: 'cheio' } });
+      return;
+    }
+    const now = new Date();
+    const json = path.endsWith('/me/session') ? { authenticated: true, user: { roles: ['client'], username: 'Teste', unread_notifications: 0 } }
+      : path.endsWith('/sessions/capacity') ? { id: 'capacity', status: 'active', game: 'Sessão de teste', console: 'Console',
+          remaining_seconds: 3600, server_time: now.toISOString(), contract_ends_at: new Date(+now + 3600000).toISOString(),
+          input_device: 'keyboard_mouse', simulated: false, metrics: null, end_reason: null }
+      : {};
+    await route.fulfill({ json });
+  });
+  await page.goto('/jogar/capacity');
+  await expect(page.getByText('O vídeo está ocupado no momento. Tente novamente em instantes.')).toBeVisible();
+  await expect(page.locator('.cv-overlay')).not.toContainText(/Suporte|Wi-Fi|VPN/);
+});
