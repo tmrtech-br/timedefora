@@ -21,7 +21,8 @@ env:
   INSTALL_CMD: >-
     grep -vE '^(vgamepad|pycaw)' agent/requirements.txt > "$RUNNER_TEMP/agent-requirements.txt" &&
     pip install -r backend/requirements-dev.txt -r "$RUNNER_TEMP/agent-requirements.txt"
-  UNIT_CMD: pytest -q --tb=short backend/unit_tests agent/tests installer/tests/test_media_requirements.py --junitxml=test-results/unit.xml
+  # Em paralelo como a integração (card 423): a suíte em série era ~4,5 dos ~6 min do job.
+  UNIT_CMD: pytest -q --tb=short backend/unit_tests agent/tests installer/tests/test_media_requirements.py -n logical --dist loadfile --durations=15 --junitxml=test-results/unit.xml
   # Integração: um job só, pasta inteira, em paralelo (1 worker por CPU lógica; "auto" contaria só os núcleos), cada worker com banco próprio
   # (backend/tests/xdist_db.py). loadfile mantém os testes de um arquivo em sequência.
   INTEGRATION_CMD: pytest -q --tb=short backend/tests -n logical --dist loadfile --durations=15 --junitxml=test-results/integration.xml
@@ -36,6 +37,7 @@ jobs:
     # dispensa o que um PR verde já testou na mesma árvore. Desligada, este job é pulado e tudo roda completo.
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && vars.CI_REUSE_PR_RESULT == 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
@@ -66,6 +68,7 @@ jobs:
     # Se o filtro falhar ou for pulado, roda (saída vazia != 'false').
     if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       PYTHONPATH: backend:agent
       REQUIRE_JERASURE: '1'
@@ -180,6 +183,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: frontend
@@ -200,6 +204,7 @@ jobs:
     needs: [changes, unit, integration, frontend]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Conferir resultado dos jobs
