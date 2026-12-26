@@ -1404,7 +1404,8 @@ class WebRtcHub:
                             decoded.frame_rate = min(decoded.frame_rate, 30)
                     if slot is None:
                         n12_context['metrics']['capacidade_aguardando'] += 1
-                        capacity_from_encoder()
+                        if encoded._fallback_block_direct:
+                            capacity_from_encoder()
                         return False
                     n12_context['slot'] = slot
                     entry['n12_slot'] = slot
@@ -1555,7 +1556,7 @@ class WebRtcHub:
                             from remoteplay.media.encoded_h264 import log_repasse
                             log_repasse(encoded, 'teto_inferior_fonte', 'pedido_kbps=%s teto_kbps=%s acao=recodificar',
                                         requested_source_kbps, max_kbps)
-                        encoded.use_fallback()
+                        encoded.use_fallback('teto')
                 if n8_lab and self.n8_remb_ramp_enabled and (self.video_h264_passthrough_tolerant_enabled or n12_context is not None):
                     encoded.configure_n8_remb(True,
                         grace_seconds=self.n8_remb_grace_seconds,

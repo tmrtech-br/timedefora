@@ -576,16 +576,55 @@ async def test_n12_automatic_fallback_notifies_and_waits_for_capacity(monkeypatc
         entry = hub.peers['console']
         sent = []
         entry['control_channel'] = SimpleNamespace(readyState='open', send=sent.append)
-        entry['video'].use_fallback('dano')
+        entry['video'].use_fallback('codec_incompativel', block_direct=True)
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         assert not entry['video'].fallback and hub.peers['console'] is entry
         assert slots.used() == 4 and any('capacidade_esgotada' in message for message in sent)
         leases.pop().release()
-        entry['video'].use_fallback('dano')
+        entry['video'].use_fallback('codec_incompativel', block_direct=True)
         assert entry['video'].fallback and slots.used() == 4
     finally:
         for lease in leases: lease.release()
         await hub.confirm_closed('console')
         await browser.close()
     assert slots.used() == 0
+
+
+def test_pending_ceiling_fallback_retries_when_slot_returns():
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    track = EncodedH264Buffer().make_track(lambda: None, SimpleNamespace(stop=lambda: None))
+    available = [False]
+    track.on_fallback_request = lambda: available[0]
+    track.use_fallback('teto')
+    assert not track.fallback and track.pending_fallback
+    available[0] = True
+    track.retry_pending_fallback(force=True)
+    assert track.fallback and not track.pending_fallback
+    track.stop()
+
+
+def test_incompatible_direct_packets_are_held_while_capacity_is_unavailable():
+    import av
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    buffer = EncodedH264Buffer()
+    async def fallback_recv(): return av.VideoFrame(16, 16, 'yuv420p')
+    track = buffer.make_track(lambda: None, SimpleNamespace(recv=fallback_recv, stop=lambda: None))
+    track.configure_codec(SimpleNamespace(mimeType='video/H264', parameters={'profile-level-id': '42e01f'}))
+    available = [False]
+    track.on_fallback_request = lambda: available[0]
+    buffer.push(b'\x00\x00\x01\x67\x64\x00\x1f\x00\x00\x01\x68\xce\x00\x00\x01\x65\x88')
+    async def scenario():
+        task = asyncio.create_task(track.recv())
+        try:
+            await asyncio.sleep(.15)
+            assert not task.done() and track.pending_fallback and not track.fallback
+            available[0] = True
+            frame = await asyncio.wait_for(task, 2)
+            assert isinstance(frame, av.VideoFrame) and track.fallback
+        finally:
+            if not task.done(): task.cancel()
+            track.stop()
+    asyncio.run(scenario())
+
+
