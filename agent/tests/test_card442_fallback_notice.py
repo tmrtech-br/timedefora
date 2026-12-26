@@ -24,14 +24,13 @@ def test_encoder_reports_only_exhausted_fallback_from_worker(monkeypatch):
     monkeypatch.setattr(PresetH264, '_encode_frame', encode)
     with ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(lambda: list(encoder._encode_frame(SimpleNamespace(width=1, height=1), False)))
-        with pytest.raises(FallbackCapacityError):
-            future.result()
+        assert future.result() == []
     assert notices == ['capacity']
     slots.release()
 
 
 @pytest.mark.asyncio
-async def test_capacity_waits_for_channel_and_ack_before_existing_close():
+async def test_capacity_waits_for_channel_and_ack_without_closing_peer():
     channel = SimpleNamespace(readyState='connecting', send=lambda data: sent.append(data))
     sent = []
     entry = {'control_channel': channel, 'capacity_ack': asyncio.Event()}
@@ -45,17 +44,17 @@ async def test_capacity_waits_for_channel_and_ack_before_existing_close():
     assert any('capacidade_esgotada' in payload for payload in sent)
     entry['capacity_ack'].set()
     await task
-    close.assert_awaited_once()
+    close.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_capacity_does_not_close_replacement_and_times_out():
+async def test_capacity_does_not_close_replacement_or_on_timeout():
     entry = {'capacity_ack': asyncio.Event()}
     close = AsyncMock()
     await notify_fallback_capacity(entry, lambda: False, close, timeout=0.02, interval=0.01)
     close.assert_not_awaited()
     await notify_fallback_capacity(entry, lambda: True, close, timeout=0.02, interval=0.01)
-    close.assert_awaited_once()
+    close.assert_not_awaited()
 
 def test_other_encoder_errors_do_not_report_capacity(monkeypatch):
     encoder = HardwareH264(4000, 'veryfast', 'nvenc')
@@ -86,4 +85,4 @@ async def test_early_ack_is_ignored_until_notice_is_sent():
     assert sent and not close.await_count
     acknowledge_fallback_capacity(entry)
     await task
-    close.assert_awaited_once()
+    close.assert_not_awaited()

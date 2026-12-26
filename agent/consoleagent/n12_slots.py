@@ -4,6 +4,7 @@ Cada 720p60 ocupa dois slots de 720p30. A contagem é apenas por processo:
 ela não detecta uso de NVENC por outros processos.
 """
 import threading
+import weakref
 
 
 class NvencSlots:
@@ -25,13 +26,8 @@ class NvencSlots:
         return NvencSlot(self, cost)
 
     def track_open(self, fps):
-        """Registra o encoder legado sem limitar seu comportamento."""
-        if fps not in (30, 60):
-            raise ValueError('fps deve ser 30 ou 60')
-        cost = 2 if fps == 60 else 1
-        with self._lock:
-            self._used += cost
-        return NvencSlot(self, cost)
+        """Reserva para encoder legado sob o mesmo teto do N12."""
+        return self.try_acquire(fps)
 
     def _release(self, slot):
         with self._lock:
@@ -50,6 +46,15 @@ class NvencSlot:
         self._owner = owner
         self._cost = cost
         self._released = False
+        self._claimant = None
+
+    def claim(self, encoder):
+        with self._owner._lock:
+            current = self._claimant() if self._claimant is not None else None
+            if self._released or (current is not None and current is not encoder):
+                return False
+            self._claimant = weakref.ref(encoder)
+            return True
 
     def release(self):
         self._owner._release(self)

@@ -96,20 +96,25 @@ def test_n12_reserves_before_hardware_open_and_releases_on_error(monkeypatch):
     first.release()
 
 
-def test_legacy_encoder_ignores_n12_capacity_when_flag_off(monkeypatch):
+def test_legacy_encoder_obeys_shared_capacity_when_flag_off(monkeypatch):
+    import pytest
     from consoleagent.video_encoder import HardwareH264
     slots = NvencSlots(capacity=1)
     monkeypatch.setattr('consoleagent.n12_slots.NVENC_SLOTS', slots)
     occupied = slots.try_acquire(30)
     encoder = HardwareH264(6000, None, 'nvenc')
     sentinel = object()
-    monkeypatch.setattr(encoder, '_open_hardware', lambda frame, bitrate: sentinel)
+    opened = []
+    monkeypatch.setattr(encoder, '_open_hardware', lambda frame, bitrate: opened.append(True) or sentinel)
+    with pytest.raises(ValueError, match='esgotada'):
+        encoder._open(None, 1000000)
+    assert not opened and slots.used() == 1
+    occupied.release()
     encoder.codec = encoder._open(None, 1000000)
     assert encoder.codec is sentinel and encoder.hardware == 'nvenc'
-    assert slots.used() == 2
+    assert slots.used() == 1 and opened == [True]
     encoder.reset()
-    assert encoder.codec is None and slots.used() == 1
-    occupied.release()
+    assert encoder.codec is None and slots.used() == 0
 
 
 def test_legacy_encoder_destruction_releases_codec_and_tracking(monkeypatch):

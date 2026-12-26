@@ -63,7 +63,7 @@ def acknowledge_fallback_capacity(entry):
 
 
 async def notify_fallback_capacity(entry, current, close, *, timeout=8, interval=0.25):
-    """Repete o aviso no canal não confiável até o ACK ou o prazo de limpeza."""
+    """Repete o aviso até o ACK ou prazo, sem encerrar o peer."""
     import json
     deadline = asyncio.get_running_loop().time() + timeout
     ack = entry['capacity_ack']
@@ -82,8 +82,7 @@ async def notify_fallback_capacity(entry, current, close, *, timeout=8, interval
             await asyncio.wait_for(ack.wait(), min(interval, remaining))
         except asyncio.TimeoutError:
             pass
-    if current():
-        await close()
+    # A disputa de capacidade não encerra o peer: o encoder tenta novamente.
 
 
 class WebRtcUnavailable(Exception):
@@ -824,11 +823,33 @@ async def n12_control(track, sender, context):
                 for encoder in context.get('encoders', ()):
                     n12_relay_ceiling(encoder, cap)
                 if state.mode == 'passthrough' and proposed.mode == 'nvenc':
-                    track.n12_recovery_ready = False
-                    track.use_fallback('n12_rede')
-                    state = proposed
-                    context['metrics'][reason] += 1
-                    log.info('event=n12.decisao modo=nvenc motivo=%s', reason)
+                    # A leitura da telemetria não reserva o recurso; outra
+                    # sessão pode ter ocupado a última vaga desde a amostra.
+                    slot = NVENC_SLOTS.try_acquire(fps)
+                    if slot is None:
+                        state = replace(state, bad_since=None, good_since=None)
+                        context['metrics']['capacidade_aguardando'] += 1
+                    else:
+                        context['slot'] = slot
+                        if context.get('entry') is not None:
+                            context['entry']['n12_slot'] = slot
+                        for encoder in context.get('encoders', ()):
+                            encoder.n12_preallocated_slot = slot
+                        try:
+                            track.n12_recovery_ready = False
+                            track.use_fallback('n12_rede')
+                        except BaseException:
+                            slot.release()
+                            context['slot'] = None
+                            if context.get('entry') is not None:
+                                context['entry']['n12_slot'] = None
+                            for encoder in context.get('encoders', ()):
+                                if getattr(encoder, 'n12_preallocated_slot', None) is slot:
+                                    encoder.n12_preallocated_slot = None
+                            raise
+                        state = proposed
+                        context['metrics'][reason] += 1
+                        log.info('event=n12.decisao modo=nvenc motivo=%s', reason)
                 elif state.mode == 'nvenc' and proposed.mode == 'passthrough':
                     track.n12_recovery_ready = (context.get('compatible') is True and bool(track.recoverable))
                 else:
@@ -936,6 +957,26 @@ class WebRtcHub:
             if getattr(n12, 'enabled', False) is True:
                 n12_context = await n12_admission(offer, link, n12, host_sample=host_sample)
                 n12_slot = n12_context['slot']
+            software_lease = None
+            if n12_context is not None and n12_context['mode'] == 'software':
+                from .video_encoder import FallbackCapacityError
+                try:
+                    software_lease = self.fallback_slots.reserve()
+                except FallbackCapacityError:
+                    raise N12HostCapacity('Capacidade de vídeo indisponível; tente novamente.') from None
+            legacy_slot = None
+            if (n12_context is None and self.prefer_h264
+                    and self.video_h264_hardware == 'nvenc'
+                    and not self.experimental_h264_passthrough
+                    and getattr(link, 'video_max_width', 0) != 1920):
+                from .n12_slots import NVENC_SLOTS
+                wanted_fps = 60 if getattr(link, 'video_fps', 30) == 60 else 30
+                legacy_slot = NVENC_SLOTS.try_acquire(wanted_fps)
+                if legacy_slot is None and wanted_fps == 60:
+                    legacy_slot = NVENC_SLOTS.try_acquire(30)
+                if legacy_slot is None:
+                    raise N12HostCapacity('Capacidade NVENC indisponível; tente novamente.')
+                n12_slot = legacy_slot
             try:
                 lease = None
                 if self.resource_budget is not None:
@@ -980,6 +1021,10 @@ class WebRtcHub:
                     extra = {'console_name': console_name} if console_name else {}
                     if n12_context is not None:
                         extra['n12_context'] = n12_context
+                    if software_lease is not None:
+                        extra['software_lease'] = software_lease
+                    if legacy_slot is not None:
+                        extra['legacy_slot'] = legacy_slot
                     if lease is not None:
                         extra['resource_lease'] = lease
                     answer_started = True
@@ -999,6 +1044,10 @@ class WebRtcHub:
                     raise
 
             finally:
+                if software_lease is not None and not any(
+                        entry.get('fallback_lease') is software_lease for entry in
+                        [*self.peers.values(), *(e for rows in self._closing.values() for e in rows)]):
+                    software_lease.release()
                 if n12_slot is not None and not any(
                         entry.get('n12_slot') is n12_slot for entry in
                         [*self.peers.values(), *(e for rows in self._closing.values() for e in rows)]):
@@ -1006,7 +1055,7 @@ class WebRtcHub:
 
     @_private_turn_transport
     async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None,
-                      resource_lease=None, n12_context=None) -> tuple[dict, str]:
+                      resource_lease=None, n12_context=None, legacy_slot=None, software_lease=None) -> tuple[dict, str]:
         """link: video_frame() para a imagem e audio_track() do próprio console ou None (sem áudio)."""
         _require()
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
@@ -1034,13 +1083,17 @@ class WebRtcHub:
             def schedule():
                 if self.peers.get(console_id) is not entry or entry.get('capacity_task') is not None:
                     return
+                entry['capacity_ack'].clear()
+                entry['capacity_notice_sent'] = False
                 task = asyncio.create_task(notify_fallback_capacity(
                     entry, lambda: self.peers.get(console_id) is entry,
                     lambda: self.close(console_id, session_id)))
                 entry['capacity_task'] = task
                 def finished(done):
+                    if entry.get('capacity_task') is done:
+                        entry['capacity_task'] = None
                     if not done.cancelled() and done.exception() is not None:
-                        log.error('Falha ao encerrar peer após aviso de capacidade.', exc_info=done.exception())
+                        log.error('Falha no aviso de capacidade.', exc_info=done.exception())
                 task.add_done_callback(finished)
             try:
                 loop.call_soon_threadsafe(schedule)
@@ -1054,6 +1107,12 @@ class WebRtcHub:
             entry['n12_metrics'] = n12_context['metrics']
             entry['n12_encoders'] = []
             n12_context['encoders'] = entry['n12_encoders']
+            n12_context['entry'] = entry
+        if software_lease is not None:
+            entry['fallback_lease'] = software_lease
+        if legacy_slot is not None:
+            entry['n12_slot'] = legacy_slot
+            entry['n12_encoders'] = []
         self.peers[console_id] = entry
         from .video_quality import QualityExperiment
         quality = getattr(link, 'video_quality_experiment', None)
@@ -1283,6 +1342,8 @@ class WebRtcHub:
             entry['loop_delay_probe'] = LoopLagProbe(loop, record_loop_delay).start()
         decoded = make_link_video_track(link, self.max_width, diagnostics=diagnostics,
                                         frame_driven=self.video_frame_driven_enabled)
+        if legacy_slot is not None:
+            decoded.frame_rate = 60 if legacy_slot._cost == 2 else 30
         ps5_1080p = getattr(link, 'video_max_width', 0) == 1920
         ps5_h264 = not generic_quality_fallback and (quality_fallback or (ps5_1080p and (self.prefer_h264 or quality_on)))
         if quality_fallback:
@@ -1367,6 +1428,9 @@ class WebRtcHub:
             if isinstance(encoder, HardwareH264):
                 encoder.fallback_slots = self.fallback_slots
                 encoder.on_fallback_capacity = capacity_from_encoder
+            if legacy_slot is not None and isinstance(encoder, HardwareH264):
+                encoder.n12_preallocated_slot = legacy_slot
+                entry['n12_encoders'].append(encoder)
             if n12_context is not None:
                 entry['n12_encoders'].append(encoder)
                 if n12_context.get('relay_cap_kbps') is not None:
@@ -1377,6 +1441,10 @@ class WebRtcHub:
                 encoder.n12_preallocated_slot = n12_context['slot']
                 if n12_context['mode'] == 'software' and getattr(encoder, 'hardware', None):
                     encoder.hardware = None
+                    encoder._software_fallback = True
+                    if software_lease is not None and software_lease.claim(encoder):
+                        encoder._fallback_slot = True
+                        encoder._fallback_lease = software_lease
                     encoder.profile = {'main': 'Main', 'high': 'High', 'baseline': 'Baseline'}[quality.profile]
                     encoder.level, encoder.preset, encoder.limit_bitrate = '40', 'medium', True
             if quality_on:
@@ -1787,6 +1855,9 @@ class WebRtcHub:
                 stuck_timer = entry.get('stuck_timer')
                 if stuck_timer is not None:
                     stuck_timer.cancel()
+                fallback_lease = entry.get('fallback_lease')
+                if fallback_lease is not None:
+                    fallback_lease.release()
                 n12_slot = entry.get('n12_slot')
                 if n12_slot is not None:
                     n12_slot.release()

@@ -1,0 +1,381 @@
+import asyncio
+from types import SimpleNamespace
+import pytest
+
+
+def test_legacy_full_capacity_preserves_previous_peer(monkeypatch):
+    from consoleagent import n12_slots, webrtc
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    leases = [slots.try_acquire(30) for _ in range(4)]
+    hub = webrtc.WebRtcHub(prefer_h264=True, video_h264_hardware='nvenc')
+    previous = {'session_id': 'old'}
+    hub.peers['console'] = previous
+    async def forbidden(*args, **kwargs):
+        raise AssertionError('não deve substituir o peer')
+    monkeypatch.setattr(hub, '_answer', forbidden)
+    with pytest.raises(webrtc.N12HostCapacity):
+        asyncio.run(hub.answer('console', 'new', {'sdp': '', 'type': 'offer'},
+                               SimpleNamespace(video_fps=30, video_max_width=1280)))
+    assert hub.peers['console'] is previous
+    assert slots.used() == 4
+    for lease in leases:
+        lease.release()
+
+
+def test_legacy_reserves_before_negotiation_and_releases_on_error(monkeypatch):
+    from consoleagent import n12_slots, webrtc
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    hub = webrtc.WebRtcHub(prefer_h264=True, video_h264_hardware='nvenc')
+    async def fail(*args, **kwargs):
+        assert slots.used() == 1
+        assert kwargs['legacy_slot'] is not None
+        raise RuntimeError('failed')
+    async def close(*args):
+        pass
+    monkeypatch.setattr(hub, '_answer', fail)
+    monkeypatch.setattr(hub, 'close', close)
+    with pytest.raises(RuntimeError, match='failed'):
+        asyncio.run(hub.answer('console', 'new', {'sdp': '', 'type': 'offer'},
+                               SimpleNamespace(video_fps=30, video_max_width=1280)))
+    assert slots.used() == 0
+
+
+def test_budget_is_explicitly_process_local():
+    import subprocess
+    import sys
+    from consoleagent import n12_slots
+    slots = n12_slots.NVENC_SLOTS
+    reservations = [slots.try_acquire(30) for _ in range(4)]
+    assert all(reservations)
+    try:
+        child = subprocess.run([sys.executable, '-c',
+            'from consoleagent.n12_slots import NVENC_SLOTS; '
+            'print("available" if NVENC_SLOTS.try_acquire(30) else "full")'],
+            check=True, capture_output=True, text=True, timeout=10)
+        assert child.stdout.strip() == 'available'  # Uma instância por PC é requisito operacional.
+    finally:
+        for reservation in reservations:
+            reservation.release()
+
+
+def test_recreation_keeps_preallocated_slot_until_peer_release(monkeypatch):
+    from consoleagent import n12_slots, video_encoder
+    slots = n12_slots.NvencSlots(capacity=1)
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    reservation = slots.try_acquire(30)
+    encoder = video_encoder.HardwareH264(6000, None, 'nvenc')
+    encoder.n12_preallocated_slot = reservation
+    monkeypatch.setattr(encoder, '_open_hardware', lambda frame, bitrate: object())
+    encoder.codec = encoder._open(None, 1000000)
+    encoder._pending_recreation_reason = 'bitrate'
+    encoder.reset()
+    assert slots.used() == 1
+    assert slots.try_acquire(30) is None
+    encoder.codec = encoder._open(None, 1000000)
+    encoder._pending_recreation_reason = 'bitrate'
+    encoder.reset()
+    assert slots.used() == 1
+    reservation.release()
+    assert slots.used() == 0
+
+
+def test_same_process_hubs_share_reservations_and_defer_fifth(monkeypatch):
+    from consoleagent import n12_slots, webrtc
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    hubs = [webrtc.WebRtcHub(prefer_h264=True, video_h264_hardware='nvenc') for _ in range(2)]
+    async def scenario():
+        ready, release = asyncio.Event(), asyncio.Event()
+        entered = []
+        async def negotiate(*args, **kwargs):
+            entered.append(kwargs['legacy_slot'])
+            if len(entered) == 4:
+                ready.set()
+            await release.wait()
+            return {}, 'ok'
+        for hub in hubs:
+            monkeypatch.setattr(hub, '_answer', negotiate)
+        offer = {'sdp': '', 'type': 'offer'}
+        link = SimpleNamespace(video_fps=30, video_max_width=1280)
+        tasks = [asyncio.create_task(hubs[i % 2].answer(str(i), str(i), offer, link)) for i in range(4)]
+        try:
+            await asyncio.wait_for(ready.wait(), 5)
+            with pytest.raises(webrtc.N12HostCapacity):
+                await hubs[0].answer('fifth', 'fifth', offer, link)
+            assert slots.used() == 4
+        finally:
+            release.set()
+            await asyncio.gather(*tasks)
+        assert slots.used() == 0
+    asyncio.run(scenario())
+
+
+def test_n12_does_not_switch_if_reservation_races(monkeypatch):
+    from collections import Counter, deque
+    import threading
+    from consoleagent import n12_slots, webrtc
+    from consoleagent.config import N12Config
+    clock = [10.0]
+    class Slots:
+        def used(self): return 0
+        def try_acquire(self, fps): return None
+    class Track:
+        readyState = 'live'
+        fallback = False
+        recoverable = True
+        n12_recovery_ready = False
+        last_change = None
+        n8_remb_enabled = False
+        _state_lock = threading.RLock()
+        bandwidth_samples = deque()
+        def use_fallback(self, reason):
+            raise AssertionError('troca sem reserva')
+    track = Track()
+    candidate = SimpleNamespace(type='relay')
+    pair = SimpleNamespace(local_candidate=SimpleNamespace(type='host'), remote_candidate=candidate)
+    ice = SimpleNamespace(_connection=SimpleNamespace(_nominated={1: pair}))
+    sender = SimpleNamespace(transport=SimpleNamespace(transport=ice), _RTCRtpSender__rtt=0.05)
+    context = {'config': N12Config(enabled=True, n12_relay_cap=True), 'fps': 30,
+               'compatible': True, 'metrics': Counter(), 'encoders': []}
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', Slots())
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    async def sample(*args): return {'nvenc_pct': 10}
+    async def tick(seconds):
+        clock[0] += seconds
+        if clock[0] >= 23: track.readyState = 'ended'
+    monkeypatch.setattr(webrtc.asyncio, 'to_thread', sample)
+    monkeypatch.setattr(webrtc.asyncio, 'sleep', tick)
+    asyncio.run(webrtc.n12_control(track, sender, context))
+    assert not track.fallback
+    assert context['metrics']['capacidade_aguardando'] >= 1
+
+
+def test_n12_switch_reserves_before_track_transition(monkeypatch):
+    from collections import Counter, deque
+    import threading
+    from consoleagent import n12_slots, webrtc
+    from consoleagent.config import N12Config
+    slots = n12_slots.NvencSlots()
+    encoder = SimpleNamespace(max_bitrate=8_000_000, session_ceiling=8_000_000, target_bitrate=6_000_000)
+    clock = [10.0]
+    class Track:
+        readyState = 'live'
+        fallback = False
+        recoverable = True
+        n12_recovery_ready = False
+        last_change = None
+        n8_remb_enabled = False
+        _state_lock = threading.RLock()
+        bandwidth_samples = deque()
+        def use_fallback(self, reason):
+            assert slots.used() == 1
+            assert encoder.n12_preallocated_slot is not None
+            self.fallback = True
+            self.last_change = clock[0]
+    track = Track()
+    pair = SimpleNamespace(local_candidate=SimpleNamespace(type='host'), remote_candidate=SimpleNamespace(type='relay'))
+    ice = SimpleNamespace(_connection=SimpleNamespace(_nominated={1: pair}))
+    sender = SimpleNamespace(transport=SimpleNamespace(transport=ice), _RTCRtpSender__rtt=0.05)
+    context = {'config': N12Config(enabled=True, n12_relay_cap=True), 'fps': 30,
+               'compatible': True, 'metrics': Counter(), 'encoders': [encoder], 'entry': {}}
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    monkeypatch.setattr(webrtc, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    async def sample(*args): return {'nvenc_pct': 10}
+    async def tick(seconds):
+        clock[0] += seconds
+        if clock[0] >= 23: track.readyState = 'ended'
+    monkeypatch.setattr(webrtc.asyncio, 'to_thread', sample)
+    monkeypatch.setattr(webrtc.asyncio, 'sleep', tick)
+    asyncio.run(webrtc.n12_control(track, sender, context))
+    assert track.fallback and context['entry']['n12_slot'] is context['slot']
+    context['slot'].release()
+    assert slots.used() == 0
+
+
+@pytest.mark.parametrize('direct_first', [True, False])
+def test_five_mixed_direct_and_four_encodes(monkeypatch, direct_first):
+    from consoleagent import n12_policy, n12_slots, webrtc
+    from consoleagent.config import N12Config
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    monkeypatch.setattr(n12_policy, 'source_compatible', lambda *args: True)
+    monkeypatch.setattr(n12_policy, 'source_profile_name', lambda *args: 'main')
+    monkeypatch.setattr(n12_policy, 'h264_decision_details', lambda *args: (None, None, []))
+    link = SimpleNamespace(video_fps=30, receiver=SimpleNamespace(encoded=object(), _session=SimpleNamespace(codec='h264')))
+    sample = (10, {'nvenc_pct': 10}, webrtc.time.monotonic())
+    async def direct():
+        return await webrtc.n12_admission({'sdp': ''}, link, N12Config(enabled=True), host_sample=sample)
+    context = asyncio.run(direct()) if direct_first else None
+    leases = [slots.try_acquire(30) for _ in range(4)]
+    if not direct_first:
+        context = asyncio.run(direct())
+    assert all(leases) and context['mode'] == 'passthrough' and context['slot'] is None
+    assert slots.used() == 4 and slots.try_acquire(30) is None
+    for lease in leases:
+        lease.release()
+    assert slots.used() == 0
+
+
+def test_fallback_recovers_after_capacity_without_busy_retry(monkeypatch):
+    from consoleagent import video_encoder as ve
+    slots = ve.FallbackSlots(1)
+    slots.acquire()
+    encoder = ve.HardwareH264(4000, 'veryfast', 'nvenc')
+    encoder.fallback_slots = slots
+    clock = [100.0]
+    attempts = []
+    monkeypatch.setattr(ve.time, 'monotonic', lambda: clock[0])
+    def encode(self, frame, force):
+        if self.hardware:
+            raise ValueError('hardware')
+        attempts.append(clock[0])
+        self.codec = self._open(frame, 1000)
+        yield b'frame'
+    monkeypatch.setattr(ve.PresetH264, '_encode_frame', encode)
+    monkeypatch.setattr(ve.PresetH264, '_open', lambda *args: object())
+    frame = SimpleNamespace(width=1280, height=720)
+    assert list(encoder._encode_frame(frame, False)) == []
+    assert slots.used == 1
+    assert list(encoder._encode_frame(frame, False)) == []
+    assert attempts == [100.0]
+    slots.release()
+    clock[0] += 1.0
+    assert list(encoder._encode_frame(frame, False)) == [b'frame']
+    assert slots.used == 1 and len(attempts) == 2
+    encoder.close_fallback()
+    assert slots.used == 0
+
+
+def test_fallback_cancellation_does_not_reactivate(monkeypatch):
+    from consoleagent import video_encoder as ve
+    slots = ve.FallbackSlots(1)
+    slots.acquire()
+    encoder = ve.HardwareH264(4000, 'veryfast', 'nvenc')
+    encoder.fallback_slots = slots
+    attempts = []
+    clock = [100.0]
+    monkeypatch.setattr(ve.time, 'monotonic', lambda: clock[0])
+    def encode(self, frame, force):
+        attempts.append(self.hardware)
+        if self.hardware:
+            raise ValueError('hardware')
+        self.codec = self._open(frame, 1000)
+        yield b'frame'
+    monkeypatch.setattr(ve.PresetH264, '_encode_frame', encode)
+    monkeypatch.setattr(ve.PresetH264, '_open', lambda *args: object())
+    frame = SimpleNamespace(width=1280, height=720)
+    assert list(encoder._encode_frame(frame, False)) == []
+    encoder.close_fallback()
+    slots.release()
+    clock[0] += 2
+    assert list(encoder._encode_frame(frame, False)) == []
+    assert slots.used == 0 and len(attempts) == 2
+
+
+def test_legacy_sixty_uses_extra_point_only_when_available(monkeypatch):
+    from consoleagent import n12_slots, webrtc
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    hub = webrtc.WebRtcHub(prefer_h264=True, video_h264_hardware='nvenc')
+    costs = []
+    async def negotiate(*args, **kwargs):
+        costs.append(kwargs['legacy_slot']._cost)
+        return {}, 'ok'
+    monkeypatch.setattr(hub, '_answer', negotiate)
+    offer = {'sdp': '', 'type': 'offer'}
+    link = SimpleNamespace(video_fps=60, video_max_width=1280)
+    asyncio.run(hub.answer('first', 'first', offer, link))
+    held = [slots.try_acquire(30) for _ in range(3)]
+    asyncio.run(hub.answer('second', 'second', offer, link))
+    assert costs == [2, 1] and slots.used() == 3
+    for item in held: item.release()
+    assert slots.used() == 0
+
+
+def test_n12_software_capacity_is_reserved_before_replacing_peer(monkeypatch):
+    from collections import Counter
+    from consoleagent import n12_policy, webrtc
+    from consoleagent.config import N12Config
+    config = N12Config(enabled=True)
+    hub = webrtc.WebRtcHub(video_h264_fallback_limit=1)
+    previous = {'session_id': 'old'}
+    hub.peers['console'] = previous
+    hub.fallback_slots.acquire()
+    monkeypatch.setattr(n12_policy, 'offer_has_h264', lambda sdp: True)
+    monkeypatch.setattr(n12_policy, 'offer_has_supported_h264', lambda sdp: True)
+    async def sample(): return (10, {'nvenc_pct': 90}, 0)
+    async def admission(*args, **kwargs):
+        return {'mode': 'software', 'slot': None, 'config': config, 'fps': 30,
+                'profile': 'main', 'compatible': False, 'metrics': Counter()}
+    async def forbidden(*args, **kwargs): raise AssertionError('peer substituído sem vaga')
+    monkeypatch.setattr(webrtc, 'n12_host_sample', sample)
+    monkeypatch.setattr(webrtc, 'n12_admission', admission)
+    monkeypatch.setattr(hub, '_answer', forbidden)
+    with pytest.raises(webrtc.N12HostCapacity):
+        asyncio.run(hub.answer('console', 'new', {'sdp': 'offer', 'type': 'offer'},
+                               SimpleNamespace(n12_auto_video=config)))
+    assert hub.peers['console'] is previous and hub.fallback_slots.used == 1
+    hub.fallback_slots.release()
+
+
+def test_software_lease_is_idempotent_and_released_on_negotiation_error(monkeypatch):
+    from collections import Counter
+    from consoleagent import n12_policy, webrtc
+    from consoleagent.config import N12Config
+    config = N12Config(enabled=True)
+    hub = webrtc.WebRtcHub(video_h264_fallback_limit=1)
+    monkeypatch.setattr(n12_policy, 'offer_has_h264', lambda sdp: True)
+    monkeypatch.setattr(n12_policy, 'offer_has_supported_h264', lambda sdp: True)
+    async def sample(): return (10, {'nvenc_pct': 90}, 0)
+    async def admission(*args, **kwargs):
+        return {'mode': 'software', 'slot': None, 'config': config, 'fps': 30,
+                'profile': 'main', 'compatible': False, 'metrics': Counter()}
+    async def failure(*args, **kwargs):
+        assert hub.fallback_slots.used == 1
+        lease = kwargs['software_lease']
+        lease.release()
+        lease.release()
+        raise RuntimeError('falha simulada')
+    async def close(*args): pass
+    monkeypatch.setattr(webrtc, 'n12_host_sample', sample)
+    monkeypatch.setattr(webrtc, 'n12_admission', admission)
+    monkeypatch.setattr(hub, '_answer', failure)
+    monkeypatch.setattr(hub, 'close', close)
+    with pytest.raises(RuntimeError, match='falha simulada'):
+        asyncio.run(hub.answer('console', 'new', {'sdp': 'offer', 'type': 'offer'},
+                               SimpleNamespace(n12_auto_video=config)))
+    assert hub.fallback_slots.used == 0
+
+
+def test_preallocated_slot_cannot_open_two_encoders(monkeypatch):
+    from consoleagent import n12_slots, video_encoder
+    slots = n12_slots.NvencSlots(capacity=1)
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    lease = slots.try_acquire(30)
+    first = video_encoder.HardwareH264(6000, None, 'nvenc')
+    second = video_encoder.HardwareH264(6000, None, 'nvenc')
+    first.n12_preallocated_slot = second.n12_preallocated_slot = lease
+    opened = []
+    monkeypatch.setattr(video_encoder.HardwareH264, '_open_hardware', lambda self, *args: opened.append(self) or object())
+    first.codec = first._open(None, 1000000)
+    with pytest.raises(ValueError, match='esgotada'):
+        second._open(None, 1000000)
+    assert opened == [first] and slots.used() == 1
+    first.close_fallback()
+    assert slots.used() == 0
+
+
+def test_software_lease_cannot_be_shared_by_two_encoders():
+    from consoleagent.video_encoder import FallbackSlots, HardwareH264
+    slots = FallbackSlots(1)
+    lease = slots.reserve()
+    first = HardwareH264(4000, None, 'nvenc')
+    second = HardwareH264(4000, None, 'nvenc')
+    assert lease.claim(first)
+    assert lease.claim(first)
+    assert not lease.claim(second)
+    lease.release()
+    lease.release()
+    assert slots.used == 0
