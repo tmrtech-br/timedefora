@@ -1005,6 +1005,23 @@ class WebRtcHub:
             self.capacity_outages.end(session_id)
         return result
 
+    def _make_room(self):
+        """Placa lotada: uma sessão a 60 passa a 30 antes de alguém ficar sem vídeo (60 é só sobra)."""
+        from .n12_slots import NVENC_SLOTS
+        if NVENC_SLOTS.has_free():
+            return False
+        for entry in list(self.peers.values()):
+            slot, output = entry.get('n12_slot'), entry.get('fps_output')
+            if slot is None or output is None or slot.released or slot.cost < 2:
+                continue
+            output['track'].frame_rate = 30
+            if output.get('n12') is not None:
+                output['n12']['fps'] = 30
+            slot.resize(30)
+            log.info('event=fps.adapt fps=30 motivo=lotacao')
+            return True
+        return False
+
     def _capacity_free(self):
         from .n12_slots import NVENC_SLOTS
         return NVENC_SLOTS.has_free()
@@ -1052,8 +1069,18 @@ class WebRtcHub:
             n12_context = None
             n12_slot = None
             if getattr(n12, 'enabled', False) is True:
-                n12_context = await n12_admission(offer, link, n12, host_sample=host_sample,
-                                                  allow_60=self.video_60fps_enabled)
+                async def admit_n12():
+                    return await n12_admission(offer, link, n12, host_sample=host_sample,
+                                               allow_60=self.video_60fps_enabled)
+                try:
+                    n12_context = await admit_n12()
+                except N12HostCapacity:
+                    if not self._make_room():
+                        raise
+                    n12_context = await admit_n12()
+                else:
+                    if n12_context['mode'] == 'software' and self._make_room():
+                        n12_context = await admit_n12()
                 n12_slot = n12_context['slot']
             software_lease = None
             if n12_context is not None and n12_context.get('mode') == 'software':
@@ -1084,7 +1111,10 @@ class WebRtcHub:
                         e.get('n12_slot') is not None and not e['n12_slot']._released for e in
                         [self.peers.get(console_id) or {}, *self._closing.get(console_id, [])])
                     if not reuse_own_slot:
-                        raise N12HostCapacity('Capacidade NVENC indisponível; tente novamente.')
+                        if self._make_room():
+                            legacy_slot = NVENC_SLOTS.try_acquire(30)
+                        if legacy_slot is None:
+                            raise N12HostCapacity('Capacidade NVENC indisponível; tente novamente.')
                 n12_slot = legacy_slot
             try:
                 lease = None
@@ -1198,6 +1228,7 @@ class WebRtcHub:
         def capacity_from_encoder():
             self._video_blocked(entry, True)
             def schedule():
+                self._make_room()  # o encoder tenta de novo sozinho e acha o ponto devolvido
                 if self.peers.get(console_id) is not entry or entry.get('capacity_task') is not None:
                     return
                 entry['capacity_ack'].clear()
@@ -1505,6 +1536,11 @@ class WebRtcHub:
                     fps = n12_context['fps']
                     slot = NVENC_SLOTS.try_acquire(fps)
                     if slot is None and fps == 60:
+                        slot = NVENC_SLOTS.try_acquire(30)
+                        if slot is not None:
+                            n12_context['fps'] = 30
+                            decoded.frame_rate = min(decoded.frame_rate, 30)
+                    if slot is None and self._make_room():
                         slot = NVENC_SLOTS.try_acquire(30)
                         if slot is not None:
                             n12_context['fps'] = 30

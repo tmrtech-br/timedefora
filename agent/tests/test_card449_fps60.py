@@ -113,7 +113,8 @@ def test_server_applies_panel_value_from_authenticated_requests(body, expected):
     assert len(calls) == 1  # backend antigo: nada muda
 
 
-async def _n12_session(monkeypatch, panel=True):
+async def _n12_session(monkeypatch, panel=True, *, sps=b'\x00\x00\x00\x01\x67\x4d\x40\x1f', cpu=10,
+                       before_answer=None):
     """Negociação N12 real (PS5 padrão), sem rede nem placa."""
     from unittest.mock import AsyncMock
     import av
@@ -128,10 +129,11 @@ async def _n12_session(monkeypatch, panel=True):
     monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
     monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', AsyncMock())
     monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', AsyncMock())
-    monkeypatch.setattr(webrtc, '_n12_cpu_sample', lambda: (10, webrtc.time.monotonic()))
+    monkeypatch.setattr(webrtc, '_n12_cpu_sample', lambda: (cpu, webrtc.time.monotonic()))
     monkeypatch.setattr(video_quality, 'sample_gpu', lambda: {'nvenc_pct': 10})
     buffer = EncodedH264Buffer()
-    buffer._parameters[7] = b'\x00\x00\x00\x01\x67\x4d\x40\x1f'
+    if sps:
+        buffer._parameters[7] = sps
     frame = av.VideoFrame(16, 16, 'yuv420p')
     link = SimpleNamespace(running=True, video_fps=60, video_max_width=1280, video_frame=lambda: frame,
                            receiver=SimpleNamespace(encoded=buffer, _session=SimpleNamespace(codec='h264')),
@@ -144,6 +146,8 @@ async def _n12_session(monkeypatch, panel=True):
     offer = SessionDescription.parse((await browser.createOffer()).sdp)
     offer.media[0].rtp.codecs = [main_codec()]
     offer.media[0].fmt = [110]
+    if before_answer:
+        before_answer(hub, slots)
     await hub.answer('console', 'sid-000001', {'type': 'offer', 'sdp': str(offer)}, link)
     entry = hub.peers['console']
 
@@ -187,6 +191,74 @@ def test_panel_off_on_n12_session_reserves_only_the_30_fps_point(monkeypatch, to
             hub.set_video_60fps(True)  # religado com sobra: volta a 60
             assert (track.frame_rate, slots.used()) == (60, 2)
         finally:
+            await close()
+
+    asyncio.run(run())
+
+
+def _sixty_peer(hub, slots, console):
+    """Outra sessão no ar a 60 FPS, ocupando dois pontos."""
+    track = SimpleNamespace(frame_rate=60)
+    hub.peers[console] = {'session_id': console, 'n12_slot': slots.try_acquire(60),
+                          'fps_output': {'track': track, 'can60': True, 'controller': None, 'n12': None}}
+    return track
+
+
+def test_full_card_lowers_60_sessions_to_30_before_refusing(monkeypatch):
+    from consoleagent import webrtc
+    hub, slots, _ = _hub_and_slots(monkeypatch)
+    hub.set_video_60fps(True)
+
+    async def negotiate(console_id, *args, **kwargs):
+        rate = 60 if kwargs['legacy_slot']._cost == 2 else 30
+        hub.peers[console_id] = {'session_id': console_id, 'n12_slot': kwargs['legacy_slot'],
+                                 'fps_output': {'track': SimpleNamespace(frame_rate=rate), 'can60': True,
+                                                'controller': None, 'n12': None}}
+        return {}, 'ok'
+
+    monkeypatch.setattr(hub, '_answer', negotiate)
+    for console in ('c1', 'c2', 'c3', 'c4'):
+        asyncio.run(hub.answer(console, console, {'type': 'offer'}, SimpleNamespace(video_fps=60)))
+    assert slots.used() == 4
+    assert [hub.peers[c]['fps_output']['track'].frame_rate for c in ('c1', 'c2', 'c3', 'c4')] == [30] * 4
+    with pytest.raises(webrtc.N12HostCapacity):  # sem ninguém a 60 para rebaixar, recusa como antes
+        asyncio.run(hub.answer('c5', 'c5', {'type': 'offer'}, SimpleNamespace(video_fps=60)))
+    hub.set_video_60fps(True)  # sem sobra de verdade ninguém volta a 60
+    assert slots.used() == 4
+    assert [e['fps_output']['track'].frame_rate for e in hub.peers.values()] == [30] * 4
+
+
+def test_direct_fallback_on_full_card_lowers_a_60_session(monkeypatch):
+    async def run():
+        hub, slots, entry, close = await _n12_session(monkeypatch)
+        try:
+            first, second = _sixty_peer(hub, slots, 'b'), _sixty_peer(hub, slots, 'c')
+            entry['video'].use_fallback('codec_incompativel', block_direct=True)
+            assert entry['video'].fallback and slots.used() == 4
+            assert sorted((first.frame_rate, second.frame_rate)) == [30, 60]
+            assert not entry.get('capacity_blocked')
+        finally:
+            for console in ('b', 'c'):
+                hub.peers.pop(console, None)
+            await close()
+
+    asyncio.run(run())
+
+
+def test_incompatible_n12_entry_on_full_card_lowers_a_60_session(monkeypatch):
+    async def run():
+        others = {}
+
+        def fill(hub, slots):
+            others.update({c: _sixty_peer(hub, slots, c) for c in ('b', 'c')})
+
+        hub, slots, entry, close = await _n12_session(monkeypatch, sps=None, cpu=95, before_answer=fill)
+        try:
+            assert entry['n12_slot'] is not None and slots.used() == 4
+            assert sorted(t.frame_rate for t in others.values()) == [30, 60]
+        finally:
+            for console in ('b', 'c'):
+                hub.peers.pop(console, None)
             await close()
 
     asyncio.run(run())
