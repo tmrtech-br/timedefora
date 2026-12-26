@@ -1122,6 +1122,29 @@ class WebRtcHub:
                         if legacy_slot is None:
                             raise N12HostCapacity('Capacidade NVENC indisponível; tente novamente.')
                 n12_slot = legacy_slot
+            # AUD-021: quem já nasce codificando em software (PS5 1080p, VP8, H.264 sem placa) ocupa uma das
+            # mesmas vagas do fallback libx264. Repasse direto não codifica: não reserva.
+            born_software = reuse_software_slot = False
+            quality_on = getattr(quality, 'enabled', False) is True
+            passthrough = hasattr(link, 'encoded_video_track') and (
+                quality.mode == 'passthrough' if quality_on else
+                self.experimental_h264_passthrough
+                and not (self.prefer_h264 and getattr(link, 'video_max_width', 0) == 1920))
+            hardware_path = h264_possible and (quality_nvenc or (
+                self.prefer_h264 and self.video_h264_hardware in ('nvenc', 'qsv')
+                and getattr(link, 'video_max_width', 0) != 1920))
+            if n12_context is None and not passthrough and not hardware_path:
+                from .video_encoder import FallbackCapacityError
+                born_software = True
+                try:
+                    software_lease = self.fallback_slots.reserve()
+                except FallbackCapacityError:
+                    # Reconexão do mesmo console aproveita a vaga da conexão que será substituída.
+                    reuse_software_slot = console_id not in stuck and any(
+                        e.get('fallback_lease') is not None and not e['fallback_lease'].released for e in
+                        [self.peers.get(console_id) or {}, *self._closing.get(console_id, [])])
+                    if not reuse_software_slot:
+                        raise N12HostCapacity('Capacidade de vídeo indisponível; tente novamente.') from None
             try:
                 lease = None
                 if self.resource_budget is not None:
@@ -1170,11 +1193,19 @@ class WebRtcHub:
                         if legacy_slot is None:
                             raise N12HostCapacity('Capacidade NVENC indisponível; tente novamente.')
                         n12_slot = legacy_slot
+                    if reuse_software_slot:
+                        await self.confirm_closed(console_id)
+                        try:
+                            software_lease = self.fallback_slots.reserve()
+                        except FallbackCapacityError:
+                            raise N12HostCapacity('Capacidade de vídeo indisponível; tente novamente.') from None
                     extra = {'console_name': console_name} if console_name else {}
                     if n12_context is not None:
                         extra['n12_context'] = n12_context
                     if software_lease is not None:
                         extra['software_lease'] = software_lease
+                        if born_software:
+                            extra['born_software'] = True
                     if legacy_slot is not None:
                         extra['legacy_slot'] = legacy_slot
                     if lease is not None:
@@ -1207,7 +1238,8 @@ class WebRtcHub:
 
     @_private_turn_transport
     async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None,
-                      resource_lease=None, n12_context=None, legacy_slot=None, software_lease=None) -> tuple[dict, str]:
+                      resource_lease=None, n12_context=None, legacy_slot=None, software_lease=None,
+                      born_software=False) -> tuple[dict, str]:
         """link: video_frame() para a imagem e audio_track() do próprio console ou None (sem áudio)."""
         _require()
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
@@ -1786,6 +1818,10 @@ class WebRtcHub:
             legacy_slot.release()
             entry['n12_slot'] = None
             legacy_slot = None
+        if (born_software and not ps5_h264 and mobile_capacity is None and self.video_h264_hardware in ('nvenc', 'qsv')
+                and video.rtp.codecs and video.rtp.codecs[0].mimeType.lower() == 'video/h264'):
+            software_lease.release()  # negociou H.264 com a placa: a vaga de software fica livre
+            entry.pop('fallback_lease', None)
         if self.video_diagnostics_enabled:
             from .media_telemetry import log_offer_codecs
             log_offer_codecs('resposta', answer.sdp, offer.get('device_family'))
