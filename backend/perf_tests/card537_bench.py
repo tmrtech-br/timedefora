@@ -109,6 +109,27 @@ def drain(path: str) -> float:
     return cold
 
 
+def measure_cold(path: str, concurrency: int, rounds: int, idle: float) -> dict:
+    """Cache frio: fica `idle` s parado (acima de 2x o TTL) e dispara `concurrency` pedidos juntos, `rounds` vezes."""
+    async def burst():
+        limits = httpx.Limits(max_connections=concurrency)
+        async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{API_PORT}', timeout=60, limits=limits) as client:
+            async def one():
+                began = time.perf_counter()
+                ok = (await client.get(path)).status_code == 200
+                return (time.perf_counter() - began) * 1000, ok
+            return await asyncio.gather(*(one() for _ in range(concurrency)))
+
+    times, errors = [], 0
+    for _ in range(rounds):
+        time.sleep(idle)
+        for elapsed, ok in asyncio.run(burst()):
+            times.append(elapsed)
+            errors += not ok
+    return {'path': path, 'concurrency': concurrency, 'cache': 'frio', 'requests': len(times), 'errors': errors,
+            'p50': round(pct(times, 50)), 'p95': round(pct(times, 95))}
+
+
 def measure(path: str, concurrency: int, seconds: float) -> dict:
     cold = drain(path)
     times, errors, total = asyncio.run(_load(path, concurrency, seconds))
@@ -127,7 +148,12 @@ def main() -> None:
     parser.add_argument('--backend', type=Path, default=BACKEND, help='pasta backend a medir (ex.: cópia da main)')
     parser.add_argument('--normal-priority', action='store_true', help='somente com o PC sem sessão de jogo')
     parser.add_argument('--paths', default=','.join(PATHS))
+    parser.add_argument('--port-base', type=int, default=55537, help='PG; proxy = +1; API = base % 10000 + 3000')
+    parser.add_argument('--cold-rounds', type=int, default=0, help='mede também com cache frio (N rodadas por degrau)')
+    parser.add_argument('--cold-idle', type=float, default=21)
     args = parser.parse_args()
+    global PG_PORT, PROXY_PORT, API_PORT
+    PG_PORT, PROXY_PORT, API_PORT = args.port_base, args.port_base + 1, args.port_base % 10000 + 3000
     backend = args.backend.resolve()
     priority = 0 if args.normal_priority else LOW
     pg_bin = Path(os.environ['PG_BIN'])
@@ -175,6 +201,9 @@ def main() -> None:
                 for level in (int(x) for x in args.levels.split(',')):
                     results.append(measure(path, level, args.seconds))
                     print(args.label, results[-1], flush=True)
+                    if args.cold_rounds:
+                        results.append(measure_cold(path, level, args.cold_rounds, args.cold_idle))
+                        print(args.label, results[-1], flush=True)
             Path(args.out).parent.mkdir(parents=True, exist_ok=True)
             Path(args.out).write_text(json.dumps({'label': args.label, 'delay_ms': args.delay_ms,
                                                   'results': results}, indent=1), encoding='utf-8')

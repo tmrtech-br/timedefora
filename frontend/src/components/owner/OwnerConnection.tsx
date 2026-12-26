@@ -6,7 +6,7 @@ import { useFeaturesState } from '@/lib/features';
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, CheckCircle2, Wifi } from 'lucide-react';
 import { Alert, Field } from '@/components/ui';
-import { put } from '@/lib/api';
+import { post, put } from '@/lib/api';
 import { ps5DeviceSupportHint } from '@/lib/ps5SelectionErrors';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
@@ -165,6 +165,10 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
     delete (payload as Record<string, unknown>).codec;
     try {
       await put(`/owner/consoles/${c.id}/connection-settings`, payload);
+      // Card 525: salvou sem o vínculo Cloud (consulta falhou ou não casou na hora): o servidor tenta completar.
+      if (c.platform_code === 'PS5' && needsOption && !('ps5_cloud_option_id' in payload)) {
+        await post(`/owner/consoles/${c.id}/ps5-cloud-sync`).catch(() => undefined);
+      }
     } catch (error) {
       setDeviceCode(String((error as { code?: unknown })?.code ?? ''));
       if (needsOption) selectOption('');
