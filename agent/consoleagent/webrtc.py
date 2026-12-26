@@ -1030,6 +1030,8 @@ class WebRtcHub:
 
     def _video_blocked(self, entry, blocked):
         """A conexão viva passou a ficar (ou deixou de ficar) sem imagem por falta de vaga."""
+        if not any(current is entry for current in self.peers.values()):
+            return  # aviso atrasado de conexão já fechada: reabriria um episódio que ninguém fecha
         entry['capacity_blocked'] = blocked
         entry['video_restored'] = lambda: self._video_blocked(entry, False)
         if blocked:
@@ -1231,8 +1233,10 @@ class WebRtcHub:
         def capacity_from_encoder():
             self._video_blocked(entry, True)
             def schedule():
+                if self.peers.get(console_id) is not entry:
+                    return
                 self._make_room()  # o encoder tenta de novo sozinho e acha o ponto devolvido
-                if self.peers.get(console_id) is not entry or entry.get('capacity_task') is not None:
+                if entry.get('capacity_task') is not None:
                     return
                 entry['capacity_ack'].clear()
                 entry['capacity_notice_sent'] = False

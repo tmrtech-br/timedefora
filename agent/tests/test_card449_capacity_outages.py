@@ -115,3 +115,12 @@ def test_direct_video_coming_back_closes_the_open_episode():
     webrtc.release_for_direct(entry, SimpleNamespace(fallback=False))
     assert hub.capacity_outages.report('sid-000002')[0]['ended_seconds_ago'] is not None
     assert not entry['capacity_blocked']
+
+
+def test_late_notice_from_a_closed_connection_is_ignored():
+    from consoleagent import webrtc
+    hub = webrtc.WebRtcHub()
+    old = {'session_id': 'sid-000003'}
+    hub.peers['c'] = {'session_id': 'sid-000003'}  # a conexão atual já é outra
+    hub._video_blocked(old, True)
+    assert hub.capacity_outages.report('sid-000003') == []
