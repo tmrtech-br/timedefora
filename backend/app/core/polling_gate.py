@@ -4,7 +4,8 @@ O excedente espera AQUI, no loop de eventos: sem segurar conexão nem thread. As
 sessões ativas (a cada 10 s, vale 60 s) e as demais rotas não entram numa fila atrás de centenas de telas.
 
 A vez tem prazo: quem não a consegue a tempo é descartado sem executar, para o servidor não gastar vaga respondendo
-a tela que já desistiu. A sala de espera (tela com prazo de preparo) passa à frente de "Minhas filas".
+a tela que já desistiu. A sala de espera (tela com prazo de preparo) passa à frente de "Minhas filas", mas não toma
+tudo: havendo "Minhas filas" esperando, a sala segura no máximo todas as vagas menos uma.
 """
 import asyncio
 import os
@@ -20,10 +21,12 @@ _PATHS = re.compile(r'^/(?:me/queues|reservations/[^/]+/(waiting-room))$')
 
 
 class Gate:
-    """Semáforo com duas filas de espera; a prioritária é sempre atendida antes. Usado só no loop de eventos."""
+    """Semáforo com duas filas de espera. A prioritária passa à frente, e a normal tem uma vaga garantida enquanto
+    houver quem espere nela (com uma vaga só, as duas se revezam). Usado só no loop de eventos."""
 
     def __init__(self, size: int):
-        self._free = size
+        self._size = self._free = size
+        self._urgent_running = 0
         self._urgent: deque[asyncio.Future] = deque()
         self._normal: deque[asyncio.Future] = deque()
 
@@ -31,6 +34,7 @@ class Gate:
         """True quando ganhou uma vaga (devolver com release); False se o prazo venceu."""
         if self._free > 0:  # só sobra vaga quando ninguém está esperando
             self._free -= 1
+            self._urgent_running += urgent
             return True
         queue = self._urgent if urgent else self._normal
         turn = asyncio.get_running_loop().create_future()
@@ -39,7 +43,7 @@ class Gate:
             await asyncio.wait((turn,), timeout=timeout)
         except asyncio.CancelledError:
             if turn.done():  # ganhou a vaga e foi cancelado em seguida: passa adiante
-                self.release()
+                self.release(urgent)
             else:
                 queue.remove(turn)
             raise
@@ -48,12 +52,18 @@ class Gate:
         queue.remove(turn)
         return False
 
-    def release(self) -> None:
-        for queue in (self._urgent, self._normal):
-            if queue:
-                queue.popleft().set_result(None)
-                return
-        self._free += 1
+    def release(self, urgent: bool) -> None:
+        """Devolve a vaga de um pedido do tipo `urgent`, entregando-a a quem espera."""
+        self._urgent_running -= urgent
+        if self._urgent and self._normal:
+            next_urgent = not urgent if self._size == 1 else self._urgent_running < self._size - 1
+        elif self._urgent or self._normal:
+            next_urgent = bool(self._urgent)
+        else:
+            self._free += 1
+            return
+        self._urgent_running += next_urgent
+        (self._urgent if next_urgent else self._normal).popleft().set_result(None)
 
 
 _gates: 'weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, Gate]]' = weakref.WeakKeyDictionary()
