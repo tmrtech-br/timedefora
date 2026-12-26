@@ -12,6 +12,9 @@ import threading
 log = logging.getLogger('consoleagent')
 
 CLOSE_SECONDS = 5
+# Card 449: na queda de rede a vaga de vídeo volta em até 20 s (padrão do aioice: ~35 s).
+CONSENT_INTERVAL = 4
+CONSENT_FAILURES = 3
 _install_lock = threading.Lock()
 
 
@@ -36,9 +39,12 @@ async def _bounded_close(self):
 def ensure_bounded_close():
     """Instala uma única vez."""
     import aioice
+    import aioice.ice
     from aioice.ice import StunProtocol
 
     if aioice.__version__ != '0.15.1':
         raise RuntimeError('Limite de fechamento ICE exige aioice 0.15.1.')
     with _install_lock:
         StunProtocol.close = _bounded_close
+        aioice.ice.CONSENT_INTERVAL = CONSENT_INTERVAL
+        aioice.ice.CONSENT_FAILURES = CONSENT_FAILURES

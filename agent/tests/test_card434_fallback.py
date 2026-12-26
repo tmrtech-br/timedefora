@@ -71,8 +71,8 @@ def test_hardware_failure_reserves_before_software_open(monkeypatch):
     assert slots.used == 1
     other = HardwareH264(4000, 'veryfast', 'nvenc')
     other.fallback_slots = slots
-    with pytest.raises(RuntimeError, match='Capacidade de fallback'):
-        list(other._encode_frame(frame, False))
+    assert list(other._encode_frame(frame, False)) == []
+    assert slots.used == 1
     encoder.close_fallback()
     assert slots.used == 0
 

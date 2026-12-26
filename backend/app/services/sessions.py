@@ -17,7 +17,7 @@ from ..core.errors import AppError, conflict, forbidden, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..gamebridge.contract import validate_command
 from .. import turn
-from . import agent_audit, console_power, direct_test, forced_end, notifications, owner_settlements, preparation, scheduling, profile_guard
+from . import agent_audit, capacity_compensation, console_power, direct_test, forced_end, notifications, owner_settlements, preparation, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
 from .console_reconnect import (player_video_deadline, apply_console_status, resolve_console_outages, lock_session,
@@ -114,6 +114,7 @@ def _cancel_join_attempt(conn, session, connection_id, token, now):
                         where id=%s""", (session['id'],))
         conn.execute('delete from session_console_outages where session_id=%s and ended_at is null',
                      (session['id'],))
+        conn.execute('delete from session_capacity_video_outages where session_id=%s', (session['id'],))
         _event(conn, session['id'], 'initial_stream_cancelled')
         reversed_payment = conn.execute("""select status from payments where reservation_id=%s
             and not is_duplicate and status in ('refunded','charged_back') limit 1""",
@@ -341,6 +342,7 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
         policy = get_settings(conn)
         ref.settings['input_policy'] = {'share_button_enabled': policy.get('share_button_enabled') is True}
         max_kbps = int(policy.get('player_video_max_kbps') or 4000)   # Parâmetros do painel
+        ref.settings['video_60fps'] = policy.get('player_video_60fps_enabled') is True
     adapter = get_adapter(ref.method)
     agent_offer = {'type': 'offer', 'sdp': offer['sdp']}
     ice_servers = turn.offer_servers(session_id, offer.get('turn_ticket'))
@@ -380,8 +382,10 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
         raise AppError(status, 'video_unavailable', e.message)
     answer = (res.data or {}).get('answer') or {}
     if not res.ok or answer.get('type') != 'answer' or not answer.get('sdp'):
-        # Só este código do agente chega ao navegador: ele espera a recuperação em vez de culpar a rede.
-        restarting = (res.data or {}).get('code') == 'agent_restart_pending'
+        code = (res.data or {}).get('code')
+        if code == 'n12_capacidade_host':
+            raise AppError(503, code, 'O vídeo está ocupado no momento. Tente novamente em instantes.')
+        restarting = code == 'agent_restart_pending'
         raise AppError(503, 'agent_restart_pending' if restarting else 'video_unavailable',
                        res.message or 'O agente do console não conseguiu iniciar o vídeo.')
     return {'answer': {'type': 'answer', 'sdp': answer['sdp']}, 'message': res.message}
@@ -474,6 +478,7 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     if direct_failed:
         reason, status = 'failure', 'ended'
     s = close_on_end(conn, s, n, reason)
+    s = capacity_compensation.close_on_end(conn, s, n)
     used = used_seconds(conn, s, n)
     changed = conn.execute("""update game_sessions set status=%s, ended_at=%s, end_reason=%s, seconds_used=%s,
                            agent_cleanup_pending=true where id=%s and status in ('ready','active')""",

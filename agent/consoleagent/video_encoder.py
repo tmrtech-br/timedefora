@@ -3,6 +3,7 @@ import logging
 import os
 import time
 import threading
+import weakref
 from collections import deque
 from fractions import Fraction
 from inspect import signature
@@ -37,6 +38,33 @@ class FallbackSlots:
     def release(self):
         with self.lock:
             self.used -= 1
+
+    def reserve(self):
+        self.acquire()
+        return FallbackLease(self)
+
+
+class FallbackLease:
+    def __init__(self, owner):
+        self.owner = owner
+        self.lock = threading.Lock()
+        self.released = False
+        self.claimant = None
+
+    def claim(self, encoder):
+        with self.lock:
+            current = self.claimant() if self.claimant is not None else None
+            if self.released or (current is not None and current is not encoder):
+                return False
+            self.claimant = weakref.ref(encoder)
+            return True
+
+    def release(self):
+        with self.lock:
+            if self.released:
+                return
+            self.released = True
+            self.owner.release()
 
 
 class NVENCLevel42Disabled(ValueError):
@@ -204,8 +232,13 @@ class HardwareH264(PresetH264):
         self.hardware = hardware
         self._opened_at = 0.0
         self._nvenc_slot = None
+        self._nvenc_slot_borrowed = False
         self._fallback_slot = False
+        self._fallback_lease = None
         self._software_fallback = False
+        self._capacity_retry_at = 0.0
+        self._capacity_waiting = False
+        self._capacity_closed = False
         # Experimental, process opt-in; unset restores the existing p4 baseline.
         self.nvenc_preset = os.environ.get('CONSOLEAGENT_NVENC_PRESET', 'p4')
         if self.nvenc_preset not in {f'p{i}' for i in range(1, 8)}:
@@ -223,13 +256,17 @@ class HardwareH264(PresetH264):
             slot = None
             if self.hardware == 'nvenc':
                 from .n12_slots import NVENC_SLOTS
-                if getattr(self, 'n12_enabled', False):
-                    slot = getattr(self, 'n12_preallocated_slot', None)
-                    self.n12_preallocated_slot = None
-                    if slot is None or slot._released:
-                        slot = NVENC_SLOTS.try_acquire(self._frame_rate())
-                    if slot is None:
-                        raise ValueError('Capacidade NVENC local esgotada.')
+                slot = getattr(self, 'n12_preallocated_slot', None)
+                self.n12_preallocated_slot = None
+                borrowed = slot is not None and slot.claim(self)
+                if not borrowed:
+                    slot = NVENC_SLOTS.try_acquire(self._frame_rate())
+                    if slot is not None:
+                        slot.claim(self)
+                if slot is None:
+                    raise ValueError('Capacidade NVENC local esgotada.')
+                if slot.shrink_pending and self._frame_rate() <= 30:
+                    slot.resize(30)
             try:
                 context = self._open_hardware(frame, bitrate)
             except BaseException:
@@ -237,7 +274,8 @@ class HardwareH264(PresetH264):
                     slot.release()
                 raise
             if self.hardware == 'nvenc':
-                self._nvenc_slot = slot or NVENC_SLOTS.track_open(self._frame_rate())
+                self._nvenc_slot = slot
+                self._nvenc_slot_borrowed = borrowed
             self._opened_at = time.monotonic()
             return context
         slots = getattr(self, 'fallback_slots', None)
@@ -255,20 +293,49 @@ class HardwareH264(PresetH264):
         except BaseException:
             if self._fallback_slot:
                 self._fallback_slot = False
-                slots.release()
+                if self._fallback_lease is not None:
+                    self._fallback_lease.release()
+                    self._fallback_lease = None
+                else:
+                    slots.release()
             raise
 
     def reset(self):
         super().reset()  # O contexto deve ser descartado antes de liberar o slot.
         slot, self._nvenc_slot = getattr(self, '_nvenc_slot', None), None
         if slot is not None:
-            slot.release()
+            # Troca de FPS conserva o ponto: o adaptador já o redimensionou antes.
+            if (self._nvenc_slot_borrowed and not slot._released
+                    and self._pending_recreation_reason in ('bitrate', 'resolution', 'framerate', 'other')):
+                self.n12_preallocated_slot = slot
+            else:
+                slot.release()
+        self._nvenc_slot_borrowed = False
 
-    def close_fallback(self):
+    def release_direct(self):
+        """O vídeo voltou ao direto: fecha o encoder e devolve as vagas até a próxima recodificação."""
+        self._pending_recreation_reason = 'direto'
         self.reset()
-        if getattr(self, '_fallback_slot', False):
+        slot, self.n12_preallocated_slot = getattr(self, 'n12_preallocated_slot', None), None
+        if slot is not None:
+            slot.release()
+        if self._fallback_slot and self._fallback_lease is None:
             self._fallback_slot = False
             self.fallback_slots.release()
+
+    def close_fallback(self):
+        self._capacity_closed = True
+        self.reset()
+        slot, self.n12_preallocated_slot = getattr(self, 'n12_preallocated_slot', None), None
+        if slot is not None:
+            slot.release()
+        if getattr(self, '_fallback_slot', False):
+            self._fallback_slot = False
+            if self._fallback_lease is not None:
+                self._fallback_lease.release()
+                self._fallback_lease = None
+            else:
+                self.fallback_slots.release()
 
     def __del__(self):
         # O aiortc descarta o encoder ao encerrar o sender, sem chamar reset.
@@ -319,9 +386,25 @@ class HardwareH264(PresetH264):
         except Exception:
             log.warning('event=n12.fallback motivo=cpu_indisponivel')
 
+    def _capacity_restored(self):
+        if self._capacity_waiting:
+            self._capacity_waiting = False
+            callback = getattr(self, 'on_capacity_recovered', None)
+            if callback is not None:
+                callback()
+
     def _encode_frame(self, frame, force_keyframe):
+        if self._capacity_closed or time.monotonic() < self._capacity_retry_at:
+            return
+        if self._capacity_waiting:
+            force_keyframe = True
         try:
             yield from super()._encode_frame(frame, force_keyframe)
+            self._capacity_restored()
+        except FallbackCapacityError:
+            self._capacity_waiting = True
+            self._capacity_retry_at = time.monotonic() + 0.5
+            return
         except (av.FFmpegError, ValueError) as error:
             if self.hardware is None:
                 self.close_fallback()
@@ -338,6 +421,10 @@ class HardwareH264(PresetH264):
             self.reset()
             try:
                 yield from super()._encode_frame(frame, True)
+            except FallbackCapacityError:
+                self._capacity_waiting = True
+                self._capacity_retry_at = time.monotonic() + 0.5
+                return
             except BaseException:
                 self.close_fallback()
                 raise
@@ -467,6 +554,10 @@ class QualityNVENC(HardwareH264):
         return c
 
     def _encode_frame(self, frame, force_keyframe):
+        if self._capacity_closed or time.monotonic() < self._capacity_retry_at:
+            return
+        if self._capacity_waiting:
+            force_keyframe = True
         if self.experiment.fast_ramp and self._ramp_started_at is None:
             self._ramp_started_at = time.monotonic()
         fps_cap = self.experiment.ceiling(self._frame_rate(), frame.width) * 1000
@@ -554,6 +645,7 @@ class QualityNVENC(HardwareH264):
                          len(self._ramp_congestion_windows))
         try:
             yield from PresetH264._encode_frame(self, frame, force_keyframe)
+            self._capacity_restored()
             if (self.experiment.fast_ramp and not self._ramp_reached_90
                     and self.codec is not None and self.codec.bit_rate >= self.max_bitrate * .9):
                 self._ramp_reached_90 = True
@@ -562,6 +654,10 @@ class QualityNVENC(HardwareH264):
                          round((time.monotonic() - self._ramp_started_at) * 1000),
                          self.max_bitrate, self.codec.bit_rate, self.ramp_reconfigurations,
                          self._ramp_end_reason, self._ramp_floor_ms)
+        except FallbackCapacityError:
+            self._capacity_waiting = True
+            self._capacity_retry_at = time.monotonic() + 0.5
+            return
         except NVENCLevel42Disabled:
             raise  # Não contornar limites SDP/receptor mediante fallback.
         except (av.FFmpegError,ValueError) as error:
@@ -582,6 +678,10 @@ class QualityNVENC(HardwareH264):
             self.reset()
             try:
                 yield from PresetH264._encode_frame(self, frame, True)
+            except FallbackCapacityError:
+                self._capacity_waiting = True
+                self._capacity_retry_at = time.monotonic() + 0.5
+                return
             except BaseException:
                 self.close_fallback()
                 raise

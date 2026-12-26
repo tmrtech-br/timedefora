@@ -141,6 +141,12 @@ def configured_ps5_video_quality(cfg: AgentConfig, experiment=None, *, n8_lab=Fa
     return configured
 
 
+def apply_video_60fps(hub, body: dict) -> None:
+    """Card 449: parâmetro do painel nas chamadas autenticadas da API; API antiga não envia a chave."""
+    if 'video_60fps' in body:
+        hub.set_video_60fps(body['video_60fps'] is True)
+
+
 def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, deps: Deps | None = None) -> FastAPI:
     """deps: dublês para testes (todos os consoles usam o mesmo link). Sem deps, cada console ganha o seu link:
     Remote Play direto (método remote_play_direct) ou chiaki-ng (demais)."""
@@ -607,6 +613,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 validate_cloud_binding(console_id, target)
             except ValueError:
                 return _error(422, 'ps5_cloud_binding_invalid', 'Vínculo Cloud PS5 inválido ou divergente.')
+        if action in ('stream/webrtc', 'stream/status'):
+            apply_video_60fps(hub, body)
         if action == 'stream/webrtc':
             return await _webrtc(console_id, sid, body.get('offer') or {}, body)
         # As ações podem esperar (capturas de tela, preparação): fora do laço assíncrono do servidor.
@@ -819,6 +827,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return _result(ok, msg, 'streaming' if ok else 'connecting')
         if action == 'stream/status':
             state = r.stream_status()
+            if state.get('session_id'):
+                episodes = hub.capacity_outages.report(state['session_id'])
+                if episodes:
+                    state['capacity_outages'] = episodes  # card 449: a API credita o tempo sem vídeo
             message = 'Reabrindo o jogo contratado.' if state['reopening_game'] else (
                 'Transmitindo.' if state['streaming'] else 'Console desconectado.')
             return _result(state['streaming'], message,

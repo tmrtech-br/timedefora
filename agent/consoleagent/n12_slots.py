@@ -4,6 +4,7 @@ Cada 720p60 ocupa dois slots de 720p30. A contagem é apenas por processo:
 ela não detecta uso de NVENC por outros processos.
 """
 import threading
+import weakref
 
 
 class NvencSlots:
@@ -25,13 +26,8 @@ class NvencSlots:
         return NvencSlot(self, cost)
 
     def track_open(self, fps):
-        """Registra o encoder legado sem limitar seu comportamento."""
-        if fps not in (30, 60):
-            raise ValueError('fps deve ser 30 ou 60')
-        cost = 2 if fps == 60 else 1
-        with self._lock:
-            self._used += cost
-        return NvencSlot(self, cost)
+        """Reserva para encoder legado sob o mesmo teto do N12."""
+        return self.try_acquire(fps)
 
     def _release(self, slot):
         with self._lock:
@@ -39,6 +35,10 @@ class NvencSlots:
                 return
             slot._released = True
             self._used -= slot._cost
+
+    def has_free(self):
+        with self._lock:
+            return self._used < self._capacity
 
     def used(self):
         with self._lock:
@@ -50,6 +50,43 @@ class NvencSlot:
         self._owner = owner
         self._cost = cost
         self._released = False
+        self._claimant = None
+        self.shrink_pending = False  # saída já em 30: o ponto extra sai quando o encoder reabrir
+
+    @property
+    def cost(self):
+        return self._cost
+
+    @property
+    def released(self):
+        return self._released
+
+    def claim(self, encoder):
+        with self._owner._lock:
+            current = self._claimant() if self._claimant is not None else None
+            if self._released or (current is not None and current is not encoder):
+                return False
+            self._claimant = weakref.ref(encoder)
+            return True
+
+    def shrink_unclaimed(self):
+        """Nenhum encoder aberto com esta reserva: o ponto extra de 60 FPS pode voltar já."""
+        with self._owner._lock:
+            open_encoder = self._claimant is not None and self._claimant() is not None
+        if not open_encoder:
+            self.resize(30)
+
+    def resize(self, fps):
+        """Troca o custo da reserva sem soltá-la; subir só se houver sobra."""
+        cost = 2 if fps == 60 else 1
+        owner = self._owner
+        with owner._lock:
+            if self._released or owner._used - self._cost + cost > owner._capacity:
+                return False
+            owner._used += cost - self._cost
+            self._cost = cost
+            self.shrink_pending = False
+            return True
 
     def release(self):
         self._owner._release(self)

@@ -59,6 +59,13 @@ function iceRoundTrip(report: RTCStatsReport): number | null {
  * Vídeo do console (WebRTC). A oferta vai para a API com o token de controle; o agente do console responde.
  * Métricas vêm do próprio navegador (getStats): valores medidos, nunca estimados.
  */
+/** Tablet Android em "site para computador" (diz Linux): o dedo é o ponteiro principal. Só escolhe o vídeo. */
+function androidTabletHint() {
+  return typeof navigator !== 'undefined' && /Linux/i.test(navigator.userAgent ?? '') && navigator.maxTouchPoints > 0
+    && typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia('(pointer: coarse)').matches; // caneta ou mouse ligados ao tablet não mudam o principal
+}
+
 export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, diagVideo = false, reportVideoDiag = false, onToggleSound, onStats, onVideoDiag, awaitingVideo = false, onVideoReady, hadVideo = true }: {
   sessionId: string; token: string; muted: boolean; onToggleSound: () => void; onStats?: (s: VideoStats | null) => void;
   onVideoDiag?: (d: VideoDiagnostic | null) => void;
@@ -104,6 +111,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const [phase, setPhase] = useState<Phase>('connecting');
   const [error, setError] = useState('');
   const [fpsWarning, setFpsWarning] = useState('');
+  const [capacityWarning, setCapacityWarning] = useState('');
   const [attempt, setAttempt] = useState(0);
   // A previous peer's live state cannot reveal retained pixels on a new render.
   const mediaIdentity = JSON.stringify([sessionId, token, videoGeneration, attempt]);
@@ -158,6 +166,14 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     let frameCallback: number | null = null;
     let readyTimer: ReturnType<typeof setTimeout> | null = null;
     let firstFrameTimer: ReturnType<typeof setTimeout> | null = null;
+    let capacityTimer: ReturnType<typeof setTimeout> | null = null;
+    let recoveryPoll: ReturnType<typeof setInterval> | null = null;
+    // Cancela o prazo de falta de vaga (quadro novo, falha ou saída).
+    const stopCapacityWait = () => {
+      if (capacityTimer) clearTimeout(capacityTimer);
+      if (recoveryPoll) clearInterval(recoveryPoll);
+      capacityTimer = null; recoveryPoll = null;
+    };
     let attemptFailed = false;
     let hasFrame = false;
     const attemptNumber = auto.current + 1;
@@ -226,6 +242,8 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         video.current.srcObject = null;
       }
       if (firstFrameTimer) clearTimeout(firstFrameTimer);
+      stopCapacityWait();
+      setCapacityWarning('');
       if (readyTimer) clearTimeout(readyTimer);
       const conn = pc.current;
       const finish = (summary: string) => {
@@ -251,6 +269,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     let confirmed = false;
     const confirmFrame = async () => {
       if (closed || attemptFailed) return;
+      if (capacityTimer) { stopCapacityWait(); setCapacityWarning(''); }
       if (!hasFrame) {
         hasFrame = true;
         timing('primeiro_quadro');
@@ -281,7 +300,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     };
     element?.addEventListener?.('loadeddata', legacyFrame);
     (async () => {
-      setPhase(auto.current || recovering.current ? 'retrying' : 'connecting'); setError(''); setFpsWarning('');
+      setPhase(auto.current || recovering.current ? 'retrying' : 'connecting'); setError(''); setFpsWarning(''); setCapacityWarning('');
       try {
         const cfg = await call('webrtc-config', { signal: abort.signal });
         if (closed || attemptFailed) return;
@@ -321,8 +340,29 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           try {
             const { pong, reason } = JSON.parse(event.data);
             if (reason === 'capacidade_esgotada') {
-              try { control.send('capacity-ack'); } catch { /* O agente também encerra após o prazo. */ }
-              failAttempt('Console ocupado. Tente novamente em alguns minutos.', 'capacidade_esgotada', true, false);
+              try { control.send('capacity-ack'); } catch { /* O agente interrompe os avisos após o prazo. */ }
+              if (!capacityTimer) {
+                if (firstFrameTimer) { clearTimeout(firstFrameTimer); firstFrameTimer = null; }
+                setCapacityWarning('O vídeo está indisponível. Estamos tentando recuperá-lo.');
+                capacityTimer = setTimeout(() => failAttempt('O vídeo continua indisponível. Toque em Tentar de novo.', 'capacidade_esgotada', true, false), 20000);
+                if (video.current && frameCallback === null && typeof video.current.requestVideoFrameCallback === 'function') {
+                  frameCallback = video.current.requestVideoFrameCallback(() => { frameCallback = null; void confirmFrame(); });
+                } else if (typeof video.current?.requestVideoFrameCallback !== 'function' && typeof conn.getStats === 'function') {
+                  // Navegador antigo: o "loadeddata" não se repete; quadros decodificados mostram que o vídeo voltou.
+                  let decoded: number | null = null;
+                  recoveryPoll = setInterval(async () => {
+                    const report = await conn.getStats().catch(() => null);
+                    let frames: number | null = null;
+                    report?.forEach((s) => {
+                      const inbound = s as RTCInboundRtpStreamStats;
+                      if (inbound.type === 'inbound-rtp' && inbound.kind === 'video') frames = inbound.framesDecoded ?? null;
+                    });
+                    if (frames === null || !recoveryPoll) return;
+                    if (decoded !== null && frames > decoded) void confirmFrame();
+                    decoded = frames;
+                  }, 1000);
+                }
+              }
               return;
             }
             const sample = probe.current;
@@ -377,7 +417,9 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         });
         if (closed || attemptFailed) return;
         const res = await call('webrtc', { method: 'POST', signal: abort.signal, body: JSON.stringify({ offer: {
-          type: 'offer', sdp: conn.localDescription?.sdp, ...(cfg.turn_ticket ? { turn_ticket: cfg.turn_ticket } : {}),
+          type: 'offer', sdp: conn.localDescription?.sdp,
+          ...(androidTabletHint() ? { video_android_tablet: true } : {}),
+          ...(cfg.turn_ticket ? { turn_ticket: cfg.turn_ticket } : {}),
         } }) });
         if (closed || attemptFailed) return;
         if (res.answer?.controls_robust_enabled === true) {
@@ -394,12 +436,16 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         timing('sinalizacao');
         // O prazo do primeiro quadro só começa agora: antes disso o ICE nem tinha iniciado.
         if (firstFrameTimer) clearTimeout(firstFrameTimer);
-        firstFrameTimer = hasFrame ? null
+        firstFrameTimer = hasFrame || capacityTimer ? null
           : setTimeout(() => failAttempt('Não recebemos o primeiro quadro de vídeo a tempo (20 segundos).', 'timeout_primeiro_quadro'), FIRST_FRAME_MS);
       } catch (e) {
         if (closed || attemptFailed) return;
         const err = e as Error & { status?: number; code?: string };
         if (err.status === 403) { failAttempt('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.', 'acesso_encerrado', true); return; }
+        if (err.code === 'n12_capacidade_host') {
+          failAttempt('O vídeo está ocupado no momento. Tente novamente em instantes.', 'capacidade_esgotada', true, false);
+          return;
+        }
         recovering.current = err.code === 'agent_restart_pending';
         failAttempt('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.', 'erro_sinalizacao',
           false, !recovering.current);
@@ -412,6 +458,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       if (pc.current && usageTimer) void sampleUsage(pc.current, true);
       abort.abort();
       if (firstFrameTimer) clearTimeout(firstFrameTimer);
+      stopCapacityWait();
       element?.removeEventListener?.('loadeddata', legacyFrame);
       if (readyTimer) clearTimeout(readyTimer);
       if (frameCallback !== null) video.current?.cancelVideoFrameCallback(frameCallback);
@@ -542,6 +589,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       <video ref={video} autoPlay playsInline muted={muted} aria-label="Imagem do console"
         style={{ visibility: showVideo ? 'visible' : 'hidden' }}
         onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }} />
+      {!paused && capacityWarning && <p className="cv-fps-warning" role="status">{capacityWarning}</p>}
       {!paused && phase === 'live' && fpsWarning && <p className="cv-fps-warning" role="status">{fpsWarning}</p>}
       {!showVideo && (
         <div className="cv-overlay" role="status">

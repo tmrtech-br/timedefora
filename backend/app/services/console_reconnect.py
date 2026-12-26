@@ -102,10 +102,13 @@ def close_on_end(conn, s, n, reason):
     lost = math.ceil(max(0, (min(n, s['contract_ends_at']) - down_since).total_seconds()))
     # O join abre a espera pelo primeiro quadro junto com a confirmação do agente.
     # Se o jogador sair durante essa espera, feche o intervalo sem somá-lo às quedas técnicas.
+    # Com falta de vaga na placa registrada, a espera é nossa: o tempo todo fica com o cliente (card 449).
     if (reason == 'user_ended' and s['console_agent_video_at'] == down_since
             and s['first_connected_at'] in (None, down_since) and n < player_video_deadline(s)
             and not conn.execute('''select 1 from session_console_outages
-                                    where session_id=%s and ended_at is not null limit 1''', (s['id'],)).fetchone()):
+                                    where session_id=%s and ended_at is not null limit 1''', (s['id'],)).fetchone()
+            and not conn.execute('select 1 from session_capacity_video_outages where session_id=%s limit 1',
+                                 (s['id'],)).fetchone()):
         lost = 0
     conn.execute('update session_console_outages set ended_at=%s where session_id=%s and ended_at is null', (n, s['id']))
     return conn.execute("""update game_sessions set console_down_since=null, console_reconnect_deadline=null, console_agent_video_at=null,
@@ -179,6 +182,15 @@ def warn_title_unverified(session_id):
 
 
 def apply_console_status(session_id, data, observed_at):
+    _apply_console(session_id, data, observed_at)
+    # Card 449: depois das quedas do console, para nunca contar o mesmo trecho duas vezes.
+    if (isinstance(data, dict) and isinstance(data.get('capacity_outages'), list)
+            and data.get('session_id') == str(session_id)):
+        from . import capacity_compensation
+        capacity_compensation.apply(session_id, data['capacity_outages'], observed_at)
+
+
+def _apply_console(session_id, data, observed_at):
     """Inclui quedas já recuperadas entre duas consultas, sem repetir crédito."""
     from . import profile_guard
     from .console_error_guard import report_inconclusive
@@ -443,7 +455,7 @@ def player_video_deadline(s):
     return max(s['console_reconnect_deadline'], s['console_agent_video_at'] + PLAYER_VIDEO_GRACE)
 
 
-def _credit_outage(conn, s, observed_at, *, outage_id=None):
+def _credit_outage(conn, s, observed_at, *, outage_id=None, bump_video=True, notify=True):
     from . import sessions
     duration = math.ceil(max(0, (observed_at - s['console_down_since']).total_seconds()))
     r, nxt, tail = next_occupant(conn, s)
@@ -473,7 +485,8 @@ def _credit_outage(conn, s, observed_at, *, outage_id=None):
                  ('id=%s' if outage_id is not None else 'session_id=%s and ended_at is null'),
                  (observed_at, credit, outage_id if outage_id is not None else s['id']))
     clear = '' if outage_id is not None else 'console_down_since=null, console_reconnect_deadline=null, console_agent_video_at=null,'
-    generation = 0 if s.get('console_agent_video_at') and outage_id is None else 1
+    # Falta de vídeo por lotação: a imagem volta na própria conexão, sem o navegador reconectar.
+    generation = 0 if not bump_video or (s.get('console_agent_video_at') and outage_id is None) else 1
     s = conn.execute('update game_sessions set contract_ends_at=contract_ends_at+%s, ' + clear +
         'uncredited_seconds=uncredited_seconds+%s, console_video_generation=console_video_generation+%s '
         'where id=%s returning *', (delta, uncredited, generation, s['id'])).fetchone()
@@ -481,6 +494,12 @@ def _credit_outage(conn, s, observed_at, *, outage_id=None):
         'uncredited_seconds': uncredited})
     if uncredited:
         incident(conn, s)
+    if notify:
+        notify_restored(conn, s, observed_at, credit, uncredited)
+    return credit, uncredited
+
+
+def notify_restored(conn, s, observed_at, credit, uncredited):
     notifications.notify(conn, str(s['user_id']), 'console_reconnected', {'segundos': credit, 'perdidos': uncredited},
         dedupe=f"console_back:{s['id']}:{observed_at.isoformat()}", link=f"/jogar/{s['id']}")
 
@@ -723,6 +742,7 @@ def poll_console_sessions(n, stop_event=None):
                 continue
             ref = profile_guard.bind_session(console_ref(conn, s['console_id']), s)
             ref.settings['control_epoch'] = control_epoch(conn, s['id'], server=True)
+            ref.settings['video_60fps'] = get_settings(conn).get('player_video_60fps_enabled') is True
             if s['profile_guard_enabled'] and s['console_down_since'] and n < failure_boundary(conn, s):
                 game = conn.execute('select g.* from games g join reservations r on r.game_id=g.id where r.id=%s',
                                     (s['reservation_id'],)).fetchone()

@@ -48,6 +48,7 @@ def test_hub_capacity_negotiation_and_real_sps(monkeypatch, caplog, family, prof
     async def run():
         peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         hub = WebRtcHub(audio=False, prefer_h264=True, video_h264_preset='ultrafast')
+        hub.set_video_60fps(True)  # card 449: 60 exige o parâmetro do painel
         frame = av.VideoFrame(width, width * 9 // 16, 'yuv420p')
         for plane in frame.planes:
             plane.update(bytes([128]) * plane.buffer_size)

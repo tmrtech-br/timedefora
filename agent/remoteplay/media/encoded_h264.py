@@ -191,7 +191,14 @@ class EncodedH264Buffer:
                 self.recoverable = False
                 self.damage = deque(maxlen=DAMAGE_MAX_EVENTS)
                 self.queue_age = 0
+                self.pending_fallback = None
+                self._fallback_retry_at = 0.0
+                self._fallback_block_direct = False
+                self.on_fallback_request = lambda: True
                 self.on_fallback_frame = lambda: None
+                self.on_direct_resumed = lambda: None
+                self.on_video_blocked = lambda blocked: None
+                self._video_blocked = False
                 self._force_fallback_idr = False
                 with buffer._lock:
                     self.initial_received = buffer.received_frames
@@ -251,7 +258,7 @@ class EncodedH264Buffer:
                 if codec.mimeType.lower() != 'video/h264' or not self.negotiated_profile:
                     log_repasse(self, 'sem_profile' if not self.negotiated_profile else 'codec_negociado',
                                 'acao=recodificar')
-                    self.use_fallback()
+                    self.use_fallback('codec_incompativel', block_direct=True)
 
             def _compatible(self, data):
                 from aiortc.sdp import parse_h264_profile_level_id
@@ -442,13 +449,22 @@ class EncodedH264Buffer:
                 self.mode_since = now
 
             @_state_locked
-            def use_fallback(self, cause=None):
+            def use_fallback(self, cause=None, *, block_direct=False):
                 if self.readyState != 'live':
                     return
                 if self.fallback:
                     if cause is None:
                         self.recoverable = False
                     return
+                self._fallback_block_direct = self._fallback_block_direct or block_direct
+                if not self.on_fallback_request():
+                    self.pending_fallback = (cause, self._fallback_block_direct)
+                    self._fallback_retry_at = time.monotonic() + 0.5
+                    self._report_blocked(self._fallback_block_direct)
+                    return False
+                self.pending_fallback = None
+                self._fallback_block_direct = False
+                self._report_blocked(False)
                 if self.tolerant_enabled or getattr(self, 'n12_policy_enabled', False):
                     now = time.monotonic()
                     self.fallback_count += 1
@@ -458,6 +474,18 @@ class EncodedH264Buffer:
                     self._force_fallback_idr = True
                     self._transition_log(cause or 'fallback_definitivo', now)
                 self.fallback = True
+
+            def _report_blocked(self, blocked):
+                """Só muda quando o jogador passa a ficar, ou deixa de ficar, sem imagem."""
+                if blocked != self._video_blocked:
+                    self._video_blocked = blocked
+                    self.on_video_blocked(blocked)
+
+            @_state_locked
+            def retry_pending_fallback(self, *, force=False):
+                if self.pending_fallback is not None and (force or time.monotonic() >= self._fallback_retry_at):
+                    cause, block_direct = self.pending_fallback
+                    self.use_fallback(cause, block_direct=block_direct)
 
             def _reset_recovery(self):
                 self.recovery_since = self.recovery_armed = None
@@ -520,6 +548,7 @@ class EncodedH264Buffer:
                 self.first_packet = False
                 self._h264_repasse_logged = getattr(self, '_h264_repasse_logged', set()) - {'ativo'}
                 self._transition_log('volta_idr', now)
+                self.on_direct_resumed()
                 return self._stamp(av.Packet(data), arrival)
 
             def _stamp(self, frame, clock):
@@ -531,6 +560,10 @@ class EncodedH264Buffer:
             async def recv(self):
                 deadline = time.monotonic() + 2
                 while self.readyState == 'live':
+                    self.retry_pending_fallback()
+                    if self.pending_fallback and self._fallback_block_direct:
+                        await asyncio.sleep(0.05)
+                        continue
                     self._check_bandwidth(time.monotonic())
                     if self.fallback or time.monotonic() >= deadline:
                         packet = self._recovery_packet(time.monotonic()) if self.fallback else None
@@ -547,7 +580,11 @@ class EncodedH264Buffer:
                                         'entraram=%s descartados=%s acao=recodificar',
                                         *(str(v).lower() for v in diagnostic))
                         if not self.fallback:
-                            self.use_fallback()
+                            self.use_fallback('sem_quadros', block_direct=True)
+                        if not self.fallback:
+                            await asyncio.sleep(0.05)
+                            deadline = time.monotonic() + 2
+                            continue
                         if self.tolerant_enabled:
                             with self._state_lock:
                                 while (item := buffer._pop(self.seq)) is not None:
@@ -564,7 +601,7 @@ class EncodedH264Buffer:
                     if item is not None:
                         self.seq, data, arrival = item
                         if not self._compatible(data):
-                            self.use_fallback()
+                            self.use_fallback('codec_incompativel', block_direct=True)
                             continue
                         with self._state_lock:
                             now = time.monotonic()
@@ -590,6 +627,7 @@ class EncodedH264Buffer:
 
             @_state_locked
             def stop(self):
+                self.pending_fallback = None
                 self.recoverable = False
                 self._reset_recovery()
                 fallback_track.stop()

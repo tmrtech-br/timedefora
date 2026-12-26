@@ -151,6 +151,7 @@ def test_real_webrtc_encoding_rate_and_technical_limit(monkeypatch, fps, h264_on
 
     async def run():
         hub = WebRtcHub(audio=True, prefer_h264=True)
+        hub.set_video_60fps(True)  # card 449: 60 exige o parâmetro do painel
         hub.ice = []
         peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         try:
@@ -201,6 +202,7 @@ def test_h264_hardware_keeps_60_without_downgrade(monkeypatch):
 
     async def run():
         hub = WebRtcHub(audio=False, prefer_h264=True, video_h264_hardware='nvenc')
+        hub.set_video_60fps(True)  # card 449: 60 exige o parâmetro do painel
         hub.ice = []
         peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         try:

@@ -112,5 +112,11 @@ class FpsController:
         self._losses.clear()
         return fps
 
+    def deny_up(self) -> None:
+        """Sem ponto NVENC livre: segue em 30 e só tenta de novo após o período normal."""
+        self.fps, self.reason = LOW_FPS, 'sem_vaga'
+        self.switches -= 1
+        self._last_up = None
+
     def snapshot(self) -> dict:
         return {'fps_alvo': self.fps, 'fps_trocas': self.switches, 'fps_motivo': self.reason}
