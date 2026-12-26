@@ -411,11 +411,13 @@ function PublishChecklist({ items }: { items: { label: string; ok: boolean; hint
 }
 
 /** Situação da validação do console pela equipe + ações do proprietário + filas/sessões que o console teve. */
-export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublished, onGoToTest, onGoToConnection, cloudBinding, platformCode, test }: {
+export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublished, onGoToTest, onGoToConnection, cloudBinding, platformCode, test, onCloudProposed }: {
   consoleId: string; onChange: () => void; phase: 'review' | 'test' | 'publish'; onPublished?: () => void; onGoToTest?: () => void;
   onGoToConnection?: () => void; cloudBinding?: CloudBindingSummary | null; platformCode?: string;
   /** Na fase de testes, qual das duas abas está aberta (sem valor: as duas). */
   test?: 'internet' | 'console';
+  /** O proprietário confirmou o vínculo Cloud num console aprovado: levar ao envio para análise. */
+  onCloudProposed?: () => void;
 }) {
   const psappLinkEnabled = useFeatures()?.psapp_link_enabled === true;
   const review = useApi<Review>(`/owner/consoles/${consoleId}/review`, phase === 'publish' ? 8000 : 15000);
@@ -456,19 +458,46 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
     onPublished?.();
   }));
   const [confirm, confirmDialog] = useConfirm();
+  // Card 525: antes da primeira aprovação o servidor completa sozinho o vínculo Cloud do PS5 já escolhido.
+  // Depois dela nada é gravado sem o clique do proprietário (gera nova análise da equipe).
+  const [syncedCloud, setSyncedCloud] = useState<CloudBindingSummary>();
+  const [checkingCloud, setCheckingCloud] = useState(false);
+  const cloudSync = useRef<Promise<void> | null>(null);
+  const syncCloud = () => cloudSync.current ??= (async () => {
+    if (phase === 'test' || !cloudBinding) return;
+    setCheckingCloud(true);
+    try {
+      const fresh = await post<CloudBindingSummary>(`/owner/consoles/${consoleId}/ps5-cloud-sync`);
+      setSyncedCloud(fresh);
+      if (fresh?.status && fresh.status !== cloudBinding.status) onChange();
+    } catch { /* consulta indisponível: vale o estado gravado, e o aviso continua */ } finally { setCheckingCloud(false); }
+  })().finally(() => { cloudSync.current = null; });
+  useEffect(() => { void syncCloud(); }, [consoleId, !!cloudBinding]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const cloud = cloudBinding?.status === 'missing' && syncedCloud?.status ? syncedCloud : cloudBinding;
   const r = review.data;
+  const confirmCloud = async () => {
+    const action = 'Confirmar vínculo e ir para o envio';
+    if (!await confirm({ title: 'Confirmar o vínculo Cloud do PS5?', confirm: action,
+      message: 'Será usado o PS5 salvo na conexão. Como o console já foi aprovado, isso cria uma alteração: você precisa enviá-la para análise, e testes e publicação ficam indisponíveis até a equipe aprovar.' })) return;
+    await run(() => marked('cloud', async () => {
+      const fresh = await post<CloudBindingSummary>(`/owner/consoles/${consoleId}/ps5-cloud-sync`, { confirm: true });
+      setSyncedCloud(fresh);
+      if (fresh.status === 'missing') throw new Error('Não encontramos no PlayStation App um PS5 com o mesmo nome do salvo na conexão. Escolha o console em "Conexão e transmissão".');
+      onCloudProposed?.();
+    }));
+  };
   const diag = useApi<DiagState>(phase !== 'review' && r?.approved_at ? `/owner/consoles/${consoleId}/diagnostics` : null, 15000);   // publicar exige testes ok
   const validated = !!diag.data?.validation?.validated_at;
   const pendingWindows = !!r?.pending_windows.length;
   const det = r?.detections;
   const detectionsApproved = (r?.publication_games?.offered_count ?? 0) > 0;
   const blocker = phase === 'publish' && r?.approved_at && !r.is_published ? r.publication_games?.blocker : undefined;
-  const cloudBanner = phase === 'publish' && r?.approved_at && !r.is_published && psappLinkEnabled && cloudBinding
-    ? cloudMissingBanner(cloudBinding, { scope: 'owner', psappLinkEnabled: true, method: diag.data?.validation?.method || 'remote_play_native' })
+  const cloudBanner = phase === 'publish' && r?.approved_at && !r.is_published && psappLinkEnabled && cloud && !checkingCloud
+    ? cloudMissingBanner(cloud, { scope: 'owner', psappLinkEnabled: true, method: diag.data?.validation?.method || 'remote_play_native' })
     : null;
   const cloudRequiredPending = Boolean(
-    phase === 'publish' && psappLinkEnabled && cloudBinding
-    && cloudBinding.status !== 'unsupported' && cloudBinding.status !== 'active',
+    phase === 'publish' && psappLinkEnabled && cloud
+    && cloud.status !== 'unsupported' && cloud.status !== 'active',
   );
   const cardStatus = r?.status === 'approved' && (!validated || !r.is_published) ? 'in_progress' : r?.status;
   const act = (key: string, path: string, ok: string) => run(() => marked(key, async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }), ok);
@@ -499,10 +528,12 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       <div className="row">
         {cardStatus && <StatusPill status={cardStatus} map={STATUS} />}
         <BusyButton className="btn sm" busy={sending === 'refresh'} busyLabel="Atualizando…" disabled={busy} onClick={() => void run(() => marked('refresh', async () => {
+          await syncCloud();
           await Promise.all([review.reload(), diag.reload(), conn.reload(), payout.reload()]); onChange();
         }), 'Status atualizado.')}><RefreshCw size={14} aria-hidden /> Atualizar status</BusyButton>
       </div></div>
     {msg}{review.error && <Alert inline kind="error">{review.error.message}</Alert>}
+    {checkingCloud && <p className="small muted" role="status" style={{ margin: 0 }}>Conferindo o vínculo Cloud do PS5…</p>}
     {confirmDialog}
     {r && <>
       {phase === 'publish' && r.is_published && r.in_use && <Alert inline kind="warn">Há sessão ou reserva ativa neste console. Espere terminar para tirar do ar.</Alert>}
@@ -549,11 +580,11 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       {r.missing.length > 0 && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <div className="owner-missing">
         <b>Pendências para enviar</b><ul>{r.missing.map((m) => <li key={m}>{m}</li>)}</ul></div>}
       {phase === 'publish' && r.approved_at && !r.is_published && det && <PublishChecklist items={[
-        ...(psappLinkEnabled && cloudBinding && cloudBinding.status !== 'unsupported'
-          ? [{ label: 'Vínculo Cloud do PS5 ativo', ok: cloudBinding.status === 'active',
-            hint: cloudBinding.status === 'proposed'
+        ...(psappLinkEnabled && cloud && cloud.status !== 'unsupported'
+          ? [{ label: 'Vínculo Cloud do PS5 ativo', ok: cloud.status === 'active',
+            hint: cloud.status === 'proposed'
               ? 'Vínculo Cloud enviado; aguarde a aprovação da equipe.'
-              : cloudBinding.status === 'approved_pending_apply'
+              : cloud.status === 'approved_pending_apply'
                 ? 'Vínculo Cloud aprovado; clique em "Aplicar configuração e testar" na aba Teste de conexão com o console.'
                 : 'Confirme o vínculo Cloud do PS5 na aba Conexão e transmissão.' }]
           : []),
@@ -569,7 +600,9 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       {cloudBanner && (
         <Alert inline kind="warn">
           <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span><b>{cloudBanner.title}:</b> {cloudBanner.text}</span>
+            <span><b>{cloudBanner.title}:</b> {cloudBanner.text} Confirmar o vínculo cria uma alteração que você precisa enviar para análise da equipe.</span>
+            {cloud?.status === 'missing' && onCloudProposed && <BusyButton className="btn sm primary" busy={sending === 'cloud'} busyLabel="Confirmando…" disabled={busy || checkingCloud}
+              onClick={() => void confirmCloud()}>Usar o PS5 salvo na conexão</BusyButton>}
             {onGoToConnection && (
               <button type="button" className="btn sm primary" onClick={onGoToConnection}>
                 {cloudBanner.actionLabel}
@@ -583,7 +616,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         {' '}Você pode publicar os demais jogos. Reservas existentes são mantidas.
       </Alert>}
       <div className="row">
-        {phase !== 'test' && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <BusyButton className="btn primary" busy={sending === 'submit'} busyLabel="Enviando…" disabled={busy || r.missing.length > 0}
+        {phase !== 'test' && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <BusyButton className="btn primary" busy={sending === 'submit'} busyLabel="Enviando…" disabled={busy || checkingCloud || r.missing.length > 0}
           onClick={() => act('submit', 'submit', 'Enviado para análise. A equipe foi avisada.')}><Send size={16} aria-hidden /> Enviar para análise</BusyButton>}
         {phase !== 'test' && r.status === 'submitted' && <BusyButton className="btn" busy={sending === 'withdraw'} busyLabel="Cancelando…" disabled={busy} onClick={() => act('withdraw', 'withdraw', 'Envio cancelado: você pode editar de novo.')}>Cancelar envio para editar</BusyButton>}
         {phase === 'publish' && r.approved_at && !r.is_published && det &&
