@@ -103,3 +103,15 @@ def test_incompatible_direct_video_reports_blocked_and_released():
     track.retry_pending_fallback(force=True)
     assert seen == [True, False]
     track.stop()
+
+
+def test_direct_video_coming_back_closes_the_open_episode():
+    from types import SimpleNamespace
+    from consoleagent import webrtc
+    hub = webrtc.WebRtcHub()
+    entry = {'session_id': 'sid-000002'}
+    hub.peers['c'] = entry
+    hub._video_blocked(entry, True)  # encoder esperando vaga quando o direto volta
+    webrtc.release_for_direct(entry, SimpleNamespace(fallback=False))
+    assert hub.capacity_outages.report('sid-000002')[0]['ended_seconds_ago'] is not None
+    assert not entry['capacity_blocked']

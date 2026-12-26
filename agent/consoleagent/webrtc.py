@@ -468,6 +468,8 @@ def release_for_direct(entry, track, n12_context=None):
         slot.release()
     if n12_context is not None:
         n12_context['slot'] = None
+    if entry.get('capacity_blocked'):
+        entry['video_restored']()  # há imagem de novo: o episódio de lotação acaba aqui
 
 
 def set_output_fps(entry, track, fps):
@@ -1029,6 +1031,7 @@ class WebRtcHub:
     def _video_blocked(self, entry, blocked):
         """A conexão viva passou a ficar (ou deixou de ficar) sem imagem por falta de vaga."""
         entry['capacity_blocked'] = blocked
+        entry['video_restored'] = lambda: self._video_blocked(entry, False)
         if blocked:
             self.capacity_outages.begin(entry['session_id'], free=self._capacity_free, attached=True)
         else:
