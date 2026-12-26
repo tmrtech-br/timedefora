@@ -194,3 +194,57 @@ for (const [name, ua, touch, fine, expected] of [
     expect(offer?.video_android_tablet).toBe(expected);
   });
 }
+
+
+test('navegador sem requestVideoFrameCallback cancela o prazo quando o vídeo volta', async ({ page }) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem('lp_input_layout', 'fake');
+    sessionStorage.setItem('lp_input_capacity', 'fake-token');
+    Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', { configurable: true, value: undefined });
+    Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, get() { return null; }, set() {} });
+    Object.defineProperty(HTMLMediaElement.prototype, 'play', { configurable: true, value: () => Promise.resolve() });
+    Object.defineProperty(window, 'MediaStream', { configurable: true, value: class { getTracks() { return []; } } });
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get: () => 1280 });
+    let decoded = 10, decoding = false, channel: any;
+    window.addEventListener('fake-capacity', () => channel?.onmessage?.({ data: JSON.stringify({ reason: 'capacidade_esgotada' }) }));
+    window.addEventListener('fake-recovery', () => { decoding = true; });
+    Object.defineProperty(window, 'RTCPeerConnection', { configurable: true, value: class {
+      iceGatheringState = 'complete'; iceConnectionState = 'connected'; connectionState = 'connected'; localDescription = { sdp: 'v=0' };
+      ontrack?: (event: any) => void;
+      createDataChannel() { channel = { readyState: 'open', bufferedAmount: 0, onmessage: null, addEventListener() {}, removeEventListener() {}, send() {} }; return channel; }
+      addTransceiver() {}
+      async createOffer() { return this.localDescription; }
+      async setLocalDescription() {}
+      async setRemoteDescription() { setTimeout(() => this.ontrack?.({ receiver: {}, track: { kind: 'video', stop() {} } }), 50); }
+      async getStats() { if (decoding) decoded += 30; return new Map([['v', { type: 'inbound-rtp', kind: 'video', framesDecoded: decoded }]]); }
+      close() {}
+    }});
+  });
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    const now = new Date();
+    const json = path.endsWith('/me/session') ? { authenticated: true, user: { roles: ['client'], username: 'Teste', unread_notifications: 0 } }
+      : path.endsWith('/sessions/capacity') ? { id: 'capacity', status: 'active', game: 'Sessão de teste', console: 'Console',
+          remaining_seconds: 3600, server_time: now.toISOString(), contract_ends_at: new Date(+now + 3600000).toISOString(),
+          input_device: 'keyboard_mouse', simulated: false, metrics: null, end_reason: null }
+      : path.endsWith('/webrtc') ? { answer: { type: 'answer', sdp: 'v=0' } } : {};
+    await route.fulfill({ json });
+  });
+  await page.clock.install();
+  const answered = page.waitForResponse(r => r.url().endsWith('/webrtc'));
+  await page.goto('/jogar/capacity');
+  await answered;
+  await page.clock.runFor(200);
+  await page.locator('video').evaluate(v => v.dispatchEvent(new Event('loadeddata')));
+  await expect(page.getByLabel('Imagem do console')).toBeVisible();
+  const warning = page.getByText('O vídeo está indisponível. Estamos tentando recuperá-lo.');
+  await page.evaluate(() => window.dispatchEvent(new Event('fake-capacity')));
+  await expect(warning).toBeVisible();
+  await page.clock.runFor(3000);
+  await expect(warning).toBeVisible();  // sem quadro novo, o aviso fica
+  await page.evaluate(() => window.dispatchEvent(new Event('fake-recovery')));
+  await page.clock.runFor(3000);
+  await expect(warning).toHaveCount(0);
+  await page.clock.runFor(21000);
+  await expect(page.getByText('O vídeo continua indisponível. Toque em Tentar de novo.')).toHaveCount(0);
+});

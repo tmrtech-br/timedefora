@@ -160,6 +160,13 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     let readyTimer: ReturnType<typeof setTimeout> | null = null;
     let firstFrameTimer: ReturnType<typeof setTimeout> | null = null;
     let capacityTimer: ReturnType<typeof setTimeout> | null = null;
+    let recoveryPoll: ReturnType<typeof setInterval> | null = null;
+    // Cancela o prazo de falta de vaga (quadro novo, falha ou saída).
+    const stopCapacityWait = () => {
+      if (capacityTimer) clearTimeout(capacityTimer);
+      if (recoveryPoll) clearInterval(recoveryPoll);
+      capacityTimer = null; recoveryPoll = null;
+    };
     let attemptFailed = false;
     let hasFrame = false;
     const attemptNumber = auto.current + 1;
@@ -228,8 +235,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         video.current.srcObject = null;
       }
       if (firstFrameTimer) clearTimeout(firstFrameTimer);
-      if (capacityTimer) clearTimeout(capacityTimer);
-      capacityTimer = null;
+      stopCapacityWait();
       setCapacityWarning('');
       if (readyTimer) clearTimeout(readyTimer);
       const conn = pc.current;
@@ -256,7 +262,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     let confirmed = false;
     const confirmFrame = async () => {
       if (closed || attemptFailed) return;
-      if (capacityTimer) { clearTimeout(capacityTimer); capacityTimer = null; setCapacityWarning(''); }
+      if (capacityTimer) { stopCapacityWait(); setCapacityWarning(''); }
       if (!hasFrame) {
         hasFrame = true;
         timing('primeiro_quadro');
@@ -334,6 +340,20 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
                 capacityTimer = setTimeout(() => failAttempt('O vídeo continua indisponível. Toque em Tentar de novo.', 'capacidade_esgotada', true, false), 20000);
                 if (video.current && frameCallback === null && typeof video.current.requestVideoFrameCallback === 'function') {
                   frameCallback = video.current.requestVideoFrameCallback(() => { frameCallback = null; void confirmFrame(); });
+                } else if (typeof video.current?.requestVideoFrameCallback !== 'function' && typeof conn.getStats === 'function') {
+                  // Navegador antigo: o "loadeddata" não se repete; quadros decodificados mostram que o vídeo voltou.
+                  let decoded: number | null = null;
+                  recoveryPoll = setInterval(async () => {
+                    const report = await conn.getStats().catch(() => null);
+                    let frames: number | null = null;
+                    report?.forEach((s) => {
+                      const inbound = s as RTCInboundRtpStreamStats;
+                      if (inbound.type === 'inbound-rtp' && inbound.kind === 'video') frames = inbound.framesDecoded ?? null;
+                    });
+                    if (frames === null || !recoveryPoll) return;
+                    if (decoded !== null && frames > decoded) void confirmFrame();
+                    decoded = frames;
+                  }, 1000);
                 }
               }
               return;
@@ -433,7 +453,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       if (pc.current && usageTimer) void sampleUsage(pc.current, true);
       abort.abort();
       if (firstFrameTimer) clearTimeout(firstFrameTimer);
-      if (capacityTimer) clearTimeout(capacityTimer);
+      stopCapacityWait();
       element?.removeEventListener?.('loadeddata', legacyFrame);
       if (readyTimer) clearTimeout(readyTimer);
       if (frameCallback !== null) video.current?.cancelVideoFrameCallback(frameCallback);
