@@ -267,7 +267,7 @@ async def polling_gate_middleware(request: Request, call_next):
     try:
         return await call_next(request)
     finally:
-        gate.release()
+        gate.release(urgent)
 
 
 # Registrado depois do security_middleware para ficar por fora e medir a requisição inteira.
