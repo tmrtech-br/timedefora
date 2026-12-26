@@ -111,3 +111,59 @@ def test_server_applies_panel_value_from_authenticated_requests(body, expected):
     assert calls == [expected]
     apply_video_60fps(SimpleNamespace(set_video_60fps=calls.append), {})
     assert len(calls) == 1  # backend antigo: nada muda
+
+
+async def _n12_session(monkeypatch, panel=True):
+    """Negociação N12 real (PS5 padrão), sem rede nem placa."""
+    from unittest.mock import AsyncMock
+    import av
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from aiortc.sdp import SessionDescription
+    from consoleagent import n12_slots, video_quality, webrtc
+    from consoleagent.config import N12Config
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    from test_h264_main import main_codec
+
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', AsyncMock())
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', AsyncMock())
+    monkeypatch.setattr(webrtc, '_n12_cpu_sample', lambda: (10, webrtc.time.monotonic()))
+    monkeypatch.setattr(video_quality, 'sample_gpu', lambda: {'nvenc_pct': 10})
+    buffer = EncodedH264Buffer()
+    buffer._parameters[7] = b'\x00\x00\x00\x01\x67\x4d\x40\x1f'
+    frame = av.VideoFrame(16, 16, 'yuv420p')
+    link = SimpleNamespace(running=True, video_fps=60, video_max_width=1280, video_frame=lambda: frame,
+                           receiver=SimpleNamespace(encoded=buffer, _session=SimpleNamespace(codec='h264')),
+                           n12_auto_video=N12Config(enabled=True))
+    link.encoded_video_track = lambda fallback: buffer.make_track(lambda: None, fallback)
+    browser = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    hub = webrtc.WebRtcHub(audio=False)
+    hub.set_video_60fps(panel)
+    browser.addTransceiver('video', direction='recvonly')
+    offer = SessionDescription.parse((await browser.createOffer()).sdp)
+    offer.media[0].rtp.codecs = [main_codec()]
+    offer.media[0].fmt = [110]
+    await hub.answer('console', 'sid-000001', {'type': 'offer', 'sdp': str(offer)}, link)
+    entry = hub.peers['console']
+
+    async def close():
+        await hub.confirm_closed('console')
+        await browser.close()
+
+    return hub, slots, entry, close
+
+
+def test_n12_session_keeps_60_across_status_polls(monkeypatch):
+    async def run():
+        hub, slots, entry, close = await _n12_session(monkeypatch)
+        try:
+            entry['video'].use_fallback('codec_incompativel', block_direct=True)
+            track = entry['fps_output']['track']
+            assert (track.frame_rate, slots.used()) == (60, 2)
+            hub.set_video_60fps(True)  # consulta de status com o painel ligado
+            assert (track.frame_rate, slots.used()) == (60, 2)
+        finally:
+            await close()
+
+    asyncio.run(run())

@@ -1754,10 +1754,13 @@ class WebRtcHub:
             warning = 'Limitado a 30 FPS: o codec H.264 negociado suporta até 720p30 neste agente.'
         elif getattr(link, 'requested_fps', 30) == 60 and getattr(link, 'kind', '') == 'chiaki':
             warning = 'Limitado a 30 FPS: a captura do chiaki-ng não aplica a configuração de 60 FPS.'
-        can60 = (eligible_60 and encoded is None and entry['video'] is decoded
-                 and (h264_60 or video.rtp.codecs[0].mimeType.lower() == 'video/vp8'))
+        if n12_context is not None:  # N12: a saída recodificada segue o mesmo painel (o software fica em 30)
+            can60 = eligible_60 and n12_context['mode'] != 'software'
+        else:
+            can60 = (eligible_60 and encoded is None and entry['video'] is decoded
+                     and (h264_60 or video.rtp.codecs[0].mimeType.lower() == 'video/vp8'))
         controller = None
-        if self.video_fps_adaptive_enabled and can60:
+        if self.video_fps_adaptive_enabled and can60 and n12_context is None:  # N12 tem política própria
             from .fps_adapter import FpsController
             if quality_on and quality.stable_fps and floor_source is not None:
                 # Limiares relaxados (3,5 Mbps/8 s) somente com evidencia de rota saudavel.
