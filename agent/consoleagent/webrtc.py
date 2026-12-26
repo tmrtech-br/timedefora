@@ -1079,7 +1079,7 @@ class WebRtcHub:
                         raise
                     n12_context = await admit_n12()
                 else:
-                    if n12_context['mode'] == 'software' and self._make_room():
+                    if n12_context.get('mode') == 'software' and self._make_room():
                         n12_context = await admit_n12()
                 n12_slot = n12_context['slot']
             software_lease = None
