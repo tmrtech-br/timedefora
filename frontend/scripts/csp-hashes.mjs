@@ -27,7 +27,10 @@ export function collectInlineHashes(appDir) {
     if (FALLBACK.has(route)) hashes.forEach(h => fallback.add(h));
     else routes[route] = hashes;
   }
-  if (!fallback.size || !Object.keys(routes).length) throw new Error('CSP: HTML pré-renderizado não encontrado');
+  if (!fallback.size || !Object.keys(routes).length) {
+    const seen = readdirSync(appDir, { recursive: true }).map(String).filter(f => /\.(html|body)$|^_(not|global)/.test(f));
+    throw new Error(`CSP: HTML pré-renderizado não encontrado (rotas=${Object.keys(routes).length}, padrão=${fallback.size}, arquivos=${seen.slice(0, 40).join(',')})`);
+  }
   return { fallback: [...fallback].sort(), routes };
 }
 

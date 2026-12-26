@@ -20,7 +20,6 @@ export function buildCandidateCsp(nonce) {
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",
-    'report-uri http://127.0.0.1:3999/r',
   ].join('; ');
 }
 
