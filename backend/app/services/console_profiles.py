@@ -1,5 +1,6 @@
 """Cadastro versionado do perfil do aparelho. Prova física pertence às próximas fases."""
 import logging
+from datetime import timedelta
 from psycopg.errors import ExclusionViolation
 
 from ..core import security, timeutil
@@ -146,7 +147,7 @@ def activate_deadline(conn, console_id):
 
 
 def deactivate_requirement(conn, console_id):
-    from ..routers.owner import NETWORK_MIN_DOWNLOAD_MBPS, NETWORK_MIN_UPLOAD_MBPS
+    from ..routers.owner import NETWORK_MIN_DOWNLOAD_MBPS, NETWORK_MIN_UPLOAD_MBPS, OWNER_NETWORK_TEST_MAX_AGE_DAYS
 
     device = device_for_console(conn, console_id)
     conn.execute('update physical_console_devices set revision=revision+1 where id=%s', (device['id'],))
@@ -168,7 +169,7 @@ def deactivate_requirement(conn, console_id):
                         and cfg.audio_validated_at is not null and cfg.control_validated_at is not null
                         and cfg.heartbeat_validated_at is not null
                         and (c.owner_user_id is null or (
-                            c.network_tested_at is not null
+                            c.network_tested_at >= %s
                             and c.network_download_mbps >= %s and c.network_upload_mbps >= %s
                             and exists(select 1 from owner_console_rates rate where rate.console_id=c.id)
                             and exists(select 1 from owner_payout_destinations d
@@ -176,7 +177,8 @@ def deactivate_requirement(conn, console_id):
                             and exists(select 1 from console_game_assignments a join games g on g.id=a.game_id
                                        where a.console_id=c.id and a.status='active' and a.ends_at>%s
                                        and g.deleted_at is null and g.status='published')))''',
-                     (device['id'], NETWORK_MIN_DOWNLOAD_MBPS, NETWORK_MIN_UPLOAD_MBPS, timeutil.now()))
+                     (device['id'], timeutil.now() - timedelta(days=OWNER_NETWORK_TEST_MAX_AGE_DAYS),
+                      NETWORK_MIN_DOWNLOAD_MBPS, NETWORK_MIN_UPLOAD_MBPS, timeutil.now()))
         conn.execute('update consoles set profile_unpublished_revision=null where physical_device_id=%s', (device['id'],))
         audit_event(conn, 'profile.requirement_disabled', 'physical_console_devices', device['id'])
     return current(conn, console_id)

@@ -1023,7 +1023,9 @@ def review_state(console_id: UUID, p: Principal = Depends(enrolled_owner)):
                          (console_id, timeutil.now(), console_id))
         network = {**net, 'min_download_mbps': NETWORK_MIN_DOWNLOAD_MBPS, 'min_upload_mbps': NETWORK_MIN_UPLOAD_MBPS,
                    'passed': network_ok({'network_tested_at': net['tested_at'], 'network_download_mbps': net['download_mbps'],
-                                         'network_upload_mbps': net['upload_mbps']})}
+                                         'network_upload_mbps': net['upload_mbps']}),
+                   'expired': network_test_expired({'network_tested_at': net['tested_at']}),
+                   'max_age_days': OWNER_NETWORK_TEST_MAX_AGE_DAYS}
         return jsonable({**c, 'in_use': bool(c['is_published']) and _console_in_use(conn, console_id),
                          'missing': list(issues.values()), 'pending_windows': pending_windows,
                          'network': network, 'detections': detections,
@@ -1087,6 +1089,8 @@ def owner_publish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
 # garante folga para a casa usar a rede ao mesmo tempo.
 NETWORK_MIN_DOWNLOAD_MBPS = 50
 NETWORK_MIN_UPLOAD_MBPS = 15
+# AUD-016: o teste vale por este prazo para publicar e republicar. Vencido não derruba console já publicado.
+OWNER_NETWORK_TEST_MAX_AGE_DAYS = 30
 
 
 class NetworkTestIn(BaseModel):
@@ -1095,12 +1099,20 @@ class NetworkTestIn(BaseModel):
     latency_ms: int = Field(ge=0, le=60_000)
 
 
+def network_test_expired(row) -> bool:
+    tested = row.get('network_tested_at') if row else None
+    return bool(tested) and timeutil.now() - tested > timedelta(days=OWNER_NETWORK_TEST_MAX_AGE_DAYS)
+
+
 def network_ok(row) -> bool:
-    return bool(row and row.get('network_tested_at') and float(row['network_download_mbps'] or 0) >= NETWORK_MIN_DOWNLOAD_MBPS
+    return bool(row and row.get('network_tested_at') and not network_test_expired(row) and float(row['network_download_mbps'] or 0) >= NETWORK_MIN_DOWNLOAD_MBPS
                 and float(row['network_upload_mbps'] or 0) >= NETWORK_MIN_UPLOAD_MBPS)
 
 
 def require_network_test(row) -> None:
+    if network_test_expired(row):
+        raise conflict('network_test_expired', f'Teste de internet vencido: ele vale por {OWNER_NETWORK_TEST_MAX_AGE_DAYS} dias. '
+                       'Faça um novo teste na aba Teste de internet e publique de novo.')
     if not network_ok(row):
         raise conflict('network_too_slow', f'Faça o teste de internet na aba Teste de internet: mínimo de {NETWORK_MIN_DOWNLOAD_MBPS} Mbps de download '
                        f'e {NETWORK_MIN_UPLOAD_MBPS} Mbps de upload.')
