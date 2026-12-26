@@ -302,8 +302,9 @@ class HardwareH264(PresetH264):
         super().reset()  # O contexto deve ser descartado antes de liberar o slot.
         slot, self._nvenc_slot = getattr(self, '_nvenc_slot', None), None
         if slot is not None:
+            # Troca de FPS conserva o ponto: o adaptador já o redimensionou antes.
             if (self._nvenc_slot_borrowed and not slot._released
-                    and self._pending_recreation_reason in ('bitrate', 'resolution', 'other')):
+                    and self._pending_recreation_reason in ('bitrate', 'resolution', 'framerate', 'other')):
                 self.n12_preallocated_slot = slot
             else:
                 slot.release()

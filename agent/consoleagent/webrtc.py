@@ -452,7 +452,7 @@ def make_audio_track(*, allow_global_loopback=False):
     return LoopbackAudioTrack()
 
 
-def attach_fps_adapter(sender, track, controller):
+def attach_fps_adapter(sender, track, controller, *, entry=None):
     """MEL-0135: REMB e perda do navegador escolhem 30 ou 60 FPS; falha aqui nunca derruba o vídeo."""
     from aiortc import rtp
 
@@ -460,8 +460,19 @@ def attach_fps_adapter(sender, track, controller):
     ssrc = sender._ssrc
     track.frame_rate = controller.fps
 
+    def resize(fps):
+        slot = entry.get('n12_slot') if entry is not None else None
+        return slot is None or slot.resize(fps)
+
+    resize(controller.fps)  # a admissão pode ter reservado 60: o ponto extra volta a ficar livre.
+
     def apply(new):
         if new is not None and new != track.frame_rate:
+            # Reserva antes de subir: sem sobra continua em 30, sem cair para o processador.
+            if not resize(new):
+                controller.deny_up()
+                log.info('event=fps.adapt fps=30 motivo=sem_vaga')
+                return
             track.frame_rate = new
             log.info('event=fps.adapt fps=%s motivo=%s trocas=%s', new, controller.reason, controller.switches)
 
@@ -1639,7 +1650,7 @@ class WebRtcHub:
                 controller = FpsController(healthy=lambda: floor_source() > 0)
             else:
                 controller = FpsController()
-            attach_fps_adapter(video_sender, decoded, controller)
+            attach_fps_adapter(video_sender, decoded, controller, entry=entry)
             log.info('event=fps.adapt fps=30 motivo=inicio')
         await step('coletar rotas de rede (STUN)', pc.setLocalDescription(answer), 15)
         if performance is not None:

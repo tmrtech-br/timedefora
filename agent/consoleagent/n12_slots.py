@@ -56,6 +56,17 @@ class NvencSlot:
             self._claimant = weakref.ref(encoder)
             return True
 
+    def resize(self, fps):
+        """Troca o custo da reserva sem soltá-la; subir só se houver sobra."""
+        cost = 2 if fps == 60 else 1
+        owner = self._owner
+        with owner._lock:
+            if self._released or owner._used - self._cost + cost > owner._capacity:
+                return False
+            owner._used += cost - self._cost
+            self._cost = cost
+            return True
+
     def release(self):
         self._owner._release(self)
 
