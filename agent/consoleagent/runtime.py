@@ -223,8 +223,7 @@ class ConsoleRuntime:
     PANEL_CONNECTION_SECONDS = 120.0
     RELEASE_ATTEMPTS = 2
     RELEASE_RETRY_SECONDS = 1.0
-    BUSY_SESSION_WAIT_SECONDS = 20.0
-    BUSY_SESSION_RETRY_INTERVAL = 3.0
+    BUSY_SESSION_RETRY_DELAYS = (5.0, 10.0)  # LAN, B10/B13: no máximo 3 aberturas por pedido
     MONITOR_INTERVAL = 1.0
     RECONNECT_INTERVAL = 5.0
     RECONNECT_LIMIT = 360.0  # teto local mesmo se a API deixar de responder
@@ -1485,14 +1484,9 @@ class ConsoleRuntime:
             if psn or not self._is_busy_session_error(first_error):
                 raise
             last_error = first_error
-            deadline = time.monotonic() + self.BUSY_SESSION_WAIT_SECONDS
-            max_retries = max(1, int(self.BUSY_SESSION_WAIT_SECONDS / self.BUSY_SESSION_RETRY_INTERVAL))
-            for _ in range(max_retries):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise last_error
+            for delay in self.BUSY_SESSION_RETRY_DELAYS:
                 j.step = 'aguardando liberação da sessão anterior no console'
-                self._sleep(min(self.BUSY_SESSION_RETRY_INTERVAL, remaining))
+                self._sleep(delay)
                 j.step = 'conectando ao console' + (f' (tentativa {attempt} de {attempts})' if attempts > 1 else '')
                 try:
                     return self.link.start(t, self._sleep)
