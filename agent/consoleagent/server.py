@@ -458,6 +458,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             link.video_quality_config_source = quality_source
             runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))
             runtimes[console_id].operational_lease_valid = lease_guard.validator(console_id)
+            if r is not None:                                     # o intervalo é do console, não do método
+                runtimes[console_id]._console_busy_until = r._console_busy_until
+                runtimes[console_id]._console_busy_code = r._console_busy_code
             if physical_id:
                 physical_runtimes[physical_id] = runtimes[console_id]
             if r is not None:
@@ -805,6 +808,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             if isinstance(r.link, PsnLink):
                 return _job(r.start_job(t, 'connect'))
             ok, msg = r.link.pair(t, str(body.get('code') or ''))
+            if ok:
+                r._console_busy_until = 0.0
+                r._console_busy_code = None
             return _result(ok, msg, 'idle' if ok else 'unavailable')
         if action in ('connect', 'console/prepare'):
             if action == 'connect' and body.get('poll_only') is True:
@@ -889,6 +895,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                                'streaming' if r.streaming else 'connecting', {'standby': False})
             return _result(True, 'Sessão encerrada no console.', 'idle' if r.streaming else 'stopped')
         if action.startswith('test/'):
+            with r._lock:
+                job = r.job
+                if r.session_id or (job and (job.is_protected() or job.state == 'running')):
+                    return _result(False, 'Console ocupado por sessão ou preparo pago.', 'streaming')
             # A medição de vídeo/áudio (~2 s) mantém a posse até terminar.
             # Soltar _lock aqui permitiria stream/start assumir durante a medição;
             # _operations sozinho não serializa a aquisição da sessão do jogador.
@@ -900,6 +910,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 released = True
                 result = None
                 try:
+                    busy = '' if r.streaming else r.console_busy_message(t.platform)
+                    if busy:
+                        return _result(False, busy, 'stopped')
                     if not r.streaming and r.panel_connection_expired:
                         return _result(False, 'A conexão do painel expirou por inatividade; clique em Conectar de novo.', 'stopped')
                     if not r.streaming and r.panel_controls_completed:
@@ -1171,7 +1184,8 @@ def _job(j) -> dict:
     if j.state == 'failed':
         return _result(False, j.message, 'error', {'step': j.step, **(j.data or {})})
     secs = int(time.monotonic() - j.started)
-    return _result(False, f'Em andamento ({secs}s): {j.step}…', 'connecting',
+    detail = j.message if j.step == 'conectando ao console: aguardando a liberação da sessão anterior' else j.step
+    return _result(False, f'Em andamento ({secs}s): {detail}…', 'connecting',
                    {'step': j.step, 'running': True, 'previous_error': j.previous_error})
 
 

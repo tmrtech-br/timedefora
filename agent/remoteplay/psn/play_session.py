@@ -16,7 +16,28 @@ from .profiles import profile_for
 
 
 class RemotePlaySessionError(ConnectionError):
-    pass
+    console_code: int | None = None  # RP-Application-Reason da recusa, quando o console informa
+
+
+class RemotePlayRefusal(RemotePlaySessionError):
+    """Recusa HTTP com mensagem construída localmente a partir de dados conhecidos."""
+
+
+def _refusal(platform: str, what: str, response) -> RemotePlaySessionError:
+    from consoleagent.connection_errors import explain
+    try:
+        code = int(response.headers.get('rp-application-reason', ''), 16)
+    except ValueError:
+        code = None
+    message = f'O {platform} recusou {what} (HTTP {response.status}).'
+    info = explain(code)
+    if info:
+        message += f" {info['causa']} {info['acao']}"
+    elif code is not None:
+        message += f' Código 0x{code:08X}.'
+    error = RemotePlayRefusal(message)
+    error.console_code = code
+    return error
 
 
 async def initialize_ps4_session(channel, registration, *, platform='PS4') -> bytes:
@@ -34,15 +55,15 @@ async def initialize_ps4_session(channel, registration, *, platform='PS4') -> by
         response = await channel.request_session(counter, request, timeout=1.5)
         await channel.finish_exchange(response.remote_counter)
     except OSError as exc:
-        raise RemotePlaySessionError('O PS4 não respondeu à abertura da sessão Remote Play pelo RUDP.') from exc
+        raise RemotePlaySessionError(f'O {platform} não respondeu à abertura da sessão Remote Play pelo RUDP.') from exc
     if response.status != 200:
-        raise RemotePlaySessionError(f'O PS4 recusou a abertura da sessão Remote Play (HTTP {response.status}).')
+        raise _refusal(platform, 'a abertura da sessão Remote Play', response)
     try:
         nonce = base64.b64decode(response.headers.get('rp-nonce', ''), validate=True)
     except ValueError as exc:
-        raise RemotePlaySessionError('O PS4 retornou um nonce Remote Play inválido.') from exc
+        raise RemotePlaySessionError(f'O {platform} retornou um nonce Remote Play inválido.') from exc
     if len(nonce) != 16:
-        raise RemotePlaySessionError('O PS4 não retornou um nonce Remote Play de 16 bytes.')
+        raise RemotePlaySessionError(f'O {platform} não retornou um nonce Remote Play de 16 bytes.')
     return nonce
 
 
@@ -74,9 +95,9 @@ async def authenticate_ps4_control(channel, registration, nonce: bytes, *, platf
         response = await channel.request_session(counter, request, timeout=1.5)
         await channel.send_ack(response.remote_counter)
     except OSError as exc:
-        raise RemotePlaySessionError('O PS4 não respondeu à autenticação do canal de controle.') from exc
+        raise RemotePlaySessionError(f'O {platform} não respondeu à autenticação do canal de controle.') from exc
     if response.status != 200:
-        raise RemotePlaySessionError(f'O PS4 recusou a autenticação do controle (HTTP {response.status}).')
+        raise _refusal(platform, 'a autenticação do controle', response)
     server_type = response.headers.get('rp-server-type')
     if server_type:
         try:
@@ -89,6 +110,8 @@ async def authenticate_ps4_control(channel, registration, nonce: bytes, *, platf
 
 
 class Ps4Control:
+    platform = 'PS4'  # quem abre a conexão informa a plataforma real
+
     def __init__(self, channel, cipher, initial: bytes):
         self.channel = channel
         self.cipher = cipher
@@ -110,7 +133,7 @@ class Ps4Control:
                     continue
                 subtype = packet.type >> 8
                 if subtype == 0xc0:
-                    raise RemotePlaySessionError('O PS4 encerrou o canal de controle.')
+                    raise RemotePlaySessionError(f'O {self.platform} encerrou o canal de controle.')
                 if subtype in (0x24, 0x20) or packet.remote_counter is None:
                     continue
                 await self.channel.send_ack(packet.remote_counter)
@@ -141,7 +164,7 @@ class Ps4Control:
             if kind == 0x34:
                 self.switched.set()
             if kind == 0x4:
-                raise RemotePlaySessionError('O PS4 solicitou um PIN de login para o canal de controle.')
+                raise RemotePlaySessionError(f'O {self.platform} solicitou um PIN de login para o canal de controle.')
 
     async def _send_quiet(self, payload: bytes):
         """Heartbeat e respostas automáticas: fila RUDP cheia (console sem confirmar) não pode matar o leitor."""
@@ -163,7 +186,7 @@ class Ps4Control:
         try:
             await asyncio.wait_for(self.switched.wait(), timeout)
         except TimeoutError as exc:
-            raise RemotePlaySessionError('O PS4 não confirmou a transição para a mídia.') from exc
+            raise RemotePlaySessionError(f'O {self.platform} não confirmou a transição para a mídia.') from exc
         if self.error is not None:
             raise RemotePlaySessionError(str(self.error)) from self.error
 
