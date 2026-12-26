@@ -1393,6 +1393,7 @@ class WebRtcHub:
                             decoded.frame_rate = min(decoded.frame_rate, 30)
                     if slot is None:
                         n12_context['metrics']['capacidade_aguardando'] += 1
+                        capacity_from_encoder()
                         return False
                     n12_context['slot'] = slot
                     entry['n12_slot'] = slot

@@ -538,3 +538,54 @@ def test_n12_compatible_source_without_direct_track_requires_reservation(monkeyp
     assert context['mode'] == 'nvenc' and context['slot'] is not None and slots.used() == 1
     context['slot'].release()
     assert slots.used() == 0
+
+
+@pytest.mark.asyncio
+async def test_n12_automatic_fallback_notifies_and_waits_for_capacity(monkeypatch):
+    from unittest.mock import AsyncMock
+    import av
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from aiortc.sdp import SessionDescription
+    from consoleagent import n12_slots, webrtc, video_quality
+    from consoleagent.config import N12Config
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    from test_h264_main import main_codec
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', AsyncMock())
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', AsyncMock())
+    monkeypatch.setattr(webrtc, '_n12_cpu_sample', lambda: (10, webrtc.time.monotonic()))
+    monkeypatch.setattr(video_quality, 'sample_gpu', lambda: {'nvenc_pct': 10})
+    buffer = EncodedH264Buffer()
+    buffer._parameters[7] = b'\x00\x00\x00\x01\x67\x4d\x40\x1f'
+    frame = av.VideoFrame(16, 16, 'yuv420p')
+    link = SimpleNamespace(running=True, video_fps=30, video_max_width=1280,
+                           video_frame=lambda: frame,
+                           receiver=SimpleNamespace(encoded=buffer, _session=SimpleNamespace(codec='h264')),
+                           n12_auto_video=N12Config(enabled=True))
+    link.encoded_video_track = lambda fallback: buffer.make_track(lambda: None, fallback)
+    browser = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    hub = webrtc.WebRtcHub(audio=False)
+    leases = [slots.try_acquire(30) for _ in range(4)]
+    try:
+        browser.addTransceiver('video', direction='recvonly')
+        offer = SessionDescription.parse((await browser.createOffer()).sdp)
+        offer.media[0].rtp.codecs = [main_codec()]
+        offer.media[0].fmt = [110]
+        await hub.answer('console', 'old', {'type': 'offer', 'sdp': str(offer)}, link)
+        entry = hub.peers['console']
+        sent = []
+        entry['control_channel'] = SimpleNamespace(readyState='open', send=sent.append)
+        entry['video'].use_fallback('dano')
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not entry['video'].fallback and hub.peers['console'] is entry
+        assert slots.used() == 4 and any('capacidade_esgotada' in message for message in sent)
+        leases.pop().release()
+        entry['video'].use_fallback('dano')
+        assert entry['video'].fallback and slots.used() == 4
+    finally:
+        for lease in leases: lease.release()
+        await hub.confirm_closed('console')
+        await browser.close()
+    assert slots.used() == 0
