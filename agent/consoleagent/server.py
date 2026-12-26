@@ -460,6 +460,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             runtimes[console_id].operational_lease_valid = lease_guard.validator(console_id)
             if r is not None:                                     # o intervalo é do console, não do método
                 runtimes[console_id]._console_busy_until = r._console_busy_until
+                runtimes[console_id]._console_busy_code = r._console_busy_code
             if physical_id:
                 physical_runtimes[physical_id] = runtimes[console_id]
             if r is not None:
@@ -801,6 +802,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             ok, msg = r.link.pair(t, str(body.get('code') or ''))
             if ok:
                 r._console_busy_until = 0.0
+                r._console_busy_code = None
             return _result(ok, msg, 'idle' if ok else 'unavailable')
         if action in ('connect', 'console/prepare'):
             if action == 'connect' and body.get('poll_only') is True:

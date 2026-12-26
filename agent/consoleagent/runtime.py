@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from . import discovery
+from . import connection_errors, discovery
 from .chiaki import ChiakiError
 from .config import AgentConfig
 from .gamepad import GamepadUnavailable, PLAYER_BLOCKED
@@ -279,6 +279,7 @@ class ConsoleRuntime:
         self.panel_controls_completed = False
         self._current = threading.local()
         self._console_busy_until = 0.0
+        self._console_busy_code = None
         self.ready_identity: tuple | None = None
         self._target: Target | None = None
         self._monitor_stop = threading.Event()
@@ -1337,7 +1338,15 @@ class ConsoleRuntime:
         if not remaining:
             return ''
         label = platform if platform in ('PS4', 'PS5') else 'console'
-        return f'O {label} ainda não liberou a sessão. Tente de novo em {remaining} s.'
+        message = f'O {label} ainda não liberou a sessão. Tente de novo em {remaining} s.'
+        reason = connection_errors.explain(self._console_busy_code)
+        return f"{message} {reason['causa']}" if reason else message
+
+    def _mark_console_busy(self, code):
+        code = connection_errors.busy_code(code)
+        if code:
+            self._console_busy_code = code
+            self._console_busy_until = time.monotonic() + CONSOLE_BUSY_COOLDOWN_SECONDS
 
     def _await_console_release(self, t: Target, j: Job) -> None:
         remaining = self.console_busy_remaining()
@@ -1434,6 +1443,7 @@ class ConsoleRuntime:
                     link.video_fps = 60
                 link.requested_fps = t.fps
                 self._console_busy_until = 0.0
+                self._console_busy_code = None
                 self._job_event('connection.finished', j, 'connected')
                 if psn:
                     log.info('event=psn.tentativa tentativa=%d resultado=conectada duracao_ms=%d',
@@ -1446,8 +1456,7 @@ class ConsoleRuntime:
                 # Pela PSN o próprio link negocia até a 1ª imagem: a falha dele também precisa de nova tentativa
                 # (console em repouso acorda durante a 1ª e quase sempre a perde).
                 refused = getattr(e, 'console_code', None)
-                if refused:
-                    self._console_busy_until = time.monotonic() + CONSOLE_BUSY_COOLDOWN_SECONDS
+                self._mark_console_busy(refused)
                 in_session = bool(j.reconnect_session or j.activation_session)
                 if (refused and not in_session) or not psn or attempt >= attempts or (not refused and not getattr(e, 'retryable', True)):
                     raise
@@ -1535,8 +1544,7 @@ class ConsoleRuntime:
         try:
             return self.link.start(t, self._sleep)
         except LinkError as first_error:
-            if getattr(first_error, 'console_code', None):
-                self._console_busy_until = time.monotonic() + CONSOLE_BUSY_COOLDOWN_SECONDS
+            self._mark_console_busy(getattr(first_error, 'console_code', None))
             if j.reservation_id and not (j.reconnect_session or j.activation_session):
                 raise
             if psn or not self._is_busy_session_error(first_error):
@@ -1549,8 +1557,7 @@ class ConsoleRuntime:
                 try:
                     return self.link.start(t, self._sleep)
                 except LinkError as retry_error:
-                    if getattr(retry_error, 'console_code', None):
-                        self._console_busy_until = time.monotonic() + CONSOLE_BUSY_COOLDOWN_SECONDS
+                    self._mark_console_busy(getattr(retry_error, 'console_code', None))
                     if not self._is_busy_session_error(retry_error):
                         raise
                     last_error = retry_error

@@ -82,6 +82,7 @@ def test_second_click_does_not_call_console_and_shows_seconds_left(clock):
     assert job.state == 'failed'
     assert link.starts == opened
     assert 'O PS4 ainda não liberou a sessão. Tente de novo em 110 s' in job.message
+    assert 'B13' in job.message
 
 
 def test_console_is_tried_again_after_the_interval(clock):
@@ -209,7 +210,8 @@ def test_panel_prepare_without_reservation_shows_only_the_wait(clock):
     rt = make(link, clock)
     connect(rt)
     job = rt.start_job(_target(), 'prepare', {'slug': 'jogo-a', 'title': 'Jogo A'}, wait=5.0)
-    assert job.message == 'O PS4 ainda não liberou a sessão. Tente de novo em 120 s.'
+    assert job.message == ('O PS4 ainda não liberou a sessão. Tente de novo em 120 s. '
+                           + links.connection_errors.explain(0x80108B12)['causa'])
     assert link.starts == 1
 
 
