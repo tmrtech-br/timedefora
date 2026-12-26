@@ -1,11 +1,12 @@
 ﻿'use client';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CalendarClock, Clock3, Gamepad2, Hash, Hourglass, MonitorPlay, Play, SkipForward } from 'lucide-react';
 import QueueList from '@/components/QueueList';
 import RequireAuth from '@/components/RequireAuth';
 import { BlockError, Empty, Modal, PageHeader, Skeleton } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
+import { startPolling } from '@/lib/polling';
 import { dateTime, time, timeWithDay } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
 import styles from './queues.module.css';
@@ -60,7 +61,8 @@ function QueueCard({ reservation, onQueue }: { reservation: QueuedReservation; o
 }
 
 function Filas() {
-  const { data, error, reload } = useApi<QueuedReservation[]>('/me/queues', 5000);
+  const { data, error, reload } = useApi<QueuedReservation[]>('/me/queues');
+  useEffect(() => startPolling(reload, 30_000), [reload]);
   const [selectedConsole, setSelectedConsole] = useState<string | null>(null);
   const selected = data?.find((reservation) => reservation.console_id === selectedConsole);
   const hasMore = (data?.length ?? 0) > 5;
@@ -75,7 +77,7 @@ function Filas() {
       ) : (
         <div className={styles.scroll} data-scrollable={hasMore} role="region" aria-label="Minhas reservas na fila" tabIndex={hasMore ? 0 : undefined}>
           <ul className={styles.list}>
-            {data.map((reservation) => <QueueCard key={reservation.id} reservation={reservation} onQueue={() => setSelectedConsole(reservation.console_id)} />)}
+            {data.map((reservation) => <QueueCard key={reservation.id} reservation={reservation} onQueue={() => { setSelectedConsole(reservation.console_id); void reload(); }} />)}
           </ul>
         </div>
       )}

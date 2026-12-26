@@ -87,7 +87,7 @@ function gate({ status, unavailable = false, me = null, pathname = '/' } = {}) {
   return load('components/MaintenanceGate.tsx', {
     react: { useState: () => [states.shift(), () => {}], useEffect() {} },
     'react/jsx-runtime': runtime, 'next/link': 'link', 'next/dynamic': () => 'game',
-    'next/navigation': { usePathname: () => pathname }, '@/lib/api': {},
+    'next/navigation': { usePathname: () => pathname }, '@/lib/api': {}, '@/lib/polling': {},
     '@/lib/auth': { useAuth: () => ({ me, refresh() {} }) },
     './LogoIcon': 'logo', './HomeLoading': 'home-loading', './busy/Busy': { BusyOverlay: 'busy' }, './TestModeNotice': { TestModeSpace: 'test-mode' }, './ui': { Alert: 'alert' }, './MaintenanceGate.module.css': {},
   }).default({ children: 'TELA DO SISTEMA' });

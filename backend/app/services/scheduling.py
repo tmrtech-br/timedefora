@@ -19,8 +19,8 @@ from psycopg.types.json import Jsonb
 
 from ..config import settings as app_settings
 from ..core.booking_duration import MINIMUM_BOOKING_MINUTES, validate_booking_minutes
-from ..core import timeutil
-from ..core.db import audit_event, insert
+from ..core import public_cache, timeutil
+from ..core.db import after_commit, audit_event, get_pool, insert
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from . import agent_capacity, game_offerings, legal, maintenance, notifications, owner_terms, psapp_flow
 from .settings_store import disabled_platforms, get_settings
@@ -968,11 +968,38 @@ def queue_rows(conn, console_id) -> list[dict]:
     return _queue_members(conn, console_id, timeutil.now())
 
 
+QUEUE_CACHE_SECONDS = 5
+_queue_generation: dict[str, int] = {}
+
+
+def cached_queue_rows(console_id) -> list[dict]:
+    """Card 539: fila do console igual para todos, para a tela "Minhas filas". Somente leitura: quem chama marca o
+    "sou eu" por pedido, não altera as linhas e não expõe user_id. Regras de fila e reserva leem o banco."""
+    key = ('queue', str(console_id), _queue_generation.get(str(console_id), 0))
+    return public_cache.cached(key, lambda: fresh_queue_rows(console_id), 'live', QUEUE_CACHE_SECONDS)
+
+
+def fresh_queue_rows(console_id) -> list[dict]:
+    with get_pool().connection() as conn:
+        return queue_rows(conn, console_id)
+
+
+def _queue_changed(conn, console_id) -> None:
+    def bump():
+        _queue_generation[str(console_id)] = _queue_generation.get(str(console_id), 0) + 1
+
+    try:
+        after_commit(conn, bump)
+    except RuntimeError:  # conexão fora de tx(): descartar antes do commit só custa uma releitura
+        bump()
+
+
 def recompute_queue(conn, console_id) -> None:
     """Atualiza os registros persistidos com a posição real das reservas em aberto."""
     rows = _queue_members(conn, console_id, timeutil.now())
+    changed = 0
     for r in rows:
-        conn.execute(
+        changed += conn.execute(
             """insert into queue_entries(reservation_id, console_id, user_id, position, status, estimated_start_at, estimated_end_at)
                values (%s,%s,%s,%s,%s,%s,%s)
                on conflict (reservation_id) do update set position=excluded.position, status=excluded.status,
@@ -980,11 +1007,13 @@ def recompute_queue(conn, console_id) -> None:
                where queue_entries.position is distinct from excluded.position or queue_entries.status is distinct from excluded.status
                  or queue_entries.estimated_start_at is distinct from excluded.estimated_start_at
                  or queue_entries.estimated_end_at is distinct from excluded.estimated_end_at""",
-            (r['id'], console_id, r['user_id'], r['position'], r['status'], r['starts_at'], r['ends_at']))
-    conn.execute("""update queue_entries q set status=case when r.status='completed' then 'done' else 'left' end
+            (r['id'], console_id, r['user_id'], r['position'], r['status'], r['starts_at'], r['ends_at'])).rowcount
+    changed += conn.execute("""update queue_entries q set status=case when r.status='completed' then 'done' else 'left' end
                     from reservations r where r.id=q.reservation_id and q.console_id=%s
                       and q.status in ('waiting','next','playing') and not (q.reservation_id = any(%s))""",
-                 (console_id, [r['id'] for r in rows]))
+                 (console_id, [r['id'] for r in rows])).rowcount
+    if changed:  # o worker recalcula tudo periodicamente: só descarta o cache quando a fila mudou
+        _queue_changed(conn, console_id)
 
 
 def compact_queue(conn, console_id) -> int:
@@ -1036,10 +1065,15 @@ def release_reservation(conn, r: dict, new_status: str, reason: str, by_user=Non
 
 def queue_snapshot(conn, console_id, viewer_id=None, now=None, *, game_id=None) -> dict:
     # Filtra só a leitura; posição, status e horários continuam sendo os reais do console.
+    return public_entries(_queue_members(conn, console_id, now or timeutil.now()), viewer_id, game_id=game_id)
+
+
+def public_entries(rows, viewer_id=None, *, game_id=None) -> dict:
+    """Linhas da fila -> visão pública. Monta dicionários novos: as linhas podem estar no cache compartilhado."""
     return {r['id']: {'position': r['position'], 'status': r['status'], 'username': r['username'], 'minutes': r['minutes'],
                       'estimated_start_at': r['starts_at'].isoformat(), 'estimated_end_at': r['ends_at'].isoformat(),
                       'is_me': viewer_id is not None and str(r['user_id']) == str(viewer_id)}
-            for r in _queue_members(conn, console_id, now or timeutil.now())
+            for r in rows
             if game_id is None or str(r['game_id']) == str(game_id)}
 
 

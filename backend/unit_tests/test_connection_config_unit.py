@@ -388,9 +388,9 @@ def test_public_features_exposes_only_literal_ps5_flag(monkeypatch):
     from app.routers import catalog
     from app.services.settings_store import DEFAULTS
     @contextmanager
-    def tx():
+    def connection():
         yield object()
-    monkeypatch.setattr(catalog, 'tx', tx)
+    monkeypatch.setattr(catalog, 'get_pool', lambda: SimpleNamespace(connection=connection))  # card 539: sem transação
     for flag in (True, False, None, 'true', 1):
         monkeypatch.setattr(catalog, 'get_settings', lambda conn: {**DEFAULTS, 'ps5_psn_enabled': flag})
         assert catalog._features()['ps5_psn_enabled'] is (flag is True)  # card 537: a rota agora envolve esta montagem em cache

@@ -6,7 +6,7 @@ import os
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from ..core import public_cache, security, timeutil
-from ..core.db import all_, one, tx
+from ..core.db import all_, get_pool, one, tx
 from ..core.deps import SESSION_COOKIE, Principal, client_ip, optional_user
 from ..core.errors import not_found
 from ..services import catalog, game_offerings, legal, scheduling, support_attachments
@@ -182,7 +182,8 @@ def net_download(request: Request, kb: int = Query(1024, ge=64, le=4096)):
 
 
 def _features() -> dict:
-    with tx() as conn:
+    # Card 539: uma leitura só, sem transação (nada é gravado).
+    with get_pool().connection() as conn:
         st = get_settings(conn)
     out = {k: st[k] for k in PUBLIC_FLAGS}
     out['ps5_psn_enabled'] = st.get('ps5_psn_enabled') is True
