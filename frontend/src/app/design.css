@@ -310,11 +310,10 @@ html:has(.play-area) .test-mode { display: none; }
     border: 1px solid rgba(255, 255, 255, .16);
     backdrop-filter: blur(8px);
   }
-  /* Uma linha so: com muitos jogos os pontos encolhem, senao o controle cobre o titulo. */
-  .hero-dots { min-width: 0; }
-}
-@media (max-width: 359px) {
-  .hero-nav { gap: 0; padding-inline: 0; }
+  /* Uma linha so, para qualquer quantidade de jogos: os pontos rolam de lado em vez de quebrar e cobrir o titulo. */
+  .hero-dots { min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .hero-dots button { flex: none; }
+  .hero-dots button:focus-visible { outline-offset: -3px; }
 }
 
 @media (max-width: 960px) and (max-height: 480px) {
@@ -435,7 +434,7 @@ html:has(.play-area) .test-mode { display: none; }
   html:not(:has(.play-area)) :is(.icon-btn, .fav-btn, .hero-nav button, .toast-close) { min-width: 44px; min-height: 44px; }
   html:not(:has(.play-area)) .topbar .logo { min-width: 44px; min-height: 44px; justify-content: center; }
   html:not(:has(.play-area)) .link-purple { display: inline-flex; align-items: center; }
-  html:not(:has(.play-area)) .hero-dots button { width: 44px; min-width: 24px; }
+  .hero-dots button { min-width: 32px; }
   html:not(:has(.play-area)) :is(.rent-cta-btn, main button[class*="groupToggle"]) { min-height: 44px; }
   html:not(:has(.play-area)) .date-input { height: 46px; }
   html:not(:has(.play-area)) .date-input-toggle { flex-basis: 44px; height: 44px; margin-right: 0; }
