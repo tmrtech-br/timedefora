@@ -262,3 +262,40 @@ def test_incompatible_n12_entry_on_full_card_lowers_a_60_session(monkeypatch):
             await close()
 
     asyncio.run(run())
+
+
+def test_session_still_negotiating_is_also_lowered(monkeypatch):
+    """Dois jogadores entrando juntos: quem ainda negocia a 60 devolve o ponto e termina em 30."""
+    async def run():
+        from unittest.mock import AsyncMock
+        import av
+        from aiortc import RTCConfiguration, RTCPeerConnection
+        from consoleagent import n12_slots, webrtc
+
+        slots = n12_slots.NvencSlots()
+        monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+        monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', AsyncMock())
+        monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', AsyncMock())
+        hub = webrtc.WebRtcHub(audio=False, prefer_h264=True, video_h264_hardware='nvenc')
+        hub.set_video_60fps(True)
+        frame = av.VideoFrame(16, 16, 'yuv420p')
+        link = SimpleNamespace(running=True, video_fps=60, video_max_width=1280, video_frame=lambda: frame)
+        browser = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        browser.addTransceiver('video', direction='recvonly')
+        offer = await browser.createOffer()
+        original = RTCPeerConnection.createAnswer
+        others = []
+
+        async def other_player_arrives(pc):
+            others.extend((slots.try_acquire(30), slots.try_acquire(30)))
+            assert slots.used() == 4 and hub._make_room()
+            return await original(pc)
+
+        monkeypatch.setattr(RTCPeerConnection, 'createAnswer', other_player_arrives)
+        await hub.answer('c', 's', {'type': 'offer', 'sdp': offer.sdp}, link)
+        entry = hub.peers['c']
+        assert (entry['fps_output']['track'].frame_rate, slots.used()) == (30, 3)
+        await hub.confirm_closed('c')
+        await browser.close()
+
+    asyncio.run(run())

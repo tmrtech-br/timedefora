@@ -1014,11 +1014,12 @@ class WebRtcHub:
             return False
         for entry in list(self.peers.values()):
             slot, output = entry.get('n12_slot'), entry.get('fps_output')
-            if slot is None or output is None or slot.released or slot.cost < 2:
+            if slot is None or slot.released or slot.cost < 2:
                 continue
-            output['track'].frame_rate = 30
-            if output.get('n12') is not None:
-                output['n12']['fps'] = 30
+            if output is not None:  # sem saída ainda: a negociação em curso confere o ponto no fim
+                output['track'].frame_rate = 30
+                if output.get('n12') is not None:
+                    output['n12']['fps'] = 30
             slot.resize(30)
             log.info('event=fps.adapt fps=30 motivo=lotacao')
             return True
@@ -1809,6 +1810,11 @@ class WebRtcHub:
         else:
             can60 = (eligible_60 and encoded is None and entry['video'] is decoded
                      and (h264_60 or video.rtp.codecs[0].mimeType.lower() == 'video/vp8'))
+        slot = entry.get('n12_slot')
+        if slot is not None and slot.cost < 2:  # rebaixada durante a negociação (placa lotada)
+            decoded.frame_rate = min(decoded.frame_rate, 30)
+            if n12_context is not None:
+                n12_context['fps'] = 30
         controller = None
         if self.video_fps_adaptive_enabled and can60 and n12_context is None:  # N12 tem política própria
             from .fps_adapter import FpsController
