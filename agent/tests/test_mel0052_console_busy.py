@@ -1,6 +1,7 @@
 """MEL-0052: console que recusa com B10/B12/B13/B26 não recebe tentativas em sequência."""
 import asyncio
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -114,6 +115,42 @@ def test_successful_connection_clears_the_interval(clock):
     assert rt.console_busy_remaining() == 0
 
 
+def test_active_session_retries_before_api_deadline(clock):
+    class TimedLink(RefusingLink):
+        def start(self, t, sleep=lambda s: None):
+            self.failures = int(clock.now < 1030)
+            return super().start(t, sleep)
+
+    link = TimedLink(B13)
+    rt = make(link, clock)
+    job = runtime_module.Job('connect', None, reconnect_session='session')
+    while clock.now < 1120:
+        try:
+            rt._bringup(_target(), job)
+            break
+        except LinkError:
+            pass
+    assert clock.now < 1120
+    assert link.running and rt.media_ready()
+    assert link.starts >= 4
+
+
+@pytest.mark.parametrize('cancel_at', [1, 2])
+def test_cancelled_busy_retry_keeps_cooldown(clock, cancel_at):
+    rt = make(RefusingLink(B13), clock)
+    calls = 0
+    def cancel(_seconds):
+        nonlocal calls
+        calls += 1
+        if calls == cancel_at:
+            raise RuntimeError('cancelled')
+        clock.sleep(_seconds)
+    rt._sleep = cancel
+    with pytest.raises(RuntimeError, match='cancelled'):
+        rt._start_link(_target(), runtime_module.Job('connect', None), False, 1, 1)
+    assert rt.console_busy_remaining() > 0
+
+
 def test_interval_of_one_console_does_not_affect_another(clock):
     first, second = RefusingLink(B12), FakeLink()
     connect(make(first, clock))
@@ -138,7 +175,7 @@ def test_paid_preparation_waits_for_the_interval_and_completes(clock, monkeypatc
     job = _paid(rt)
     assert job.state == 'ok'
     assert link.starts == 2
-    assert sum(clock.sleeps) == pytest.approx(40)
+    assert sum(clock.sleeps) == pytest.approx(15)
 
 
 @pytest.mark.parametrize('route, grace', [('lan', 90), ('internet_psn', 180)])
@@ -147,13 +184,24 @@ def test_paid_preparation_wait_fits_the_api_deadline(clock, monkeypatch, route, 
     link = RefusingLink(B12, failures=0)
     rt = make(link, clock)
     _stub_open(monkeypatch, rt)
+    original_start = link.start
+    def slow_start(*args, **kwargs):
+        clock.sleep(20)
+        return original_start(*args, **kwargs)
+    link.start = slow_start
+    original_open = rt._open_game
+    def slow_open(*args, **kwargs):
+        clock.sleep(30)
+        link.last_video_at = clock.now
+        return original_open(*args, **kwargs)
+    rt._open_game = slow_open
     rt._console_busy_until = clock.now + runtime_module.CONSOLE_BUSY_COOLDOWN_SECONDS
     target = _target() if route == 'lan' else Target(console_id='c1', route=route, host=None, platform='PS5',
                                                      identifier='ps5', nickname='ps5', psn_account_id='acc')
     job = _paid(rt, target)
-    assert job.state == 'ok' and link.starts == 1
+    assert job.state == 'ok' and link.starts == 1, job.message
     cap = runtime_module.PAID_PREPARE_MAX_WAIT_SECONDS[route]
-    assert sum(clock.sleeps) == pytest.approx(cap) and cap <= grace / 2
+    assert sum(clock.sleeps) == pytest.approx(cap + 50) and cap + 50 < grace
 
 
 def test_panel_prepare_without_reservation_shows_only_the_wait(clock):
@@ -250,6 +298,132 @@ def test_psn_link_shows_the_refusal_to_the_ps5_panel(monkeypatch):
         link.start(target)
     assert 'PS5' in str(caught.value) and 'B13' in str(caught.value)
     assert caught.value.console_code == 0x80108B13
+
+
+def test_psn_link_shows_http_refusal_without_code(monkeypatch):
+    error = refusal(None)
+    assert 'HTTP 403' in links._safe_psn_network_message(error)
+
+
+def test_running_job_exposes_remaining_seconds(clock):
+    from consoleagent.server import _job
+    job = runtime_module.Job('prepare', None)
+    job.step = 'conectando ao console: aguardando a liberação da sessão anterior'
+    job.message = 'Tente de novo em 100 s.'
+    assert '100 s' in _job(job)['message']
+
+
+def test_paid_preparation_opens_once_per_cycle(clock):
+    link = RefusingLink(B13)
+    rt = make(link, clock)
+    job = runtime_module.Job('prepare', None, reservation_id='r1')
+    with pytest.raises(LinkError):
+        rt._start_link(_target(), job, False, 1, 1)
+    assert link.starts == 1
+
+
+def test_paid_preparation_retries_while_console_becomes_free(clock, monkeypatch):
+    class TimedLink(RefusingLink):
+        def start(self, target, sleep=lambda s: None):
+            self.failures = int(clock.now < 1030)
+            return super().start(target, sleep)
+    link = TimedLink(B13)
+    rt = make(link, clock)
+    _stub_open(monkeypatch, rt)
+    jobs = [_paid(rt)]
+    while jobs[-1].state != 'ok' and clock.now < 1090:
+        jobs.append(_paid(rt))
+    assert jobs[-1].state == 'ok'
+    assert clock.now == 1030
+    assert link.starts == 3
+
+
+def test_two_simultaneous_requests_share_one_job(clock):
+    entered, release = threading.Event(), threading.Event()
+    class BlockingLink(FakeLink):
+        def start(self, target, sleep=lambda s: None):
+            entered.set()
+            assert release.wait(5)
+            return super().start(target, sleep)
+    link = BlockingLink()
+    rt = make(link, clock)
+    first = rt.start_job(_target(), 'connect', wait=0)
+    try:
+        assert entered.wait(5)
+        second = rt.start_job(_target(), 'connect', wait=0)
+        assert second is first
+    finally:
+        release.set()
+        first.thread.join(5)
+    assert first.state == 'ok' and link.starts == 1
+
+
+def test_psn_active_session_retries_refusal_in_same_job(clock):
+    link = RefusingLink(B13, failures=1)
+    rt = make(link, clock)
+    target = Target(console_id='c1', route='internet_psn', host=None, platform='PS5',
+                    identifier='ps5', nickname='ps5', psn_account_id='acc')
+    job = runtime_module.Job('connect', None, activation_session='s1')
+    rt._bringup(target, job)
+    assert link.starts == 2
+    assert sum(clock.sleeps) == 15
+
+
+def test_activation_session_is_set_before_worker_starts(clock, monkeypatch):
+    rt = make(FakeLink(), clock)
+    seen = []
+    def run(target, job, *args):
+        seen.append(job.activation_session)
+    monkeypatch.setattr(rt, '_run', run)
+    job = rt.start_job(_target(), 'connect', wait=1, activation_session='s1')
+    assert seen == ['s1']
+    assert job.activation_session == 's1'
+
+
+def test_pair_success_clears_cooldown(clock):
+    link = RefusingLink(B12, failures=1)
+    link.pair = lambda target, pin: (True, 'pareado')
+    deps = Deps(link=link, discover=_discover, wake=lambda *a: None, sleep=clock.sleep)
+    app = create_app(_cfg(), deps=deps)
+    body = {'method': 'remote_play_direct', 'target': {'route': 'lan', 'host': '192.168.0.20',
+            'console_identifier': 'PS4-118', 'platform_code': 'PS4'}}
+    with TestClient(app) as client:
+        client.post('/v1/consoles/c1/connect', json=body, headers=H)
+        rt = app.state.runtimes['c1']
+        assert rt.console_busy_remaining() > 0
+        assert client.post('/v1/consoles/c1/pair', json=body, headers=H).json()['ok']
+        assert rt.console_busy_remaining() == 0
+
+
+def test_panel_test_does_not_wait_for_paid_work(clock):
+    entered, release = threading.Event(), threading.Event()
+    class BlockingLink(FakeLink):
+        def start(self, target, sleep=lambda s: None):
+            entered.set()
+            assert release.wait(5)
+            return super().start(target, sleep)
+    link = BlockingLink()
+    deps = Deps(link=link, discover=_discover, wake=lambda *a: None, sleep=clock.sleep)
+    app = create_app(_cfg(), deps=deps)
+    body = {'method': 'remote_play_direct', 'target': {'route': 'lan', 'host': '192.168.0.20',
+            'console_identifier': 'PS4-118', 'platform_code': 'PS4'}}
+    with TestClient(app) as client:
+        rt = None
+        result = []
+        try:
+            client.post('/v1/consoles/c1/connect', json=body, headers=H)
+            assert entered.wait(5)
+            rt = app.state.runtimes['c1']
+            thread = threading.Thread(target=lambda: result.append(client.post(
+                '/v1/consoles/c1/test/video-audio', json=body, headers=H).json()))
+            thread.start()
+            thread.join(1)
+            assert not thread.is_alive()
+            assert result[0]['ok'] is False
+        finally:
+            release.set()
+            if rt and rt.job and rt.job.thread:
+                rt.job.thread.join(5)
 
 
 def test_psn_busy_refusal_is_not_retried_and_holds_the_interval(clock):

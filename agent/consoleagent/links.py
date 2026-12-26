@@ -1233,7 +1233,7 @@ def _safe_psn_network_message(error):
     from remoteplay.psn.play_session import RemotePlaySessionError
     # A limpeza PSN pode embrulhar a recusa; o texto dela é fixo e sem dados da conta.
     for candidate in (error, getattr(error, '__cause__', None)):
-        if isinstance(candidate, RemotePlaySessionError) and candidate.console_code is not None:
+        if isinstance(candidate, RemotePlaySessionError):
             return str(candidate)
     from remoteplay.remote.holepunch import PunchFailed
     stage, reason = getattr(error, 'stage', None), getattr(error, 'reason', None)

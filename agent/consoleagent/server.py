@@ -799,6 +799,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             if isinstance(r.link, PsnLink):
                 return _job(r.start_job(t, 'connect'))
             ok, msg = r.link.pair(t, str(body.get('code') or ''))
+            if ok:
+                r._console_busy_until = 0.0
             return _result(ok, msg, 'idle' if ok else 'unavailable')
         if action in ('connect', 'console/prepare'):
             if action == 'connect' and body.get('poll_only') is True:
@@ -883,6 +885,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                                'streaming' if r.streaming else 'connecting', {'standby': False})
             return _result(True, 'Sessão encerrada no console.', 'idle' if r.streaming else 'stopped')
         if action.startswith('test/'):
+            with r._lock:
+                job = r.job
+                if r.session_id or (job and (job.is_protected() or job.state == 'running')):
+                    return _result(False, 'Console ocupado por sessão ou preparo pago.', 'streaming')
             # A medição de vídeo/áudio (~2 s) mantém a posse até terminar.
             # Soltar _lock aqui permitiria stream/start assumir durante a medição;
             # _operations sozinho não serializa a aquisição da sessão do jogador.
@@ -1168,7 +1174,8 @@ def _job(j) -> dict:
     if j.state == 'failed':
         return _result(False, j.message, 'error', {'step': j.step, **(j.data or {})})
     secs = int(time.monotonic() - j.started)
-    return _result(False, f'Em andamento ({secs}s): {j.step}…', 'connecting',
+    detail = j.message if j.step == 'conectando ao console: aguardando a liberação da sessão anterior' else j.step
+    return _result(False, f'Em andamento ({secs}s): {detail}…', 'connecting',
                    {'step': j.step, 'running': True, 'previous_error': j.previous_error})
 
 

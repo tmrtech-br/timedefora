@@ -39,8 +39,8 @@ JOB_STOP_TIMEOUT_SECONDS = 5
 CONSOLE_BUSY_COOLDOWN_SECONDS = 120.0
 # Teto da espera antes de tentar mesmo assim. A API cancela o preparo que não fica pronto em 90 s (LAN) ou
 # 3 min (PSN) depois do início (backend/app/services/preparation.py): o teto do preparo pago precisa caber aí.
-PAID_PREPARE_MAX_WAIT_SECONDS = {'lan': 45.0, 'internet_psn': 90.0}
-CONSOLE_BUSY_MAX_WAIT_SECONDS = 150.0  # reconexão de jogador já em sessão (a API dá mais prazo)
+PAID_PREPARE_MAX_WAIT_SECONDS = {'lan': 15.0, 'internet_psn': 15.0}
+ACTIVE_SESSION_MAX_WAIT_SECONDS = 15.0
 
 
 @dataclass
@@ -1014,7 +1014,7 @@ class ConsoleRuntime:
         self.ready_game = self.ready_identity = None
         self._job_event('connection.stop_finished', result='stopped')
 
-    def start_job(self, t: Target, kind: str, game: dict | None = None, wait: float = 3.0) -> Job:
+    def start_job(self, t: Target, kind: str, game: dict | None = None, wait: float = 3.0, *, activation_session: str | None = None) -> Job:
         import copy
         game = copy.deepcopy(game or {})
         t = copy.deepcopy(t)
@@ -1109,13 +1109,13 @@ class ConsoleRuntime:
                     or j.cancelled.is_set() or j.state == 'running'))
                 previous_error = j.message if reusable and j.state == 'failed' else ''
                 new = self._launch(t, kind, game, identity, connection_identity, j, reset_connection,
-                                   previous_error=previous_error)
+                                   previous_error=previous_error, activation_session=activation_session)
         new.thread.join(wait)
         return new
 
     def _launch(self, t: Target, kind: str, game: dict, identity: tuple, connection_identity: tuple,
                 previous: Job | None, reset_connection: bool, *, previous_error: str = '',
-                inherit: Job | None = None) -> Job:
+                inherit: Job | None = None, activation_session: str | None = None) -> Job:
         """Substitui o trabalho atual. Chamar com self._lock. `inherit`: reconexão mantém reserva e proteção."""
         if previous is not None:
             self._job_event('job.cancel_requested', previous)
@@ -1139,7 +1139,7 @@ class ConsoleRuntime:
                              connection_identity=connection_identity, reservation_id=reservation_id,
                              panel_test=bool(game.get('force')), console_id=t.console_id, protected=protected,
                              preparation_game=preparation_game,
-                             activation_session=game.get('recovery_session_id'),
+                             activation_session=activation_session or game.get('recovery_session_id'),
                              reconnect_session=self.session_id if kind == 'connect' else None)
         if game.get('recognition_token'):
             new.data = {'recognition_token': game['recognition_token'], 'game_id': str(game.get('id') or '')}
@@ -1349,12 +1349,11 @@ class ConsoleRuntime:
             j.step = 'aguardando liberação do console'
             raise ConsoleBusy(self.console_busy_message(t.platform))
         j.step = 'conectando ao console: aguardando a liberação da sessão anterior'
-        cap = CONSOLE_BUSY_MAX_WAIT_SECONDS
-        if not (j.reconnect_session or j.activation_session):
-            cap = PAID_PREPARE_MAX_WAIT_SECONDS.get(t.route, PAID_PREPARE_MAX_WAIT_SECONDS['lan'])
+        cap = (ACTIVE_SESSION_MAX_WAIT_SECONDS if j.reconnect_session or j.activation_session else
+               PAID_PREPARE_MAX_WAIT_SECONDS.get(t.route, PAID_PREPARE_MAX_WAIT_SECONDS['lan']))
         left = min(remaining, cap)
         while left > 0:
-            j.message = self.console_busy_message(t.platform)
+            j.message = f'Aguardando a liberação da sessão anterior: {math.ceil(left)} s restantes.'
             pause = min(5.0, left)
             self._sleep(pause)
             left -= pause
@@ -1407,6 +1406,10 @@ class ConsoleRuntime:
         # primeira tentativa costuma falhar quando o console está em repouso (ele acorda durante ela): tenta de novo.
         psn = t.route == 'internet_psn'
         attempts = max(1, int(cfg.psn_connect_attempts)) if psn else 1
+        if j.reconnect_session or j.activation_session:
+            attempts = min(attempts, 3)
+        elif j.reservation_id and not j.panel_test:
+            attempts = 1
         connect_deadline = None
         if psn and t.platform == 'PS4' and hasattr(link, 'set_connect_deadline'):
             connect_deadline = time.monotonic() + PSN_CONNECT_BUDGET_SECONDS
@@ -1445,7 +1448,8 @@ class ConsoleRuntime:
                 refused = getattr(e, 'console_code', None)
                 if refused:
                     self._console_busy_until = time.monotonic() + CONSOLE_BUSY_COOLDOWN_SECONDS
-                if refused or not psn or attempt >= attempts or not getattr(e, 'retryable', True):
+                in_session = bool(j.reconnect_session or j.activation_session)
+                if (refused and not in_session) or not psn or attempt >= attempts or (not refused and not getattr(e, 'retryable', True)):
                     raise
                 why = str(e)
                 from remoteplay.psn.negotiation import REASONS, STAGE_LABELS
@@ -1531,6 +1535,10 @@ class ConsoleRuntime:
         try:
             return self.link.start(t, self._sleep)
         except LinkError as first_error:
+            if getattr(first_error, 'console_code', None):
+                self._console_busy_until = time.monotonic() + CONSOLE_BUSY_COOLDOWN_SECONDS
+            if j.reservation_id and not (j.reconnect_session or j.activation_session):
+                raise
             if psn or not self._is_busy_session_error(first_error):
                 raise
             last_error = first_error
@@ -1541,6 +1549,8 @@ class ConsoleRuntime:
                 try:
                     return self.link.start(t, self._sleep)
                 except LinkError as retry_error:
+                    if getattr(retry_error, 'console_code', None):
+                        self._console_busy_until = time.monotonic() + CONSOLE_BUSY_COOLDOWN_SECONDS
                     if not self._is_busy_session_error(retry_error):
                         raise
                     last_error = retry_error
@@ -2314,8 +2324,7 @@ class ConsoleRuntime:
                 return False, 'Sessão encerrada neste console.'
             ok, message = self.start_session(session_id, require_media=require_media)
             if not ok and not (self.job and self.job.state == 'running'):
-                job = self.start_job(target, 'connect', wait=0)
-                job.activation_session = session_id
+                self.start_job(target, 'connect', wait=0, activation_session=session_id)
             return ok, message
 
     def start_session(self, session_id: str, *, require_media: bool = False) -> tuple[bool, str]:
