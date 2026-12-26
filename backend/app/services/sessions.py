@@ -17,7 +17,7 @@ from ..core.errors import AppError, conflict, forbidden, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..gamebridge.contract import validate_command
 from .. import turn
-from . import agent_audit, console_power, direct_test, forced_end, notifications, owner_settlements, preparation, scheduling, profile_guard
+from . import agent_audit, capacity_compensation, console_power, direct_test, forced_end, notifications, owner_settlements, preparation, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
 from .console_reconnect import (player_video_deadline, apply_console_status, resolve_console_outages, lock_session,
@@ -114,6 +114,7 @@ def _cancel_join_attempt(conn, session, connection_id, token, now):
                         where id=%s""", (session['id'],))
         conn.execute('delete from session_console_outages where session_id=%s and ended_at is null',
                      (session['id'],))
+        conn.execute('delete from session_capacity_video_outages where session_id=%s', (session['id'],))
         _event(conn, session['id'], 'initial_stream_cancelled')
         reversed_payment = conn.execute("""select status from payments where reservation_id=%s
             and not is_duplicate and status in ('refunded','charged_back') limit 1""",
@@ -477,6 +478,7 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     if direct_failed:
         reason, status = 'failure', 'ended'
     s = close_on_end(conn, s, n, reason)
+    s = capacity_compensation.close_on_end(conn, s, n)
     used = used_seconds(conn, s, n)
     changed = conn.execute("""update game_sessions set status=%s, ended_at=%s, end_reason=%s, seconds_used=%s,
                            agent_cleanup_pending=true where id=%s and status in ('ready','active')""",
