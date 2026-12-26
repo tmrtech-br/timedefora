@@ -39,7 +39,10 @@ def functions(path, names, namespace):
 class Database:
     def __init__(self):
         self.db = sqlite3.connect(':memory:')
-        self.db.row_factory = lambda c, row: dict(zip([x[0] for x in c.description], row))
+        # SQLite devolve texto; o PostgreSQL devolve datetime (a validade do teste de rede faz conta com a data).
+        self.db.row_factory = lambda c, row: {
+            key: datetime.fromisoformat(value) if key == 'network_tested_at' and value else value
+            for key, value in zip((x[0] for x in c.description), row)}
         self.db.create_function('btrim', 1, lambda value: None if value is None else str(value).strip())
         self.db.create_function('clock_timestamp', 0, lambda: NOW.isoformat())
         self.db.create_function('inventory_cutoff', 0, lambda: (NOW-timedelta(minutes=5)).isoformat())
@@ -251,9 +254,11 @@ def publishers(inventory):
 @pytest.mark.parametrize('download,upload,tested,allowed', [
     (None, None, None, False),
     (100, 50, None, False),
-    (49.9, 15, 'tested', False),
-    (50, 14.9, 'tested', False),
-    (50, 15, 'tested', True),
+    (49.9, 15, NOW, False),
+    (50, 14.9, NOW, False),
+    (50, 15, NOW, True),
+    (50, 15, NOW - timedelta(days=30), True),
+    (50, 15, NOW - timedelta(days=31), False),
 ])
 def test_owner_network_required_at_every_staff_entry(inventory, monkeypatch, entry, download, upload, tested, allowed):
     import sys
@@ -264,8 +269,9 @@ def test_owner_network_required_at_every_staff_entry(inventory, monkeypatch, ent
     # Carrega a política real sem importar a aplicação nem abrir conexões externas.
     policy = ModuleType('app.routers.owner')
     policy.__dict__.update(NETWORK_MIN_DOWNLOAD_MBPS=50, NETWORK_MIN_UPLOAD_MBPS=15,
+                           OWNER_NETWORK_TEST_MAX_AGE_DAYS=30, timeutil=ns['timeutil'], timedelta=timedelta,
                            conflict=ns['conflict'])
-    functions('routers/owner.py', ['network_ok', 'require_network_test'], policy.__dict__)
+    functions('routers/owner.py', ['network_test_expired', 'network_ok', 'require_network_test'], policy.__dict__)
     monkeypatch.setitem(sys.modules, 'app.routers.owner', policy)
     errors = {}
     exec((ROOT / 'core' / 'errors.py').read_text(encoding='utf-8'), errors)
@@ -294,8 +300,11 @@ def test_owner_network_required_at_every_staff_entry(inventory, monkeypatch, ent
         with pytest.raises(ns['AppError']) as error:
             publish()
         assert error.value.status == 409
-        assert error.value.code == 'network_too_slow'
-        assert '50 Mbps' in error.value.message and '15 Mbps' in error.value.message
+        if tested and tested < NOW - timedelta(days=30):
+            assert error.value.code == 'network_test_expired' and '30 dias' in error.value.message
+        else:
+            assert error.value.code == 'network_too_slow'
+            assert '50 Mbps' in error.value.message and '15 Mbps' in error.value.message
         assert 'aba Teste de internet' in error.value.message
     assert bool(db.execute('select is_published from consoles').fetchone()['is_published']) == allowed
 

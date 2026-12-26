@@ -1,6 +1,7 @@
 """Regressão da republicação automática; SQL real em SQLite isolado."""
 import ast
 import sys
+from datetime import timedelta
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -17,7 +18,8 @@ class ProfileDatabase(Database):
 @pytest.mark.parametrize('owner', [None, 'owner'])
 @pytest.mark.parametrize('download,upload,tested', [
     (None, None, None), (100, 50, None),
-    (49.9, 15, 'tested'), (50, 14.9, 'tested'), (50, 15, 'tested'),
+    (49.9, 15, NOW), (50, 14.9, NOW), (50, 15, NOW),
+    (50, 15, NOW - timedelta(days=30)), (50, 15, NOW - timedelta(days=31)),
 ])
 def test_profile_rollback_checks_owner_internet(monkeypatch, owner, download, upload, tested):
     db = ProfileDatabase()
@@ -45,16 +47,17 @@ def test_profile_rollback_checks_owner_internet(monkeypatch, owner, download, up
     for node in ast.parse((ROOT / 'routers/owner.py').read_text(encoding='utf-8')).body:
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name) and target.id.startswith('NETWORK_MIN_'):
+                if isinstance(target, ast.Name) and target.id.startswith(('NETWORK_MIN_', 'OWNER_NETWORK_TEST_')):
                     setattr(policy, target.id, ast.literal_eval(node.value))
     monkeypatch.setitem(sys.modules, 'app.routers.owner', policy)
     ns = dict(__package__='app.services', timeutil=SimpleNamespace(now=lambda: NOW),
-              device_for_console=lambda *a: {'id': 'device'},
+              device_for_console=lambda *a: {'id': 'device'}, timedelta=timedelta,
               one=lambda conn, sql, params: conn.execute(sql, params).fetchone(),
               current=lambda conn, cid: conn.execute('select * from consoles where id=%s', (cid,)).fetchone(),
               audit_event=lambda *a: None)
     functions('services/console_profiles.py', ['deactivate_requirement'], ns)
     result = ns['deactivate_requirement'](db, 'c')
-    expected = owner is None or (tested is not None and download >= 50 and upload >= 15)
+    expected = owner is None or (tested is not None and tested >= NOW - timedelta(days=30)
+                                 and download >= 50 and upload >= 15)
     assert bool(result['is_published']) is expected
     assert not db.execute('select profile_requirement_enabled from physical_console_devices').fetchone()['profile_requirement_enabled']

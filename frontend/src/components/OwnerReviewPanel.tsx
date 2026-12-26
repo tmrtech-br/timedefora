@@ -26,7 +26,7 @@ import {
 } from '@/lib/networkMeasure';
 
 type Network = { download_mbps: number | null; upload_mbps: number | null; latency_ms: number | null; tested_at: string | null;
-  min_download_mbps: number; min_upload_mbps: number; passed: boolean };
+  min_download_mbps: number; min_upload_mbps: number; passed: boolean; expired?: boolean; max_age_days?: number };
 type Detections = { missing: number; submitted: number; unsent: number; approved: number; total: number };
 type Review = {
   status: 'draft' | 'submitted' | 'approved' | 'changes_pending' | 'rejected'; notes: string; submitted_at: string | null;
@@ -250,6 +250,7 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
   const minUp = network?.min_upload_mbps ?? 15;
   const passed = live ? (live.download ?? 0) >= minDown && (live.upload ?? 0) >= minUp : !!network?.passed;
   const tested = !!live || !!network?.tested_at;
+  const expired = !live && !!network?.expired;
   const running = useRef(false);
   async function start() {
     if (running.current) return;
@@ -278,6 +279,7 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
       await post(`/owner/consoles/${consoleId}/network-test`, { download_mbps: result.download, upload_mbps: result.upload, latency_ms: result.latency });
       onSaved();
     } catch (e) {
+      setLive(null);   // nada foi salvo: a tela volta a mostrar o último teste gravado
       setError(e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'Não foi possível salvar o teste de internet. Tente de novo.');
     } finally { running.current = false; setPhase(''); }
   }
@@ -290,7 +292,8 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
           download e {minUp} Mbps de upload: é o upload que leva a imagem do jogo até o jogador.</p></div>
       {!phase && (inconclusive
         ? <span className="pill amber">Resultado inconclusivo</span>
-        : tested && <span className={`pill ${passed ? 'green' : 'red'}`}>{passed ? 'Internet aprovada' : 'Internet abaixo do mínimo'}</span>)}
+        : expired ? <span className="pill amber">Teste vencido</span>
+          : tested && <span className={`pill ${passed ? 'green' : 'red'}`}>{passed ? 'Internet aprovada' : 'Internet abaixo do mínimo'}</span>)}
     </header>
     <div className="net-meters">
       <Meter icon={<Download size={17} aria-hidden />} label="Download" value={shown.download} unit="Mbps" min={minDown} />
@@ -300,7 +303,9 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
     {phase && <p className="small net-phase" role="status"><span className="net-dot" />{PHASE[phase]}</p>}
     {error && <Alert inline kind="error">{error}</Alert>}
     {!phase && inconclusive && <Alert inline kind="warn">Resultado inconclusivo: não foi possível concluir a medição com segurança (falha de rede ou amostra insuficiente). Nenhum valor foi salvo — teste novamente.</Alert>}
-    {tested && !passed && !phase && !inconclusive && <Alert inline kind="warn">Com essa internet o jogador teria travamentos. Melhore a conexão (cabo de rede, plano com mais upload)
+    {expired && !phase && !inconclusive && <Alert inline kind="warn">O teste de internet vale por {network?.max_age_days} dias e este venceu.
+      Faça o teste de novo para poder publicar o console. Console já publicado continua no ar.</Alert>}
+    {tested && !passed && !expired && !phase && !inconclusive && <Alert inline kind="warn">Com essa internet o jogador teria travamentos. Melhore a conexão (cabo de rede, plano com mais upload)
       e teste de novo: a publicação só é liberada com a internet aprovada.</Alert>}
     <div className="row">
       <button className="btn primary" disabled={!!phase} onClick={() => void start()}>
@@ -501,11 +506,18 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   );
   const cardStatus = r?.status === 'approved' && (!validated || !r.is_published) ? 'in_progress' : r?.status;
   const act = (key: string, path: string, ok: string) => run(() => marked(key, async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }), ok);
+  // AUD-016: com o teste vencido, quem sai do ar só volta depois de um novo teste.
+  const expiredNotice = r?.network?.expired ? ' O teste de internet está vencido: para publicar de novo será preciso fazer um novo teste.' : '';
+  const unpublish = async () => {
+    if (expiredNotice && !await confirm({ title: 'Tirar do ar?', confirm: 'Tirar do ar',
+      message: `O console sai do catálogo e não recebe novas reservas.${expiredNotice}` })) return;
+    await act('unpublish', 'unpublish', 'Console fora do ar para novas reservas.');
+  };
   // Card 518: publicado, o envio só aparecia depois de "Tirar do ar" e nada explicava isso.
   const sendAndUnpublish = async () => {
     const action = 'Tirar do ar e enviar para aprovação';
     if (!await confirm({ title: `${action}?`, confirm: action,
-      message: 'O console sai do catálogo e não recebe novas reservas até a equipe aprovar e você publicar de novo. As reservas já pagas continuam valendo.' })) return;
+      message: 'O console sai do catálogo e não recebe novas reservas até a equipe aprovar e você publicar de novo. As reservas já pagas continuam valendo.' + expiredNotice })) return;
     await run(() => marked('unsent', async () => {
       // Envia antes de tirar do ar: se o envio for recusado, o console continua publicado.
       await post(`/owner/consoles/${consoleId}/launch-scripts/submit`);
@@ -536,6 +548,9 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
     {checkingCloud && <p className="small muted" role="status" style={{ margin: 0 }}>Conferindo o vínculo Cloud do PS5…</p>}
     {confirmDialog}
     {r && <>
+      {phase === 'publish' && r.approved_at && r.network?.expired && <Alert inline kind="warn">{r.is_published
+        ? `Teste de internet vencido (vale por ${r.network.max_age_days} dias). O console continua publicado, mas para publicar de novo será preciso refazer o teste na aba Teste de internet.`
+        : `Teste de internet vencido: ele vale por ${r.network.max_age_days} dias. Faça um novo teste na aba Teste de internet para publicar.`}</Alert>}
       {phase === 'publish' && r.is_published && r.in_use && <Alert inline kind="warn">Há sessão ou reserva ativa neste console. Espere terminar para tirar do ar.</Alert>}
       {phase === 'publish' && r.is_published && !!det?.unsent && <Alert inline kind="warn">
         <div className="stack" style={{ gap: 8 }}>
@@ -590,7 +605,8 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
           : []),
         { label: 'Períodos dos jogos aprovados', ok: !pendingWindows, hint: 'Aguarde a equipe aprovar o período do jogo.' },
         { label: 'Chave Pix cadastrada', ok: hasPix, hint: 'Os repasses são feitos por Pix.' },
-        { label: 'Internet aprovada', ok: !!r.network?.passed, hint: 'Faça o teste na aba Teste de internet.' },
+        { label: 'Internet aprovada', ok: !!r.network?.passed,
+          hint: r.network?.expired ? 'Teste vencido: faça um novo na aba Teste de internet.' : 'Faça o teste na aba Teste de internet.' },
         { label: 'Testes do console aprovados', ok: validated, hint: 'Rode os testes na aba Teste de conexão com o console.' },
         { label: 'Ao menos um jogo com reconhecimento aprovado', ok: detectionsApproved,
           hint: `(simulados dispensados) ${blocker ? 'Veja abaixo o que falta.' : 'Reconheça ao menos um jogo e envie para aprovação da equipe.'}` },
@@ -626,7 +642,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         {phase === 'publish' && r.approved_at && !r.is_published && <BusyButton className="btn orange" busy={sending === 'publish'} busyLabel="Publicando…" disabled={busy || !canPublish}
           title={canPublish ? undefined : 'Conclua os itens da lista acima'}
           onClick={() => void publish()}>{canPublish ? <Rocket size={16} aria-hidden /> : <Lock size={16} aria-hidden />} Publicar para aluguel</BusyButton>}
-        {phase === 'publish' && r.is_published && <BusyButton className="btn" busy={sending === 'unpublish'} busyLabel="Tirando do ar…" disabled={busy || r.in_use} onClick={() => act('unpublish', 'unpublish', 'Console fora do ar para novas reservas.')}>Tirar do ar</BusyButton>}
+        {phase === 'publish' && r.is_published && <BusyButton className="btn" busy={sending === 'unpublish'} busyLabel="Tirando do ar…" disabled={busy || r.in_use} onClick={() => void unpublish()}>Tirar do ar</BusyButton>}
       </div>
       {phase === 'publish' && !r.is_published && waiting && (
         <Alert inline kind="warn">

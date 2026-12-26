@@ -43,7 +43,8 @@ const PLATFORM_LABELS: Record<string, string> = {
   PS5: 'PlayStation 5 (PS5)',
 };
 type ConsoleFields = typeof EMPTY_CONSOLE;
-type Review = { status: string; missing: string[]; tests_validated?: boolean; network?: { passed: boolean }; agent_state?: AgentState; step2?: Step2;
+type Review = { status: string; missing: string[]; tests_validated?: boolean; network?: { passed: boolean; expired?: boolean; download_mbps?: number | null; upload_mbps?: number | null;
+  min_download_mbps?: number; min_upload_mbps?: number }; agent_state?: AgentState; step2?: Step2;
   publication_games?: { detection?: { total_count: number; recognized_count: number } };
   setup: { connection: boolean; psn: boolean; games: boolean; price: boolean; availability: boolean } };
 
@@ -196,8 +197,13 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const allowedFromServer = availableStep(review.data, accountFirst);
   const canTest = review.data?.status === 'approved';
   const canDetect = canTest && !!review.data?.tests_validated;
-  // Só de tela: o teste de conexão abre depois que o teste de internet passa.
-  const canLinkTest = canTest && !!review.data?.network?.passed;
+  // Só de tela: o teste de conexão abre depois que o teste de internet passa. Teste só vencido (a velocidade era
+  // suficiente) não tranca o diagnóstico: a validade vale apenas para publicar e republicar (AUD-016).
+  const network = review.data?.network;
+  const internetOk = !!network && (network.passed || !!network.expired
+    && (network.download_mbps ?? 0) >= (network.min_download_mbps ?? Infinity)
+    && (network.upload_mbps ?? 0) >= (network.min_upload_mbps ?? Infinity));
+  const canLinkTest = canTest && internetOk;
   const max = Math.min(REVIEW, Math.max(visited ?? draftFurthest ?? 0, allowedFromServer));
   const defaultStep = review.data?.status === 'submitted' || review.data?.status === 'rejected' ? REVIEW
     : canTest && (draftStep ?? REVIEW) >= REVIEW
@@ -286,7 +292,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
     const total = detection?.total_count ?? 0;
     const recognized = detection?.recognized_count ?? 0;
     const done = position === DETECT ? total > 0 && recognized === total
-      : (position < max || position === REVIEW && (pending || canTest) || position === TEST && !!review.data?.network?.passed
+      : (position < max || position === REVIEW && (pending || canTest) || position === TEST && internetOk
         || position === LINK_TEST && !!review.data?.tests_validated)
         && position !== index;
     return { key: String(position), title, icon, done, warning: position === DETECT && total > recognized,
