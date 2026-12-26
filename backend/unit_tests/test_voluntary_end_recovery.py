@@ -35,6 +35,8 @@ def test_ending_during_media_wait_preserves_only_eligible_recovery(monkeypatch, 
             result.fetchone.return_value = {'exists': 1} if outage == 'after_video' else None
         elif query.startswith('select * from session_capacity_video_outages'):
             result.fetchall.return_value = []  # card 449: sem episódio de lotação
+        elif query.startswith('select 1 from session_capacity_video_outages'):
+            result.fetchone.return_value = None
         elif query.startswith('update session_console_outages'):
             pass
         elif query.startswith('update game_sessions set console_down_since'):

@@ -92,3 +92,32 @@ def test_invalid_events_are_ignored(world, freeze):
     capacity(sid, n, ('x', 30, 0), ('episodio-ruim', -1, 0), ('episodio-ruim2', 10, 20),
              ('episodio-ruim3', float('nan'), 0), (123456789, 10, 0))
     assert extension(sid) == 0 and not outages(sid)
+
+
+def test_quitting_after_refusal_on_first_entry_keeps_the_time(world, freeze, monkeypatch):
+    real = sessions.get_adapter
+
+    class RealConsole:  # join grava o estado de console real; o fluxo de vídeo segue no simulado
+        simulated = False
+
+        def __init__(self, method):
+            self._adapter = real(method)
+
+        def start_stream(self, ref, session_id):
+            stream = self._adapter.start_stream(ref, session_id)
+            stream.simulated = False
+            return stream
+
+        def __getattr__(self, name):
+            return getattr(self._adapter, name)
+
+    monkeypatch.setattr(sessions, 'get_adapter', RealConsole)
+    api, rid, sid = active(world, freeze)
+    first = row(sid)
+    assert first['console_down_since'] == first['console_agent_video_at'] == first['first_connected_at']
+    n = freeze(at(2, 8, 0) + timedelta(seconds=60))
+    capacity(sid, n, ('episodio-entrada', 60, None))
+    with tx() as conn:
+        sessions.end_session(conn, one(conn, 'select * from game_sessions where id=%s', (sid,)), 'user_ended')
+    ended = row(sid)
+    assert (ended['uncredited_seconds'], ended['seconds_used']) == (60, 0)

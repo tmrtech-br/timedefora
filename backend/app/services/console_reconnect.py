@@ -102,10 +102,13 @@ def close_on_end(conn, s, n, reason):
     lost = math.ceil(max(0, (min(n, s['contract_ends_at']) - down_since).total_seconds()))
     # O join abre a espera pelo primeiro quadro junto com a confirmação do agente.
     # Se o jogador sair durante essa espera, feche o intervalo sem somá-lo às quedas técnicas.
+    # Com falta de vaga na placa registrada, a espera é nossa: o tempo todo fica com o cliente (card 449).
     if (reason == 'user_ended' and s['console_agent_video_at'] == down_since
             and s['first_connected_at'] in (None, down_since) and n < player_video_deadline(s)
             and not conn.execute('''select 1 from session_console_outages
-                                    where session_id=%s and ended_at is not null limit 1''', (s['id'],)).fetchone()):
+                                    where session_id=%s and ended_at is not null limit 1''', (s['id'],)).fetchone()
+            and not conn.execute('select 1 from session_capacity_video_outages where session_id=%s limit 1',
+                                 (s['id'],)).fetchone()):
         lost = 0
     conn.execute('update session_console_outages set ended_at=%s where session_id=%s and ended_at is null', (n, s['id']))
     return conn.execute("""update game_sessions set console_down_since=null, console_reconnect_deadline=null, console_agent_video_at=null,
