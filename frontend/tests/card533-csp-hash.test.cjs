@@ -26,15 +26,30 @@ test('só scripts inline executáveis recebem hash, com quebra de linha normaliz
 test('o build falha se o HTML final tiver script sem hash', async () => {
   const { collectInlineHashes, uncoveredScripts } = await load();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'csp-'));
-  fs.mkdirSync(path.join(dir, 'admin'));
-  fs.writeFileSync(path.join(dir, 'index.html'), '<script>home()</script>');
-  fs.writeFileSync(path.join(dir, 'admin', 'contas.html'), '<script>contas()</script>');
-  fs.writeFileSync(path.join(dir, '_not-found.html'), '<script>nf()</script>');
+  const app = path.join(dir, 'server', 'app');
+  fs.mkdirSync(path.join(app, 'admin'), { recursive: true });
+  fs.writeFileSync(path.join(app, 'index.html'), '<script>home()</script>');
+  fs.writeFileSync(path.join(app, 'admin', 'contas.html'), '<script>contas()</script>');
+  fs.writeFileSync(path.join(app, '_not-found.html'), '<script>nf()</script>');
   const policy = collectInlineHashes(dir);
   assert.deepEqual(Object.keys(policy.routes).sort(), ['/', '/admin/contas']);
   assert.deepEqual(uncoveredScripts(policy, policy), []);
-  fs.writeFileSync(path.join(dir, 'index.html'), '<script>outro()</script>');
+  fs.writeFileSync(path.join(app, 'index.html'), '<script>outro()</script>');
   assert.deepEqual(uncoveredScripts(policy, collectInlineHashes(dir)), ['/']);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('lê também o layout do adaptador da Vercel', async () => {
+  const { collectInlineHashes } = await load();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'csp-'));
+  const out = path.join(dir, 'output', 'functions');
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, 'index.prerender-fallback.html'), '<script>home()</script>');
+  fs.writeFileSync(path.join(out, '_not-found.prerender-fallback.html'), '<script>nf()</script>');
+  fs.writeFileSync(path.join(out, 'index.rsc.prerender-fallback.rsc'), 'x');
+  const policy = collectInlineHashes(dir);
+  assert.deepEqual(policy.routes, { '/': [sha('home()')] });
+  assert.deepEqual(policy.fallback, [sha('nf()')]);
   fs.rmSync(dir, { recursive: true });
 });
 

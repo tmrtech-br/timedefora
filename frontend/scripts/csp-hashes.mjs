@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Páginas sem endereço próprio (404/erro): os hashes delas entram na política padrão.
-const FALLBACK = new Set(['/_not-found', '/_global-error']);
+const FALLBACK = new Set(['/_not-found', '/_global-error', '/404', '/500']);
 
 /** Hashes CSP dos <script> inline executáveis de um HTML (JSON-LD e scripts com src ficam de fora). */
 export function inlineScriptHashes(html) {
@@ -16,20 +16,27 @@ export function inlineScriptHashes(html) {
   return [...hashes].sort();
 }
 
-export function collectInlineHashes(appDir) {
+// `next build` deixa o HTML em .next/server/app. Na Vercel, o adaptador de build o move para
+// .next/output/functions/<rota>.prerender-fallback.html. Os dois são lidos.
+const LAYOUTS = [['server/app', '.html'], ['output/functions', '.prerender-fallback.html']];
+
+export function collectInlineHashes(distDir) {
   const routes = {};
   const fallback = new Set();
-  for (const file of readdirSync(appDir, { recursive: true })) {
-    const name = String(file).replaceAll('\\', '/');
-    if (!name.endsWith('.html')) continue;
-    const route = name === 'index.html' ? '/' : `/${name.slice(0, -'.html'.length)}`;
-    const hashes = inlineScriptHashes(readFileSync(join(appDir, name), 'utf8'));
-    if (FALLBACK.has(route)) hashes.forEach(h => fallback.add(h));
-    else routes[route] = hashes;
+  for (const [folder, suffix] of LAYOUTS) {
+    const dir = join(distDir, folder);
+    if (!existsSync(dir)) continue;
+    for (const file of readdirSync(dir, { recursive: true })) {
+      const name = String(file).replaceAll('\\', '/');
+      if (!name.endsWith(suffix) || !statSync(join(dir, name)).isFile()) continue;
+      const route = `/${name.slice(0, -suffix.length)}`.replace(/^\/index$/, '/');
+      const hashes = inlineScriptHashes(readFileSync(join(dir, name), 'utf8'));
+      if (FALLBACK.has(route)) hashes.forEach(h => fallback.add(h));
+      else routes[route] = hashes;
+    }
   }
   if (!fallback.size || !Object.keys(routes).length) {
-    const seen = readdirSync(appDir, { recursive: true }).map(String).filter(f => /\.(html|body)$|^_(not|global)/.test(f));
-    throw new Error(`CSP: HTML pré-renderizado não encontrado (rotas=${Object.keys(routes).length}, padrão=${fallback.size}, arquivos=${seen.slice(0, 40).join(',')})`);
+    throw new Error(`CSP: HTML pré-renderizado não encontrado em ${distDir} (rotas=${Object.keys(routes).length}, padrão=${fallback.size})`);
   }
   return { fallback: [...fallback].sort(), routes };
 }
