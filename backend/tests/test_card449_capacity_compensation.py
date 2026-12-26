@@ -134,3 +134,31 @@ def test_episode_entirely_before_first_video_creates_no_zero_credit(world, freez
     n = freeze(at(2, 8, 5))
     capacity(sid, n, ('episodio-antigo', 900, 800))
     assert extension(sid) == 0 and not outages(sid) and not capacity_notes(sid)
+
+
+def record_notices(monkeypatch):
+    from app.services import notifications
+    sent = []
+    monkeypatch.setattr(notifications, 'notify',
+                        lambda conn, user, event, variables, **kw: sent.append((event, variables)))
+    return sent
+
+
+def test_flapping_under_one_second_is_ignored(world, freeze, monkeypatch):
+    api, rid, sid = active(world, freeze)
+    sent = record_notices(monkeypatch)
+    n = freeze(at(2, 8, 5))
+    flaps = [(f'episodio-flap{i}', 100 - i * 10, 100 - i * 10 - 0.2) for i in range(5)]
+    capacity(sid, n, *flaps)
+    capacity(sid, n, *flaps)
+    assert extension(sid) == 0 and not outages(sid)
+    assert not capacity_notes(sid) and not sent
+
+
+def test_several_episodes_in_one_report_send_a_single_notice(world, freeze, monkeypatch):
+    api, rid, sid = active(world, freeze)
+    sent = record_notices(monkeypatch)
+    n = freeze(at(2, 8, 5))
+    capacity(sid, n, ('episodio-dez', 100, 90), ('episodio-cinco', 50, 45))
+    assert extension(sid) == 15
+    assert sent == [('console_reconnected', {'segundos': 15, 'perdidos': 0})]

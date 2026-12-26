@@ -14,6 +14,7 @@ from ..gamebridge import get_adapter
 _EPISODE = re.compile(r'[A-Za-z0-9-]{8,64}')
 ORPHAN_SECONDS = 10  # sem notícia do episódio há mais que isso, só vale o que o agente comprovou
 MAX_EVENTS = 100
+MIN_SECONDS = 1  # piscada de lotação menor que isso não vira crédito, evento nem aviso
 
 
 def _valid(events):
@@ -77,12 +78,21 @@ def _mark(conn, row_id, ended_at):
                  (ended_at, ended_at, row_id))
 
 
+def _too_short(start, end):
+    return (end - start).total_seconds() < MIN_SECONDS
+
+
 def _settle(conn, session_id):
-    from .console_reconnect import _credit_outage
+    from .console_reconnect import _credit_outage, notify_restored
     rows = conn.execute('''select * from session_capacity_video_outages
         where session_id=%s and settled_at is null and ended_at is not null order by started_at''',
                         (session_id,)).fetchall()
+    credit = uncredited = 0
+    current = last_end = None
     for episode in rows:
+        if _too_short(episode['started_at'], episode['ended_at']):
+            _mark(conn, episode['id'], episode['ended_at'])
+            continue
         # Queda do console ainda aberta: ela é quem conta o trecho; resolve depois que fechar.
         if conn.execute('''select 1 from session_console_outages where session_id=%s and ended_at is null
                 and started_at<%s''', (session_id, episode['ended_at'])).fetchone():
@@ -90,9 +100,12 @@ def _settle(conn, session_id):
         for start, end in _pieces(conn, session_id, episode['started_at'], episode['ended_at']):
             current = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
             outage_id = _insert_outage(conn, session_id, start, end)
-            _credit_outage(conn, {**current, 'console_down_since': start}, end, outage_id=outage_id,
-                           bump_video=False)
+            paid, unpaid = _credit_outage(conn, {**current, 'console_down_since': start}, end,
+                                          outage_id=outage_id, bump_video=False, notify=False)
+            credit, uncredited, last_end = credit + paid, uncredited + unpaid, end
         _mark(conn, episode['id'], episode['ended_at'])
+    if last_end is not None:  # um aviso só pelo que foi devolvido nesta resposta
+        notify_restored(conn, current, last_end, credit, uncredited)
 
 
 def close_on_end(conn, s, n):
@@ -106,6 +119,8 @@ def close_on_end(conn, s, n):
             end = n if (n - seen).total_seconds() <= ORPHAN_SECONDS else seen
         end = max(episode['started_at'], min(end, n, s['contract_ends_at']))
         lost = 0
+        if _too_short(episode['started_at'], end):
+            end = episode['started_at']
         for start, stop in _pieces(conn, s['id'], episode['started_at'], end):
             _insert_outage(conn, s['id'], start, stop)
             lost += math.ceil((stop - start).total_seconds())

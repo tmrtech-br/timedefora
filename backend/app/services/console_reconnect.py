@@ -455,7 +455,7 @@ def player_video_deadline(s):
     return max(s['console_reconnect_deadline'], s['console_agent_video_at'] + PLAYER_VIDEO_GRACE)
 
 
-def _credit_outage(conn, s, observed_at, *, outage_id=None, bump_video=True):
+def _credit_outage(conn, s, observed_at, *, outage_id=None, bump_video=True, notify=True):
     from . import sessions
     duration = math.ceil(max(0, (observed_at - s['console_down_since']).total_seconds()))
     r, nxt, tail = next_occupant(conn, s)
@@ -494,6 +494,12 @@ def _credit_outage(conn, s, observed_at, *, outage_id=None, bump_video=True):
         'uncredited_seconds': uncredited})
     if uncredited:
         incident(conn, s)
+    if notify:
+        notify_restored(conn, s, observed_at, credit, uncredited)
+    return credit, uncredited
+
+
+def notify_restored(conn, s, observed_at, credit, uncredited):
     notifications.notify(conn, str(s['user_id']), 'console_reconnected', {'segundos': credit, 'perdidos': uncredited},
         dedupe=f"console_back:{s['id']}:{observed_at.isoformat()}", link=f"/jogar/{s['id']}")
 
