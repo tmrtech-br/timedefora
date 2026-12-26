@@ -118,3 +118,13 @@ def test_m3_denied_rise_keeps_controller_at_30():
     controller.deny_up()
     assert controller.fps == 30 and controller.switches == 0 and controller.reason == 'sem_vaga'
     assert controller.on_remb(9_000_000) is None  # espera o período normal antes de tentar de novo
+
+
+def test_m2_network_drop_is_detected_within_20_seconds():
+    import aioice.ice
+
+    from consoleagent.webrtc import _require
+    _require()  # aplica o ajuste, como antes de abrir qualquer vídeo
+
+    worst = aioice.ice.CONSENT_FAILURES * (aioice.ice.CONSENT_INTERVAL * 1.2 + aioice.ice.stun.RETRY_RTO)
+    assert worst <= 20
