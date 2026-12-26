@@ -20,7 +20,7 @@ function build(env) {
 
 rmSync(FILE, { force: true });
 // A CSP por nonce em todas as páginas (conf06) não gera HTML estático: segue no build simples.
-if (true /* MEDICAO TEMPORARIA */ || process.env.CSP_REPORT_ONLY_NONCE === '1') {
+if (process.env.CSP_HASHES === '0' || process.env.CSP_REPORT_ONLY_NONCE === '1') {
   build({ CSP_HASHES: '0' });
 } else {
   build({ CSP_HASHES: '0', CSP_BUILD_ID: buildId });
