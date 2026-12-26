@@ -19,6 +19,10 @@ class RemotePlaySessionError(ConnectionError):
     console_code: int | None = None  # RP-Application-Reason da recusa, quando o console informa
 
 
+class RemotePlayRefusal(RemotePlaySessionError):
+    """Recusa HTTP com mensagem construída localmente a partir de dados conhecidos."""
+
+
 def _refusal(platform: str, what: str, response) -> RemotePlaySessionError:
     from consoleagent.connection_errors import explain
     try:
@@ -31,7 +35,7 @@ def _refusal(platform: str, what: str, response) -> RemotePlaySessionError:
         message += f" {info['causa']} {info['acao']}"
     elif code is not None:
         message += f' Código 0x{code:08X}.'
-    error = RemotePlaySessionError(message)
+    error = RemotePlayRefusal(message)
     error.console_code = code
     return error
 

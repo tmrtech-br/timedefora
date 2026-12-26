@@ -1069,14 +1069,16 @@ class ConsoleRuntime:
                         return j
                     if self.streaming:
                         return Job(kind, slug, 'ok', 'pronto', 'Console conectado.')
-                    new = self._launch(t, kind, game, identity, connection_identity, j, True, inherit=j)
+                    new = self._launch(t, kind, game, identity, connection_identity, j, True, inherit=j,
+                                       activation_session=activation_session)
                 elif j and j.identity == identity and j.state == 'ok' and not j.cancelled.is_set() and not game.get('force'):
                     return j
                 else:
                     return Job(kind, slug, 'failed', 'ocupado', 'Há uma sessão de jogador ativa neste console.')
             elif same_link and j.is_protected() and j.state == 'ok' and not self.streaming:
                 # Preparo pago pronto que perdeu a conexão: reconecta sem perder a proteção da reserva.
-                new = self._launch(t, kind, game, identity, connection_identity, j, True, inherit=j)
+                new = self._launch(t, kind, game, identity, connection_identity, j, True, inherit=j,
+                                   activation_session=activation_session)
             else:
                 new = None
             if new is None and j and (j.kind == 'prepare' or j.protected):
@@ -1362,7 +1364,7 @@ class ConsoleRuntime:
                PAID_PREPARE_MAX_WAIT_SECONDS.get(t.route, PAID_PREPARE_MAX_WAIT_SECONDS['lan']))
         left = min(remaining, cap)
         while left > 0:
-            j.message = f'Aguardando a liberação da sessão anterior: {math.ceil(left)} s restantes.'
+            j.message = f'Conectando ao console: aguardando a liberação da sessão anterior ({math.ceil(left)} s).'
             pause = min(5.0, left)
             self._sleep(pause)
             left -= pause
@@ -1417,8 +1419,6 @@ class ConsoleRuntime:
         attempts = max(1, int(cfg.psn_connect_attempts)) if psn else 1
         if j.reconnect_session or j.activation_session:
             attempts = min(attempts, 3)
-        elif j.reservation_id and not j.panel_test:
-            attempts = 1
         connect_deadline = None
         if psn and t.platform == 'PS4' and hasattr(link, 'set_connect_deadline'):
             connect_deadline = time.monotonic() + PSN_CONNECT_BUDGET_SECONDS

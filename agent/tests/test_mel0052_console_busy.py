@@ -130,8 +130,9 @@ def test_active_session_retries_before_api_deadline(clock):
             rt._bringup(_target(), job)
             break
         except LinkError:
-            pass
+            clock.sleep(rt.RECONNECT_INTERVAL)
     assert clock.now < 1120
+    assert clock.now == 1035
     assert link.running and rt.media_ready()
     assert link.starts >= 4
 
@@ -380,6 +381,92 @@ def test_activation_session_is_set_before_worker_starts(clock, monkeypatch):
     job = rt.start_job(_target(), 'connect', wait=1, activation_session='s1')
     assert seen == ['s1']
     assert job.activation_session == 's1'
+
+
+@pytest.mark.parametrize('already_active', [False, True])
+def test_activation_after_paid_connection_drops_can_be_retired(clock, monkeypatch, already_active):
+    link = FakeLink()
+    rt = make(link, clock)
+    _stub_open(monkeypatch, rt)
+    assert _paid(rt).state == 'ok'
+    link.stop()
+    if already_active:
+        rt.session_id = 's1'
+    started, release = threading.Event(), threading.Event()
+    seen = []
+    def run(target, job, *args):
+        seen.append(job.activation_session)
+        started.set()
+        release.wait(5)
+    monkeypatch.setattr(rt, '_run', run)
+    monkeypatch.setattr(rt, 'start_session', lambda *a, **kw: (False, 'sem vídeo'))
+    try:
+        rt.start_stream(_target(), 's1')
+        assert started.wait(5)
+        assert seen == ['s1']
+        rt.retire_session('s1')
+        assert rt.job.cancelled.is_set()
+    finally:
+        release.set()
+        rt.job.thread.join(5)
+
+
+def test_psn_paid_retries_transient_failure(clock, monkeypatch):
+    class TransientLink(FakeLink):
+        def start(self, target, sleep=lambda s: None):
+            if not self.starts:
+                self.starts += 1
+                raise LinkError('falha temporária')
+            return super().start(target, sleep)
+    link = TransientLink()
+    rt = make(link, clock)
+    _stub_open(monkeypatch, rt)
+    target = Target(console_id='c1', route='internet_psn', host=None, platform='PS5',
+                    identifier='ps5', nickname='ps5', psn_account_id='acc')
+    job = _paid(rt, target)
+    assert job.state == 'ok', job.message
+    assert link.starts == 2 and sum(clock.sleeps) == 15
+
+
+def test_psn_paid_busy_refusal_stops_after_one_opening(clock, monkeypatch):
+    link = RefusingLink(B13)
+    rt = make(link, clock)
+    _stub_open(monkeypatch, rt)
+    target = Target(console_id='c1', route='internet_psn', host=None, platform='PS5',
+                    identifier='ps5', nickname='ps5', psn_account_id='acc')
+    job = _paid(rt, target)
+    assert job.state == 'failed'
+    assert link.starts == 1
+
+
+def test_paid_wait_translates_to_normal_customer_message(clock):
+    from app.services.preparation import public_message
+    from consoleagent.server import _job
+    rt = make(FakeLink(), clock)
+    rt._console_busy_until = clock.now + 120
+    job = runtime_module.Job('prepare', None, reservation_id='r1')
+    rt._await_console_release(_target(), job)
+    message = public_message(_job(job)['message'])
+    assert 'Conectando ao console' in message
+    assert 'equipe foi avisada' not in message
+
+
+def test_psn_internal_error_is_not_exposed_to_panel_or_logs(monkeypatch, caplog):
+    from remoteplay.psn.play_session import RemotePlaySessionError
+    secret = 'detalhe-interno-ficticio'
+    link = PsnLink(ps5_psn_native_enabled=True)
+    async def fail(target):
+        raise RemotePlaySessionError(secret)
+    monkeypatch.setattr(link, '_connect_remote', fail)
+    monkeypatch.setattr(links, '_rp', lambda: (None, None, None))
+    monkeypatch.setattr(links, '_make_receiver', lambda *a, **k: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr('remoteplay.psn.native.validate_target', lambda t: None)
+    target = Target(console_id='c1', route='internet_psn', host=None, platform='PS5',
+                    identifier='ps5', nickname='ps5', psn_account_id='acc')
+    with pytest.raises(LinkError) as caught:
+        link.start(target)
+    assert secret not in str(caught.value)
+    assert secret not in caplog.text
 
 
 def test_pair_success_clears_cooldown(clock):
