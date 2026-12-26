@@ -11,7 +11,7 @@ const STATIC = ['/', '/jogos', '/entrar', '/cadastrar', '/como-funciona', '/alug
   '/privacidade', '/politica-cancelamento', '/minhas-filas', '/pagamentos', '/sessoes', '/perfil', '/proprietario',
   '/admin', '/checkout/retorno', '/sessoes/historico', '/rota-que-nao-existe'];
 const DYNAMIC = ['/checkout/csp', '/checkout/simulado/csp', '/sessoes/csp', '/suporte/csp', '/jogar/csp',
-  '/admin/aprovacoes', '/admin/suporte/csp'];
+  '/admin/aprovacoes', '/admin/suporte', '/admin/suporte/csp'];
 const SLUG = ['/jogos/jogo.de.teste'];
 
 async function main() {
