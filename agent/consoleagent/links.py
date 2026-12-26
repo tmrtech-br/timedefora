@@ -1208,6 +1208,7 @@ def _safe_int(value) -> int:
 
 def _copy_psn_diagnostics(src: BaseException, dst: LinkError) -> None:
     from remoteplay.psn.connection import PsnAccountBusy
+    dst.console_code = connection_errors.busy_code(getattr(src, 'console_code', None))
     dst.psn_account_busy = isinstance(src, PsnAccountBusy) or getattr(src, 'psn_account_busy', False) is True
     from remoteplay.psn.negotiation import REASONS, STAGE_LABELS
     stage = getattr(src, 'stage', None)
@@ -1288,6 +1289,7 @@ _REFUSALS = {
 
 def _raise_refusal(prefix: str, reason: str, platform: str | None = None) -> None:
     err = LinkError(prefix + _explain_refusal(reason, platform))
+    err.console_code = connection_errors.busy_code(reason)
     if reason in _BUSY_REASONS:
         err.busy_session = True
     raise err

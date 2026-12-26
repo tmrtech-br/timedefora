@@ -458,6 +458,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             link.video_quality_config_source = quality_source
             runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))
             runtimes[console_id].operational_lease_valid = lease_guard.validator(console_id)
+            if r is not None:                                     # o intervalo é do console, não do método
+                runtimes[console_id]._console_busy_until = r._console_busy_until
             if physical_id:
                 physical_runtimes[physical_id] = runtimes[console_id]
             if r is not None:
@@ -892,6 +894,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 released = True
                 result = None
                 try:
+                    busy = '' if r.streaming else r.console_busy_message(t.platform)
+                    if busy:
+                        return _result(False, busy, 'stopped')
                     if not r.streaming and r.panel_connection_expired:
                         return _result(False, 'A conexão do painel expirou por inatividade; clique em Conectar de novo.', 'stopped')
                     if not r.streaming and r.panel_controls_completed:

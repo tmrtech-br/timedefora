@@ -8,6 +8,7 @@ A conversa com o console fica num "link" (links.py): chiaki-ng ou Remote Play di
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 import uuid
@@ -34,6 +35,9 @@ TITLE_RETRY_SECONDS = 3.0
 MEDIA_INCONCLUSIVE = ('Inconclusivo: sem quadro atual do console no agente. '
                       'Peça ao dono para conferir a rede/IP e o registro do console e refazer o preparo.')
 JOB_STOP_TIMEOUT_SECONDS = 5
+# MEL-0052: depois de B10/B12/B13/B26 o console não recebe nova conexão por este intervalo.
+CONSOLE_BUSY_COOLDOWN_SECONDS = 120.0
+CONSOLE_BUSY_MAX_WAIT_SECONDS = 150.0  # teto da espera do preparo pago antes de tentar mesmo assim
 
 
 @dataclass
@@ -267,6 +271,7 @@ class ConsoleRuntime:
         self.panel_connection_expired = False
         self.panel_controls_completed = False
         self._current = threading.local()
+        self._console_busy_until = 0.0
         self.ready_identity: tuple | None = None
         self._target: Target | None = None
         self._monitor_stop = threading.Event()
@@ -1314,6 +1319,34 @@ class ConsoleRuntime:
         except Exception as e:
             log.warning('falha ao liberar a conexão depois do erro: %s', e)
 
+    def console_busy_remaining(self) -> int:
+        """Segundos que faltam para este console aceitar nova tentativa (0 = liberado)."""
+        return max(0, math.ceil(self._console_busy_until - time.monotonic()))
+
+    def console_busy_message(self, platform: str) -> str:
+        remaining = self.console_busy_remaining()
+        if not remaining:
+            return ''
+        label = platform if platform in ('PS4', 'PS5') else 'console'
+        return f'O {label} ainda não liberou a sessão. Tente de novo em {remaining} s.'
+
+    def _await_console_release(self, t: Target, j: Job) -> None:
+        remaining = self.console_busy_remaining()
+        if not remaining:
+            return
+        # Reserva paga (preparo ou reconexão do jogador) não falha pelo intervalo: espera e tenta.
+        paid = bool(j.reservation_id and not j.panel_test) or bool(j.reconnect_session or j.activation_session)
+        if not paid:
+            j.step = 'aguardando liberação do console'
+            raise Fail(self.console_busy_message(t.platform))
+        j.step = 'conectando ao console: aguardando a liberação da sessão anterior'
+        left = min(remaining, CONSOLE_BUSY_MAX_WAIT_SECONDS)
+        while left > 0:
+            j.message = self.console_busy_message(t.platform)
+            pause = min(5.0, left)
+            self._sleep(pause)
+            left -= pause
+
     def _bringup(self, t: Target, j: Job) -> str:
         link, cfg = self.link, self.cfg
         if identity.enabled(t) and self.streaming and getattr(self, '_paired_identity', None) != self._connection_identity(t):
@@ -1337,6 +1370,7 @@ class ConsoleRuntime:
         # não vale mais; o roteiro de abertura precisa rodar de novo.
         self.ready_game = None
         self.woke = False
+        self._await_console_release(t, j)
         notes: list[str] = []
         if link.kind == 'chiaki':                                  # no modo direto o registro é conferido ao conectar
             reg = link.registered(t)
@@ -1384,6 +1418,7 @@ class ConsoleRuntime:
                 if link.kind != 'chiaki' and getattr(getattr(link, 'receiver', None), 'source_fps', 0) == 60:
                     link.video_fps = 60
                 link.requested_fps = t.fps
+                self._console_busy_until = 0.0
                 self._job_event('connection.finished', j, 'connected')
                 if psn:
                     log.info('event=psn.tentativa tentativa=%d resultado=conectada duracao_ms=%d',
@@ -1395,7 +1430,10 @@ class ConsoleRuntime:
                              attempt, round((time.monotonic() - attempt_started) * 1000))
                 # Pela PSN o próprio link negocia até a 1ª imagem: a falha dele também precisa de nova tentativa
                 # (console em repouso acorda durante a 1ª e quase sempre a perde).
-                if not psn or attempt >= attempts or not getattr(e, 'retryable', True):
+                refused = getattr(e, 'console_code', None)
+                if refused:
+                    self._console_busy_until = time.monotonic() + CONSOLE_BUSY_COOLDOWN_SECONDS
+                if refused or not psn or attempt >= attempts or not getattr(e, 'retryable', True):
                     raise
                 why = str(e)
                 from remoteplay.psn.negotiation import REASONS, STAGE_LABELS

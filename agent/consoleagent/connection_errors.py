@@ -40,6 +40,9 @@ _SHORT_CODES: dict[str, int] = {
     'B26': 0x80108B26,
 }
 
+# Recusas em que o console ainda não liberou a sessão: insistir prolonga o problema.
+BUSY_CODES = frozenset({0x80108B10, 0x80108B12, 0x80108B13, 0x80108B26})
+
 _HEX_RE = re.compile(r'(?:0x)?(80108[bB][0-9a-fA-F]{2})\b')
 _DEC_UNKNOWN_RE = re.compile(r'Unknown Error type:\s*(\d+)\b', re.IGNORECASE)
 _SHORT_RE = re.compile(r'(?:RP-Application-Reason\s*:\s*|\b)(B[0-9a-fA-F]{2})\b', re.IGNORECASE)
@@ -56,10 +59,21 @@ def _format_entry(code: int) -> dict[str, str] | None:
 
 def explain(code_or_text: int | str | None) -> dict[str, str] | None:
     """Retorna {'causa': ..., 'acao': ...} para códigos/mensagens conhecidos, ou None."""
+    code = find_code(code_or_text)
+    return None if code is None else _format_entry(code)
+
+
+def busy_code(code_or_text: int | str | None) -> int | None:
+    """Código da recusa quando ela exige intervalo antes de nova tentativa; senão None."""
+    code = find_code(code_or_text)
+    return code if code in BUSY_CODES else None
+
+
+def find_code(code_or_text: int | str | None) -> int | None:
     if code_or_text is None or isinstance(code_or_text, bool):
         return None
     if isinstance(code_or_text, int):
-        return _format_entry(code_or_text)
+        return code_or_text
     if not isinstance(code_or_text, str):
         return None
 
@@ -69,26 +83,26 @@ def explain(code_or_text: int | str | None) -> dict[str, str] | None:
 
     hex_match = _HEX_RE.search(text)
     if hex_match:
-        return _format_entry(int(hex_match.group(1), 16))
+        return int(hex_match.group(1), 16)
 
     dec_match = _DEC_UNKNOWN_RE.search(text)
     if dec_match:
-        return _format_entry(int(dec_match.group(1), 10))
+        return int(dec_match.group(1), 10)
     if text.isascii() and text.isdigit():
-        return _format_entry(int(text, 10))
+        return int(text, 10)
 
     short_match = _SHORT_RE.search(text)
     if short_match:
         code = _SHORT_CODES.get(short_match.group(1).upper())
-        return _format_entry(code) if code is not None else None
+        return code
 
     lowered = text.lower()
     if 'another remote play session is connected to host' in lowered:
-        return _format_entry(0x80108B10)
+        return 0x80108B10
     if 'remote play versions do not match' in lowered:
-        return _format_entry(0x80108B11)
+        return 0x80108B11
     if 'rp crashed on host' in lowered:
-        return _format_entry(0x80108B15)
+        return 0x80108B15
     if (
         'remote play busy on host' in lowered
         or 'previous session not released' in lowered
@@ -98,7 +112,7 @@ def explain(code_or_text: int | str | None) -> dict[str, str] | None:
         or 'nao liberou a sessao de uso remoto anterior' in lowered
         or _BUSY_WORD_RE.search(text)
     ):
-        return _format_entry(0x80108B13)
+        return 0x80108B13
 
     return None
 
