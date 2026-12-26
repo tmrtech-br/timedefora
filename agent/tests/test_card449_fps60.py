@@ -167,3 +167,26 @@ def test_n12_session_keeps_60_across_status_polls(monkeypatch):
             await close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('toggle_after_fallback', [False, True])
+def test_panel_off_on_n12_session_reserves_only_the_30_fps_point(monkeypatch, toggle_after_fallback):
+    async def run():
+        hub, slots, entry, close = await _n12_session(monkeypatch)
+        try:
+            track = entry['fps_output']['track']
+            if toggle_after_fallback:
+                entry['video'].use_fallback('teto')
+                assert slots.used() == 2
+            hub.set_video_60fps(False)
+            if not toggle_after_fallback:
+                entry['video'].use_fallback('teto')
+            assert (track.frame_rate, slots.used()) == (30, 1)
+            hub.set_video_60fps(False)  # a consulta seguinte não muda nada
+            assert (track.frame_rate, slots.used()) == (30, 1)
+            hub.set_video_60fps(True)  # religado com sobra: volta a 60
+            assert (track.frame_rate, slots.used()) == (60, 2)
+        finally:
+            await close()
+
+    asyncio.run(run())

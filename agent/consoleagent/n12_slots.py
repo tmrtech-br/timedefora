@@ -61,6 +61,13 @@ class NvencSlot:
             self._claimant = weakref.ref(encoder)
             return True
 
+    def shrink_unclaimed(self):
+        """Nenhum encoder aberto com esta reserva: o ponto extra de 60 FPS pode voltar já."""
+        with self._owner._lock:
+            open_encoder = self._claimant is not None and self._claimant() is not None
+        if not open_encoder:
+            self.resize(30)
+
     def resize(self, fps):
         """Troca o custo da reserva sem soltá-la; subir só se houver sobra."""
         cost = 2 if fps == 60 else 1

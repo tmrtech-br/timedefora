@@ -982,7 +982,14 @@ class WebRtcHub:
             controller = output['controller']
             up = (self.video_60fps_enabled and output['can60']
                   and (controller is None or controller.fps == 60))
-            set_output_fps(entry, output['track'], 60 if up else 30)
+            track = output['track']
+            set_output_fps(entry, track, 60 if up else 30)
+            context = output.get('n12')
+            if context is not None:
+                context['fps'] = track.frame_rate  # a próxima reserva N12 pede o que vai sair
+            slot = entry.get('n12_slot')
+            if track.frame_rate == 30 and slot is not None:
+                slot.shrink_unclaimed()
 
     async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None,
                      *, admitted=False) -> tuple[dict, str]:
@@ -1770,7 +1777,7 @@ class WebRtcHub:
             attach_fps_adapter(video_sender, decoded, controller, entry=entry,
                                allowed=lambda: self.video_60fps_enabled)
             log.info('event=fps.adapt fps=30 motivo=inicio')
-        entry['fps_output'] = {'track': decoded, 'can60': can60, 'controller': controller}
+        entry['fps_output'] = {'track': decoded, 'can60': can60, 'controller': controller, 'n12': n12_context}
         await step('coletar rotas de rede (STUN)', pc.setLocalDescription(answer), 15)
         if performance is not None:
             await performance.network_sample()
