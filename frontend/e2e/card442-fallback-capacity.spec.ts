@@ -152,20 +152,23 @@ test('PC sem vaga na entrada mostra texto simples, sem culpar a rede', async ({ 
 });
 
 
-for (const [name, ua, touch, fine, expected] of [
-  ['tablet em modo computador', 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130', 5, false, true],
-  ['computador Linux com mouse', 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130', 10, true, undefined],
-  ['computador Windows com toque', 'Mozilla/5.0 (Windows NT 10.0) Chrome/130', 10, false, undefined],
+// coarse: o ponteiro principal é o dedo; fine: existe também caneta ou mouse.
+for (const [name, ua, touch, coarse, fine, expected] of [
+  ['tablet em modo computador', 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130', 5, true, false, true],
+  ['tablet em modo computador com caneta ou mouse', 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130', 5, true, true, true],
+  ['computador Linux com mouse e tela de toque', 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130', 10, false, true, undefined],
+  ['computador Windows com toque', 'Mozilla/5.0 (Windows NT 10.0) Chrome/130', 10, true, false, undefined],
 ] as const) {
   test(`indicação de tablet na oferta: ${name}`, async ({ page }) => {
-    await page.addInitScript(({ ua, touch, fine }) => {
+    await page.addInitScript(({ ua, touch, coarse, fine }) => {
       sessionStorage.setItem('lp_input_layout', 'fake');
       sessionStorage.setItem('lp_input_capacity', 'fake-token');
       Object.defineProperty(navigator, 'userAgent', { configurable: true, value: ua });
       Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: touch });
       const original = window.matchMedia.bind(window);
-      window.matchMedia = query => query === '(any-pointer: fine)'
-        ? { ...original(query), matches: fine } as MediaQueryList : original(query);
+      const pointers: Record<string, boolean> = { '(pointer: coarse)': coarse, '(any-pointer: fine)': fine };
+      window.matchMedia = query => query in pointers
+        ? { ...original(query), matches: pointers[query] } as MediaQueryList : original(query);
       Object.defineProperty(window, 'RTCPeerConnection', { value: class {
         iceGatheringState = 'complete'; localDescription = { sdp: 'v=0' };
         createDataChannel() { return { readyState: 'connecting', addEventListener() {}, removeEventListener() {}, send() {} }; }
@@ -176,7 +179,7 @@ for (const [name, ua, touch, fine, expected] of [
         async getStats() { return new Map(); }
         close() {}
       }});
-    }, { ua, touch, fine });
+    }, { ua, touch, coarse, fine });
     let offer: Record<string, unknown> | undefined;
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;

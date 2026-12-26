@@ -59,11 +59,11 @@ function iceRoundTrip(report: RTCStatsReport): number | null {
  * Vídeo do console (WebRTC). A oferta vai para a API com o token de controle; o agente do console responde.
  * Métricas vêm do próprio navegador (getStats): valores medidos, nunca estimados.
  */
-/** Tablet Android em "site para computador" (diz Linux): toque sem mouse. Só escolhe o vídeo. */
+/** Tablet Android em "site para computador" (diz Linux): o dedo é o ponteiro principal. Só escolhe o vídeo. */
 function androidTabletHint() {
   return typeof navigator !== 'undefined' && /Linux/i.test(navigator.userAgent ?? '') && navigator.maxTouchPoints > 0
     && typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    && !window.matchMedia('(any-pointer: fine)').matches;
+    && window.matchMedia('(pointer: coarse)').matches; // caneta ou mouse ligados ao tablet não mudam o principal
 }
 
 export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, diagVideo = false, reportVideoDiag = false, onToggleSound, onStats, onVideoDiag, awaitingVideo = false, onVideoReady, hadVideo = true }: {
