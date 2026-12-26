@@ -172,31 +172,31 @@ Em `/api/*` pelo site, o cabeçalho da API **substitui** o CSP e o `Permissions-
 é o redirecionamento de barra final do `StaticFiles`. O site não usa essa URL (só `/api/media/<arquivo>`),
 e o host já é público no DNS. Não foi alterado.
 
-## Card 533 — Etapa B: decisão e próximos passos
+## Card 533 — Etapa B: CSP sem `unsafe-inline` em `script-src` (26/12/2026)
 
-**Decisão do coordenador (25/12/2026):** o card encerra na etapa A. A etapa B não foi implementada:
-o nonce torna todas as páginas dinâmicas e tira o HTML da CDN, com risco de desempenho e gasto novo.
-`script-src` continua com `'unsafe-inline'` em produção, então o SEC-02 segue aberto.
+Substitui, para as páginas do site, a política descrita no começo deste documento. Autorizada pelo dono.
 
-O que a etapa B com nonce exigiria:
+| Rotas | `script-src` | Cache |
+| --- | --- | --- |
+| Estáticas (31) | `'self'` + hashes dos scripts inline daquela página | CDN, como antes |
+| Dinâmicas (`/checkout/*`, `/jogar/*`, `/sessoes/[id]`, `/suporte/[id]`, `/admin/[section]`, `/admin/suporte/[id]`) | `'self'` + nonce por pedido + hashes do layout | já eram por pedido |
+| `/jogos/[slug]` | **mantém `'unsafe-inline'`** | CDN (card 537) |
+| 404, erro e demais | `'self'` + hashes da 404/erro | — |
 
-1. `CSP_REPORT_ONLY_NONCE=1` no build e na execução (primeiro só em Report-Only) e, depois,
-   `CSP_ENFORCE=1`, seguido de novo build/deployment. O mecanismo já existe; não precisa de código novo.
-2. Aceite do dono para o custo de renderização dinâmica, medido antes (abaixo).
-3. QA pendente: iframes Twitch/Kick, imagens reais, teste de velocidade, WebRTC com console e TURN,
-   checkout Mercado Pago, Safari/iPhone e 5G.
+`/jogos/[slug]` é gerada no primeiro acesso, com HTML próprio de cada jogo: não há hash no build e o nonce
+a tiraria da CDN. É o que resta do SEC-02, junto de `style-src` (atributos `style={}` do React).
 
-**Alternativa a avaliar depois do lançamento:** hash/SRI do Next (`experimental.sri`) no lugar do nonce,
-para manter as páginas estáticas. É hipótese, não solução testada: o SRI cobre arquivos externos e é
-experimental; os scripts inline de hidratação variam por página e precisariam de hashes gerados no build.
-Se não der para cobrir todos, `'unsafe-inline'` não pode sair por esse caminho.
+Como funciona: `npm run build` executa `scripts/csp-build.mjs` (duas passadas do `next build`); a primeira
+gera o HTML, a segunda grava os hashes nos cabeçalhos. O build **falha** se o HTML mudar entre as passadas,
+se faltar a 404 ou se um script do layout ficar fora da política padrão. Na Vercel o adaptador de build
+move o HTML para `.next/output/functions` e a 404 para `.next/server/pages`; o coletor lê os três locais.
+Atualização do Next ou da Vercel que mude esses caminhos derruba o build, não a produção.
 
-**Como medir TTFB e custo antes:**
+Rotas dinâmicas novas precisam entrar em `DYNAMIC_PAGES` (`src/proxy.ts`); o teste
+`tests/card533-csp-hash.test.cjs` falha se faltar. Script inline novo que varie por pedido em página
+estática não é coberto.
 
-- Publicar a mesma revisão duas vezes em ambiente de teste na Vercel (flag desligada e ligada). Os previews
-  estão desligados em `vercel.json`; habilitar um é decisão do coordenador/dono.
-- TTFB: ao menos 30 GETs por rota (`/`, `/jogos`, `/entrar`, um jogo), separando a primeira chamada
-  (fria) das demais, da mesma rede: `curl -s -o /dev/null -w "%{time_starttransfer}\n" <url>`. Comparar p50 e p95
-  e conferir `x-vercel-cache` (hoje o HTML é servido da CDN).
-- Custo: visitas mensais de páginas (Web Analytics ou logs da Vercel) × invocações e CPU por página medidas
-  no ambiente com nonce, comparadas com a cota do plano atual. Não fazer teste de carga em produção.
+Voltar à política antiga: `CSP_HASHES=0` no build (novo deployment), ou reverter o PR.
+
+Verificação em navegador (APIs simuladas): `npm run build && node tests/csp-hash-browser.cjs`; para um
+preview, definir `CSP_BASE_URL` e `CSP_SHARE_URL`.

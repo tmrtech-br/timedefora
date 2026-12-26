@@ -23,6 +23,12 @@ export function buildCandidateCsp(nonce) {
   ].join('; ');
 }
 
+/** Card 533: política aplicada nas rotas dinâmicas (nonce nos scripts do Next, hash no script do layout). */
+export function buildDynamicPageCsp(nonce, hashes) {
+  return buildCandidateCsp(nonce)
+    .replace(" 'strict-dynamic'", ` ${hashes}`);
+}
+
 /** An absent, misspelled or truthy-looking value never promotes enforcement. */
 export function candidateHeaderName(flag, environment) {
   return flag === '1' && environment === 'production'
