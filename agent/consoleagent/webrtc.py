@@ -945,6 +945,8 @@ class WebRtcHub:
         self.video_diagnostics_enabled = video_diagnostics_enabled
         self.video_frame_driven_enabled = video_frame_driven_enabled
         self.video_fps_adaptive_enabled = video_fps_adaptive_enabled
+        from .capacity_outages import CapacityOutages
+        self.capacity_outages = CapacityOutages()
         self.video_60fps_enabled = False  # parâmetro do painel (card 449): desligado = sempre 30
         self.ice = ice_servers or DEFAULT_ICE
         self.max_width, self.audio = max_width, audio
@@ -983,6 +985,32 @@ class WebRtcHub:
             set_output_fps(entry, output['track'], 60 if up else 30)
 
     async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None,
+                     *, admitted=False) -> tuple[dict, str]:
+        """Card 449: registra a falta de vídeo por lotação em volta da admissão."""
+        try:
+            result = await self._admit(console_id, session_id, offer, link, on_input, media_allowed, console_name, admitted=admitted)
+        except N12HostCapacity:
+            current = self.peers.get(console_id)
+            if current is None or current.get('capacity_blocked'):
+                self.capacity_outages.begin(session_id, free=self._capacity_free, attached=False)
+            raise
+        if not (self.peers.get(console_id) or {}).get('capacity_blocked'):
+            self.capacity_outages.end(session_id)
+        return result
+
+    def _capacity_free(self):
+        from .n12_slots import NVENC_SLOTS
+        return NVENC_SLOTS.has_free()
+
+    def _video_blocked(self, entry, blocked):
+        """A conexão viva passou a ficar (ou deixou de ficar) sem imagem por falta de vaga."""
+        entry['capacity_blocked'] = blocked
+        if blocked:
+            self.capacity_outages.begin(entry['session_id'], free=self._capacity_free, attached=True)
+        else:
+            self.capacity_outages.end(entry['session_id'])
+
+    async def _admit(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None,
                      *, admitted=False) -> tuple[dict, str]:
         """Uma negociação por console de cada vez.
 
@@ -1161,6 +1189,7 @@ class WebRtcHub:
         loop = asyncio.get_running_loop()
 
         def capacity_from_encoder():
+            self._video_blocked(entry, True)
             def schedule():
                 if self.peers.get(console_id) is not entry or entry.get('capacity_task') is not None:
                     return
@@ -1484,6 +1513,7 @@ class WebRtcHub:
                         encoder.n12_preallocated_slot = slot
                     return True
                 encoded.on_fallback_request = reserve_direct_fallback
+                encoded.on_video_blocked = lambda blocked: self._video_blocked(entry, blocked)
                 if n12_context['mode'] != 'passthrough':
                     encoded.use_fallback('n12_inicial')
             elif self.video_h264_passthrough_tolerant_enabled:
@@ -1548,6 +1578,7 @@ class WebRtcHub:
             if isinstance(encoder, HardwareH264):
                 encoder.fallback_slots = self.fallback_slots
                 encoder.on_fallback_capacity = capacity_from_encoder
+                encoder.on_capacity_recovered = lambda: self._video_blocked(entry, False)
             if legacy_slot is not None and isinstance(encoder, HardwareH264):
                 encoder.n12_preallocated_slot = legacy_slot
             if n12_context is not None or isinstance(encoder, HardwareH264):
@@ -1809,6 +1840,7 @@ class WebRtcHub:
         if self.peers.get(console_id) is not e:
             return  # Outra confirmação já encaminhou este peer para fechamento.
         self.peers.pop(console_id, None)
+        self.capacity_outages.detach(e['session_id'])
         for t in (e['video'], e['audio']):
             if t is not None:
                 try:

@@ -197,6 +197,8 @@ class EncodedH264Buffer:
                 self.on_fallback_request = lambda: True
                 self.on_fallback_frame = lambda: None
                 self.on_direct_resumed = lambda: None
+                self.on_video_blocked = lambda blocked: None
+                self._video_blocked = False
                 self._force_fallback_idr = False
                 with buffer._lock:
                     self.initial_received = buffer.received_frames
@@ -458,9 +460,11 @@ class EncodedH264Buffer:
                 if not self.on_fallback_request():
                     self.pending_fallback = (cause, self._fallback_block_direct)
                     self._fallback_retry_at = time.monotonic() + 0.5
+                    self._report_blocked(self._fallback_block_direct)
                     return False
                 self.pending_fallback = None
                 self._fallback_block_direct = False
+                self._report_blocked(False)
                 if self.tolerant_enabled or getattr(self, 'n12_policy_enabled', False):
                     now = time.monotonic()
                     self.fallback_count += 1
@@ -470,6 +474,12 @@ class EncodedH264Buffer:
                     self._force_fallback_idr = True
                     self._transition_log(cause or 'fallback_definitivo', now)
                 self.fallback = True
+
+            def _report_blocked(self, blocked):
+                """Só muda quando o jogador passa a ficar, ou deixa de ficar, sem imagem."""
+                if blocked != self._video_blocked:
+                    self._video_blocked = blocked
+                    self.on_video_blocked(blocked)
 
             @_state_locked
             def retry_pending_fallback(self, *, force=False):

@@ -386,6 +386,13 @@ class HardwareH264(PresetH264):
         except Exception:
             log.warning('event=n12.fallback motivo=cpu_indisponivel')
 
+    def _capacity_restored(self):
+        if self._capacity_waiting:
+            self._capacity_waiting = False
+            callback = getattr(self, 'on_capacity_recovered', None)
+            if callback is not None:
+                callback()
+
     def _encode_frame(self, frame, force_keyframe):
         if self._capacity_closed or time.monotonic() < self._capacity_retry_at:
             return
@@ -393,7 +400,7 @@ class HardwareH264(PresetH264):
             force_keyframe = True
         try:
             yield from super()._encode_frame(frame, force_keyframe)
-            self._capacity_waiting = False
+            self._capacity_restored()
         except FallbackCapacityError:
             self._capacity_waiting = True
             self._capacity_retry_at = time.monotonic() + 0.5
@@ -638,7 +645,7 @@ class QualityNVENC(HardwareH264):
                          len(self._ramp_congestion_windows))
         try:
             yield from PresetH264._encode_frame(self, frame, force_keyframe)
-            self._capacity_waiting = False
+            self._capacity_restored()
             if (self.experiment.fast_ramp and not self._ramp_reached_90
                     and self.codec is not None and self.codec.bit_rate >= self.max_bitrate * .9):
                 self._ramp_reached_90 = True

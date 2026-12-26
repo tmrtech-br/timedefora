@@ -827,6 +827,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return _result(ok, msg, 'streaming' if ok else 'connecting')
         if action == 'stream/status':
             state = r.stream_status()
+            if state.get('session_id'):
+                episodes = hub.capacity_outages.report(state['session_id'])
+                if episodes:
+                    state['capacity_outages'] = episodes  # card 449: a API credita o tempo sem vídeo
             message = 'Reabrindo o jogo contratado.' if state['reopening_game'] else (
                 'Transmitindo.' if state['streaming'] else 'Console desconectado.')
             return _result(state['streaming'], message,
