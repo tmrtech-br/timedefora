@@ -17,12 +17,14 @@ export function inlineScriptHashes(html) {
 }
 
 // `next build` deixa o HTML em .next/server/app. Na Vercel, o adaptador de build o move para
-// .next/output/functions/<rota>.prerender-fallback.html. Os dois são lidos.
-const LAYOUTS = [['server/app', '.html'], ['output/functions', '.prerender-fallback.html']];
+// .next/output/functions/<rota>.prerender-fallback.html e a página 404 só sobra em .next/server/pages.
+const LAYOUTS = [['server/app', '.html'], ['server/pages', '.html'], ['output/functions', '.prerender-fallback.html']];
+const NOT_FOUND = new Set(['/_not-found', '/404']);
 
 export function collectInlineHashes(distDir) {
   const routes = {};
   const fallback = new Set();
+  let notFound = false;
   for (const [folder, suffix] of LAYOUTS) {
     const dir = join(distDir, folder);
     if (!existsSync(dir)) continue;
@@ -31,13 +33,18 @@ export function collectInlineHashes(distDir) {
       if (!name.endsWith(suffix) || !statSync(join(dir, name)).isFile()) continue;
       const route = `/${name.slice(0, -suffix.length)}`.replace(/^\/index$/, '/');
       const hashes = inlineScriptHashes(readFileSync(join(dir, name), 'utf8'));
+      notFound ||= NOT_FOUND.has(route);
       if (FALLBACK.has(route)) hashes.forEach(h => fallback.add(h));
       else routes[route] = hashes;
     }
   }
-  if (!fallback.size || !Object.keys(routes).length) {
-    throw new Error(`CSP: HTML pré-renderizado não encontrado em ${distDir} (rotas=${Object.keys(routes).length}, padrão=${fallback.size})`);
+  const pages = Object.values(routes);
+  if (!notFound || !pages.length) {
+    throw new Error(`CSP: HTML pré-renderizado não encontrado em ${distDir} (rotas=${pages.length}, 404=${notFound})`);
   }
+  // Script presente em todas as páginas é do layout raiz: as rotas dinâmicas dependem dele na política padrão.
+  const layoutOnly = pages[0].filter(h => !fallback.has(h) && pages.every(p => p.includes(h)));
+  if (layoutOnly.length) throw new Error(`CSP: script do layout fora da política padrão: ${layoutOnly.join(' ')}`);
   return { fallback: [...fallback].sort(), routes };
 }
 

@@ -45,11 +45,28 @@ test('lê também o layout do adaptador da Vercel', async () => {
   const out = path.join(dir, 'output', 'functions');
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(path.join(out, 'index.prerender-fallback.html'), '<script>home()</script>');
-  fs.writeFileSync(path.join(out, '_not-found.prerender-fallback.html'), '<script>nf()</script>');
+  fs.writeFileSync(path.join(out, '_not-found.prerender-fallback.html'), '<script>home()</script><script>nf()</script>');
   fs.writeFileSync(path.join(out, 'index.rsc.prerender-fallback.rsc'), 'x');
   const policy = collectInlineHashes(dir);
   assert.deepEqual(policy.routes, { '/': [sha('home()')] });
-  assert.deepEqual(policy.fallback, [sha('nf()')]);
+  assert.deepEqual(policy.fallback, [sha('home()'), sha('nf()')].sort());
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('falha fechado sem a página 404 ou com script do layout fora da política padrão', async () => {
+  const { collectInlineHashes } = await load();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'csp-'));
+  const app = path.join(dir, 'server', 'app');
+  fs.mkdirSync(app, { recursive: true });
+  fs.writeFileSync(path.join(app, 'index.html'), '<script>tema()</script>');
+  fs.writeFileSync(path.join(app, '_global-error.html'), '<script>erro()</script>');
+  assert.throws(() => collectInlineHashes(dir), /404=false/);
+  const pages = path.join(dir, 'server', 'pages');
+  fs.mkdirSync(pages);
+  fs.writeFileSync(path.join(pages, '404.html'), '<script>nf()</script>');
+  assert.throws(() => collectInlineHashes(dir), /layout fora da política/);
+  fs.writeFileSync(path.join(pages, '404.html'), '<script>tema()</script>');
+  assert.deepEqual(collectInlineHashes(dir).fallback, [sha('erro()'), sha('tema()')].sort());
   fs.rmSync(dir, { recursive: true });
 });
 

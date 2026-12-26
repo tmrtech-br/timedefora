@@ -24,7 +24,6 @@ if (process.env.CSP_HASHES === '0' || process.env.CSP_REPORT_ONLY_NONCE === '1')
   build({ CSP_HASHES: '0' });
 } else {
   build({ CSP_HASHES: '0', CSP_BUILD_ID: buildId });
-  console.log('DIAG', (await import('node:fs')).readdirSync(DIST, { recursive: true }).map(String).filter(f => /(404|500|not-found)[^/\\]*\.(html|body)$|^server.pages|output.static[^.]*\.html$/.test(f)).join(' '));
   const hashes = collectInlineHashes(DIST);
   writeFileSync(FILE, JSON.stringify(hashes));
   build({ CSP_HASHES: '1', CSP_BUILD_ID: buildId });
