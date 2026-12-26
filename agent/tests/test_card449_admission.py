@@ -628,3 +628,38 @@ def test_incompatible_direct_packets_are_held_while_capacity_is_unavailable():
     asyncio.run(scenario())
 
 
+
+
+def test_vp8_only_admission_does_not_consume_nvenc(monkeypatch):
+    from consoleagent import n12_slots, webrtc
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    held = [slots.try_acquire(30) for _ in range(4)]
+    hub = webrtc.WebRtcHub(prefer_h264=True, video_h264_hardware='nvenc')
+    async def answer(*args, **kwargs):
+        assert 'legacy_slot' not in kwargs
+        return {}, 'ok'
+    monkeypatch.setattr(hub, '_answer', answer)
+    sdp = ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
+           'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n')
+    assert asyncio.run(hub.answer('c', 's', {'type': 'offer', 'sdp': sdp},
+                                  SimpleNamespace(video_fps=30, video_max_width=1280))) == ({}, 'ok')
+    assert slots.used() == 4
+    for lease in held: lease.release()
+
+
+def test_quality_nvenc_admission_reserves_even_without_prefer_h264(monkeypatch):
+    from consoleagent import n12_slots, webrtc
+    from consoleagent.video_quality import QualityExperiment
+    slots = n12_slots.NvencSlots()
+    monkeypatch.setattr(n12_slots, 'NVENC_SLOTS', slots)
+    leases = [slots.try_acquire(30) for _ in range(4)]
+    hub = webrtc.WebRtcHub(prefer_h264=False, video_h264_hardware=None)
+    sdp = ('v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'
+           'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n')
+    link = SimpleNamespace(video_fps=30, video_max_width=1280,
+                           video_quality_experiment=QualityExperiment(enabled=True, mode='encode'))
+    with pytest.raises(webrtc.N12HostCapacity):
+        asyncio.run(hub.answer('c', 's', {'type': 'offer', 'sdp': sdp}, link))
+    assert slots.used() == 4
+    for lease in leases: lease.release()

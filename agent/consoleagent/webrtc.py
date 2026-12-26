@@ -983,10 +983,15 @@ class WebRtcHub:
                 except FallbackCapacityError:
                     raise N12HostCapacity('Capacidade de vídeo indisponível; tente novamente.') from None
             legacy_slot = None
-            if (n12_context is None and self.prefer_h264
-                    and self.video_h264_hardware == 'nvenc'
-                    and not self.experimental_h264_passthrough
-                    and getattr(link, 'video_max_width', 0) != 1920):
+            from .n12_policy import offer_has_h264
+            sdp = offer.get('sdp')
+            h264_possible = not sdp or offer_has_h264(sdp)
+            quality = getattr(link, 'video_quality_experiment', None)
+            quality_nvenc = getattr(quality, 'enabled', False) is True and getattr(quality, 'mode', None) == 'encode'
+            standard_nvenc = (self.prefer_h264 and self.video_h264_hardware == 'nvenc'
+                              and not self.experimental_h264_passthrough
+                              and getattr(link, 'video_max_width', 0) != 1920)
+            if n12_context is None and h264_possible and (standard_nvenc or quality_nvenc):
                 from .n12_slots import NVENC_SLOTS
                 wanted_fps = 60 if getattr(link, 'video_fps', 30) == 60 else 30
                 legacy_slot = NVENC_SLOTS.try_acquire(wanted_fps)
@@ -1624,6 +1629,11 @@ class WebRtcHub:
         answer = await step('preparar a resposta', pc.createAnswer(), 10)
         from aiortc.sdp import SessionDescription
         video = next(m for m in SessionDescription.parse(answer.sdp).media if m.kind == 'video')
+        if (legacy_slot is not None and (not video.rtp.codecs or
+                video.rtp.codecs[0].mimeType.lower() != 'video/h264' or (ps5_h264 and not quality_on))):
+            legacy_slot.release()
+            entry['n12_slot'] = None
+            legacy_slot = None
         if self.video_diagnostics_enabled:
             from .media_telemetry import log_offer_codecs
             log_offer_codecs('resposta', answer.sdp, offer.get('device_family'))
