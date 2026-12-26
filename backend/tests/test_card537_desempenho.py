@@ -91,3 +91,36 @@ def test_ordenar_nao_altera_a_lista_guardada(world, cache_on):
     default = [c['slug'] for c in api.get('/catalog/games').json()]
     assert [c['slug'] for c in api.get('/catalog/games?sort=title').json()] == ['aaa', 'gta-vi']
     assert [c['slug'] for c in api.get('/catalog/games').json()] == default
+
+
+def test_home_dividida_parte_publica_na_cdn_e_fila_sempre_ao_vivo(world, cache_on):
+    anon = Api()
+    player = login(make_user('dono_partes'))
+    assert player.put(f"/me/favorites/{world['game']['id']}").status_code < 300
+    r = reserve(player, world, 10)
+    assert r.status_code < 300, r.text
+    assert pay(player, r.json()['id']).status_code == 200
+
+    public = anon.get('/catalog/home?part=public')
+    assert public.status_code == 200 and public.headers[CDN] == 'max-age=5, stale-while-revalidate=10'
+    logged = player.get('/catalog/home?part=public')
+    assert CDN not in logged.headers
+    # A parte pública é a mesma com ou sem login: nada de fila, favoritos ou posição.
+    assert logged.json() == public.json()
+    assert 'live_queue' not in public.json() and 'server_time' not in public.json()
+    assert public.json()['sections']['favorites'] == [] and 'recent' not in public.json()['sections']
+    assert 'dono_partes' not in public.text
+
+    mine = player.get('/catalog/home?part=live')
+    theirs = anon.get('/catalog/home?part=live')
+    for resp in (mine, theirs):
+        assert CDN not in resp.headers and resp.headers['cache-control'] == 'no-store'
+        assert set(resp.json()) == {'server_time', 'live_queue'}
+    assert mine.json()['live_queue']['my_position'] == 1
+    assert theirs.json()['live_queue']['my_position'] is None
+
+    full = player.get('/catalog/home').json()
+    assert full['live_queue'] == mine.json()['live_queue']
+    assert {k: v for k, v in full.items() if k not in ('server_time', 'live_queue', 'sections')} == {
+        k: v for k, v in public.json().items() if k != 'sections'}
+    assert anon.get('/catalog/home?part=outra').status_code == 422

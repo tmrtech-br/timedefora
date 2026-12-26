@@ -26,7 +26,13 @@ type Home = {
 };
 
 export default function HomePage() {
-  const { data, error, reload } = useApi<Home>('/catalog/home', HOME_POLL_MS);
+  // Duas buscas: a parte igual para todos vem do cache da CDN; a fila ao vivo é sempre pedida ao servidor.
+  const base = useApi<Omit<Home, 'live_queue'>>('/catalog/home?part=public', HOME_POLL_MS);
+  const live = useApi<Pick<Home, 'live_queue'>>('/catalog/home?part=live', HOME_POLL_MS);
+  const data: Home | null = base.data && { ...base.data, live_queue: live.data?.live_queue ?? null };
+  const error = base.error ?? (data ? live.error : null);  // sem a parte pública não há página
+  const reload = () => { base.reload(); live.reload(); };
+  const liveWaiting = !data || (!live.data && !live.error);
   const features = useFeatures();
   const idle = !!data?.live_queue && !data.live_queue.playing && !data.live_queue.next && !data.live_queue.my_position;
   const homeJsonLd = {
@@ -124,7 +130,8 @@ export default function HomePage() {
                 <strong>~ {minutesLabel(data.live_queue.estimated_wait_minutes)}</strong>
               </div>}
             </div>
-          ) : <p className="muted" style={{ marginTop: 14 }}>{idle ? 'Ninguém na fila agora.' : data ? 'Nenhuma fila ativa no momento.' : error ? 'Não foi possível consultar a fila.' : 'Carregando…'}</p>}
+          ) : <p className="muted" style={{ marginTop: 14 }}>{idle ? 'Ninguém na fila agora.' : (live.error && !live.data) || (base.error && !data) ? 'Não foi possível consultar a fila.'
+            : liveWaiting ? 'Carregando…' : 'Nenhuma fila ativa no momento.'}</p>}
         </section>
         <section className="panel how-panel" aria-labelledby="como-funciona-home" id="como-funciona">
           <div className="panel-title"><h2 id="como-funciona-home">Como funciona</h2></div>

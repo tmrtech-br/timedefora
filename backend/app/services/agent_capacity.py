@@ -57,10 +57,13 @@ def lock_agent(conn, agent_id):
     return row['max_simultaneous_consoles']
 
 
+AGENT_OF_CONSOLE = """case when c.is_published then coalesce(cfg.agent_id,c.owner_onboarding_agent_id,c.agent_id)
+                    else coalesce(c.owner_onboarding_agent_id,cfg.agent_id,c.agent_id) end"""
+
+
 def for_console(conn, console_id):
-    row = one(conn, """
-        select case when c.is_published then coalesce(cfg.agent_id,c.owner_onboarding_agent_id,c.agent_id)
-                    else coalesce(c.owner_onboarding_agent_id,cfg.agent_id,c.agent_id) end as agent_id
+    row = one(conn, f"""
+        select {AGENT_OF_CONSOLE} as agent_id
         from consoles c left join console_connection_configs cfg on cfg.console_id=c.id where c.id=%s
     """, (console_id,))
     return row['agent_id'] if row else None
@@ -208,33 +211,50 @@ def runtime_busy(conn, console_id, starts, ends, *, exclude=None):
     return [(row['starts_at'], row['ends_at'] + prep) for row in conflicts]
 
 
-def _runtime_conflicts(conn, console_id, agent_id, capacity, start, ends, prep, exclude):
+def runtime_rows(conn, agent_ids, start, ends, prep, exclude=None):
+    """Reservas e testes em execução dos agentes no intervalo, agrupados por agente."""
     now = timeutil.now()
-    rows = all_(conn, """
-        select r.console_id, r.starts_at - %s as starts_at, r.blocked_until
+    reservations, running = defaultdict(list), defaultdict(list)
+    for row in all_(conn, """
+        select coalesce(cfg.agent_id,c.owner_onboarding_agent_id,c.agent_id) as agent_id,
+               r.console_id, r.starts_at - %s as starts_at, r.blocked_until
         from reservations r
         join consoles c on c.id=r.console_id
         left join console_connection_configs cfg on cfg.console_id=c.id
-        where coalesce(cfg.agent_id,c.owner_onboarding_agent_id,c.agent_id)=%s
+        where coalesce(cfg.agent_id,c.owner_onboarding_agent_id,c.agent_id)=any(%s)
           and r.id is distinct from %s and r.starts_at-%s < %s and r.blocked_until > %s
           and (r.status in ('confirmed','active') or (r.status='pending_payment' and r.hold_expires_at > %s))
-        """, (prep, agent_id, exclude, prep, ends, start, now))
-    spans = defaultdict(list)
-    for row in rows:
-        spans[str(row['console_id'])].append((max(start, row['starts_at']), min(ends, row['blocked_until'])))
-    running = all_(conn, '''
-        select j.console_id, j.started_at from console_diagnostic_runs j
+        """, (prep, list(agent_ids), exclude, prep, ends, start, now)):
+        reservations[row['agent_id']].append(row)
+    for run in all_(conn, '''
+        select coalesce(cfg.agent_id,c.owner_onboarding_agent_id,c.agent_id) as agent_id,
+               j.console_id, j.started_at from console_diagnostic_runs j
         join consoles c on c.id=j.console_id
         left join console_connection_configs cfg on cfg.console_id=c.id
-        where coalesce(cfg.agent_id,c.owner_onboarding_agent_id,c.agent_id)=%s
+        where coalesce(cfg.agent_id,c.owner_onboarding_agent_id,c.agent_id)=any(%s)
         and j.status in ('running','cancelling') and j.started_at + interval '20 minutes' > %s
-    ''', (agent_id, start))
+    ''', (list(agent_ids), start)):
+        running[run['agent_id']].append(run)
+    return reservations, running
+
+
+def conflict_intervals(reservations, running, console_id, capacity, start, ends):
+    """Trechos em que o agente passaria da capacidade se `console_id` usasse [start, ends]."""
+    spans = defaultdict(list)
+    for row in reservations:
+        spans[str(row['console_id'])].append((max(start, row['starts_at']), min(ends, row['blocked_until'])))
     for run in running:
         spans[str(run['console_id'])].append((
             max(start, run['started_at']), min(ends, run['started_at'] + timedelta(minutes=20)),
         ))
     spans[str(console_id)].append((start, ends))
     return [row for row in occupancy(spans) if len(row['consoles']) > capacity]
+
+
+def _runtime_conflicts(conn, console_id, agent_id, capacity, start, ends, prep, exclude):
+    reservations, running = runtime_rows(conn, [agent_id], start, ends, prep, exclude)
+    return conflict_intervals(reservations.get(agent_id, []), running.get(agent_id, []),
+                              console_id, capacity, start, ends)
 
 
 

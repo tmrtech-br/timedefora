@@ -416,6 +416,9 @@ section.rent-cta .rent-cta-glow { width: 220px; height: 220px; }
 .rent-final-risk a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 760px), (max-width: 960px) and (max-height: 480px) {
   .rent-final-risk a { display: inline-flex; align-items: center; min-height: 44px; }
+  /* Texto corrido: o icone acompanha a primeira linha em vez de ficar solto na margem. */
+  .rent .rent-final .rent-final-risk { display: block; }
+  .rent-final-risk svg { display: inline-block; margin: 0 8px 0 0; vertical-align: -3px; }
 }
 .rent .rent-risk { scroll-margin-top: calc(var(--header-h) + 16px); }
 

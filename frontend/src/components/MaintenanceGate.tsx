@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { get } from '@/lib/api';
+import { startPolling } from '@/lib/polling';
 import { useAuth } from '@/lib/auth';
 import LogoIcon from './LogoIcon';
 import HomeLoading from './HomeLoading';
@@ -45,7 +46,8 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
   useEffect(() => {
     let cancelled = false;
     let wasActive = false;
-    let timer: ReturnType<typeof setTimeout>;
+    // Card 539: 30 s no dia a dia; 8 s enquanto a tela está bloqueada; acompanha o início programado.
+    let interval = 8_000;
     async function refresh() {
       try {
         const state = await get<MaintenanceState>('/maintenance');
@@ -55,17 +57,17 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
           wasActive = state.state === 'active';
           setStatus(state);
           setUnavailable(false);
+          const start = state.state === 'scheduled' && state.starts_at ? Date.parse(state.starts_at) - Date.now() : Infinity;
+          interval = wasActive ? 8_000 : Math.min(30_000, Math.max(5_000, start));
         }
       } catch {
         if (!cancelled) setUnavailable(true);
-      } finally {
-        if (!cancelled) timer = setTimeout(refresh, 5000);
       }
     }
-    void refresh();
+    const stop = startPolling(refresh, () => interval, { immediate: true });
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      stop();
     };
   }, [refreshAuth]);
 

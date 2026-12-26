@@ -298,9 +298,13 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const picker = { consoles: current ? [current] : [], selected: id ?? '', setSelected: () => {} };
   // Botão principal de cada etapa: dentro do cartão, à esquerda, como em "Dados do console".
   const useBlocked = index === USE && !!review.data && !(review.data.setup?.psn && canAdvanceStep2(review.data.step2, review.data.agent_state));
-  const validateButton = <button type="button" className="btn primary" disabled={advancing || useBlocked}
+  // Jogos: sem período vigente não há o que alugar; só o "Salvar e continuar" trava (abas e Voltar seguem livres).
+  const gamesBlocked = index === GAMES && !!review.data && !review.data.setup?.games;
+  const validateButton = <><button type="button" className="btn primary" disabled={advancing || useBlocked || gamesBlocked}
+    aria-describedby={gamesBlocked ? 'owner-games-blocked' : undefined}
     title={useBlocked ? 'Conclua os itens pendentes da lista acima para continuar.' : undefined} onClick={() => void validateAndAdvance()}>
-    Salvar e continuar <ArrowRight size={16} aria-hidden /></button>;
+    Salvar e continuar <ArrowRight size={16} aria-hidden /></button>
+    {gamesBlocked && <span id="owner-games-blocked" className="small muted" role="status">Informe ao menos um período de jogo para continuar.</span>}</>;
   const nextButton = <button type="button" className="btn primary" onClick={() => move(index + 1)}>Avançar <ArrowRight size={16} aria-hidden /></button>;
   if (featureState.loading) return <Loading />;
   return <DraftFieldsContext.Provider value={fields}>
@@ -349,7 +353,8 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
             {current && index === PRICE && <OwnerPrice console={current} onReviewChange={refresh} actions={validateButton} />}
             {current && index === AVAILABILITY && <OwnerHours {...picker} wizard onReviewChange={refresh} onAdvance={advance} />}
             {current && index === REVIEW && <>
-              <OwnerReviewPanel consoleId={current.id} phase="review" onChange={refresh} onGoToTest={canTest ? () => move(TEST) : undefined} />
+              <OwnerReviewPanel consoleId={current.id} phase="review" onChange={refresh}
+                cloudBinding={current.platform_code === 'PS5' ? current.cloud_binding : undefined} onGoToTest={canTest ? () => move(TEST) : undefined} />
               <RegistrationSummary console={current} accounts={accounts} />
               {canTest && <div className="owner-step-actions">{nextButton}</div>}</>}
             {current && (index === TEST || index === LINK_TEST) && canTest && <div className="stack justify-text">
@@ -370,6 +375,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
               <OwnerReviewPanel consoleId={current.id} phase="publish" onChange={() => { void refresh(); setScriptsKey((k) => k + 1); }}
                 cloudBinding={current.platform_code === 'PS5' ? current.cloud_binding : undefined}
                 onGoToConnection={() => move(CONNECTION)}
+                onCloudProposed={() => { move(REVIEW); void refresh(); }}
                 onPublished={() => { toast('ok', 'Console publicado para aluguel.'); onClose(); }} /></>}
             {(index === CONNECTION || index === AVAILABILITY) && pending && max > index && <div className="owner-step-actions">{nextButton}</div>}
           </>}

@@ -18,7 +18,7 @@ _CDN_POLICY = 'max-age=5, stale-while-revalidate=10'
 
 _lock = threading.Lock()
 # O filtro `owner` vem da query pública: cada balde tem seu teto, e chaves aleatórias só giram o próprio.
-_MAX_ENTRIES = {'main': 16, 'owner': 16}
+_MAX_ENTRIES = {'main': 16, 'owner': 16, 'live': 64}
 _entries: dict[str, dict[Hashable, tuple[float, Any]]] = {name: {} for name in _MAX_ENTRIES}
 _loading: dict[tuple[str, Hashable], threading.Event] = {}
 
@@ -38,11 +38,11 @@ def clear() -> None:
             entries.clear()
 
 
-def cached(key: Hashable, loader: Callable[[], Any], bucket: str = 'main') -> Any:
+def cached(key: Hashable, loader: Callable[[], Any], bucket: str = 'main', max_ttl: float = 15) -> Any:
     """Uma única thread recarrega; enquanto isso as demais recebem o valor vencido (até 2x o TTL) ou esperam.
     Se a recarga falhar, quem esperava lê por conta própria, em paralelo (nunca em fila).
     A chave deve incluir a geração do que invalida o valor (parâmetros, catálogo)."""
-    ttl = ttl_seconds()
+    ttl = min(ttl_seconds(), max_ttl)
     if ttl <= 0:
         return loader()
     entries = _entries[bucket]

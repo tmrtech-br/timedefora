@@ -154,23 +154,25 @@ def genre_labels(conn, game_id) -> list[str]:
 
 
 def game_live(conn, game: dict, *, ratings_map: dict | None = None, ratings_enabled: bool | None = None,
-              owner_filter: str = '') -> dict:
+              owner_filter: str = '', batch=None) -> dict:
     """Status, fila e estimativa calculados a partir de dados reais."""
     n = timeutil.now()
     if game['status'] != 'published' or game['deleted_at']:
         return {'status': 'closed', 'status_label': STATUS_LABEL['closed'], 'queue_size': 0, 'estimated_wait_minutes': None,
                 'owner_label': None, 'rating': None, 'rating_count': None}
-    consoles = scheduling.eligible_consoles(conn, game['id'])
+    consoles = batch.consoles(game['id']) if batch else scheduling.eligible_consoles(conn, game['id'])
     queue_size = 0
     playing = False
-    if consoles:
+    if consoles and batch:
+        queue_size, playing = batch.queue(consoles)
+    elif consoles:
         q = conn.execute("""select count(*) filter (where status in ('next','waiting')) waiting,
                                    count(*) filter (where status='playing') playing
                             from queue_entries where console_id = any(%s) and status in ('playing','next','waiting')""",
                          ([c['id'] for c in consoles],)).fetchone()
         queue_size = q['waiting'] + q['playing']
         playing = q['playing'] > 0
-    offers = scheduling.offered_minutes(conn, game, consoles=consoles)
+    offers = batch.offers(game, consoles) if batch else scheduling.offered_minutes(conn, game, consoles=consoles)
     st = get_settings(conn)
     rate = st['booking_rate_cents_per_minute']
     if rate and any(c['owner_user_id'] is None for c in consoles):
@@ -178,14 +180,18 @@ def game_live(conn, game: dict, *, ratings_map: dict | None = None, ratings_enab
     wait = None
     start = None
     if consoles and offers:
-        slots = scheduling.find_slots(conn, game['id'], offers[0]['minutes'], 'queue', consoles=consoles)
-        if slots:
-            start = slots[0].start
+        if batch:
+            start = batch.first_start(game['id'], offers[0]['minutes'], consoles)
+        else:
+            slots = scheduling.find_slots(conn, game['id'], offers[0]['minutes'], 'queue', consoles=consoles)
+            start = slots[0].start if slots else None
+        if start:
             wait = max(0, int((start - n).total_seconds() // 60))
     if not consoles:
-        maint = conn.execute("""select 1 from console_game_assignments a join consoles c on c.id=a.console_id
-                                where a.game_id=%s and a.status='active' and a.ends_at > %s and c.status='maintenance' limit 1""",
-                             (game['id'], n)).fetchone()
+        maint = batch.in_maintenance(game['id']) if batch else conn.execute(
+            """select 1 from console_game_assignments a join consoles c on c.id=a.console_id
+               where a.game_id=%s and a.status='active' and a.ends_at > %s and c.status='maintenance' limit 1""",
+            (game['id'], n)).fetchone()
         key = 'maintenance' if maint else 'unavailable'
     elif start is None:
         key = 'unavailable'
@@ -250,7 +256,7 @@ def _labels_by_game(conn, game_ids: list) -> dict[str, tuple[list[dict], list[st
 
 
 def card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: bool | None = None,
-         owner_filter: str = '', labels: dict | None = None, offer_key: tuple | None = None) -> dict:
+         owner_filter: str = '', labels: dict | None = None, offer_key: tuple | None = None, batch=None) -> dict:
     # Só dados públicos. Filtro e avaliações participam da chave; cópias impedem
     # que a resposta de um chamador altere a de outro. offer_key vem do lote deste request.
     ratings_key = None if ratings_map is None else tuple(sorted(
@@ -268,7 +274,7 @@ def card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: boo
                 and abs((n - cached_now).total_seconds()) < scheduling.AVAILABILITY_CACHE_TTL_SECONDS):
             return copy.deepcopy(payload)
     payload = _card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner_filter,
-                    labels=labels)
+                    labels=labels, batch=batch)
     with _card_cache_lock:
         if len(_card_cache) >= _CARD_CACHE_MAX_ENTRIES:
             _card_cache.pop(next(iter(_card_cache)))
@@ -277,8 +283,9 @@ def card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: boo
 
 
 def _card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: bool | None = None,
-          owner_filter: str = '', labels: dict | None = None) -> dict:
-    live = game_live(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner_filter)
+          owner_filter: str = '', labels: dict | None = None, batch=None) -> dict:
+    live = game_live(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner_filter,
+                     batch=batch)
     known = (labels or {}).get(str(g['id']))
     plats, genres = known if known else (platform_labels(conn, g['id']), genre_labels(conn, g['id']))
     return {'id': str(g['id']), 'slug': g['slug'], 'title': g['title'], 'cover_url': g['cover_url'],
