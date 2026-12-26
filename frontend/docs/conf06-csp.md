@@ -2,7 +2,11 @@
 
 ## Estado e limites
 
-Por padrão a CSP **enforcing original de `next.config.ts` permanece integralmente igual**.
+> **Política em vigor (desde o card 533, etapa B):** veja a seção "Card 533 — Etapa B" no fim do documento.
+> O build padrão troca o `'unsafe-inline'` de `script-src` por hashes ou nonce, exceto em `/jogos/[slug]`.
+> O texto abaixo descreve a candidata por nonce em todas as páginas (flag, desligada por padrão).
+
+Sem o build de hashes (`next dev`, `next build` direto ou `CSP_HASHES=0`), a CSP enforcing antiga de `next.config.ts` vale sem mudanças.
 `CSP_REPORT_ONLY_NONCE` é uma flag do servidor **desligada por padrão**: ausente, vazia, `0`, `true` ou
 qualquer valor diferente de `1` preserva páginas sem nonce, sem CSP candidata e sem novo `no-store`.
 `RootLayout` não chama `connection()` nesse modo; a otimização estática permanece disponível.
@@ -23,7 +27,7 @@ A retirada de `CSP_ENFORCE=1` retorna a Report-Only se nonce continuar ligado; n
 um build estático não pode ganhar nonces por mera troca da variável em runtime, e um build dinâmico já gerado
 não volta a ser estático sem rebuild. As duas leituras da flag ficam no escopo do módulo, antes do render.
 Para rollback completo, desligar ambas as flags e refazer build/deployment pelo coordenador autorizado.
-`next.config.ts` não foi alterado. APIs/assets continuam com os headers antigos; o nonce é para documentos/RSC.
+A candidata por nonce não muda `next.config.ts` (a etapa B do card 533 mudou). O nonce é para documentos/RSC.
 
 ## Fatos confirmados no código
 
@@ -186,6 +190,11 @@ Substitui, para as páginas do site, a política descrita no começo deste docum
 `/jogos/[slug]` é gerada no primeiro acesso, com HTML próprio de cada jogo: não há hash no build e o nonce
 a tiraria da CDN. É o que resta do SEC-02, junto de `style-src` (atributos `style={}` do React).
 
+A CSP vale por documento carregado: navegação interna (`Link`, `router.push`) não a troca. Quem entra por
+`/jogos/[slug]` **continua com `'unsafe-inline'` nas telas seguintes, inclusive o checkout** (o botão de reserva
+usa `router.push`), até um carregamento completo (recarregar ou abrir o endereço direto). O checkout só fica
+protegido por nonce quando é o primeiro documento carregado.
+
 Como funciona: `npm run build` executa `scripts/csp-build.mjs` (duas passadas do `next build`); a primeira
 gera o HTML, a segunda grava os hashes nos cabeçalhos. O build **falha** se o HTML mudar entre as passadas,
 se faltar a 404 ou se um script do layout ficar fora da política padrão. Na Vercel o adaptador de build
@@ -195,6 +204,12 @@ Atualização do Next ou da Vercel que mude esses caminhos derruba o build, não
 Rotas dinâmicas novas precisam entrar em `DYNAMIC_PAGES` (`src/proxy.ts`); o teste
 `tests/card533-csp-hash.test.cjs` falha se faltar. Script inline novo que varie por pedido em página
 estática não é coberto.
+
+**Página estática que vire ISR ou dinâmica** (`revalidate`, `force-dynamic`, `cookies()`, `headers()`, `connection()`)
+deixa de ser coberta, e o build e o teste de rotas **não** falham por isso. No ISR o HTML regenerado pode divergir
+dos hashes do build; na dinâmica sem `[parâmetro]` não há HTML no build nem nonce. Nos dois casos o navegador pode
+bloquear a hidratação. Antes de mudar, tire a página dos hashes (inclua em `DYNAMIC_PAGES` para usar nonce, ou dê a
+ela a política antiga como `/jogos/:slug`) e rode a verificação em navegador.
 
 Voltar à política antiga: `CSP_HASHES=0` no build (novo deployment), ou reverter o PR.
 
