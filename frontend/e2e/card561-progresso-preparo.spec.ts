@@ -136,6 +136,18 @@ async function expectCurrentPhraseVisible(page: Page) {
   return text;
 }
 
+test('Card 562: falha transitória aparece sem frases aleatórias e some ao retomar', async ({ page }) => {
+  let issue: string | null = 'O console não respondeu. Vamos tentar novamente.';
+  const errors = await setupRoom(page, () => makePreparingRoom({ status: 'pending', message: '', issue }));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText(issue)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Fale com o suporte' })).toHaveAttribute('href', '/suporte');
+  await expect(page.locator('.waiting-card-countdown [class*="phrase"] span')).toHaveCount(0);
+  issue = null;
+  await expectCurrentPhraseVisible(page);
+  expect(errors).toEqual([]);
+});
+
 test('Card 561: ausência de preparation exibe apenas as frases atuais sem erro', async ({ page }) => {
   const errors = await setupRoom(page, () => makePreparingRoom(undefined));
   await page.goto(`/sessoes/${RES_ID}`);

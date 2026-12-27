@@ -29,7 +29,7 @@ import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
   spectator?: SpectatorState;
   can_request_cancellation?: boolean; refund_min_minutes?: number; within_withdrawal_window?: boolean;
-  console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean; stage?: string | null };
+  console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; issue?: string | null; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean; stage?: string | null };
   recovery?: { minutes: number; refund_cents: number } | null };
 
 /** Card 500 (L5): no celular começa recolhido; o conteúdo continua montado (o teste de conexão roda sozinho). */
@@ -242,6 +242,7 @@ function Room() {
       <PageHeader title="Sala de espera" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
       {error && <Alert inline kind="warn">Reconectando… os dados podem estar desatualizados.</Alert>}
       {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}
+      {r.preparation?.status === 'failed' && r.preparation.message && <Alert inline kind="warn">{r.preparation.message}</Alert>}
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
       {/* Card 510: só enquanto o tempo contratado não conta (antes do horário ou console em preparo). */}
       <ControllerNotice key={r.id} controlsLink={features?.controls_menu_enabled === true}
@@ -261,9 +262,11 @@ function Room() {
               <Link className="btn" href="/suporte">Abrir suporte</Link>
             </div>
           </> : preparingConsole ? <>
-            <p className="muted" role="status">{prepBlocked && prepMessage ? prepMessage : prepLabel}</p>
+            {r.preparation?.issue && !prepBlocked ? <Alert inline kind="warn">{r.preparation.issue}</Alert> :
+              <p className="muted" role="status">{prepBlocked && prepMessage ? prepMessage : prepLabel}</p>}
+            {r.preparation?.issue && !prepBlocked && <p className="small muted">Precisa de ajuda? <Link href="/suporte">Fale com o suporte</Link>.</p>}
             {prepBlocked && r.preparation?.ends_before_release && <Alert inline kind="warn">Sua reserva termina antes da liberação. Seu tempo não foi consumido; a equipe vai remarcar ou reembolsar.</Alert>}
-            {!err && !['error', 'failed', 'blocked'].includes(r.preparation?.status ?? '') && <PreparationLoading stage={r.preparation?.stage} />}
+            {!r.preparation?.issue && (!err && !['error', 'failed', 'blocked'].includes(r.preparation?.status ?? '') && <PreparationLoading stage={r.preparation?.stage} />)}
             <p className="small muted">Seus {r.minutes} min ainda não começaram. Se o console não ficar pronto a tempo, a reserva vai para resolução.</p>
           </> : <>
             <p className="muted">Tempo restante do período contratado</p>

@@ -38,6 +38,23 @@ PERMANENT = {'not_implemented', 'not_configured', 'unsupported_platform'}
 # Estados que ocupam o console (mesmos da restrição reservations_no_overlap).
 BLOCKING = ('pending_payment', 'confirmed', 'active')
 CLOUD_PAUSED = 'PS5: abertura inconclusiva; tentativas automáticas suspensas'
+CONSOLE_BUSY_MESSAGE = 'Console ocupado por outra sessão; aguardando nova tentativa.'
+
+
+def public_issue(status: str, message: str | None) -> str | None:
+    """Avisa falhas transitórias conhecidas sem divulgar detalhes internos."""
+    if status != 'pending':
+        return None
+    text = (message or '').casefold()
+    if CONSOLE_BUSY_MESSAGE.casefold() in text:
+        return 'O console está ocupado. Vamos tentar novamente.'
+    if 'o console pode estar ocupado ou houve uma falha de conexão' in text:
+        return 'O console não respondeu ou está ocupado. Vamos tentar novamente.'
+    if 'o console demorou para responder' in text:
+        return 'O console não respondeu. Vamos tentar novamente.'
+    if 'não foi possível falar com o computador que controla o console' in text:
+        return 'Não foi possível conectar ao serviço que controla o console. Vamos tentar novamente.'
+    return None
 
 
 def cloud_pause_until(p, n):
@@ -254,6 +271,8 @@ def _claim(conn, reservation_id, n):
         return 'failed'
     if _console_busy(conn, r):
         log.info('preparo aguardando: reserva %s, console ocupado por outra sessão', r['code'])
+        if not cloud_pause_until(p, n):
+            conn.execute('update console_preparations set last_message=%s where id=%s', (CONSOLE_BUSY_MESSAGE, p['id']))
         return 'pending'
     # Old failed attempts must also stop blocking SQL guards and other readers.
     # Cloud suspension is persisted in the same field and must survive failure.
@@ -300,10 +319,10 @@ def _claim(conn, reservation_id, n):
     attempt_seconds = max(90.0, 8 * float(timeout) + 10)
     attempt = conn.execute("""
         update console_preparations set attempts=attempts+1,
-            last_message=case when last_message like %s or last_message=%s then '' else last_message end,
+            last_message=case when last_message like %s or last_message in (%s, %s) then '' else last_message end,
             attempt_until=clock_timestamp() + make_interval(secs=>%s)
         where id=%s returning attempts
-    """, (CLOUD_PAUSED + '%', CLEANUP_BLOCKED, attempt_seconds, p['id'])).fetchone()['attempts']
+    """, (CLOUD_PAUSED + '%', CLEANUP_BLOCKED, CONSOLE_BUSY_MESSAGE, attempt_seconds, p['id'])).fetchone()['attempts']
     if attempt == 1:
         agent_audit.record(conn, 'agent.prepare.requested', 'console_preparations', p['id'],
                            console_id=r['console_id'], slug=game.get('slug'), reservation_id=r['id'], once=True)
