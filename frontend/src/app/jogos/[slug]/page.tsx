@@ -38,10 +38,11 @@ type Quote = { available: boolean; error?: boolean; message?: string; console_na
 export default function GamePage() {
   const { slug } = useParams<{ slug: string }>();
   const router = useRouter();
-  const { me, refresh: refreshAuth } = useAuth();
+  const { me, loading: authLoading, refresh: refreshAuth } = useAuth();
   const [queueDate, setQueueDate] = useState('');
+  // Visitante usa a URL que a CDN pode guardar; quem tem conta usa a outra, que nunca é guardada.
   const { data: g, error, reload } = useApi<Detail>(
-    queueDate ? `/catalog/games/${slug}?date=${queueDate}` : `/catalog/games/${slug}`,
+    authLoading ? null : queueDate ? `/catalog/games/${slug}?date=${queueDate}` : `/catalog/games/${slug}${me ? '' : '?part=public'}`,
     10000
   );
   const [preview, setPreview] = useState<G>();

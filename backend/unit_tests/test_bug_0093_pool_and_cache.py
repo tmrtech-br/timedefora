@@ -99,7 +99,7 @@ def test_game_detail_serializes_after_tx_and_loads_settings_once(monkeypatch):
     monkeypatch.setattr(scheduling, 'offered_minutes', lambda *a: [])
     monkeypatch.setattr(scheduling, 'availability_summary', lambda *a, **kw: {'consoles': []})
     monkeypatch.setattr(routes.game_offerings, 'offer_cache_key', lambda conn, gid: ())
-    result = routes.game_detail('game', p=None)
+    result = routes._game_detail('game', None, None)
     assert len(reads) == 1
     assert result['availability'] == {'consoles': []}
     assert result['cancellation_policy'] is None
