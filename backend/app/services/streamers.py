@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, update
@@ -9,6 +10,8 @@ from ..core.errors import AppError, conflict, not_found, unprocessable
 from . import owner_payouts, scheduling
 from .settings_store import get_settings
 from .streamer_commissions import PAYABLE
+
+log = logging.getLogger(__name__)
 
 _REFUND_IN_FLIGHT = '''exists (select 1 from refunds rf join payments p on p.id=rf.payment_id
     where p.reservation_id=st.reservation_id and not p.is_duplicate and rf.status in ('requested','processing'))'''
@@ -52,12 +55,28 @@ def _pix_of(token: str | None) -> str | None:
     return json.loads(security.decrypt(token)).get('pix_key') if token else None
 
 
+def _safe_pix_of(token: str | None, *, context: str) -> str | None:
+    """Descriptografa destino Pix sem derrubar a requisição nem vazar dados/PII em caso de registro ilegível."""
+    if not token:
+        return None
+    try:
+        payload = json.loads(security.decrypt(token))
+    except Exception:
+        log.warning('Ignorando destino Pix ilegivel ao verificar coincidencia (%s).', context)
+        return None
+    key = payload.get('pix_key') if isinstance(payload, dict) else None
+    return key if isinstance(key, str) and key else None
+
+
 OWN_CONSOLE_REASON_ORDER = ('linked_account', 'email', 'pix_key')
 OWN_CONSOLE_REASON_LABELS = {
     'linked_account': 'Conta de proprietário vinculada',
     'email': 'E-mail em comum',
     'pix_key': 'Chave Pix em comum',
 }
+_ACTIVE_OWNER_SQL = """u.deleted_at is null and u.status<>'deleted'
+    and (exists (select 1 from consoles c where c.owner_user_id=u.id and c.deleted_at is null)
+         or exists (select 1 from owner_payout_destinations dp where dp.user_id=u.id))"""
 
 
 def _match_owner_reasons(streamer: dict, owner_user_id, owner: dict | None) -> list[str]:
@@ -65,10 +84,10 @@ def _match_owner_reasons(streamer: dict, owner_user_id, owner: dict | None) -> l
     if streamer.get('owner_user_id') and str(streamer['owner_user_id']) == str(owner_user_id):
         reasons.append('linked_account')
     s_email = streamer['email'].lower() if streamer.get('email') else None
-    s_pix = (_pix_of(streamer.get('destination_enc')) or '').lower() or None
+    s_pix = (_safe_pix_of(streamer.get('destination_enc'), context='streamer') or '').lower() or None
     if owner and (s_email or s_pix):
         o_email = owner['email'].lower() if owner.get('email') else None
-        o_pix = (_pix_of(owner.get('destination_enc')) or '').lower() or None
+        o_pix = (_safe_pix_of(owner.get('destination_enc'), context='owner_payout_destination') or '').lower() or None
         if s_email and o_email and s_email == o_email:
             reasons.append('email')
         if ((s_pix and o_pix and s_pix == o_pix)
@@ -83,7 +102,7 @@ def own_console_reasons(conn, streamer: dict, owner_user_id) -> list[str]:
     if not owner_user_id:
         return []
     s_email = streamer['email'].lower() if streamer.get('email') else None
-    s_pix = (_pix_of(streamer.get('destination_enc')) or '').lower() or None
+    s_pix = (_safe_pix_of(streamer.get('destination_enc'), context='streamer') or '').lower() or None
     owner = None
     if s_email or s_pix:
         owner = one(conn, '''select u.email, d.destination_enc from users u
@@ -104,17 +123,28 @@ def owner_match_reasons(conn, streamer: dict) -> list[str]:
     """Motivos de coincidência do streamer com algum proprietário (sem identificar qual nem expor dados)."""
     s_owner = str(streamer['owner_user_id']) if streamer.get('owner_user_id') else None
     s_email = streamer['email'].lower() if streamer.get('email') else None
-    s_pix = (_pix_of(streamer.get('destination_enc')) or '').lower() or None
+    s_pix = (_safe_pix_of(streamer.get('destination_enc'), context='streamer') or '').lower() or None
     if not (s_owner or s_email or s_pix):
         return []
-    owners = all_(conn, """select u.id, u.email, d.destination_enc from users u
-        left join owner_payout_destinations d on d.user_id=u.id and d.kind='pix'
-        where u.deleted_at is null and u.status<>'deleted'
-          and (exists (select 1 from consoles c where c.owner_user_id=u.id and c.deleted_at is null)
-               or exists (select 1 from owner_payout_destinations dp where dp.user_id=u.id))""")
     reasons: set[str] = set()
-    for owner in owners:
-        reasons.update(_match_owner_reasons(streamer, owner['id'], owner))
+    if s_owner and one(conn, f'select 1 from users u where u.id=%s and {_ACTIVE_OWNER_SQL}', (s_owner,)):
+        reasons.add('linked_account')
+    if s_email and one(conn, f'select 1 from users u where lower(u.email)=%s and {_ACTIVE_OWNER_SQL} limit 1', (s_email,)):
+        reasons.add('email')
+    if s_pix and one(conn, f'select 1 from users u where lower(u.email)=%s and {_ACTIVE_OWNER_SQL} limit 1', (s_pix,)):
+        reasons.add('pix_key')
+    # owner_payout_destinations cifra a chave Pix com AES-GCM sem coluna de hash:
+    # consulta somente destinos Pix ativos e apenas quando ainda falta checar coincidencia de Pix.
+    if 'pix_key' not in reasons and (s_pix or s_email):
+        targets = {v for v in (s_pix, s_email) if v}
+        dests = all_(conn, """select d.destination_enc from owner_payout_destinations d
+            join users u on u.id=d.user_id
+            where d.kind='pix' and u.deleted_at is null and u.status<>'deleted'""")
+        for row in dests:
+            o_pix = (_safe_pix_of(row.get('destination_enc'), context='owner_payout_destination') or '').lower() or None
+            if o_pix and o_pix in targets:
+                reasons.add('pix_key')
+                break
     return [r for r in OWN_CONSOLE_REASON_ORDER if r in reasons]
 
 
