@@ -283,6 +283,7 @@ def test_backend_forwards_deadline_to_agent(monkeypatch):
     from types import SimpleNamespace
     from app.gamebridge.agent_client import DirectRemotePlayAdapter
     adapter = DirectRemotePlayAdapter()
+    monkeypatch.setattr(adapter, '_announces', lambda *args: True)
     sent = []
     def call(ref, action, payload):
         sent.append(payload)
@@ -291,6 +292,54 @@ def test_backend_forwards_deadline_to_agent(monkeypatch):
     adapter.prepare_console(SimpleNamespace(settings={}), {'reservation_id': 'r1', 'preparation_remaining_seconds': 1234.0})
     assert sent[0]['game']['preparation_remaining_seconds'] == 1234.0
     assert sent[0]['game']['reservation_id'] == 'r1'
+
+
+@pytest.mark.parametrize('supported', [False, True])
+def test_budget_only_sent_to_agents_that_announce_capability(monkeypatch, supported):
+    from types import SimpleNamespace
+    from app.gamebridge.agent_client import DirectRemotePlayAdapter
+    adapter = DirectRemotePlayAdapter()
+    sent = []
+    monkeypatch.setattr(adapter, '_announces', lambda ref, capability: supported and capability == 'preparation_budget_v1')
+    monkeypatch.setattr(adapter, '_call', lambda ref, action, payload: sent.append(payload) or
+                        {'ok': False, 'message': 'preparando', 'state': 'connecting', 'data': {}})
+    ref = SimpleNamespace(settings={})
+    for duration in (120, 117):
+        adapter.prepare_console(ref, {'slug': 'jogo', 'reservation_id': 'r1',
+                                      'preparation_remaining_seconds': duration})
+    if supported:
+        assert [x['game']['preparation_remaining_seconds'] for x in sent] == [120, 117]
+    else:
+        # A identidade do agente anterior inclui todas as chaves de game exceto reservation_id.
+        assert sent[0]['game'] == sent[1]['game']
+        assert 'preparation_remaining_seconds' not in sent[0]['game']
+
+
+def test_legacy_api_without_budget_does_not_probe_new_capability(monkeypatch):
+    from types import SimpleNamespace
+    from app.gamebridge.agent_client import DirectRemotePlayAdapter
+    adapter = DirectRemotePlayAdapter()
+    def unexpected(*args):
+        raise AssertionError('campo ausente não exige sonda')
+    monkeypatch.setattr(adapter, '_announces', unexpected)
+    monkeypatch.setattr(adapter, '_call', lambda *args: {'ok': False, 'message': 'preparando', 'data': {}})
+    adapter.prepare_console(SimpleNamespace(settings={}), {'slug': 'jogo', 'reservation_id': 'r1'})
+
+
+@pytest.mark.parametrize('capabilities, expected', [([], False), (None, False), (['preparation_budget_v1'], True)])
+def test_capability_probe_requires_explicit_valid_announcement(monkeypatch, capabilities, expected):
+    from types import SimpleNamespace
+    from app.gamebridge import agent_client
+    adapter = agent_client.DirectRemotePlayAdapter()
+    sent = []
+    monkeypatch.setattr(adapter, '_check', lambda ref: None)
+    monkeypatch.setattr(agent_client.endpoint_http, 'get', lambda *args, **kwargs:
+                        SimpleNamespace(status_code=200, json=lambda: {'capabilities': capabilities}))
+    monkeypatch.setattr(adapter, '_call', lambda ref, action, payload: sent.append(payload) or
+                        {'ok': False, 'message': 'preparando', 'data': {}})
+    ref = SimpleNamespace(settings={}, agent_endpoint='http://agente.invalid', agent_token='ficticio')
+    adapter.prepare_console(ref, {'reservation_id': 'r1', 'preparation_remaining_seconds': 10})
+    assert ('preparation_remaining_seconds' in sent[0]['game']) is expected
 
 
 def test_expiration_during_retry_gap_prevents_another_opening(clock, monkeypatch):

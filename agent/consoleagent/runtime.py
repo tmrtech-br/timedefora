@@ -1083,7 +1083,7 @@ class ConsoleRuntime:
                 new = None
             if new is None and j and (j.kind == 'prepare' or j.protected):
                 # Diagnóstico de conexão não substitui o trabalho que fornece essa conexão.
-                if (kind == 'prepare' and j.is_protected() and j.reservation_id and game.get('reservation_id')
+                if (kind == 'prepare' and j.state == 'running' and j.is_protected() and j.reservation_id and game.get('reservation_id')
                         and j.reservation_id != str(game['reservation_id'])):
                     return Job(kind, slug, 'running', 'ocupado', 'Aguarde o preparo seguro em andamento.')
                 if (kind == 'connect' and (not game or j.reservation_id) and not j.cancelled.is_set()
