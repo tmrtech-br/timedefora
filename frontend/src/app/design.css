@@ -16,7 +16,8 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   box-shadow: none;
 }
 .top-nav a.active svg, .side-links a.active svg { color: currentColor; }
-.side-links a .sidebar-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-links a:has(.side-lock) { gap: 0; padding-right: 10px; }
+.side-links a:has(.side-lock) .sidebar-label { margin-left: 16px; margin-right: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-links a svg.side-lock { width: 13px; height: 13px; margin-left: auto; color: var(--dim); opacity: .78; flex-shrink: 0; }
 .side-links a:hover svg.side-lock { opacity: 1; }
 .shell-sidebar-collapsed .sidebar .side-links a { position: relative; }

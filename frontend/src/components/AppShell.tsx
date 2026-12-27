@@ -88,7 +88,7 @@ function SideMenuFromAddress(props: SidebarProps) {
 function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarProps & { available: boolean }) {
   const path = usePathname();
   const router = useRouter();
-  const { me, logout } = useAuth();
+  const { me, loading, logout } = useAuth();
   const features = useFeatures();
   const touchDevice = useTouchDevice();
   // No catálogo filtrado por disponibilidade, quem fica marcado é "Disponíveis", não "Catálogo".
@@ -96,12 +96,11 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
   const link = (i: { href: string; label: string; icon: typeof Home; also?: string[]; auth?: boolean }) => {
     const active = i.href === AVAILABLE ? onAvailable
       : !(i.href === '/jogos' && onAvailable) && isActive(path, i.href, i.also);
-    const locked = Boolean(i.auth && !me);
+    const locked = Boolean(i.auth && !loading && !me);
     const ariaLabel = locked ? `${i.label}, requer login` : i.label;
-    const title = collapsed ? (locked ? `${i.label} (requer login)` : i.label) : locked ? 'Requer login' : undefined;
     return (
       <Link key={i.href + i.label} href={i.href} onClick={onNavigate} className={active ? 'active' : ''}
-        aria-current={active ? 'page' : undefined} aria-label={ariaLabel} title={title}>
+        aria-current={active ? 'page' : undefined} aria-label={ariaLabel}>
         <i.icon aria-hidden /><span className="sidebar-label">{i.label}</span>
         {locked && <><span className="sr-only">, requer login</span><Lock className="side-lock" aria-hidden="true" /></>}
       </Link>

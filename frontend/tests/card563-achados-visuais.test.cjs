@@ -103,7 +103,7 @@ test('Card 563 (UX-02b): HeroCarousel preserva pacotes quando existem e mantém 
   assert.match(notice, /Pagamentos em modo de teste: nenhuma cobrança real\./);
 });
 
-function renderSidebar({ me = null, collapsed = false } = {}) {
+function renderSidebar({ me = null, loading = false, collapsed = false } = {}) {
   const mod = loadTs('components/AppShell.tsx', {
     'next/link': { __esModule: true, default: linkStub },
     'next/navigation': {
@@ -112,7 +112,7 @@ function renderSidebar({ me = null, collapsed = false } = {}) {
       useSearchParams: () => new URLSearchParams(),
     },
     'lucide-react': lucideStub,
-    '@/lib/auth': { useAuth: () => ({ me, logout: async () => {} }), isStaff: () => false },
+    '@/lib/auth': { useAuth: () => ({ me, loading, logout: async () => {} }), isStaff: () => false },
     '@/lib/features': { useFeatures: () => ({ controls_menu_enabled: true }) },
     '@/lib/touch-prefs': { useTouchDevice: () => false },
     '@/components/Toaster': { __esModule: true, default: ({ children }) => children },
@@ -125,35 +125,56 @@ function renderSidebar({ me = null, collapsed = false } = {}) {
   );
 }
 
-test('Card 563 (UX-10): visitante vê cadeado discreto e sr-only nos 5 atalhos autenticados preservando 3 grupos', () => {
-  const html = renderSidebar({ me: null });
+function extractSidebarGroups(html) {
   const nav = html.slice(html.indexOf('<nav id="player-sections"'), html.indexOf('</nav>'));
-  const desktopNav = nav.replace(/<div class="mobile-only">[\s\S]*?<\/div>\s*<\/div>/, '').replace(/<div class="mobile-only">[\s\S]*?<div class="side-divider"><\/div><\/div>/, '');
-  const authLinks = [
-    ['/minhas-filas', 'Minhas filas'],
-    ['/sessoes', 'Sessões'],
-    ['/perfil', 'Perfil'],
-    ['/configuracoes', 'Configurações'],
-    ['/controles', 'Teclado e mouse'],
-  ];
-  for (const [href, label] of authLinks) {
-    const escapedHref = href.replace(/\//g, '\\/');
-    const match = desktopNav.match(new RegExp(`<a href="${escapedHref}"[^>]*>[\\s\\S]*?<\\/a>`));
-    assert.ok(match, `link ${href} deve existir`);
-    const anchor = match[0];
-    assert.match(anchor, new RegExp(`aria-label="${label}, requer login"`), label);
-    assert.match(anchor, /<span class="sr-only">, requer login<\/span>/, label);
-    assert.match(anchor, /class="side-lock"[^>]*aria-hidden="true"[^>]*data-icon="Lock"/, label);
+  const desktopStart = nav.indexOf('<a href="/jogos"');
+  assert.ok(desktopStart > 0, 'início do menu desktop deve existir após o bloco mobile-only');
+  const desktopNav = nav.slice(desktopStart);
+  const groups = desktopNav.split('<div class="side-divider"></div>').map((part) =>
+    [...part.matchAll(/<a href="([^"]+)"[^>]*aria-label="([^"]+)"[^>]*>[\s\S]*?<\/a>/g)].map((m) => ({
+      href: m[1],
+      ariaLabel: m[2],
+      html: m[0],
+    })),
+  );
+  return groups;
+}
+
+test('Card 563 (UX-10): visitante vê cadeado discreto e sr-only nos 5 atalhos autenticados preservando 3 grupos sem title redundante', () => {
+  const html = renderSidebar({ me: null, loading: false });
+  const groups = extractSidebarGroups(html);
+  assert.deepEqual(
+    groups.map((g) => g.map((item) => item.ariaLabel)),
+    [
+      ['Catálogo', 'Minhas filas, requer login', 'Sessões, requer login'],
+      ['Perfil, requer login'],
+      ['Configurações, requer login', 'Teclado e mouse, requer login'],
+    ],
+  );
+  const all = groups.flat();
+  const catalog = all.find((item) => item.href === '/jogos');
+  assert.doesNotMatch(catalog.html, /requer login|side-lock|data-icon="Lock"|title=/);
+  for (const href of ['/minhas-filas', '/sessoes', '/perfil', '/configuracoes', '/controles']) {
+    const item = all.find((x) => x.href === href);
+    assert.ok(item, `link ${href} deve existir`);
+    assert.match(item.html, /<span class="sr-only">, requer login<\/span>/, href);
+    assert.match(item.html, /class="side-lock"[^>]*aria-hidden="true"[^>]*data-icon="Lock"/, href);
+    assert.doesNotMatch(item.html, /\stitle=/, `${href} não deve ter title redundante`);
   }
-  const catalogMatch = desktopNav.match(/<a href="\/jogos"[^>]*>[\s\S]*?<\/a>/);
-  assert.ok(catalogMatch, 'Catálogo deve existir');
-  assert.doesNotMatch(catalogMatch[0], /requer login|side-lock|data-icon="Lock"/);
-  assert.equal((desktopNav.match(/class="side-divider"/g) || []).length, 2, 'mantém os 3 grupos do Card 508');
+});
+
+test('Card 563 (UX-10 / RV812): durante carregamento da sessão (loading=true) não exibe cadeado nem aviso de login', () => {
+  const html = renderSidebar({ me: null, loading: true });
+  assert.doesNotMatch(html, /side-lock|data-icon="Lock"|requer login/);
+  assert.match(html, /aria-label="Minhas filas"/);
+  assert.match(html, /aria-label="Perfil"/);
+  assert.match(html, /aria-label="Teclado e mouse"/);
 });
 
 test('Card 563 (UX-10): usuário autenticado não vê cadeado nem aviso de login na barra lateral', () => {
   const html = renderSidebar({
     me: { id: 'u1', username: 'jogador', full_name: 'Jogador', roles: ['client'], unread_notifications: 0 },
+    loading: false,
   });
   assert.doesNotMatch(html, /side-lock|data-icon="Lock"|requer login/);
   assert.match(html, /aria-label="Minhas filas"/);

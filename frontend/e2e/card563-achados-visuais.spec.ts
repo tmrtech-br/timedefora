@@ -124,8 +124,11 @@ test.describe('Card 563: UX-02b, UX-10 e UX-08 residual', () => {
       for (const label of AUTH_LABELS) {
         const link = sidebar.getByRole('link', { name: `${label}, requer login`, exact: true });
         await expect(link).toBeVisible();
+        await expect(link).not.toHaveAttribute('title', /.+/);
         await expect(link.locator('.sr-only')).toHaveText(', requer login');
         await expect(link.locator('svg.side-lock')).toHaveAttribute('aria-hidden', 'true');
+        const truncated = await link.locator('.sidebar-label').evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+        expect(truncated, `rótulo "${label}" não deve cortar em ${vp.name}`).toBe(false);
       }
       const catalogLink = sidebar.getByRole('link', { name: 'Catálogo', exact: true });
       await expect(catalogLink).toBeVisible();
