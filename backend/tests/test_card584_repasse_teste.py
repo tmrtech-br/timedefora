@@ -165,10 +165,10 @@ def test_streamer_de_teste_recebe_uma_vez_e_ve_o_recebimento(world, freeze, monk
     r = _pay_streamer(admin, streamer, 300)
     assert r.status_code == 409 and r.json()['code'] == 'nothing_to_pay', r.text
 
-    _enable(monkeypatch, streamer['id'])
+    _enable(monkeypatch, streamer['id'], account['id'])
     detail = admin.get(url).json()
-    amount = detail['available_cents']
-    assert amount > 0 and detail['test_payout']
+    amount = detail['test_available_cents']
+    assert amount > 0 and detail['test_payout'] and not detail['test_mixed'] and detail['available_cents'] == 0
     wrong = _pay_streamer(admin, streamer, amount + 1)
     assert wrong.status_code == 409 and wrong.json()['code'] == 'amount_changed'
     r = _pay_streamer(admin, streamer, amount)
@@ -177,7 +177,7 @@ def test_streamer_de_teste_recebe_uma_vez_e_ve_o_recebimento(world, freeze, monk
     assert _pay_streamer(admin, streamer, amount).json()['idempotent'] is True
 
     detail = admin.get(url).json()
-    assert detail['available_cents'] == 0 and detail['paid_cents'] == amount
+    assert detail['test_available_cents'] == 0 and detail['test_paid_cents'] == amount and detail['paid_cents'] == 0
     assert [p['is_test'] for p in detail['payouts']] == [True]
     assert _events('streamer.payout_paid') == [True]
     [mine] = account_api.get('/owner/payouts').json()
@@ -185,8 +185,11 @@ def test_streamer_de_teste_recebe_uma_vez_e_ve_o_recebimento(world, freeze, monk
     with tx() as conn:
         assert one(conn, "select 1 from notifications where user_id=%s and title like '%%TESTE%%'", (account['id'],))
 
-    _enable(monkeypatch, streamer['id'], env='production')
+    _enable(monkeypatch, streamer['id'], account['id'], env='production')
     assert account_api.get('/owner/payouts').json() == []
+    # Depois de desligado, o registro de teste continua fora dos totais reais.
+    listing = admin.get('/admin/streamers').json()['totals']
+    assert listing['paid_cents'] == 0 and listing['test_paid_cents'] == amount
 
 
 def test_streamer_em_producao_continua_sem_disponivel(world, freeze, monkeypatch):
@@ -201,3 +204,104 @@ def test_ids_invalidos_na_configuracao_sao_ignorados(monkeypatch):
     from app.config import _uuid_list
     monkeypatch.setenv('TEST_PAYOUT_IDS', " 6F9619FF-8B86-D011-B42D-00C04FC964FF , x' or '1'='1, ")
     assert _uuid_list('TEST_PAYOUT_IDS') == ('6f9619ff-8b86-d011-b42d-00c04fc964ff',)
+
+
+def _payment_status(rid, status):
+    with tx() as conn:
+        conn.execute('update payments set status=%s where reservation_id=%s', (status, rid))
+
+
+@pytest.mark.parametrize('real,status', [(True, 'refunded'), (True, 'charged_back'), (False, 'charged_back'), (False, 'refunded')])
+def test_id_listado_nao_paga_venda_estornada_ou_contestada(world, freeze, monkeypatch, real, status):
+    owner, _, admin, rid = _owner_sale(world, freeze)
+    if real:
+        _real_sale(rid)
+    _enable(monkeypatch, owner['id'])
+    freeze(at(4, 9))
+    assert _schedule() == 1
+    _payment_status(rid, status)  # antes de a apuração ser atualizada
+    [payout] = _payouts()
+    r = admin.post(f"/admin/owner-payouts/{payout['id']}/mark-paid", json={})
+    assert r.status_code == 409 and r.json()['code'] == 'payout_unavailable', r.text
+    assert _payouts()[0]['status'] == 'awaiting_manual'
+
+
+def test_streamer_listado_com_venda_real_nao_mostra_aviso_de_teste(world, freeze, monkeypatch):
+    admin, streamer, account, account_api = _streamer_sale(world, freeze)
+    with tx() as conn:
+        rid = one(conn, 'select reservation_id from streamer_commissions')['reservation_id']
+    _real_sale(rid)
+    _enable(monkeypatch, streamer['id'], account['id'])
+    url = f"/admin/streamers/{streamer['id']}"
+    detail = admin.get(url).json()
+    assert not detail['test_payout'] and not detail['test_mixed'] and detail['test_available_cents'] == 0
+    amount = detail['available_cents']
+    assert amount > 0
+    r = _pay_streamer(admin, streamer, amount)
+    assert r.status_code == 201 and r.json()['payout']['proof_url'] is None, r.text
+    detail = admin.get(url).json()
+    assert detail['paid_cents'] == amount and detail['test_paid_cents'] == 0
+    assert [p['is_test'] for p in detail['payouts']] == [False]
+    assert _events('streamer.payout_paid') == [False] and account_api.get('/owner/payouts').json() == []
+
+
+def test_streamer_listado_com_venda_real_estornada_nao_tem_o_que_pagar(world, freeze, monkeypatch):
+    admin, streamer, _, _ = _streamer_sale(world, freeze)
+    with tx() as conn:
+        rid = one(conn, 'select reservation_id from streamer_commissions')['reservation_id']
+    _real_sale(rid)
+    _payment_status(rid, 'charged_back')
+    _enable(monkeypatch, streamer['id'])
+    r = _pay_streamer(admin, streamer, 100)
+    assert r.status_code == 409 and r.json()['code'] == 'nothing_to_pay', r.text
+
+
+def test_comissao_real_e_de_teste_juntas_nao_sao_pagas(world, freeze, monkeypatch):
+    admin, streamer = _setup(world, freeze)
+    rids = []
+    for name in ('cliente_real', 'cliente_teste'):
+        player, rid, _ = _buy(world, freeze, username=name)
+        _play(freeze, player, rid)
+        rids.append(rid)
+    _real_sale(rids[0])
+    freeze(at(4, 9))
+    _enable(monkeypatch, streamer['id'])
+    detail = admin.get(f"/admin/streamers/{streamer['id']}").json()
+    assert detail['test_mixed'] and not detail['test_payout']
+    assert detail['available_cents'] > 0 and detail['test_available_cents'] > 0
+    for amount in (detail['available_cents'], detail['available_cents'] + detail['test_available_cents']):
+        r = _pay_streamer(admin, streamer, amount, key=f'misto-{amount}-00')
+        assert r.status_code == 409 and r.json()['code'] in ('mixed_origin', 'amount_changed'), r.text
+    assert r.json()['code'] == 'mixed_origin'
+    with tx() as conn:
+        assert all_(conn, 'select 1 from streamer_payouts') == []
+
+
+def test_conta_fora_da_lista_nao_recebe_aviso_nem_recibo(world, freeze, monkeypatch):
+    admin, streamer, account, account_api = _streamer_sale(world, freeze)
+    _enable(monkeypatch, streamer['id'])
+    amount = admin.get(f"/admin/streamers/{streamer['id']}").json()['test_available_cents']
+    assert _pay_streamer(admin, streamer, amount).status_code == 201
+    assert account_api.get('/owner/payouts').json() == []
+    with tx() as conn:
+        assert all_(conn, "select 1 from notification_deliveries where user_id=%s and event_code='owner_payout_paid'",
+                    (account['id'],)) == []
+
+
+def test_texto_do_email_de_teste_avisa_que_nada_foi_enviado():
+    from app.services.notifications import render
+    marked = {'valor': 'R$ 3,00', 'marca_teste': owner_payouts.TEST_LABEL}
+    assert render('Venda concluída: {valor}', marked, False).startswith('[TESTE, sem dinheiro real] ')
+    assert 'Nenhum Pix foi enviado' in render('<p>Enviado</p>', marked, True)
+    assert render('Venda concluída: {valor}', {'valor': 'R$ 3,00'}, False) == 'Venda concluída: R$ 3,00'
+
+
+@pytest.mark.parametrize('app_env,expected', [(None, False), ('', False), ('staging', True)])
+def test_sem_app_env_declarado_o_teste_nao_liga(monkeypatch, app_env, expected):
+    from app.config import Settings
+    monkeypatch.setenv('TEST_PAYOUTS_ENABLED', '1')
+    if app_env is None:
+        monkeypatch.delenv('APP_ENV', raising=False)
+    else:
+        monkeypatch.setenv('APP_ENV', app_env)
+    assert Settings().test_payouts_enabled is expected
