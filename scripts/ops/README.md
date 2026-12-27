@@ -14,8 +14,11 @@ dos scripts locais de origem. Nenhum arquivo de produção foi alterado.
    não pode adotar/substituir esses processos automaticamente. Não matar por nome
    ou apenas pelo número da porta. Não executar `Iniciar-Tudo.ps1` para instalar.
 3. Fazer backup de `Iniciar-Api.ps1` e `Iniciar-Tudo.ps1` em
-   `%LOCALAPPDATA%\Timedefora`. Copiar para esse diretório os dois novos launchers
-   e `Api-Supervisor.ps1` juntos. Preservar arquivos DPAPI e as ACLs restritas ao
+   `%LOCALAPPDATA%\Timedefora`. Compare antes de copiar cada arquivo. Não
+   sobrescreva o `Iniciar-Api.ps1` instalado: isso removeria o mecanismo de
+   chave de pagamento e impediria decifrar credenciais já salvas. Qualquer
+   instalação autorizada do launcher precisa também de `uvicorn_egress.py`
+   no mesmo diretório e de `Api-Supervisor.ps1`. Preservar arquivos DPAPI e as ACLs restritas ao
    usuário operacional; `logs` e `supervisor-state` devem ter a mesma proteção.
 4. Iniciar uma única API pelo fluxo operacional autorizado. Conferir eventos
    JSON e prontidão pelo procedimento do owner. O pacote não faz deploy,
@@ -117,9 +120,8 @@ Saída 0: reiniciado e respondendo; 1: recusado ou falhou; 2: vigia parado.
 1. Fazer backup de `Iniciar-Tudo.ps1` em `%LOCALAPPDATA%\Timedefora`.
 2. Copiar para lá **somente** `Iniciar-Tudo.ps1`, `Servicos.ps1`,
    `Vigia-Reinicio.ps1` e `Pedir-Reinicio.ps1`.
-3. **Não copiar `Iniciar-Api.ps1`.** O instalado tem ajustes que o repositório
-   não tem (limites do pool do banco, `TURN_CREDENTIAL_TTL_S` e subida pelo
-   `uvicorn_egress.py`). Este pacote não precisa mudá-lo, nem ao
+3. **Não copiar `Iniciar-Api.ps1`.** O instalado contém mecanismo de pagamento não versionado.
+   Este pacote não precisa mudá-lo, nem ao
    `Api-Supervisor.ps1`. Antes de copiar o `Iniciar-Tudo.ps1`, comparar com o
    instalado, que pode ter mudado.
 4. Reiniciar o computador numa janela sem sessões. Os processos atuais são da
@@ -130,3 +132,27 @@ Saída 0: reiniciado e respondendo; 1: recusado ou falhou; 2: vigia parado.
 Rollback: restaurar o `Iniciar-Tudo.ps1` do backup, apagar os três arquivos
 novos e reiniciar o computador.
 
+
+## Sincronização do inicializador (card 546)
+
+O repositório deve acompanhar o inicializador instalado. Antes de qualquer cópia
+para produção, comparar os arquivos em leitura e revisar as diferenças sem
+exibir valores sensíveis. O comando abaixo mostra apenas se são idênticos:
+
+```powershell
+foreach ($arquivo in @('Iniciar-Api.ps1', 'uvicorn_egress.py')) {
+    $repo = Get-FileHash (Join-Path 'scripts/ops' $arquivo)
+    $instalado = Get-FileHash (Join-Path "$env:LOCALAPPDATA/Timedefora" $arquivo)
+    '{0}: iguais={1}' -f $arquivo, ($repo.Hash -eq $instalado.Hash)
+}
+```
+
+A comparação de hash não identifica trechos e não autoriza instalação.
+A diferença do mecanismo de pagamento é esperada; outras diferenças exigem
+análise segura sem expor valores de configuração ou segredos. O
+instalado também carrega `PAYMENT_SECRETS_KEYS` de fonte protegida; esse
+mecanismo não integra este repositório. O provedor permanece simulado no script.
+Os parâmetros de pool e TTL refletem o instalado na comparação do card 546;
+alterações operacionais no ambiente instalado dependem de aprovação do dono.
+O inicializador de métricas usa `uvicorn` e logging da biblioteca padrão; falhas
+na criação do arquivo geram aviso e direcionam as métricas para stderr.
