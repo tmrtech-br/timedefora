@@ -52,18 +52,137 @@ def _pix_of(token: str | None) -> str | None:
     return json.loads(security.decrypt(token)).get('pix_key') if token else None
 
 
+OWN_CONSOLE_REASON_ORDER = ('linked_account', 'email', 'pix_key')
+OWN_CONSOLE_REASON_LABELS = {
+    'linked_account': 'Conta de proprietário vinculada',
+    'email': 'E-mail em comum',
+    'pix_key': 'Chave Pix em comum',
+}
+
+
+def _match_owner_reasons(streamer: dict, owner_user_id, owner: dict | None) -> list[str]:
+    reasons: list[str] = []
+    if streamer.get('owner_user_id') and str(streamer['owner_user_id']) == str(owner_user_id):
+        reasons.append('linked_account')
+    s_email = streamer['email'].lower() if streamer.get('email') else None
+    s_pix = (_pix_of(streamer.get('destination_enc')) or '').lower() or None
+    if owner and (s_email or s_pix):
+        o_email = owner['email'].lower() if owner.get('email') else None
+        o_pix = (_pix_of(owner.get('destination_enc')) or '').lower() or None
+        if s_email and o_email and s_email == o_email:
+            reasons.append('email')
+        if ((s_pix and o_pix and s_pix == o_pix)
+                or (s_pix and o_email and s_pix == o_email)
+                or (s_email and o_pix and s_email == o_pix)):
+            reasons.append('pix_key')
+    return reasons
+
+
+def own_console_reasons(conn, streamer: dict, owner_user_id) -> list[str]:
+    """Motivos pelos quais o dono do console coincide com o streamer (sem expor e-mail/Pix)."""
+    if not owner_user_id:
+        return []
+    s_email = streamer['email'].lower() if streamer.get('email') else None
+    s_pix = (_pix_of(streamer.get('destination_enc')) or '').lower() or None
+    owner = None
+    if s_email or s_pix:
+        owner = one(conn, '''select u.email, d.destination_enc from users u
+            left join owner_payout_destinations d on d.user_id=u.id and d.kind='pix' where u.id=%s''', (owner_user_id,))
+    return _match_owner_reasons(streamer, owner_user_id, owner)
+
+
 def owns_console(conn, streamer: dict, owner_user_id) -> bool:
     """O dono do console é o próprio streamer: conta vinculada, ou e-mail/chave Pix em comum."""
     if not owner_user_id:
         return False
-    if streamer['owner_user_id'] and str(streamer['owner_user_id']) == str(owner_user_id):
+    if streamer.get('owner_user_id') and str(streamer['owner_user_id']) == str(owner_user_id):
         return True
-    mine = {v.lower() for v in (streamer['email'], _pix_of(streamer['destination_enc'])) if v}
-    if not mine:
-        return False
-    owner = one(conn, '''select u.email, d.destination_enc from users u
-        left join owner_payout_destinations d on d.user_id=u.id and d.kind='pix' where u.id=%s''', (owner_user_id,))
-    return bool(owner) and bool(mine & {v.lower() for v in (owner['email'], _pix_of(owner['destination_enc'])) if v})
+    return bool(own_console_reasons(conn, streamer, owner_user_id))
+
+
+def owner_match_reasons(conn, streamer: dict) -> list[str]:
+    """Motivos de coincidência do streamer com algum proprietário (sem identificar qual nem expor dados)."""
+    s_owner = str(streamer['owner_user_id']) if streamer.get('owner_user_id') else None
+    s_email = streamer['email'].lower() if streamer.get('email') else None
+    s_pix = (_pix_of(streamer.get('destination_enc')) or '').lower() or None
+    if not (s_owner or s_email or s_pix):
+        return []
+    owners = all_(conn, """select u.id, u.email, d.destination_enc from users u
+        left join owner_payout_destinations d on d.user_id=u.id and d.kind='pix'
+        where u.deleted_at is null and u.status<>'deleted'
+          and (exists (select 1 from consoles c where c.owner_user_id=u.id and c.deleted_at is null)
+               or exists (select 1 from owner_payout_destinations dp where dp.user_id=u.id))""")
+    reasons: set[str] = set()
+    for owner in owners:
+        reasons.update(_match_owner_reasons(streamer, owner['id'], owner))
+    return [r for r in OWN_CONSOLE_REASON_ORDER if r in reasons]
+
+
+def owner_match_info(conn, streamer: dict) -> dict:
+    reasons = owner_match_reasons(conn, streamer)
+    return {
+        'owner_match_reasons': reasons,
+        'owner_match_labels': [OWN_CONSOLE_REASON_LABELS[r] for r in reasons],
+    }
+
+
+def _console_check_result(console: dict, reasons: list[str], extra: dict) -> dict:
+    blocked = bool(reasons)
+    labels = [OWN_CONSOLE_REASON_LABELS[r] for r in reasons]
+    return {
+        **extra,
+        'console_id': str(console['id']),
+        'console_code': console['code'],
+        'console_name': console['name'],
+        'blocked': blocked,
+        'subcode': 'own_console' if blocked else None,
+        'reasons': reasons,
+        'reason_labels': labels,
+        'detail': (
+            f"Cupom bloqueado neste console: {', '.join(labels)}."
+            if blocked
+            else 'Cupom permitido neste console (sem coincidência de proprietário).'
+        ),
+    }
+
+
+def check_coupon_console(conn, coupon_id, console_id) -> dict:
+    """Diagnóstico para equipe autorizada: verifica se um cupom é recusado em um console e o motivo, sem PII."""
+    coupon = one(conn, 'select id, code, streamer_id from coupons where id=%s', (coupon_id,))
+    if not coupon:
+        raise not_found('Cupom não encontrado.')
+    console = one(conn, 'select id, code, name, owner_user_id from consoles where id=%s and deleted_at is null',
+                  (console_id,))
+    if not console:
+        raise not_found('Console não encontrado.')
+    reasons: list[str] = []
+    if coupon['streamer_id'] and console['owner_user_id']:
+        streamer = one(conn, 'select owner_user_id, email, destination_enc from streamers where id=%s',
+                       (coupon['streamer_id'],))
+        if streamer:
+            reasons = own_console_reasons(conn, streamer, console['owner_user_id'])
+    return _console_check_result(console, reasons, {
+        'coupon_id': str(coupon['id']),
+        'code': coupon['code'],
+        'is_partnership': bool(coupon['streamer_id']),
+    })
+
+
+def check_streamer_console(conn, streamer_id, console_id) -> dict:
+    """Diagnóstico para admin financeiro: verifica se o cupom do streamer é recusado em um console e o motivo, sem PII."""
+    streamer = one(conn, 'select id, name, owner_user_id, email, destination_enc from streamers where id=%s',
+                   (streamer_id,))
+    if not streamer:
+        raise not_found('Streamer não encontrado.')
+    console = one(conn, 'select id, code, name, owner_user_id from consoles where id=%s and deleted_at is null',
+                  (console_id,))
+    if not console:
+        raise not_found('Console não encontrado.')
+    reasons = own_console_reasons(conn, streamer, console['owner_user_id']) if console['owner_user_id'] else []
+    return _console_check_result(console, reasons, {
+        'streamer_id': str(streamer['id']),
+        'streamer_name': streamer['name'],
+    })
 
 
 def _pix_columns(key_type: str | None, key: str | None) -> dict:
@@ -107,7 +226,7 @@ def create(conn, data: dict, pix: tuple[str, str] | None, by_user) -> dict:
     row = insert(conn, 'streamers', {**data, **_pix_columns(*(pix or (None, None))), 'created_by': by_user})
     audit_event(conn, 'streamer.created', 'streamers', row['id'],
                 details={'commission_bps': row['commission_bps'], 'has_pix': bool(pix)})
-    return public(row)
+    return {**public(row), **owner_match_info(conn, row)}
 
 
 def _lock(conn, streamer_id) -> dict:
@@ -134,7 +253,7 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
     if pix or clear_pix:
         changed.update(_pix_columns(*(pix or (None, None))))
     if not changed:
-        return public(before)
+        return {**public(before), **owner_match_info(conn, before)}
     update(conn, 'streamers', before['id'], changed)
     status = changed.get('status')
     action = ('streamer.paused' if status == 'paused' else 'streamer.resumed' if status == 'active'
@@ -143,7 +262,8 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
         'fields': sorted(k for k in changed if not k.startswith(('destination', 'email_sent'))),
         'commission_bps': {'before': before['commission_bps'], 'after': changed.get('commission_bps', before['commission_bps'])},
         'pix_changed': bool(pix or clear_pix)})
-    return public(one(conn, 'select * from streamers where id=%s', (before['id'],)))
+    after = one(conn, 'select * from streamers where id=%s', (before['id'],))
+    return {**public(after), **owner_match_info(conn, after)}
 
 
 def remove(conn, streamer_id, reason: str) -> dict:
@@ -235,6 +355,7 @@ def detail(conn, streamer_id) -> dict:
     if not row:
         raise not_found('Streamer não encontrado.')
     out = _summaries(conn, [row])[0]
+    out.update(owner_match_info(conn, row))
     out['pix_key'] = None
     if row['destination_enc']:
         out['pix_key'] = json.loads(security.decrypt(row['destination_enc']))['pix_key']

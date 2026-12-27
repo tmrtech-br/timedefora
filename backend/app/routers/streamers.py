@@ -198,6 +198,12 @@ def get_streamer(sid: uuid.UUID, p: Principal = Depends(ADMIN)):
         return jsonable(streamers.detail(conn, sid))
 
 
+@router.get('/streamers/{sid}/console-check')
+def check_streamer_console(sid: uuid.UUID, console_id: uuid.UUID = Query(...), p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return jsonable(streamers.check_streamer_console(conn, sid, console_id))
+
+
 @router.patch('/streamers/{sid}')
 def patch_streamer(sid: uuid.UUID, body: StreamerPatch, p: Principal = Depends(ADMIN)):
     pix = body.pix()

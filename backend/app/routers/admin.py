@@ -2290,6 +2290,12 @@ def coupons(p: Principal = Depends(OPERATOR)):
         return _scrub(p, jsonable(_coupon_rows(conn)))
 
 
+@router.get('/coupons/{cid}/console-check')
+def check_coupon_console(cid: uuid.UUID, console_id: uuid.UUID = Query(...), p: Principal = Depends(OPERATOR)):
+    with tx() as conn:
+        return jsonable(streamers.check_coupon_console(conn, cid, console_id))
+
+
 def _require_finance(p: Principal, streamer_id) -> None:
     """Cupom de streamer gera comissão: exige também o menu Financeiro (card 499)."""
     if streamer_id and not _money_visible(p):
