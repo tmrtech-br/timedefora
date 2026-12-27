@@ -8,9 +8,10 @@ $here = $PSScriptRoot
 $backend = 'E:\LocadoraOnline\locaplay\backend'
 $agentDir = 'E:\LocadoraOnline\locaplay\agent'
 $log = Join-Path $here 'iniciar-tudo.log'
-function Write-Log($msg) { Add-Content -LiteralPath $log -Value "$(Get-Date -Format s) $msg" }
-$inicio = [System.Diagnostics.Stopwatch]::StartNew()
-Write-Log 'inicio das etapas de inicializacao (tempo contado a partir deste script)'
+function Write-Log($msg) {
+    try { Add-Content -LiteralPath $log -Value "$(Get-Date -Format s) $msg" -ErrorAction Stop }
+    catch { try { Write-Warning 'Nao foi possivel gravar o log de inicializacao.' -ErrorAction Continue } catch { } }
+}
 
 # 0) Vigia de reinício sem administrador (Pedir-Reinicio.ps1). Instância única por mutex.
 # Sobe por último; o trap garante que sobe também se um passo abaixo falhar.
@@ -21,18 +22,20 @@ function Start-RestartWatcher {
     Write-Log "vigia de reinício iniciado (PID $($p.Id))"
 }
 trap { Start-RestartWatcher; break }
+$inicio = [System.Diagnostics.Stopwatch]::StartNew()
+Write-Log "execucao $PID`: inicio das etapas (tempo contado a partir deste script)"
 
 # Aguarda o DNS: no logon a rede pode ainda não estar pronta. Em 11/12/2026 15:27 o túnel e a API
 # morreram com 'No DNS servers configured' / 'failed to resolve host' e não voltaram sozinhos.
 $dnsOk = $false
 $dnsTempo = [System.Diagnostics.Stopwatch]::StartNew()
-Write-Log 'aguardando resolucao DNS do banco: ate 60 tentativas, intervalo de 5 s apos falha'
+Write-Log "execucao $PID`: aguardando resolucao DNS do banco: ate 60 tentativas, intervalo de 5 s apos falha; chamada DNS sem prazo garantido"
 for ($i = 0; $i -lt 60; $i++) {
     try { [System.Net.Dns]::GetHostAddresses('aws-1-sa-east-1.pooler.supabase.com') | Out-Null; $dnsOk = $true; break } catch { Start-Sleep -Seconds 5 }
 }
 $dnsTempo.Stop()
 $dnsResultado = if ($dnsOk) { 'disponivel' } else { 'indisponivel; seguindo mesmo assim' }
-Write-Log ("DNS do banco: {0}; duracao real {1:N1} s; tentativas {2}" -f $dnsResultado, $dnsTempo.Elapsed.TotalSeconds, $(if ($dnsOk) { $i + 1 } else { $i }))
+Write-Log ("execucao ${PID}: DNS do banco: {0}; duracao real {1:N1} s; tentativas {2}" -f $dnsResultado, $dnsTempo.Elapsed.TotalSeconds, $(if ($dnsOk) { $i + 1 } else { $i }))
 
 function Read-Secret($name) {
     $path = Join-Path $here $name
@@ -52,7 +55,7 @@ if (-not (Get-Process -Name cloudflared -ErrorAction SilentlyContinue)) {
         Write-Log "túnel iniciado (PID $($p.Id))"
     } else { Write-Log 'túnel NÃO iniciado: falta tunnel-token.dpapi' }
 }
-Write-Log ("etapa tunel: {0:N1} s; desde inicio {1:N1} s" -f $etapa.Elapsed.TotalSeconds, $inicio.Elapsed.TotalSeconds)
+Write-Log ("execucao ${PID}: etapa tunel: {0:N1} s; desde inicio {1:N1} s" -f $etapa.Elapsed.TotalSeconds, $inicio.Elapsed.TotalSeconds)
 
 # 2) ConsoleAgent (127.0.0.1:8765)
 $etapa.Restart()
@@ -63,7 +66,7 @@ if (-not $agentUp) {
     if ($started.LogError) { Write-Log "registro do agente em arquivo indisponível: $($started.LogError)" }
     Write-Log "agente iniciado (PID $($started.Process.Id))"
 }
-Write-Log ("etapa acionamento agente: {0:N1} s; desde inicio {1:N1} s; conexao nao verificada" -f $etapa.Elapsed.TotalSeconds, $inicio.Elapsed.TotalSeconds)
+Write-Log ("execucao ${PID}: etapa acionamento agente: {0:N1} s; desde inicio {1:N1} s; conexao nao verificada" -f $etapa.Elapsed.TotalSeconds, $inicio.Elapsed.TotalSeconds)
 
 # 3) API (127.0.0.1:8000) com vigia: se cair, sobe de novo
 $etapa.Restart()
@@ -77,7 +80,7 @@ if (Test-ApiSupervisorActive) {
         Write-Log "API iniciada com vigia (PID $($started.Process.Id))"
     } else { Write-Log 'API NÃO iniciada: falta db-password.dpapi' }
 }
-Write-Log ("etapa acionamento API: {0:N1} s; desde inicio {1:N1} s; primeiro health nao verificado" -f $etapa.Elapsed.TotalSeconds, $inicio.Elapsed.TotalSeconds)
+Write-Log ("execucao ${PID}: etapa acionamento API: {0:N1} s; desde inicio {1:N1} s; primeiro health nao verificado" -f $etapa.Elapsed.TotalSeconds, $inicio.Elapsed.TotalSeconds)
 
 # 4) Painel do computador dos consoles (127.0.0.1:8770): só o servidor leve, sem janela. A janela abre pelo atalho da área de trabalho.
 $painelDir = Join-Path $agentDir 'painel'
