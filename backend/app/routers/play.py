@@ -536,7 +536,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
         n = timeutil.now()
-        prep = one(conn, 'select status, last_message, created_at, attempt_until from console_preparations where reservation_id=%s', (r['id'],))
+        prep = one(conn, 'select status, last_message, created_at, attempt_until, attempts from console_preparations where reservation_id=%s', (r['id'],))
         session = one(conn, "select 1 from game_sessions where reservation_id=%s and status in ('ready','active')", (r['id'],))
         # BUG-0104: a preparação pode empurrar o fim da reserva entre as leituras; relê depois de saber se está pronta,
         # para nunca devolver "pronto" com o fim antigo.
@@ -557,7 +557,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         limit = preparation.deadline(conn, r) if not ready and r['status'] == 'confirmed' else None
         if limit is not None and n >= limit and preparation.expire_due(conn, r['id'], n):
             r = one(conn, 'select * from reservations where id=%s', (r['id'],))
-            prep = one(conn, 'select status, last_message, created_at, attempt_until from console_preparations where reservation_id=%s', (r['id'],))
+            prep = one(conn, 'select status, last_message, created_at, attempt_until, attempts from console_preparations where reservation_id=%s', (r['id'],))
         v = _reservation_view(conn, r)
         v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id, game_id=r['game_id'])
         v['seconds_to_start'] = max(0, int((r['starts_at'] - n).total_seconds()))
@@ -611,7 +611,34 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                 or (r['status'] in ('active', 'completed', 'no_show', 'needs_resolution') and has_approved_payment)
             )
         )
+    if not ready and r['status'] == 'confirmed' and prep and prep['status'] == 'pending':
+        stage = _waiting_room_stage(ref, r['id'], prep.get('attempts'))
+        if stage is not None:
+            v['preparation']['stage'] = stage
     return v
+
+
+def _waiting_room_stage(ref, reservation_id, attempts):
+    """Leitura opcional fora da transação; revalida reserva e tentativa depois da rede."""
+    from ..gamebridge.registry import get_adapter
+    try:
+        adapter = get_adapter(ref.method)
+        read_stage = getattr(adapter, 'preparation_stage', None)
+        stage = read_stage(ref, reservation_id) if read_stage else None
+        if not isinstance(stage, str) or stage not in ('device_validated', 'session_created', 'network_firewall',
+                                                        'console_join', 'control_ack', 'media_video'):
+            return None
+        with tx() as conn:
+            current = one(conn, '''select 1 from reservations r join console_preparations p on p.reservation_id=r.id
+                where r.id=%s and r.console_id=%s and r.status='confirmed' and p.status='pending'
+                  and p.attempts=%s
+                  and not exists (select 1 from game_sessions s where s.reservation_id=r.id
+                                  and s.status in ('ready','active'))''',
+                (reservation_id, ref.console_id, attempts))
+        return stage if current else None
+    except Exception:
+        # Telemetria opcional jamais modifica a resposta de negócio.
+        return None
 
 
 class SpectatorPreferenceIn(BaseModel):

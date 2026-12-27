@@ -215,6 +215,8 @@ class Job:
     cancelled: threading.Event = field(default_factory=threading.Event, repr=False)
     thread: threading.Thread | None = field(default=None, repr=False)
     reservation_id: str = ''
+    preparation_stage: str | None = None
+    preparation_stage_token: object = field(default=None, repr=False)
     panel_test: bool = False
     console_id: str = ''
     reuse_logged: bool = False
@@ -1098,6 +1100,9 @@ class ConsoleRuntime:
             if new is None:
                 reusable = j is not None and j.identity == identity and not j.cancelled.is_set()
                 if reusable and game.get('reservation_id'):
+                    if j.reservation_id != str(game['reservation_id']):
+                        j.preparation_stage = None
+                        j.preparation_stage_token = None
                     j.reservation_id = str(game['reservation_id'])
                     j.protected = kind == 'prepare'
                     if j.preparation_game:
@@ -1229,6 +1234,8 @@ class ConsoleRuntime:
                     j.state, j.step = 'ok', 'pronto'
                     self._job_event('job.finished', j, 'ready')
             except Cancelled:
+                with self._lock:
+                    j.preparation_stage = j.preparation_stage_token = None
                 if j.reconnect_session or j.activation_session:
                     try:
                         self._stop_link()
@@ -1237,6 +1244,8 @@ class ConsoleRuntime:
                 self._job_event('job.finished', j, 'cancelled')
                 j.state, j.step, j.message = 'failed', 'cancelado', 'Preparação substituída ou descartada.'
             except Exception as e:
+                with self._lock:
+                    j.preparation_stage = j.preparation_stage_token = None
                 if self.cfg.screen_guard_enabled:
                     with self._lock:
                         self._profile_confirmed = False
@@ -1468,6 +1477,8 @@ class ConsoleRuntime:
                     log.info('event=psn.tentativa tentativa=%d resultado=conectada duracao_ms=%d',
                              attempt, round((time.monotonic() - attempt_started) * 1000))
             except LinkError as e:
+                with self._lock:
+                    j.preparation_stage = j.preparation_stage_token = None
                 self._job_event('connection.finished', j, 'failed')
                 if psn:
                     log.info('event=psn.tentativa tentativa=%d resultado=falha duracao_ms=%d',
@@ -1574,6 +1585,20 @@ class ConsoleRuntime:
                 or 'não liberou a sessão de Uso Remoto anterior' in msg)
 
     def _start_link(self, t: Target, j: Job, psn: bool, attempt: int, attempts: int):
+        if psn and hasattr(self.link, 'preparation_progress'):
+            with self._lock:
+                token = object()
+                j.preparation_stage_token = token
+                j.preparation_stage = None
+            def record(stage):
+                with self._lock:
+                    if (self.job is j and j.preparation_stage_token is token and j.kind == 'prepare'
+                            and j.reservation_id and not j.panel_test and not j.cancelled.is_set()
+                            and j.state == 'running' and not j.reconnect_session and not j.activation_session):
+                        allowed = ('device_validated', 'session_created', 'network_firewall',
+                                   'console_join', 'control_ack', 'media_video')
+                        j.preparation_stage = stage if isinstance(stage, str) and stage in allowed else None
+            self.link.preparation_progress = record
         if psn and hasattr(self.link, 'set_attempt'):
             self.link.set_attempt(attempt)
         try:

@@ -479,7 +479,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1', 'preparation_budget_v1']
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1', 'preparation_budget_v1', 'preparation_stage_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         if cfg.console_error_guard_enabled:
@@ -745,6 +745,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         return _result(True, msg, 'streaming', {'answer': answer})
 
     def handle(console_id: str, action: str, body: dict):
+        if action == 'preparation/status':
+            current = existing_rt(console_id, body)
+            return _preparation_status(current, body.get('reservation_id'))
         if action == 'disconnect':
             current = existing_rt(console_id, body)
             options = {'idle_only': True} if body.get('idle_only') is True else {}
@@ -1176,6 +1179,22 @@ def _health(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
                     'mode': link.kind, 'direct_available': direct_ok, 'chiaki_found': chiaki_ok,
                     'vgamepad': _has('vgamepad'), 'aiortc': _has('aiortc'), 'pycaw': _has('pycaw'),
                     'consoles_configured': sorted(cfg.consoles)})
+
+
+def _preparation_status(runtime, reservation_id) -> dict:
+    """Somente uma etapa do trabalho pago atual, sem criar ou alterar trabalho."""
+    if runtime is None or not isinstance(reservation_id, str) or not reservation_id:
+        return _result(True, '', data={})
+    with runtime._lock:
+        j = runtime.job
+        if (not j or j.kind != 'prepare' or j.reservation_id != reservation_id
+                or j.panel_test or j.state != 'running' or j.cancelled.is_set()
+                or j.reconnect_session or j.activation_session):
+            return _result(True, '', data={})
+        stage = j.preparation_stage
+        allowed = ('device_validated', 'session_created', 'network_firewall',
+                   'console_join', 'control_ack', 'media_video')
+        return _result(True, '', data={'stage': stage} if stage in allowed else {})
 
 
 def _job(j) -> dict:

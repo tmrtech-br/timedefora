@@ -929,6 +929,7 @@ class PsnLink(DirectLink):
         self._opening = None
         self._opening_future = None
         self._attempt: int | None = None
+        self.preparation_progress = None
         self._connect_deadline = None
         from remoteplay.psn.close_trace import CloseTrace
         self._close_trace = CloseTrace()
@@ -1048,9 +1049,12 @@ class PsnLink(DirectLink):
                 identity.reject('conta do registro PSN ausente ou divergente')
             options['identity_target'] = target
         ready = asyncio.Event()
+        preparation_progress = self.preparation_progress
 
         def progress(stage, message, identifier=None):
             self.error = message
+            if preparation_progress is not None:
+                preparation_progress(stage)
 
         async def run():
             # Contexto da própria tarefa: o fechamento informa em qual etapa está.
