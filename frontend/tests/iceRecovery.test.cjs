@@ -310,8 +310,10 @@ test('connected sem imagem esgota oito tentativas, orienta e não volta automati
     await m.tick(6000);
   }
   assert.equal(m.peers.length, 8);
-  assert.match(m.text(), /Wi-Fi/);
-  assert.match(m.text(), /VPN/);
+  assert.match(m.text(), /Limite de 8 tentativas/);
+  assert.match(m.text(), /Tentar de novo/);
+  assert.match(m.text(), /Suporte/);
+  assert.doesNotMatch(m.text(), /Wi-Fi|VPN|economia de dados/);
   assert.match(JSON.stringify(m.logs.filter(x => x[0] === '[vídeo ICE]').at(-1)), /srflx/);
   await m.connected(); await m.tick(20000); await m.tick(6000);
   assert.equal(m.peers.length, 8);
@@ -337,7 +339,8 @@ test('imagem real entra em live e renova o orçamento sem depender de awaitingVi
 test('falha de getStats mantém falha e diagnóstico seguro', async t => {
   const m = await mount({ statsReject: true }); t.after(m.cleanup);
   for (let i = 0; i < 8; i++) { await m.tick(20000); await m.tick(6000); }
-  assert.match(m.text(), /Wi-Fi/);
+  assert.match(m.text(), /Limite de 8 tentativas/);
+  assert.doesNotMatch(m.text(), /Wi-Fi|VPN|economia de dados/);
   assert.doesNotMatch(JSON.stringify(m.logs), /secret|Bearer/);
 });
 
@@ -363,7 +366,8 @@ test('orçamento esgotado persiste após pausa/geração; botão manual permite 
   await m.render({ paused: false, videoGeneration: 1 });
   await m.tick(6000);
   assert.equal(m.peers.length, 8);
-  assert.match(m.text(), /Wi-Fi/);
+  assert.match(m.text(), /Limite de 8 tentativas/);
+  assert.doesNotMatch(m.text(), /Wi-Fi|VPN|economia de dados/);
   await m.retry(); assert.equal(m.peers.length, 9);
   await m.frame(); assert.match(m.text(), /cv-sound/);
 });

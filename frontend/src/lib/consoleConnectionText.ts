@@ -8,6 +8,93 @@ export type VideoOverlayText = {
   body: string;
 };
 
+export type FailureOrigin = 'service' | 'player_network' | 'unknown';
+
+export type VideoFailureCause =
+  | 'controle_caiu'
+  | 'capacidade_esgotada'
+  | 'conexao_falhou'
+  | 'timeout_sinalizacao'
+  | 'timeout_primeiro_quadro'
+  | 'acesso_encerrado'
+  | 'erro_sinalizacao';
+
+function formatSeconds(seconds: number): string {
+  const value = Math.max(0, Math.round(seconds));
+  return value === 1 ? '1 segundo' : `${value} segundos`;
+}
+
+/**
+ * Classifica a origem da falha usando apenas sinais já disponíveis no navegador e na API.
+ * Só atribui à rede do jogador quando há sinal explícito do lado do jogador (navegador offline).
+ */
+export function inferVideoFailureOrigin(opts: {
+  cause: VideoFailureCause;
+  online?: boolean;
+  httpStatus?: number;
+  errorCode?: string;
+  consoleReconnecting?: boolean;
+}): FailureOrigin {
+  if (opts.cause === 'capacidade_esgotada') return 'service';
+  if (opts.consoleReconnecting) return 'service';
+  if (
+    opts.errorCode === 'agent_restart_pending'
+    || opts.errorCode === 'video_unavailable'
+    || opts.errorCode === 'n12_capacidade_host'
+  ) {
+    return 'service';
+  }
+  if (typeof opts.httpStatus === 'number' && opts.httpStatus >= 500) return 'service';
+  if (opts.online === false) return 'player_network';
+  if (opts.cause === 'timeout_sinalizacao') return 'service';
+  return 'unknown';
+}
+
+function failureLead(cause: VideoFailureCause, origin: FailureOrigin): string {
+  if (origin === 'player_network') {
+    if (cause === 'conexao_falhou' || cause === 'controle_caiu') {
+      return 'Seu aparelho perdeu a conexão com a internet.';
+    }
+    return 'Seu aparelho está sem conexão com a internet.';
+  }
+  switch (cause) {
+    case 'timeout_sinalizacao':
+      return 'O serviço do console demorou demais para responder.';
+    case 'timeout_primeiro_quadro':
+      return 'A imagem do console não apareceu a tempo.';
+    case 'conexao_falhou':
+      return 'A conexão com a imagem do console caiu.';
+    case 'controle_caiu':
+      return 'A conexão dos controles caiu.';
+    case 'capacidade_esgotada':
+      return 'O vídeo está indisponível no momento.';
+    case 'acesso_encerrado':
+      return 'Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.';
+    case 'erro_sinalizacao':
+    default:
+      return 'Não conseguimos ligar a imagem do console agora.';
+  }
+}
+
+/**
+ * Texto exibido após esgotar as tentativas automáticas de reconexão do vídeo.
+ * Nunca sugere Wi-Fi/VPN/economia de dados quando a falha é do serviço ou sem sinal explícito da rede do jogador.
+ */
+export function videoRetryExhaustedText(opts: {
+  cause: VideoFailureCause;
+  origin: FailureOrigin;
+  maxAttempts: number;
+}): string {
+  const lead = failureLead(opts.cause, opts.origin);
+  if (opts.origin === 'player_network') {
+    return `${lead} Limite de ${opts.maxAttempts} tentativas atingido. Confira sua internet, tente uma rede Wi-Fi estável e desligue a VPN ou a economia de dados. Depois, toque em Tentar de novo. Se continuar, procure o Suporte.`;
+  }
+  if (opts.origin === 'service') {
+    return `${lead} Limite de ${opts.maxAttempts} tentativas atingido. Isso parece uma instabilidade no serviço do console, não na sua internet. Aguarde um instante e toque em Tentar de novo. Se continuar, fale com o Suporte.`;
+  }
+  return `${lead} Limite de ${opts.maxAttempts} tentativas atingido. Aguarde um instante e toque em Tentar de novo. Se continuar, fale com o Suporte.`;
+}
+
 /**
  * Texto do aviso no topo da tela de jogo durante espera/reconexão de vídeo.
  * Separa primeira conexão (sem queda nem contagem) de queda real após vídeo já exibido.
@@ -15,7 +102,7 @@ export type VideoOverlayText = {
 export function connectionBannerText(opts: {
   hadVideo: boolean;
   reopeningGame?: boolean;
-  reconnectSeconds: number;
+  reconnectSeconds?: number | null;
 }): ConnectionBannerText {
   if (!opts.hadVideo) {
     return {
@@ -23,9 +110,12 @@ export function connectionBannerText(opts: {
       body: 'Aguarde o vídeo iniciar.',
     };
   }
+  const hasTime = typeof opts.reconnectSeconds === 'number' && opts.reconnectSeconds > 0;
   return {
     title: opts.reopeningGame ? 'Reabrindo o jogo contratado' : 'Reconectando ao console',
-    body: `Estamos tentando recuperar a conexão por mais ${opts.reconnectSeconds} segundos. Os controles estão pausados. O tempo perdido será acrescentado à sessão ou ficará disponível para remarcar ou estornar.`,
+    body: hasTime
+      ? `Estamos tentando recuperar a conexão por mais ${formatSeconds(opts.reconnectSeconds!)}. Os controles estão pausados. O tempo perdido será acrescentado à sessão ou ficará disponível para remarcar ou estornar.`
+      : 'Estamos tentando recuperar a conexão com o console. Os controles estão pausados. O tempo perdido será acrescentado à sessão ou ficará disponível para remarcar ou estornar.',
   };
 }
 
@@ -35,12 +125,16 @@ export function connectionBannerText(opts: {
 export function videoOverlayText(opts: {
   mode: 'paused' | 'retrying' | 'recovering';
   hadVideo: boolean;
-  reconnectSeconds?: number;
+  reconnectSeconds?: number | null;
+  reconnecting?: boolean;
   attempt?: number;
   maxAttempts?: number;
+  origin?: FailureOrigin;
 }): VideoOverlayText {
+  const hasTime = typeof opts.reconnectSeconds === 'number' && opts.reconnectSeconds > 0;
   if (opts.mode === 'paused') {
-    if (opts.reconnectSeconds === undefined) {
+    const isReconnecting = opts.reconnecting ?? (opts.reconnectSeconds !== undefined);
+    if (!isReconnecting) {
       return {
         title: 'Vídeo e controles pausados',
         body: 'A sessão está em outra aba ou aparelho.',
@@ -54,13 +148,27 @@ export function videoOverlayText(opts: {
     }
     return {
       title: 'Reconectando ao console',
-      body: `Tentaremos reconectar por mais ${opts.reconnectSeconds} segundos. Os controles estão pausados.`,
+      body: hasTime
+        ? `Tentaremos reconectar por mais ${formatSeconds(opts.reconnectSeconds!)}. Os controles estão pausados.`
+        : 'Estamos tentando reconectar ao console. Os controles estão pausados.',
     };
   }
   if (opts.mode === 'recovering') {
     return {
       title: 'O serviço de vídeo está se recuperando…',
-      body: 'Estamos tentando de novo sozinhos. Se a imagem não voltar em alguns minutos, fale com o Suporte pelo botão Suporte.',
+      body: hasTime
+        ? `Estamos tentando voltar sozinhos por mais ${formatSeconds(opts.reconnectSeconds!)}. Se a imagem não voltar em alguns minutos, fale com o Suporte pelo botão Suporte.`
+        : 'Estamos tentando de novo sozinhos. Se a imagem não voltar em alguns minutos, fale com o Suporte pelo botão Suporte.',
+    };
+  }
+  const attempt = opts.attempt ?? 1;
+  const maxAttempts = opts.maxAttempts ?? 8;
+  if (opts.origin === 'player_network') {
+    return {
+      title: 'Sem conexão com a internet…',
+      body: hasTime
+        ? `Seu aparelho parece estar sem internet. Confira o Wi-Fi ou os dados móveis enquanto tentamos reconectar por mais ${formatSeconds(opts.reconnectSeconds!)} (tentativa ${attempt} de ${maxAttempts}).`
+        : `Seu aparelho parece estar sem internet. Confira o Wi-Fi ou os dados móveis enquanto tentamos reconectar (tentativa ${attempt} de ${maxAttempts}).`,
     };
   }
   if (!opts.hadVideo) {
@@ -69,9 +177,19 @@ export function videoOverlayText(opts: {
       body: 'Aguarde o vídeo iniciar.',
     };
   }
+  if (opts.origin === 'service') {
+    return {
+      title: 'Reconectando ao console…',
+      body: hasTime
+        ? `O serviço do console está instável no momento e já estamos tentando trazer a imagem de volta por mais ${formatSeconds(opts.reconnectSeconds!)} (tentativa ${attempt} de ${maxAttempts}). Seu tempo e o controle continuam garantidos.`
+        : `O serviço do console está instável no momento e já estamos tentando trazer a imagem de volta. Seu tempo e o controle continuam garantidos. (tentativa ${attempt} de ${maxAttempts})`,
+    };
+  }
   return {
     title: 'Reconectando ao console…',
-    body: `A imagem caiu por um instante e já estamos trazendo de volta. Seu tempo e o controle continuam garantidos. (tentativa ${opts.attempt ?? 1} de ${opts.maxAttempts ?? 8})`,
+    body: hasTime
+      ? `A imagem caiu por um instante e já estamos trazendo de volta. Tentaremos por mais ${formatSeconds(opts.reconnectSeconds!)} (tentativa ${attempt} de ${maxAttempts}). Seu tempo e o controle continuam garantidos.`
+      : `A imagem caiu por um instante e já estamos trazendo de volta. Seu tempo e o controle continuam garantidos. (tentativa ${attempt} de ${maxAttempts})`,
   };
 }
 
