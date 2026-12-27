@@ -100,7 +100,7 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
     const ariaLabel = locked ? `${i.label}, requer login` : i.label;
     return (
       <Link key={i.href + i.label} href={i.href} onClick={onNavigate} className={active ? 'active' : ''}
-        aria-current={active ? 'page' : undefined} aria-label={ariaLabel}>
+        aria-current={active ? 'page' : undefined} aria-label={ariaLabel} title={collapsed ? ariaLabel : undefined}>
         <i.icon aria-hidden /><span className="sidebar-label">{i.label}</span>
         {locked && <><span className="sr-only">, requer login</span><Lock className="side-lock" aria-hidden="true" /></>}
       </Link>

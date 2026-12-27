@@ -163,6 +163,17 @@ test('Card 563 (UX-10): visitante vê cadeado discreto e sr-only nos 5 atalhos a
   }
 });
 
+test('Card 563 (UX-10 / RV812): menu recolhido exibe title com dica acessível e menu expandido omite title', () => {
+  const expanded = extractSidebarGroups(renderSidebar({ me: null, loading: false, collapsed: false })).flat();
+  for (const item of expanded) {
+    assert.doesNotMatch(item.html, /\stitle=/, `expandido não deve ter title em ${item.href}`);
+  }
+  const collapsed = extractSidebarGroups(renderSidebar({ me: null, loading: false, collapsed: true })).flat();
+  for (const item of collapsed) {
+    assert.match(item.html, new RegExp(`title="${item.ariaLabel}"`), `recolhido deve ter title="${item.ariaLabel}" em ${item.href}`);
+  }
+});
+
 test('Card 563 (UX-10 / RV812): durante carregamento da sessão (loading=true) não exibe cadeado nem aviso de login', () => {
   const html = renderSidebar({ me: null, loading: true });
   assert.doesNotMatch(html, /side-lock|data-icon="Lock"|requer login/);
