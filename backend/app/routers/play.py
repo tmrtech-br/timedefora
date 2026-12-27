@@ -666,17 +666,24 @@ def _cached_waiting_room_stage(background, ref, reservation_id, attempts):
     key = (str(reservation_id), str(ref.console_id), attempts)
     now = time.monotonic()
     with _stage_cache_lock:
+        previous_stage = previous_observed = None
         for other in tuple(_stage_cache):
             if other[0] != key[0] or other == key:
                 continue
             if (other[1] == key[1] and type(other[2]) is int and type(attempts) is int
                     and other[2] > attempts):
                 return None
+            previous = _stage_cache[other]
+            stamp = previous.get('observed')
+            if (other[1] == key[1] and previous['ref'] == ref and stamp is not None
+                    and now - stamp <= _STAGE_MAX_AGE and previous.get('stage') is not None
+                    and (previous_observed is None or stamp > previous_observed)):
+                previous_stage, previous_observed = previous['stage'], stamp
             del _stage_cache[other]
         entry = _stage_cache.get(key)
         same = bool(entry and entry['ref'] == ref)
-        observed = entry.get('observed') if same else None
-        stage = entry['stage'] if observed is not None and now - observed <= _STAGE_MAX_AGE else None
+        observed = entry.get('observed') if same else previous_observed if entry is None else None
+        stage = (entry['stage'] if same else previous_stage) if observed is not None and now - observed <= _STAGE_MAX_AGE else None
         if same and entry['expires'] > now:
             return stage
         if len(_stage_cache) >= _STAGE_CACHE_MAX and key not in _stage_cache:
@@ -721,7 +728,6 @@ def _refresh_waiting_room_stage(key, token, ref, reservation_id, attempts):
             del _stage_cache[key]
             if new_key in _stage_cache:
                 return
-            entry.update(stage=None, observed=None)
             _stage_cache[new_key] = entry
             key, attempts = new_key, current_attempt
     stage = _waiting_room_stage(ref, reservation_id, attempts)

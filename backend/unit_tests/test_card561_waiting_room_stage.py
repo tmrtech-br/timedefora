@@ -152,7 +152,7 @@ def test_cache_isolated_and_replaced_when_stage_changes(monkeypatch):
     assert play._cached_waiting_room_stage(bg, ref, 'a', 1) == 'control_ack'
     asyncio.run(bg())
     assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 1) == 'media_video'
-    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 2) is None
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 2) == 'media_video'
     play._forget_waiting_room_stage('a')
     assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 1) is None
 
@@ -170,6 +170,90 @@ def test_repeated_poll_does_not_alternate_missing_values(monkeypatch):
         asyncio.run(bg())
         clock[0] += 2.5
     assert observations == [None] + ['control_ack'] * 11
+
+
+def test_poll_carries_observed_stage_across_claims_while_agent_is_slow(monkeypatch):
+    from fastapi import BackgroundTasks
+    clock = [0.0]
+    monkeypatch.setattr(play, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(play, '_waiting_room_stage', lambda *a: 'control_ack')
+    ref = SimpleNamespace(console_id='c', method='x', settings={'central_exclusion_generation': 1})
+    bg = BackgroundTasks()
+    assert play._cached_waiting_room_stage(bg, ref, 'r', 1) is None
+    asyncio.run(bg())
+    observations = []
+    for attempt in range(2, 6):
+        clock[0] += 2.5
+        bg = BackgroundTasks()
+        observations.append(play._cached_waiting_room_stage(bg, ref, 'r', attempt))
+        asyncio.run(bg())
+    assert observations == ['control_ack'] * 4
+
+
+def test_changed_attempt_carries_only_matching_recent_identity(monkeypatch):
+    from fastapi import BackgroundTasks
+    clock = [0.0]
+    monkeypatch.setattr(play, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(play, '_waiting_room_stage', lambda *a: 'console_join')
+    ref = SimpleNamespace(console_id='c', method='x', settings={'central_exclusion_generation': 1})
+    first = BackgroundTasks()
+    play._cached_waiting_room_stage(first, ref, 'r', 1)
+    asyncio.run(first())
+    clock[0] = 2.5
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'r', 2) == 'console_join'
+    other = SimpleNamespace(console_id='c', method='x', settings={'central_exclusion_generation': 2})
+    assert play._cached_waiting_room_stage(BackgroundTasks(), other, 'r', 3) is None
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'other', 2) is None
+    different_console = SimpleNamespace(console_id='other', method='x', settings=ref.settings)
+    assert play._cached_waiting_room_stage(BackgroundTasks(), different_console, 'r', 4) is None
+
+
+def test_claim_during_refresh_keeps_observation_while_new_attempt_is_checked(monkeypatch):
+    from fastapi import BackgroundTasks
+    clock, attempt = [0.0], [1]
+    entered, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(play, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(play, '_current_stage_attempt', lambda *a: attempt[0])
+    def read(ref, rid, attempt_id):
+        if attempt_id == 2:
+            entered.set()
+            assert release.wait(3)
+            return 'media_video'
+        return 'control_ack'
+    monkeypatch.setattr(play, '_waiting_room_stage', read)
+    ref = SimpleNamespace(console_id='c', method='x', settings={'central_exclusion_generation': 7})
+    initial = BackgroundTasks()
+    assert play._cached_waiting_room_stage(initial, ref, 'r', 1) is None
+    asyncio.run(initial())
+    clock[0] = 2.5
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'r', 1) == 'control_ack'
+    clock[0] = 5.0
+    refresh = BackgroundTasks()
+    assert play._cached_waiting_room_stage(refresh, ref, 'r', 1) == 'control_ack'
+    attempt[0] = 2
+    worker = threading.Thread(target=lambda: asyncio.run(refresh()))
+    worker.start()
+    assert entered.wait(3)
+    clock[0] = 7.5
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'r', 2) == 'control_ack'
+    release.set()
+    worker.join(3)
+    assert not worker.is_alive()
+    clock[0] = 10.0
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'r', 2) == 'media_video'
+
+
+def test_claim_cannot_carry_stage_beyond_max_age(monkeypatch):
+    from fastapi import BackgroundTasks
+    clock = [0.0]
+    monkeypatch.setattr(play, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(play, '_waiting_room_stage', lambda *a: 'control_ack')
+    ref = SimpleNamespace(console_id='c', method='x', settings={})
+    initial = BackgroundTasks()
+    play._cached_waiting_room_stage(initial, ref, 'r', 1)
+    asyncio.run(initial())
+    clock[0] = 10.1
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'r', 2) is None
 
 
 def test_refresh_claim_reads_current_attempt_before_observation(monkeypatch):

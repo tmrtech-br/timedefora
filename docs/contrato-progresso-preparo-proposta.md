@@ -12,8 +12,11 @@ autoriza entrada; não representa porcentagem, ordem obrigatória ou prazo.
 Tentativas podem reiniciar e nem toda rota emite todas as etapas.
 `network_firewall` é diagnóstico paralelo, não uma etapa; ele não substitui o progresso.
 A leitura é assíncrona. Durante uma nova consulta, a última observação da
-mesma reserva, tentativa e concessão pode ser apresentada por até 10 segundos;
-o campo fica ausente se a identidade mudar ou o agente ficar indisponível.
+mesma reserva, console e concessão pode ser apresentada por até 10 segundos,
+inclusive quando o contador de chamadas da API ao agente muda. Uma nova
+tentativa real de conexão pode tornar essa última observação desatualizada por
+esse intervalo. O campo fica ausente se a identidade mudar, após o limite ou
+quando a reconsulta confirmar que o agente está indisponível.
 
 O progresso deve pertencer exclusivamente à reserva e à tentativa em curso,
 deixar de ser apresentado ao cancelar ou substituir essa tentativa e nunca
