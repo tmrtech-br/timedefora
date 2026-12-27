@@ -2,11 +2,12 @@
 import { useRef, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
 import { Alert, Field, Modal } from '@/components/ui';
-import { del, get, patch, post } from '@/lib/api';
+import { del, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { maskPix, PIX_TYPES, pixApiType, pixError, pixKeyValue, pixTypeFromApi, type PixType } from '@/lib/pix';
 import AdminHeader from './AdminHeader';
+import ConsoleCheckModal from './ConsoleCheckModal';
 import { useNewCoupon } from './Coupons';
 import { DataTable, DropdownActions, MultiSelect, need, nowLocalInput, useAction, useAsk, useConfirm } from './common';
 import { BusyButton } from '@/components/busy/Busy';
@@ -39,8 +40,6 @@ type Streamer = {
   receivable_cents: number; available_cents: number; pending_cents: number; blocked_cents: number; held_cents: number; paid_cents: number;
   owner_match_reasons?: string[]; owner_match_labels?: string[];
 };
-type ConsoleOption = { id: string; code: string; name: string };
-type ConsoleCheck = { blocked: boolean; subcode: string | null; reasons: string[]; reason_labels: string[]; detail: string };
 type Listing = { items: Streamer[]; totals: Record<'receivable_cents' | 'available_cents' | 'pending_cents' | 'blocked_cents' | 'held_cents' | 'paid_cents' | 'coupons_used', number> };
 type Detail = Streamer & {
   pix_key: string | null; email_sent_by_username: string | null;
@@ -184,29 +183,6 @@ function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: 
   </div></Modal>;
 }
 
-function StreamerConsoleCheckModal({ streamer, onClose }: { streamer: { id: string; name: string }; onClose: () => void }) {
-  const consoles = useApi<ConsoleOption[]>('/admin/consoles');
-  const [consoleId, setConsoleId] = useState('');
-  const [result, setResult] = useState<ConsoleCheck | null>(null);
-  const { run, msg, busy } = useAction();
-  const check = () => run(async () => {
-    if (!consoleId) return;
-    setResult(await get<ConsoleCheck>(`/admin/streamers/${streamer.id}/console-check?console_id=${encodeURIComponent(consoleId)}`));
-  });
-  return <Modal compact title={`Testar ${streamer.name} em console`} onClose={onClose}><div className="stack">
-    {msg}
-    {consoles.error && <Alert inline kind="error">{consoles.error.message}</Alert>}
-    <Field label="Console" hint="Verifica se o cupom do streamer é bloqueado neste console e o motivo (sem expor e-mail ou chave Pix)">
-      <select value={consoleId} onChange={(e) => { setConsoleId(e.target.value); setResult(null); }}>
-        <option value="">Selecione um console</option>
-        {(consoles.data ?? []).map((item) => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}
-      </select>
-    </Field>
-    <BusyButton className="btn primary" busy={busy} busyLabel="Testando…" disabled={busy || !consoleId} onClick={check}>Testar</BusyButton>
-    {result && <Alert inline kind={result.blocked ? 'warn' : 'ok'}>{result.detail}</Alert>}
-  </div></Modal>;
-}
-
 function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string; version: number; onChanged: () => void; onCoupon: (s: Detail) => void; onClose: () => void }) {
   // `version` muda quando algo foi criado por cima desta janela: busca de novo.
   const detail = useApi<Detail>(`/admin/streamers/${id}?v=${version}`);
@@ -267,7 +243,12 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
         ['Comprovante', (p) => p.proof_url ? <a className="link-purple" href={p.proof_url} target="_blank" rel="noopener noreferrer">abrir</a> : (p.notes || '—')],
       ]} />
       {paying && <PayoutModal streamer={s} onClose={() => setPaying(false)} onPaid={() => { setPaying(false); detail.reload(); onChanged(); }} />}
-      {checkingConsole && <StreamerConsoleCheckModal streamer={s} onClose={() => setCheckingConsole(false)} />}
+      {checkingConsole && <ConsoleCheckModal
+        title={`Testar ${s.name} em console`}
+        path={`/admin/streamers/${s.id}/console-check`}
+        hint="Verifica se o cupom do streamer é bloqueado neste console e o motivo (sem expor e-mail ou chave Pix)"
+        onClose={() => setCheckingConsole(false)}
+      />}
     </>}
   </div></Modal>;
 }
@@ -312,6 +293,7 @@ export default function Streamers() {
       message: 'Sem movimento, o cadastro e os cupons são apagados. Com histórico, o cadastro é arquivado e os cupons desativados.' });
     if (reason) await rowAction(s.id, 'Excluindo…', async () => {
       const r = await del<{ archived: boolean }>(`/admin/streamers/${s.id}`, { reason });
+      setMatchNotice(null);
       if (only === s.id && !r.archived) setOnly('');
       reload();
     }, 'Feito.');
@@ -334,11 +316,11 @@ export default function Streamers() {
     <AdminHeader eyebrow="Financeiro" title="Streamers" subtitle="Parcerias, cupom de cada canal, comissão e repasse por Pix." />
     {page.msg}{matchNotice && <Alert inline kind="warn">{matchNotice}</Alert>}{askDialog}{confirmDialog}
     <section className="card stack" aria-label="Parceiros"><h2>Parceiros</h2>
-      <div><button type="button" className="btn primary" onClick={() => setForm({ editing: null })}>Cadastrar novo</button></div>
+      <div><button type="button" className="btn primary" onClick={() => { setMatchNotice(null); setForm({ editing: null }); }}>Cadastrar novo</button></div>
       <div className="grid3">
-        <Field label="Streamer"><select value={only} onChange={(e) => setOnly(e.target.value)}>
+        <Field label="Streamer"><select value={only} onChange={(e) => { setMatchNotice(null); setOnly(e.target.value); }}>
           <option value="">Todos</option>{all.data?.items.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
-        <Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}>
+        <Field label="Situação"><select value={status} onChange={(e) => { setMatchNotice(null); setStatus(e.target.value); }}>
           <option value="">Ativos e pausados</option><option value="active">Ativos</option><option value="paused">Pausados</option><option value="archived">Arquivados</option></select></Field>
       </div>
       {t && <div className="row" data-testid="totais">
@@ -358,8 +340,8 @@ export default function Streamers() {
         ['A receber', (s) => money(s.receivable_cents)],
         ['E-mail', (s) => <span className={`pill ${s.email_sent ? 'green' : ''}`} title={s.email_sent_at ? `Enviado em ${dateTime(s.email_sent_at)}` : undefined}>{s.email_sent ? 'Sim' : 'Não'}</span>],
         ['', (s) => <DropdownActions label={`Ações de ${s.name}`} loading={s.id in working} loadingLabel={working[s.id] ?? 'Salvando…'} actions={[
-          { id: 'view', label: 'Ver', execute: () => setSeeing(s.id) },
-          { id: 'edit', label: 'Editar', execute: () => setForm({ editing: s }) },
+          { id: 'view', label: 'Ver', execute: () => { setMatchNotice(null); setSeeing(s.id); } },
+          { id: 'edit', label: 'Editar', execute: () => { setMatchNotice(null); setForm({ editing: s }); } },
           { id: 'email', label: 'E-mail', disabled: !s.email || !s.has_active_coupon, execute: () => { void sendEmail(s); } },
           ...(s.status === 'archived' ? [] : [{ id: 'pause', label: s.status === 'paused' ? 'Reativar' : 'Pausar',
             execute: () => { void rowAction(s.id, 'Salvando…', async () => { await patch(`/admin/streamers/${s.id}`, { status: s.status === 'paused' ? 'active' : 'paused' }); reload(); }); } }]),

@@ -1,11 +1,12 @@
 'use client';
 import { BusyButton } from '@/components/busy/Busy';
 import { useState } from 'react';
-import { Alert, Field, Modal, Switch } from '@/components/ui';
-import { get, patch, post } from '@/lib/api';
+import { Field, Modal, Switch } from '@/components/ui';
+import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { useSeesMoney } from '@/lib/useSeesMoney';
+import ConsoleCheckModal from './ConsoleCheckModal';
 import DateTimeField, { isLocalDateTime } from './DateTimeField';
 import { DataTable, DropdownActions, fromLocalInput, NewRecord, nowLocalInput, toLocalInput, useAction, useDelete } from './common';
 
@@ -16,8 +17,6 @@ type Coupon = {
   state: 'active' | 'disabled' | 'expired' | 'exhausted' | 'scheduled';
   streamer_id?: string | null; streamer_name?: string | null;
 };
-type ConsoleOption = { id: string; code: string; name: string };
-type ConsoleCheck = { blocked: boolean; subcode: string | null; reasons: string[]; reason_labels: string[]; detail: string };
 
 /** O estado vem do servidor, pelas mesmas condições com que o checkout recusa o cupom. */
 const STATES: Record<Coupon['state'], { label: string; tone: string; hint: string }> = {
@@ -106,29 +105,6 @@ export function useNewCoupon(onCreated: (row: Coupon) => void, streamerId?: stri
   return { form, clear: () => { setTried(false); creating.clear(); } };
 }
 
-function CouponConsoleCheckModal({ coupon, onClose }: { coupon: Coupon; onClose: () => void }) {
-  const consoles = useApi<ConsoleOption[]>('/admin/consoles');
-  const [consoleId, setConsoleId] = useState('');
-  const [result, setResult] = useState<ConsoleCheck | null>(null);
-  const { run, msg, busy } = useAction();
-  const check = () => run(async () => {
-    if (!consoleId) return;
-    setResult(await get<ConsoleCheck>(`/admin/coupons/${coupon.id}/console-check?console_id=${encodeURIComponent(consoleId)}`));
-  });
-  return <Modal compact title={`Testar cupom ${coupon.code} em console`} onClose={onClose}><div className="stack">
-    {msg}
-    {consoles.error && <Alert inline kind="error">{consoles.error.message}</Alert>}
-    <Field label="Console" hint="Verifica bloqueio de cupom de parceria sem expor e-mail ou chave Pix">
-      <select value={consoleId} onChange={(e) => { setConsoleId(e.target.value); setResult(null); }}>
-        <option value="">Selecione um console</option>
-        {(consoles.data ?? []).map((item) => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}
-      </select>
-    </Field>
-    <BusyButton className="btn primary" busy={busy} busyLabel="Testando…" disabled={busy || !consoleId} onClick={check}>Testar</BusyButton>
-    {result && <Alert inline kind={result.blocked ? 'warn' : 'ok'}>{result.detail}</Alert>}
-  </div></Modal>;
-}
-
 export default function Coupons({ games }: { games: { id: string; title: string }[] | null }) {
   const cp = useApi<Coupon[]>('/admin/coupons');
   const deletion = useDelete();
@@ -180,12 +156,17 @@ export default function Coupons({ games }: { games: { id: string; title: string 
         ['Validade', (r) => dateTime(r.valid_until)],
         ['', (r) => <DropdownActions label={`Ações do cupom ${r.code}`} actions={[
           { id: 'toggle', label: r.active ? 'Desativar' : 'Ativar', execute: () => page.run(async () => { replace(await patch<Coupon>(`/admin/coupons/${r.id}`, { active: !r.active })); }) },
-          { id: 'check-console', label: 'Testar em console', execute: () => setChecking(r) },
+          ...(r.streamer_id ? [{ id: 'check-console', label: 'Testar em console', execute: () => setChecking(r) }] : []),
           { id: 'edit', label: 'Editar', execute: () => openEdit(r) },
           { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/coupons/${r.id}`, `Excluir o cupom ${r.code}?`, (request) => page.run(async () => { await request(); cp.setData((rows) => rows?.filter((item) => item.id !== r.id) ?? null); }, 'Cupom excluído.')) },
         ]} />],
       ]} />
-      {checking && <CouponConsoleCheckModal coupon={checking} onClose={() => setChecking(null)} />}
+      {checking && <ConsoleCheckModal
+        title={`Testar cupom ${checking.code} em console`}
+        path={`/admin/coupons/${checking.id}/console-check`}
+        hint="Verifica bloqueio de cupom de parceria sem expor e-mail ou chave Pix"
+        onClose={() => setChecking(null)}
+      />}
       {edit && <Modal compact title={`Editar cupom ${edit.coupon.code}`} onClose={() => setEdit(null)}><div className="stack">
         {editing.msg}
         <p className="small muted">{seesMoney && <>{discount(edit.coupon)} de desconto · </>}{game(edit.coupon.game_id)}{edit.coupon.min_minutes ? ` · mínimo de ${edit.coupon.min_minutes} min` : ''}. Código, desconto e jogo não mudam: para outro desconto, crie um novo cupom. Reservas já feitas mantêm o preço.</p>
