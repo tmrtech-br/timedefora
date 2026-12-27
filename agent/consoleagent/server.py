@@ -586,7 +586,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             for binding in tuple(spectator_hub.peers):
                 if binding[0] == physical:
                     await spectator_hub.close(binding)
-        if action not in ('input', 'console/prepare', 'connect', 'script/status', 'stream/status'):                    # comandos do jogador são muitos: não poluir o log
+        if action not in ('input', 'console/prepare', 'connect', 'script/status', 'stream/status', 'preparation/status'):                    # comandos do jogador são muitos: não poluir o log
             log.info('comando %s para console %s', action, console_id)
         sid = str(body.get('session_id') or '')
         settings = body.get('settings') or {}
@@ -1100,7 +1100,14 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     cleanup_retention.delivered(console_id, grant['generation'])
                     return _result(True, 'Limpeza já confirmada.', 'stopped', {'operational_cleanup': {
                         'generation': grant['generation'], 'binding': grant['binding']}})
-                lease_guard.accept(grant, cleanup=cleanup)
+                if action == 'preparation/status':
+                    prior = lease_guard.snapshot(console_id)
+                    if (not prior or not lease_guard.live(console_id, grant['generation'])
+                            or not 0 < grant['expires_at'] - time.time() <= 65
+                            or lease_guard.identity(prior) != lease_guard.identity(grant)):
+                        raise LeaseRejected('Concessão operacional vigente necessária.')
+                else:
+                    lease_guard.accept(grant, cleanup=cleanup)
             except LeaseRejected:
                 return _error(409, 'operation_lease_rejected', 'Concessão operacional inválida ou ocupada.')
             diagnostic_cleanup = action == 'disconnect' and body.get('diagnostic_only') is True
@@ -1113,7 +1120,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 # Recusa de limpeza ociosa com concessão viva é o caminho normal.
                 if not (idle_cleanup and lease_guard.live(console_id)):
                     report_retention(console_id, stage, started)
-            if console_id not in lease_tasks and not cleanup:
+            if console_id not in lease_tasks and not cleanup and action != 'preparation/status':
                 lease_tasks[console_id] = asyncio.create_task(watch_lease(console_id))
             if cleanup:
                 existing_rt(console_id, body)
@@ -1192,7 +1199,7 @@ def _preparation_status(runtime, reservation_id) -> dict:
                 or j.reconnect_session or j.activation_session):
             return _result(True, '', data={})
         stage = j.preparation_stage
-        allowed = ('device_validated', 'session_created', 'network_firewall',
+        allowed = ('device_validated', 'session_created',
                    'console_join', 'control_ack', 'media_video')
         return _result(True, '', data={'stage': stage} if stage in allowed else {})
 

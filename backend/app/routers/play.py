@@ -2,8 +2,11 @@
 import json
 import logging
 import math
+import copy
 import re
 import sys
+import threading
+import time
 import uuid
 from datetime import date as DateType, datetime, timedelta
 from typing import Literal
@@ -611,10 +614,12 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                 or (r['status'] in ('active', 'completed', 'no_show', 'needs_resolution') and has_approved_payment)
             )
         )
-    if not ready and r['status'] == 'confirmed' and prep and prep['status'] == 'pending':
-        stage = _waiting_room_stage(ref, r['id'], prep.get('attempts'))
+    if not ready and not paused_until and r['status'] == 'confirmed' and prep and prep['status'] == 'pending':
+        stage = _cached_waiting_room_stage(background, ref, r['id'], prep.get('attempts'))
         if stage is not None:
             v['preparation']['stage'] = stage
+    else:
+        _forget_waiting_room_stage(r['id'])
     return v
 
 
@@ -625,7 +630,7 @@ def _waiting_room_stage(ref, reservation_id, attempts):
         adapter = get_adapter(ref.method)
         read_stage = getattr(adapter, 'preparation_stage', None)
         stage = read_stage(ref, reservation_id) if read_stage else None
-        if not isinstance(stage, str) or stage not in ('device_validated', 'session_created', 'network_firewall',
+        if not isinstance(stage, str) or stage not in ('device_validated', 'session_created',
                                                         'console_join', 'control_ack', 'media_video'):
             return None
         with tx() as conn:
@@ -636,9 +641,50 @@ def _waiting_room_stage(ref, reservation_id, attempts):
                                   and s.status in ('ready','active'))''',
                 (reservation_id, ref.console_id, attempts))
         return stage if current else None
-    except Exception:
+    except Exception as exc:
         # Telemetria opcional jamais modifica a resposta de negócio.
+        logging.getLogger(__name__).debug('Leitura de etapa indisponível (%s).', type(exc).__name__)
         return None
+
+
+# Cache restrito ao processo; a ausência também é cacheada. Nenhuma consulta de
+# rede ocorre antes da resposta ou antes do refresh_due já agendado.
+_stage_cache = {}
+_stage_cache_lock = threading.Lock()
+_STAGE_TTL = 3.0
+_STAGE_PENDING_TTL = 30.0
+_STAGE_CACHE_MAX = 512
+
+
+def _cached_waiting_room_stage(background, ref, reservation_id, attempts):
+    key = (str(reservation_id), str(ref.console_id), attempts)
+    now = time.monotonic()
+    with _stage_cache_lock:
+        entry = _stage_cache.get(key)
+        if entry and entry['ref'] == ref and entry['expires'] > now:
+            return entry['stage']
+        if len(_stage_cache) >= _STAGE_CACHE_MAX and key not in _stage_cache:
+            _stage_cache.pop(next(iter(_stage_cache)))
+        token = object()
+        snapshot = copy.deepcopy(ref)
+        _stage_cache[key] = {'ref': snapshot, 'stage': None, 'expires': now + _STAGE_PENDING_TTL, 'token': token}
+    background.add_task(_refresh_waiting_room_stage, key, token, copy.deepcopy(snapshot), reservation_id, attempts)
+    return None
+
+
+def _refresh_waiting_room_stage(key, token, ref, reservation_id, attempts):
+    stage = _waiting_room_stage(ref, reservation_id, attempts)
+    with _stage_cache_lock:
+        entry = _stage_cache.get(key)
+        if entry and entry['token'] is token:
+            entry.update(stage=stage, expires=time.monotonic() + _STAGE_TTL)
+
+
+def _forget_waiting_room_stage(reservation_id):
+    with _stage_cache_lock:
+        for key in tuple(_stage_cache):
+            if key[0] == str(reservation_id):
+                del _stage_cache[key]
 
 
 class SpectatorPreferenceIn(BaseModel):

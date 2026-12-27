@@ -2,7 +2,7 @@
 
 Após implantação compatível, a sala de espera pode receber, dentro de
 `preparation`, um campo opcional `stage`, cujo valor é uma das etapas reais
-observadas: `device_validated`, `session_created`, `network_firewall`,
+observadas: `device_validated`, `session_created`,
 `console_join`, `control_ack` ou `media_video`.
 
 Campo ausente significa que nenhuma etapa confiável está disponível, inclusive
@@ -10,6 +10,9 @@ quando o agente é antigo; não significa início, conclusão ou falha. Valores
 desconhecidos devem ser ignorados. A etapa não altera `status`, `message` nem
 autoriza entrada; não representa porcentagem, ordem obrigatória ou prazo.
 Tentativas podem reiniciar e nem toda rota emite todas as etapas.
+`network_firewall` é diagnóstico paralelo, não uma etapa; ele não substitui o progresso.
+A leitura é assíncrona e usa cache breve; o campo pode ficar ausente enquanto
+a consulta ocorre ou se o agente estiver indisponível.
 
 O progresso deve pertencer exclusivamente à reserva e à tentativa em curso,
 deixar de ser apresentado ao cancelar ou substituir essa tentativa e nunca

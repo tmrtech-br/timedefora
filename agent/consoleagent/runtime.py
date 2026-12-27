@@ -1564,6 +1564,8 @@ class ConsoleRuntime:
                 break
             if attempt < attempts:
                 log.info('rota PSN: tentativa %s falhou (%s); tentando de novo', attempt, why)
+                with self._lock:
+                    j.preparation_stage = j.preparation_stage_token = None
                 link.stop()
                 # A PSN leva alguns segundos para apagar a sessão anterior; reabrir logo dá "Holepunch session was
                 # deleted on PSN server" / "Failed to create session".
@@ -1591,13 +1593,17 @@ class ConsoleRuntime:
                 j.preparation_stage_token = token
                 j.preparation_stage = None
             def record(stage):
+                # O fechamento pode aguardar o loop; ignore trabalhos inelegíveis antes do lock.
+                if j.kind != 'prepare' or j.panel_test or j.reconnect_session or j.activation_session:
+                    return
                 with self._lock:
                     if (self.job is j and j.preparation_stage_token is token and j.kind == 'prepare'
                             and j.reservation_id and not j.panel_test and not j.cancelled.is_set()
                             and j.state == 'running' and not j.reconnect_session and not j.activation_session):
-                        allowed = ('device_validated', 'session_created', 'network_firewall',
+                        allowed = ('device_validated', 'session_created',
                                    'console_join', 'control_ack', 'media_video')
-                        j.preparation_stage = stage if isinstance(stage, str) and stage in allowed else None
+                        if isinstance(stage, str) and stage in allowed:
+                            j.preparation_stage = stage
             self.link.preparation_progress = record
         if psn and hasattr(self.link, 'set_attempt'):
             self.link.set_attempt(attempt)
