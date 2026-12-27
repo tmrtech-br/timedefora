@@ -174,6 +174,18 @@ def issue(conn, user_id, reservation_id, attempt_id=None):
 def validate(conn, user_id, reservation_id, token):
     if not isinstance(token, str) or not 32 <= len(token) <= 128:
         raise Denied('Spectator unavailable')
+    grant = _current_grant(conn, user_id, reservation_id, sha256(token.encode()).hexdigest())
+    if not grant:
+        raise Denied('Spectator unavailable')
+    return grant
+
+
+def watching(conn, user_id, reservation_id):
+    """Há concessão viva que a revalidação aceita? Só para a visão da sala; não autoriza mídia."""
+    return _current_grant(conn, user_id, reservation_id) is not None
+
+
+def _current_grant(conn, user_id, reservation_id, token_hash=None):
     # A remote DB previously cost 4-5 sequential round trips per validation,
     # twice per renew, consuming the agent's two-second lease. Resolve the same
     # authority in one statement, including current consent and locked settings.
@@ -188,7 +200,7 @@ def validate(conn, user_id, reservation_id, token):
           on g.console_id=e.console_id and g.physical_device_id=e.physical_device_id
           and g.session_id=e.session_id and g.media_generation=e.media_generation
         cross join config
-        where g.token_hash=%s and g.user_id=%s and g.reservation_id=%s
+        where g.token_hash=coalesce(%s,g.token_hash) and g.user_id=%s and g.reservation_id=%s
           and g.revoked_at is null and g.expires_at>clock_timestamp()
           and e.broadcast_allowed is true
           and coalesce(cfg->'spectator_mode_enabled','false'::jsonb)='true'::jsonb
@@ -202,10 +214,8 @@ def validate(conn, user_id, reservation_id, token):
                    from audit_logs a where a.source='app' and a.action='spectator.preference'
                      and a.table_name='reservations' and a.record_id=e.playing_reservation_id::text
                      and a.actor_user_id=e.playing_user_id order by a.id desc limit 1))''',
-        (reservation_id, user_id, sha256(token.encode()).hexdigest(), user_id, reservation_id)).fetchone()
-    if not grant or grant.get('broadcast_allowed') is not True:
-        raise Denied('Spectator unavailable')
-    return grant
+        (reservation_id, user_id, token_hash, user_id, reservation_id)).fetchone()
+    return grant if grant and grant.get('broadcast_allowed') is True else None
 
 
 def extend(conn, grant_id):

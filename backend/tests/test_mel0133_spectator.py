@@ -189,6 +189,53 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatc
     assert room.json()['spectator']['enabled'] is False
 
 
+def test_card581_waiting_room_keeps_existing_viewer_during_inert_preparation(world, freeze):
+    """A tela usa a regra do renew para quem já assiste e a de admissão para quem não assiste."""
+    apis, ids, users = [], [], []
+    for name in ('c581_player', 'c581_viewer', 'c581_next'):
+        user = make_user(name)
+        api = login(user)
+        response = reserve(api, world, 10)
+        assert response.status_code == 201, response.text
+        assert pay(api, response.json()['id']).status_code == 200
+        apis.append(api)
+        ids.append(response.json()['id'])
+        users.append(user)
+    playing_api, viewer_api = apis[0], apis[1]
+    viewer, queued, later = users[1]['id'], UUID(ids[1]), UUID(ids[2])
+    freeze(at(2, 8, 0))
+    joined = playing_api.post(f'/reservations/{ids[0]}/join', json={'input_device': 'gamepad'})
+    assert joined.status_code == 200, joined.text
+    sid = joined.json()['session_id']
+    with tx() as conn:
+        for key, value in (('spectator_mode_enabled', True), ('screen_guard_enabled', True),
+                           ('spectator_console_ids', [str(world['console']['id'])])):
+            conn.execute('''insert into global_settings(key,value) values (%s,%s)
+                on conflict(key) do update set value=excluded.value''', (key, Jsonb(value)))
+    from app.services.console_reconnect import apply_console_status
+    from app.core import timeutil
+    apply_console_status(UUID(sid), dict(session_id=sid, session_active=True, streaming=True,
+        media_readiness_v1=True, video_generation=0), timeutil.now())
+
+    def room():
+        response = viewer_api.get(f'/reservations/{queued}/waiting-room')
+        assert response.status_code == 200, response.text
+        spectator = response.json()['spectator']
+        return spectator['state'], spectator['enabled']
+
+    assert room() == ('available', True)
+    with tx() as conn:
+        token, grant = spectator_authority.issue(conn, viewer, queued)
+        conn.execute('insert into console_preparations(reservation_id,console_id) values (%s,%s)',
+                     (later, world['console']['id']))
+    assert room() == ('available', True)
+    with tx() as conn:
+        assert spectator_authority.validate(conn, viewer, queued, token)['id'] == grant['id']
+        spectator_authority.revoke(conn, viewer, queued)
+    # Sem concessão vale a admissão: o mesmo preparo inerte nega uma nova.
+    assert room() == ('unavailable', False)
+
+
 def test_only_superadmin_can_change_spectator_flag_and_allowlist():
     from conftest import admin_api
     admin,_=admin_api('spectator_admin',role='admin')
