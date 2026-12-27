@@ -42,15 +42,52 @@ def genre_slug(name: str) -> str:
     return re.sub(r'[^a-z0-9]+', '-', (name or '').strip().lower()).strip('-') or 'genero'
 
 
-def _translate_genre_list(values: Any) -> list[str] | None:
+def _translate_genre_list(
+    values: Any,
+    source_to_target: dict[str, str] | None = None,
+    target_by_lower: dict[str, str] | None = None,
+) -> list[str] | None:
+    """Traduz somente itens que efetivamente mudam/traduzem, usando o nome real de destino (M1)
+    e sem deduplicar nem tocar listas sem tradução (M2)."""
     if not isinstance(values, list):
         return None
-    translated = sorted({
-        translate_genre_pt_br(str(v))
-        for v in values
-        if isinstance(v, str) and v.strip() and translate_genre_pt_br(str(v))
-    })
-    return translated
+    src_map = source_to_target or {}
+    dst_lower_map = target_by_lower or {}
+
+    untouched: list[str] = []
+    translated_mapped: list[str] = []
+    any_changed = False
+
+    for item in values:
+        if not isinstance(item, str) or not item.strip():
+            continue
+        if item in src_map:
+            mapped = src_map[item]
+            if mapped != item:
+                any_changed = True
+                translated_mapped.append(mapped)
+            else:
+                untouched.append(item)
+            continue
+
+        translated = translate_genre_pt_br(item)
+        if translated and translated != item:
+            any_changed = True
+            mapped = dst_lower_map.get(translated.strip().lower(), translated)
+            translated_mapped.append(mapped)
+        else:
+            untouched.append(item)
+
+    if not any_changed:
+        return None
+
+    result = list(untouched)
+    present = set(untouched)
+    for mapped in translated_mapped:
+        if mapped and mapped not in present:
+            result.append(mapped)
+            present.add(mapped)
+    return sorted(result)
 
 
 def _find_target_genre(
@@ -90,11 +127,24 @@ def _plan_and_apply(conn: psycopg.Connection, *, apply: bool) -> dict[str, Any]:
     rows = conn.execute('select id::text as id, slug, name from genres order by created_at, id').fetchall()
     genres_by_id: dict[str, dict[str, Any]] = {r['id']: dict(r) for r in rows}
 
-    # Carrega contagem/links atuais apenas para cálculo preciso em dry-run (sem escritas).
+    # Carrega contagem/links atuais para cálculo preciso em dry-run e snapshot real de cada jogo.
     links_by_genre: dict[str, set[str]] = {}
     for link in conn.execute('select game_id::text as game_id, genre_id::text as genre_id from game_genres').fetchall():
         links_by_genre.setdefault(link['genre_id'], set()).add(link['game_id'])
 
+    original_names: dict[str, str] = {gid: str(r['name']) for gid, r in genres_by_id.items()}
+    game_genres_before: dict[str, list[str]] = {}
+    for gid, game_ids in links_by_genre.items():
+        if gid not in genres_by_id:
+            continue
+        gname = str(genres_by_id[gid]['name'])
+        for game_id in game_ids:
+            game_genres_before.setdefault(game_id, []).append(gname)
+    for gnames in game_genres_before.values():
+        gnames.sort()
+
+    changed_genre_ids: set[str] = set()
+    merged_into: dict[str, str] = {}
     genres_renamed = 0
     genres_merged = 0
     links_migrated = 0
@@ -128,6 +178,8 @@ def _plan_and_apply(conn: psycopg.Connection, *, apply: bool) -> dict[str, Any]:
             dst_games.update(src_games)
             links_by_genre.pop(source_id, None)
             genres_by_id.pop(source_id, None)
+            merged_into[source_id] = target_id
+            changed_genre_ids.add(source_id)
             genres_merged += 1
             links_migrated += moved_count
             actions.append({
@@ -145,6 +197,7 @@ def _plan_and_apply(conn: psycopg.Connection, *, apply: bool) -> dict[str, Any]:
                 )
             genres_by_id[source_id]['name'] = target_name
             genres_by_id[source_id]['slug'] = new_slug
+            changed_genre_ids.add(source_id)
             genres_renamed += 1
             actions.append({
                 'action': 'rename',
@@ -152,6 +205,36 @@ def _plan_and_apply(conn: psycopg.Connection, *, apply: bool) -> dict[str, Any]:
                 'to_name': target_name,
                 'slug': new_slug,
             })
+
+    source_to_target: dict[str, str] = {}
+    for orig_id in changed_genre_ids:
+        final_id = orig_id
+        seen_ids: set[str] = set()
+        while final_id in merged_into and final_id not in seen_ids:
+            seen_ids.add(final_id)
+            final_id = merged_into[final_id]
+        if final_id in genres_by_id:
+            source_to_target[original_names[orig_id]] = str(genres_by_id[final_id]['name'])
+
+    target_by_lower: dict[str, str] = {}
+    for row in rows:
+        gid = row['id']
+        if gid not in genres_by_id:
+            continue
+        final_name = str(genres_by_id[gid]['name'])
+        key = final_name.strip().lower()
+        if key and key not in target_by_lower:
+            target_by_lower[key] = final_name
+
+    game_genres_after: dict[str, list[str]] = {}
+    for gid, game_ids in links_by_genre.items():
+        if gid not in genres_by_id:
+            continue
+        gname = str(genres_by_id[gid]['name'])
+        for game_id in game_ids:
+            game_genres_after.setdefault(game_id, []).append(gname)
+    for gnames in game_genres_after.values():
+        gnames.sort()
 
     # Revisões pendentes de proprietários: preserva invariante `_owner_game_snapshot == before_data` (admin.py:350)
     revisions_updated = 0
@@ -164,8 +247,16 @@ def _plan_and_apply(conn: psycopg.Connection, *, apply: bool) -> dict[str, Any]:
     for rev in pending_revs:
         before_data = dict(rev['before_data']) if isinstance(rev['before_data'], dict) else {}
         after_data = dict(rev['after_data']) if isinstance(rev['after_data'], dict) else {}
-        new_before_genres = _translate_genre_list(before_data.get('genres'))
-        new_after_genres = _translate_genre_list(after_data.get('genres'))
+
+        orig_before_genres = before_data.get('genres')
+        snap_before = game_genres_before.get(rev['game_id'])
+        if isinstance(orig_before_genres, list) and snap_before is not None and orig_before_genres == snap_before:
+            snap_after = game_genres_after.get(rev['game_id'], [])
+            new_before_genres = snap_after if snap_after != orig_before_genres else None
+        else:
+            new_before_genres = _translate_genre_list(orig_before_genres, source_to_target, target_by_lower)
+
+        new_after_genres = _translate_genre_list(after_data.get('genres'), source_to_target, target_by_lower)
 
         before_changed = new_before_genres is not None and new_before_genres != before_data.get('genres')
         after_changed = new_after_genres is not None and new_after_genres != after_data.get('genres')

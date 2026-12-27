@@ -193,3 +193,191 @@ def test_backfill_updates_pending_owner_game_revisions_preserving_approval_invar
     assert again['revisions_updated'] == 0
     assert again['genres_renamed'] == 0
     assert again['genres_merged'] == 0
+
+
+def _setup_owner_game_for_revision(world, *, username: str, slug: str | None = None, title: str | None = None):
+    """Prepara console aprovado, taxa e jogo publicado de um proprietário para testar revisões."""
+    owner_cli, owner_user = _owner(username)
+    admin_cli, _ = admin_api(f'admin_{username}')
+    cid = world['console']['id']
+    with tx() as conn:
+        conn.execute(
+            "update consoles set owner_user_id=%s, owner_review_status='approved', owner_approved_at=%s where id=%s",
+            (owner_user['id'], timeutil.now(), cid),
+        )
+        if slug is None:
+            gid = world['game']['id']
+            game_slug = world['game']['slug']
+            game_title = world['game']['title']
+            conn.execute('update games set created_by=%s where id=%s', (owner_user['id'], gid))
+        else:
+            game = _insert_game(conn, slug, title or slug, status='published', created_by=owner_user['id'])
+            gid = game['id']
+            game_slug = game['slug']
+            game_title = game['title']
+            conn.execute(
+                'insert into game_platforms(game_id, platform_id) values (%s, %s) on conflict do nothing',
+                (gid, world['console']['platform_id']),
+            )
+        conn.execute(
+            '''insert into owner_console_rates(console_id, min_minutes, max_minutes, rate_unit, rate_cents)
+               values (%s, 10, 120, 'minute', 100) on conflict do nothing''',
+            (cid,),
+        )
+    return owner_cli, admin_cli, cid, gid, game_slug, game_title
+
+
+def test_backfill_m1_merge_target_different_case_preserves_revision_invariant(world):
+    """M1: quando destino do merge existe com outra caixa (ex.: `tiro` + `Shooter`),
+    `before_data`/`after_data` devem usar o nome final real do gênero no banco para manter admin.py:350."""
+    from scripts.backfill_genres_pt_br import run_backfill
+
+    owner_cli, admin_cli, cid, gid_only_shooter, slug_a, title_a = _setup_owner_game_for_revision(
+        world, username='dono_m1'
+    )
+    with tx() as conn:
+        conn.execute('delete from game_genres')
+        conn.execute('delete from genres')
+        g_tiro_lower = _upsert_genre(conn, 'tiro', 'tiro')
+        g_shooter = _upsert_genre(conn, 'shooter', 'Shooter')
+        g_aventura = _upsert_genre(conn, 'aventura', 'Aventura')
+        # Jogo 1: só `Shooter` (enquanto `tiro` já existe em `genres`)
+        conn.execute('delete from game_genres where game_id=%s', (gid_only_shooter,))
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid_only_shooter, g_shooter['id']))
+
+        # Jogo 2: tem BOTH `Shooter` e `tiro` (colidem no mesmo gênero após merge)
+        owner_id = one(conn, 'select owner_user_id from consoles where id=%s', (cid,))['owner_user_id']
+        game_b = _insert_game(conn, 'jogo-m1-colisao', 'Jogo M1 Colisão', status='published', created_by=owner_id)
+        gid_both = game_b['id']
+        conn.execute(
+            'insert into game_platforms(game_id, platform_id) values (%s, %s)',
+            (gid_both, world['console']['platform_id']),
+        )
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid_both, g_shooter['id']))
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid_both, g_tiro_lower['id']))
+        _ = g_aventura
+
+    patch_a = owner_cli.patch(
+        f'/owner/consoles/{cid}/game-drafts/{gid_only_shooter}',
+        json={
+            'title': title_a,
+            'slug': slug_a,
+            'description': 'Descrição revisada M1-A.',
+            'genres': ['Shooter', 'Adventure'],
+        },
+    )
+    assert patch_a.status_code == 200, patch_a.text
+    rev_a = patch_a.json()['revision_id']
+
+    patch_b = owner_cli.patch(
+        f'/owner/consoles/{cid}/game-drafts/{gid_both}',
+        json={
+            'title': 'Jogo M1 Colisão',
+            'slug': 'jogo-m1-colisao',
+            'description': 'Descrição revisada M1-B.',
+        },
+    )
+    assert patch_b.status_code == 200, patch_b.text
+    rev_b = patch_b.json()['revision_id']
+
+    dsn = os.environ['DATABASE_URL']
+    dry = run_backfill(dsn, apply=False)
+    assert dry['revisions_updated'] == 2
+
+    applied = run_backfill(dsn, apply=True)
+    assert applied['revisions_updated'] == 2
+
+    with tx() as conn:
+        row_a = one(conn, 'select before_data, after_data from owner_game_revisions where game_id=%s', (gid_only_shooter,))
+        row_b = one(conn, 'select before_data, after_data from owner_game_revisions where game_id=%s', (gid_both,))
+        assert row_a['before_data']['genres'] == ['tiro']
+        assert row_a['after_data']['genres'] == ['Aventura', 'tiro']
+        assert row_b['before_data']['genres'] == ['tiro']
+        assert row_b['after_data']['genres'] == ['tiro']
+
+    dec_a = admin_cli.post(
+        f'/admin/owner-reviews/game-changes/{gid_only_shooter}/decision',
+        json={'revision_id': rev_a, 'approve': True, 'notes': ''},
+    )
+    assert dec_a.status_code == 200, dec_a.text
+
+    dec_b = admin_cli.post(
+        f'/admin/owner-reviews/game-changes/{gid_both}/decision',
+        json={'revision_id': rev_b, 'approve': True, 'notes': ''},
+    )
+    assert dec_b.status_code == 200, dec_b.text
+
+
+def test_backfill_m2_duplicate_pt_br_genre_names_not_broken_in_revisions(world):
+    """M2: revisão sem nada em inglês não deve ser alterada nem deduplicada (mesmo com duas linhas `Ação`),
+    e revisão com `Ação` duplicado + inglês deve manter a multiplicidade do snapshot."""
+    from scripts.backfill_genres_pt_br import run_backfill
+
+    owner_cli, admin_cli, cid, gid_pure_pt, slug_a, title_a = _setup_owner_game_for_revision(
+        world, username='dono_m2'
+    )
+    with tx() as conn:
+        conn.execute('delete from game_genres')
+        conn.execute('delete from genres')
+        g_acao_admin = _upsert_genre(conn, 'a-o', 'Ação')
+        g_acao_seed = _upsert_genre(conn, 'ação', 'Ação')
+        g_shooter = _upsert_genre(conn, 'shooter', 'Shooter')
+
+        # Jogo 1: só duas linhas `Ação` (nada em inglês)
+        conn.execute('delete from game_genres where game_id=%s', (gid_pure_pt,))
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid_pure_pt, g_acao_admin['id']))
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid_pure_pt, g_acao_seed['id']))
+
+        # Jogo 2: duas linhas `Ação` + `Shooter` (em inglês)
+        owner_id = one(conn, 'select owner_user_id from consoles where id=%s', (cid,))['owner_user_id']
+        game_b = _insert_game(conn, 'jogo-m2-misto', 'Jogo M2 Misto', status='published', created_by=owner_id)
+        gid_mixed = game_b['id']
+        conn.execute(
+            'insert into game_platforms(game_id, platform_id) values (%s, %s)',
+            (gid_mixed, world['console']['platform_id']),
+        )
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid_mixed, g_acao_admin['id']))
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid_mixed, g_acao_seed['id']))
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid_mixed, g_shooter['id']))
+
+    patch_pure = owner_cli.patch(
+        f'/owner/consoles/{cid}/game-drafts/{gid_pure_pt}',
+        json={'title': title_a, 'slug': slug_a, 'description': 'Nova descrição sem mexer em gêneros.'},
+    )
+    assert patch_pure.status_code == 200, patch_pure.text
+    rev_pure = patch_pure.json()['revision_id']
+
+    patch_mixed = owner_cli.patch(
+        f'/owner/consoles/{cid}/game-drafts/{gid_mixed}',
+        json={'title': 'Jogo M2 Misto', 'slug': 'jogo-m2-misto', 'description': 'Nova descrição mista.'},
+    )
+    assert patch_mixed.status_code == 200, patch_mixed.text
+    rev_mixed = patch_mixed.json()['revision_id']
+
+    dsn = os.environ['DATABASE_URL']
+    dry = run_backfill(dsn, apply=False)
+    # Apenas a revisão do jogo misto muda; a revisão puramente em pt-BR não é tocada!
+    assert dry['revisions_updated'] == 1
+
+    applied = run_backfill(dsn, apply=True)
+    assert applied['revisions_updated'] == 1
+
+    with tx() as conn:
+        row_pure = one(conn, 'select before_data, after_data from owner_game_revisions where game_id=%s', (gid_pure_pt,))
+        row_mixed = one(conn, 'select before_data, after_data from owner_game_revisions where game_id=%s', (gid_mixed,))
+        assert row_pure['before_data']['genres'] == ['Ação', 'Ação']
+        assert row_pure['after_data']['genres'] == ['Ação', 'Ação']
+        assert row_mixed['before_data']['genres'] == ['Ação', 'Ação', 'Tiro']
+        assert row_mixed['after_data']['genres'] == ['Ação', 'Ação', 'Tiro']
+
+    dec_pure = admin_cli.post(
+        f'/admin/owner-reviews/game-changes/{gid_pure_pt}/decision',
+        json={'revision_id': rev_pure, 'approve': True, 'notes': ''},
+    )
+    assert dec_pure.status_code == 200, dec_pure.text
+
+    dec_mixed = admin_cli.post(
+        f'/admin/owner-reviews/game-changes/{gid_mixed}/decision',
+        json={'revision_id': rev_mixed, 'approve': True, 'notes': ''},
+    )
+    assert dec_mixed.status_code == 200, dec_mixed.text
