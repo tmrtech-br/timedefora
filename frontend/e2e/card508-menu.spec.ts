@@ -58,7 +58,11 @@ test('Card 508: visitante continua sem os itens de conta', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/como-funciona');
   await expect(page.locator('#player-sidebar').getByRole('link', { name: 'Teclado e mouse' })).toBeVisible();
-  expect(await groups(page)).toEqual([MAIN, ['Perfil'], SETTINGS]);
+  expect(await groups(page)).toEqual([
+    ['Catálogo', 'Minhas filas, requer login', 'Sessões, requer login'],
+    ['Perfil, requer login'],
+    ['Configurações, requer login', 'Teclado e mouse, requer login'],
+  ]);
   await shot(page, 'visitante-1440');
 });
 

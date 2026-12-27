@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock3, Gamepad2, ListOrdered, Pause, Play, Radio } from 'lucide-react';
 import { get } from '@/lib/api';
-import { minutesLabel, moneyShort } from '@/lib/format';
+import { minutesLabel, moneyShort, moneyWithCents } from '@/lib/format';
 import type { GameCard as G } from '@/lib/types';
 
 type Package = { minutes: number; price_cents: number };
@@ -87,6 +87,11 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
   }, [needsDetail, game?.slug]);
 
   const packages = game ? game.packages ?? details[game.slug]?.packages : undefined;
+  const hasPackages = Boolean(packages && packages.length > 0);
+  const perMinutePrice = !hasPackages && packages && game?.price_per_minute_cents != null
+    ? `${moneyWithCents(game.price_per_minute_cents)}/min`
+    : null;
+  const showPriceSection = !packages || hasPackages || perMinutePrice !== null;
   // Card 500 (C9): o botao so existe com transmissao no ar.
   const live = streams && !!game && details[game.slug]?.public_stream?.status === 'live';
   const online = !!game && ['available', 'in_use', 'queue_open'].includes(game.status);
@@ -147,12 +152,12 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
       </div>
       {game && (
         <aside className="hero-panel" aria-label="Pacotes e disponibilidade">
-          {packages?.slice(0, 3).map((p) => (
+          {hasPackages && packages!.slice(0, 3).map((p) => (
             <div className="price-line" key={p.minutes}><Clock3 aria-hidden /><span>{p.minutes} min — {moneyShort(p.price_cents)}</span></div>
           ))}
           {!packages && <div className="muted-line">Consultando preços…</div>}
-          {packages && !packages.length && <div className="muted-line">Pacotes ainda não configurados</div>}
-          <hr />
+          {perMinutePrice && <div className="price-line"><Clock3 aria-hidden /><span>{perMinutePrice}</span></div>}
+          {showPriceSection && <hr />}
           {free ? <div className="console-ok"><Gamepad2 size={22} aria-hidden />Livre agora</div>
             : online || game.queue_size > 0 ? <>
               <div className="muted-line"><ListOrdered aria-hidden />Fila: <span className="hl">{game.queue_size} {game.queue_size === 1 ? 'jogador' : 'jogadores'}</span></div>

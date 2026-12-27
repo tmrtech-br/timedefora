@@ -9,7 +9,7 @@ const VIEWPORTS = [
 const featured = (i: number) => ({
   id: `g-${i}`, slug: i ? `jogo-${i}` : 'rocket-league', title: i ? `Jogo ${i}` : 'Rocket League',
   cover_url: null, banner_url: '/logo.png', platforms: [], genres: [], is_demo: false, status: 'available',
-  status_label: 'Disponível', queue_size: 0, estimated_wait_minutes: null, starting_price_cents: 1000,
+  status_label: 'Disponível', queue_size: 0, estimated_wait_minutes: null, starting_price_cents: 1000, price_per_minute_cents: 100,
   short_description: 'Futebol sobre rodas: acelere, marque gols incríveis e domine a arena!',
 });
 
@@ -86,7 +86,7 @@ test.describe('Card 540: polimento visual do site público', () => {
 
   test('844x390: a arte fica escurecida atrás do painel de pacotes do hero', async ({ page }) => {
     await open(page, 844, 390, '/');
-    await expect(page.getByText('Pacotes ainda não configurados')).toBeVisible();
+    await expect(page.locator('.hero-panel .price-line')).toContainText(/R\$\s*1,00\/min/);
     // Menor opacidade do véu entre a borda esquerda do painel e o fim do hero.
     const alpha = await page.evaluate(() => {
       const art = document.querySelector('.hero-art.on') ?? document.querySelector('.hero-art')!;
