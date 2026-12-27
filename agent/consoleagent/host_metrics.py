@@ -3,7 +3,11 @@
 ``nvenc_used``/``nvenc_total`` são os pontos reservados por este processo (n12_slots), não o uso
 medido da placa: NVENC usado por outros programas não aparece.
 """
+import logging
+
 from .n12_slots import NVENC_SLOTS
+
+log = logging.getLogger('consoleagent.host_metrics')
 
 try:
     import psutil
@@ -21,11 +25,14 @@ class Collector:
     def __call__(self) -> dict:
         metrics = {}
         if psutil is not None:
-            cpu = psutil.cpu_percent(interval=None)  # média desde o heartbeat anterior
-            if self._cpu_primed:
-                metrics['cpu_pct'] = cpu
-            self._cpu_primed = True
-            metrics['ram_pct'] = psutil.virtual_memory().percent
+            try:  # falha do psutil não descarta NVENC e sessões
+                cpu = psutil.cpu_percent(interval=None)  # média desde o heartbeat anterior
+                if self._cpu_primed:
+                    metrics['cpu_pct'] = cpu
+                self._cpu_primed = True
+                metrics['ram_pct'] = psutil.virtual_memory().percent
+            except Exception as error:  # noqa: BLE001
+                log.debug('CPU/RAM indisponíveis (%s).', type(error).__name__)
         metrics['nvenc_used'] = NVENC_SLOTS.used()
         metrics['nvenc_total'] = NVENC_SLOTS.capacity
         # Um mesmo console tem vários apelidos em runtimes: conta por sessão.

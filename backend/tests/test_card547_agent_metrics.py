@@ -91,3 +91,36 @@ def test_sem_a_migracao_o_heartbeat_continua_respondendo(freeze):
     finally:
         with tx() as conn:
             conn.execute('alter table agent_metric_samples_ausente rename to agent_metric_samples')
+
+
+def test_tabela_nova_tem_rls_sem_politica_nem_acesso_do_navegador():
+    with tx() as conn:
+        table = conn.execute("""select relrowsecurity from pg_class
+                                where oid = 'public.agent_metric_samples'::regclass""").fetchone()
+        policies = conn.execute("select 1 from pg_policies where tablename='agent_metric_samples'").fetchall()
+        grants = conn.execute("""select grantee from information_schema.role_table_grants
+                                 where table_name='agent_metric_samples'
+                                 and grantee in ('PUBLIC','anon','authenticated')""").fetchall()
+    assert table['relrowsecurity'] and policies == [] and grants == []
+
+
+def test_tentativa_de_gravar_so_uma_vez_por_minuto_mesmo_com_falha(freeze, monkeypatch):
+    from app.services import agent_metrics
+
+    calls = []
+
+    def broken(*args):
+        calls.append(args)
+        raise RuntimeError('banco indisponível')
+
+    monkeypatch.setattr(agent_metrics, 'record', broken)
+    freeze(at(1, 10))
+    api, _ = admin_api()
+    token = agent(api)['agent_token']
+    beat(api, token, {'metrics': METRICS})
+    freeze(at(1, 10) + timedelta(seconds=30))
+    beat(api, token, {'metrics': METRICS})
+    assert len(calls) == 1
+    freeze(at(1, 10, 1))
+    beat(api, token, {'metrics': METRICS})
+    assert len(calls) == 2

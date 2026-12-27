@@ -1548,7 +1548,7 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
                          f"values (%s,%s,%s{', %s' * len(vals)})", (owned['console_id'], ag['id'], status, *vals.values()))
             conn.execute('update console_connection_configs set last_check_at=%s where console_id=%s', (n, owned['console_id']))
     values = agent_metrics.clean(body.metrics)
-    if values:
+    if values and agent_metrics.due(ag['id'], n):
         # Transação separada: falha nas métricas (ex.: migração ainda não aplicada) não desfaz o heartbeat.
         try:
             with tx(heartbeat=True) as conn:

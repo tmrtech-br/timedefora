@@ -17,6 +17,19 @@ FIELDS = {
 }
 
 
+# Último minuto tentado por agente neste processo: poupa uma transação (e um aviso) por heartbeat.
+_last_minute: dict = {}
+
+
+def due(agent_id, now) -> bool:
+    """Uma tentativa por minuto por agente, mesmo que ela falhe. O banco garante o resto."""
+    minute = now.replace(second=0, microsecond=0)
+    if _last_minute.get(agent_id) == minute:
+        return False
+    _last_minute[agent_id] = minute
+    return True
+
+
 def clean(raw) -> dict:
     if not isinstance(raw, dict):
         return {}

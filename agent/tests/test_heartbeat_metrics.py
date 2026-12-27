@@ -71,3 +71,28 @@ def test_coletor_funciona_com_o_estado_do_servidor_real(monkeypatch):
     cfg = AgentConfig('http://api.invalid', 'token-teste', 'comando-teste')
     collected = host_metrics.Collector(create_app(cfg).state)()
     assert collected['sessions'] == 0 and collected['nvenc_total'] >= 1 and 'loop_stalls' not in collected
+
+
+def test_falha_do_psutil_nao_descarta_nvenc_e_sessoes(monkeypatch):
+    def broken(**_):
+        raise OSError('contador indisponível')
+
+    monkeypatch.setattr(host_metrics, 'psutil', SimpleNamespace(cpu_percent=broken))
+    monkeypatch.setattr(host_metrics, 'NVENC_SLOTS', NvencSlots(capacity=4))
+    collected = host_metrics.Collector(SimpleNamespace(runtimes={}))()
+    assert collected == {'nvenc_used': 0, 'nvenc_total': 4, 'sessions': 0}
+
+
+def test_thread_do_heartbeat_repassa_o_coletor(monkeypatch):
+    seen = []
+    hb = heartbeat.Heartbeat(AgentConfig('http://api.invalid', 'token-teste', 'comando-teste'))
+    hb.metrics = lambda: {'sessions': 1}
+
+    def fake_send(cfg, client, metrics):
+        seen.append(metrics)
+        hb.stop()
+        return True, 'ok'
+
+    monkeypatch.setattr(heartbeat, 'send_once', fake_send)
+    hb.run()
+    assert seen == [hb.metrics]
