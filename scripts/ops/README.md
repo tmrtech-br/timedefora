@@ -117,9 +117,8 @@ Saída 0: reiniciado e respondendo; 1: recusado ou falhou; 2: vigia parado.
 1. Fazer backup de `Iniciar-Tudo.ps1` em `%LOCALAPPDATA%\Timedefora`.
 2. Copiar para lá **somente** `Iniciar-Tudo.ps1`, `Servicos.ps1`,
    `Vigia-Reinicio.ps1` e `Pedir-Reinicio.ps1`.
-3. **Não copiar `Iniciar-Api.ps1`.** O instalado tem ajustes que o repositório
-   não tem (limites do pool do banco, `TURN_CREDENTIAL_TTL_S` e subida pelo
-   `uvicorn_egress.py`). Este pacote não precisa mudá-lo, nem ao
+3. **Não copiar `Iniciar-Api.ps1`.** O instalado contém mecanismo de pagamento não versionado.
+   Este pacote não precisa mudá-lo, nem ao
    `Api-Supervisor.ps1`. Antes de copiar o `Iniciar-Tudo.ps1`, comparar com o
    instalado, que pode ter mudado.
 4. Reiniciar o computador numa janela sem sessões. Os processos atuais são da
@@ -130,3 +129,21 @@ Saída 0: reiniciado e respondendo; 1: recusado ou falhou; 2: vigia parado.
 Rollback: restaurar o `Iniciar-Tudo.ps1` do backup, apagar os três arquivos
 novos e reiniciar o computador.
 
+
+## Sincronização do inicializador (card 546)
+
+O repositório deve acompanhar o inicializador instalado. Antes de qualquer cópia
+para produção, comparar os arquivos em leitura e revisar as diferenças sem
+exibir valores sensíveis. O comando abaixo mostra apenas se são idênticos:
+
+```powershell
+(Get-FileHash scripts/ops/Iniciar-Api.ps1).Hash -eq (Get-FileHash "$env:LOCALAPPDATA/Timedefora/Iniciar-Api.ps1").Hash
+```
+
+A comparação de hash não identifica trechos e não autoriza instalação. O
+instalado também carrega `PAYMENT_SECRETS_KEYS` de fonte protegida; esse
+mecanismo não integra este repositório. O provedor permanece simulado no script.
+Os parâmetros de pool e TTL refletem o instalado na comparação do card 546;
+alterações operacionais no ambiente instalado dependem de aprovação do dono.
+O inicializador de métricas usa `uvicorn` e logging da biblioteca padrão; falhas
+na criação do arquivo de log impedem a inicialização, sem fallback silencioso.

@@ -108,6 +108,13 @@ if (Test-Path -LiteralPath $delKeyPath) {
     $env:DELETION_EMAIL_HMAC_VERSION = 'v1'
     Remove-Variable delKey, delKeyPlain
 }
+$env:DB_POOL_MAX_SIZE = '10'
+$env:DB_HEARTBEAT_POOL_MAX_SIZE = '1'
+$env:DB_POOL_HTTP_503 = 'true'
+$env:DB_POOL_TIMEOUT = '5'
+$env:DB_POOL_METRICS = 'true'
+$env:DB_EGRESS_METRICS = 'true'
+$env:TURN_CREDENTIAL_TTL_S = '1800'
 $env:PAYMENT_PROVIDER = 'simulated'
 $env:MEDIA_DIR = Join-Path $PSScriptRoot 'media'
     # Com -Watch, tenta de novo se a rede ainda nao estiver pronta (boot), em vez de encerrar sem vigia.
@@ -120,7 +127,7 @@ $env:MEDIA_DIR = Join-Path $PSScriptRoot 'media'
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao consultar as migracoes.' }
 
     } -StartChild {
-        Start-Process -FilePath $python -ArgumentList '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8000', '--workers', '1' -WorkingDirectory $BackendDirectory -NoNewWindow -PassThru
+        Start-Process -FilePath $python -ArgumentList (Join-Path $PSScriptRoot 'uvicorn_egress.py') -WorkingDirectory $BackendDirectory -NoNewWindow -PassThru
     }
 } finally {
     Remove-Item Env:SMTP_PASSWORD, Env:GOOGLE_CLIENT_SECRET -ErrorAction SilentlyContinue
