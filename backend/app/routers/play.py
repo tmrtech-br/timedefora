@@ -574,6 +574,9 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
             v['preparation'].update(status='blocked', retry_at=paused_until.isoformat(),
                                     # MEL-0070: a pausa vai além do fim da reserva; o jogador não perde tempo.
                                     ends_before_release=paused_until >= r['ends_at'])
+        elif not ready and r['status'] == 'confirmed' and prep and prep['status'] == 'pending' and preparation._console_busy(conn, r):
+            # Consulta somente leitura: uma escrita em console_preparations revoga espectadores.
+            v['preparation']['issue'] = preparation.public_issue('pending', preparation.CONSOLE_BUSY_MESSAGE)
         v['console_ready'] = ready
         # BUG-0104: o join soma o tempo extra ao fim; a contagem antes de entrar já mostra o fim definitivo.
         v['contract_ends_at'] = (min(r['ends_at'] + scheduling.join_bonus(get_settings(conn)), r['blocked_until'])

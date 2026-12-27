@@ -45,15 +45,26 @@ def public_issue(status: str, message: str | None) -> str | None:
     """Avisa falhas transitórias conhecidas sem divulgar detalhes internos."""
     if status != 'pending':
         return None
-    text = (message or '').casefold()
+    # O histórico é diagnóstico; não deve substituir a etapa da tentativa atual.
+    text = (message or '').casefold().split('última falha:', 1)[0]
     if CONSOLE_BUSY_MESSAGE.casefold() in text:
+        return 'O console está ocupado. Vamos tentar novamente.'
+    if ('há outro trabalho em andamento neste console' in text
+            or 'ainda está ocupado liberando a sessão' in text
+            or any(f'o {name} ainda não liberou a sessão' in text for name in ('ps4', 'ps5', 'console'))):
         return 'O console está ocupado. Vamos tentar novamente.'
     if 'o console pode estar ocupado ou houve uma falha de conexão' in text:
         return 'O console não respondeu ou está ocupado. Vamos tentar novamente.'
     if 'o console demorou para responder' in text:
-        return 'O console não respondeu. Vamos tentar novamente.'
+        return 'O serviço que controla o console demorou a responder. Vamos tentar novamente.'
     if 'não foi possível falar com o computador que controla o console' in text:
         return 'Não foi possível conectar ao serviço que controla o console. Vamos tentar novamente.'
+    if 'prazo total de conexão psn esgotado' in text:
+        return 'A conexão com o console demorou demais. Vamos tentar novamente.'
+    if 'console não respondeu em ' in text or 'console não ligou após o comando de acordar' in text:
+        return 'O console não respondeu. Vamos tentar novamente.'
+    if 'inconclusivo: sem quadro atual do console' in text:
+        return 'Não foi possível confirmar a imagem do console. Vamos tentar novamente.'
     return None
 
 
@@ -104,6 +115,10 @@ def public_message(message: str | None, *, retry_at: datetime | None = None) -> 
     text = (message or '').casefold()
     if not text:
         return ''
+    if CONSOLE_BUSY_MESSAGE.casefold() in text:
+        return ('O prazo para preparar o console terminou. A equipe foi avisada.'
+                if text.startswith('prazo de preparação esgotado')
+                else 'O console está ocupado. Vamos tentar novamente.')
     if 'o console pode estar ocupado ou houve uma falha de conexão' in text:
         if text.startswith('prazo de preparação esgotado'):
             return 'O prazo para preparar o console terminou. A equipe foi avisada.'
@@ -116,11 +131,15 @@ def public_message(message: str | None, *, retry_at: datetime | None = None) -> 
         return 'Não foi possível confirmar o perfil do console. A equipe precisa verificar.'
     if 'psn não encontrou' in text:
         return 'A PSN ainda não encontrou o console. A equipe precisa verificar a conexão.'
-    if 'ocupado' in text or 'limpeza confirmada' in text:
+    if CLEANUP_BLOCKED.casefold() in text or 'limpeza confirmada' in text:
         if 'prazo' in text or 'esgotado' in text:
             return ('O preparo foi bloqueado pela limpeza pendente de uma operação anterior no console. '
                     'Seu tempo não foi consumido. A equipe foi avisada.')
         return 'Aguardando a limpeza segura da tentativa anterior no console.'
+    if 'ocupado' in text:
+        return ('O prazo para preparar o console terminou. A equipe foi avisada.'
+                if 'prazo' in text or 'esgotado' in text
+                else 'O console está ocupado. Vamos tentar novamente.')
     if 'prazo' in text or 'esgotado' in text:
         return 'O prazo para preparar o console terminou. A equipe foi avisada.'
     if 'conectando' in text or 'aguardando a imagem' in text:
@@ -163,9 +182,8 @@ def _record_cleanup_blocked(conn, r: dict, p: dict, n) -> None:
 
 def _timeout_message(p: dict) -> str:
     message = 'Prazo de preparação esgotado antes de o console ficar pronto.'
-    if not int(p.get('attempts') or 0) and p['last_message'] != CLEANUP_BLOCKED:
-        message += (' Nenhuma tentativa de preparo chegou ao agente: API, banco, rede do PC do host ou agente '
-                    'indisponíveis no período.')
+    if not int(p.get('attempts') or 0) and p['last_message'] not in (CLEANUP_BLOCKED, CONSOLE_BUSY_MESSAGE):
+        message += ' Nenhuma tentativa de preparo chegou ao agente no período.'
     return f"{message} Último andamento: {p['last_message']}" if p['last_message'] else message
 
 
@@ -271,8 +289,6 @@ def _claim(conn, reservation_id, n):
         return 'failed'
     if _console_busy(conn, r):
         log.info('preparo aguardando: reserva %s, console ocupado por outra sessão', r['code'])
-        if not cloud_pause_until(p, n):
-            conn.execute('update console_preparations set last_message=%s where id=%s', (CONSOLE_BUSY_MESSAGE, p['id']))
         return 'pending'
     # Old failed attempts must also stop blocking SQL guards and other readers.
     # Cloud suspension is persisted in the same field and must survive failure.
@@ -319,10 +335,10 @@ def _claim(conn, reservation_id, n):
     attempt_seconds = max(90.0, 8 * float(timeout) + 10)
     attempt = conn.execute("""
         update console_preparations set attempts=attempts+1,
-            last_message=case when last_message like %s or last_message in (%s, %s) then '' else last_message end,
+            last_message=case when last_message like %s or last_message=%s then '' else last_message end,
             attempt_until=clock_timestamp() + make_interval(secs=>%s)
         where id=%s returning attempts
-    """, (CLOUD_PAUSED + '%', CLEANUP_BLOCKED, CONSOLE_BUSY_MESSAGE, attempt_seconds, p['id'])).fetchone()['attempts']
+    """, (CLOUD_PAUSED + '%', CLEANUP_BLOCKED, attempt_seconds, p['id'])).fetchone()['attempts']
     if attempt == 1:
         agent_audit.record(conn, 'agent.prepare.requested', 'console_preparations', p['id'],
                            console_id=r['console_id'], slug=game.get('slug'), reservation_id=r['id'], once=True)

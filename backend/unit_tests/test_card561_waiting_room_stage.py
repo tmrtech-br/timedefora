@@ -67,12 +67,14 @@ def test_unavailable_agent_does_not_change_waiting_room(monkeypatch):
 
 
 def test_waiting_room_rejects_other_owner_before_querying_agent(monkeypatch):
+    from app.services import preparation
     @contextmanager
     def tx():
         yield object()
     monkeypatch.setattr(play, 'tx', tx)
     monkeypatch.setattr(play, 'one', lambda *args: {'user_id': 'owner'})
     monkeypatch.setattr(play, '_waiting_room_stage', lambda *args: pytest.fail('consulta não autorizada'))
+    monkeypatch.setattr(preparation, '_console_busy', lambda *args: pytest.fail('consulta não autorizada'))
     with pytest.raises(Exception) as error:
         play.waiting_room('reservation', None, SimpleNamespace(user_id='other'))
     assert getattr(error.value, 'status', None) == 404
@@ -433,7 +435,8 @@ def test_slow_poll_runs_after_refresh_and_does_not_block_caller(monkeypatch):
     assert not worker.is_alive()
 
 
-def test_waiting_room_returns_and_schedules_refresh_before_poll(monkeypatch):
+@pytest.mark.parametrize('busy', [False, True])
+def test_waiting_room_returns_and_schedules_refresh_before_poll(monkeypatch, busy):
     from fastapi import BackgroundTasks
     from app.services import consoles, preparation
     now = datetime(2026, 12, 3, 18, tzinfo=timezone.utc)
@@ -458,9 +461,11 @@ def test_waiting_room_returns_and_schedules_refresh_before_poll(monkeypatch):
     ref = SimpleNamespace(console_id='c', method='x', settings={}, platform_code='PS4')
     monkeypatch.setattr(consoles, 'console_ref', lambda *a: ref)
     monkeypatch.setattr(preparation, 'deadline', lambda *a: now + timedelta(minutes=3))
+    monkeypatch.setattr(preparation, '_console_busy', lambda *a: busy)
     monkeypatch.setattr(play, '_waiting_room_stage', lambda *a: pytest.fail('rede antes da resposta'))
     background = BackgroundTasks()
     result = play.waiting_room('r', background, SimpleNamespace(user_id='u'))
+    assert result['preparation']['issue'] == ('O console está ocupado. Vamos tentar novamente.' if busy else None)
     assert 'stage' not in result['preparation']
     assert background.tasks[0].func is preparation.refresh_due
     assert background.tasks[1].func is play._refresh_waiting_room_stage
