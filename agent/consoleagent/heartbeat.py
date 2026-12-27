@@ -13,11 +13,23 @@ from .console_ui import format_connection_state, format_error
 log = logging.getLogger('consoleagent.heartbeat')
 
 
-def send_once(cfg: AgentConfig, client: httpx.Client | None = None) -> tuple[bool, str]:
+def _payload(metrics) -> dict:
+    body = {'agent_version': VERSION, 'consoles': []}
+    if metrics is not None:
+        try:
+            collected = metrics()
+            if collected:
+                body['metrics'] = collected
+        except Exception as error:  # noqa: BLE001 - métrica nunca derruba o heartbeat
+            log.debug('Métricas indisponíveis (%s).', type(error).__name__)
+    return body
+
+
+def send_once(cfg: AgentConfig, client: httpx.Client | None = None, metrics=None) -> tuple[bool, str]:
     own = client is None
     client = client or httpx.Client(timeout=10)
     try:
-        r = client.post(f'{cfg.api_url}/agents/heartbeat', json={'agent_version': VERSION, 'consoles': []},
+        r = client.post(f'{cfg.api_url}/agents/heartbeat', json=_payload(metrics),
                         headers={'Authorization': f'Bearer {cfg.agent_token}'})
         if r.status_code == 200:
             return True, 'ok'
@@ -39,11 +51,12 @@ class Heartbeat(threading.Thread):
         self.cfg = cfg
         self.stop_event = threading.Event()
         self.last_ok: bool | None = None
+        self.metrics = None  # definido depois que o servidor do agente existe
 
     def run(self) -> None:
         with httpx.Client(timeout=10) as client:
             while not self.stop_event.is_set():
-                ok, msg = send_once(self.cfg, client)
+                ok, msg = send_once(self.cfg, client, self.metrics)
                 if ok != self.last_ok:  # só registra mudanças, para não poluir o log
                     if ok:
                         log.info('%s', format_connection_state('online'))

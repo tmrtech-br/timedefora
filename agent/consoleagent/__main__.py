@@ -122,6 +122,7 @@ def _main() -> int:
     import uvicorn
 
     from .heartbeat import Heartbeat
+    from .host_metrics import Collector
     from .server import create_app
     from .ps5_disconnect import start_cleanup_worker
 
@@ -133,7 +134,9 @@ def _main() -> int:
     agent_log.info('ConsoleAgent %s em http://%s:%s · API %s · chiaki-ng %s', VERSION, cfg.listen_host, cfg.listen_port,
                    cfg.api_url, 'encontrado' if cfg.chiaki_found else 'não encontrado')
     try:
-        uvicorn.run(create_app(cfg), host=cfg.listen_host, port=int(cfg.listen_port), log_level='warning', log_config=None)
+        app = create_app(cfg)
+        hb.metrics = Collector(app.state)
+        uvicorn.run(app, host=cfg.listen_host, port=int(cfg.listen_port), log_level='warning', log_config=None)
     except Exception as e:  # noqa: BLE001 - traceback vai para o arquivo; tela mostra mensagem simples
         agent_log.error('%s', format_error(str(e)), exc_info=True)
         return 1

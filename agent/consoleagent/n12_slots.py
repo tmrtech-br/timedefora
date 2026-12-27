@@ -36,6 +36,10 @@ class NvencSlots:
             slot._released = True
             self._used -= slot._cost
 
+    @property
+    def capacity(self):
+        return self._capacity
+
     def has_free(self):
         with self._lock:
             return self._used < self._capacity
