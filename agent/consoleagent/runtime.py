@@ -1425,8 +1425,18 @@ class ConsoleRuntime:
             link.set_connect_deadline(connect_deadline)
         wait = float(cfg.stream_timeout_seconds) * (2 if psn else 1)
         why = ''
-        for attempt in range(1, attempts + 1):
-            j.step = 'conectando ao console' + (f' (tentativa {attempt} de {attempts})' if attempts > 1 else '')
+        join_timeouts = 0
+        deadline = (j.preparation_game.get('preparation_deadline')
+                    if j.kind == 'prepare' and j.reservation_id and not j.reconnect_session
+                    and not j.activation_session else None)
+        if not (isinstance(deadline, (int, float)) and not isinstance(deadline, bool) and math.isfinite(deadline)):
+            deadline = None
+        allow_timeout_retry = bool(psn and t.platform == 'PS5' and j.reservation_id and not j.panel_test
+                                   and deadline is not None)
+        for attempt in range(1, attempts + 1 + int(allow_timeout_retry)):
+            if deadline is not None and time.time() >= deadline:
+                raise Fail('O prazo de preparação terminou antes de uma nova tentativa.')
+            j.step = 'conectando ao console' + (f' (tentativa {attempt} de {max(attempt, attempts)})' if attempts > 1 else '')
             attempt_started = time.monotonic()
             if psn:
                 log.info('event=psn.tentativa tentativa=%d resultado=inicio', attempt)
@@ -1435,6 +1445,7 @@ class ConsoleRuntime:
                 if identity.enabled(t):
                     self._paired_identity = None
                 started = self._start_link(t, j, psn, attempt, attempts)
+                join_timeouts = 0
                 # Qualidade da conexão aberta, nunca a de um pedido recusado durante uma sessão.
                 link.video_fps = t.fps if link.kind != 'chiaki' else 30
                 # MEL-0135: o cadastro diz 30, mas o PS5 pode entregar 60 (chave ps5_psn_fps60_enabled);
@@ -1457,8 +1468,13 @@ class ConsoleRuntime:
                 # (console em repouso acorda durante a 1ª e quase sempre a perde).
                 refused = getattr(e, 'console_code', None)
                 self._mark_console_busy(refused)
+                join_timeout = (psn and t.platform == 'PS5' and not refused
+                                and getattr(e, 'stage', None) == 'console_join'
+                                and getattr(e, 'reason', None) == 'timeout')
+                join_timeouts = join_timeouts + 1 if join_timeout else 0
                 in_session = bool(j.reconnect_session or j.activation_session)
-                if (refused and not in_session) or not psn or attempt >= attempts or (not refused and not getattr(e, 'retryable', True)):
+                final_attempt = attempt >= attempts and not (allow_timeout_retry and attempt == attempts and join_timeouts >= 2)
+                if (refused and not in_session) or not psn or final_attempt or (not refused and not getattr(e, 'retryable', True)):
                     raise
                 why = str(e)
                 from remoteplay.psn.negotiation import REASONS, STAGE_LABELS
@@ -1482,6 +1498,14 @@ class ConsoleRuntime:
                 )
                 link.stop()
                 gap = PSN_RETRY_GAP_SECONDS * attempt
+                if (join_timeouts >= 2 and j.reservation_id and not j.panel_test
+                        and deadline is not None):
+                    # Reserva 60 s para uma tentativa de conexão e abertura do jogo.
+                    gap = min(CONSOLE_BUSY_COOLDOWN_SECONDS, max(0.0, deadline - time.time() - 60.0))
+                    j.step = 'aguardando nova tentativa de conexão'
+                    j.message = ('O console pode estar ocupado ou houve uma falha de conexão. '
+                                 'Estamos aguardando para tentar novamente.')
+                    join_timeouts = 0
                 if connect_deadline is not None and time.monotonic() + gap + 8 >= connect_deadline:
                     raise Fail('Prazo total de conexão PSN esgotado. ' + why)
                 log.info('event=psn.espera tentativa=%d duracao_ms=%d', attempt, round(gap * 1000))
@@ -1516,6 +1540,8 @@ class ConsoleRuntime:
                 self._sleep(2)
             else:
                 why = 'Sem imagem do console dentro do prazo. ' + (last.message if last else '')
+            if attempt >= attempts:
+                break
             if attempt < attempts:
                 log.info('rota PSN: tentativa %s falhou (%s); tentando de novo', attempt, why)
                 link.stop()

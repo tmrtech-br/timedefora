@@ -87,6 +87,10 @@ def public_message(message: str | None, *, retry_at: datetime | None = None) -> 
     text = (message or '').casefold()
     if not text:
         return ''
+    if 'o console pode estar ocupado ou houve uma falha de conexão' in text:
+        if 'prazo' in text or 'esgotado' in text:
+            return 'O prazo para preparar o console terminou. A equipe foi avisada.'
+        return 'O console pode estar ocupado ou houve uma falha de conexão. Estamos aguardando para tentar novamente.'
     if CLOUD_PAUSED.casefold() in text:
         return _public_cloud_pause_message(retry_at)
     if 'tela não reconhecida' in text or 'tela inicial não reconhecida' in text:
@@ -277,7 +281,8 @@ def _claim(conn, reservation_id, n):
 
     game = conn.execute('select id, slug, title from games where id=%s', (r['game_id'],)).fetchone() or {}
     try:
-        payload = {**launch_scripts.game_payload(conn, r['console_id'], game), 'reservation_id': str(r['id'])}
+        payload = {**launch_scripts.game_payload(conn, r['console_id'], game), 'reservation_id': str(r['id']),
+                   'preparation_deadline': limit.timestamp()}
     except AppError as exc:
         if exc.code not in ('profile_not_approved', 'stale_profile_material'):
             raise

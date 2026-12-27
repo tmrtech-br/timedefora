@@ -1184,7 +1184,8 @@ def _job(j) -> dict:
     if j.state == 'failed':
         return _result(False, j.message, 'error', {'step': j.step, **(j.data or {})})
     secs = int(time.monotonic() - j.started)
-    detail = j.message if j.step == 'conectando ao console: aguardando a liberação da sessão anterior' else j.step
+    detail = j.message if j.step in ('conectando ao console: aguardando a liberação da sessão anterior',
+                                     'aguardando nova tentativa de conexão') else j.step
     return _result(False, f'Em andamento ({secs}s): {detail}…', 'connecting',
                    {'step': j.step, 'running': True, 'previous_error': j.previous_error})
 
