@@ -70,20 +70,22 @@ class FallbackLease:
 class ReservedSoftwareH264:
     """Vincula uma vaga a cada encoder software durante sua vida útil."""
 
-    _own_attributes = frozenset({'encoder', 'slots', 'lock', 'lease', '_software_fallback',
-                                 'on_capacity', 'on_recovered', 'waiting', 'retry_at'})
+    _forward_attributes = frozenset({'max_bitrate', 'session_ceiling', 'target_bitrate',
+                                     '_n12_relay_original_max', '_n12_relay_original_session',
+                                     'n12_preallocated_slot', 'rate_session', 'ceiling_origin',
+                                     'n8_passthrough_lab_enabled', 'resource_lease'})
 
     def __setattr__(self, name, value):
-        if name in self._own_attributes:
-            object.__setattr__(self, name, value)
-        else:
+        if name in self._forward_attributes:
             setattr(self.encoder, name, value)
+        else:
+            object.__setattr__(self, name, value)
 
     def __delattr__(self, name):
-        if name in self._own_attributes:
-            object.__delattr__(self, name)
-        else:
+        if name in self._forward_attributes:
             delattr(self.encoder, name)
+        else:
+            object.__delattr__(self, name)
 
     def __init__(self, encoder, slots, lease=None, on_capacity=None, on_recovered=None):
         self.encoder = encoder
@@ -95,6 +97,7 @@ class ReservedSoftwareH264:
         self.on_recovered = on_recovered
         self.waiting = False
         self.retry_at = 0.0
+        self.closed = False
         if lease is not None and lease.claim(self):
             self.lease = lease
 
@@ -111,6 +114,8 @@ class ReservedSoftwareH264:
 
     def encode(self, frame, force_keyframe=False):
         with self.lock:
+            if self.closed:
+                return [], 0
             if time.monotonic() < self.retry_at:
                 return [], 0
             if self.lease is None or self.lease.released:
@@ -144,6 +149,15 @@ class ReservedSoftwareH264:
     def reset(self):
         with self.lock:
             self._reset_and_release()
+            self.waiting = False
+            self.retry_at = 0.0
+
+    def close_fallback(self):
+        with self.lock:
+            self.closed = True
+            self._reset_and_release()
+            self.waiting = False
+            self.retry_at = 0.0
 
     def release_direct(self):
         self.reset()
@@ -154,7 +168,7 @@ class ReservedSoftwareH264:
     def __del__(self):
         if getattr(self, 'lease', None) is not None:
             try:
-                self.reset()
+                self.close_fallback()
             except Exception:
                 log.exception('Falha ao descartar encoder software; reserva preservada.')
 

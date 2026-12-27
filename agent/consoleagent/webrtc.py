@@ -2076,7 +2076,9 @@ class WebRtcHub:
             else:
                 try:
                     for encoder in entry.get('n12_encoders', ()):
-                        reset = getattr(encoder, 'reset', None)
+                        from .video_encoder import ReservedSoftwareH264
+                        reset = (encoder.close_fallback if isinstance(encoder, ReservedSoftwareH264)
+                                 else getattr(encoder, 'reset', None))
                         if callable(reset):
                             reset()  # Peer e tarefas de encode já foram encerrados.
                 except Exception:

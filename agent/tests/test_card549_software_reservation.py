@@ -9,6 +9,23 @@ import pytest
 from consoleagent.video_encoder import FallbackSlots, ReservedSoftwareH264
 
 
+def test_diagnostico_com_encoder_real_sem_hardware_preserva_classe_e_reserva(monkeypatch):
+    from consoleagent.media_telemetry import ObservedEncoder, VideoDiagnostics, VideoTelemetry
+    from consoleagent.video_encoder import PresetH264
+    monkeypatch.setattr(PresetH264, 'encode', lambda self, frame, force_keyframe=False: ([b'fake'], 0))
+    slots = FallbackSlots(1)
+    raw = PresetH264(4000, 'medium')
+    encoder = ReservedSoftwareH264(raw, slots, slots.reserve())
+    metrics = VideoTelemetry()
+    metrics.diagnostics = VideoDiagnostics()
+    observed = ObservedEncoder(encoder, metrics)
+    frame = SimpleNamespace(width=1280, height=720)
+    assert observed.encode(frame) == ([b'fake'], 0)
+    assert isinstance(raw, PresetH264)
+    encoder.reset()
+    assert slots.used == 0
+
+
 class FakeEncoder:
     def __init__(self):
         self.target_bitrate = 1000
@@ -116,7 +133,7 @@ def test_fabrica_web_rtc_reserva_software_ou_recusa_sem_observador(monkeypatch, 
     from collections import Counter
     from aiortc import RTCConfiguration, RTCPeerConnection
     from aiortc.sdp import SessionDescription
-    from consoleagent import webrtc, video_encoder
+    from consoleagent import webrtc, h264_negotiation
     from consoleagent.config import N12Config
     from test_h264_main import main_codec
 
@@ -135,13 +152,15 @@ def test_fabrica_web_rtc_reserva_software_ou_recusa_sem_observador(monkeypatch, 
     monkeypatch.setattr(webrtc, 'n12_admission', admission)
     monkeypatch.setattr(webrtc, 'n12_host_sample', sample)
     monkeypatch.setattr(webrtc, 'observe_sender', observe)
-    monkeypatch.setattr(video_encoder, 'encoder_for', lambda *args, **kwargs: FakeEncoder())
+    monkeypatch.setattr(h264_negotiation, 'enable_quality_for_connection',
+                        lambda *args, **kwargs: 'oferta_qualidade_incompativel')
+    monkeypatch.setattr(h264_negotiation, 'enable_mobile_for_connection', lambda *args, **kwargs: None)
     monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
     monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
 
     async def scenario():
         peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
-        hub = webrtc.WebRtcHub(audio=False, video_h264_fallback_limit=1)
+        hub = webrtc.WebRtcHub(audio=False, video_h264_fallback_limit=1, video_h264_preset='medium')
         link = SimpleNamespace(running=True, video_fps=30, video_max_width=1280,
                                video_frame=lambda: None, n12_auto_video=config)
         try:
@@ -156,7 +175,9 @@ def test_fabrica_web_rtc_reserva_software_ou_recusa_sem_observador(monkeypatch, 
             else:
                 await hub.answer('c', 's', {'type': 'offer', 'sdp': str(offer)}, link)
                 encoder = captured['factory'](codec)
+                from consoleagent.video_encoder import PresetH264
                 assert isinstance(encoder, ReservedSoftwareH264)
+                assert isinstance(encoder.encoder, PresetH264)
                 assert encoder._software_fallback and hub.fallback_slots.used == 1
                 webrtc.n12_relay_ceiling(encoder, 2000)
                 assert encoder.encoder.max_bitrate <= 2_000_000
@@ -243,3 +264,21 @@ def test_falha_ao_descartar_preserva_reserva():
     raw.reset = lambda: None
     encoder.reset()
     assert slots.used == 0
+
+
+def test_novo_aviso_apos_retorno_ao_direto_e_fechamento_definitivo(monkeypatch):
+    from consoleagent import video_encoder
+    monkeypatch.setattr(video_encoder.time, 'monotonic', lambda: 1.0)
+    slots = FallbackSlots(1)
+    held = slots.reserve()
+    notices = []
+    raw = FakeEncoder()
+    encoder = ReservedSoftwareH264(raw, slots, on_capacity=lambda: notices.append('lotado'))
+    assert encoder.encode('720p') == ([], 0)
+    encoder.release_direct()
+    assert encoder.encode('720p') == ([], 0)
+    assert notices == ['lotado', 'lotado']
+    held.release()
+    encoder.close_fallback()
+    assert encoder.encode('720p') == ([], 0)
+    assert slots.used == 0 and raw.opens == 0
