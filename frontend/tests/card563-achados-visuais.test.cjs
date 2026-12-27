@@ -102,3 +102,61 @@ test('Card 563 (UX-02b): HeroCarousel preserva pacotes quando existem e mantém 
   const notice = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'TestModeNotice.tsx'), 'utf8');
   assert.match(notice, /Pagamentos em modo de teste: nenhuma cobrança real\./);
 });
+
+function renderSidebar({ me = null, collapsed = false } = {}) {
+  const mod = loadTs('components/AppShell.tsx', {
+    'next/link': { __esModule: true, default: linkStub },
+    'next/navigation': {
+      usePathname: () => '/como-funciona',
+      useRouter: () => ({ push() {} }),
+      useSearchParams: () => new URLSearchParams(),
+    },
+    'lucide-react': lucideStub,
+    '@/lib/auth': { useAuth: () => ({ me, logout: async () => {} }), isStaff: () => false },
+    '@/lib/features': { useFeatures: () => ({ controls_menu_enabled: true }) },
+    '@/lib/touch-prefs': { useTouchDevice: () => false },
+    '@/components/Toaster': { __esModule: true, default: ({ children }) => children },
+    '@/components/LogoIcon': { __esModule: true, default: () => null },
+    '@/components/TestModeNotice': { __esModule: true, default: () => null },
+    '@/components/UserAvatar': { __esModule: true, default: () => null },
+  });
+  return renderToStaticMarkup(
+    React.createElement(mod.Sidebar, { open: true, collapsed, onToggle() {}, onNavigate() {} }),
+  );
+}
+
+test('Card 563 (UX-10): visitante vê cadeado discreto e sr-only nos 5 atalhos autenticados preservando 3 grupos', () => {
+  const html = renderSidebar({ me: null });
+  const nav = html.slice(html.indexOf('<nav id="player-sections"'), html.indexOf('</nav>'));
+  const desktopNav = nav.replace(/<div class="mobile-only">[\s\S]*?<\/div>\s*<\/div>/, '').replace(/<div class="mobile-only">[\s\S]*?<div class="side-divider"><\/div><\/div>/, '');
+  const authLinks = [
+    ['/minhas-filas', 'Minhas filas'],
+    ['/sessoes', 'Sessões'],
+    ['/perfil', 'Perfil'],
+    ['/configuracoes', 'Configurações'],
+    ['/controles', 'Teclado e mouse'],
+  ];
+  for (const [href, label] of authLinks) {
+    const escapedHref = href.replace(/\//g, '\\/');
+    const match = desktopNav.match(new RegExp(`<a href="${escapedHref}"[^>]*>[\\s\\S]*?<\\/a>`));
+    assert.ok(match, `link ${href} deve existir`);
+    const anchor = match[0];
+    assert.match(anchor, new RegExp(`aria-label="${label}, requer login"`), label);
+    assert.match(anchor, /<span class="sr-only">, requer login<\/span>/, label);
+    assert.match(anchor, /class="side-lock"[^>]*aria-hidden="true"[^>]*data-icon="Lock"/, label);
+  }
+  const catalogMatch = desktopNav.match(/<a href="\/jogos"[^>]*>[\s\S]*?<\/a>/);
+  assert.ok(catalogMatch, 'Catálogo deve existir');
+  assert.doesNotMatch(catalogMatch[0], /requer login|side-lock|data-icon="Lock"/);
+  assert.equal((desktopNav.match(/class="side-divider"/g) || []).length, 2, 'mantém os 3 grupos do Card 508');
+});
+
+test('Card 563 (UX-10): usuário autenticado não vê cadeado nem aviso de login na barra lateral', () => {
+  const html = renderSidebar({
+    me: { id: 'u1', username: 'jogador', full_name: 'Jogador', roles: ['client'], unread_notifications: 0 },
+  });
+  assert.doesNotMatch(html, /side-lock|data-icon="Lock"|requer login/);
+  assert.match(html, /aria-label="Minhas filas"/);
+  assert.match(html, /aria-label="Perfil"/);
+  assert.match(html, /aria-label="Teclado e mouse"/);
+});

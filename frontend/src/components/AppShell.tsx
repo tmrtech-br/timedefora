@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import {
-  BadgeDollarSign, Bell, CirclePlay, CreditCard, Gamepad2, Headphones, Heart, Home, Info, Keyboard, ListOrdered, LogOut, Menu, Monitor, Receipt,
+  BadgeDollarSign, Bell, CirclePlay, CreditCard, Gamepad2, Headphones, Heart, Home, Info, Keyboard, ListOrdered, Lock, LogOut, Menu, Monitor, Receipt,
   PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, ShieldHalf, Smartphone, Tablet, UserRound, UserRoundPlus, X, Zap,
 } from 'lucide-react';
 import { useAuth, isStaff } from '@/lib/auth';
@@ -22,8 +22,8 @@ const TOP = [
 ];
 const SIDE_MAIN = [
   { href: '/jogos', label: 'Catálogo', icon: Gamepad2, also: ['/'] },
-  { href: '/minhas-filas', label: 'Minhas filas', icon: ListOrdered },
-  { href: '/sessoes', label: 'Sessões', icon: CirclePlay },
+  { href: '/minhas-filas', label: 'Minhas filas', icon: ListOrdered, auth: true },
+  { href: '/sessoes', label: 'Sessões', icon: CirclePlay, auth: true },
 ];
 
 function isActive(path: string, href: string, also: string[] = []) {
@@ -93,13 +93,17 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
   const touchDevice = useTouchDevice();
   // No catálogo filtrado por disponibilidade, quem fica marcado é "Disponíveis", não "Catálogo".
   const onAvailable = available && path === '/jogos';
-  const link = (i: { href: string; label: string; icon: typeof Home; also?: string[] }) => {
+  const link = (i: { href: string; label: string; icon: typeof Home; also?: string[]; auth?: boolean }) => {
     const active = i.href === AVAILABLE ? onAvailable
       : !(i.href === '/jogos' && onAvailable) && isActive(path, i.href, i.also);
+    const locked = Boolean(i.auth && !me);
+    const ariaLabel = locked ? `${i.label}, requer login` : i.label;
+    const title = collapsed ? (locked ? `${i.label} (requer login)` : i.label) : locked ? 'Requer login' : undefined;
     return (
       <Link key={i.href + i.label} href={i.href} onClick={onNavigate} className={active ? 'active' : ''}
-        aria-current={active ? 'page' : undefined} aria-label={i.label} title={collapsed ? i.label : undefined}>
+        aria-current={active ? 'page' : undefined} aria-label={ariaLabel} title={title}>
         <i.icon aria-hidden /><span className="sidebar-label">{i.label}</span>
+        {locked && <><span className="sr-only">, requer login</span><Lock className="side-lock" aria-hidden="true" /></>}
       </Link>
     );
   };
@@ -110,7 +114,7 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
         {SIDE_MAIN.map(link)}
         {me && link({ href: AVAILABLE, label: 'Disponíveis', icon: Zap })}
         <div className="side-divider" />
-        {link({ href: '/perfil', label: 'Perfil', icon: UserRound })}
+        {link({ href: '/perfil', label: 'Perfil', icon: UserRound, auth: true })}
         {me && (
           <>
             {link({ href: '/pagamentos', label: 'Pagamentos', icon: Receipt })}
@@ -121,8 +125,8 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
         )}
         <div className="side-bottom">
           <div className="side-divider" />
-          {link({ href: '/configuracoes', label: 'Configurações', icon: Settings })}
-          {(features?.controls_menu_enabled || touchDevice) && link({ href: '/controles', label: 'Teclado e mouse', icon: Keyboard })}
+          {link({ href: '/configuracoes', label: 'Configurações', icon: Settings, auth: true })}
+          {(features?.controls_menu_enabled || touchDevice) && link({ href: '/controles', label: 'Teclado e mouse', icon: Keyboard, auth: true })}
           {me && (
             <a href="#sair" aria-label="Sair" title={collapsed ? 'Sair' : undefined}
               onClick={async (e) => { e.preventDefault(); await logout(); onNavigate(); router.push('/'); }}>
