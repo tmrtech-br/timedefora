@@ -93,8 +93,9 @@ class Database(unittest.TestCase):
             c.execute("update console_preparations set status='pending' where reservation_id=%s", (other,))
             self.assertIsNone(c.execute('select revoked_at from spectator_grants where id=%s', (grant['id'],)).fetchone()['revoked_at'])
             with self.assertRaises(Denied): authority.eligible(c,self.viewer,self.queue)
-            with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+            self.assertEqual(authority.validate(c,self.viewer,self.queue,token)['id'], grant['id'])
             self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'], 0)
+        self.assertEqual(self.renew(token), {'ok': True})
         with self.connect() as c:
             c.execute("update console_preparations set attempt_until=clock_timestamp()+interval '1 minute' where reservation_id=%s", (other,))
             self.assertEqual(c.execute('select revoke_reason from spectator_grants where id=%s', (grant['id'],)).fetchone()['revoke_reason'], 'preparation')
@@ -113,7 +114,8 @@ class Database(unittest.TestCase):
             self.assertIsNone(c.execute('select revoked_at from spectator_grants where id=%s', (grant['id'],)).fetchone()['revoked_at'])
             self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'], 0)
             with self.assertRaises(Denied): authority.eligible(c,self.viewer,self.queue)
-            with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+            self.assertEqual(authority.validate(c,self.viewer,self.queue,token)['id'], grant['id'])
+        self.assertEqual(self.renew(token), {'ok': True})
 
     def test_card581_actual_preparation_revokes_only_its_device(self):
         other_device, other_console, other_reservation = uuid4(), uuid4(), uuid4()
@@ -259,6 +261,26 @@ class Database(unittest.TestCase):
             p.result(timeout=10)
             self.assertEqual(a.result(timeout=10), 'denied')
 
+    def revoked(self, conn):
+        return {r['id']: r['revoke_reason'] for r in conn.execute(
+            'select id,revoke_reason from spectator_grants where revoked_at is not null').fetchall()}
+
+    def test_card581_own_inert_preparation_racing_admission_is_denied_on_revalidation(self):
+        # Escrita inerte não trava o aparelho: a concessão que escapa morre na revalidação.
+        with self.connect() as writer:
+            writer.execute("insert into console_preparations(reservation_id,console_id,status) values(%s,%s,'pending')", (self.queue,self.console))
+            with self.connect() as c:
+                c.execute("set local lock_timeout='1s'")
+                token, _ = authority.issue(c,self.viewer,self.queue)
+        with self.connect() as c:
+            with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+
+    def test_card581_ready_preparation_of_other_reservation_denies_admission(self):
+        with self.connect() as c:
+            other = self.other_reservation(c)
+            c.execute("insert into console_preparations(reservation_id,console_id,status) values(%s,%s,'ready')", (other,self.console))
+            with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
+
     def test_card581_disabled_spectator_takes_no_admission_lock(self):
         with self.connect() as c:
             c.execute("update global_settings set value='false' where key='spectator_mode_enabled'")
@@ -366,6 +388,18 @@ class Database(unittest.TestCase):
         rid = self.other_reservation(conn, start='2 hours', end='3 hours')
         conn.execute('update reservations set blocked_until=ends_at where id=%s', (rid,))
         return 'booked'
+
+    def test_card581_real_failure_of_other_reservation_keeps_grant_renewable(self):
+        self.preparation_schema()
+        with self.connect() as c:
+            other = self.other_reservation(c, start='-2 hours', end='-1 hour')
+            token, grant = authority.issue(c,self.viewer,self.queue)
+        with self.expiry_patches(), self.connect() as c:
+            self.assertTrue(self.expire(c, other))
+        self.assertEqual(self.renew(token), {'ok': True})
+        with self.connect() as c:
+            self.assertEqual(self.revoked(c), {})
+            self.assertEqual(c.execute('select status from console_preparations where reservation_id=%s', (other,)).fetchone()['status'], 'failed')
 
     def test_card581_expire_due_does_not_deadlock_booking_that_holds_console(self):
         from queue import Queue

@@ -17,7 +17,7 @@ _MEDIA_GENERATION_SQL = """(case when to_jsonb(s) ? 'agent_video_generation'
     else s.console_video_generation end)"""
 
 
-# Shared by admission and every HTTP revalidation; do not diverge their rules.
+# Shared by admission and every HTTP revalidation; they differ only in the preparation rule.
 _ELIGIBLE_SQL = '''select r.id reservation_id,r.user_id,c.physical_device_id,
         s.id session_id,s.console_id,s.console_video_generation media_generation,
         (playing.spectator_broadcast_allowed and s.spectator_broadcast_allowed) broadcast_allowed,s.contract_ends_at,
@@ -41,13 +41,30 @@ _ELIGIBLE_SQL = '''select r.id reservation_id,r.user_id,c.physical_device_id,
           and s.contract_starts_at<=clock_timestamp() and s.contract_ends_at>clock_timestamp()
           and not exists (select 1 from console_preparations prep
             join consoles cp on cp.id=prep.console_id
-            where cp.physical_device_id=c.physical_device_id and prep.status='pending'
-              -- Preparo órfão de reserva encerrada não bloqueia, salvo tentativa do agente em voo.
-              and (prep.attempt_until>clock_timestamp() or not exists (
-                select 1 from reservations pr where pr.id=prep.reservation_id
-                  and pr.status in ('cancelled','completed','expired','no_show','refunded'))))
+            where cp.physical_device_id=c.physical_device_id and (PREPARATION_BLOCKS))
         order by s.id limit 1'''
 _ELIGIBLE_SQL = _ELIGIBLE_SQL.replace('s.console_video_generation', _MEDIA_GENERATION_SQL)
+
+_LIVE_RESERVATION = """exists (select 1 from reservations pr where pr.id=prep.reservation_id
+    and pr.status not in ('cancelled','completed','expired','no_show','refunded'))"""
+# Console pronto para outra reserva (a da partida em curso fica 'ready' durante o jogo).
+_READY_ELSEWHERE = """prep.status='ready' and prep.reservation_id<>playing.id and exists (
+    select 1 from reservations pr where pr.id=prep.reservation_id and pr.status in ('confirmed','active'))"""
+# Admissão: qualquer preparo pendente nega. Órfão de reserva encerrada não bloqueia,
+# salvo tentativa do agente em voo.
+_BLOCKS_ADMISSION = f"""(prep.status='pending'
+    and (prep.attempt_until>clock_timestamp() or not exists (
+      select 1 from reservations pr where pr.id=prep.reservation_id
+        and pr.status in ('cancelled','completed','expired','no_show','refunded'))))
+    or ({_READY_ELSEWHERE})"""
+# Concessão existente: só ocupação efetiva ou preparo do próprio espectador. Preparo
+# inerte de outra pessoa não derruba quem já assiste.
+_BLOCKS_REVALIDATION = f"""(prep.status='pending' and prep.attempt_until>clock_timestamp())
+    or (prep.status='pending' and {_LIVE_RESERVATION} and r.user_id=(
+      select pr.user_id from reservations pr where pr.id=prep.reservation_id))
+    or ({_READY_ELSEWHERE})"""
+_REVALIDATION_SQL = _ELIGIBLE_SQL.replace('PREPARATION_BLOCKS', _BLOCKS_REVALIDATION)
+_ELIGIBLE_SQL = _ELIGIBLE_SQL.replace('PREPARATION_BLOCKS', _BLOCKS_ADMISSION)
 
 
 def confirm_generation(conn, session, data, observed_at):
@@ -160,7 +177,7 @@ def validate(conn, user_id, reservation_id, token):
     # A remote DB previously cost 4-5 sequential round trips per validation,
     # twice per renew, consuming the agent's two-second lease. Resolve the same
     # authority in one statement, including current consent and locked settings.
-    grant = conn.execute('''with candidate as (''' + _ELIGIBLE_SQL + '''),
+    grant = conn.execute('''with candidate as (''' + _REVALIDATION_SQL + '''),
         locked_settings as materialized (select key,value from global_settings
             where key in ('spectator_mode_enabled','spectator_console_ids',
                           'screen_guard_enabled','spectator_requires_screen_guard') for share),
