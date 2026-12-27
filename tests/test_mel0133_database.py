@@ -265,6 +265,42 @@ class Database(unittest.TestCase):
         return {r['id']: r['revoke_reason'] for r in conn.execute(
             'select id,revoke_reason from spectator_grants where revoked_at is not null').fetchall()}
 
+    def second_viewer(self, conn):
+        from psycopg.types.json import Jsonb
+        viewer = uuid4()
+        conn.execute("insert into users(id,status) values(%s,'active')", (viewer,))
+        conn.execute("insert into global_settings values('spectator_max_per_console',%s)", (Jsonb(2),))
+        return viewer, self.other_reservation(conn, viewer, start='15 minutes')
+
+    def test_card581_expired_and_failed_preparation_preserve_every_grant(self):
+        with self.connect() as c:
+            viewer, queue = self.second_viewer(c)
+            other = self.other_reservation(c)
+        with self.connect() as c: token, first = authority.issue(c,self.viewer,self.queue)
+        with self.connect() as c: _, second = authority.issue(c,viewer,queue)
+        with self.connect() as c:
+            c.execute("""insert into console_preparations(reservation_id,console_id,status,attempt_until)
+                values(%s,%s,'pending',clock_timestamp()-interval '1 minute')""", (other,self.console))
+            c.execute("update console_preparations set status='failed', attempt_until=null where reservation_id=%s", (other,))
+            self.assertEqual(self.revoked(c), {})
+        self.assertEqual(self.renew(token), {'ok': True})
+        with self.connect() as c:
+            c.execute("""update console_preparations set status='pending',
+                attempt_until=clock_timestamp()+interval '1 minute' where reservation_id=%s""", (other,))
+            self.assertEqual(self.revoked(c), {first['id']: 'preparation', second['id']: 'preparation'})
+            self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'], 2)
+
+    def test_card581_own_inert_update_revokes_only_own_grant(self):
+        with self.connect() as c:
+            viewer, queue = self.second_viewer(c)
+            c.execute("insert into console_preparations(reservation_id,console_id,status) values(%s,%s,'failed')", (self.queue,self.console))
+        with self.connect() as c: _, first = authority.issue(c,self.viewer,self.queue)
+        with self.connect() as c: authority.issue(c,viewer,queue)
+        with self.connect() as c:
+            c.execute("update console_preparations set status='pending' where reservation_id=%s", (self.queue,))
+            self.assertEqual(self.revoked(c), {first['id']: 'preparation'})
+            self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'], 1)
+
     def test_card581_own_inert_preparation_racing_admission_is_denied_on_revalidation(self):
         # Escrita inerte não trava o aparelho: a concessão que escapa morre na revalidação.
         with self.connect() as writer:
@@ -280,6 +316,30 @@ class Database(unittest.TestCase):
             other = self.other_reservation(c)
             c.execute("insert into console_preparations(reservation_id,console_id,status) values(%s,%s,'ready')", (other,self.console))
             with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
+
+    def test_card581_moving_preparation_revokes_old_device_only_if_it_occupied_it(self):
+        for status, attempt, expected in (('pending', '1 minute', True), ('ready', None, True),
+                                          ('pending', '-1 minute', False), ('pending', None, False)):
+            with self.subTest(status=status, attempt=attempt):
+                self.setUp()
+                device, console = uuid4(), uuid4()
+                with self.connect() as c:
+                    platform = c.execute('select platform_id from consoles where id=%s', (self.console,)).fetchone()['platform_id']
+                    c.execute('insert into physical_console_devices values (%s)', (device,))
+                    c.execute('insert into consoles(id,physical_device_id,platform_id) values (%s,%s,%s)', (console,device,platform))
+                    other = self.other_reservation(c)
+                    c.execute("""insert into console_preparations(reservation_id,console_id,status,attempt_until)
+                        values(%s,%s,%s,clock_timestamp()+%s::interval)""", (other,self.console,status,attempt))
+                    # Concessão criada direto: a admissão negaria com este preparo vivo.
+                    grant = uuid4()
+                    c.execute("""insert into spectator_grants(id,token_hash,user_id,reservation_id,console_id,
+                        physical_device_id,session_id,media_generation,expires_at)
+                        values (%s,%s,%s,%s,%s,%s,%s,1,clock_timestamp()+interval '30 seconds')""",
+                        (grant, uuid4().hex*2, self.viewer, self.queue, self.console, self.device, self.session))
+                with self.connect() as c:
+                    c.execute("""update console_preparations set console_id=%s,status='failed',attempt_until=null
+                        where reservation_id=%s""", (console,other))
+                    self.assertEqual(grant in self.revoked(c), expected)
 
     def test_card581_disabled_spectator_takes_no_admission_lock(self):
         with self.connect() as c:
