@@ -12,7 +12,7 @@ import pytest
 def test_issue_only_for_known_pending_failures():
     assert preparation.public_issue('pending', 'O console demorou para responder (pode estar reconectando).') == 'O serviço que controla o console demorou a responder. Vamos tentar novamente.'
     assert preparation.public_issue('pending', 'Não foi possível falar com o computador que controla o console.') == 'Não foi possível conectar ao serviço que controla o console. Vamos tentar novamente.'
-    assert preparation.public_issue('pending', preparation.CONSOLE_BUSY_MESSAGE) == 'O console está ocupado. Vamos tentar novamente.'
+    assert preparation.public_issue('pending', 'Há outro trabalho em andamento neste console.') == 'O console está ocupado. Vamos tentar novamente.'
     assert preparation.public_issue('pending', 'O console pode estar ocupado ou houve uma falha de conexão.') == 'O console não respondeu ou está ocupado. Vamos tentar novamente.'
     assert preparation.public_issue('pending', 'Conectando ao console pelo Remote Play') is None
     assert preparation.public_issue('ready', 'O console demorou para responder') is None
@@ -142,7 +142,7 @@ def test_unknown_error_is_not_exposed_or_invented():
 
 @pytest.mark.parametrize('attempts', [0, 1])
 def test_busy_deadline_does_not_invent_cleanup_or_outage(attempts):
-    raw = preparation._timeout_message({'attempts': attempts, 'last_message': preparation.CONSOLE_BUSY_MESSAGE})
+    raw = preparation._timeout_message({'attempts': attempts, 'last_message': 'Console ocupado por outra sessão.'})
     public = preparation.public_message(raw)
     assert 'limpeza' not in public.casefold()
     assert 'indisponíveis' not in raw.casefold()
@@ -150,7 +150,7 @@ def test_busy_deadline_does_not_invent_cleanup_or_outage(attempts):
 
 
 def test_busy_public_message_does_not_claim_cleanup():
-    assert 'limpeza' not in preparation.public_message(preparation.CONSOLE_BUSY_MESSAGE).casefold()
+    assert 'limpeza' not in preparation.public_message('Console ocupado por outra sessão.').casefold()
 
 
 def test_cleanup_and_unknown_reasons_are_not_confused():
