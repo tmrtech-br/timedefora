@@ -92,11 +92,16 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
     if not device:
         raise Denied('Spectator unavailable')
     if lock:
+        # Preparation locks the logical console before its physical device.
+        # Take all aliases in deterministic order before the device as well.
+        conn.execute('''select id from consoles where physical_device_id=%s
+                     order by id for share''', (device['physical_device_id'],)).fetchall()
         conn.execute('select id from physical_console_devices where id=%s for update',
                      (device['physical_device_id'],))
     suffix = ' for share of r,u,c,s,playing,player' if lock else ''
     row = conn.execute(_ELIGIBLE_SQL + suffix, (reservation_id, user_id)).fetchone()
-    if not row or row['media_generation'] is None:
+    if (not row or row['media_generation'] is None or
+            row['physical_device_id'] != device['physical_device_id']):
         raise Denied('Spectator unavailable')
     cfg = settings(conn)
     if (cfg['spectator_mode_enabled'] is not True or
