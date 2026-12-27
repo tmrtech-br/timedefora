@@ -56,6 +56,15 @@ def money_visible(p) -> bool:
     return p.has('superadmin') or (p.has('admin') and is_allowed(p.permissions, menu_key('financeiro'), 'level:admin'))
 
 
+def owner_match_visible(p) -> bool:
+    """Card 583 (M1/M2B): motivos de coincidência com proprietário exigem Financeiro e Usuários ou Repasses."""
+    if not money_visible(p):
+        return False
+    if p.has('superadmin'):
+        return True
+    return is_allowed(p.permissions, menu_key('usuarios')) or is_allowed(p.permissions, menu_key('repasses'))
+
+
 def effective_permissions_sql(user_id_expr: str) -> str:
     """Permissões efetivas: perfil padrão do maior papel de equipe + perfil atribuído + ajustes individuais."""
     return f"""(coalesce((select pr.overrides from permission_profiles pr
