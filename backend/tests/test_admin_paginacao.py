@@ -53,3 +53,38 @@ def test_pagamentos_pendentes_filtrados_antes_de_paginar(world, freeze):
     pending = api.get('/admin/payments', params={**params, 'pending': 'true'}).json()
     assert every['total'] == 2 and pending['total'] == 1
     assert [p['status'] for p in pending['items']] == ['pending']
+
+
+def test_usuarios_filtram_por_dia_de_cadastro_em_fortaleza(world):
+    api, _ = admin_api('chefe_datas_usuarios')
+    # 23h30 de 10/11 em Fortaleza já é 11/11 em UTC; meia-noite de 12/11 fica fora de "até 11/11".
+    moments = {'zzdata_a': at(10, 23, 30, month=11), 'zzdata_b': at(11, 0, month=11), 'zzdata_c': at(12, 0, month=11)}
+    for username, created in moments.items():
+        make_user(username)
+        with tx() as conn:
+            conn.execute('update users set created_at=%s where username=%s', (created, username))
+
+    def names(**dates):
+        body = api.get('/admin/users', params={'paged': 'true', 'q': 'zzdata', **dates}).json()
+        assert body['total'] == len(body['items'])
+        return sorted(u['username'] for u in body['items'])
+
+    assert names(date_from='2026-11-10', date_to='2026-11-10') == ['zzdata_a']
+    assert names(date_from='2026-11-11') == ['zzdata_b', 'zzdata_c']
+    assert names(date_to='2026-11-11') == ['zzdata_a', 'zzdata_b']
+    assert api.get('/admin/users', params={'date_from': 'ontem'}).status_code == 422
+
+
+def test_chamados_filtram_por_dia_de_atualizacao_e_contam_o_total(world):
+    api, _ = admin_api('chefe_datas_suporte')
+    author = make_user('zzchamado')
+    with tx() as conn:
+        for subject, moment in (('antigo', at(10, 23, 30, month=11)), ('novo', at(11, 0, month=11)), ('mais novo', at(11, 12, month=11))):
+            conn.execute('''insert into support_tickets(user_id, subject, updated_at)
+                            select id, %s, %s from users where username=%s''', (subject, moment, author['username']))
+    params = {'paged': 'true', 'page_size': 1, 'q': 'zzchamado'}
+    day = api.get('/admin/support/tickets', params={**params, 'date_from': '2026-11-11', 'date_to': '2026-11-11'}).json()
+    assert day['total'] == 2 and [t['subject'] for t in day['items']] == ['mais novo']
+    before = api.get('/admin/support/tickets', params={**params, 'date_to': '2026-11-10'}).json()
+    assert before['total'] == 1 and before['items'][0]['subject'] == 'antigo'
+    assert api.get('/admin/support/tickets', params=params).json()['total'] == 3
