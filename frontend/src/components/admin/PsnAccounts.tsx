@@ -358,6 +358,7 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
           ['Consulta PS5', (a) => a.status === 'disabled' ? <StatusPill status="disabled" map={STATUS} tone="amber" /> : a.platforms?.includes('PS5')
             ? <StatusPill status={a.ps5_queried ? 'ok' : 'pending'} map={{ ok: 'Concluída', pending: 'Pendente' }} tone={a.ps5_queried ? 'green' : 'amber'} /> : '—'],
           ['Estado', (a) => <div className="stack"><StatusPill status={a.status} map={STATUS} tone={STATUS_TONE[a.status]} />
+            {a.last_error && <span className="small muted">{a.last_error}</span>}
             {a.agent_action && <Alert inline kind="warn">Aguardando confirmação do agente.
               Retome {a.agent_action === 'delete' ? 'a exclusão' : a.agent_action === 'disabled' ? 'a desvinculação' : 'a reativação'}.
               Confira a conexão do PC se o agente estiver indisponível.</Alert>}</div>],
@@ -377,7 +378,6 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
             )}>{a.agent_action === 'delete' ? 'Retomar exclusão' : 'Excluir'}</button>
           </div>],
         ]} /></div>
-        {rows?.filter((a) => a.last_error).map((a) => <div className="small muted" key={a.id}>{a.label}: {a.last_error}</div>)}
       </section>
       {account && <AccountActions key={account.id} account={account} initialPlatform={account.id === newAccountId ? 'PS5' : filters.platform || initialPlatform}
         canImport={Boolean(options.data?.chiaki_import_enabled)} onChange={refresh} onClose={() => { setActionAccountId(null); setNewAccountId(null); }} />}

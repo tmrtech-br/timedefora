@@ -1037,6 +1037,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 @media (max-width: 650px) { .audit-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .games-filters { gap: 10px; }
+.games-filters .field-foot:not(:has(.err)) { display: none; }
 .games-filter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
 .games-filter-grid .field { gap: 4px; min-width: 0; }
 .games-filter-grid input, .games-filter-grid select { min-width: 0; width: 100%; }
@@ -1140,9 +1141,9 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .finance-csv { min-height: 42px; }
 .pricing-validity { width: min(100%, 365px); }
 
-.agenda-day-picker { align-items: end; gap: 6px; }
-.agenda-day-picker > .btn { width: 42px; height: 42px; padding: 0; font-size: 19px; }
-.agenda-day-picker .date-filter { min-width: 118px; }
+.agenda-day-picker { align-items: end; gap: 6px; flex-wrap: nowrap; max-width: 100%; }
+.agenda-day-picker > .btn { flex: none; width: 42px; height: 42px; padding: 0; font-size: 19px; }
+.agenda-day-picker .date-filter { min-width: 0; flex: 1 1 118px; }
 .admin-navigation { position: sticky; top: calc(var(--header-h) + 16px); align-self: start; min-width: 0; }
 .admin-navigation .admin-nav { position: static; }
 .admin-nav-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 8px; }
