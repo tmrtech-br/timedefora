@@ -29,7 +29,7 @@ import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
   spectator?: SpectatorState;
   can_request_cancellation?: boolean; refund_min_minutes?: number; within_withdrawal_window?: boolean;
-  console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean };
+  console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; started_at?: string | null; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean; stage?: string | null };
   recovery?: { minutes: number; refund_cents: number } | null };
 
 /** Card 500 (L5): no celular começa recolhido; o conteúdo continua montado (o teste de conexão roda sozinho). */
@@ -263,7 +263,7 @@ function Room() {
           </> : preparingConsole ? <>
             <p className="muted" role="status">{prepBlocked && prepMessage ? prepMessage : prepLabel}</p>
             {prepBlocked && r.preparation?.ends_before_release && <Alert inline kind="warn">Sua reserva termina antes da liberação. Seu tempo não foi consumido; a equipe vai remarcar ou reembolsar.</Alert>}
-            {!err && !['error', 'failed', 'blocked'].includes(r.preparation?.status ?? '') && <PreparationLoading />}
+            {!err && !['error', 'failed', 'blocked'].includes(r.preparation?.status ?? '') && <PreparationLoading stage={r.preparation?.stage} />}
             <p className="small muted">Seus {r.minutes} min ainda não começaram. Se o console não ficar pronto a tempo, a reserva vai para resolução.</p>
           </> : <>
             <p className="muted">Tempo restante do período contratado</p>

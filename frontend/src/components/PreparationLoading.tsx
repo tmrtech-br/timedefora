@@ -1,6 +1,7 @@
 ﻿'use client';
 
 import { useEffect, useState } from 'react';
+import { getPreparationStageLabel, PREPARATION_STAGE_ESTIMATE } from '@/lib/preparationStage';
 import styles from './PreparationLoading.module.css';
 
 const phrases = [
@@ -39,8 +40,9 @@ function shuffled(previous?: string) {
   return items;
 }
 
-export default function PreparationLoading() {
+export default function PreparationLoading({ stage }: { stage?: string | null } = {}) {
   const [phrase, setPhrase] = useState<string>();
+  const stageLabel = getPreparationStageLabel(stage);
 
   useEffect(() => {
     let remaining = shuffled();
@@ -55,10 +57,21 @@ export default function PreparationLoading() {
     return () => window.clearInterval(timer);
   }, []);
 
-  return <div aria-hidden="true">
-    <div className={styles.loader}><span /><span /><span /></div>
-    <div className={styles.phrase}>
-      {phrase && <span key={phrase}>{phrase}</span>}
+  return <div className={styles.root}>
+    {stageLabel && (
+      <div className={styles.stage} aria-live="polite" data-stage={stage}>
+        <span className={styles.stageLabel}>
+          <span className={styles.stageDot} aria-hidden="true" />
+          <span>{stageLabel}</span>
+        </span>
+        <span className={styles.estimate}>{PREPARATION_STAGE_ESTIMATE}</span>
+      </div>
+    )}
+    <div className={styles.ambient} aria-hidden="true">
+      <div className={styles.loader}><span /><span /><span /></div>
+      <div className={styles.phrase}>
+        {phrase && <span key={phrase}>{phrase}</span>}
+      </div>
     </div>
   </div>;
 }
