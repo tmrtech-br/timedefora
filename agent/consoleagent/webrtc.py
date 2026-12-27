@@ -1632,8 +1632,6 @@ class WebRtcHub:
                 encoder.on_capacity_recovered = lambda: self._video_blocked(entry, False)
             if legacy_slot is not None and isinstance(encoder, HardwareH264):
                 encoder.n12_preallocated_slot = legacy_slot
-            if n12_context is not None or isinstance(encoder, HardwareH264):
-                entry.setdefault('n12_encoders', []).append(encoder)
             if n12_context is not None:
                 if n12_context.get('relay_cap_kbps') is not None:
                     n12_relay_ceiling(encoder, n12_context['relay_cap_kbps'])
@@ -1649,6 +1647,14 @@ class WebRtcHub:
                         encoder._fallback_lease = software_lease
                     encoder.profile = {'main': 'Main', 'high': 'High', 'baseline': 'Baseline'}[quality.profile]
                     encoder.level, encoder.preset, encoder.limit_bitrate = '40', 'medium', True
+                elif (n12_context['mode'] == 'software' and codec.mimeType.lower() == 'video/h264'
+                      and not isinstance(encoder, HardwareH264)):
+                    from .video_encoder import ReservedSoftwareH264
+                    encoder = ReservedSoftwareH264(
+                        encoder, self.fallback_slots, software_lease, capacity_from_encoder,
+                        lambda: self._video_blocked(entry, False))
+            if n12_context is not None or isinstance(encoder, HardwareH264):
+                entry.setdefault('n12_encoders', []).append(encoder)
             if quality_on:
                 encoder.rate_session = getattr(performance, 'session', None)
                 encoder.ceiling_origin = ceiling_origin
@@ -1698,7 +1704,8 @@ class WebRtcHub:
             decoded.frame_rate = 30
             ps5_h264, h264_60, source_60, eligible_60 = False, False, False, False
             log.warning('event=h264.mobile_capacity motivo=observador_indisponivel acao=padrao_720p30')
-        if (resource_lease is not None or quality_on) and not observed:
+        if (resource_lease is not None or quality_on
+                or (n12_context is not None and n12_context['mode'] == 'software')) and not observed:
             raise WebRtcUnavailable('Observador necessário para aplicar orçamento de vídeo.')
         if encoded is not None:
             if observed:
@@ -2049,7 +2056,11 @@ class WebRtcHub:
                 raise RuntimeError('Falha ao descartar transportes WebRTC.')
             # Remover somente as referências extras após sender.stop(); uma
             # codificação ainda em thread conserva o encoder até terminar.
-            entry.get('n12_encoders', []).clear()
+            # A reserva software só pode sair após reset sincronizado com encode.
+            # Conservar esses encoders até o callback de fechamento concluído.
+            from .video_encoder import ReservedSoftwareH264
+            encoders = entry.get('n12_encoders', [])
+            encoders[:] = [encoder for encoder in encoders if isinstance(encoder, ReservedSoftwareH264)]
             pc.remove_all_listeners()
 
         def consume(task):
@@ -2065,7 +2076,9 @@ class WebRtcHub:
             else:
                 try:
                     for encoder in entry.get('n12_encoders', ()):
-                        reset = getattr(encoder, 'reset', None)
+                        from .video_encoder import ReservedSoftwareH264
+                        reset = (encoder.close_fallback if isinstance(encoder, ReservedSoftwareH264)
+                                 else getattr(encoder, 'reset', None))
                         if callable(reset):
                             reset()  # Peer e tarefas de encode já foram encerrados.
                 except Exception:
