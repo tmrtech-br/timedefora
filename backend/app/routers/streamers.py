@@ -133,6 +133,7 @@ def list_streamers(streamer_id: uuid.UUID | None = None,
 
 @router.post('/streamers', status_code=201)
 def create_streamer(body: StreamerIn, p: Principal = Depends(ADMIN)):
+    security.rate_limit(f'streamer-write:{p.user_id}', 15, 60)
     pix = body.pix()
     try:
         with tx(p.user_id) as conn:
@@ -200,12 +201,22 @@ def get_streamer(sid: uuid.UUID, p: Principal = Depends(ADMIN)):
 
 @router.get('/streamers/{sid}/console-check')
 def check_streamer_console(sid: uuid.UUID, console_id: uuid.UUID = Query(...), p: Principal = Depends(ADMIN)):
-    with tx() as conn:
-        return jsonable(streamers.check_streamer_console(conn, sid, console_id))
+    security.rate_limit(f'console-check:{p.user_id}', 15, 60)
+    with tx(p.user_id) as conn:
+        result = streamers.check_streamer_console(conn, sid, console_id)
+        audit_event(conn, 'streamer.console_checked', 'streamers', sid, details={
+            'route': '/admin/streamers/{sid}/console-check',
+            'streamer_id': str(sid),
+            'console_id': str(console_id),
+            'blocked': result['blocked'],
+            'reasons': result['reasons'],
+        })
+        return jsonable(result)
 
 
 @router.patch('/streamers/{sid}')
 def patch_streamer(sid: uuid.UUID, body: StreamerPatch, p: Principal = Depends(ADMIN)):
+    security.rate_limit(f'streamer-write:{p.user_id}', 15, 60)
     pix = body.pix()
     data = body.model_dump(exclude_unset=True, exclude={'pix_key', 'pix_key_type'})
     clear_pix = 'pix_key' in body.model_fields_set and not body.pix_key

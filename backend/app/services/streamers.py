@@ -224,9 +224,12 @@ def create(conn, data: dict, pix: tuple[str, str] | None, by_user) -> dict:
     _name_free(conn, data['name'])
     _check_owner(conn, data.get('owner_user_id'))
     row = insert(conn, 'streamers', {**data, **_pix_columns(*(pix or (None, None))), 'created_by': by_user})
-    audit_event(conn, 'streamer.created', 'streamers', row['id'],
-                details={'commission_bps': row['commission_bps'], 'has_pix': bool(pix)})
-    return {**public(row), **owner_match_info(conn, row)}
+    match = owner_match_info(conn, row)
+    audit_event(conn, 'streamer.created', 'streamers', row['id'], details={
+        'commission_bps': row['commission_bps'], 'has_pix': bool(pix),
+        'owner_match_checked': True, 'owner_match_reasons': match['owner_match_reasons'],
+    })
+    return {**public(row), **match}
 
 
 def _lock(conn, streamer_id) -> dict:
@@ -253,17 +256,26 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
     if pix or clear_pix:
         changed.update(_pix_columns(*(pix or (None, None))))
     if not changed:
-        return {**public(before), **owner_match_info(conn, before)}
+        match = owner_match_info(conn, before)
+        audit_event(conn, 'streamer.updated', 'streamers', before['id'], details={
+            'fields': [], 'pix_changed': False,
+            'owner_match_checked': True, 'owner_match_reasons': match['owner_match_reasons'],
+        })
+        return {**public(before), **match}
     update(conn, 'streamers', before['id'], changed)
     status = changed.get('status')
     action = ('streamer.paused' if status == 'paused' else 'streamer.resumed' if status == 'active'
               else 'streamer.updated')
+    after = one(conn, 'select * from streamers where id=%s', (before['id'],))
+    match = owner_match_info(conn, after)
     audit_event(conn, action, 'streamers', before['id'], details={
         'fields': sorted(k for k in changed if not k.startswith(('destination', 'email_sent'))),
         'commission_bps': {'before': before['commission_bps'], 'after': changed.get('commission_bps', before['commission_bps'])},
-        'pix_changed': bool(pix or clear_pix)})
-    after = one(conn, 'select * from streamers where id=%s', (before['id'],))
-    return {**public(after), **owner_match_info(conn, after)}
+        'pix_changed': bool(pix or clear_pix),
+        'owner_match_checked': True,
+        'owner_match_reasons': match['owner_match_reasons'],
+    })
+    return {**public(after), **match}
 
 
 def remove(conn, streamer_id, reason: str) -> dict:
