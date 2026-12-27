@@ -230,6 +230,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                                  and (not diagnostic_cleanup or 'diagnostic_cleanup_v1' in capabilities)
                                  and (not idle_cleanup or 'idle_cleanup_v1' in capabilities)
                                  and (not preparation_cleanup or 'preparation_cleanup_v1' in capabilities)
+                                 and (not preparation_cleanup or 'preparation_cleanup_receipt_v2' in capabilities)
                                  and (not linked_recognition or 'linked_game_recognition_v1' in capabilities)
                                  and (not needs_lease or operational_leases.CAPABILITY in capabilities))
                 except (ValueError, TypeError, AttributeError):
@@ -251,6 +252,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                         '/admin/consoles/{console_id}/launch-scripts/{game_id}/'+operation)
                 if grant is None:
                     grant = operational_leases.for_dispatch(ref, action)
+                if preparation_cleanup and not grant:
+                    raise AdapterError('operation_cleanup_pending', 'Aguarde a confirmação da limpeza da concessão operacional.')
                 if ps5_admission and not grant:
                     raise AdapterError('operation_lease_required', 'Concessão operacional PS5 obrigatória.')
             except AppError as exc:
@@ -299,11 +302,17 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             confirmed = (isinstance(receipt, dict) and receipt.get('generation') == grant['generation']
                          and receipt.get('binding') == grant['binding'])
             snapshot = (ref.settings or {}).get('_preparation_cleanup_snapshot')
+            if preparation_cleanup:
+                scope = receipt.get('preparation') if isinstance(receipt, dict) else None
+                confirmed = (confirmed and result.get('simulated') is False and isinstance(snapshot, dict)
+                    and type(receipt.get('generation')) is int and isinstance(scope, dict)
+                    and type(scope.get('attempt')) is int and scope == {
+                        'reservation_id': snapshot.get('reservation_id'), 'attempt': snapshot.get('attempts')})
             released = operational_leases.release(grant, confirmed=confirmed,
                 **({'preparation': snapshot} if snapshot else {}))
             if released:
                 ref.settings.pop('central_exclusion_generation', None)
-            if not confirmed:
+            if not confirmed or (preparation_cleanup and not released):
                 raise AdapterError('operation_cleanup_pending', 'Aguarde a confirmação da limpeza da concessão operacional.')
         return result
 
@@ -341,8 +350,10 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         return self._res(self._call(ref, 'stream/stop', {'session_id': session_id, 'standby': bool(standby), 'keep_connected': keep_connected},
                                     timeout=15.0 if standby else None))
     def stop_preparation(self, ref, reservation_id='', *, standby=True):
+        snapshot = (ref.settings or {}).get('_preparation_cleanup_snapshot')
+        scope = {'preparation_attempt': snapshot['attempts']} if snapshot else {}
         return self._res(self._call(ref, 'stream/stop', {'session_id': '', 'standby': bool(standby),
-                              'preparation_only': True, 'reservation_id': str(reservation_id or '')}, timeout=15.0))
+                              'preparation_only': True, 'reservation_id': str(reservation_id or ''), **scope}, timeout=15.0))
 
     @staticmethod
     def _video_60fps(ref):
@@ -413,8 +424,12 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         key = '_preparation_reservation_id'
         missing = object()
         previous = ref.settings.get(key, missing)
+        attempt_key = '_preparation_attempt'
+        previous_attempt = ref.settings.get(attempt_key, missing)
         if game.get('reservation_id'):
             ref.settings[key] = str(game['reservation_id'])
+        if game.get('_preparation_attempt') is not None:
+            ref.settings[attempt_key] = game['_preparation_attempt']
         try:
             res = self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
                                                                'settings': ref.settings}))
@@ -434,6 +449,10 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 ref.settings.pop(key, None)
             else:
                 ref.settings[key] = previous
+            if previous_attempt is missing:
+                ref.settings.pop(attempt_key, None)
+            else:
+                ref.settings[attempt_key] = previous_attempt
 
     # Roteiros de abertura (painel): testar no console, acompanhar e capturar a tela para montar o roteiro.
     def script_test(self, ref, game):

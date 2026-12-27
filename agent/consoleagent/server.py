@@ -479,7 +479,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1', 'preparation_budget_v1', 'preparation_stage_v1']
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'preparation_cleanup_receipt_v2', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1', 'preparation_budget_v1', 'preparation_stage_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         if cfg.console_error_guard_enabled:
@@ -1092,14 +1092,21 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return await execute_command(console_id, action, request)
         async with lease_command_lock(console_id):
             cleanup = action in ('disconnect', 'stream/stop')
+            scoped = (action == 'stream/stop' and body.get('preparation_only') is True
+                      and not body.get('standby') and not body.get('session_id')
+                      and isinstance(body.get('reservation_id'), str) and bool(body['reservation_id'])
+                      and type(body.get('preparation_attempt')) is int and body['preparation_attempt'] > 0)
+            preparation = ({'reservation_id': body['reservation_id'], 'attempt': body['preparation_attempt']}
+                           if scoped else None)
             try:
                 lease_guard._validate(grant)
                 if grant['console_id'] != console_id or 'physical:'+str(target.get('physical_device_id')) not in grant['resources']:
                     raise LeaseRejected('Destino divergente da concessão.')
-                if cleanup and lease_guard.completed(grant):
+                if cleanup and lease_guard.completed(grant, preparation=preparation):
                     cleanup_retention.delivered(console_id, grant['generation'])
                     return _result(True, 'Limpeza já confirmada.', 'stopped', {'operational_cleanup': {
-                        'generation': grant['generation'], 'binding': grant['binding']}})
+                        'generation': grant['generation'], 'binding': grant['binding'],
+                        **({'preparation': preparation} if preparation else {})}})
                 if action == 'preparation/status':
                     prior = lease_guard.snapshot(console_id)
                     if (not prior or not lease_guard.live(console_id, grant['generation'])
@@ -1144,10 +1151,11 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     except Exception:
                         retained('video')
                         return _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
-                    if lease_guard.finish(grant, confirmed=True):
+                    if lease_guard.finish(grant, confirmed=True, preparation=preparation):
                         cleanup_retention.delivered(console_id, grant['generation'])
                         result.setdefault('data', {})['operational_cleanup'] = {
-                            'generation': grant['generation'], 'binding': grant['binding']}
+                            'generation': grant['generation'], 'binding': grant['binding'],
+                            **({'preparation': preparation} if preparation else {})}
                     else:
                         retained('liberacao')
                 else:

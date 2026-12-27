@@ -8,6 +8,7 @@ import logging
 import time
 from datetime import timedelta
 
+from psycopg.errors import LockNotAvailable
 from ..core import security, timeutil
 from ..core.context import actor_id_var
 from psycopg.types.json import Jsonb
@@ -26,15 +27,22 @@ _next_preparation_recovery = 0.0
 
 # Metadado interno no armazenamento já usado pelo ledger; sem mudar o schema.
 PREPARATION_KEY = '_operational_preparation:'
+CLEANUP_INFLIGHT_KEY = '_operational_cleanup_inflight:'
 
 
 def _bind_preparation(conn, lease, ref):
     reservation_id = ref.settings.get('_preparation_reservation_id')
     if not reservation_id:
         return
-    valid = one(conn, '''select p.attempts from console_preparations p join reservations r on r.id=p.reservation_id
-        where r.id=%s and p.console_id=%s and r.status='confirmed' and p.status='pending'
-          and r.ends_at>clock_timestamp()''', (reservation_id, lease['console_id']))
+    if one(conn, 'select 1 from global_settings where key=%s',
+           (CLEANUP_INFLIGHT_KEY + str(lease['generation']),)):
+        raise _busy('operation_cleanup_pending')
+    try:
+        valid = one(conn, '''select p.id, p.attempts from console_preparations p join reservations r on r.id=p.reservation_id
+            where r.id=%s and p.console_id=%s and r.status='confirmed' and p.status='pending'
+              and r.ends_at>clock_timestamp() for update of r nowait''', (reservation_id, lease['console_id']))
+    except LockNotAvailable:
+        raise _busy('operation_cleanup_pending') from None
     if not valid or lease['diagnostic_run_id'] is not None or lease['job_permission'] is not None:
         raise _busy()
     key = PREPARATION_KEY + str(lease['generation'])
@@ -44,6 +52,19 @@ def _bind_preparation(conn, lease, ref):
         returning value''', (key, Jsonb({'reservation_id': str(reservation_id), 'attempts': valid['attempts']})))
     if not owner:
         raise _busy()
+    attempt = ref.settings.get('_preparation_attempt')
+    if attempt is not None:
+        if type(attempt) is not int or attempt != valid['attempts']:
+            raise _busy('operation_cleanup_pending')
+        bound = one(conn, '''update preparation_cleanup_receipts
+            set generation=%s,agent_id=%s,binding=%s
+            where preparation_id=%s and reservation_id=%s and console_id=%s and attempt=%s
+              and confirmed_at is null and (generation is null or
+                (generation=%s and agent_id=%s and binding=%s)) returning attempt''',
+            (lease['generation'], lease['agent_id'], lease['binding'], valid['id'], reservation_id,
+             lease['console_id'], attempt, lease['generation'], lease['agent_id'], lease['binding']))
+        if not bound:
+            raise _busy('operation_cleanup_pending')
 
 
 def _preparation_candidates(conn, console_id=None, generation=None, reservation_id=None):
@@ -78,11 +99,22 @@ def cleanup_preparation(generation, reservation_id):
 
     with tx() as conn:
         if not _ledger_exists(conn):
-            return True
+            return False
         candidates = _preparation_candidates(conn, generation=generation, reservation_id=reservation_id)
         if not candidates:
-            return True
+            return bool(one(conn, '''select 1 from preparation_cleanup_receipts c
+                where generation=%s and reservation_id=%s and confirmed_at is not null
+                  and not exists (select 1 from preparation_cleanup_receipts pending
+                      where pending.generation=c.generation and pending.reservation_id=c.reservation_id
+                        and pending.confirmed_at is null)''',
+                (generation, reservation_id)))
         lease = candidates[0]
+        bound = one(conn, '''select attempt from preparation_cleanup_receipts
+            where generation=%s and reservation_id=%s and console_id=%s and agent_id=%s and binding=%s
+              and confirmed_at is null order by attempt desc limit 1''',
+            (generation, reservation_id, lease['console_id'], lease['agent_id'], lease['binding']))
+        if not bound:
+            return False
         if one(conn, '''select 1 from game_sessions where console_id in
             (select public.physical_console_ids(%s)) and status in ('ready','active') limit 1''',
             (lease['console_id'],)):
@@ -91,7 +123,7 @@ def cleanup_preparation(generation, reservation_id):
         ref.settings['central_exclusion_generation'] = lease['generation']
         ref.settings['_preparation_cleanup'] = True
         ref.settings['_preparation_cleanup_snapshot'] = {
-            'reservation_id': str(reservation_id), 'attempts': lease['attempts']}
+            'reservation_id': str(reservation_id), 'attempts': bound['attempt']}
     try:
         confirmed = get_adapter(ref.method).stop_preparation(ref, str(reservation_id), standby=False).ok is True
     except AdapterError:
@@ -269,6 +301,27 @@ def _envelope(row):
                 'expires_at': row['expires_at'].timestamp()}
 
 
+def _require_scoped_preparation_cleanup(conn, lease, ref):
+    """Não consumir a concessão do preparo sem o recibo vinculado à tentativa."""
+    if not lease or ref.settings.get('_preparation_cleanup') is True:
+        return
+    pending = one(conn, '''select 1 from global_settings meta
+        join console_preparations p on p.reservation_id::text=meta.value->>'reservation_id'
+        where meta.key=%s and p.console_id=%s
+          and not (p.status='ready' and exists (
+              select 1 from game_sessions s where s.reservation_id=p.reservation_id))''',
+        (PREPARATION_KEY + str(lease['generation']), lease['console_id']))
+    if pending:
+        raise _busy('operation_cleanup_pending')
+
+
+def _mark_unscoped_cleanup(conn, lease, ref):
+    if lease and lease['released_at'] is None and ref.settings.get('_preparation_cleanup') is not True:
+        conn.execute('''insert into global_settings(key,value) values (%s,%s)
+            on conflict(key) do nothing''',
+            (CLEANUP_INFLIGHT_KEY + str(lease['generation']), Jsonb({'pending': True})))
+
+
 def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
     """Reserva/renova tudo atomicamente. Cleanup usa snapshot anterior, sem renovar.
 
@@ -287,10 +340,14 @@ def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
         if cleanup and expected is not None:
             prior = one(conn, '''select * from operational_leases
                 where console_id=%s and generation=%s''', (ref.console_id, expected))
+            _require_scoped_preparation_cleanup(conn, prior, ref)
+            _mark_unscoped_cleanup(conn, prior, ref)
             return _envelope(prior) if prior else None
         prior = one(conn, '''select *, expires_at>clock_timestamp() live from operational_leases
                             where console_id=%s and released_at is null for update''', (ref.console_id,))
         if cleanup:
+            _require_scoped_preparation_cleanup(conn, prior, ref)
+            _mark_unscoped_cleanup(conn, prior, ref)
             return _envelope(prior) if prior else None
         if existing_only and (not prior or not prior['live']):
             return None
@@ -348,12 +405,30 @@ def release(grant, *, confirmed, preparation=None):
         return False
     with tx() as conn:
         conn.execute('select pg_advisory_xact_lock(680205)')
+        if preparation:
+            proof = one(conn, '''select confirmed_at from preparation_cleanup_receipts
+                where generation=%s and console_id=%s and agent_id=%s and binding=%s
+                  and reservation_id=%s and attempt=%s for update''',
+                (grant['generation'], grant['console_id'], grant['agent_id'], grant['binding'],
+                 preparation['reservation_id'], preparation['attempts']))
+            if not proof:
+                return False
+            if proof['confirmed_at'] is not None:
+                return True
         row = one(conn, '''update operational_leases set released_at=clock_timestamp()
             where generation=%s and console_id=%s and agent_id=%s and binding=%s
               and released_at is null returning generation''',
             (grant['generation'], grant['console_id'], grant['agent_id'], grant['binding']))
         if not row:
             return False
+        conn.execute('delete from global_settings where key=%s',
+                     (CLEANUP_INFLIGHT_KEY + str(grant['generation']),))
+        if preparation:
+            conn.execute('''update preparation_cleanup_receipts set confirmed_at=clock_timestamp()
+                where generation=%s and console_id=%s and agent_id=%s and binding=%s
+                  and reservation_id=%s and attempt<=%s and confirmed_at is null''',
+                (grant['generation'], grant['console_id'], grant['agent_id'], grant['binding'],
+                 preparation['reservation_id'], preparation['attempts']))
         conn.execute('delete from operational_lease_resources where generation=%s', (grant['generation'],))
         # Card 511: console excluído só mantém o método enquanto há concessão a recuperar.
         conn.execute('''update console_connection_configs set method='unconfigured'
@@ -362,13 +437,13 @@ def release(grant, *, confirmed, preparation=None):
             (grant['console_id'],) * 3)
         prep = one(conn, 'delete from global_settings where key=%s returning value',
                    (PREPARATION_KEY + str(grant['generation']),))
-        preparation = prep['value'] if prep else preparation
-        if preparation:
+        fence = prep['value'] if prep else None
+        if fence:
             # Recibo, liberação de recursos e fence do preparo são atômicos.
             # Uma tentativa posterior já reivindicada mantém sua própria trava.
             conn.execute('''update console_preparations set attempt_until=null
                 where reservation_id=%s and console_id=%s and attempts=%s and attempt_until is not null''',
-                (preparation['reservation_id'], grant['console_id'], preparation['attempts']))
+                (fence['reservation_id'], grant['console_id'], fence['attempts']))
         conn.execute("update global_settings set value=value-%s where key='_operational_active_leases'",
                      (grant['console_id'],))
         return True

@@ -57,14 +57,15 @@ class LeaseGuard:
     def _digest(self, grant):
         return hashlib.sha256(json.dumps(self.identity(grant)).encode()).hexdigest()
 
-    def completed(self, grant):
+    def completed(self, grant, *, preparation=None):
         """Recibo idempotente após perda da resposta, inclusive após reinício."""
         self._validate(grant)
         with self.lock:
             try:
                 rows = [json.loads(p.read_text(encoding='utf-8')) for p in self._fences(grant)]
                 return all(r['generation'] == grant['generation'] and r['released']
-                           and r['identity'] == self._digest(grant) for r in rows)
+                           and r['identity'] == self._digest(grant)
+                           and (preparation is None or r.get('preparation') == preparation) for r in rows)
             except (OSError, KeyError, ValueError):
                 return False
 
@@ -104,10 +105,10 @@ class LeaseGuard:
                 stack.close()
                 raise LeaseRejected('Não foi possível reservar os recursos locais.') from None
 
-    def _write(self, path, grant, released):
+    def _write(self, path, grant, released, preparation=None):
         temporary = path.with_suffix('.tmp')
         temporary.write_text(json.dumps(dict(generation=grant['generation'], released=released,
-                                            identity=self._digest(grant))), encoding='utf-8')
+                                            identity=self._digest(grant), preparation=preparation)), encoding='utf-8')
         temporary.replace(path)
 
     def live(self, console_id, generation=None):
@@ -139,13 +140,13 @@ class LeaseGuard:
             slot['grant'] = dict(grant)
             return True
 
-    def finish(self, grant, *, confirmed):
+    def finish(self, grant, *, confirmed, preparation=None):
         with self.lock:
             slot = self.slots.get(grant['console_id'])
             if confirmed is not True or not slot or self.identity(slot['grant']) != self.identity(grant):
                 return False
             for path in slot['fences']:
-                self._write(path, grant, True)
+                self._write(path, grant, True, preparation)
             slot['stack'].close()
             del self.slots[grant['console_id']]
         if self.on_finish:

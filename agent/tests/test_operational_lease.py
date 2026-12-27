@@ -63,6 +63,19 @@ def test_cleanup_receipt_survives_lost_response_and_restart(tmp_path):
     restarted.finish({**old, 'generation': 2}, confirmed=True)
 
 
+def test_scoped_preparation_receipt_survives_restart_and_rejects_other_scope(tmp_path):
+    guard = LeaseGuard(tmp_path)
+    old = grant()
+    scope = {'reservation_id': 'reservation', 'attempt': 3}
+    guard.accept(old)
+    assert guard.finish(old, confirmed=True, preparation=scope)
+    restarted = LeaseGuard(tmp_path)
+    assert restarted.completed(old, preparation=scope)
+    assert not restarted.completed(old, preparation={'reservation_id': 'other', 'attempt': 3})
+    assert not restarted.completed(old, preparation={'reservation_id': 'reservation', 'attempt': 4})
+    assert not restarted.completed({**old, 'generation': 2}, preparation=scope)
+
+
 def test_restart_cannot_replace_binding_of_same_generation(tmp_path):
     guard = LeaseGuard(tmp_path)
     old = grant()
@@ -90,9 +103,9 @@ def agent(monkeypatch, tmp_path):
     body = {'method': 'remote_play_native', 'target': {'platform_code': 'PS5', 'route': 'lan',
             'physical_device_id': physical}, 'operational_lease': current}
     with TestClient(app) as client:
-        def command(action, payload=None, console='console'):
+        def command(action, payload=None, console='console', token='t'):
             return client.post(f'/v1/consoles/{console}/{action}', json=payload or body,
-                               headers={'Authorization': 'Bearer t'})
+                               headers={'Authorization': 'Bearer ' + token})
         yield app, guard, link, current, body, command
         # Ambiente isolado: somente após parar o dublê de transporte.
         for slot in list(guard.slots.values()):
@@ -123,6 +136,23 @@ def test_http_generations_cleanup_failure_retry_and_late_stop(agent):
     r.session_id, link._on = 'successor', True
     assert command('disconnect').status_code == 409
     assert link.stops == stops and r.session_id == 'successor'
+
+
+def test_scoped_cleanup_requires_auth_and_replays_only_exact_attempt(agent):
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    scoped = {**body, 'preparation_only': True, 'reservation_id': 'reservation',
+              'preparation_attempt': 3, 'standby': False, 'session_id': ''}
+    denied = command('stream/stop', scoped, token='wrong')
+    assert denied.status_code == 401
+    assert guard.live('console')
+    result = command('stream/stop', scoped)
+    assert result.json()['data']['operational_cleanup']['preparation'] == {
+        'reservation_id': 'reservation', 'attempt': 3}
+    assert command('stream/stop', scoped).json()['data']['operational_cleanup'] == result.json()['data']['operational_cleanup']
+    assert command('stream/stop', {**scoped, 'preparation_attempt': 4}).status_code == 409
+    # Uma requisição antiga que chegou depois do recibo não pode reabrir o preparo.
+    assert command('console/prepare', body).status_code == 409
 
 
 def test_http_alias_or_missing_grant_cannot_bypass_local_lock(agent):

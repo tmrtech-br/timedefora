@@ -122,6 +122,20 @@ def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_star
     owner_terms.lock(conn)
     maintenance.require_booking_open(conn)
     r = lock_reservation(conn, r)
+    # A reserva permanece bloqueada quando falta prova de qualquer tentativa.
+    # A trava da reserva também serializa esta decisão com a admissão de preparo.
+    pending_cleanup = conn.execute('''select 1 from console_preparations p
+        where p.reservation_id=%s and p.attempts>0
+          and not (p.status='ready' and exists (
+              select 1 from game_sessions s where s.reservation_id=p.reservation_id)) and (
+          (select count(*) from preparation_cleanup_receipts c
+             where c.preparation_id=p.id and c.reservation_id=p.reservation_id
+               and c.console_id=p.console_id and c.attempt between 1 and p.attempts
+               and c.confirmed_at is not null) <> p.attempts)
+        limit 1''', (r['id'],)).fetchone()
+    if pending_cleanup:
+        raise conflict('preparation_cleanup_pending',
+            'A limpeza do preparo ainda não foi confirmada. Aguarde ou procure o suporte.')
     el = eligibility(conn, r)
     if not el or el['minutes'] <= 0:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação disponível.')

@@ -301,6 +301,22 @@ def _claim(conn, reservation_id, n):
     if _console_busy(conn, r):
         log.info('preparo aguardando: reserva %s, console ocupado por outra sessão', r['code'])
         return 'pending'
+    # O fence HTTP expira; um preparo antigo sem recibo continua ocupando o
+    # aparelho físico, inclusive quando não chegou a receber concessão.
+    if conn.execute('''select 1 from console_preparations old
+        join reservations prior on prior.id=old.reservation_id
+        where old.console_id in (select public.physical_console_ids(%s))
+          and old.id<>%s and old.attempts>0
+          and (old.status='failed' or prior.status not in ('confirmed','active'))
+          and not (old.status='ready' and exists (
+              select 1 from game_sessions s where s.reservation_id=old.reservation_id))
+          and (select count(*) from preparation_cleanup_receipts c
+               where c.preparation_id=old.id and c.reservation_id=old.reservation_id
+                 and c.console_id=old.console_id and c.attempt between 1 and old.attempts
+                 and c.confirmed_at is not null) <> old.attempts limit 1''',
+        (r['console_id'], p['id'])).fetchone():
+        _record_cleanup_blocked(conn, r, p, n)
+        return 'pending'
     # Old failed attempts must also stop blocking SQL guards and other readers.
     # Cloud suspension is persisted in the same field and must survive failure.
     conn.execute('''update console_preparations set attempt_until=null
@@ -350,6 +366,10 @@ def _claim(conn, reservation_id, n):
             attempt_until=clock_timestamp() + make_interval(secs=>%s)
         where id=%s returning attempts
     """, (CLOUD_PAUSED + '%', CLEANUP_BLOCKED, attempt_seconds, p['id'])).fetchone()['attempts']
+    conn.execute('''insert into preparation_cleanup_receipts
+        (preparation_id,reservation_id,console_id,attempt) values (%s,%s,%s,%s)''',
+        (p['id'], r['id'], r['console_id'], attempt))
+    payload['_preparation_attempt'] = attempt
     if attempt == 1:
         agent_audit.record(conn, 'agent.prepare.requested', 'console_preparations', p['id'],
                            console_id=r['console_id'], slug=game.get('slug'), reservation_id=r['id'], once=True)

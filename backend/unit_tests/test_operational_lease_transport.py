@@ -110,6 +110,54 @@ def test_preparation_cleanup_refuses_agent_without_scoped_cleanup(monkeypatch):
     post.assert_not_called()
 
 
+def test_preparation_cleanup_never_dispatches_without_exact_grant(monkeypatch):
+    target = ref(True)
+    target.settings['_preparation_cleanup'] = True
+    target.settings['_preparation_cleanup_snapshot'] = {'reservation_id': 'reservation', 'attempts': 2}
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+        json=lambda: {'capabilities': [leases.CAPABILITY, 'preparation_cleanup_v1', 'preparation_cleanup_receipt_v2']}))
+    monkeypatch.setattr(leases, 'for_dispatch', lambda *a: None)
+    post = Mock()
+    monkeypatch.setattr(endpoint_http, 'post', post)
+    with pytest.raises(AdapterError) as error:
+        NativePsnOrLanRemotePlayAdapter().stop_preparation(target, 'reservation', standby=False)
+    assert error.value.code == 'operation_cleanup_pending'
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize('scope,simulated,valid', [
+    ({'reservation_id': 'reservation', 'attempt': 2}, False, True),
+    ({'reservation_id': 'other', 'attempt': 2}, False, False),
+    ({'reservation_id': 'reservation', 'attempt': 1}, False, False),
+    ({'reservation_id': 'reservation', 'attempt': True}, False, False),
+    (None, False, False),
+    ({'reservation_id': 'reservation', 'attempt': 2}, True, False),
+])
+def test_preparation_receipt_requires_exact_authenticated_scope(monkeypatch, scope, simulated, valid):
+    target = ref(True)
+    target.settings['_preparation_cleanup'] = True
+    target.settings['_preparation_cleanup_snapshot'] = {'reservation_id': 'reservation', 'attempts': 2}
+    grant = {'generation': 9, 'binding': 'opaque'}
+    monkeypatch.setattr(leases, 'for_dispatch', lambda *a: grant)
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+        json=lambda: {'capabilities': [leases.CAPABILITY, 'preparation_cleanup_v1', 'preparation_cleanup_receipt_v2']}))
+    response = {'ok': True, 'simulated': simulated, 'data': {'operational_cleanup': {
+        'generation': 9, 'binding': 'opaque', 'preparation': scope}}}
+    post = Mock(return_value=SimpleNamespace(status_code=200, json=lambda: response))
+    monkeypatch.setattr(endpoint_http, 'post', post)
+    release = Mock(return_value=True)
+    monkeypatch.setattr(leases, 'release', release)
+    adapter = NativePsnOrLanRemotePlayAdapter()
+    if valid:
+        assert adapter.stop_preparation(target, 'reservation', standby=False).ok
+    else:
+        with pytest.raises(AdapterError) as error:
+            adapter.stop_preparation(target, 'reservation', standby=False)
+        assert error.value.code == 'operation_cleanup_pending'
+    assert post.call_args.kwargs['json']['preparation_attempt'] == 2
+    assert release.call_args.kwargs['confirmed'] is valid
+
+
 @pytest.mark.parametrize('action', ['metrics', 'stream/status', 'script/status', 'discover'])
 @pytest.mark.parametrize('live', [False, True])
 def test_ps5_read_without_lease_raises_and_live_read_keeps_envelope(monkeypatch, action, live):
