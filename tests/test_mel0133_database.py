@@ -383,6 +383,39 @@ class Database(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool: tokens=list(pool.map(issue,range(2)))
         self.assertEqual(sum(t is not None for t in tokens),1)
 
+    def test_card562_busy_claim_preserves_spectator_grant_and_previous_diagnosis(self):
+        from datetime import datetime, timedelta, timezone
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from app.services import preparation, psapp_flow
+
+        with self.connect() as c:
+            c.execute("alter table reservations add column code text default 'SYNTHETIC'")
+            c.execute("alter table game_sessions add column agent_cleanup_pending boolean not null default false")
+            c.execute("alter table console_preparations add column id uuid default gen_random_uuid(), add column created_at timestamptz default clock_timestamp(), add column last_message text default ''")
+            c.execute('create table console_diagnostic_runs(console_id uuid, status text)')
+            c.execute("create function public.physical_console_ids(uuid) returns setof uuid language sql as 'select $1'")
+            c.execute("update reservations set starts_at=clock_timestamp()-interval '1 second' where id=%s", (self.queue,))
+            c.execute("insert into console_preparations(reservation_id,console_id,status,last_message) values(%s,%s,'pending','diagnóstico anterior')", (self.queue, self.console))
+            grant = uuid4()
+            c.execute('''insert into spectator_grants(id,token_hash,user_id,reservation_id,console_id,physical_device_id,
+                      session_id,media_generation,expires_at) values (%s,%s,%s,%s,%s,%s,%s,1,clock_timestamp()+interval '30 seconds')''',
+                      (grant, uuid4().hex * 2, self.viewer, self.queue, self.console, self.device, self.session))
+
+        def claim(_):
+            with self.connect() as c:
+                return preparation._claim(c, self.queue, datetime.now(timezone.utc))
+        with patch.object(preparation.maintenance, 'lock'), patch.object(psapp_flow, 'require_console_link'), \
+             patch.object(preparation, 'deadline', side_effect=lambda *a: datetime.now(timezone.utc) + timedelta(minutes=3)), \
+             patch.object(preparation, 'lead', return_value=timedelta(minutes=5)), \
+             patch.object(preparation, 'blocked_by_maintenance', return_value=False), \
+             patch.object(preparation, 'console_ref', return_value=SimpleNamespace(settings={})):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                self.assertEqual(list(pool.map(claim, range(2))), ['pending', 'pending'])
+        with self.connect() as c:
+            self.assertIsNone(c.execute('select revoked_at from spectator_grants where id=%s', (grant,)).fetchone()['revoked_at'])
+            self.assertEqual(c.execute('select last_message from console_preparations where reservation_id=%s', (self.queue,)).fetchone()['last_message'], 'diagnóstico anterior')
+
     def test_cancel_suspend_preparation_and_kill_switch(self):
         changes = [
             ('update reservations set status=\'cancelled\' where id=%s',(self.queue,)),

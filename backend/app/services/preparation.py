@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from numbers import Real
@@ -38,6 +39,48 @@ PERMANENT = {'not_implemented', 'not_configured', 'unsupported_platform'}
 # Estados que ocupam o console (mesmos da restrição reservations_no_overlap).
 BLOCKING = ('pending_payment', 'confirmed', 'active')
 CLOUD_PAUSED = 'PS5: abertura inconclusiva; tentativas automáticas suspensas'
+BUSY_PUBLIC_ISSUE = 'O console está ocupado. Vamos tentar novamente.'
+
+
+def public_issue(status: str, message: str | None) -> str | None:
+    """Avisa falhas transitórias conhecidas sem divulgar detalhes internos."""
+    if status != 'pending':
+        return None
+    # O histórico é diagnóstico; não deve substituir a etapa da tentativa atual.
+    text = (message or '').casefold().split('última falha:', 1)[0]
+    if ('há outro trabalho em andamento neste console' in text
+            or 'ainda está ocupado liberando a sessão' in text
+            or any(f'o {name} ainda não liberou a sessão' in text for name in ('ps4', 'ps5', 'console'))):
+        return BUSY_PUBLIC_ISSUE
+    if 'o console pode estar ocupado ou houve uma falha de conexão' in text:
+        return 'O console não respondeu ou está ocupado. Vamos tentar novamente.'
+    if 'o console demorou para responder' in text:
+        return 'O serviço que controla o console demorou a responder. Vamos tentar novamente.'
+    if 'não foi possível falar com o computador que controla o console' in text:
+        return 'Não foi possível conectar ao serviço que controla o console. Vamos tentar novamente.'
+    if 'prazo total de conexão psn esgotado' in text:
+        return 'A conexão com o console demorou demais. Vamos tentar novamente.'
+    if 'console não respondeu em ' in text or 'console não ligou após o comando de acordar' in text:
+        return 'O console não respondeu. Vamos tentar novamente.'
+    if 'inconclusivo: sem quadro atual do console' in text:
+        return 'Não foi possível confirmar a imagem do console. Vamos tentar novamente.'
+    return None
+
+
+def public_previous_issue(status: str, message: str | None, *, stage: str | None = None) -> str | None:
+    """Descreve somente falha anterior conhecida, sem expor a mensagem do agente."""
+    if status != 'pending' or stage == 'media_video':
+        return None
+    parts = re.split(r'última falha:', message or '', maxsplit=1, flags=re.IGNORECASE)
+    if len(parts) != 2 or not parts[0].strip().casefold().startswith('em andamento'):
+        return None
+    if re.search(r'(?:\b(?:re)?abrindo\s+(?:o jogo|["“])|abertura do jogo|jogo aberto)', parts[0], re.IGNORECASE):
+        return None
+    issue = public_issue('pending', parts[1])
+    if not issue:
+        return None
+    cause = issue.removesuffix(' Vamos tentar novamente.')
+    return f'A tentativa anterior falhou: {cause[0].lower() + cause[1:]} Tentando novamente.'
 
 
 def cloud_pause_until(p, n):
@@ -99,11 +142,15 @@ def public_message(message: str | None, *, retry_at: datetime | None = None) -> 
         return 'Não foi possível confirmar o perfil do console. A equipe precisa verificar.'
     if 'psn não encontrou' in text:
         return 'A PSN ainda não encontrou o console. A equipe precisa verificar a conexão.'
-    if 'ocupado' in text or 'limpeza confirmada' in text:
+    if CLEANUP_BLOCKED.casefold() in text or 'limpeza confirmada' in text:
         if 'prazo' in text or 'esgotado' in text:
             return ('O preparo foi bloqueado pela limpeza pendente de uma operação anterior no console. '
                     'Seu tempo não foi consumido. A equipe foi avisada.')
         return 'Aguardando a limpeza segura da tentativa anterior no console.'
+    if 'ocupado' in text:
+        return ('O prazo para preparar o console terminou. A equipe foi avisada.'
+                if 'prazo' in text or 'esgotado' in text
+                else 'O console está ocupado. Vamos tentar novamente.')
     if 'prazo' in text or 'esgotado' in text:
         return 'O prazo para preparar o console terminou. A equipe foi avisada.'
     if 'conectando' in text or 'aguardando a imagem' in text:
@@ -147,8 +194,7 @@ def _record_cleanup_blocked(conn, r: dict, p: dict, n) -> None:
 def _timeout_message(p: dict) -> str:
     message = 'Prazo de preparação esgotado antes de o console ficar pronto.'
     if not int(p.get('attempts') or 0) and p['last_message'] != CLEANUP_BLOCKED:
-        message += (' Nenhuma tentativa de preparo chegou ao agente: API, banco, rede do PC do host ou agente '
-                    'indisponíveis no período.')
+        message += ' Nenhuma tentativa de preparo chegou ao agente no período.'
     return f"{message} Último andamento: {p['last_message']}" if p['last_message'] else message
 
 

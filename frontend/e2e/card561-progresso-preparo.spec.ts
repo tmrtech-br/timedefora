@@ -136,10 +136,90 @@ async function expectCurrentPhraseVisible(page: Page) {
   return text;
 }
 
+test('Card 562: falha antes do início preserva a contagem e avisa com acessibilidade', async ({ page }) => {
+  let issue: string | null = null;
+  const errors = await setupRoom(page, () => makePreparingRoom(
+    { status: 'pending', message: '', issue },
+    { starts_at: '2026-12-01T15:10:00Z', ends_at: '2026-12-01T15:40:00Z' },
+  ));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText('Começa em')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Fale com o suporte' })).toHaveCount(0);
+  const enter = page.getByRole('button', { name: 'O botão será liberado no horário de início' });
+  await expect(enter).toBeDisabled();
+  issue = 'O console não respondeu. Vamos tentar novamente.';
+  await expect(page.getByRole('status').filter({ hasText: issue })).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole('link', { name: 'Fale com o suporte' })).toHaveAttribute('href', '/suporte');
+  await expect(page.getByText('Começa em')).toBeVisible();
+  await expect(enter).toBeDisabled();
+  issue = null;
+  await expect(page.getByRole('link', { name: 'Fale com o suporte' })).toHaveCount(0, { timeout: 10000 });
+  await expect(page.getByText('Começa em')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Card 562: console em uso antes da vez é informação, após o início é aviso', async ({ page }) => {
+  let started = false;
+  const errors = await setupRoom(page, () => makePreparingRoom(
+    { status: 'pending', message: '', occupied: true, issue: 'O console está ocupado. Vamos tentar novamente.' },
+    { starts_at: started ? NOW : '2026-12-01T15:10:00Z', ends_at: '2026-12-01T15:40:00Z' },
+  ));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText('O console está em uso até sua vez.')).toBeVisible();
+  await expect(page.getByText('O console está ocupado. Vamos tentar novamente.')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Fale com o suporte' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'O botão será liberado no horário de início' })).toBeDisabled();
+  started = true;
+  await expect(page.getByText('O console está ocupado. Vamos tentar novamente.')).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText('O console está em uso até sua vez.')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Card 562: falha transitória aparece sem frases aleatórias e some ao retomar', async ({ page }) => {
+  let issue: string | null = 'O console não respondeu. Vamos tentar novamente.';
+  const errors = await setupRoom(page, () => makePreparingRoom({ status: 'pending', message: '', issue }));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText(issue)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Fale com o suporte' })).toHaveAttribute('href', '/suporte');
+  await expect(page.locator('.waiting-card-countdown [class*="phrase"] span')).toHaveCount(0);
+  issue = null;
+  await expectCurrentPhraseVisible(page);
+  expect(errors).toEqual([]);
+});
+
+test('Card 562: tentativa anterior falhou sem esconder a etapa atual', async ({ page }) => {
+  let stage = 'console_join';
+  const warning = 'A tentativa anterior falhou: o console não respondeu. Tentando novamente.';
+  const errors = await setupRoom(page, () => makePreparingRoom({ status: 'pending', message: '', previous_issue: warning, stage }));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText(warning)).toBeVisible();
+  await expect(page.getByText('Console respondeu, conectando')).toBeVisible();
+  await expect(page.locator('.waiting-card-countdown [class*="phrase"]')).toBeHidden();
+  stage = 'media_video';
+  await expect(page.getByText('Recebendo a imagem e abrindo o jogo')).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText(warning)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Card 562: falha terminal elegível mantém a remarcação existente', async ({ page }) => {
+  const errors = await setupRoom(page, () => makePreparingRoom(
+    { status: 'failed', message: 'O prazo para preparar o console terminou.' },
+    { status: 'needs_resolution', recovery: { minutes: 30, refund_cents: 0 } },
+  ));
+  const option = { game_id: 'game', title: 'Spider-Man 2', starts_at: '2026-12-01T16:00:00Z', console: 'PS5-02', console_id: 'console-2' };
+  await page.route(`**/api/reservations/${RES_ID}/recovery`, route => route.fulfill({
+    json: { minutes: 30, refund_cents: 0, same_game: option, other_games: [], suggestions: [option] },
+  }));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText('O prazo para preparar o console terminou.')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Remarcar Spider-Man 2/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('Card 561: ausência de preparation exibe apenas as frases atuais sem erro', async ({ page }) => {
   const errors = await setupRoom(page, () => makePreparingRoom(undefined));
   await page.goto(`/sessoes/${RES_ID}`);
-  await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+  await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText('Preparando o jogo no console');
   await expectCurrentPhraseVisible(page);
   await expect(page.locator('.waiting-card-countdown [aria-live="polite"]')).toHaveCount(1);
   await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
@@ -158,7 +238,7 @@ test('Card 561: ausência de preparation.stage mantém aria-live montado e mostr
     }),
   );
   await page.goto(`/sessoes/${RES_ID}`);
-  await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+  await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText('Preparando o jogo no console');
   await expectCurrentPhraseVisible(page);
   const liveRegion = page.locator('.waiting-card-countdown [aria-live="polite"]');
   await expect(liveRegion).toHaveCount(1);
@@ -186,7 +266,7 @@ for (const [stage, expectedLabel] of STAGES) {
       }),
     );
     await page.goto(`/sessoes/${RES_ID}`);
-    await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+    await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText('Preparando o jogo no console');
     const stageBox = page.locator(`[data-stage="${stage}"]`);
     await expect(stageBox).toBeVisible();
     await expect(stageBox.getByText(expectedLabel, { exact: true })).toBeVisible();
@@ -208,7 +288,7 @@ for (const unknownStage of ['network_firewall', 'etapa_futura_desconhecida']) {
       }),
     );
     await page.goto(`/sessoes/${RES_ID}`);
-    await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+    await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText('Preparando o jogo no console');
     await expectCurrentPhraseVisible(page);
     await expect(page.locator('[data-stage]')).toHaveCount(0);
     await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
@@ -246,7 +326,7 @@ test('Card 561 (RV813): stage junto de blocked não exibe etapa nem estimativa',
     }),
   );
   await page.goto(`/sessoes/${RES_ID}`);
-  await expect(page.getByRole('status')).toHaveText(publicMessage);
+  await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText(publicMessage);
   await expect(page.locator('[data-stage]')).toHaveCount(0);
   await expect(page.getByText('Console respondeu, conectando')).toHaveCount(0);
   await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
@@ -284,7 +364,7 @@ test('Card 561 (RV813): stage junto de error não exibe etapa nem estimativa', a
     }),
   );
   await page.goto(`/sessoes/${RES_ID}`);
-  await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+  await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText('Preparando o jogo no console');
   await expect(page.locator('[data-stage]')).toHaveCount(0);
   await expect(page.getByText('Estabelecendo a conexão')).toHaveCount(0);
   await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
