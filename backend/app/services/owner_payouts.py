@@ -294,6 +294,7 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
         proof_url = proof_url or TEST_PROOF_URL
     conn.execute('update owner_payouts set proof_url=%s, notes=%s where id=%s', (proof_url, notes, p['id']))
     _settle(conn, p, n, by_user)
-    audit_event(conn, 'owner.test_payout_paid' if test else 'owner.payout_paid', 'owner_payouts', p['id'], reason=notes,
+    # Mesma ação (mesma retenção financeira); o teste fica marcado nos detalhes.
+    audit_event(conn, 'owner.payout_paid', 'owner_payouts', p['id'], reason=notes,
                 details={'amount_cents': p['amount_cents'], 'proof_url': proof_url, **({'test': True} if test else {})})
     return {**p, 'status': 'paid'}

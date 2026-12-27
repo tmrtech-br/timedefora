@@ -56,9 +56,10 @@ def _release(admin, settlement):
                       json={'reason': 'ensaio', 'expected_version': settlement['version'], 'idempotency_key': 'ensaio-0001'})
 
 
-def _events(prefix):
+def _events(action):
+    """Marca de teste de cada registro de auditoria desta ação."""
     with tx() as conn:
-        return [r['action'] for r in all_(conn, 'select action from audit_logs where action like %s', (prefix + '%',))]
+        return [bool((r['details'] or {}).get('test')) for r in all_(conn, 'select details from audit_logs where action=%s', (action,))]
 
 
 @pytest.mark.parametrize('blocked', ['desligado', 'producao', 'fora_da_lista'])
@@ -82,7 +83,7 @@ def test_sem_as_tres_condicoes_o_bloqueio_continua_igual(world, freeze, monkeypa
     r = admin.post(f'/admin/owner-payouts/{pid}/mark-paid', json={})
     assert r.status_code == 409 and r.json()['code'] == 'payout_unavailable', r.text
     assert owner_api.get('/owner/payouts').json() == []
-    assert _settlement(rid)['status'] == 'eligible' and _events('owner.test_payout') == []
+    assert _settlement(rid)['status'] == 'eligible' and _events('owner.payout_paid') == []
 
     with tx() as conn:
         conn.execute('delete from owner_payouts where id=%s', (pid,))
@@ -117,7 +118,7 @@ def test_proprietario_de_teste_libera_paga_e_ve_o_recebimento(world, freeze, mon
     assert again.status_code == 409 and again.json()['code'] == 'already_paid'
     [mine] = owner_api.get('/owner/payouts').json()
     assert mine['is_test'] and mine['status'] == 'paid' and mine['proof_url'] == PROOF
-    assert _events('owner.test_payout') == ['owner.test_payout_paid'] and 'owner.payout_paid' not in _events('owner.payout')
+    assert _events('owner.payout_paid') == [True]
     with tx() as conn:
         titles = [r['title'] for r in all_(conn, "select title from notifications where user_id=%s and title like '%%TESTE%%'", (owner['id'],))]
         mails = all_(conn, "select payload from notification_deliveries where user_id=%s and event_code='owner_sale_completed'", (owner['id'],))
@@ -135,7 +136,7 @@ def test_venda_real_do_mesmo_dono_continua_sem_etiqueta(world, freeze, monkeypat
     assert admin.post(f"/admin/owner-payouts/{payout['id']}/mark-paid", json={}).status_code == 200
     [mine] = owner_api.get('/owner/payouts').json()
     assert not mine['is_test'] and mine['proof_url'] is None
-    assert _events('owner.test_payout') == [] and _events('owner.payout_paid') == ['owner.payout_paid']
+    assert _events('owner.payout_paid') == [False]
 
 
 def _streamer_sale(world, freeze):
@@ -178,7 +179,7 @@ def test_streamer_de_teste_recebe_uma_vez_e_ve_o_recebimento(world, freeze, monk
     detail = admin.get(url).json()
     assert detail['available_cents'] == 0 and detail['paid_cents'] == amount
     assert [p['is_test'] for p in detail['payouts']] == [True]
-    assert _events('streamer.test_payout') == ['streamer.test_payout_paid'] and _events('streamer.payout_paid') == []
+    assert _events('streamer.payout_paid') == [True]
     [mine] = account_api.get('/owner/payouts').json()
     assert mine['is_test'] and mine['amount_cents'] == amount and mine['game'] == 'Comissão de streamer'
     with tx() as conn:

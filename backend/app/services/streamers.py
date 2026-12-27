@@ -305,7 +305,7 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: st
         'idempotency_key': idempotency_key})
     conn.execute('''update streamer_commissions set status='paid', payout_id=%s, version=version+1
                     where id = any(%s)''', (payout['id'], [r['id'] for r in rows]))
-    audit_event(conn, 'streamer.test_payout_paid' if test else 'streamer.payout_paid', 'streamer_payouts', payout['id'],
+    audit_event(conn, 'streamer.payout_paid', 'streamer_payouts', payout['id'],
                 details={'streamer_id': str(streamer['id']), 'amount_cents': total, 'commissions': len(rows),
                          **({'test': True} if test else {})})
     if test and streamer['owner_user_id']:  # sem conta ligada não há para quem avisar
