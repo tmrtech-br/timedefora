@@ -219,7 +219,7 @@ test('Card 562: falha terminal elegível mantém a remarcação existente', asyn
 test('Card 561: ausência de preparation exibe apenas as frases atuais sem erro', async ({ page }) => {
   const errors = await setupRoom(page, () => makePreparingRoom(undefined));
   await page.goto(`/sessoes/${RES_ID}`);
-  await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+  await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText('Preparando o jogo no console');
   await expectCurrentPhraseVisible(page);
   await expect(page.locator('.waiting-card-countdown [aria-live="polite"]')).toHaveCount(1);
   await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
@@ -238,7 +238,7 @@ test('Card 561: ausência de preparation.stage mantém aria-live montado e mostr
     }),
   );
   await page.goto(`/sessoes/${RES_ID}`);
-  await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+  await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText('Preparando o jogo no console');
   await expectCurrentPhraseVisible(page);
   const liveRegion = page.locator('.waiting-card-countdown [aria-live="polite"]');
   await expect(liveRegion).toHaveCount(1);
@@ -266,7 +266,7 @@ for (const [stage, expectedLabel] of STAGES) {
       }),
     );
     await page.goto(`/sessoes/${RES_ID}`);
-    await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+    await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText('Preparando o jogo no console');
     const stageBox = page.locator(`[data-stage="${stage}"]`);
     await expect(stageBox).toBeVisible();
     await expect(stageBox.getByText(expectedLabel, { exact: true })).toBeVisible();
@@ -288,7 +288,7 @@ for (const unknownStage of ['network_firewall', 'etapa_futura_desconhecida']) {
       }),
     );
     await page.goto(`/sessoes/${RES_ID}`);
-    await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+    await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText('Preparando o jogo no console');
     await expectCurrentPhraseVisible(page);
     await expect(page.locator('[data-stage]')).toHaveCount(0);
     await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
@@ -364,7 +364,7 @@ test('Card 561 (RV813): stage junto de error não exibe etapa nem estimativa', a
     }),
   );
   await page.goto(`/sessoes/${RES_ID}`);
-  await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+  await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText('Preparando o jogo no console');
   await expect(page.locator('[data-stage]')).toHaveCount(0);
   await expect(page.getByText('Estabelecendo a conexão')).toHaveCount(0);
   await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
