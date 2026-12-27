@@ -264,9 +264,9 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
             join policy_acceptances a on a.policy_id=d.id
             where a.reservation_id=%s and a.user_id=%s and d.kind='cancellation'
               and a.connection_evidence is null
-              and d.version not in (%s, %s)
+              and d.version not like 'MEL-0015-%%'
             order by a.accepted_at desc limit 1
-        ''', (rid, r['user_id'], legal.CONNECTION_POLICY_VERSION, legal.REVISED_CONNECTION_POLICY_VERSION))
+        ''', (rid, r['user_id']))
         if cp:
             snap = cp.get('details') if isinstance(cp.get('details'), dict) else {}
             if isinstance(snap.get('body'), str) and snap['body']:
