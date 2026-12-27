@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 from datetime import date as DateType, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Request, Response, UploadFile
 from psycopg.types.json import Jsonb
@@ -24,7 +24,7 @@ from ..core.money import scrub_money
 from ..core.db import all_, audit_event, get_pool, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, support, support_attachments, video_diag_store
+from ..services import agent_metrics, console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
 from ..services.payment_config import PaymentConfigError, get_effective_mp_config
 from ..services.settings_store import get_settings, require_enabled
@@ -1511,6 +1511,7 @@ def agent_ps5_disconnect_screen(body: Ps5DisconnectScreenIn, authorization: str 
 class HeartbeatIn(BaseModel):
     agent_version: str | None = None
     consoles: list[dict] = []
+    metrics: Any = None  # card 547: opcional e validado à parte, para nunca recusar o heartbeat
 
 
 @router.post('/agents/heartbeat')
@@ -1546,4 +1547,12 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
             conn.execute(f"insert into console_health_samples(console_id, agent_id, status{''.join(', ' + k for k in vals)}) "
                          f"values (%s,%s,%s{', %s' * len(vals)})", (owned['console_id'], ag['id'], status, *vals.values()))
             conn.execute('update console_connection_configs set last_check_at=%s where console_id=%s', (n, owned['console_id']))
+    values = agent_metrics.clean(body.metrics)
+    if values and agent_metrics.due(ag['id'], n):
+        # Transação separada: falha nas métricas (ex.: migração ainda não aplicada) não desfaz o heartbeat.
+        try:
+            with tx(heartbeat=True) as conn:
+                agent_metrics.record(conn, ag['id'], values, n)
+        except Exception as error:  # noqa: BLE001
+            logging.getLogger(__name__).warning('Métricas do agente não gravadas (%s).', type(error).__name__)
     return {'ok': True, 'server_time': n.isoformat()}

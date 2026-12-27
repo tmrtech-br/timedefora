@@ -11,7 +11,7 @@ cryptography==51.0.1  # correções de segurança; tetos do backend e do instala
 pycryptodomex>=3.20
 protobuf>=4.21
 pyee>=9
-psutil>=5.9
+psutil>=5.9.6
 requests>=2.31
 aiohttp>=3.9
 # Vídeo no navegador (WebRTC)
