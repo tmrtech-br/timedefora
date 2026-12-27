@@ -479,7 +479,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1', 'preparation_budget_v1']
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1', 'preparation_budget_v1', 'preparation_stage_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         if cfg.console_error_guard_enabled:
@@ -586,7 +586,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             for binding in tuple(spectator_hub.peers):
                 if binding[0] == physical:
                     await spectator_hub.close(binding)
-        if action not in ('input', 'console/prepare', 'connect', 'script/status', 'stream/status'):                    # comandos do jogador são muitos: não poluir o log
+        if action not in ('input', 'console/prepare', 'connect', 'script/status', 'stream/status', 'preparation/status'):                    # comandos do jogador são muitos: não poluir o log
             log.info('comando %s para console %s', action, console_id)
         sid = str(body.get('session_id') or '')
         settings = body.get('settings') or {}
@@ -745,6 +745,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         return _result(True, msg, 'streaming', {'answer': answer})
 
     def handle(console_id: str, action: str, body: dict):
+        if action == 'preparation/status':
+            current = existing_rt(console_id, body)
+            return _preparation_status(current, body.get('reservation_id'))
         if action == 'disconnect':
             current = existing_rt(console_id, body)
             options = {'idle_only': True} if body.get('idle_only') is True else {}
@@ -1097,7 +1100,14 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     cleanup_retention.delivered(console_id, grant['generation'])
                     return _result(True, 'Limpeza já confirmada.', 'stopped', {'operational_cleanup': {
                         'generation': grant['generation'], 'binding': grant['binding']}})
-                lease_guard.accept(grant, cleanup=cleanup)
+                if action == 'preparation/status':
+                    prior = lease_guard.snapshot(console_id)
+                    if (not prior or not lease_guard.live(console_id, grant['generation'])
+                            or not 0 < grant['expires_at'] - time.time() <= 65
+                            or lease_guard.identity(prior) != lease_guard.identity(grant)):
+                        raise LeaseRejected('Concessão operacional vigente necessária.')
+                else:
+                    lease_guard.accept(grant, cleanup=cleanup)
             except LeaseRejected:
                 return _error(409, 'operation_lease_rejected', 'Concessão operacional inválida ou ocupada.')
             diagnostic_cleanup = action == 'disconnect' and body.get('diagnostic_only') is True
@@ -1110,7 +1120,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 # Recusa de limpeza ociosa com concessão viva é o caminho normal.
                 if not (idle_cleanup and lease_guard.live(console_id)):
                     report_retention(console_id, stage, started)
-            if console_id not in lease_tasks and not cleanup:
+            if console_id not in lease_tasks and not cleanup and action != 'preparation/status':
                 lease_tasks[console_id] = asyncio.create_task(watch_lease(console_id))
             if cleanup:
                 existing_rt(console_id, body)
@@ -1176,6 +1186,22 @@ def _health(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
                     'mode': link.kind, 'direct_available': direct_ok, 'chiaki_found': chiaki_ok,
                     'vgamepad': _has('vgamepad'), 'aiortc': _has('aiortc'), 'pycaw': _has('pycaw'),
                     'consoles_configured': sorted(cfg.consoles)})
+
+
+def _preparation_status(runtime, reservation_id) -> dict:
+    """Somente uma etapa do trabalho pago atual, sem criar ou alterar trabalho."""
+    if runtime is None or not isinstance(reservation_id, str) or not reservation_id:
+        return _result(True, '', data={})
+    with runtime._lock:
+        j = runtime.job
+        if (not j or j.kind != 'prepare' or j.reservation_id != reservation_id
+                or j.panel_test or j.state != 'running' or j.cancelled.is_set()
+                or j.reconnect_session or j.activation_session):
+            return _result(True, '', data={})
+        stage = j.preparation_stage
+        allowed = ('device_validated', 'session_created',
+                   'console_join', 'control_ack', 'media_video')
+        return _result(True, '', data={'stage': stage} if stage in allowed else {})
 
 
 def _job(j) -> dict:

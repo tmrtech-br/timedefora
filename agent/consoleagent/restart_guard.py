@@ -18,7 +18,7 @@ log = logging.getLogger('consoleagent')
 REFUSAL = 'O agente está aguardando reinício para recuperar o vídeo. Tente novamente em alguns minutos.'
 # Comandos que encerram, consultam ou atendem uma sessão já admitida. Todo o resto é admissão (falha fechada).
 ALLOWED_WHILE_BLOCKED = frozenset({'stream/stop', 'disconnect', 'input/revoke', 'input', 'health',
-                                   'stream/status', 'script/status', 'metrics'})
+                                   'stream/status', 'script/status', 'metrics', 'preparation/status'})
 _DOTNET_EPOCH_TICKS = 621355968000000000
 _TEXT = {
     'aguardando_ociosidade': 'Vídeo preso no agente: novas sessões bloqueadas até o reinício automático, '

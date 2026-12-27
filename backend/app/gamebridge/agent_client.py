@@ -213,7 +213,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             wants_cloud_binding = (
                 ref.platform_code == 'PS5'
                 and (ref.settings or {}).get('has_ps5_cloud_binding') is True
-                and action not in ('disconnect', 'stream/stop', 'input/revoke')
+                and action not in ('disconnect', 'stream/stop', 'input/revoke', 'preparation/status')
             )
             if (ref.settings or {}).get('protected_identity') is True or guard or error_guard or needs_lease or ps5_admission or diagnostic_cleanup or idle_cleanup or preparation_cleanup or linked_recognition or wants_cloud_binding:
                 # Não enviar comandos a uma versão que ignore o campo novo.
@@ -389,6 +389,15 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def cleanup_idle_connection(self, ref):
         return self._res(self._call(ref, 'disconnect', {'idle_only': True}))
     def health_check(self, ref): return self._res(self._call(ref, 'health'))
+    def preparation_stage(self, ref, reservation_id):
+        if not self._announces(ref, 'preparation_stage_v1'):
+            return None
+        result = self._call(ref, 'preparation/status', {'reservation_id': str(reservation_id)}, timeout=2.0)
+        data = result.get('data')
+        stage = data.get('stage') if result.get('ok') is True and isinstance(data, dict) else None
+        allowed = ('device_validated', 'session_created',
+                   'console_join', 'control_ack', 'media_video')
+        return stage if isinstance(stage, str) and stage in allowed else None
     def test_video_audio(self, ref): return self._res(self._call(ref, 'test/video-audio'))
     def test_controls(self, ref):
         # Repouso, dois deslocamentos/retornos e OCR precisam de mais que os 5s padrão.
