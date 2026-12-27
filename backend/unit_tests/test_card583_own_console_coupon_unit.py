@@ -153,3 +153,25 @@ def test_b3_non_blocked_console_check_text_does_not_claim_allowed(monkeypatch):
     assert 'Sem bloqueio por coincidência de proprietário' in result['detail']
     assert 'permitido' not in result['detail'].lower()
 
+
+def test_m1_delta_streamer_console_check_hides_reasons_without_permission(monkeypatch):
+    monkeypatch.setattr(streamers.security, 'decrypt', _fake_decrypt)
+
+    def _one(conn, sql, params=()):
+        if 'from streamers' in sql:
+            return {'id': 's1', 'name': 'Fulana', 'owner_user_id': None, 'email': 'dono@exemplo.com', 'destination_enc': None}
+        if 'from consoles' in sql:
+            return {'id': 'con1', 'code': 'PS5-01', 'name': 'PS5 Sala 1', 'owner_user_id': 'owner-1'}
+        return {'email': 'dono@exemplo.com', 'destination_enc': None}
+
+    monkeypatch.setattr(streamers, 'one', _one)
+    hidden = streamers.check_streamer_console(object(), 's1', 'con1', include_reasons=False)
+    assert hidden['blocked'] is True and hidden['subcode'] == 'own_console'
+    assert 'reasons' not in hidden and 'reason_labels' not in hidden
+    assert 'e-mail' not in hidden['detail'].lower()
+    assert hidden['detail'] == 'Cupom bloqueado neste console por regra de parceria.'
+
+    shown = streamers.check_streamer_console(object(), 's1', 'con1', include_reasons=True)
+    assert shown['reasons'] == ['email'] and shown['reason_labels'] == ['E-mail em comum']
+
+

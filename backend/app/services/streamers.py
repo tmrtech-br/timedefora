@@ -203,8 +203,9 @@ def check_coupon_console(conn, coupon_id, console_id, *, include_reasons: bool =
     }, include_reasons=include_reasons)
 
 
-def check_streamer_console(conn, streamer_id, console_id) -> dict:
-    """Diagnóstico para admin financeiro: verifica se o cupom do streamer é recusado em um console e o motivo, sem PII."""
+def check_streamer_console(conn, streamer_id, console_id, *, include_reasons: bool = True) -> dict:
+    """Diagnóstico para admin financeiro: verifica se o cupom do streamer é recusado em um console e o motivo, sem PII.
+    Sem permissão de ver coincidências (`include_reasons=False`), devolve apenas blocked/subcode sem expor o motivo."""
     streamer = one(conn, 'select id, name, owner_user_id, email, destination_enc from streamers where id=%s',
                    (streamer_id,))
     if not streamer:
@@ -217,7 +218,7 @@ def check_streamer_console(conn, streamer_id, console_id) -> dict:
     return _console_check_result(console, reasons, {
         'streamer_id': str(streamer['id']),
         'streamer_name': streamer['name'],
-    })
+    }, include_reasons=include_reasons)
 
 
 def _pix_columns(key_type: str | None, key: str | None) -> dict:

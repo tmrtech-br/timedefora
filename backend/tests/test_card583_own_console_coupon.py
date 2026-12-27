@@ -339,8 +339,9 @@ def test_b1_pix_corrompido_de_outro_proprietario_nao_derruba_streamers(world, fr
 
 
 def test_m2b_owner_match_exige_financeiro_e_usuarios_ou_repasses(world, freeze):
-    _, streamer, _, _ = _setup_own_match(world, freeze, 'pix_key')
-    # Admin com Financeiro mas SEM usuarios e SEM repasses nao recebe owner_match_* em POST/PATCH/GET.
+    _, streamer, coupon, _ = _setup_own_match(world, freeze, 'pix_key')
+    cid = str(world['console']['id'])
+    # Admin com Financeiro mas SEM usuarios e SEM repasses nao recebe owner_match_* nem reasons no console-check.
     adm_restrito, u_restrito = admin_api('adm_so_fin_583', role='admin')
     with tx() as conn:
         insert(conn, 'user_permissions', {
@@ -360,19 +361,35 @@ def test_m2b_owner_match_exige_financeiro_e_usuarios_ou_repasses(world, freeze):
     })
     assert r_pos.status_code == 201 and 'owner_match_reasons' not in r_pos.json() and 'owner_match_labels' not in r_pos.json()
 
-    # Admin com Financeiro + apenas usuarios (sem repasses) ve o aviso.
+    # M1 (delta): console-check do streamer (e do cupom) tambem nao devolve reasons/detail especifico para adm_restrito.
+    for url in (
+        f"/admin/streamers/{streamer['id']}/console-check?console_id={cid}",
+        f"/admin/coupons/{coupon['id']}/console-check?console_id={cid}",
+    ):
+        chk = adm_restrito.get(url)
+        assert chk.status_code == 200, chk.text
+        body = chk.json()
+        assert body['blocked'] is True and body['subcode'] == 'own_console'
+        assert 'reasons' not in body and 'reason_labels' not in body, body
+        assert body['detail'] == 'Cupom bloqueado neste console por regra de parceria.'
+
+    # Admin com Financeiro + apenas usuarios (sem repasses) ve o aviso e os reasons no console-check.
     adm_usr, u_usr = admin_api('adm_fin_usr_583', role='admin')
     with tx() as conn:
         insert(conn, 'user_permissions', {'user_id': u_usr['id'], 'overrides': Jsonb({'menu:repasses': False})})
     r_usr = adm_usr.get(f"/admin/streamers/{streamer['id']}")
     assert r_usr.status_code == 200 and r_usr.json()['owner_match_reasons'] == ['pix_key']
+    chk_usr = adm_usr.get(f"/admin/streamers/{streamer['id']}/console-check?console_id={cid}")
+    assert chk_usr.status_code == 200 and chk_usr.json()['reasons'] == ['pix_key']
 
-    # Admin com Financeiro + apenas repasses (sem usuarios) ve o aviso.
+    # Admin com Financeiro + apenas repasses (sem usuarios) ve o aviso e os reasons no console-check.
     adm_rep, u_rep = admin_api('adm_fin_rep_583', role='admin')
     with tx() as conn:
         insert(conn, 'user_permissions', {'user_id': u_rep['id'], 'overrides': Jsonb({'menu:usuarios': False})})
     r_rep = adm_rep.get(f"/admin/streamers/{streamer['id']}")
     assert r_rep.status_code == 200 and r_rep.json()['owner_match_reasons'] == ['pix_key']
+    chk_rep = adm_rep.get(f"/admin/streamers/{streamer['id']}/console-check?console_id={cid}")
+    assert chk_rep.status_code == 200 and chk_rep.json()['reasons'] == ['pix_key']
 
     # Admin sem Financeiro nunca acessa /admin/streamers (403).
     adm_sem_fin, u_sem = admin_api('adm_sem_fin_m2b_583', role='admin')

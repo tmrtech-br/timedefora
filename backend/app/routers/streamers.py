@@ -14,7 +14,7 @@ from ..core import security, timeutil
 from ..core.db import audit_event, tx
 from ..core.deps import Principal
 from ..core.errors import conflict, unprocessable
-from ..core.permissions import is_allowed, menu_key, money_visible
+from ..core.permissions import owner_match_visible
 from ..services import streamer_arts, streamer_commissions, streamer_email, streamers
 from ..services.email_quota import ADDRESS
 from .admin import ADMIN, router
@@ -132,15 +132,6 @@ def list_streamers(streamer_id: uuid.UUID | None = None,
         return jsonable(streamers.listing(conn, streamer_id, status))
 
 
-def _can_see_owner_match(p: Principal) -> bool:
-    """M2(B): aviso owner_match exige Financeiro e acesso a Usuários ou Repasses (superadmin sempre)."""
-    if not money_visible(p):
-        return False
-    if p.has('superadmin'):
-        return True
-    return is_allowed(p.permissions, menu_key('usuarios')) or is_allowed(p.permissions, menu_key('repasses'))
-
-
 @router.post('/streamers', status_code=201)
 def create_streamer(body: StreamerIn, p: Principal = Depends(ADMIN)):
     security.rate_limit(f'streamer-write:{p.user_id}', 15, 60)
@@ -148,7 +139,7 @@ def create_streamer(body: StreamerIn, p: Principal = Depends(ADMIN)):
     try:
         with tx(p.user_id) as conn:
             data = body.model_dump(exclude={'pix_key', 'pix_key_type'})
-            return jsonable(streamers.create(conn, data, pix, p.user_id, include_owner_match=_can_see_owner_match(p)))
+            return jsonable(streamers.create(conn, data, pix, p.user_id, include_owner_match=owner_match_visible(p)))
     except psycopg.errors.UniqueViolation:
         raise conflict('name_taken', 'Já existe um streamer com este nome.')
 
@@ -206,20 +197,21 @@ def download_streamer_art(sid: uuid.UUID, kind: Literal['rodape', 'tela-cheia', 
 @router.get('/streamers/{sid}')
 def get_streamer(sid: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx(p.user_id) as conn:
-        return jsonable(streamers.detail(conn, sid, include_owner_match=_can_see_owner_match(p)))
+        return jsonable(streamers.detail(conn, sid, include_owner_match=owner_match_visible(p)))
 
 
 @router.get('/streamers/{sid}/console-check')
 def check_streamer_console(sid: uuid.UUID, console_id: uuid.UUID = Query(...), p: Principal = Depends(ADMIN)):
     security.rate_limit(f'console-check:{p.user_id}', 15, 60)
+    include_reasons = owner_match_visible(p)
     with tx(p.user_id) as conn:
-        result = streamers.check_streamer_console(conn, sid, console_id)
+        result = streamers.check_streamer_console(conn, sid, console_id, include_reasons=include_reasons)
         audit_event(conn, 'streamer.console_checked', 'streamers', sid, details={
             'route': '/admin/streamers/{sid}/console-check',
             'streamer_id': str(sid),
             'console_id': str(console_id),
             'blocked': result['blocked'],
-            'reasons': result['reasons'],
+            'reasons_exposed': include_reasons,
         })
         return jsonable(result)
 
@@ -232,7 +224,7 @@ def patch_streamer(sid: uuid.UUID, body: StreamerPatch, p: Principal = Depends(A
     clear_pix = 'pix_key' in body.model_fields_set and not body.pix_key
     try:
         with tx(p.user_id) as conn:
-            return jsonable(streamers.edit(conn, sid, data, pix, clear_pix, include_owner_match=_can_see_owner_match(p)))
+            return jsonable(streamers.edit(conn, sid, data, pix, clear_pix, include_owner_match=owner_match_visible(p)))
     except psycopg.errors.UniqueViolation:
         raise conflict('name_taken', 'Já existe um streamer com este nome.')
 
