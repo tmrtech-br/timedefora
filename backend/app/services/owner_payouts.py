@@ -75,6 +75,22 @@ def with_test(sql: str, column: str = 'st.owner_user_id') -> str:
     return f'(({sql}) or ({TEST_ONLY_SETTLEMENT} and {column} in ({_listed()})))' if _test_ids() else sql
 
 
+APPROVED_PAYMENT = """exists (select 1 from payments pa where pa.reservation_id=st.reservation_id
+    and not pa.is_duplicate and pa.status='approved')"""
+
+
+def with_test_payable(sql: str, column: str = 'st.owner_user_id') -> str:
+    """Como `with_test`, para os caminhos que agendam ou marcam como pago: estornado ou contestado não entra."""
+    if not _test_ids():
+        return sql
+    return f'(({sql}) or ({TEST_ONLY_SETTLEMENT} and {APPROVED_PAYMENT} and {column} in ({_listed()})))'
+
+
+def test_rows(column: str) -> str:
+    """Condição SQL: a linha é de teste e o dono dela está liberado agora."""
+    return f'({TEST_ONLY_SETTLEMENT} and {column} in ({_listed()}))' if _test_ids() else 'false'
+
+
 def hidden_test(column: str = 'st.owner_user_id') -> str:
     """O que continua fora dos saldos e do portal: origem só de teste de quem não está liberado."""
     return f'({TEST_ONLY_SETTLEMENT} and {column} not in ({_listed()}))' if _test_ids() else TEST_ONLY_SETTLEMENT
@@ -134,7 +150,7 @@ def has_pix_key(conn, owner_user_id) -> bool:
 
 def streamer_test_receipts(conn, user_id) -> list[dict]:
     """Repasses de TESTE do streamer ligado a esta conta, para aparecerem no portal. Vazio fora do ambiente de teste."""
-    if not _test_ids():
+    if not test_allowed(user_id):  # a conta que vê também precisa estar na lista
         return []
     return conn.execute(f'''
         select sp.id, sp.amount_cents, 'paid' status, sp.destination_masked, sp.created_at scheduled_for,
@@ -153,7 +169,7 @@ def schedule_due(conn, n=None) -> int:
         select st.id, st.owner_user_id, st.owner_cents, s.ended_at from owner_settlements st
         join game_sessions s on s.id=st.session_id
         where st.status='eligible' and st.owner_cents > 0 and s.ended_at <= %s
-          and {with_test(PAYABLE_SETTLEMENT)}
+          and {with_test_payable(PAYABLE_SETTLEMENT)}
           and not exists (select 1 from owner_payouts p where p.settlement_id=st.id)
         for update of st skip locked''', (n - PAYOUT_DELAY,)).fetchall()
     for st in rows:
@@ -220,7 +236,7 @@ def dispatch(conn, n=None) -> int:
     rows = conn.execute(f"""select p.* from owner_payouts p
         join owner_settlements st on st.id=p.settlement_id
         join game_sessions s on s.id=st.session_id
-        where p.status='scheduled' and p.scheduled_for <= %s and s.ended_at <= %s and {with_test(PAYABLE_SETTLEMENT)}
+        where p.status='scheduled' and p.scheduled_for <= %s and s.ended_at <= %s and {with_test_payable(PAYABLE_SETTLEMENT)}
         for update of p skip locked""", (n, n - PAYOUT_DELAY)).fetchall()
     prov = provider(conn)
     for p in rows:
@@ -256,6 +272,8 @@ def _settle(conn, p: dict, n, by_user) -> None:
     test = is_test_payout(conn, p['settlement_id'], p['owner_user_id'])
     variables = {'valor': timeutil.money(p['amount_cents']) + (f' ({TEST_LABEL})' if test else ''),
                  'destino': p['destination_masked'] or 'sua conta', 'jogo': sale['title'] if sale else ''}
+    if test:
+        variables['marca_teste'] = TEST_LABEL  # marca o assunto e o texto inteiro
     if sale and get_settings(conn).get('owner_sale_email_enabled', True):
         # E-mail completo da venda concluída (valor, sessão e confirmação do envio); o aviso curto fica só no site.
         notifications.notify(conn, str(p['owner_user_id']), 'owner_sale_completed', {
@@ -281,7 +299,7 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
     if p['status'] == 'cancelled':
         raise conflict('payout_cancelled', 'Este repasse foi cancelado porque a apuração mudou.')
     ready = conn.execute(f'''select 1 from owner_settlements st join game_sessions s on s.id=st.session_id
-                            where st.id=%s and s.ended_at <= %s and {with_test(PAYABLE_SETTLEMENT)}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY)).fetchone()
+                            where st.id=%s and s.ended_at <= %s and {with_test_payable(PAYABLE_SETTLEMENT)}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY)).fetchone()
     if not ready:
         raise conflict('payout_unavailable', 'Repasse indisponível: confira a origem do pagamento e o prazo de 24 horas.')
     st = conn.execute('select status, owner_cents from owner_settlements where id=%s for update', (p['settlement_id'],)).fetchone()
