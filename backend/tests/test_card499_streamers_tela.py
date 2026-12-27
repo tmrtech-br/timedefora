@@ -60,7 +60,8 @@ def test_cupom_recusado_no_console_do_proprio_streamer(world, freeze, match):
                                'pix_do_repasse': {'pix_key_type': 'email', 'pix_key': 'dono@exemplo.com'}}[match])
     r = _checkout(world, freeze)
     assert r.status_code == 422, r.text
-    assert 'console do próprio streamer' in r.text, r.text
+    assert r.json()['code'] == 'invalid_coupon' and r.json()['subcode'] == 'own_console', r.text
+    assert 'não vale neste console' in r.json()['detail'] and 'streamer' not in r.text.lower(), r.text
     with tx() as conn:
         assert not all_(conn, 'select 1 from coupon_redemptions')
     player = login(make_user('outro_cliente'))

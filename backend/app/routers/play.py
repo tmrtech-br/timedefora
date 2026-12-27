@@ -599,13 +599,17 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                                           ref.platform_code == 'PS5' and
                                           settings_store.get_settings(conn).get('spectator_mode_enabled') is True)}
         if spectators.REVIEW_APPROVED and not v['can_join'] and v['spectator']['configured']:
-            from ..services.spectator_authority import eligible
+            from ..services.spectator_authority import eligible, watching
             try:
-                source, _ = eligible(conn, p.user_id, rid)
-                v['spectator'].update(
-                    state='available' if source['broadcast_allowed'] and spectators.REVIEW_APPROVED else
-                          'unavailable' if source['broadcast_allowed'] else 'player_opted_out',
-                    enabled=bool(source['broadcast_allowed'] and spectators.REVIEW_APPROVED))
+                # Quem já assiste segue a regra do renew: preparo inerte de outra reserva não
+                # pode parar o vídeo. A regra de admissão vale só para quem não tem concessão.
+                if watching(conn, p.user_id, rid):
+                    v['spectator'].update(state='available', enabled=True)
+                else:
+                    source, _ = eligible(conn, p.user_id, rid)
+                    v['spectator'].update(
+                        state='available' if source['broadcast_allowed'] else 'player_opted_out',
+                        enabled=bool(source['broadcast_allowed']))
             except spectators.Denied:
                 pass
         v['allocation_policy'] = ('O intervalo contratado é exclusivo. Atrasos do jogador não estendem o término; '

@@ -634,8 +634,7 @@ def coupon_state(coupon: dict, taken: int, now: datetime) -> str:
     return 'active'
 
 
-OWN_CONSOLE_COUPON = ('O cupom de parceria não vale no console do próprio streamer. '
-                      'Remova o cupom ou escolha outro console.')
+OWN_CONSOLE_COUPON = 'Este cupom não vale neste console. Remova o cupom ou escolha outro console.'
 
 
 def _coupon_streamer(conn, code: str) -> dict | None:
@@ -672,7 +671,7 @@ def apply_coupon(conn, code: str | None, user_id, game_id, minutes: int, price: 
             raise unprocessable('invalid_coupon', 'Cupom inválido ou expirado.')
         from .streamers import owns_console
         if owns_console(conn, streamer, owner_user_id):
-            raise unprocessable('invalid_coupon', OWN_CONSOLE_COUPON)
+            raise unprocessable('invalid_coupon', OWN_CONSOLE_COUPON, subcode='own_console')
         commission_bps = streamer['commission_bps']
         c = {**c, 'streamer_share_bps': commission_bps}
     disc = price * c['discount_value'] // 100 if c['discount_type'] == 'percent' else c['discount_value']
@@ -767,7 +766,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
             break
     if not chosen:
         if own_skipped:
-            raise unprocessable('invalid_coupon', OWN_CONSOLE_COUPON)
+            raise unprocessable('invalid_coupon', OWN_CONSOLE_COUPON, subcode='own_console')
         raise conflict('slot_unavailable' if mode == 'scheduled' else 'no_availability',
                        explain_unavailable(conn, game['id'], minutes, mode, start_at,
                                            target_date=target_date, daily=(mode == 'queue')))
