@@ -466,6 +466,7 @@ def test_waiting_room_returns_and_schedules_refresh_before_poll(monkeypatch, bus
     background = BackgroundTasks()
     result = play.waiting_room('r', background, SimpleNamespace(user_id='u'))
     assert result['preparation']['issue'] == ('O console está ocupado. Vamos tentar novamente.' if busy else None)
+    assert result['preparation']['occupied'] is busy
     assert 'stage' not in result['preparation']
     assert background.tasks[0].func is preparation.refresh_due
     assert background.tasks[1].func is play._refresh_waiting_room_stage

@@ -29,7 +29,7 @@ import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
   spectator?: SpectatorState;
   can_request_cancellation?: boolean; refund_min_minutes?: number; within_withdrawal_window?: boolean;
-  console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; issue?: string | null; previous_issue?: string | null; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean; stage?: string | null };
+  console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; issue?: string | null; previous_issue?: string | null; occupied?: boolean; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean; stage?: string | null };
   recovery?: { minutes: number; refund_cents: number } | null };
 
 /** Card 500 (L5): no celular começa recolhido; o conteúdo continua montado (o teste de conexão roda sozinho). */
@@ -256,11 +256,12 @@ function Room() {
             <p className="muted">{r.mode === 'queue' ? 'Início estimado em' : 'Começa em'}</p>
             <div className="countdown" aria-live="polite">{duration(startIn)}</div>
             <p>{shortRange(r.starts_at, r.ends_at)} · {minutesLabel(r.minutes)}</p>
-            {r.status === 'confirmed' && !r.console_ready && r.preparation?.issue && <>
+            {r.status === 'confirmed' && !r.console_ready && r.preparation?.occupied && <Alert inline kind="info">O console está em uso até sua vez.</Alert>}
+            {r.status === 'confirmed' && !r.console_ready && r.preparation?.issue && !r.preparation.occupied && <>
               <Alert inline kind="warn">{r.preparation.issue}</Alert>
               <p className="small muted">Precisa de ajuda? <Link href="/suporte">Fale com o suporte</Link>.</p>
             </>}
-            {r.status === 'confirmed' && !r.console_ready && previousIssue && <Alert inline kind="warn">{previousIssue}</Alert>}
+            {r.status === 'confirmed' && !r.console_ready && !r.preparation?.occupied && previousIssue && <Alert inline kind="warn">{previousIssue}</Alert>}
             {startIn <= 300 && <Alert inline kind="info">Sua vez está chegando! Prepare controle ou teclado/mouse e verifique sua conexão.</Alert>}
           </> : prepExpired ? <>
             <Alert inline kind="warn">O prazo para preparar o console terminou. Seus minutos de jogo não começaram. Você já pode sair da sala.</Alert>

@@ -568,6 +568,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                             'message': preparation.public_message(prep['last_message'], retry_at=prep.get('attempt_until')) if prep and not ready else '',
                             'issue': preparation.public_issue(prep['status'], prep['last_message']) if prep and not ready else None,
                             'previous_issue': preparation.public_previous_issue(prep['status'], prep['last_message']) if prep and not ready else None,
+                            'occupied': False,
                             'started_at': prep['created_at'].isoformat() if prep else None,
                             'deadline_at': limit.isoformat() if limit else None}
         paused_until = preparation.cloud_pause_until(prep, n) if not ready and prep and prep['status'] == 'pending' else None
@@ -578,6 +579,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         elif not ready and r['status'] == 'confirmed' and prep and prep['status'] == 'pending' and preparation._console_busy(conn, r):
             # Consulta somente leitura: uma escrita em console_preparations revoga espectadores.
             v['preparation']['issue'] = preparation.public_issue('pending', preparation.CONSOLE_BUSY_MESSAGE)
+            v['preparation']['occupied'] = True
         v['console_ready'] = ready
         # BUG-0104: o join soma o tempo extra ao fim; a contagem antes de entrar já mostra o fim definitivo.
         v['contract_ends_at'] = (min(r['ends_at'] + scheduling.join_bonus(get_settings(conn)), r['blocked_until'])

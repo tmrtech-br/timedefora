@@ -158,6 +158,23 @@ test('Card 562: falha antes do início preserva a contagem e avisa com acessibil
   expect(errors).toEqual([]);
 });
 
+test('Card 562: console em uso antes da vez é informação, após o início é aviso', async ({ page }) => {
+  let started = false;
+  const errors = await setupRoom(page, () => makePreparingRoom(
+    { status: 'pending', message: '', occupied: true, issue: 'O console está ocupado. Vamos tentar novamente.' },
+    { starts_at: started ? NOW : '2026-12-01T15:10:00Z', ends_at: '2026-12-01T15:40:00Z' },
+  ));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText('O console está em uso até sua vez.')).toBeVisible();
+  await expect(page.getByText('O console está ocupado. Vamos tentar novamente.')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Fale com o suporte' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'O botão será liberado no horário de início' })).toBeDisabled();
+  started = true;
+  await expect(page.getByText('O console está ocupado. Vamos tentar novamente.')).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText('O console está em uso até sua vez.')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('Card 562: falha transitória aparece sem frases aleatórias e some ao retomar', async ({ page }) => {
   let issue: string | null = 'O console não respondeu. Vamos tentar novamente.';
   const errors = await setupRoom(page, () => makePreparingRoom({ status: 'pending', message: '', issue }));
