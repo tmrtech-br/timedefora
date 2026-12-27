@@ -4279,7 +4279,8 @@ def payout_reminder_summary(p: Principal = Depends(ADMIN)):
     """Card 585: quantidade e valor a repassar agora, para o aviso em Sessões e em Aprovação de consoles."""
     _require_money(p)
     with tx() as conn:
-        return payout_reminder.summary(conn)
+        return payout_reminder.summary(
+            conn, include_owners=p.has('superadmin') or is_allowed(p.permissions, menu_key('repasses')))
 
 
 @router.get('/owner-payouts')

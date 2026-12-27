@@ -106,3 +106,14 @@ def test_so_quem_tem_financeiro_ve(world, freeze):
     assert limited.get(URL).status_code == 403
     allowed, _ = admin_api('com_financeiro_585', role='admin')
     assert _summary(allowed)['level'] == 'due'
+
+
+def test_sem_menu_repasses_nao_ve_valor_dos_proprietarios(world, freeze):
+    _sale(world, freeze)
+    freeze(at(3, 9))
+    _schedule()
+    limited, user = admin_api('sem_repasses_585', role='admin')
+    _sql('insert into user_permissions(user_id, overrides) values (%s, %s::jsonb)', user['id'], json.dumps({'menu:repasses': False}))
+    data = _summary(limited)
+    assert data['level'] == 'due' and data['owners'] == EMPTY
+    assert data['streamers'] == {'count': 1, 'cents': 100}

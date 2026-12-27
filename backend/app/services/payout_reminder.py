@@ -9,7 +9,7 @@ from . import owner_payouts, streamers
 URGENT_AFTER = timedelta(hours=36)
 
 
-def summary(conn) -> dict:
+def summary(conn, include_owners: bool = True) -> dict:
     """Só o que o admin consegue pagar agora, pelo mesmo critério de `mark_paid` e `streamers.pay`."""
     now = timeutil.now()
     cutoff = now - owner_payouts.PAYOUT_DELAY
@@ -20,6 +20,8 @@ def summary(conn) -> dict:
           and st.status='eligible' and st.owner_cents=p.amount_cents
           and s.ended_at <= %s and {owner_payouts.PAYABLE_SETTLEMENT}
           and exists (select 1 from owner_payout_destinations d where d.user_id=p.owner_user_id)''', (cutoff,))
+    if not include_owners:  # sem o menu Repasses: nem valor, nem faixa dos proprietários
+        owners = {'n': 0, 'cents': 0, 'oldest': None}
     # Um repasse de streamer quita todas as comissões liberadas dele: conta por streamer.
     creators = one(conn, f'''
         select count(distinct st.streamer_id) n, coalesce(sum(st.amount_cents), 0) cents, min(s.ended_at) oldest
