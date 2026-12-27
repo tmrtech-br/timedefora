@@ -67,6 +67,98 @@ class FallbackLease:
             self.owner.release()
 
 
+class ReservedSoftwareH264:
+    """Vincula uma vaga a cada encoder software durante sua vida útil."""
+
+    _own_attributes = frozenset({'encoder', 'slots', 'lock', 'lease', '_software_fallback',
+                                 'on_capacity', 'on_recovered', 'waiting', 'retry_at'})
+
+    def __setattr__(self, name, value):
+        if name in self._own_attributes:
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self.encoder, name, value)
+
+    def __delattr__(self, name):
+        if name in self._own_attributes:
+            object.__delattr__(self, name)
+        else:
+            delattr(self.encoder, name)
+
+    def __init__(self, encoder, slots, lease=None, on_capacity=None, on_recovered=None):
+        self.encoder = encoder
+        self.slots = slots
+        self.lock = threading.RLock()
+        self.lease = None
+        self._software_fallback = True
+        self.on_capacity = on_capacity
+        self.on_recovered = on_recovered
+        self.waiting = False
+        self.retry_at = 0.0
+        if lease is not None and lease.claim(self):
+            self.lease = lease
+
+    def __getattr__(self, name):
+        return getattr(self.encoder, name)
+
+    @property
+    def target_bitrate(self):
+        return self.encoder.target_bitrate
+
+    @target_bitrate.setter
+    def target_bitrate(self, value):
+        self.encoder.target_bitrate = value
+
+    def encode(self, frame, force_keyframe=False):
+        with self.lock:
+            if time.monotonic() < self.retry_at:
+                return [], 0
+            if self.lease is None or self.lease.released:
+                try:
+                    self.lease = self.slots.reserve()
+                except FallbackCapacityError:
+                    if not self.waiting and self.on_capacity is not None:
+                        self.on_capacity()
+                    self.waiting = True
+                    self.retry_at = time.monotonic() + 0.5
+                    return [], 0
+                self.lease.claim(self)
+            try:
+                result = self.encoder.encode(frame, force_keyframe or self.waiting)
+            except BaseException:
+                self._reset_and_release()
+                raise
+            if self.waiting:
+                self.waiting = False
+                self.retry_at = 0.0
+                if self.on_recovered is not None:
+                    self.on_recovered()
+            return result
+
+    def _reset_and_release(self):
+        self.encoder.reset()
+        if self.lease is not None:
+            self.lease.release()
+            self.lease = None
+
+    def reset(self):
+        with self.lock:
+            self._reset_and_release()
+
+    def release_direct(self):
+        self.reset()
+
+    def pack(self, packet):
+        return self.encoder.pack(packet)
+
+    def __del__(self):
+        if getattr(self, 'lease', None) is not None:
+            try:
+                self.reset()
+            except Exception:
+                log.exception('Falha ao descartar encoder software; reserva preservada.')
+
+
 class NVENCLevel42Disabled(ValueError):
     """Level 4.2 requires SDP and receiver validation before enabling NVENC."""
 
