@@ -14,14 +14,22 @@ _REFUND_IN_FLIGHT = '''exists (select 1 from refunds rf join payments p on p.id=
     where p.reservation_id=st.reservation_id and not p.is_duplicate and rf.status in ('requested','processing'))'''
 
 
+def _available_sql(payable: str) -> str:
+    """Comissão que já pode ser paga: mesmo prazo de 24 h do repasse do proprietário. Parâmetro: agora - prazo."""
+    return f"""st.status='eligible' and st.amount_cents>0 and s.ended_at <= %(cutoff)s
+        and {payable} and not {_REFUND_IN_FLIGHT}"""
+
+
+_AVAILABLE = _available_sql(PAYABLE)     # só dinheiro real
+
+
 def _payable() -> str:
-    return owner_payouts.with_test(PAYABLE, 'st.streamer_id')
+    return owner_payouts.with_test_payable(PAYABLE, 'st.streamer_id')
 
 
 def _available() -> str:
-    """Comissão que já pode ser paga: mesmo prazo de 24 h do repasse do proprietário. Parâmetro: agora - prazo."""
-    return f"""st.status='eligible' and st.amount_cents>0 and s.ended_at <= %(cutoff)s
-        and {_payable()} and not {_REFUND_IN_FLIGHT}"""
+    """O que `pay` quita: o real e, só no ambiente de teste, as comissões de teste do streamer liberado."""
+    return _available_sql(_payable())
 
 
 def _cutoff():
@@ -184,17 +192,27 @@ def _coupon_rows(conn, streamer_ids: list) -> dict:
 
 
 def _money(conn, streamer_ids: list) -> dict:
-    zero = {'available_cents': 0, 'pending_cents': 0, 'blocked_cents': 0, 'held_cents': 0, 'paid_cents': 0}
-    out = {sid: dict(zero) for sid in streamer_ids}
+    keys = ('available_cents', 'pending_cents', 'blocked_cents', 'held_cents', 'paid_cents',
+            'test_available_cents', 'test_pending_cents', 'test_held_cents', 'test_paid_cents')
+    out = {sid: dict.fromkeys(keys, 0) for sid in streamer_ids}
+    # Origem só de teste nunca entra nos valores reais; aparece à parte, nas colunas test_*.
+    real = f'not {owner_payouts.TEST_ONLY_SETTLEMENT}'
+    test = owner_payouts.test_rows('st.streamer_id')
     for row in all_(conn, f'''
             select st.streamer_id,
-              coalesce(sum(st.amount_cents) filter (where {_available()}), 0) available_cents,
+              coalesce(sum(st.amount_cents) filter (where {_AVAILABLE} and {real}), 0) available_cents,
               coalesce(sum(st.amount_cents) filter (where st.status='eligible' and s.ended_at > %(cutoff)s
-                  and not {owner_payouts.hidden_test('st.streamer_id')}), 0) pending_cents,
+                  and {real}), 0) pending_cents,
               coalesce(sum(st.amount_cents) filter (where st.status='eligible' and s.ended_at <= %(cutoff)s
-                  and not {owner_payouts.hidden_test('st.streamer_id')} and not ({_payable()} and not {_REFUND_IN_FLIGHT})), 0) blocked_cents,
-              coalesce(sum(st.amount_cents) filter (where st.status='held'), 0) held_cents,
-              coalesce(sum(st.amount_cents) filter (where st.status='paid'), 0) paid_cents
+                  and {real} and not ({PAYABLE} and not {_REFUND_IN_FLIGHT})), 0) blocked_cents,
+              coalesce(sum(st.amount_cents) filter (where st.status='held' and {real}), 0) held_cents,
+              coalesce(sum(st.amount_cents) filter (where st.status='paid' and {real}), 0) paid_cents,
+              coalesce(sum(st.amount_cents) filter (where {_available()} and {test}), 0) test_available_cents,
+              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and s.ended_at > %(cutoff)s
+                  and {test}), 0) test_pending_cents,
+              coalesce(sum(st.amount_cents) filter (where st.status='held' and {test}), 0) test_held_cents,
+              coalesce(sum(st.amount_cents) filter (where st.status='paid'
+                  and {owner_payouts.TEST_ONLY_SETTLEMENT}), 0) test_paid_cents
             from streamer_commissions st join game_sessions s on s.id=st.session_id
             where st.streamer_id = any(%(ids)s) group by st.streamer_id''',
             {'cutoff': _cutoff(), 'ids': streamer_ids}):
@@ -219,7 +237,9 @@ def _summaries(conn, rows: list[dict]) -> list[dict]:
                     'coupon_state': latest['state'] if latest else None,
                     'coupons_used': sum(c['used'] for c in mine), 'coupons_available': left,
                     'email_sent': r['email_sent_at'] is not None,
-                    'test_payout': owner_payouts.test_allowed(r['id'])})
+                    # O aviso "não envie Pix" depende da ORIGEM: só quando tudo o que há a pagar é de teste.
+                    'test_payout': m['test_available_cents'] > 0 and m['available_cents'] == 0,
+                    'test_mixed': m['test_available_cents'] > 0 and m['available_cents'] > 0})
     return out
 
 
@@ -234,7 +254,8 @@ def listing(conn, streamer_id=None, status: str | None = None) -> dict:
                else status=%s end)
         order by lower(name), id''', (streamer_id, streamer_id, status, streamer_id, status))
     items = _summaries(conn, rows)
-    keys = ('receivable_cents', 'available_cents', 'pending_cents', 'blocked_cents', 'held_cents', 'paid_cents', 'coupons_used')
+    keys = ('receivable_cents', 'available_cents', 'pending_cents', 'blocked_cents', 'held_cents', 'paid_cents', 'coupons_used',
+            'test_available_cents', 'test_paid_cents')
     return {'items': items, 'totals': {k: sum(i[k] for i in items) for k in keys}}
 
 
@@ -308,10 +329,12 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: st
     audit_event(conn, 'streamer.payout_paid', 'streamer_payouts', payout['id'],
                 details={'streamer_id': str(streamer['id']), 'amount_cents': total, 'commissions': len(rows),
                          **({'test': True} if test else {})})
-    if test and streamer['owner_user_id']:  # sem conta ligada não há para quem avisar
+    # Só avisa conta que também está na lista de teste: o vínculo é editável e não pode alcançar um cliente real.
+    if test and owner_payouts.test_allowed(streamer['owner_user_id']):
         notifications.notify(conn, str(streamer['owner_user_id']), 'owner_payout_paid',
                              {'valor': f'{timeutil.money(total)} ({owner_payouts.TEST_LABEL})',
-                              'destino': streamer['destination_masked'], 'jogo': 'comissão de streamer'},
+                              'destino': streamer['destination_masked'], 'jogo': 'comissão de streamer',
+                              'marca_teste': owner_payouts.TEST_LABEL},
                              dedupe=f"streamer_test_payout:{payout['id']}", link='/proprietario#recebimento')
     return {'ok': True, 'idempotent': False, 'payout': payout}
 
