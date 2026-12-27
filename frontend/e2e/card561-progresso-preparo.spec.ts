@@ -136,6 +136,28 @@ async function expectCurrentPhraseVisible(page: Page) {
   return text;
 }
 
+test('Card 562: falha antes do início preserva a contagem e avisa com acessibilidade', async ({ page }) => {
+  let issue: string | null = null;
+  const errors = await setupRoom(page, () => makePreparingRoom(
+    { status: 'pending', message: '', issue },
+    { starts_at: '2026-12-01T15:10:00Z', ends_at: '2026-12-01T15:40:00Z' },
+  ));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText('Começa em')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Fale com o suporte' })).toHaveCount(0);
+  const enter = page.getByRole('button', { name: 'O botão será liberado no horário de início' });
+  await expect(enter).toBeDisabled();
+  issue = 'O console não respondeu. Vamos tentar novamente.';
+  await expect(page.getByRole('status').filter({ hasText: issue })).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole('link', { name: 'Fale com o suporte' })).toHaveAttribute('href', '/suporte');
+  await expect(page.getByText('Começa em')).toBeVisible();
+  await expect(enter).toBeDisabled();
+  issue = null;
+  await expect(page.getByRole('link', { name: 'Fale com o suporte' })).toHaveCount(0, { timeout: 10000 });
+  await expect(page.getByText('Começa em')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('Card 562: falha transitória aparece sem frases aleatórias e some ao retomar', async ({ page }) => {
   let issue: string | null = 'O console não respondeu. Vamos tentar novamente.';
   const errors = await setupRoom(page, () => makePreparingRoom({ status: 'pending', message: '', issue }));
@@ -145,6 +167,21 @@ test('Card 562: falha transitória aparece sem frases aleatórias e some ao reto
   await expect(page.locator('.waiting-card-countdown [class*="phrase"] span')).toHaveCount(0);
   issue = null;
   await expectCurrentPhraseVisible(page);
+  expect(errors).toEqual([]);
+});
+
+test('Card 562: falha terminal elegível mantém a remarcação existente', async ({ page }) => {
+  const errors = await setupRoom(page, () => makePreparingRoom(
+    { status: 'failed', message: 'O prazo para preparar o console terminou.' },
+    { status: 'needs_resolution', recovery: { minutes: 30, refund_cents: 0 } },
+  ));
+  const option = { game_id: 'game', title: 'Spider-Man 2', starts_at: '2026-12-01T16:00:00Z', console: 'PS5-02', console_id: 'console-2' };
+  await page.route(`**/api/reservations/${RES_ID}/recovery`, route => route.fulfill({
+    json: { minutes: 30, refund_cents: 0, same_game: option, other_games: [], suggestions: [option] },
+  }));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText('O prazo para preparar o console terminou.')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Remarcar Spider-Man 2/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

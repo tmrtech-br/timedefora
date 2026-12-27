@@ -254,6 +254,10 @@ function Room() {
             <p className="muted">{r.mode === 'queue' ? 'Início estimado em' : 'Começa em'}</p>
             <div className="countdown" aria-live="polite">{duration(startIn)}</div>
             <p>{shortRange(r.starts_at, r.ends_at)} · {minutesLabel(r.minutes)}</p>
+            {r.status === 'confirmed' && !r.console_ready && r.preparation?.issue && <>
+              <Alert inline kind="warn">{r.preparation.issue}</Alert>
+              <p className="small muted">Precisa de ajuda? <Link href="/suporte">Fale com o suporte</Link>.</p>
+            </>}
             {startIn <= 300 && <Alert inline kind="info">Sua vez está chegando! Prepare controle ou teclado/mouse e verifique sua conexão.</Alert>}
           </> : prepExpired ? <>
             <Alert inline kind="warn">O prazo para preparar o console terminou. Seus minutos de jogo não começaram. Você já pode sair da sala.</Alert>
