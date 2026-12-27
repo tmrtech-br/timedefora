@@ -259,6 +259,59 @@ class Database(unittest.TestCase):
             p.result(timeout=10)
             self.assertEqual(a.result(timeout=10), 'denied')
 
+    def test_card581_disabled_spectator_takes_no_admission_lock(self):
+        with self.connect() as c:
+            c.execute("update global_settings set value='false' where key='spectator_mode_enabled'")
+        with self.connect() as held:
+            held.execute('select id from consoles for update')
+            held.execute('select id from physical_console_devices for update')
+            with self.connect() as c:
+                c.execute("set local lock_timeout='1s'")
+                with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
+
+    def test_card581_admission_allows_foreign_keys_to_device(self):
+        with self.connect() as holder:
+            authority.issue(holder,self.viewer,self.queue)
+            with self.connect() as c:
+                c.execute("set local lock_timeout='1s'")
+                c.execute("""insert into consoles(id,physical_device_id,platform_id)
+                    select %s,%s,platform_id from consoles where id=%s""", (uuid4(),self.device,self.console))
+
+    def test_card581_admission_survives_device_then_console_writer(self):
+        # Ordem de invalidate_profile_device (070): aparelho e depois consoles.
+        self.lock_cycle(
+            lambda c: c.execute('update physical_console_devices set id=id where id=%s', (self.device,)),
+            lambda c: c.execute('update consoles set deleted_at=null where id=%s', (self.console,)))
+
+    def test_card581_admission_survives_console_holder_referencing_viewer(self):
+        # Reserva do mesmo usuário: console FOR UPDATE e depois FK para users.
+        self.lock_cycle(
+            lambda c: c.execute('select id from consoles where id=%s for update', (self.console,)),
+            lambda c: self.other_reservation(c, self.viewer, start='2 hours', end='3 hours'))
+
+    def lock_cycle(self, take, then):
+        """Outra transação trava, espera a admissão parar nela (ou passar) e segue."""
+        from concurrent.futures import TimeoutError as Pending
+        from queue import Queue
+        pids = Queue()
+        def admission():
+            with self.connect() as c:
+                c.execute("set local lock_timeout='8s'")
+                pids.put(c.info.backend_pid)
+                return authority.issue(c,self.viewer,self.queue)[1]
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with self.connect() as writer:
+                writer.execute("set local lock_timeout='8s'")
+                take(writer)
+                future = pool.submit(admission)
+                pid = pids.get(timeout=5)
+                try:
+                    future.result(timeout=.1)
+                except Pending:
+                    self.wait_blocked(pid, writer.info.backend_pid, future)
+                then(writer)
+            self.assertIsNotNone(future.result(timeout=10))
+
     def preparation_schema(self):
         """Colunas, FKs e guards reais (074) usados por expire_due, _fail e pela reserva."""
         source = (ROOT / 'backend/migrations/074_multi_game_physical_booking.sql').read_text(encoding='utf-8')

@@ -92,11 +92,16 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
     if not device:
         raise Denied('Spectator unavailable')
     if lock:
-        # Preparation locks the logical console before its physical device.
-        # Take all aliases in deterministic order before the device as well.
+        # Desligado não trava nada. Leitura sem trava; settings() confirma abaixo.
+        enabled = conn.execute(
+            "select value from global_settings where key='spectator_mode_enabled'").fetchone()
+        if not enabled or enabled['value'] is not True:
+            raise Denied('Spectator unavailable')
+        # Consoles antes do aparelho, como reserva e preparo. As travas fracas convivem com
+        # FKs e com quem grava o aparelho e depois o console (invalidate_profile_device).
         conn.execute('''select id from consoles where physical_device_id=%s
-                     order by id for share''', (device['physical_device_id'],)).fetchall()
-        conn.execute('select id from physical_console_devices where id=%s for update',
+                     order by id for key share''', (device['physical_device_id'],)).fetchall()
+        conn.execute('select id from physical_console_devices where id=%s for no key update',
                      (device['physical_device_id'],))
     suffix = ' for share of r,u,c,s,playing,player' if lock else ''
     row = conn.execute(_ELIGIBLE_SQL + suffix, (reservation_id, user_id)).fetchone()
@@ -115,7 +120,8 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
 
 
 def issue(conn, user_id, reservation_id, attempt_id=None):
-    conn.execute('select id from users where id=%s for update', (user_id,))
+    # no key update: serializa abas do mesmo usuário sem bloquear FKs para users.
+    conn.execute('select id from users where id=%s for no key update', (user_id,))
     row, cfg = eligible(conn, user_id, reservation_id, lock=True)
     if row['broadcast_allowed'] is not True:
         raise Denied('Spectator unavailable')
