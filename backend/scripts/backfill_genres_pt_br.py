@@ -37,6 +37,19 @@ if str(BACKEND_ROOT) not in sys.path:
 from app.services.title_catalog import translate_genre_pt_br  # noqa: E402
 
 
+_BACKFILL_EXTRA_ALIASES: dict[str, str] = {
+    'esporte': 'Esportes',
+}
+
+
+def translate_genre_for_backfill(name: str) -> str:
+    """Traduz gênero via dicionário fixo pt-BR e unifica variações legadas (ex.: `Esporte` -> `Esportes`)."""
+    translated = translate_genre_pt_br(name)
+    if not translated:
+        return ''
+    return _BACKFILL_EXTRA_ALIASES.get(translated.strip().lower(), translated)
+
+
 def genre_slug(name: str) -> str:
     """Mesma convenção de slug de `admin._set_game_relations` e `psapp_inventory.register_installed_game`."""
     return re.sub(r'[^a-z0-9]+', '-', (name or '').strip().lower()).strip('-') or 'genero'
@@ -70,7 +83,7 @@ def _translate_genre_list(
                 untouched.append(item)
             continue
 
-        translated = translate_genre_pt_br(item)
+        translated = translate_genre_for_backfill(item)
         if translated and translated != item:
             any_changed = True
             mapped = dst_lower_map.get(translated.strip().lower(), translated)
@@ -107,7 +120,7 @@ def _find_target_genre(
     for gid, row in genres_by_id.items():
         if gid == source_id:
             continue
-        if row['slug'] == target_slug and translate_genre_pt_br(row['name']).strip().lower() == target_lower:
+        if row['slug'] == target_slug and translate_genre_for_backfill(row['name']).strip().lower() == target_lower:
             return row
     return None
 
@@ -179,7 +192,7 @@ def _plan_and_apply(conn: psycopg.Connection, *, apply: bool) -> dict[str, Any]:
         if source_id not in genres_by_id:
             continue
         source_name = str(genres_by_id[source_id]['name'])
-        target_name = translate_genre_pt_br(source_name)
+        target_name = translate_genre_for_backfill(source_name)
         if not target_name or target_name == source_name:
             continue
 

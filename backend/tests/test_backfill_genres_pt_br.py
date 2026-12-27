@@ -75,7 +75,7 @@ def test_backfill_dry_run_default_makes_no_writes_and_apply_is_idempotent_with_m
         # Jogo A: já tem Aventura + Adventure (colisão no merge!) + Shooter + Soulslike
         for gid in (g_aventura['id'], g_adventure['id'], g_shooter['id'], g_custom['id']):
             conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (game_a['id'], gid))
-        # Jogo B: Adventure + Sport + Role-playing (RPG) + Esporte (pt-BR mantido)
+        # Jogo B: Adventure + Sport + Role-playing (RPG) + Esporte (ambos Sport e Esporte convergem para Esportes)
         for gid in (g_adventure['id'], g_sport['id'], g_rpg['id'], g_esporte_pt['id']):
             conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (game_b['id'], gid))
         # Jogo C: SPORTS + Hack and slash/Beat 'em up (SPORTS precisa mesclar no Sport renomeado para Esportes)
@@ -88,7 +88,7 @@ def test_backfill_dry_run_default_makes_no_writes_and_apply_is_idempotent_with_m
     dry = run_backfill(dsn, apply=False)
     assert dry['dry_run'] is True
     assert dry['genres_renamed'] == 4  # Shooter, Sport, Role-playing (RPG), Hack and slash/Beat 'em up
-    assert dry['genres_merged'] == 2   # Adventure -> Aventura, SPORTS -> Esportes
+    assert dry['genres_merged'] == 3   # Adventure -> Aventura, SPORTS -> Esportes, Esporte -> Esportes
     assert dry['revisions_updated'] == 0
 
     with tx() as conn:
@@ -100,12 +100,12 @@ def test_backfill_dry_run_default_makes_no_writes_and_apply_is_idempotent_with_m
     applied = run_backfill(dsn, apply=True)
     assert applied['dry_run'] is False
     assert applied['genres_renamed'] == 4
-    assert applied['genres_merged'] == 2
+    assert applied['genres_merged'] == 3
     assert applied['links_migrated'] >= 2
 
     with tx() as conn:
         assert _game_genres(conn, game_a['id']) == ['Aventura', 'Soulslike', 'Tiro']
-        assert _game_genres(conn, game_b['id']) == ['Aventura', 'Esporte', 'Esportes', 'RPG']
+        assert _game_genres(conn, game_b['id']) == ['Aventura', 'Esportes', 'RPG']
         assert _game_genres(conn, game_c['id']) == ['Esportes', 'Hack and Slash / Beat em up']
         all_names = [r['name'] for r in all_(conn, 'select name from genres order by name')]
         assert len(all_names) == len(set(all_names))
@@ -113,6 +113,7 @@ def test_backfill_dry_run_default_makes_no_writes_and_apply_is_idempotent_with_m
         assert 'Shooter' not in all_names
         assert 'Sport' not in all_names
         assert 'SPORTS' not in all_names
+        assert 'Esporte' not in all_names
         assert 'Role-playing (RPG)' not in all_names
         # Slugs preservam a convenção atual do sistema (sem trocar fórmula de slug)
         assert one(conn, 'select slug from genres where name=%s', ('Aventura',))['slug'] == 'aventura'
@@ -480,3 +481,74 @@ def test_backfill_m3_concurrent_owner_resubmit_not_overwritten_during_apply(worl
         json={'revision_id': str(final_rev['revision_id']), 'approve': True, 'notes': ''},
     )
     assert decision.status_code == 200, decision.text
+
+
+def test_backfill_unifies_esporte_and_sport_into_esportes_across_games_and_revisions(world):
+    """Vocabulário (`Esportes` plural): o backfill unifica tanto `Esporte` quanto `Sport`
+    em `Esportes` nas tabelas `genres`, `game_genres` (jogos) e `owner_game_revisions` pendentes."""
+    from scripts.backfill_genres_pt_br import run_backfill
+
+    owner_cli, admin_cli, cid, gid_both, game_slug, game_title = _setup_owner_game_for_revision(
+        world, username='dono_esportes'
+    )
+    with tx() as conn:
+        conn.execute('delete from game_genres')
+        conn.execute('delete from genres')
+        g_esporte = _upsert_genre(conn, 'esporte', 'Esporte')
+        g_sport = _upsert_genre(conn, 'sport', 'Sport')
+
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid_both, g_esporte['id']))
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid_both, g_sport['id']))
+
+        game_esporte = _insert_game(conn, 'jogo-so-esporte', 'Jogo Só Esporte')
+        game_sport = _insert_game(conn, 'jogo-so-sport', 'Jogo Só Sport')
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (game_esporte['id'], g_esporte['id']))
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (game_sport['id'], g_sport['id']))
+
+    patch_res = owner_cli.patch(
+        f'/owner/consoles/{cid}/game-drafts/{gid_both}',
+        json={
+            'title': game_title,
+            'slug': game_slug,
+            'description': 'Descrição revisada de esportes.',
+            'genres': ['Esporte', 'Racing'],
+        },
+    )
+    assert patch_res.status_code == 200, patch_res.text
+    rev_id = patch_res.json()['revision_id']
+
+    dsn = os.environ['DATABASE_URL']
+    dry = run_backfill(dsn, apply=False)
+    assert dry['genres_renamed'] == 1
+    assert dry['genres_merged'] == 1
+    assert dry['revisions_updated'] == 1
+
+    applied = run_backfill(dsn, apply=True)
+    assert applied['genres_renamed'] == 1
+    assert applied['genres_merged'] == 1
+    assert applied['revisions_updated'] == 1
+
+    with tx() as conn:
+        names = [r['name'] for r in all_(conn, 'select name from genres order by name')]
+        assert names == ['Esportes']
+        assert one(conn, 'select slug from genres where name=%s', ('Esportes',))['slug'] == 'esportes'
+        assert _game_genres(conn, gid_both) == ['Esportes']
+        assert _game_genres(conn, game_esporte['id']) == ['Esportes']
+        assert _game_genres(conn, game_sport['id']) == ['Esportes']
+        rev = one(conn, 'select before_data, after_data from owner_game_revisions where game_id=%s', (gid_both,))
+        assert rev['before_data']['genres'] == ['Esportes']
+        assert rev['after_data']['genres'] == ['Corrida', 'Esportes']
+
+    decision = admin_cli.post(
+        f'/admin/owner-reviews/game-changes/{gid_both}/decision',
+        json={'revision_id': rev_id, 'approve': True, 'notes': ''},
+    )
+    assert decision.status_code == 200, decision.text
+    with tx() as conn:
+        assert _game_genres(conn, gid_both) == ['Corrida', 'Esportes']
+
+    again = run_backfill(dsn, apply=True)
+    assert again['genres_renamed'] == 0
+    assert again['genres_merged'] == 0
+    assert again['links_migrated'] == 0
+    assert again['revisions_updated'] == 0
