@@ -200,7 +200,7 @@ function Checkout() {
             <p className={`small muted ${styles.accept}`}>
               {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso integral é automático. Abaixo disso ou após o início, a equipe analisa respeitando o direito de arrependimento previsto em lei (art. 49 do CDC).<br /></>}
               Ao pagar, você declara ciência da <Link className="link-purple" href="/politica-cancelamento" target="_blank" rel="noopener noreferrer">política de cancelamento e reembolso</Link>
-              {r.connection_policy && <> e dos <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>requisitos de conexão e pagamento</button></>}.
+              {r.connection_policy && <> e {/^regras\b/i.test(r.connection_policy.title) ? 'das' : 'dos'} <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>{r.connection_policy.title.toLowerCase()}</button></>}.
             </p>
           )}
           {waiting && <BusyButton className={`btn danger ${styles.cancel}`} busy={cancelling} busyLabel="Cancelando…" disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</BusyButton>}
