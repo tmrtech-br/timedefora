@@ -43,7 +43,7 @@ def test_real_game_detail_same_payload_with_fewer_settings_queries(world, monkey
         catalog.clear_card_cache()
         scheduling.clear_availability_cache()
         calls.clear()
-        outputs.append(routes.game_detail(world['game']['slug'], p=None))
+        outputs.append(routes._game_detail(world['game']['slug'], None, None))
         measured.append(len(calls))
     assert outputs[0] == outputs[1]
     assert measured[0] > measured[1] == 1

@@ -229,9 +229,9 @@ def test_public_game_detail_reduces_repeated_reads(monkeypatch):
     monkeypatch.setattr(routes.scheduling, 'availability_summary', read)
     with monkeypatch.context() as baseline:
         baseline.setattr(routes, 'settings_snapshot', nullcontext)
-        before = routes.game_detail('synthetic', p=None)
+        before = routes._game_detail('synthetic', None, None)
     assert conn.calls == 6
     conn.calls = 0
-    after = routes.game_detail('synthetic', p=None)
+    after = routes._game_detail('synthetic', None, None)
     assert before == after
     assert conn.calls == 1

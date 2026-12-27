@@ -1,4 +1,5 @@
 """Entrada fria: cache curto do detalhe do jogo só para visitante, e cotação lendo os parâmetros uma vez."""
+from contextlib import nullcontext
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -7,7 +8,7 @@ import pytest
 
 from app.core import public_cache, timeutil
 from app.core.db import tx
-from conftest import Api, login, make_user, pay, reserve
+from conftest import Api, admin_api, login, make_user, pay, reserve
 
 CDN = 'vercel-cdn-cache-control'
 DETAIL = '/catalog/games/gta-vi'
@@ -119,3 +120,47 @@ def test_cotacao_le_os_parametros_uma_vez(world, monkeypatch):
     r = Api().get(f'{DETAIL}/quote?minutes=10&mode=queue')
     assert r.status_code == 200 and r.json()['available'], r.text
     assert seen.count('select key, value from global_settings') == 1, seen
+
+
+def test_authorization_no_detalhe_nao_vai_para_a_cdn(world, cache_on):
+    anon = Api()
+    r = anon.get(PUBLIC, headers={'Authorization': 'Bearer qualquer'})
+    assert r.status_code == 200 and CDN not in r.headers
+    assert not r.json()['is_favorite']
+
+
+def test_editar_o_jogo_no_admin_descarta_a_copia(world, cache_on):
+    anon = Api()
+    admin, _ = admin_api()
+    _describe(world, 'antes')
+    assert anon.get(PUBLIC).json()['description'] == 'antes'
+    r = admin.patch(f"/admin/games/{world['game']['id']}", json={'description': 'editada no painel'})
+    assert r.status_code == 200, r.text
+    assert anon.get(PUBLIC).json()['description'] == 'editada no painel'
+
+
+def test_cotacao_igual_com_e_sem_leitura_unica_dos_parametros(world, monkeypatch):
+    from app.routers import catalog as routes
+    snapshot = routes.settings_snapshot
+    anon = Api()
+    start = '2026-12-02T08:00:00-03:00'.replace(':', '%3A').replace('+', '%2B')
+    queries = [f'mode=queue&minutes={m}' for m in (10, 30, 45)]
+    queries += [f'mode=scheduled&minutes={m}&start_at={start}' for m in (10, 30, 45)]
+    queries += [f'mode=scheduled&minutes=10&start_at={start}&duration_limit=true', 'mode=scheduled&minutes=10',
+                'mode=queue&minutes=10&date=2026-12-02', 'mode=invalido&minutes=10']
+
+    def all_quotes():
+        out = []
+        for enabled in (False, True):
+            monkeypatch.setattr(routes, 'settings_snapshot', snapshot if enabled else nullcontext)
+            responses = [anon.get(f'{DETAIL}/quote?{q}') for q in queries]
+            out.append([(r.status_code, r.json()) for r in responses])
+        assert out[0] == out[1]
+        return out[1]
+
+    before = all_quotes()
+    assert any(body.get('available') for _, body in before) and any(body.get('max_minutes') for _, body in before)
+    with tx() as conn:  # parâmetro mudado direto no banco: o pedido seguinte já tem de ver o valor novo
+        conn.execute("insert into global_settings(key, value) values ('sales_paused', 'true') on conflict (key) do update set value=excluded.value")
+    assert all_quotes() != before
+

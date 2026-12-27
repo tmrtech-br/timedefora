@@ -241,7 +241,8 @@ def game_detail(slug: str, request: Request, response: Response, date: date | No
     # que o site usa para quem tem conta não pode ser guardada. Um backend antigo ignora o parâmetro.
     if part == 'public':
         public_cache.allow_cdn(request, response, SESSION_COOKIE)
-    # O relógio da tela se acerta por este campo: nunca o do momento em que a cópia foi montada.
+    # O relógio da tela se acerta por este campo, então a cópia em memória recebe a hora do pedido. Na CDN
+    # (`part=public`) o corpo inteiro fica guardado: o visitante pode ver essa hora até uns 15 s atrasada.
     return {**out, 'availability': {**out['availability'], 'server_time': timeutil.now().isoformat()}}
 
 
