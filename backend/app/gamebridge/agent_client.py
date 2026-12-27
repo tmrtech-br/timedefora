@@ -398,7 +398,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def prepare_console(self, ref, game):
         # Repassa tudo que o agente usa para abrir o jogo: sem title_id/title_name ele cairia em "Sem roteiro para abrir".
         keys = ('id', 'slug', 'title', 'launch', 'title_id', 'title_name', 'max_tiles', 'settle_seconds', 'reservation_id',
-                'reconnect_timeout_seconds', 'recovery_session_id', 'profile_generation_floor', 'preparation_deadline')
+                'reconnect_timeout_seconds', 'recovery_session_id', 'profile_generation_floor', 'preparation_remaining_seconds')
         key = '_preparation_reservation_id'
         missing = object()
         previous = ref.settings.get(key, missing)

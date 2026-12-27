@@ -88,7 +88,7 @@ def public_message(message: str | None, *, retry_at: datetime | None = None) -> 
     if not text:
         return ''
     if 'o console pode estar ocupado ou houve uma falha de conexão' in text:
-        if 'prazo' in text or 'esgotado' in text:
+        if text.startswith('prazo de preparação esgotado'):
             return 'O prazo para preparar o console terminou. A equipe foi avisada.'
         return 'O console pode estar ocupado ou houve uma falha de conexão. Estamos aguardando para tentar novamente.'
     if CLOUD_PAUSED.casefold() in text:
@@ -282,7 +282,7 @@ def _claim(conn, reservation_id, n):
     game = conn.execute('select id, slug, title from games where id=%s', (r['game_id'],)).fetchone() or {}
     try:
         payload = {**launch_scripts.game_payload(conn, r['console_id'], game), 'reservation_id': str(r['id']),
-                   'preparation_deadline': limit.timestamp()}
+                   '_preparation_deadline': limit}
     except AppError as exc:
         if exc.code not in ('profile_not_approved', 'stale_profile_material'):
             raise
@@ -464,6 +464,10 @@ def _ensure_now(reservation_id) -> str:
 def _execute_attempt(reservation_id, original, adapter, ref, payload, attempt):
     res = error = None
     try:
+        payload = dict(payload)
+        limit = payload.pop('_preparation_deadline', None)
+        if limit is not None:
+            payload['preparation_remaining_seconds'] = max(0.0, (limit - timeutil.now()).total_seconds())
         res = adapter.prepare_console(ref, payload)
         profile_guard.require_prepared(adapter, ref, res)
     except AdapterError as exc:
