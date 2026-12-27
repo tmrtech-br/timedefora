@@ -80,9 +80,18 @@ def test_antifraude_preservada_com_console_alternativo_e_sem_cupom(world, freeze
     other = _platform_console(world, own['code'] + 'Z')
     r2 = reserve(login(make_user('cliente_583_ok')), world, 10, coupon_code='FULANA10')
     assert r2.status_code == 201 and _console_of(r2) == other, r2.text
-    # Em console de outra pessoa, cupom continua aceito.
-    _patch(admin, streamer, owner_user_id=str(make_user('outro_dono_583', roles=('client', 'owner'))['id']))
-    assert owner['id'] is not None
+
+    # B7: no console de OUTRA pessoa (dono diferente do streamer), o cupom de parceria e aceito no checkout.
+    outro_dono = make_user('outro_dono_583', roles=('client', 'owner'))
+    _patch(admin, streamer, owner_user_id=str(outro_dono['id']), email='canal-outro@exemplo.com')
+    r3 = reserve(login(make_user('cliente_583_outro_dono')), world, 10, coupon_code='FULANA10',
+                 console_id=str(own['id']))
+    assert r3.status_code == 201, r3.text
+    assert _console_of(r3) == str(own['id'])
+    assert r3.json()['discount_cents'] > 0
+    with tx() as conn:
+        assert one(conn, 'select 1 from coupon_redemptions where reservation_id=%s', (r3.json()['id'],))
+    assert owner['id'] != outro_dono['id']
 
 
 @pytest.mark.parametrize(('match', 'expected_reason', 'expected_label'), [
@@ -102,19 +111,31 @@ def test_admin_e_operador_autorizados_veem_motivo_especifico_sem_expor_pii(world
     cid = str(world['console']['id'])
     url = f"/admin/coupons/{coupon['id']}/console-check?console_id={cid}"
 
-    for staff in (operator, admin_sem_fin, admin):
-        res = staff.get(url)
+    # M1(B): sem Financeiro (operador ou admin sem menu:financeiro), recebe apenas blocked e subcode (sem reasons/reason_labels).
+    for staff_no_fin in (operator, admin_sem_fin):
+        res = staff_no_fin.get(url)
         assert res.status_code == 200, res.text
         data = res.json()
         assert data['blocked'] is True
         assert data['subcode'] == 'own_console'
-        assert data['reasons'] == [expected_reason]
-        assert data['reason_labels'] == [expected_label]
-        assert expected_label in data['detail']
-        # Nenhuma PII nem chave Pix nem e-mail nem valor monetario.
+        assert 'reasons' not in data and 'reason_labels' not in data, data
         raw = res.text.lower()
-        for secret in ('dono_st', 'dono@exemplo.com', 'dono_st@teste.com', 'streamer@exemplo.com', 'r$'):
+        for secret in ('dono_st', 'dono@exemplo.com', 'dono_st@teste.com', 'streamer@exemplo.com', 'r$',
+                       'conta de proprietário', 'e-mail em comum', 'chave pix em comum'):
             assert secret not in raw, (secret, data)
+
+    # Com Financeiro (admin com Financeiro / superadmin), recebe o motivo especifico sem PII.
+    res = admin.get(url)
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data['blocked'] is True
+    assert data['subcode'] == 'own_console'
+    assert data['reasons'] == [expected_reason]
+    assert data['reason_labels'] == [expected_label]
+    assert expected_label in data['detail']
+    raw = res.text.lower()
+    for secret in ('dono_st', 'dono@exemplo.com', 'dono_st@teste.com', 'streamer@exemplo.com', 'r$'):
+        assert secret not in raw, (secret, data)
 
     # Admin autorizado tambem pode testar diretamente pelo streamer.
     sres = admin.get(f"/admin/streamers/{streamer['id']}/console-check?console_id={cid}")
@@ -133,10 +154,13 @@ def test_diagnostico_permite_console_sem_coincidencia_e_cupom_comum(world, freez
     assert res.status_code == 200, res.text
     data = res.json()
     assert data['blocked'] is False and data['subcode'] is None and data['reasons'] == [] and data['reason_labels'] == []
-    # Cupom comum (sem streamer) tambem retorna permitido.
+    assert 'Sem bloqueio por coincidência de proprietário' in data['detail']
+    assert 'permitido' not in data['detail'].lower()
+    # Cupom comum (sem streamer) tambem retorna sem bloqueio por coincidencia.
     plain = admin.post('/admin/coupons', json={'code': 'GERAL583', 'discount_type': 'percent', 'discount_value': 5}).json()
     res2 = admin.get(f"/admin/coupons/{plain['id']}/console-check?console_id={world['console']['id']}")
     assert res2.status_code == 200 and res2.json()['blocked'] is False and res2.json()['is_partnership'] is False
+    assert 'Sem bloqueio por coincidência de proprietário' in res2.json()['detail']
 
 
 def test_cadastro_e_detalhe_do_streamer_avisam_coincidencia_sem_identificar_proprietario(world, freeze):
@@ -217,14 +241,167 @@ def test_nao_autorizados_nao_veem_motivo_especifico(world, freeze):
     assert op_sem_precos.get(coupon_url).status_code == 403
     assert op_sem_precos.get(streamer_url).status_code == 403
 
-    # Operador com precos acessa coupon-check, mas nao acessa /admin/streamers/...
+    # Operador com precos acessa coupon-check (sem reasons), mas nao acessa /admin/streamers/...
     op_ok, _ = admin_api('op_ok_583', role='operator')
-    assert op_ok.get(coupon_url).status_code == 200
+    op_res = op_ok.get(coupon_url)
+    assert op_res.status_code == 200 and 'reasons' not in op_res.json() and 'reason_labels' not in op_res.json()
     assert op_ok.get(streamer_url).status_code == 403
 
-    # Admin sem Financeiro nao acessa /admin/streamers/...
+    # Admin sem Financeiro nao acessa /admin/streamers/... e no coupon-check nao ve reasons
     admin_sem_fin, admin_user = admin_api('admin_sem_fin_auth_583', role='admin')
     with tx() as conn:
         insert(conn, 'user_permissions', {'user_id': admin_user['id'], 'overrides': Jsonb({'menu:financeiro': False})})
     assert admin_sem_fin.get(streamer_url).status_code == 403
-    assert admin_sem_fin.get(coupon_url).status_code == 200
+    adm_res = admin_sem_fin.get(coupon_url)
+    assert adm_res.status_code == 200 and 'reasons' not in adm_res.json() and 'reason_labels' not in adm_res.json()
+
+
+def test_m1_auditoria_e_rate_limit_em_console_check_e_streamer_write(world, freeze):
+    admin, streamer, coupon, _ = _setup_own_match(world, freeze, 'pix_key')
+    operator, op_user = admin_api('op_audit_583', role='operator')
+    cid = str(world['console']['id'])
+    coupon_url = f"/admin/coupons/{coupon['id']}/console-check?console_id={cid}"
+    streamer_url = f"/admin/streamers/{streamer['id']}/console-check?console_id={cid}"
+
+    # 1) console-check grava auditoria com ator, rota, console_id e cupom/streamer, sem PII/e-mail/Pix.
+    assert operator.get(coupon_url).status_code == 200
+    assert admin.get(streamer_url).status_code == 200
+    with tx() as conn:
+        c_log = one(conn, "select actor_user_id, table_name, record_id, details from audit_logs where action='coupon.console_checked' order by id desc limit 1")
+        s_log = one(conn, "select actor_user_id, table_name, record_id, details from audit_logs where action='streamer.console_checked' order by id desc limit 1")
+        st_logs = all_(conn, "select action, details from audit_logs where action in ('streamer.created','streamer.updated') order by id desc")
+    assert c_log is not None
+    assert str(c_log['actor_user_id']) == str(op_user['id'])
+    assert str(c_log['record_id']) == str(coupon['id'])
+    assert c_log['details']['route'] == '/admin/coupons/{cid}/console-check'
+    assert c_log['details']['console_id'] == cid
+    assert c_log['details']['coupon_id'] == str(coupon['id'])
+    assert c_log['details']['blocked'] is True
+    assert c_log['details']['reasons_exposed'] is False
+    assert 'reasons' not in c_log['details']
+
+    assert s_log is not None
+    assert s_log['actor_user_id'] is not None
+    assert str(s_log['record_id']) == str(streamer['id'])
+    assert s_log['details']['route'] == '/admin/streamers/{sid}/console-check'
+    assert s_log['details']['console_id'] == cid
+    assert s_log['details']['streamer_id'] == str(streamer['id'])
+    assert s_log['details']['reasons'] == ['pix_key']
+
+    # POST/PATCH de streamer tambem registra que houve checagem de coincidencia, sem valor de e-mail/Pix.
+    assert st_logs and all(row['details'].get('owner_match_checked') is True for row in st_logs), st_logs
+    for secret in ('dono_st', 'dono@exemplo.com', 'dono_st@teste.com', 'streamer@exemplo.com'):
+        assert secret not in str(c_log['details']).lower()
+        assert secret not in str(s_log['details']).lower()
+        assert secret not in str(st_logs).lower()
+
+    # 2) Rate limit em console-check dispara HTTP 429 (compartilhado por usuario nos dois endpoints).
+    op_rl, _ = admin_api('op_rl_583', role='operator')
+    statuses = [op_rl.get(coupon_url).status_code for _ in range(16)]
+    assert statuses[-1] == 429 and all(s == 200 for s in statuses[:-1]), statuses
+
+    adm_rl, _ = admin_api('adm_rl_583', role='admin')
+    s_statuses = [adm_rl.get(streamer_url).status_code for _ in range(16)]
+    assert s_statuses[-1] == 429 and all(s == 200 for s in s_statuses[:-1]), s_statuses
+
+    # 3) Rate limit em POST/PATCH /admin/streamers evita sondagem repetida via owner_match.
+    adm_probe, _ = admin_api('adm_probe_583', role='admin')
+    probe_statuses = [adm_probe.patch(f"/admin/streamers/{streamer['id']}", json={'contact': f'c{i}'}).status_code for i in range(16)]
+    assert probe_statuses[-1] == 429 and all(s == 200 for s in probe_statuses[:-1]), probe_statuses
+
+
+def test_b1_pix_corrompido_de_outro_proprietario_nao_derruba_streamers(world, freeze):
+    admin, streamer, _, _ = _setup_own_match(world, freeze, 'email')
+    broken_owner = make_user('dono_corrompido_583', roles=('client', 'owner'))
+    with tx() as conn:
+        insert(conn, 'consoles', {
+            'code': 'BRK-583', 'name': 'Console Corrompido', 'platform_id': world['platform']['id'],
+            'status': 'online', 'owner_user_id': broken_owner['id'],
+        })
+        conn.execute(
+            """insert into owner_payout_destinations(user_id, kind, destination_enc, masked)
+               values (%s, 'pix', %s, '••••00')""",
+            (broken_owner['id'], 'TOKEN_PIX_CORROMPIDO_NAO_BASE64!!!'),
+        )
+    # POST, PATCH e GET detalhe continuam 200/201 (nao 500) e mantem deteccao valida.
+    r_detail = admin.get(f"/admin/streamers/{streamer['id']}")
+    assert r_detail.status_code == 200 and r_detail.json()['owner_match_reasons'] == ['email'], r_detail.text
+    r_patch = admin.patch(f"/admin/streamers/{streamer['id']}", json={'notes': 'verificacao b1'})
+    assert r_patch.status_code == 200 and r_patch.json()['owner_match_reasons'] == ['email'], r_patch.text
+    r_post = admin.post('/admin/streamers', json={
+        'name': 'Streamer B1 OK',
+        'platforms': ['twitch'],
+        'commission_bps': 1000,
+        'pix_key_type': 'email',
+        'pix_key': 'dono@exemplo.com',
+    })
+    assert r_post.status_code == 201 and r_post.json()['owner_match_reasons'] == ['pix_key'], r_post.text
+
+
+def test_m2b_owner_match_exige_financeiro_e_usuarios_ou_repasses(world, freeze):
+    _, streamer, _, _ = _setup_own_match(world, freeze, 'pix_key')
+    # Admin com Financeiro mas SEM usuarios e SEM repasses nao recebe owner_match_* em POST/PATCH/GET.
+    adm_restrito, u_restrito = admin_api('adm_so_fin_583', role='admin')
+    with tx() as conn:
+        insert(conn, 'user_permissions', {
+            'user_id': u_restrito['id'],
+            'overrides': Jsonb({'menu:usuarios': False, 'menu:repasses': False}),
+        })
+    r_det = adm_restrito.get(f"/admin/streamers/{streamer['id']}")
+    assert r_det.status_code == 200 and 'owner_match_reasons' not in r_det.json() and 'owner_match_labels' not in r_det.json()
+    r_pat = adm_restrito.patch(f"/admin/streamers/{streamer['id']}", json={'notes': 'sem aviso'})
+    assert r_pat.status_code == 200 and 'owner_match_reasons' not in r_pat.json() and 'owner_match_labels' not in r_pat.json()
+    r_pos = adm_restrito.post('/admin/streamers', json={
+        'name': 'Streamer Restrito M2B',
+        'platforms': ['twitch'],
+        'commission_bps': 1000,
+        'pix_key_type': 'email',
+        'pix_key': 'dono@exemplo.com',
+    })
+    assert r_pos.status_code == 201 and 'owner_match_reasons' not in r_pos.json() and 'owner_match_labels' not in r_pos.json()
+
+    # Admin com Financeiro + apenas usuarios (sem repasses) ve o aviso.
+    adm_usr, u_usr = admin_api('adm_fin_usr_583', role='admin')
+    with tx() as conn:
+        insert(conn, 'user_permissions', {'user_id': u_usr['id'], 'overrides': Jsonb({'menu:repasses': False})})
+    r_usr = adm_usr.get(f"/admin/streamers/{streamer['id']}")
+    assert r_usr.status_code == 200 and r_usr.json()['owner_match_reasons'] == ['pix_key']
+
+    # Admin com Financeiro + apenas repasses (sem usuarios) ve o aviso.
+    adm_rep, u_rep = admin_api('adm_fin_rep_583', role='admin')
+    with tx() as conn:
+        insert(conn, 'user_permissions', {'user_id': u_rep['id'], 'overrides': Jsonb({'menu:usuarios': False})})
+    r_rep = adm_rep.get(f"/admin/streamers/{streamer['id']}")
+    assert r_rep.status_code == 200 and r_rep.json()['owner_match_reasons'] == ['pix_key']
+
+    # Admin sem Financeiro nunca acessa /admin/streamers (403).
+    adm_sem_fin, u_sem = admin_api('adm_sem_fin_m2b_583', role='admin')
+    with tx() as conn:
+        insert(conn, 'user_permissions', {'user_id': u_sem['id'], 'overrides': Jsonb({'menu:financeiro': False})})
+    assert adm_sem_fin.get(f"/admin/streamers/{streamer['id']}").status_code == 403
+
+
+def test_baixa1b_usuario_com_pix_sem_console_nao_dispara_aviso_falso(world, freeze):
+    freeze(at(2, 7, 0))
+    admin, _ = admin_api('chefe_b1b_583')
+    # Usuario tem destino Pix cadastrado, mas NENHUM console (logo nao e proprietario de console).
+    from app.core import security as sec
+    import json as _json
+    sem_console = make_user('so_pix_sem_console_583', roles=('client', 'owner'))
+    with tx() as conn:
+        conn.execute(
+            """insert into owner_payout_destinations(user_id, kind, destination_enc, masked)
+               values (%s, 'pix', %s, '••••om')""",
+            (sem_console['id'], sec.encrypt(_json.dumps({'pix_key': 'pixsemconsole@exemplo.com'}))),
+        )
+    r = admin.post('/admin/streamers', json={
+        'name': 'Streamer Sem Falso Positivo',
+        'platforms': ['twitch'],
+        'commission_bps': 1000,
+        'owner_user_id': str(sem_console['id']),
+        'email': sem_console['email'],
+        'pix_key_type': 'email',
+        'pix_key': 'pixsemconsole@exemplo.com',
+    })
+    assert r.status_code == 201, r.text
+    assert r.json()['owner_match_reasons'] == [] and r.json()['owner_match_labels'] == []

@@ -58,3 +58,68 @@ def test_own_console_reasons_returns_empty_without_owner():
     streamer = {'owner_user_id': 'owner-1', 'email': 'a@b.com', 'destination_enc': None}
     assert streamers.own_console_reasons(object(), streamer, None) == []
     assert streamers.owns_console(object(), streamer, None) is False
+
+
+def test_b1_unreadable_pix_is_ignored_and_logged_without_pii(monkeypatch, caplog):
+    bad_token = 'CORROMPIDO_SEGREDO_TOKEN_XYZ'
+
+    def _decrypt(token: str) -> str:
+        if token == bad_token:
+            raise ValueError('bad padding / invalid tag')
+        return token
+
+    monkeypatch.setattr(streamers.security, 'decrypt', _decrypt)
+    monkeypatch.setattr(streamers, 'one', lambda conn, sql, params=(): None)
+    monkeypatch.setattr(streamers, 'all_', lambda conn, sql, params=(): [
+        {'destination_enc': bad_token},
+        {'destination_enc': json.dumps({'pix_key': 'pix-valido@exemplo.com'})},
+    ])
+    streamer = {
+        'owner_user_id': None,
+        'email': None,
+        'destination_enc': json.dumps({'pix_key': 'PIX-VALIDO@exemplo.com'}),
+    }
+    with caplog.at_level('WARNING'):
+        reasons = streamers.owner_match_reasons(object(), streamer)
+    assert reasons == ['pix_key']
+    assert caplog.records
+    log_text = '\n'.join(r.getMessage() for r in caplog.records)
+    assert bad_token not in log_text
+    assert 'pix-valido@exemplo.com' not in log_text.lower()
+
+
+def test_b1_targeted_lookup_avoids_decrypting_owners_when_not_needed(monkeypatch):
+    decrypt_calls = []
+
+    def _decrypt(token: str) -> str:
+        decrypt_calls.append(token)
+        return token
+
+    monkeypatch.setattr(streamers.security, 'decrypt', _decrypt)
+    monkeypatch.setattr(streamers, 'one', lambda conn, sql, params=(): {'ok': 1})
+    monkeypatch.setattr(streamers, 'all_', lambda conn, sql, params=(): pytest.fail('Nao deve ler todos os destinos Pix'))
+
+    # Apenas conta vinculada: 0 descriptografias, sem varrer owner_payout_destinations.
+    assert streamers.owner_match_reasons(object(), {'owner_user_id': 'owner-1', 'email': None, 'destination_enc': None}) == ['linked_account']
+    assert decrypt_calls == []
+
+    # Pix do streamer coincide com e-mail de algum proprietario: consulta direcionada resolve sem varrer owner_payout_destinations.
+    res = streamers.owner_match_reasons(object(), {
+        'owner_user_id': None,
+        'email': None,
+        'destination_enc': json.dumps({'pix_key': 'dono@exemplo.com'}),
+    })
+    assert res == ['pix_key']
+    assert len(decrypt_calls) == 1  # apenas o proprio Pix do streamer
+
+
+def test_b3_non_blocked_console_check_text_does_not_claim_allowed(monkeypatch):
+    monkeypatch.setattr(streamers, 'one', lambda conn, sql, params=(): (
+        {'id': 'c1', 'code': 'PROMO10', 'streamer_id': 's1'} if 'from coupons' in sql
+        else {'id': 'con1', 'code': 'PS5-01', 'name': 'PS5 Sala 1', 'owner_user_id': None}
+    ))
+    result = streamers.check_coupon_console(object(), 'c1', 'con1')
+    assert result['blocked'] is False
+    assert 'Sem bloqueio por coincidência de proprietário' in result['detail']
+    assert 'permitido' not in result['detail'].lower()
+
