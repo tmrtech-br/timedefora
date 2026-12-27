@@ -24,6 +24,7 @@ function load(file, globals = {}) {
 
 const JARGON_RE = /\b(ICE|SDP|WebRTC|DTLS|TURN|STUN|HTTP|503|sinaliza[cç][aã]o|primeiro quadro)\b/i;
 const PLAYER_NETWORK_RE = /Wi-Fi|VPN|economia de dados|rede bloqueada/i;
+const NOT_YOUR_NET_RE = /não na sua internet/i;
 
 function mountConsoleVideo({
   status = 200,
@@ -36,6 +37,8 @@ function mountConsoleVideo({
   const hooks = [];
   const peers = [];
   const timers = new Map();
+  const winListeners = new Map();
+  const nav = online === undefined ? { userAgent: 'Test' } : { userAgent: 'Test', onLine: online };
   let index = 0;
   let pending = [];
   let dirty = false;
@@ -111,6 +114,17 @@ function mountConsoleVideo({
     setInterval: () => 0,
     clearInterval: () => {},
   };
+  const win = {
+    location: { search: '' },
+    addEventListener: (name, fn) => {
+      const set = winListeners.get(name) ?? new Set();
+      set.add(fn);
+      winListeners.set(name, set);
+    },
+    removeEventListener: (name, fn) => {
+      winListeners.get(name)?.delete(fn);
+    },
+  };
   const connText = load('lib/consoleConnectionText.ts');
   const diag = load('lib/ice-diagnostics.ts', clock);
   const Component = load('components/ConsoleVideo.tsx', {
@@ -118,7 +132,8 @@ function mountConsoleVideo({
     RTCPeerConnection: Peer,
     MediaStream: class {},
     URLSearchParams,
-    navigator: online === undefined ? { userAgent: 'Test' } : { userAgent: 'Test', onLine: online },
+    window: win,
+    navigator: nav,
     ...clock,
     console: { debug() {} },
     Date,
@@ -162,7 +177,15 @@ function mountConsoleVideo({
   return {
     peers,
     ready: flush(),
+    tree: () => tree,
     text: () => JSON.stringify(tree, (k, v) => (k === 'ref' ? undefined : v)),
+    setOnline: async (value) => {
+      nav.onLine = value;
+      if (value) {
+        for (const fn of winListeners.get('online') || []) fn();
+      }
+      await flush();
+    },
     tick: async (ms) => {
       const entries = [...timers];
       for (const [id, timer] of entries) {
@@ -180,21 +203,42 @@ function mountConsoleVideo({
   };
 }
 
-test('card 572: inferVideoFailureOrigin separa serviço, rede do jogador (offline explícito) e origem indeterminada', () => {
+function collectNodes(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const item of node) collectNodes(item, out);
+    return out;
+  }
+  out.push(node);
+  if (node.props?.children) collectNodes(node.props.children, out);
+  return out;
+}
+
+test('card 572 (A1/M1): inferVideoFailureOrigin prioriza offline explícito e não afirma serviço sem resposta do servidor', () => {
   const { inferVideoFailureOrigin } = load('lib/consoleConnectionText.ts');
   assert.equal(typeof inferVideoFailureOrigin, 'function');
+  // A1: offline explícito do jogador vence mesmo em player_connecting (consoleReconnecting: true) ou timeout_sinalizacao.
+  assert.equal(inferVideoFailureOrigin({ cause: 'conexao_falhou', consoleReconnecting: true, online: false }), 'player_network');
+  assert.equal(inferVideoFailureOrigin({ cause: 'timeout_primeiro_quadro', consoleReconnecting: true, online: false }), 'player_network');
+  assert.equal(inferVideoFailureOrigin({ cause: 'timeout_sinalizacao', consoleReconnecting: true, online: false }), 'player_network');
+  assert.equal(inferVideoFailureOrigin({ cause: 'timeout_sinalizacao', online: false }), 'player_network');
+  assert.equal(inferVideoFailureOrigin({ cause: 'erro_sinalizacao', online: false }), 'player_network');
+
+  // A1: mesmo online durante player_connecting, queda WebRTC ou falta de imagem é unknown (não prova falha do serviço).
+  assert.equal(inferVideoFailureOrigin({ cause: 'conexao_falhou', consoleReconnecting: true, online: true }), 'unknown');
+  assert.equal(inferVideoFailureOrigin({ cause: 'timeout_primeiro_quadro', consoleReconnecting: true, online: true }), 'unknown');
+
+  // M1: timeout_sinalizacao online também é unknown (pode ser rota/Wi-Fi travado sem saída).
+  assert.equal(inferVideoFailureOrigin({ cause: 'timeout_sinalizacao', online: true }), 'unknown');
+
+  // Apenas resposta explícita do serviço (5xx / códigos conhecidos) classifica como service quando online.
   assert.equal(inferVideoFailureOrigin({ cause: 'erro_sinalizacao', httpStatus: 503, errorCode: 'video_unavailable', online: true }), 'service');
-  assert.equal(inferVideoFailureOrigin({ cause: 'timeout_sinalizacao', online: true }), 'service');
-  assert.equal(inferVideoFailureOrigin({ cause: 'timeout_primeiro_quadro', consoleReconnecting: true, online: true }), 'service');
+  assert.equal(inferVideoFailureOrigin({ cause: 'erro_sinalizacao', httpStatus: 500, online: true }), 'service');
   assert.equal(inferVideoFailureOrigin({ cause: 'timeout_primeiro_quadro', online: true }), 'unknown');
   assert.equal(inferVideoFailureOrigin({ cause: 'conexao_falhou', online: true }), 'unknown');
-  assert.equal(inferVideoFailureOrigin({ cause: 'conexao_falhou', online: false }), 'player_network');
-  assert.equal(inferVideoFailureOrigin({ cause: 'erro_sinalizacao', online: false }), 'player_network');
-  // Erro explícito do servidor 5xx nunca culpa a rede do jogador mesmo se online oscilar.
-  assert.equal(inferVideoFailureOrigin({ cause: 'erro_sinalizacao', httpStatus: 503, errorCode: 'video_unavailable', online: false }), 'service');
 });
 
-test('card 572: texto após 8 tentativas não culpa Wi-Fi/VPN em falha do serviço ou sem sinal da rede do jogador', () => {
+test('card 572 (A1/M1): texto após 8 tentativas nunca diz "não na sua internet" e não culpa Wi-Fi/VPN sem sinal offline', () => {
   const { videoRetryExhaustedText } = load('lib/consoleConnectionText.ts');
   assert.equal(typeof videoRetryExhaustedText, 'function');
 
@@ -205,6 +249,7 @@ test('card 572: texto após 8 tentativas não culpa Wi-Fi/VPN em falha do servi�
     assert.match(serviceMsg, /Tentar de novo/i);
     assert.match(serviceMsg, /Suporte/i);
     assert.doesNotMatch(serviceMsg, PLAYER_NETWORK_RE, `service/${cause} não deve culpar Wi-Fi/VPN`);
+    assert.doesNotMatch(serviceMsg, NOT_YOUR_NET_RE, `service/${cause} não deve afirmar "não na sua internet"`);
     assert.doesNotMatch(serviceMsg, JARGON_RE, `service/${cause} não deve usar jargão técnico`);
 
     const unknownMsg = videoRetryExhaustedText({ cause, origin: 'unknown', maxAttempts: 8 });
@@ -212,6 +257,7 @@ test('card 572: texto após 8 tentativas não culpa Wi-Fi/VPN em falha do servi�
     assert.match(unknownMsg, /Tentar de novo/i);
     assert.match(unknownMsg, /Suporte/i);
     assert.doesNotMatch(unknownMsg, PLAYER_NETWORK_RE, `unknown/${cause} não deve culpar Wi-Fi/VPN`);
+    assert.doesNotMatch(unknownMsg, NOT_YOUR_NET_RE, `unknown/${cause} não deve afirmar "não na sua internet"`);
     assert.doesNotMatch(unknownMsg, JARGON_RE, `unknown/${cause} não deve usar jargão técnico`);
   }
 
@@ -219,7 +265,20 @@ test('card 572: texto após 8 tentativas não culpa Wi-Fi/VPN em falha do servi�
   assert.match(playerMsg, /8 tentativas/i);
   assert.match(playerMsg, /Wi-Fi/);
   assert.match(playerMsg, /VPN/);
+  assert.doesNotMatch(playerMsg, NOT_YOUR_NET_RE);
   assert.doesNotMatch(playerMsg, JARGON_RE);
+});
+
+test('card 572: reconnectSecondsLeft trata prazo válido, vencido, ausente e inválido (NaN)', () => {
+  const { reconnectSecondsLeft } = load('lib/consoleConnectionText.ts');
+  assert.equal(typeof reconnectSecondsLeft, 'function');
+  const base = Date.parse('2026-12-27T12:00:00.000Z');
+  assert.equal(reconnectSecondsLeft('2026-12-27T12:00:24.200Z', base), 25);
+  assert.equal(reconnectSecondsLeft('2026-12-27T12:00:00.500Z', base), 1);
+  assert.equal(reconnectSecondsLeft('2026-12-27T11:59:55.000Z', base), 0);
+  assert.equal(reconnectSecondsLeft(null, base), null);
+  assert.equal(reconnectSecondsLeft(undefined, base), null);
+  assert.equal(reconnectSecondsLeft('invalido', base), null);
 });
 
 test('card 572: faixa e overlay exibem tempo restante quando há dado e omitem contagem quando não há (nunca 0 segundos)', () => {
@@ -257,7 +316,88 @@ test('card 572: faixa e overlay exibem tempo restante quando há dado e omitem c
   assert.match(retryingOffline.body, /tentativa 2 de 8/);
 });
 
-test('card 572: ConsoleVideo em falha 503 do serviço esgota 8 tentativas sem culpar Wi-Fi/VPN', async (t) => {
+test('card 572 (A1): ConsoleVideo offline durante player_connecting (reconnecting=true) orienta rede do jogador e nunca diz "não na sua internet"', async (t) => {
+  const m = mountConsoleVideo({
+    fetchReject: true,
+    online: false,
+    initialProps: { reconnecting: true, reconnectSeconds: 30, awaitingVideo: true },
+  });
+  t.after(m.cleanup);
+  await m.ready;
+  assert.match(m.text(), /sem conexão com a internet/i);
+  assert.doesNotMatch(m.text(), /serviço do console está instável/i);
+  for (let i = 0; i < 7; i++) {
+    await m.tick(6000);
+  }
+  const text = m.text();
+  assert.match(text, /8 tentativas/);
+  assert.match(text, /Wi-Fi/);
+  assert.match(text, /VPN/);
+  assert.doesNotMatch(text, NOT_YOUR_NET_RE);
+  assert.doesNotMatch(text, /serviço do console/i);
+});
+
+test('card 572 (M1): ConsoleVideo em timeout de sinalização (35 s) com navegador offline orienta internet e online fica neutro', async (t) => {
+  const offline = mountConsoleVideo({ holdAnswer: true, online: false, initialProps: { reconnecting: true, reconnectSeconds: 40 } });
+  t.after(offline.cleanup);
+  await offline.ready;
+  for (let i = 0; i < 8; i++) {
+    await offline.tick(35000);
+    if (i < 7) await offline.tick(6000);
+  }
+  assert.match(offline.text(), /Wi-Fi/);
+  assert.match(offline.text(), /VPN/);
+  assert.doesNotMatch(offline.text(), NOT_YOUR_NET_RE);
+
+  const online = mountConsoleVideo({ holdAnswer: true, online: true });
+  t.after(online.cleanup);
+  await online.ready;
+  for (let i = 0; i < 8; i++) {
+    await online.tick(35000);
+    if (i < 7) await online.tick(6000);
+  }
+  assert.match(online.text(), /8 tentativas/);
+  assert.doesNotMatch(online.text(), PLAYER_NETWORK_RE);
+  assert.doesNotMatch(online.text(), NOT_YOUR_NET_RE);
+  assert.doesNotMatch(online.text(), JARGON_RE);
+});
+
+test('card 572 (B2): quando a internet volta (evento online), overlay para de exibir "Sem conexão com a internet" imediatamente', async (t) => {
+  const m = mountConsoleVideo({ fetchReject: true, online: false });
+  t.after(m.cleanup);
+  await m.ready;
+  assert.match(m.text(), /Sem conexão com a internet/);
+  await m.setOnline(true);
+  assert.doesNotMatch(m.text(), /Sem conexão com a internet/);
+  assert.match(m.text(), /Reconectando ao console/);
+});
+
+test('card 572 (B1): overlay não duplica role="status" com o banner de reconexão nem envolve contagem regressiva em role="status"', async (t) => {
+  const withBanner = mountConsoleVideo({
+    status: 503,
+    errorCode: 'video_unavailable',
+    online: true,
+    initialProps: { reconnecting: true, hadVideo: true, reconnectSeconds: 24 },
+  });
+  t.after(withBanner.cleanup);
+  await withBanner.ready;
+  const overlayNodes = collectNodes(withBanner.tree()).filter((n) => n.props?.className === 'cv-overlay');
+  assert.equal(overlayNodes.length, 1);
+  const statusInBannerMode = collectNodes(overlayNodes[0]).filter((n) => n.props?.role === 'status');
+  assert.equal(statusInBannerMode.length, 0, 'durante banner de reconexão ativo, overlay não duplica role="status"');
+
+  // Quando falha em definitivo (8 tentativas), role="status" volta para anunciar o erro.
+  for (let i = 0; i < 7; i++) await withBanner.tick(6000);
+  const failedOverlay = collectNodes(withBanner.tree()).find((n) => n.props?.className === 'cv-overlay');
+  assert.equal(failedOverlay.props?.role, 'status');
+
+  // Página de jogo coloca role="status" só no título do banner, sem repetir a contagem por segundo.
+  const page = fs.readFileSync(path.join(__dirname, '../src/app/jogar/[sessionId]/page.tsx'), 'utf8');
+  assert.match(page, /<b role="status">\{banner\.title\}<\/b>/);
+  assert.match(page, /reconnectSecondsLeft\(s\.console_connection\?\.deadline, now\(\)\)/);
+});
+
+test('card 572: ConsoleVideo em falha 503 do serviço esgota 8 tentativas sem culpar Wi-Fi/VPN e sem "não na sua internet"', async (t) => {
   const m = mountConsoleVideo({ status: 503, errorCode: 'video_unavailable', online: true });
   t.after(m.cleanup);
   await m.ready;
@@ -271,11 +411,12 @@ test('card 572: ConsoleVideo em falha 503 do serviço esgota 8 tentativas sem cu
   assert.match(text, /8 tentativas/);
   assert.match(text, /serviço do console/i);
   assert.doesNotMatch(text, PLAYER_NETWORK_RE);
+  assert.doesNotMatch(text, NOT_YOUR_NET_RE);
   assert.doesNotMatch(text, JARGON_RE);
 });
 
 test('card 572: ConsoleVideo em queda WebRTC sem sinal de rede do jogador não culpa Wi-Fi/VPN nem diz rede bloqueada', async (t) => {
-  const m = mountConsoleVideo({ online: true });
+  const m = mountConsoleVideo({ online: true, initialProps: { reconnecting: true, reconnectSeconds: 20 } });
   t.after(m.cleanup);
   await m.ready;
   for (let i = 0; i < 8; i++) {
@@ -285,22 +426,7 @@ test('card 572: ConsoleVideo em queda WebRTC sem sinal de rede do jogador não c
   const text = m.text();
   assert.match(text, /8 tentativas/);
   assert.doesNotMatch(text, PLAYER_NETWORK_RE);
-  assert.doesNotMatch(text, JARGON_RE);
-});
-
-test('card 572: ConsoleVideo com navegador offline (sinal explícito do jogador) orienta rede do jogador', async (t) => {
-  const m = mountConsoleVideo({ fetchReject: true, online: false });
-  t.after(m.cleanup);
-  await m.ready;
-  assert.match(m.text(), /sem internet|sem conexão com a internet/i);
-  assert.match(m.text(), /tentativa 1 de 8/);
-  for (let i = 0; i < 7; i++) {
-    await m.tick(6000);
-  }
-  const text = m.text();
-  assert.match(text, /8 tentativas/);
-  assert.match(text, /Wi-Fi/);
-  assert.match(text, /VPN/);
+  assert.doesNotMatch(text, NOT_YOUR_NET_RE);
   assert.doesNotMatch(text, JARGON_RE);
 });
 
@@ -312,10 +438,4 @@ test('card 572: ConsoleVideo mostra tempo restante durante retrying quando recon
   assert.match(text, /24 segundos/);
   assert.match(text, /tentativa 1 de 8/);
   assert.doesNotMatch(text, PLAYER_NETWORK_RE);
-});
-
-test('card 572: página de jogo preserva ausência de prazo (null) e informa estado reconnecting ao ConsoleVideo', () => {
-  const page = fs.readFileSync(path.join(__dirname, '../src/app/jogar/[sessionId]/page.tsx'), 'utf8');
-  assert.match(page, /const reconnectLeft = s\.console_connection\?\.deadline \? Math\.max\(0, Math\.ceil\(\(Date\.parse\(s\.console_connection\.deadline\) - now\(\)\) \/ 1000\)\) : null;/);
-  assert.match(page, /reconnecting=\{reconnecting\}/);
 });

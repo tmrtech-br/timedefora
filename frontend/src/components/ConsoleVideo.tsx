@@ -10,6 +10,7 @@ import {
   videoOverlayText,
   videoRetryExhaustedText,
   type FailureOrigin,
+  type RetryableVideoFailureCause,
   type VideoFailureCause,
 } from '@/lib/consoleConnectionText';
 import { recordReconnectEvent } from '@/lib/reconnect-diagnostics';
@@ -144,11 +145,15 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recovering = useRef(false);
   const pausedRef = useRef(paused);
-  const reconnectingRef = useRef(reconnecting);
   const previousEffect = useRef<{ attempt: number; paused: boolean; generation: number; sessionId: string; token: string } | null>(null);
   pausedRef.current = paused;
-  reconnectingRef.current = reconnecting;
-  const retryLater = useCallback((cause: FailureCause, origin: FailureOrigin) => {
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const clearOfflineOrigin = () => setFailureOrigin((prev) => (prev === 'player_network' ? 'unknown' : prev));
+    window.addEventListener('online', clearOfflineOrigin);
+    return () => window.removeEventListener('online', clearOfflineOrigin);
+  }, []);
+  const retryLater = useCallback((cause: RetryableVideoFailureCause, origin: FailureOrigin) => {
     if (pausedRef.current || retryTimer.current) return;
     setFailureOrigin(origin);
     if (!recovering.current) auto.current += 1;
@@ -238,22 +243,13 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       } finally { sampling = false; }
     };
     const failAttempt = (
-      reason: string,
       cause: FailureCause,
-      terminal = false,
-      includeDiagnostic = true,
-      meta?: { httpStatus?: number; errorCode?: string },
+      opts?: { terminalReason?: string; includeDiagnostic?: boolean; httpStatus?: number; errorCode?: string },
     ) => {
       if (closed || attemptFailed) return;
       attemptFailed = true;
       if (cause !== 'erro_sinalizacao') recovering.current = false;
-      const origin = inferVideoFailureOrigin({
-        cause,
-        online: typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' ? navigator.onLine : undefined,
-        httpStatus: meta?.httpStatus,
-        errorCode: meta?.errorCode,
-        consoleReconnecting: reconnectingRef.current,
-      });
+      const includeDiagnostic = opts?.includeDiagnostic ?? true;
       timing('falha', cause);
       recordReconnectEvent(sessionId, token, { event: 'falha', cause, attempt: Math.min(attemptNumber, 1000),
         duration_ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - startedAt))) });
@@ -279,8 +275,18 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         if (iceDiagTimer) clearInterval(iceDiagTimer);
         abort.abort();
         conn?.close();
-        if (terminal) { setPhase('failed'); setError(reason); }
-        else retryLater(cause, origin);
+        if (opts?.terminalReason !== undefined || cause === 'acesso_encerrado' || cause === 'capacidade_esgotada') {
+          setPhase('failed');
+          setError(opts?.terminalReason ?? 'Não foi possível mostrar a imagem agora.');
+        } else {
+          const origin = inferVideoFailureOrigin({
+            cause,
+            online: typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' ? navigator.onLine : undefined,
+            httpStatus: opts?.httpStatus,
+            errorCode: opts?.errorCode,
+          });
+          retryLater(cause, origin);
+        }
       };
       if (!includeDiagnostic) { finish(''); return; }
       const diagnostic = collectIceDiagnostic(conn, abort.signal);
@@ -315,7 +321,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     if (paused) { setPhase('retrying'); return; }
     if (auto.current >= MAX_AUTO) { setPhase('failed'); return; }
     const abort = new AbortController();
-    firstFrameTimer = setTimeout(() => failAttempt('O serviço do console demorou demais para responder.', 'timeout_sinalizacao'), SIGNALING_MS);
+    firstFrameTimer = setTimeout(() => failAttempt('timeout_sinalizacao'), SIGNALING_MS);
     const element = video.current;
     const legacyFrame = () => {
       if (element && typeof element.requestVideoFrameCallback !== 'function'
@@ -323,6 +329,9 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     };
     element?.addEventListener?.('loadeddata', legacyFrame);
     (async () => {
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        setFailureOrigin((prev) => (prev === 'player_network' ? 'unknown' : prev));
+      }
       setPhase(auto.current || recovering.current ? 'retrying' : 'connecting'); setError(''); setFpsWarning(''); setCapacityWarning('');
       try {
         const cfg = await call('webrtc-config', { signal: abort.signal });
@@ -354,7 +363,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           iceDiagTimer = setInterval(() => { void sampleIce(); }, 10000);
         }
         const controlLost = () => {
-          if (!closed && conn === pcRef.current) failAttempt('A conexão dos controles caiu.', 'controle_caiu');
+          if (!closed && conn === pcRef.current) failAttempt('controle_caiu');
         };
         control.addEventListener('close', controlLost);
         control.addEventListener('error', controlLost);
@@ -367,7 +376,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
               if (!capacityTimer) {
                 if (firstFrameTimer) { clearTimeout(firstFrameTimer); firstFrameTimer = null; }
                 setCapacityWarning('O vídeo está indisponível. Estamos tentando recuperá-lo.');
-                capacityTimer = setTimeout(() => failAttempt('O vídeo continua indisponível. Toque em Tentar de novo.', 'capacidade_esgotada', true, false), 20000);
+                capacityTimer = setTimeout(() => failAttempt('capacidade_esgotada', { terminalReason: 'O vídeo continua indisponível. Toque em Tentar de novo.', includeDiagnostic: false }), 20000);
                 if (video.current && frameCallback === null && typeof video.current.requestVideoFrameCallback === 'function') {
                   frameCallback = video.current.requestVideoFrameCallback(() => { frameCallback = null; void confirmFrame(); });
                 } else if (typeof video.current?.requestVideoFrameCallback !== 'function' && typeof conn.getStats === 'function') {
@@ -422,7 +431,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         };
         conn.onconnectionstatechange = () => {
           if (closed || attemptFailed) return;
-          if (conn.connectionState === 'failed') failAttempt('A conexão com a imagem do console caiu.', 'conexao_falhou');
+          if (conn.connectionState === 'failed') failAttempt('conexao_falhou');
         };
         conn.oniceconnectionstatechange = () => {
           if (closed || attemptFailed || iceAt !== null) return;
@@ -460,18 +469,20 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         // O prazo do primeiro quadro só começa agora: antes disso o ICE nem tinha iniciado.
         if (firstFrameTimer) clearTimeout(firstFrameTimer);
         firstFrameTimer = hasFrame || capacityTimer ? null
-          : setTimeout(() => failAttempt('A imagem do console não apareceu a tempo.', 'timeout_primeiro_quadro'), FIRST_FRAME_MS);
+          : setTimeout(() => failAttempt('timeout_primeiro_quadro'), FIRST_FRAME_MS);
       } catch (e) {
         if (closed || attemptFailed) return;
         const err = e as Error & { status?: number; code?: string };
-        if (err.status === 403) { failAttempt('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.', 'acesso_encerrado', true); return; }
+        if (err.status === 403) {
+          failAttempt('acesso_encerrado', { terminalReason: 'Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.' });
+          return;
+        }
         if (err.code === 'n12_capacidade_host') {
-          failAttempt('O vídeo está ocupado no momento. Tente novamente em instantes.', 'capacidade_esgotada', true, false);
+          failAttempt('capacidade_esgotada', { terminalReason: 'O vídeo está ocupado no momento. Tente novamente em instantes.', includeDiagnostic: false });
           return;
         }
         recovering.current = err.code === 'agent_restart_pending';
-        failAttempt('Não conseguimos ligar a imagem do console agora.', 'erro_sinalizacao',
-          false, !recovering.current, { httpStatus: err.status, errorCode: err.code });
+        failAttempt('erro_sinalizacao', { includeDiagnostic: !recovering.current, httpStatus: err.status, errorCode: err.code });
       }
     })();
     return () => {
@@ -614,30 +625,39 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }} />
       {!paused && capacityWarning && <p className="cv-fps-warning" role="status">{capacityWarning}</p>}
       {!paused && phase === 'live' && fpsWarning && <p className="cv-fps-warning" role="status">{fpsWarning}</p>}
-      {!showVideo && (
-        <div className="cv-overlay" role="status">
-          {paused ? (() => {
-            const t = videoOverlayText({ mode: 'paused', hadVideo, reconnecting, reconnectSeconds });
-            return <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{t.title}</p><p className="small">{t.body}</p></>;
-          })()
-            : phase === 'connecting' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Sua partida já vai começar! 🎮</p>
-            <p className="small">Estamos ligando a imagem do console para você. Pegue o controle — leva só alguns segundos.</p></>
-            : phase === 'retrying' ? (() => {
-              const t = videoOverlayText({
-                mode: recovering.current ? 'recovering' : 'retrying',
-                hadVideo,
-                reconnecting,
-                reconnectSeconds,
-                attempt: auto.current,
-                maxAttempts: MAX_AUTO,
-                origin: failureOrigin,
-              });
-              return <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{t.title}</p>
-                <p className="small">{t.body}</p></>;
+      {!showVideo && (() => {
+        const hasBannerStatus = reconnecting && hadVideo;
+        const overlayTicks = (paused || phase === 'retrying') && typeof reconnectSeconds === 'number' && reconnectSeconds > 0;
+        const announceContainer = !paused && (phase === 'failed' || phase === 'connecting')
+          ? true
+          : !hasBannerStatus && !overlayTicks;
+        const announceTitleOnly = !announceContainer && !hasBannerStatus && overlayTicks;
+        return (
+          <div className="cv-overlay" role={announceContainer ? 'status' : undefined}>
+            {paused ? (() => {
+              const t = videoOverlayText({ mode: 'paused', hadVideo, reconnecting, reconnectSeconds });
+              return <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title" role={announceTitleOnly ? 'status' : undefined}>{t.title}</p><p className="small">{t.body}</p></>;
             })()
-            : <><p className="cv-title">Não foi possível mostrar a imagem agora</p><p className="small">{error}</p>
-              <button className="btn sm cv-retry" onClick={() => { auto.current = 0; setFailureOrigin('unknown'); setAttempt((x) => x + 1); }}><RefreshCw size={14} aria-hidden />Tentar de novo</button></>}
-        </div>)}
+              : phase === 'connecting' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Sua partida já vai começar! 🎮</p>
+              <p className="small">Estamos ligando a imagem do console para você. Pegue o controle — leva só alguns segundos.</p></>
+              : phase === 'retrying' ? (() => {
+                const t = videoOverlayText({
+                  mode: recovering.current ? 'recovering' : 'retrying',
+                  hadVideo,
+                  reconnecting,
+                  reconnectSeconds,
+                  attempt: auto.current,
+                  maxAttempts: MAX_AUTO,
+                  origin: failureOrigin,
+                });
+                return <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title" role={announceTitleOnly ? 'status' : undefined}>{t.title}</p>
+                  <p className="small">{t.body}</p></>;
+              })()
+              : <><p className="cv-title">Não foi possível mostrar a imagem agora</p><p className="small">{error}</p>
+                <button className="btn sm cv-retry" onClick={() => { auto.current = 0; setFailureOrigin('unknown'); setAttempt((x) => x + 1); }}><RefreshCw size={14} aria-hidden />Tentar de novo</button></>}
+          </div>
+        );
+      })()}
       {!paused && phase === 'live' && (
         <button className="cv-sound" onClick={onToggleSound} aria-keyshortcuts="Alt+F8" aria-label={muted ? 'Ativar som' : 'Silenciar'}>
           {muted ? <><VolumeX size={16} aria-hidden />Ativar som</> : <Volume2 size={16} aria-hidden />}</button>)}

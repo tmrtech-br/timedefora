@@ -24,7 +24,7 @@ import { useAuth } from '@/lib/auth';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
 import { sessionSecondsLeft, sessionTimeWarning } from '@/lib/sessionClock';
-import { connectionBannerText, nextScreenLatch, SCREEN_COVER_MAX_MS, SCREEN_COVER_NO_CHECK_MS, screenRecoveryText, type ScreenLatch } from '@/lib/consoleConnectionText';
+import { connectionBannerText, nextScreenLatch, reconnectSecondsLeft, SCREEN_COVER_MAX_MS, SCREEN_COVER_NO_CHECK_MS, screenRecoveryText, type ScreenLatch } from '@/lib/consoleConnectionText';
 import { installInputSafety, isPlayerButtonBlocked } from '@/lib/input-state';
 import { useFeatures } from '@/lib/features';
 import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keymap';
@@ -504,7 +504,7 @@ function Player() {
   const unavailableSince = (reconnecting ? s.console_connection?.since : null) || (profilePaused ? s.profile_unavailable_since : null);
   const left = sessionSecondsLeft(s.status, s.contract_ends_at, now(), unavailableSince);
   const ended = !['ready', 'active'].includes(s.status);
-  const reconnectLeft = s.console_connection?.deadline ? Math.max(0, Math.ceil((Date.parse(s.console_connection.deadline) - now()) / 1000)) : null;
+  const reconnectLeft = reconnectSecondsLeft(s.console_connection?.deadline, now());
   const hadVideo = Boolean(s.console_connection?.had_video);
   const showReconnectBanner = reconnecting && hadVideo;
   const banner = connectionBannerText({ hadVideo, reopeningGame: s.console_connection?.reopening_game, reconnectSeconds: reconnectLeft });
@@ -533,7 +533,7 @@ function Player() {
       {warn && <Alert kind="warn">{warn}</Alert>}
       {profilePaused && <Alert kind="warn"><span role="status">Aguardando nova confirmação do perfil cadastrado. Imagem e controle permanecem bloqueados. O tempo de espera está sendo registrado.</span></Alert>}
       {s.status === 'active' && profileRestoreFailed && <Alert kind="warn">Perfil reconfirmado. <BusyButton shared className="btn sm" busy={reclaiming} busyLabel="Retomando…" disabled={reclaiming} onClick={playHere}>Retomar imagem e controle</BusyButton></Alert>}
-      {showReconnectBanner && <Alert kind="warn"><span role="status"><b>{banner.title}</b>. {banner.body}</span></Alert>}
+      {showReconnectBanner && <Alert kind="warn"><span><b role="status">{banner.title}</b>. {banner.body}</span></Alert>}
       {!ended && screenRecoveryMessage && <Alert kind="warn"><span role="status">{screenRecoveryMessage}</span></Alert>}
       {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
         Parte do tempo perdido não coube nesta sessão. Ao encerrar, você poderá remarcar ou pedir o estorno proporcional na sua reserva.</Alert>}

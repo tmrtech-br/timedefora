@@ -10,14 +10,17 @@ export type VideoOverlayText = {
 
 export type FailureOrigin = 'service' | 'player_network' | 'unknown';
 
-export type VideoFailureCause =
+export type RetryableVideoFailureCause =
   | 'controle_caiu'
-  | 'capacidade_esgotada'
   | 'conexao_falhou'
   | 'timeout_sinalizacao'
   | 'timeout_primeiro_quadro'
-  | 'acesso_encerrado'
   | 'erro_sinalizacao';
+
+export type VideoFailureCause =
+  | RetryableVideoFailureCause
+  | 'capacidade_esgotada'
+  | 'acesso_encerrado';
 
 function formatSeconds(seconds: number): string {
   const value = Math.max(0, Math.round(seconds));
@@ -25,18 +28,28 @@ function formatSeconds(seconds: number): string {
 }
 
 /**
+ * Calcula quantos segundos restam até o prazo de reconexão.
+ * Retorna null quando não há prazo ou quando a data é inválida.
+ */
+export function reconnectSecondsLeft(deadline: string | null | undefined, nowMs: number): number | null {
+  if (!deadline) return null;
+  const deadlineMs = Date.parse(deadline);
+  if (!Number.isFinite(deadlineMs)) return null;
+  return Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000));
+}
+
+/**
  * Classifica a origem da falha usando apenas sinais já disponíveis no navegador e na API.
- * Só atribui à rede do jogador quando há sinal explícito do lado do jogador (navegador offline).
+ * Offline explícito do jogador tem prioridade; serviço só é atribuído mediante resposta explícita 5xx/código do servidor.
  */
 export function inferVideoFailureOrigin(opts: {
-  cause: VideoFailureCause;
+  cause: RetryableVideoFailureCause;
   online?: boolean;
   httpStatus?: number;
   errorCode?: string;
   consoleReconnecting?: boolean;
 }): FailureOrigin {
-  if (opts.cause === 'capacidade_esgotada') return 'service';
-  if (opts.consoleReconnecting) return 'service';
+  if (opts.online === false) return 'player_network';
   if (
     opts.errorCode === 'agent_restart_pending'
     || opts.errorCode === 'video_unavailable'
@@ -45,12 +58,10 @@ export function inferVideoFailureOrigin(opts: {
     return 'service';
   }
   if (typeof opts.httpStatus === 'number' && opts.httpStatus >= 500) return 'service';
-  if (opts.online === false) return 'player_network';
-  if (opts.cause === 'timeout_sinalizacao') return 'service';
   return 'unknown';
 }
 
-function failureLead(cause: VideoFailureCause, origin: FailureOrigin): string {
+function failureLead(cause: RetryableVideoFailureCause, origin: FailureOrigin): string {
   if (origin === 'player_network') {
     if (cause === 'conexao_falhou' || cause === 'controle_caiu') {
       return 'Seu aparelho perdeu a conexão com a internet.';
@@ -59,17 +70,13 @@ function failureLead(cause: VideoFailureCause, origin: FailureOrigin): string {
   }
   switch (cause) {
     case 'timeout_sinalizacao':
-      return 'O serviço do console demorou demais para responder.';
+      return 'A conexão demorou demais para responder.';
     case 'timeout_primeiro_quadro':
       return 'A imagem do console não apareceu a tempo.';
     case 'conexao_falhou':
       return 'A conexão com a imagem do console caiu.';
     case 'controle_caiu':
       return 'A conexão dos controles caiu.';
-    case 'capacidade_esgotada':
-      return 'O vídeo está indisponível no momento.';
-    case 'acesso_encerrado':
-      return 'Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.';
     case 'erro_sinalizacao':
     default:
       return 'Não conseguimos ligar a imagem do console agora.';
@@ -81,7 +88,7 @@ function failureLead(cause: VideoFailureCause, origin: FailureOrigin): string {
  * Nunca sugere Wi-Fi/VPN/economia de dados quando a falha é do serviço ou sem sinal explícito da rede do jogador.
  */
 export function videoRetryExhaustedText(opts: {
-  cause: VideoFailureCause;
+  cause: RetryableVideoFailureCause;
   origin: FailureOrigin;
   maxAttempts: number;
 }): string {
@@ -90,7 +97,7 @@ export function videoRetryExhaustedText(opts: {
     return `${lead} Limite de ${opts.maxAttempts} tentativas atingido. Confira sua internet, tente uma rede Wi-Fi estável e desligue a VPN ou a economia de dados. Depois, toque em Tentar de novo. Se continuar, procure o Suporte.`;
   }
   if (opts.origin === 'service') {
-    return `${lead} Limite de ${opts.maxAttempts} tentativas atingido. Isso parece uma instabilidade no serviço do console, não na sua internet. Aguarde um instante e toque em Tentar de novo. Se continuar, fale com o Suporte.`;
+    return `${lead} Limite de ${opts.maxAttempts} tentativas atingido. O serviço do console está instável no momento. Aguarde um instante e toque em Tentar de novo. Se continuar, fale com o Suporte.`;
   }
   return `${lead} Limite de ${opts.maxAttempts} tentativas atingido. Aguarde um instante e toque em Tentar de novo. Se continuar, fale com o Suporte.`;
 }
