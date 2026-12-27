@@ -18,7 +18,7 @@ _CDN_POLICY = 'max-age=5, stale-while-revalidate=10'
 
 _lock = threading.Lock()
 # O filtro `owner` vem da query pública: cada balde tem seu teto, e chaves aleatórias só giram o próprio.
-_MAX_ENTRIES = {'main': 16, 'owner': 16, 'live': 64}
+_MAX_ENTRIES = {'main': 16, 'owner': 16, 'live': 64, 'detail': 64}
 _entries: dict[str, dict[Hashable, tuple[float, Any]]] = {name: {} for name in _MAX_ENTRIES}
 _loading: dict[tuple[str, Hashable], threading.Event] = {}
 

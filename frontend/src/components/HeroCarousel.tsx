@@ -80,7 +80,7 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
   useEffect(() => {
     if (!needsDetail || !game) return;
     let active = true;
-    get<Detail>(`/catalog/games/${game.slug}`)
+    get<Detail>(`/catalog/games/${game.slug}?part=public`)
       .then((d) => { if (active) setDetails((old) => ({ ...old, [game.slug]: d })); })
       .catch(() => { /* sem resposta agora; tenta de novo na proxima passagem */ });
     return () => { active = false; };

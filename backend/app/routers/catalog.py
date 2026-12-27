@@ -225,8 +225,27 @@ def filters(request: Request, response: Response):
     return out
 
 
+# Menor que o padrão: a página do jogo mostra "disponível/em uso" e a CDN ainda soma os segundos dela.
+DETAIL_CACHE_SECONDS = 5
+
+
 @router.get('/catalog/games/{slug}')
-def game_detail(slug: str, date: date | None = None, p: Principal | None = Depends(optional_user)):
+def game_detail(slug: str, request: Request, response: Response, date: date | None = None,
+                part: str = Query('', pattern='^(public)?$'), p: Principal | None = Depends(optional_user)):
+    # Só visitante sem login e sem data usa cache: a resposta não leva nada de usuário. 404 e erros não entram.
+    if p or date:
+        return _game_detail(slug, date, p)
+    out = public_cache.cached(('detail', slug, *_version()), lambda: _game_detail(slug, None, None),
+                              bucket='detail', max_ttl=DETAIL_CACHE_SECONDS)
+    # Na CDN só com URL própria (`part=public`): ela entrega a cópia também a quem está logado, então a URL
+    # que o site usa para quem tem conta não pode ser guardada. Um backend antigo ignora o parâmetro.
+    if part == 'public':
+        public_cache.allow_cdn(request, response, SESSION_COOKIE)
+    # O relógio da tela se acerta por este campo: nunca o do momento em que a cópia foi montada.
+    return {**out, 'availability': {**out['availability'], 'server_time': timeutil.now().isoformat()}}
+
+
+def _game_detail(slug: str, date: date | None, p: Principal | None) -> dict:
     with tx() as conn, settings_snapshot():
         g = one(conn, f"select * from games where slug=%s and deleted_at is null and status='published' and {catalog.PLATFORM_ON} and {catalog.visible_sql()}",
                 (slug, disabled_platforms(conn)))
@@ -266,7 +285,7 @@ def game_detail(slug: str, date: date | None = None, p: Principal | None = Depen
 @router.get('/catalog/games/{slug}/quote')
 def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MINUTES), mode: str = 'queue', start_at: str | None = None, duration_limit: bool = False, date: date | None = None):
     """Cotação servidor: início estimado/confirmável e preço para o pacote escolhido."""
-    with tx() as conn:
+    with tx() as conn, settings_snapshot():  # só leitura: os parâmetros vêm uma vez por pedido
         g = one(conn, f"select * from games where slug=%s and deleted_at is null and status='published' and {catalog.PLATFORM_ON} and {catalog.visible_sql()}",
                 (slug, disabled_platforms(conn)))
         if not g:
