@@ -42,7 +42,10 @@ async function run(code, rounds = 12) {
         useState: (value) => [value, (next) => states.push(next)],
       };
       if (name === 'react/jsx-runtime') return { jsx: () => null, jsxs: () => null };
-      if (name === '@/lib/consoleConnectionText') return { videoOverlayText: (o) => { modes.push(o.mode); return {}; } };
+      if (name === '@/lib/consoleConnectionText') {
+        const real = load('lib/consoleConnectionText.ts', {});
+        return { ...real, videoOverlayText: (o) => { modes.push(o.mode); return real.videoOverlayText(o); } };
+      }
       if (name === '@/lib/api') return { csrfToken: () => 'csrf' };
       if (name === '@/lib/reconnect-diagnostics') return { recordReconnectEvent() {} };
       if (name === '@/lib/webrtc-controls') return { registerWebRtcControls: () => () => {} };
