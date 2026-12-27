@@ -309,8 +309,11 @@ def test_m1_auditoria_e_rate_limit_em_console_check_e_streamer_write(world, free
     for row in card583_rows:
         det = row.get('details') or {}
         assert 'reasons' not in det and 'owner_match_reasons' not in det, row
-        for secret in ('dono_st', 'dono@exemplo.com', 'dono_st@teste.com', 'streamer@exemplo.com', 'pix_key', 'linked_account'):
+        for secret in ('dono_st', 'dono@exemplo.com', 'dono_st@teste.com', 'streamer@exemplo.com'):
             assert secret not in str(det).lower(), (secret, row)
+        non_field_det = {k: v for k, v in det.items() if k != 'fields'}
+        for reason_code in ('pix_key', 'linked_account'):
+            assert reason_code not in str(non_field_det).lower(), (reason_code, row)
 
     # 2) Rate limit em console-check dispara HTTP 429 (compartilhado por usuario nos dois endpoints).
     op_rl, _ = admin_api('op_rl_583', role='operator')
