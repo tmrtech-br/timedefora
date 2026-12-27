@@ -1,4 +1,4 @@
-"""Card 582: testes da migração 131 (MEL-0015-v3), isolamento do cancelamento, checkout e toggle superadmin."""
+"""Card 582: testes da migração 132 (MEL-0015-v3), isolamento do cancelamento, checkout e toggle superadmin."""
 import re
 from uuid import uuid4
 
@@ -12,7 +12,7 @@ from app.core.db import all_, one, tx
 from app.services import legal
 from conftest import TEST_DB, admin_api, assert_safe_test_database, at, login, make_user, reserve
 
-MIGRATION = migrate.MIGRATIONS_DIR / '131_termo_sessao_psn_save.sql'
+MIGRATION = migrate.MIGRATIONS_DIR / '132_termo_sessao_psn_save.sql'
 
 SUPPLIER_SETTINGS = {
     'company_legal_name': 'Operador Exemplo Civil',
@@ -23,9 +23,9 @@ SUPPLIER_SETTINGS = {
 
 
 def _isolated_db(monkeypatch):
-    """Cria banco descartável local com todas as migrações anteriores à 131 já aplicadas."""
+    """Cria banco descartável local com todas as migrações anteriores à 132 já aplicadas."""
     assert_safe_test_database(TEST_DB)
-    dbname = 'card582_m131_' + uuid4().hex[:12]
+    dbname = 'card582_m132_' + uuid4().hex[:12]
     with psycopg.connect(TEST_DB, autocommit=True) as admin:
         admin.execute(sql.SQL('create database {}').format(sql.Identifier(dbname)))
     dsn = psycopg.conninfo.make_conninfo(TEST_DB, dbname=dbname)
@@ -36,7 +36,7 @@ def _isolated_db(monkeypatch):
     return dbname, dsn
 
 
-def _run_up_to_131(monkeypatch, dsn: str):
+def _run_up_to_132(monkeypatch, dsn: str):
     files = migrate._files()
     with monkeypatch.context() as patch:
         patch.setattr(migrate, '_files', lambda: [p for p in files if p.name <= MIGRATION.name])
@@ -58,8 +58,8 @@ def _seed_supplier_settings():
             )
 
 
-def test_migration_131_inserts_mel0015_v3_idempotently_preserves_history_and_keeps_consent_off(monkeypatch):
-    """Migração 131 é idempotente, insere MEL-0015-v3 sem tocar v1/v2/aceites e mantém consentimento desligado."""
+def test_migration_132_inserts_mel0015_v3_idempotently_preserves_history_and_keeps_consent_off(monkeypatch):
+    """Migração 132 é idempotente, insere MEL-0015-v3 sem tocar v1/v2/aceites e mantém consentimento desligado."""
     assert MIGRATION.exists(), f'Migração ausente: {MIGRATION}'
     dbname, dsn = _isolated_db(monkeypatch)
     try:
@@ -94,9 +94,9 @@ def test_migration_131_inserts_mel0015_v3_idempotently_preserves_history_and_kee
                 )
             conn.commit()
 
-        applied = _run_up_to_131(monkeypatch, dsn)
+        applied = _run_up_to_132(monkeypatch, dsn)
         assert MIGRATION.name in applied
-        assert _run_up_to_131(monkeypatch, dsn) == []
+        assert _run_up_to_132(monkeypatch, dsn) == []
 
         # Reexecução direta do SQL também deve ser idempotente e não alterar nada.
         with psycopg.connect(dsn) as conn:

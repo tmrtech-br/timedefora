@@ -1,4 +1,4 @@
--- 131: Card 582 — cria a nova versão MEL-0015-v3 dos requisitos de sessão/conexão no checkout
+-- 132: Card 582 — cria a nova versão MEL-0015-v3 dos requisitos de sessão/conexão no checkout
 -- (conta PSN exclusiva do proprietário + jogos não ficam salvos entre sessões).
 -- Preserva integralmente MEL-0015-v1-minuta, MEL-0015-v2, cancellation 2.0 (is_current=true)
 -- e todos os aceites históricos em policy_acceptances.
