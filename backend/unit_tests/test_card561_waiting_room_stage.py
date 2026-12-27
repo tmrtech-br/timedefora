@@ -9,9 +9,11 @@ import pytest
 from app.gamebridge.agent_client import NativePsnOrLanRemotePlayAdapter
 from app.routers import play
 
+_REAL_CURRENT_STAGE_ATTEMPT = play._current_stage_attempt
 
 @pytest.fixture(autouse=True)
-def clear_stage_cache():
+def clear_stage_cache(monkeypatch):
+    monkeypatch.setattr(play, '_current_stage_attempt', lambda ref, rid, attempt: attempt)
     with play._stage_cache_lock:
         play._stage_cache.clear()
     yield
@@ -43,6 +45,7 @@ def test_old_agent_does_not_receive_new_request(monkeypatch):
 @pytest.mark.parametrize('current,expected', [(True, 'console_join'), (False, None)])
 def test_revalidates_attempt_after_agent_response(monkeypatch, current, expected):
     from app.gamebridge import registry
+    from app.services import consoles
     adapter = SimpleNamespace(preparation_stage=lambda ref, rid: 'console_join')
     monkeypatch.setattr(registry, 'get_adapter', lambda method: adapter)
     @contextmanager
@@ -51,6 +54,7 @@ def test_revalidates_attempt_after_agent_response(monkeypatch, current, expected
     monkeypatch.setattr(play, 'tx', tx)
     monkeypatch.setattr(play, 'one', lambda conn, sql, args: current)
     ref = SimpleNamespace(method='remote_play_native', console_id='console')
+    monkeypatch.setattr(consoles, 'console_ref', lambda *args: ref)
     assert play._waiting_room_stage(ref, 'reservation', 3) == expected
 
 
@@ -142,15 +146,163 @@ def test_cache_isolated_and_replaced_when_stage_changes(monkeypatch):
     asyncio.run(bg())
     assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 1) == 'control_ack'
     assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'b', 1) is None
-    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 2) is None
     clock[0] = 4.0
     stage[0] = 'media_video'
     bg = BackgroundTasks()
-    assert play._cached_waiting_room_stage(bg, ref, 'a', 1) is None
+    assert play._cached_waiting_room_stage(bg, ref, 'a', 1) == 'control_ack'
     asyncio.run(bg())
     assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 1) == 'media_video'
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 2) is None
     play._forget_waiting_room_stage('a')
     assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 1) is None
+
+
+def test_repeated_poll_does_not_alternate_missing_values(monkeypatch):
+    from fastapi import BackgroundTasks
+    clock = [0.0]
+    monkeypatch.setattr(play, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(play, '_waiting_room_stage', lambda *a: 'control_ack')
+    ref = SimpleNamespace(console_id='c', method='x', settings={})
+    observations = []
+    for _ in range(12):
+        bg = BackgroundTasks()
+        observations.append(play._cached_waiting_room_stage(bg, ref, 'a', 1))
+        asyncio.run(bg())
+        clock[0] += 2.5
+    assert observations == [None] + ['control_ack'] * 11
+
+
+def test_refresh_claim_reads_current_attempt_before_observation(monkeypatch):
+    from fastapi import BackgroundTasks
+    current = [1]
+    ref = SimpleNamespace(console_id='c', method='x', settings={})
+    monkeypatch.setattr(play, '_current_stage_attempt', lambda *a: current[0], raising=False)
+    monkeypatch.setattr(play, '_waiting_room_stage', lambda ref, rid, attempt:
+                        'console_join' if attempt == current[0] else None)
+    bg = BackgroundTasks()
+    bg.add_task(lambda: current.__setitem__(0, 2))
+    assert play._cached_waiting_room_stage(bg, ref, 'a', 1) is None
+    asyncio.run(bg())
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 1) is None
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 2) == 'console_join'
+
+
+def test_out_of_order_attempt_cannot_restore_old_stage(monkeypatch):
+    from fastapi import BackgroundTasks
+    entered, release = threading.Event(), threading.Event()
+    def read(ref, rid, attempt):
+        if attempt == 1:
+            entered.set()
+            assert release.wait(3)
+            return 'console_join'
+        return 'media_video'
+    monkeypatch.setattr(play, '_waiting_room_stage', read)
+    ref = SimpleNamespace(console_id='c', method='x', settings={'central_exclusion_generation': 7})
+    old = BackgroundTasks()
+    assert play._cached_waiting_room_stage(old, ref, 'a', 1) is None
+    worker = threading.Thread(target=lambda: asyncio.run(old()))
+    worker.start()
+    assert entered.wait(3)
+    new = BackgroundTasks()
+    assert play._cached_waiting_room_stage(new, ref, 'a', 2) is None
+    asyncio.run(new())
+    release.set()
+    worker.join(3)
+    assert not worker.is_alive()
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 1) is None
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 2) == 'media_video'
+
+
+def test_generation_change_never_reuses_cached_stage(monkeypatch):
+    from fastapi import BackgroundTasks
+    monkeypatch.setattr(play, '_waiting_room_stage', lambda *a: 'control_ack')
+    first = SimpleNamespace(console_id='c', method='x', settings={'central_exclusion_generation': 1})
+    second = SimpleNamespace(console_id='c', method='x', settings={'central_exclusion_generation': 2})
+    bg = BackgroundTasks()
+    assert play._cached_waiting_room_stage(bg, first, 'a', 1) is None
+    asyncio.run(bg())
+    assert play._cached_waiting_room_stage(BackgroundTasks(), first, 'a', 1) == 'control_ack'
+    assert play._cached_waiting_room_stage(BackgroundTasks(), second, 'a', 1) is None
+
+
+def test_late_old_lease_response_cannot_replace_new_lease(monkeypatch):
+    from fastapi import BackgroundTasks
+    entered, release = threading.Event(), threading.Event()
+    first = SimpleNamespace(console_id='c', method='x', settings={'central_exclusion_generation': 1})
+    second = SimpleNamespace(console_id='c', method='x', settings={'central_exclusion_generation': 2})
+    def read(ref, rid, attempt):
+        if ref.settings['central_exclusion_generation'] == 1:
+            entered.set()
+            assert release.wait(3)
+            return 'console_join'
+        return 'media_video'
+    monkeypatch.setattr(play, '_waiting_room_stage', read)
+    old = BackgroundTasks()
+    assert play._cached_waiting_room_stage(old, first, 'a', 1) is None
+    worker = threading.Thread(target=lambda: asyncio.run(old()))
+    worker.start()
+    assert entered.wait(3)
+    new = BackgroundTasks()
+    assert play._cached_waiting_room_stage(new, second, 'a', 1) is None
+    asyncio.run(new())
+    release.set()
+    worker.join(3)
+    assert not worker.is_alive()
+    assert play._cached_waiting_room_stage(BackgroundTasks(), second, 'a', 1) == 'media_video'
+
+
+def test_changed_lease_during_agent_call_is_discarded(monkeypatch):
+    from app.gamebridge import registry
+    ref = SimpleNamespace(console_id='c', method='x', settings={'central_exclusion_generation': 1})
+    def read(ref, rid):
+        ref.settings['central_exclusion_generation'] = 2
+        return 'control_ack'
+    monkeypatch.setattr(registry, 'get_adapter', lambda _: SimpleNamespace(preparation_stage=read))
+    monkeypatch.setattr(play, 'tx', lambda: pytest.fail('resposta de concessão divergente'))
+    assert play._waiting_room_stage(ref, 'a', 1) is None
+
+
+def test_stale_value_expires_and_agent_error_clears_it(monkeypatch):
+    from fastapi import BackgroundTasks
+    clock = [0.0]
+    response = ['control_ack']
+    monkeypatch.setattr(play, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(play, '_waiting_room_stage', lambda *a: response[0])
+    ref = SimpleNamespace(console_id='c', method='x', settings={})
+    initial = BackgroundTasks()
+    play._cached_waiting_room_stage(initial, ref, 'a', 1)
+    asyncio.run(initial())
+    clock[0] = 4.0
+    response[0] = None
+    bg = BackgroundTasks()
+    assert play._cached_waiting_room_stage(bg, ref, 'a', 1) == 'control_ack'
+    asyncio.run(bg())
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 1) is None
+    response[0] = 'media_video'
+    clock[0] = 8.0
+    bg = BackgroundTasks()
+    assert play._cached_waiting_room_stage(bg, ref, 'a', 1) is None
+    asyncio.run(bg())
+    clock[0] = 12.0
+    pending = BackgroundTasks()
+    assert play._cached_waiting_room_stage(pending, ref, 'a', 1) == 'media_video'
+    clock[0] = 19.0
+    assert play._cached_waiting_room_stage(BackgroundTasks(), ref, 'a', 1) is None
+
+
+def test_current_attempt_requires_same_console_and_lease(monkeypatch):
+    from app.services import consoles
+    ref = SimpleNamespace(console_id='c', settings={'central_exclusion_generation': 1})
+    active = [ref]
+    @contextmanager
+    def tx():
+        yield object()
+    monkeypatch.setattr(play, 'tx', tx)
+    monkeypatch.setattr(play, 'one', lambda *args: {'attempts': 2})
+    monkeypatch.setattr(consoles, 'console_ref', lambda *args: active[0])
+    assert _REAL_CURRENT_STAGE_ATTEMPT(ref, 'reservation', 1) == 2
+    active[0] = SimpleNamespace(console_id='c', settings={'central_exclusion_generation': 2})
+    assert _REAL_CURRENT_STAGE_ATTEMPT(ref, 'reservation', 1) is None
 
 
 def test_concurrent_poll_is_singleflight_and_cancel_discards_late_result(monkeypatch):

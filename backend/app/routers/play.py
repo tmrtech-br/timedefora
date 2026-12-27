@@ -627,9 +627,13 @@ def _waiting_room_stage(ref, reservation_id, attempts):
     """Leitura opcional fora da transação; revalida reserva e tentativa depois da rede."""
     from ..gamebridge.registry import get_adapter
     try:
+        from ..services.consoles import console_ref
+        expected_ref = copy.deepcopy(ref)
         adapter = get_adapter(ref.method)
         read_stage = getattr(adapter, 'preparation_stage', None)
         stage = read_stage(ref, reservation_id) if read_stage else None
+        if ref != expected_ref:
+            return None
         if not isinstance(stage, str) or stage not in ('device_validated', 'session_created',
                                                         'console_join', 'control_ack', 'media_video'):
             return None
@@ -640,7 +644,8 @@ def _waiting_room_stage(ref, reservation_id, attempts):
                   and not exists (select 1 from game_sessions s where s.reservation_id=r.id
                                   and s.status in ('ready','active'))''',
                 (reservation_id, ref.console_id, attempts))
-        return stage if current else None
+            same_ref = bool(current and console_ref(conn, ref.console_id) == expected_ref)
+        return stage if same_ref else None
     except Exception as exc:
         # Telemetria opcional jamais modifica a resposta de negócio.
         logging.getLogger(__name__).debug('Leitura de etapa indisponível (%s).', type(exc).__name__)
@@ -652,6 +657,7 @@ def _waiting_room_stage(ref, reservation_id, attempts):
 _stage_cache = {}
 _stage_cache_lock = threading.Lock()
 _STAGE_TTL = 3.0
+_STAGE_MAX_AGE = 10.0
 _STAGE_PENDING_TTL = 30.0
 _STAGE_CACHE_MAX = 512
 
@@ -660,24 +666,70 @@ def _cached_waiting_room_stage(background, ref, reservation_id, attempts):
     key = (str(reservation_id), str(ref.console_id), attempts)
     now = time.monotonic()
     with _stage_cache_lock:
+        for other in tuple(_stage_cache):
+            if other[0] != key[0] or other == key:
+                continue
+            if (other[1] == key[1] and type(other[2]) is int and type(attempts) is int
+                    and other[2] > attempts):
+                return None
+            del _stage_cache[other]
         entry = _stage_cache.get(key)
-        if entry and entry['ref'] == ref and entry['expires'] > now:
-            return entry['stage']
+        same = bool(entry and entry['ref'] == ref)
+        observed = entry.get('observed') if same else None
+        stage = entry['stage'] if observed is not None and now - observed <= _STAGE_MAX_AGE else None
+        if same and entry['expires'] > now:
+            return stage
         if len(_stage_cache) >= _STAGE_CACHE_MAX and key not in _stage_cache:
             _stage_cache.pop(next(iter(_stage_cache)))
         token = object()
         snapshot = copy.deepcopy(ref)
-        _stage_cache[key] = {'ref': snapshot, 'stage': None, 'expires': now + _STAGE_PENDING_TTL, 'token': token}
+        _stage_cache[key] = {'ref': snapshot, 'stage': stage, 'observed': observed,
+                             'expires': now + _STAGE_PENDING_TTL, 'token': token}
     background.add_task(_refresh_waiting_room_stage, key, token, copy.deepcopy(snapshot), reservation_id, attempts)
-    return None
+    return stage
+
+
+def _current_stage_attempt(ref, reservation_id, previous_attempt):
+    """Confere a identidade e a tentativa após o refresh, antes de consultar o agente."""
+    from ..services.consoles import console_ref
+    try:
+        with tx() as conn:
+            current = one(conn, '''select p.attempts from reservations r
+                join console_preparations p on p.reservation_id=r.id
+                where r.id=%s and r.console_id=%s and r.status='confirmed' and p.status='pending'
+                  and not exists (select 1 from game_sessions s where s.reservation_id=r.id
+                                  and s.status in ('ready','active'))''', (reservation_id, ref.console_id))
+            if not current or console_ref(conn, ref.console_id) != ref:
+                return None
+            return current['attempts']
+    except Exception as exc:
+        logging.getLogger(__name__).debug('Tentativa de preparo indisponível (%s).', type(exc).__name__)
+        return None
 
 
 def _refresh_waiting_room_stage(key, token, ref, reservation_id, attempts):
+    current_attempt = _current_stage_attempt(ref, reservation_id, attempts)
+    with _stage_cache_lock:
+        entry = _stage_cache.get(key)
+        if not entry or entry['token'] is not token:
+            return
+        if current_attempt is None:
+            del _stage_cache[key]
+            return
+        if current_attempt != attempts:
+            new_key = (key[0], key[1], current_attempt)
+            del _stage_cache[key]
+            if new_key in _stage_cache:
+                return
+            entry.update(stage=None, observed=None)
+            _stage_cache[new_key] = entry
+            key, attempts = new_key, current_attempt
     stage = _waiting_room_stage(ref, reservation_id, attempts)
     with _stage_cache_lock:
         entry = _stage_cache.get(key)
         if entry and entry['token'] is token:
-            entry.update(stage=stage, expires=time.monotonic() + _STAGE_TTL)
+            now = time.monotonic()
+            entry.update(stage=stage, observed=now if stage is not None else None, expires=now + _STAGE_TTL)
 
 
 def _forget_waiting_room_stage(reservation_id):
