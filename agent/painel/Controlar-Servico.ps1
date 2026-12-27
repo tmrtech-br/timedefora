@@ -66,7 +66,10 @@ function Tunel-Iniciar {
 
 # ---- API (vigia + uvicorn; ordem importa: vigia primeiro, senão ele sobe a API de novo) ---------
 function Api-Vigias { Get-Proc 'powershell*' '*Iniciar-Api.ps1*' }
-function Api-Uvicorn { Get-Proc 'python*' '*uvicorn*app.main*' }
+function Api-Uvicorn {
+    Get-Proc 'python*' '*uvicorn*app.main*'
+    Get-Proc 'python*' '*uvicorn_egress.py*'
+}
 function Api-Escuta { [bool](Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue) }
 function Api-Parar {
     $w = @(Api-Vigias); if ($w.Count) { Stop-All $w }

@@ -1,4 +1,5 @@
 ﻿param([Parameter(Mandatory)][string]$BackendDirectory, [int]$ReplaceProcessId, [switch]$Watch)
+# Nao sobrescrever o instalado: ele contem mecanismo de chave de pagamento ausente aqui.
 # -Watch: se a API cair, sobe de novo (usado pelo início automático). Senha do banco: db-password.dpapi (DPAPI,
 # só este usuário nesta máquina lê); sem o arquivo, pede a senha como antes.
 $ErrorActionPreference = 'Stop'
@@ -127,7 +128,7 @@ $env:MEDIA_DIR = Join-Path $PSScriptRoot 'media'
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao consultar as migracoes.' }
 
     } -StartChild {
-        Start-Process -FilePath $python -ArgumentList (Join-Path $PSScriptRoot 'uvicorn_egress.py') -WorkingDirectory $BackendDirectory -NoNewWindow -PassThru
+        Start-Process -FilePath $python -ArgumentList ('"{0}"' -f (Join-Path $PSScriptRoot 'uvicorn_egress.py')) -WorkingDirectory $BackendDirectory -NoNewWindow -PassThru
     }
 } finally {
     Remove-Item Env:SMTP_PASSWORD, Env:GOOGLE_CLIENT_SECRET -ErrorAction SilentlyContinue
