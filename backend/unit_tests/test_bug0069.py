@@ -11,7 +11,7 @@ import pytest
 def test_finish_preserves_cloud_quarantine_and_claim_does_not_resubmit(monkeypatch, deadline_expired):
     now = datetime(2026, 12, 3, 18, tzinfo=timezone.utc)
     until = now + timedelta(minutes=10)
-    r = dict(id='r', console_id='c', status='confirmed', starts_at=now, game_id='g')
+    r = dict(id='r', code='R', console_id='c', status='confirmed', starts_at=now, game_id='g')
     p = dict(id='p', status='pending', last_message='', attempt_until=None)
     writes = []
     notices = []
@@ -58,6 +58,11 @@ def test_finish_preserves_cloud_quarantine_and_claim_does_not_resubmit(monkeypat
     if deadline_expired:
         assert failures == [{'completed_attempt': False}]
     else:
+        # Um console ocupado não pode apagar o marcador persistido da pausa cloud.
+        monkeypatch.setattr(preparation, '_console_busy', lambda *a: True)
+        assert preparation._claim(Conn(), 'r', now) == 'pending'
+        assert len(writes) == 1
+        monkeypatch.setattr(preparation, '_console_busy', lambda *a: False)
         for _ in range(4):
             assert preparation._claim(Conn(), 'r', now) == 'pending'
         assert len(writes) == 1

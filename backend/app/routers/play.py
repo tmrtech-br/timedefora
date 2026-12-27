@@ -566,6 +566,9 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         v['seconds_to_start'] = max(0, int((r['starts_at'] - n).total_seconds()))
         v['preparation'] = {'status': 'ready' if ready else ('pending' if prep and prep['status'] == 'ready' else (prep['status'] if prep else 'waiting')),
                             'message': preparation.public_message(prep['last_message'], retry_at=prep.get('attempt_until')) if prep and not ready else '',
+                            'issue': preparation.public_issue(prep['status'], prep['last_message']) if prep and not ready else None,
+                            'previous_issue': preparation.public_previous_issue(prep['status'], prep['last_message']) if prep and not ready else None,
+                            'occupied': False,
                             'started_at': prep['created_at'].isoformat() if prep else None,
                             'deadline_at': limit.isoformat() if limit else None}
         paused_until = preparation.cloud_pause_until(prep, n) if not ready and prep and prep['status'] == 'pending' else None
@@ -573,6 +576,10 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
             v['preparation'].update(status='blocked', retry_at=paused_until.isoformat(),
                                     # MEL-0070: a pausa vai além do fim da reserva; o jogador não perde tempo.
                                     ends_before_release=paused_until >= r['ends_at'])
+        elif not ready and r['status'] == 'confirmed' and prep and prep['status'] == 'pending' and preparation._console_busy(conn, r):
+            # Consulta somente leitura: uma escrita em console_preparations revoga espectadores.
+            v['preparation']['issue'] = preparation.BUSY_PUBLIC_ISSUE
+            v['preparation']['occupied'] = True
         v['console_ready'] = ready
         # BUG-0104: o join soma o tempo extra ao fim; a contagem antes de entrar já mostra o fim definitivo.
         v['contract_ends_at'] = (min(r['ends_at'] + scheduling.join_bonus(get_settings(conn)), r['blocked_until'])
@@ -618,6 +625,8 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         stage = _cached_waiting_room_stage(background, ref, r['id'], prep.get('attempts'))
         if stage is not None:
             v['preparation']['stage'] = stage
+            if stage == 'media_video':
+                v['preparation']['previous_issue'] = None
     else:
         _forget_waiting_room_stage(r['id'])
     return v
