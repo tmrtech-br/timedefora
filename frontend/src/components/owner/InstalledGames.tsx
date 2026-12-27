@@ -4,7 +4,7 @@ import { Gamepad2, PackagePlus, RefreshCw } from 'lucide-react';
 import { Alert, Field, Modal } from '@/components/ui';
 import TitleCombobox from '@/components/TitleCombobox';
 import { api, post } from '@/lib/api';
-import { applyIgdbMetadata, AUTOFILL_FIELD_KEYS, type TitleMetadataResponse } from '@/lib/gameMetadataAutofill';
+import { applyIgdbMetadata, AUTOFILL_FIELD_KEYS, descriptionTranslationNotice, type TitleMetadataResponse } from '@/lib/gameMetadataAutofill';
 import { EMPTY_GAME, gameRegistrationBody } from '@/components/admin/Games';
 import { dateTime } from '@/lib/format';
 import { useAction } from '@/components/admin/common';
@@ -110,9 +110,10 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
   // Sugestão do proprietário: busca os dados do jogo (capa, descrição...) para a equipe não receber só o nome.
   // Os dados valem apenas para o nome que os trouxe; se o nome mudar, são descartados e buscados de novo.
   const title = fields.title.trim();
-  const [found, setFound] = useState<{ title: string | null; data?: Record<string, unknown> }>({ title: null });
+  const [found, setFound] = useState<{ title: string | null; data?: Record<string, unknown>; notice?: string | null }>({ title: null });
   const loading = !admin && found.title !== title;
   const data = found.title === title ? found.data : undefined;
+  const notice = found.title === title ? found.notice ?? null : null;
   const form = { ...fields, cover_url: typedCover ?? String(data?.cover_url ?? '') };
   useEffect(() => {
     if (admin || found.title === title) return;
@@ -129,7 +130,11 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
         // Sem nome na Sony, o nome vem da busca pelo código.
         const resolved = title || (meta.found ? meta.title?.trim() ?? '' : '');
         if (resolved !== title) setForm((f) => ({ ...f, title: resolved }));
-        setFound({ title: resolved, data: meta.found ? suggestionMetadata(meta) : undefined });
+        setFound({
+          title: resolved,
+          data: meta.found ? suggestionMetadata(meta) : undefined,
+          notice: meta.found ? descriptionTranslationNotice(meta) : null,
+        });
       }).catch(() => { if (!controller.signal.aborted) setFound({ title }); });
     }, found.title === null ? 0 : 500);
     return () => { window.clearTimeout(timer); controller.abort(); };
@@ -165,6 +170,7 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
             {form.cover_url.startsWith('https://') && <img src={form.cover_url} alt="Capa encontrada" className="installed-pending-cover" referrerPolicy="no-referrer" />}
             {Boolean(data.short_description) && <span>{String(data.short_description)}</span>}
             {Boolean(data.description) && <span className="muted">{String(data.description)}</span>}
+            {notice && <Alert inline kind="warn">{notice}</Alert>}
             {Array.isArray(data.genres) && <span className="muted">Gêneros: {(data.genres as string[]).join(', ')}</span>}
           </>}
       </div>}
