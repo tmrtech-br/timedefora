@@ -114,7 +114,7 @@ for (const size of [390, 820, 1440]) test.describe(`${size}px`, () => {
       return false;
     });
     await page.goto('/sessoes/r1');
-    await page.getByRole('button', { name: 'Entendi' }).click();
+    await page.getByRole('button', { name: 'Pular' }).click();
     await page.getByText('Cancelar reserva ou pedir arrependimento (CDC)').click();
     await page.getByLabel(/Motivo do cancelamento/).fill('Imprevisto');
     const button = page.getByRole('button', { name: 'Solicitar cancelamento' });

@@ -29,8 +29,6 @@ function useGamepadConnected() {
 }
 
 const STEPS = 3;
-type Mode = 'keyboard_mouse' | 'gamepad';
-
 /** Celular ou tablet: toque é a entrada principal. */
 function useTouchDevice() {
   const [touch, setTouch] = useState(false);
@@ -38,7 +36,7 @@ function useTouchDevice() {
   return touch;
 }
 
-function Notice({ controlsLink, mode, onBack, onAccept }: { controlsLink: boolean; mode: Mode; onBack: () => void; onAccept: (hide: boolean) => void }) {
+function Notice({ controlsLink, onBack, onAccept }: { controlsLink: boolean; onBack: () => void; onAccept: (hide: boolean) => void }) {
   const [step, setStep] = useState(1);
   const [hide, setHide] = useState(false);
   const pad = useGamepadConnected();
@@ -97,14 +95,19 @@ function Notice({ controlsLink, mode, onBack, onAccept }: { controlsLink: boolea
         {head}
         {step === 2 ? <>
           <p className={styles.text}>Aperte cada botão e veja se ele acende aqui. Nada é enviado ao console neste teste.</p>
-          <div className={styles.tester}><InputTester mode={pad ? 'gamepad' : mode} /></div>
+          <div className={styles.tester}><InputTester mode="gamepad" /></div>
+          {!pad && controlsLink && <Link className={styles.tip} href="/controles" target="_blank" rel="noopener noreferrer">
+            <span className={styles.tipIcon}><Keyboard size={20} aria-hidden /></span>
+            <span>Vai jogar no teclado? Confira as teclas.</span>
+            <ArrowRight className={styles.arrow} size={18} aria-hidden />
+          </Link>}
         </> : <>
           <p className={styles.text}>{touch
             ? 'Na tela do jogo, vire o aparelho na horizontal e toque em "Tela cheia".'
             : 'Na tela do jogo, clique em "Tela cheia" ou use Alt + F9. Para sair, aperte Esc.'}</p>
           <div className={styles.tip}>
             <span className={styles.tipIcon}><Maximize size={20} aria-hidden /></span>
-            <span>Com o jogo em tela cheia, a imagem fica maior e sem as barras do navegador.</span>
+            <span>Com o jogo em tela cheia, a imagem fica maior.</span>
           </div>
         </>}
         {footer}
@@ -117,13 +120,13 @@ function Notice({ controlsLink, mode, onBack, onAccept }: { controlsLink: boolea
  * Card 510/565: guia antes da primeira partida (controle, teste dos botões, tela cheia) na sala de espera.
  * `open` só é verdadeiro enquanto o tempo contratado ainda não conta, para a leitura nunca gastar minutos pagos.
  */
-export default function ControllerNotice({ open, controlsLink, mode = 'gamepad' }: { open: boolean; controlsLink: boolean; mode?: Mode }) {
+export default function ControllerNotice({ open, controlsLink }: { open: boolean; controlsLink: boolean }) {
   const [wanted, setWanted] = useState(false);
   useEffect(() => {
     try { setWanted(localStorage.getItem(CONTROLLER_NOTICE_KEY) !== 'hidden'); } catch { setWanted(true); }
   }, []);
   if (!open || !wanted) return null;
-  return <Notice controlsLink={controlsLink} mode={mode} onBack={() => setWanted(false)} onAccept={(hide) => {
+  return <Notice controlsLink={controlsLink} onBack={() => setWanted(false)} onAccept={(hide) => {
     if (hide) { try { localStorage.setItem(CONTROLLER_NOTICE_KEY, 'hidden'); } catch { /* armazenamento indisponível */ } }
     setWanted(false);
   }} />;

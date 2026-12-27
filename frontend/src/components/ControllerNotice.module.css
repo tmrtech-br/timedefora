@@ -22,10 +22,13 @@ a.tip:hover { border-color: var(--purple); }
 .actions.last { grid-template-columns: 1fr 1.4fr; }
 .actions button { justify-content: center; }
 /* Card 565: o teste dos botões é comprido; Pular e Próximo ficam à vista em qualquer tela. */
+/* Item focado por teclado não fica escondido atrás do rodapé fixo. */
+.dialog:global(.modal-shell):has(.pinned) { scroll-padding-bottom: 80px; }
 .actions.pinned { position: sticky; bottom: -24px; z-index: 1; margin-bottom: -10px; padding-block: 10px; background: var(--panel); }
 @media (max-width: 700px) {
   .dialog:global(.modal-shell) { padding: 18px; }
   .actions.pinned { bottom: -18px; }
+  .dialog:global(.modal-shell):has(.pinned) { scroll-padding-bottom: 136px; }
   .layout { grid-template-columns: minmax(0, 1fr); }
   .art { display: none; }
   .body h2.title { font-size: 21px; }
@@ -37,6 +40,7 @@ a.tip:hover { border-color: var(--purple); }
 @media (max-width: 700px), (max-height: 500px) {
   .actions button { min-height: 44px; }
   .body .check label { min-height: 44px; }
+  .tester summary { min-height: 44px; display: flex; align-items: center; }
 }
 /* Card 517: celular deitado. Os botões ficam no rodapé da janela e o resto rola por trás. */
 @media (max-height: 500px) {

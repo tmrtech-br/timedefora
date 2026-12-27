@@ -244,7 +244,7 @@ function Room() {
       {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
       {/* Card 510: só enquanto o tempo contratado não conta (antes do horário ou console em preparo). */}
-      <ControllerNotice key={r.id} controlsLink={features?.controls_menu_enabled === true} mode={device}
+      <ControllerNotice key={r.id} controlsLink={features?.controls_menu_enabled === true}
         open={Boolean(features) && kbAllowed && r.status === 'confirmed' && !r.recovery && !prepExpired && (startIn > 0 || !r.console_ready)} />
       <div className="waiting-grid">
         <div className="waiting-col">

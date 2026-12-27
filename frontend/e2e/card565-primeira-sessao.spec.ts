@@ -82,3 +82,18 @@ test('pular no meio do guia com "não mostrar de novo" vale para as próximas vi
   await expect(page.getByRole('heading', { name: 'Sala de espera' })).toBeVisible();
   await expect(page.locator('dialog')).toHaveCount(0);
 });
+
+test.describe('celular deitado, sem controle', () => {
+  test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+
+  test('passo 2 tem alvo de 44 px e link das teclas; passo 3 fala em toque', async ({ page }) => {
+    await open(page);
+    await page.getByRole('button', { name: 'Próximo' }).click();
+    const summary = page.locator('dialog summary');
+    await expect(summary).toBeVisible();
+    expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.locator('dialog').getByRole('link', { name: /teclado/ })).toHaveAttribute('target', '_blank');
+    await page.getByRole('button', { name: 'Próximo' }).click();
+    await expect(page.locator('dialog').getByText(/vire o aparelho na horizontal/)).toBeVisible();
+  });
+});
