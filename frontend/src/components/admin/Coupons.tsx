@@ -6,6 +6,7 @@ import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { useSeesMoney } from '@/lib/useSeesMoney';
+import ConsoleCheckModal from './ConsoleCheckModal';
 import DateTimeField, { isLocalDateTime } from './DateTimeField';
 import { DataTable, DropdownActions, fromLocalInput, NewRecord, nowLocalInput, toLocalInput, useAction, useDelete } from './common';
 
@@ -14,6 +15,7 @@ type Coupon = {
   max_redemptions: number | null; per_user_limit: number; min_minutes: number | null; game_id: string | null;
   valid_from: string | null; valid_until: string | null; active: boolean; used: number; pending: number;
   state: 'active' | 'disabled' | 'expired' | 'exhausted' | 'scheduled';
+  streamer_id?: string | null; streamer_name?: string | null;
 };
 
 /** O estado vem do servidor, pelas mesmas condições com que o checkout recusa o cupom. */
@@ -111,6 +113,7 @@ export default function Coupons({ games }: { games: { id: string; title: string 
   // Erros aparecem dentro da janela aberta, não atrás dela; cada janela tem os seus.
   const editing = useAction();
   const [edit, setEdit] = useState<(Limits & { coupon: Coupon; active: boolean }) | null>(null);
+  const [checking, setChecking] = useState<Coupon | null>(null);
   // A API devolve o cupom gravado: a grade é atualizada sem buscar a lista de novo.
   const replace = (row: Coupon) => cp.setData((rows) => rows?.map((item) => (item.id === row.id ? { ...item, ...row } : item)) ?? null);
   const done = (message: string) => page.run(async () => {}, message);
@@ -153,10 +156,17 @@ export default function Coupons({ games }: { games: { id: string; title: string 
         ['Validade', (r) => dateTime(r.valid_until)],
         ['', (r) => <DropdownActions label={`Ações do cupom ${r.code}`} actions={[
           { id: 'toggle', label: r.active ? 'Desativar' : 'Ativar', execute: () => page.run(async () => { replace(await patch<Coupon>(`/admin/coupons/${r.id}`, { active: !r.active })); }) },
+          ...(r.streamer_id ? [{ id: 'check-console', label: 'Testar em console', execute: () => setChecking(r) }] : []),
           { id: 'edit', label: 'Editar', execute: () => openEdit(r) },
           { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/coupons/${r.id}`, `Excluir o cupom ${r.code}?`, (request) => page.run(async () => { await request(); cp.setData((rows) => rows?.filter((item) => item.id !== r.id) ?? null); }, 'Cupom excluído.')) },
         ]} />],
       ]} />
+      {checking && <ConsoleCheckModal
+        title={`Testar cupom ${checking.code} em console`}
+        path={`/admin/coupons/${checking.id}/console-check`}
+        hint="Verifica bloqueio de cupom de parceria sem expor e-mail ou chave Pix"
+        onClose={() => setChecking(null)}
+      />}
       {edit && <Modal compact title={`Editar cupom ${edit.coupon.code}`} onClose={() => setEdit(null)}><div className="stack">
         {editing.msg}
         <p className="small muted">{seesMoney && <>{discount(edit.coupon)} de desconto · </>}{game(edit.coupon.game_id)}{edit.coupon.min_minutes ? ` · mínimo de ${edit.coupon.min_minutes} min` : ''}. Código, desconto e jogo não mudam: para outro desconto, crie um novo cupom. Reservas já feitas mantêm o preço.</p>
