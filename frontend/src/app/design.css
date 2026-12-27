@@ -196,6 +196,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 @media (max-width: 1024px) {
   .sidebar { visibility: hidden; transition: transform .2s ease, visibility .2s; }
   .sidebar.open { visibility: visible; box-shadow: 12px 0 36px #0008; }
+  .sidebar .side-links a { height: auto; min-height: 44px; }
   .topbar { justify-content: flex-start; gap: 8px; }
   .account { margin-left: auto; min-width: 0; flex-shrink: 1; }
   .account > .icon-btn { flex-shrink: 0; }
@@ -439,7 +440,6 @@ html:has(.play-area) .test-mode { display: none; }
   html:not(:has(.play-area)) :is(.icon-btn, .fav-btn, .hero-nav button, .toast-close) { min-width: 44px; min-height: 44px; }
   html:not(:has(.play-area)) .topbar .logo { min-width: 44px; min-height: 44px; justify-content: center; }
   html:not(:has(.play-area)) .link-purple { display: inline-flex; align-items: center; }
-  .hero-dots button { min-width: 32px; }
   html:not(:has(.play-area)) :is(.rent-cta-btn, main button[class*="groupToggle"]) { min-height: 44px; }
   html:not(:has(.play-area)) .date-input { height: 46px; }
   html:not(:has(.play-area)) .date-input-toggle { flex-basis: 44px; height: 44px; margin-right: 0; }

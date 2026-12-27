@@ -160,3 +160,11 @@ test('Card 563 (UX-10): usuário autenticado não vê cadeado nem aviso de login
   assert.match(html, /aria-label="Perfil"/);
   assert.match(html, /aria-label="Teclado e mouse"/);
 });
+
+test('Card 563 (UX-08 residual): links do drawer móvel têm min-height >= 44px e regra morta de 32px foi removida', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'design.css'), 'utf8');
+  const drawerBlock = css.match(/@media \(max-width: 1024px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(drawerBlock, 'bloco @media (max-width: 1024px) deve existir em design.css');
+  assert.match(drawerBlock[1], /\.side-links a\s*\{[^}]*min-height:\s*44px/);
+  assert.doesNotMatch(css, /\.hero-dots button\s*\{\s*min-width:\s*32px;\s*\}/);
+});
