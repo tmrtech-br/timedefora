@@ -552,3 +552,79 @@ def test_backfill_unifies_esporte_and_sport_into_esportes_across_games_and_revis
     assert again['genres_merged'] == 0
     assert again['links_migrated'] == 0
     assert again['revisions_updated'] == 0
+
+
+def test_backfill_b1_updates_rejected_revision_after_data_preventing_english_recreation(world):
+    """B1: revisão `rejected` tem `after_data` reaproveitado por `owner.py:503`.
+    O backfill deve traduzir `after_data['genres']` (sem mexer em `before_data` histórico)
+    para evitar que reenvio sem editar gêneros recrie gêneros em inglês ou `Esporte` singular."""
+    from scripts.backfill_genres_pt_br import run_backfill
+
+    owner_cli, admin_cli, cid, gid, game_slug, game_title = _setup_owner_game_for_revision(
+        world, username='dono_b1'
+    )
+    with tx() as conn:
+        conn.execute('delete from game_genres')
+        conn.execute('delete from genres')
+        g_racing = _upsert_genre(conn, 'racing', 'Racing')
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid, g_racing['id']))
+
+    patch_1 = owner_cli.patch(
+        f'/owner/consoles/{cid}/game-drafts/{gid}',
+        json={
+            'title': game_title,
+            'slug': game_slug,
+            'description': 'Proposta inicial rejeitada.',
+            'genres': ['Racing', 'Shooter', 'Esporte'],
+        },
+    )
+    assert patch_1.status_code == 200, patch_1.text
+    rev_1 = patch_1.json()['revision_id']
+
+    reject = admin_cli.post(
+        f'/admin/owner-reviews/game-changes/{gid}/decision',
+        json={'revision_id': rev_1, 'approve': False, 'notes': 'Ajuste a descrição do jogo antes de reenviar.'},
+    )
+    assert reject.status_code == 200, reject.text
+    assert reject.json()['status'] == 'rejected'
+
+    dsn = os.environ['DATABASE_URL']
+    dry = run_backfill(dsn, apply=False)
+    assert dry['revisions_updated'] == 1
+
+    applied = run_backfill(dsn, apply=True)
+    assert applied['revisions_updated'] == 1
+
+    with tx() as conn:
+        rev = one(conn, 'select status, before_data, after_data from owner_game_revisions where game_id=%s', (gid,))
+        assert rev['status'] == 'rejected'
+        assert rev['before_data']['genres'] == ['Racing']
+        assert rev['after_data']['genres'] == ['Corrida', 'Esportes', 'Tiro']
+
+    # Proprietário reenvia editando só a descrição (sem passar `genres`): owner.py:503 reaproveita `after_data`
+    resubmit = owner_cli.patch(
+        f'/owner/consoles/{cid}/game-drafts/{gid}',
+        json={
+            'title': game_title,
+            'slug': game_slug,
+            'description': 'Descrição ajustada após recusa.',
+        },
+    )
+    assert resubmit.status_code == 200, resubmit.text
+    rev_2 = resubmit.json()['revision_id']
+
+    approve = admin_cli.post(
+        f'/admin/owner-reviews/game-changes/{gid}/decision',
+        json={'revision_id': rev_2, 'approve': True, 'notes': ''},
+    )
+    assert approve.status_code == 200, approve.text
+
+    with tx() as conn:
+        assert _game_genres(conn, gid) == ['Corrida', 'Esportes', 'Tiro']
+        all_names = [r['name'] for r in all_(conn, 'select name from genres order by name')]
+        assert 'Shooter' not in all_names
+        assert 'Racing' not in all_names
+        assert 'Esporte' not in all_names
+
+    again = run_backfill(dsn, apply=True)
+    assert again['revisions_updated'] == 0

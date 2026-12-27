@@ -6,13 +6,18 @@ Uso:
   python backend/scripts/backfill_genres_pt_br.py --json       # imprime resumo estruturado em JSON
 
 Garantias:
-- Usa o mesmo dicionário fixo pt-BR (`title_catalog.translate_genre_pt_br`) da importação.
+- Usa o mesmo dicionário fixo pt-BR (`title_catalog.translate_genre_pt_br`) da importação e unifica
+  variações legadas (`Esporte` e `Sport`/`SPORTS` → `Esportes`).
 - Preserva a convenção atual de `genres.slug` (`re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-') or 'genero'`),
   sem alterar schema nem função de slug.
-- Faz MERGE seguro quando o gênero pt-BR destino já existe (ou quando múltiplos sinônimos em inglês
-  convergem para o mesmo gênero pt-BR), migrando `game_genres` sem duplicatas e removendo órfãos.
-- Atualiza `before_data['genres']` e `after_data['genres']` (ordenados) apenas em `owner_game_revisions`
-  com `status = 'pending'`, preservando a invariante de aprovação de `admin.py` (`_owner_game_snapshot == before_data`).
+- Faz MERGE seguro quando o gênero pt-BR destino já existe (ou quando múltiplos sinônimos convergem
+  para o mesmo gênero pt-BR), migrando `game_genres` sem duplicatas e removendo órfãos.
+- Atualiza `before_data['genres']` e `after_data['genres']` em `owner_game_revisions` com `status = 'pending'`
+  usando o nome final real do gênero (preservando a invariante de aprovação de `admin.py:350` sem tocar
+  revisões sem tradução), e atualiza `after_data['genres']` em revisões `status = 'rejected'` (reaproveitadas
+  por `owner.py:503` em reenvios).
+- Em `--apply`, trava as linhas com `FOR UPDATE` na mesma ordem de `admin.py`/`owner.py`
+  (`games` → `owner_game_revisions` → `genres` → `game_genres`), evitando sobrescrita concorrente e deadlock.
 - Idempotente: executar novamente após `--apply` não realiza alterações.
 - Nunca imprime DSN, senhas ou credenciais.
 """
@@ -144,17 +149,19 @@ def _plan_and_apply(conn: psycopg.Connection, *, apply: bool) -> dict[str, Any]:
     if apply:
         conn.execute(
             """select id from games
-               where id in (select game_id from owner_game_revisions where status = 'pending')
+               where id in (
+                   select game_id from owner_game_revisions where status in ('pending', 'rejected')
+               )
                order by id for update"""
         )
 
-    pending_revs = conn.execute(
-        f"""select id::text as id, game_id::text as game_id, before_data, after_data, submitted_at
+    revisions = conn.execute(
+        f"""select id::text as id, game_id::text as game_id, status, before_data, after_data, submitted_at
             from owner_game_revisions
-            where status = 'pending'
+            where status in ('pending', 'rejected')
             order by id{lock_clause}"""
     ).fetchall()
-    pending_revs.sort(key=lambda r: (str(r.get('submitted_at') or ''), r['id']))
+    revisions.sort(key=lambda r: (str(r.get('submitted_at') or ''), r['id']))
 
     rows = conn.execute(
         f'select id::text as id, slug, name, created_at from genres order by id{lock_clause}'
@@ -273,24 +280,28 @@ def _plan_and_apply(conn: psycopg.Connection, *, apply: bool) -> dict[str, Any]:
     for gnames in game_genres_after.values():
         gnames.sort()
 
-    # Revisões pendentes de proprietários (já travadas com FOR UPDATE em `--apply`):
-    # preserva invariante `_owner_game_snapshot == before_data` (admin.py:350).
+    # Revisões pendentes e rejeitadas de proprietários (já travadas com FOR UPDATE em `--apply`):
+    # - `pending`: preserva invariante `_owner_game_snapshot == before_data` (admin.py:350) e traduz `after_data`.
+    # - `rejected`: traduz apenas `after_data` (reaproveitado em reenvios em owner.py:503), preservando `before_data` histórico.
     revisions_updated = 0
-    for rev in pending_revs:
+    for rev in revisions:
+        status = rev.get('status') or 'pending'
         before_data = dict(rev['before_data']) if isinstance(rev['before_data'], dict) else {}
         after_data = dict(rev['after_data']) if isinstance(rev['after_data'], dict) else {}
 
-        orig_before_genres = before_data.get('genres')
-        snap_before = game_genres_before.get(rev['game_id'])
-        if isinstance(orig_before_genres, list) and snap_before is not None and orig_before_genres == snap_before:
-            snap_after = game_genres_after.get(rev['game_id'], [])
-            new_before_genres = snap_after if snap_after != orig_before_genres else None
-        else:
-            new_before_genres = _translate_genre_list(orig_before_genres, source_to_target, target_by_lower)
+        new_before_genres: list[str] | None = None
+        if status == 'pending':
+            orig_before_genres = before_data.get('genres')
+            snap_before = game_genres_before.get(rev['game_id'])
+            if isinstance(orig_before_genres, list) and snap_before is not None and orig_before_genres == snap_before:
+                snap_after = game_genres_after.get(rev['game_id'], [])
+                new_before_genres = snap_after if snap_after != orig_before_genres else None
+            else:
+                new_before_genres = _translate_genre_list(orig_before_genres, source_to_target, target_by_lower)
 
         new_after_genres = _translate_genre_list(after_data.get('genres'), source_to_target, target_by_lower)
 
-        before_changed = new_before_genres is not None and new_before_genres != before_data.get('genres')
+        before_changed = status == 'pending' and new_before_genres is not None and new_before_genres != before_data.get('genres')
         after_changed = new_after_genres is not None and new_after_genres != after_data.get('genres')
         if not before_changed and not after_changed:
             continue
@@ -301,17 +312,30 @@ def _plan_and_apply(conn: psycopg.Connection, *, apply: bool) -> dict[str, Any]:
             after_data['genres'] = new_after_genres
 
         if apply:
-            conn.execute(
-                'update owner_game_revisions set before_data = %s, after_data = %s where id = %s::uuid',
-                (Jsonb(before_data), Jsonb(after_data), rev['id']),
-            )
+            if status == 'pending':
+                conn.execute(
+                    'update owner_game_revisions set before_data = %s, after_data = %s where id = %s::uuid',
+                    (Jsonb(before_data), Jsonb(after_data), rev['id']),
+                )
+            else:
+                conn.execute(
+                    'update owner_game_revisions set after_data = %s where id = %s::uuid',
+                    (Jsonb(after_data), rev['id']),
+                )
         revisions_updated += 1
-        actions.append({
-            'action': 'update_pending_revision',
-            'game_id': rev['game_id'],
-            'before_genres': before_data.get('genres'),
-            'after_genres': after_data.get('genres'),
-        })
+        if status == 'pending':
+            actions.append({
+                'action': 'update_pending_revision',
+                'game_id': rev['game_id'],
+                'before_genres': before_data.get('genres'),
+                'after_genres': after_data.get('genres'),
+            })
+        else:
+            actions.append({
+                'action': 'update_rejected_revision',
+                'game_id': rev['game_id'],
+                'after_genres': after_data.get('genres'),
+            })
 
     return {
         'dry_run': not apply,
@@ -361,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
             f"[{tag}] renomeados={summary['genres_renamed']} "
             f"mesclados={summary['genres_merged']} "
             f"vinculos_migrados={summary['links_migrated']} "
-            f"revisoes_pendentes={summary['revisions_updated']}"
+            f"revisoes={summary['revisions_updated']}"
         )
         for item in summary['actions']:
             print(' -', json.dumps(item, ensure_ascii=False))
