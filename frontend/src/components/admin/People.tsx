@@ -168,12 +168,17 @@ const DATA_REQUEST_TYPE: Record<string, string> = {
 };
 
 const USERS_PAGE = 5;
+const USER_FILTERS = { q: '', role: '', status: '', date_from: '', date_to: '' };
+
+/** Data vazia fica fora do endereço: a API recusa `date_from=`. */
+const withoutEmptyDates = (filters: Record<string, string>) =>
+  new URLSearchParams(Object.entries(filters).filter(([key, value]) => value || !key.startsWith('date_')));
 
 export function Users() {
-  const [filters, setFilters] = useState({ q: '', role: '', status: '' });
+  const [filters, setFilters] = useState(USER_FILTERS);
   const [draft, setDraft] = useState(filters);
   const { me } = useAuth();
-  const list = usePaged<R>(`/admin/users?${new URLSearchParams(filters)}`, 100, 0, USERS_PAGE);
+  const list = usePaged<R>(`/admin/users?${withoutEmptyDates(filters)}`, 100, 0, USERS_PAGE);
   // "Filtrar" gira só na consulta que ele pediu, não na troca de página.
   const [filtering, setFiltering] = useState(false);
   if (filtering && !list.loading) setFiltering(false);
@@ -245,7 +250,7 @@ export function Users() {
       {msg}
       <form className="card stack audit-filters" onSubmit={(e) => {
         e.preventDefault();
-        if (filters.q !== draft.q || filters.role !== draft.role || filters.status !== draft.status) list.setData(null);
+        if (String(withoutEmptyDates(filters)) !== String(withoutEmptyDates(draft))) list.setData(null);
         setFiltering(true);
         setFilters(draft);
       }}>
@@ -257,11 +262,12 @@ export function Users() {
           <Field label="Status"><select value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value })}>
             <option value="">Todos</option>{Object.entries(USER_STATUS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></Field>
+          <DateFilter label="Cadastro a partir de" value={draft.date_from} max={draft.date_to || undefined} onChange={(date_from) => setDraft({ ...draft, date_from })} />
+          <DateFilter label="Cadastro até" value={draft.date_to} min={draft.date_from || undefined} onChange={(date_to) => setDraft({ ...draft, date_to })} />
         </div>
         <div className="row"><BusyButton compact type="submit" className="btn primary" busy={filtering && list.loading} busyLabel="Filtrando…">Filtrar</BusyButton><button type="button" className="btn" onClick={() => {
-          const empty = { q: '', role: '', status: '' };
-          if (filters.q || filters.role || filters.status) list.setData(null);
-          setDraft(empty); setFilters(empty);
+          if (Object.values(filters).some(Boolean)) list.setData(null);
+          setDraft(USER_FILTERS); setFilters(USER_FILTERS);
         }}>Limpar filtros</button></div>
       </form>
       <section className="card users-grid"><DataTable limit={USERS_PAGE} rows={list.rows} error={list.error?.message} cols={[['Usuário', (r) => <div><b>{String(r.username)}</b><div className="small muted">{String(r.full_name)}</div><div className="small muted users-email">{String(r.email)}</div></div>],
@@ -370,7 +376,10 @@ export function Notifications() {
 export function Support() {
   const [status, setStatus] = useState('open');
   const [query, setQuery] = useState('');
-  const list = usePaged<R>(`/admin/support/tickets?status=${status}&q=${encodeURIComponent(query)}`, 200);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const days = (from ? `&date_from=${from}` : '') + (to ? `&date_to=${to}` : '');
+  const list = usePaged<R>(`/admin/support/tickets?status=${status}&q=${encodeURIComponent(query)}${days}`, 200);
   const { run, msg } = useAction();
   return (
     <div className="stack">
@@ -379,6 +388,8 @@ export function Support() {
       <FilterBar>
         <Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="open">Abertos</option><option value="in_progress">Em andamento</option><option value="resolved">Resolvidos</option><option value="closed">Fechados</option><option value="">Todos</option></select></Field>
         <Field label="Buscar chamados"><input type="search" placeholder="Assunto, usuário ou ID" value={query} onChange={(e) => { setQuery(e.target.value); if (e.target.value.trim()) setStatus(''); }} /></Field>
+        <DateFilter label="Atualizado a partir de" value={from} max={to || undefined} onChange={setFrom} />
+        <DateFilter label="Atualizado até" value={to} min={from || undefined} onChange={setTo} />
       </FilterBar>
       <section className="card"><h2>Chamados de suporte</h2><DataTable limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Assunto', (r) => (
         <div><a className="link-purple" href={`/admin/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
@@ -429,7 +440,11 @@ export function Audit() {
     setExporting(true);
     try {
       const report = reportOf(await get<R[]>(`/admin/audit?limit=1000${query}`));
-      save(report, `${report.rows.length.toLocaleString('pt-BR')} registros`);
+      const count = report.rows.length.toLocaleString('pt-BR');
+      const partial = report.rows.length >= 1000 && list.total > report.rows.length;
+      const summary = partial ? `${count} mais recentes de ${list.total.toLocaleString('pt-BR')} registros` : `${count} registros`;
+      if (partial) toast('warn', `O arquivo traz só os ${summary}. Use os filtros para exportar o restante.`);
+      save(report, summary);
     } catch (e) {
       toast('error', e instanceof ApiError ? e.message : 'Não foi possível exportar a auditoria.');
     } finally { setExporting(false); }

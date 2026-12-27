@@ -2465,6 +2465,18 @@ def _paged(conn, sql: str, params: list, order: str, paged: bool, page_size: int
 
 PageSize = Query(20, ge=1, le=100)
 Offset = Query(0, ge=0)
+
+
+def _day_range(column: str, date_from: date | None, date_to: date | None):
+    """Card 571: dias inteiros no horário de Fortaleza, o mesmo da tela. ``column`` é fixo no código, nunca do pedido."""
+    sql, params = '', []
+    if date_from:
+        sql += f" and {column} >= (%s::date::timestamp at time zone 'America/Fortaleza')"
+        params.append(date_from)
+    if date_to:
+        sql += f" and {column} < ((%s::date + 1)::timestamp at time zone 'America/Fortaleza')"
+        params.append(date_to)
+    return sql, params
 RESERVATION_SORT = {'code': 'r.code', 'username': 'u.username', 'game_title': 'g.title', 'starts_at': 'r.starts_at',
                     'total_cents': 'r.total_cents', 'status': 'r.status'}
 
@@ -2964,7 +2976,9 @@ def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Prin
 # ================================================================== usuários e papéis
 @router.get('/users')
 def users(q: str = '', role: str = '', status: str = '', p: Principal = Depends(OPERATOR),
-          paged: bool = False, page_size: int = PageSize, offset: int = Offset):
+          paged: bool = False, page_size: int = PageSize, offset: int = Offset,
+          date_from: date | None = None, date_to: date | None = None):
+    days, day_params = _day_range('u.created_at', date_from, date_to)
     def mask(rows):
         if not p.has('admin'):
             for r in rows:  # operador vê dados mínimos
@@ -2982,8 +2996,9 @@ def users(q: str = '', role: str = '', status: str = '', p: Principal = Depends(
                              from users u where u.deleted_at is null and (u.username ilike %s or u.email ilike %s or u.full_name ilike %s)
                                and (%s='' or u.status=%s)
                                and (%s='' or exists (select 1 from role_assignments ra join roles r on r.id=ra.role_id
-                                    where ra.user_id=u.id and ra.revoked_at is null and r.code=%s))''',
-                      [*(f'%{q.strip()}%',) * 3, status, status, role, role], 'u.created_at desc, u.id', paged, page_size, offset, 100, mask)
+                                    where ra.user_id=u.id and ra.revoked_at is null and r.code=%s))''' + days,
+                      [*(f'%{q.strip()}%',) * 3, status, status, role, role, *day_params],
+                      'u.created_at desc, u.id', paged, page_size, offset, 100, mask)
 
 
 @router.get('/users/{uid}')
@@ -3414,14 +3429,17 @@ def audit(table_name: str | None = None, record_id: str | None = None, actor: uu
 
 @router.get('/support/tickets')
 def support_tickets(status: str | None = None, q: str = '', p: Principal = Depends(OPERATOR),
-                    paged: bool = False, page_size: int = PageSize, offset: int = Offset):
+                    paged: bool = False, page_size: int = PageSize, offset: int = Offset,
+                    date_from: date | None = None, date_to: date | None = None):
     query = q.strip()
+    days, day_params = _day_range('t.updated_at', date_from, date_to)
     with tx() as conn:
         return _paged(conn, '''select t.*, u.username from support_tickets t join users u on u.id=t.user_id
                                       where (%s = '' or t.status = %s)
                                         and (%s = '' or strpos(lower(t.subject), lower(%s)) > 0
-                                             or strpos(lower(u.username), lower(%s)) > 0 or t.id::text = %s)''',
-                      [status or '', status or '', query, query, query, query], 't.updated_at desc, t.id', paged, page_size, offset, 200)
+                                             or strpos(lower(u.username), lower(%s)) > 0 or t.id::text = %s)''' + days,
+                      [status or '', status or '', query, query, query, query, *day_params],
+                      't.updated_at desc, t.id', paged, page_size, offset, 200)
 
 
 @router.get('/support/tickets/{tid}')

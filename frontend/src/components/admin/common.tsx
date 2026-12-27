@@ -134,7 +134,7 @@ export function Pager({ list }: { list: { total: number; page: number; pageSize:
   if (!total && !capped) return null;
   const last = Math.ceil(total / pageSize) - 1;
   return <nav className="pager" aria-label="Páginas da lista">
-    {total > 0 && <span className="small muted" role="status">{page * pageSize + 1}–{Math.min(total, (page + 1) * pageSize)} de {total}{capped ? ' mais recentes' : ''}</span>}
+    {total > 0 && <span className="small muted" role="status">Mostrando {page * pageSize + 1}–{Math.min(total, (page + 1) * pageSize)} de {total}{capped ? ' mais recentes' : ''}</span>}
     {last > 0 && <span className="row">
       <button type="button" className="btn sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Anterior</button>
       <button type="button" className="btn sm" disabled={page >= last} onClick={() => setPage(page + 1)}>Próxima</button>
