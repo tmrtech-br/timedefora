@@ -405,3 +405,31 @@ def test_baixa1b_usuario_com_pix_sem_console_nao_dispara_aviso_falso(world, free
     })
     assert r.status_code == 201, r.text
     assert r.json()['owner_match_reasons'] == [] and r.json()['owner_match_labels'] == []
+
+
+def test_a1_checkout_com_pix_ilegivel_falha_fechado_nunca_aceita_cupom(world, freeze):
+    """ALTA A1: com Pix do dono ou do streamer ilegivel, o checkout com cupom falha fechado e nunca concede desconto."""
+    admin, streamer, _, owner = _setup_own_match(world, freeze, 'pix_key')
+    with tx() as conn:
+        conn.execute(
+            "update owner_payout_destinations set destination_enc=%s where user_id=%s and kind='pix'",
+            ('TOKEN_PIX_CORROMPIDO_ANTIFRAUDE!!!', owner['id']),
+        )
+    freeze(at(2, 8, 0))
+    player = login(make_user('cliente_a1_fail_closed'))
+    with pytest.raises(Exception):
+        reserve(player, world, 10, coupon_code='FULANA10')
+    with tx() as conn:
+        assert not all_(conn, 'select 1 from reservations')
+        assert not all_(conn, 'select 1 from coupon_redemptions')
+
+    # Tambem falha fechado se o Pix do proprio streamer estiver ilegivel.
+    with tx() as conn:
+        conn.execute('update streamers set destination_enc=%s where id=%s',
+                     ('TOKEN_STREAMER_CORROMPIDO!!!', streamer['id']))
+    with pytest.raises(Exception):
+        reserve(player, world, 10, coupon_code='FULANA10')
+    with tx() as conn:
+        assert not all_(conn, 'select 1 from reservations')
+        assert not all_(conn, 'select 1 from coupon_redemptions')
+    assert admin is not None

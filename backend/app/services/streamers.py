@@ -78,15 +78,15 @@ _CONSOLE_OWNER_SQL = """u.deleted_at is null and u.status<>'deleted'
     and exists (select 1 from consoles c where c.owner_user_id=u.id and c.deleted_at is null)"""
 
 
-def _match_owner_reasons(streamer: dict, owner_user_id, owner: dict | None) -> list[str]:
+def _match_owner_reasons(streamer: dict, owner_user_id, owner: dict | None, *, pix_reader=_pix_of) -> list[str]:
     reasons: list[str] = []
     if streamer.get('owner_user_id') and str(streamer['owner_user_id']) == str(owner_user_id):
         reasons.append('linked_account')
     s_email = streamer['email'].lower() if streamer.get('email') else None
-    s_pix = (_safe_pix_of(streamer.get('destination_enc'), context='streamer') or '').lower() or None
+    s_pix = (pix_reader(streamer.get('destination_enc')) or '').lower() or None
     if owner and (s_email or s_pix):
         o_email = owner['email'].lower() if owner.get('email') else None
-        o_pix = (_safe_pix_of(owner.get('destination_enc'), context='owner_payout_destination') or '').lower() or None
+        o_pix = (pix_reader(owner.get('destination_enc')) or '').lower() or None
         if s_email and o_email and s_email == o_email:
             reasons.append('email')
         if ((s_pix and o_pix and s_pix == o_pix)
@@ -97,16 +97,17 @@ def _match_owner_reasons(streamer: dict, owner_user_id, owner: dict | None) -> l
 
 
 def own_console_reasons(conn, streamer: dict, owner_user_id) -> list[str]:
-    """Motivos pelos quais o dono do console coincide com o streamer (sem expor e-mail/Pix)."""
+    """Motivos pelos quais o dono do console coincide com o streamer (sem expor e-mail/Pix).
+    Usa `_pix_of` (fail-closed) para preservar a regra antifraude sem silenciar erro de cifra."""
     if not owner_user_id:
         return []
     s_email = streamer['email'].lower() if streamer.get('email') else None
-    s_pix = (_safe_pix_of(streamer.get('destination_enc'), context='streamer') or '').lower() or None
+    s_pix = (_pix_of(streamer.get('destination_enc')) or '').lower() or None
     owner = None
     if s_email or s_pix:
         owner = one(conn, '''select u.email, d.destination_enc from users u
             left join owner_payout_destinations d on d.user_id=u.id and d.kind='pix' where u.id=%s''', (owner_user_id,))
-    return _match_owner_reasons(streamer, owner_user_id, owner)
+    return _match_owner_reasons(streamer, owner_user_id, owner, pix_reader=_pix_of)
 
 
 def owns_console(conn, streamer: dict, owner_user_id) -> bool:

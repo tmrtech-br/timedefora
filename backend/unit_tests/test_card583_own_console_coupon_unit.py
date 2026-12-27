@@ -60,6 +60,36 @@ def test_own_console_reasons_returns_empty_without_owner():
     assert streamers.owns_console(object(), streamer, None) is False
 
 
+def test_a1_antifraude_is_fail_closed_on_unreadable_pix(monkeypatch):
+    """ALTA A1: Pix ilegivel na checagem antifraude (owns_console / own_console_reasons) DEVE falhar, nunca aceitar."""
+    bad_token = 'CORROMPIDO_ANTIFRAUDE'
+
+    def _decrypt(token: str) -> str:
+        if token == bad_token:
+            raise ValueError('invalid tag')
+        return token
+
+    monkeypatch.setattr(streamers.security, 'decrypt', _decrypt)
+    monkeypatch.setattr(streamers, 'one', lambda conn, sql, params=(): {
+        'email': 'dono@exemplo.com',
+        'destination_enc': bad_token,
+    })
+    streamer = {
+        'owner_user_id': None,
+        'email': 'canal@exemplo.com',
+        'destination_enc': json.dumps({'pix_key': 'pix@exemplo.com'}),
+    }
+    with pytest.raises(ValueError, match='invalid tag'):
+        streamers.own_console_reasons(object(), streamer, 'owner-1')
+    with pytest.raises(ValueError, match='invalid tag'):
+        streamers.owns_console(object(), streamer, 'owner-1')
+
+    # Tambem falha (fail-closed) quando o Pix do proprio streamer esta ilegivel.
+    broken_streamer = {'owner_user_id': None, 'email': None, 'destination_enc': bad_token}
+    with pytest.raises(ValueError, match='invalid tag'):
+        streamers.owns_console(object(), broken_streamer, 'owner-1')
+
+
 def test_b1_unreadable_pix_is_ignored_and_logged_without_pii(monkeypatch, caplog):
     bad_token = 'CORROMPIDO_SEGREDO_TOKEN_XYZ'
 
