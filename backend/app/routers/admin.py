@@ -4287,6 +4287,8 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
             order by case when %s = 'paid' then po.scheduled_for end desc, po.scheduled_for, po.id limit 300''',
                     (status == 'all', statuses, start, start, end, end, needle, status))
         for row in rows:
+            row['is_test'] = view == 'test'
+            row['test_payout'] = view == 'test' and op.test_allowed(row['owner_user_id'])
             if row['status'] in ('awaiting_manual', 'failed'):
                 d = op.destination(conn, row['owner_user_id'])
                 row['destination'] = d['data'] if d else None

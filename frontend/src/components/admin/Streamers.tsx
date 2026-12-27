@@ -40,11 +40,11 @@ type Streamer = {
 };
 type Listing = { items: Streamer[]; totals: Record<'receivable_cents' | 'available_cents' | 'pending_cents' | 'blocked_cents' | 'held_cents' | 'paid_cents' | 'coupons_used', number> };
 type Detail = Streamer & {
-  pix_key: string | null; email_sent_by_username: string | null;
+  pix_key: string | null; email_sent_by_username: string | null; test_payout?: boolean;
   coupons: { id: string; code: string; active: boolean; state: string; used: number; max_redemptions: number | null }[];
   redemptions: { id: string; created_at: string; redemption_status: string; coupon_code: string; reservation_code: string; game: string;
     price_cents: number; total_cents: number; commission_cents: number | null; commission_status: string | null; hold_reason: string | null }[];
-  payouts: { id: string; amount_cents: number; paid_on: string; destination_masked: string; proof_url: string | null; notes: string; paid_by_username: string; created_at: string }[];
+  payouts: { id: string; amount_cents: number; paid_on: string; destination_masked: string; proof_url: string | null; notes: string; paid_by_username: string; created_at: string; is_test?: boolean }[];
 };
 type Held = { id: string; streamer_id: string; streamer_name: string; reservation_code: string; game: string; amount_cents: number; hold_reason: string | null; version: number };
 type Account = { id: string; username: string; email: string };
@@ -172,7 +172,9 @@ function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: 
   });
   return <Modal compact title={`Repasse Pix para ${streamer.name}`} onClose={onClose}><div className="stack">
     {msg}
-    <p>Faça o Pix de <strong>{money(streamer.available_cents)}</strong> no banco e depois registre aqui.</p>
+    {streamer.test_payout
+      ? <Alert inline kind="warn"><b>Repasse de TESTE: não envie Pix.</b> Registre {money(streamer.available_cents)} para ensaiar o fluxo; nenhum dinheiro é movido.</Alert>
+      : <p>Faça o Pix de <strong>{money(streamer.available_cents)}</strong> no banco e depois registre aqui.</p>}
     <p className="small">Chave Pix: <b>{streamer.pix_key}</b></p>
     <DateFilter label="Data do Pix" max={today} value={paidOn} onChange={setPaidOn} onProblem={setDateProblem} />
     <Field label="Link do comprovante (opcional)"><input type="url" maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
@@ -230,7 +232,7 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
       <h3>Repasses feitos</h3>
       <DataTable limit={3} rows={s.payouts} empty="Nenhum repasse ainda." cols={[
         ['Pago em', (p) => day(p.paid_on)],
-        ['Valor', (p) => money(p.amount_cents)],
+        ['Valor', (p) => <>{money(p.amount_cents)}{p.is_test && <> <span className="pill amber">TESTE</span></>}</>],
         ['Chave', (p) => p.destination_masked],
         ['Registrado por', (p) => p.paid_by_username],
         ['Comprovante', (p) => p.proof_url ? <a className="link-purple" href={p.proof_url} target="_blank" rel="noopener noreferrer">abrir</a> : (p.notes || '—')],
