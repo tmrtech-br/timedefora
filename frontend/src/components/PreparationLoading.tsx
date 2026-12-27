@@ -58,15 +58,17 @@ export default function PreparationLoading({ stage }: { stage?: string | null } 
   }, []);
 
   return <div className={styles.root}>
-    {stageLabel && (
-      <div className={styles.stage} aria-live="polite" data-stage={stage}>
-        <span className={styles.stageLabel}>
-          <span className={styles.stageDot} aria-hidden="true" />
-          <span>{stageLabel}</span>
-        </span>
-        <span className={styles.estimate}>{PREPARATION_STAGE_ESTIMATE}</span>
-      </div>
-    )}
+    <div className={styles.liveRegion} aria-live="polite" aria-atomic="true">
+      {stageLabel && (
+        <div className={styles.stage} data-stage={stage}>
+          <span className={styles.stageLabel}>
+            <span className={styles.stageDot} aria-hidden="true" />
+            <span>{stageLabel}</span>
+          </span>
+          <span className={styles.estimate}>{PREPARATION_STAGE_ESTIMATE}</span>
+        </div>
+      )}
+    </div>
     <div className={styles.ambient} aria-hidden="true">
       <div className={styles.loader}><span /><span /><span /></div>
       <div className={styles.phrase}>

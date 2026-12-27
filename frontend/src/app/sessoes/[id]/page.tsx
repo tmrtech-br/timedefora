@@ -29,7 +29,7 @@ import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
   spectator?: SpectatorState;
   can_request_cancellation?: boolean; refund_min_minutes?: number; within_withdrawal_window?: boolean;
-  console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; started_at?: string | null; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean; stage?: string | null };
+  console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean; stage?: string | null };
   recovery?: { minutes: number; refund_cents: number } | null };
 
 /** Card 500 (L5): no celular começa recolhido; o conteúdo continua montado (o teste de conexão roda sozinho). */

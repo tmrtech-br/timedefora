@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const NOW = '2026-12-01T15:00:00Z';
 const RES_ID = '56100000-0000-4000-8000-000000000561';
+const ESTIMATE_TEXT = 'O preparo costuma levar 30 a 45 s';
 
 const SESSION = {
   authenticated: true,
@@ -75,7 +76,7 @@ const STAGES: Array<[string, string]> = [
   ['media_video', 'Recebendo a imagem e abrindo o jogo'],
 ];
 
-function makePreparingRoom(preparation?: Record<string, unknown>) {
+function makePreparingRoom(preparation?: Record<string, unknown>, overrides?: Record<string, unknown>) {
   const room: Record<string, unknown> = {
     id: RES_ID,
     code: 'RES-561',
@@ -103,6 +104,7 @@ function makePreparingRoom(preparation?: Record<string, unknown>) {
     allocation_policy: 'Intervalo exclusivo.',
     console_ready: false,
     recovery: null,
+    ...overrides,
   };
   if (preparation !== undefined) room.preparation = preparation;
   return room;
@@ -139,12 +141,13 @@ test('Card 561: ausência de preparation exibe apenas as frases atuais sem erro'
   await page.goto(`/sessoes/${RES_ID}`);
   await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
   await expectCurrentPhraseVisible(page);
-  await expect(page.getByText('costuma levar 30 a 45 s')).toHaveCount(0);
+  await expect(page.locator('.waiting-card-countdown [aria-live="polite"]')).toHaveCount(1);
+  await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
   await expect(page.locator('[data-stage]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
-test('Card 561: ausência de preparation.stage exibe apenas as frases atuais e depois mostra etapa real quando chega', async ({ page }) => {
+test('Card 561: ausência de preparation.stage mantém aria-live montado e mostra etapa real quando chega', async ({ page }) => {
   let currentStage: string | undefined;
   const errors = await setupRoom(page, () =>
     makePreparingRoom({
@@ -157,14 +160,17 @@ test('Card 561: ausência de preparation.stage exibe apenas as frases atuais e d
   await page.goto(`/sessoes/${RES_ID}`);
   await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
   await expectCurrentPhraseVisible(page);
-  await expect(page.getByText('costuma levar 30 a 45 s')).toHaveCount(0);
+  const liveRegion = page.locator('.waiting-card-countdown [aria-live="polite"]');
+  await expect(liveRegion).toHaveCount(1);
+  await expect(liveRegion).toHaveText('');
+  await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
   await expect(page.locator('[data-stage]')).toHaveCount(0);
 
-  // Chega etapa real no polling seguinte
+  // Chega etapa real no polling seguinte sem remontar a região viva
   currentStage = 'session_created';
-  await expect(page.locator('[data-stage="session_created"]')).toBeVisible({ timeout: 8000 });
-  await expect(page.getByText('Chamando o console', { exact: true })).toBeVisible();
-  await expect(page.getByText('costuma levar 30 a 45 s', { exact: true })).toBeVisible();
+  await expect(liveRegion.locator('[data-stage="session_created"]')).toBeVisible({ timeout: 8000 });
+  await expect(liveRegion.getByText('Chamando o console', { exact: true })).toBeVisible();
+  await expect(liveRegion.getByText(ESTIMATE_TEXT, { exact: true })).toBeVisible();
   await expectCurrentPhraseVisible(page);
   expect(errors).toEqual([]);
 });
@@ -184,7 +190,7 @@ for (const [stage, expectedLabel] of STAGES) {
     const stageBox = page.locator(`[data-stage="${stage}"]`);
     await expect(stageBox).toBeVisible();
     await expect(stageBox.getByText(expectedLabel, { exact: true })).toBeVisible();
-    await expect(stageBox.getByText('costuma levar 30 a 45 s', { exact: true })).toBeVisible();
+    await expect(stageBox.getByText(ESTIMATE_TEXT, { exact: true })).toBeVisible();
     await expect(page.getByText(stage, { exact: true })).toHaveCount(0);
     await expectCurrentPhraseVisible(page);
     expect(errors).toEqual([]);
@@ -205,11 +211,85 @@ for (const unknownStage of ['network_firewall', 'etapa_futura_desconhecida']) {
     await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
     await expectCurrentPhraseVisible(page);
     await expect(page.locator('[data-stage]')).toHaveCount(0);
-    await expect(page.getByText('costuma levar 30 a 45 s')).toHaveCount(0);
+    await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
     await expect(page.getByText(unknownStage)).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 }
+
+test('Card 561 (RV813): stage junto de prazo vencido não exibe etapa nem estimativa', async ({ page }) => {
+  const errors = await setupRoom(page, () =>
+    makePreparingRoom({
+      status: 'pending',
+      message: '',
+      deadline_at: '2026-12-01T14:59:00Z',
+      stage: 'console_join',
+    }),
+  );
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText(/O prazo para preparar o console terminou/)).toBeVisible();
+  await expect(page.locator('[data-stage]')).toHaveCount(0);
+  await expect(page.getByText('Console respondeu, conectando')).toHaveCount(0);
+  await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Card 561 (RV813): stage junto de blocked não exibe etapa nem estimativa', async ({ page }) => {
+  const publicMessage = 'O console está em uma pausa de segurança até 12:10.';
+  const errors = await setupRoom(page, () =>
+    makePreparingRoom({
+      status: 'blocked',
+      message: publicMessage,
+      retry_at: '2026-12-01T15:10:00Z',
+      deadline_at: '2026-12-01T15:13:00Z',
+      stage: 'console_join',
+    }),
+  );
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByRole('status')).toHaveText(publicMessage);
+  await expect(page.locator('[data-stage]')).toHaveCount(0);
+  await expect(page.getByText('Console respondeu, conectando')).toHaveCount(0);
+  await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Card 561 (RV813): stage junto de failed não exibe etapa nem estimativa', async ({ page }) => {
+  const failureMessage = 'Não foi possível preparar o console a tempo.';
+  const errors = await setupRoom(page, () =>
+    makePreparingRoom(
+      {
+        status: 'failed',
+        message: failureMessage,
+        deadline_at: '2026-12-01T15:03:00Z',
+        stage: 'media_video',
+      },
+      { status: 'needs_resolution' },
+    ),
+  );
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText(failureMessage, { exact: true })).toBeVisible();
+  await expect(page.locator('[data-stage]')).toHaveCount(0);
+  await expect(page.getByText('Recebendo a imagem e abrindo o jogo')).toHaveCount(0);
+  await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Card 561 (RV813): stage junto de error não exibe etapa nem estimativa', async ({ page }) => {
+  const errors = await setupRoom(page, () =>
+    makePreparingRoom({
+      status: 'error',
+      message: '',
+      deadline_at: '2026-12-01T15:03:00Z',
+      stage: 'control_ack',
+    }),
+  );
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+  await expect(page.locator('[data-stage]')).toHaveCount(0);
+  await expect(page.getByText('Estabelecendo a conexão')).toHaveCount(0);
+  await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
 
 for (const viewport of [
   { name: 'mobile-390', width: 390, height: 844 },
@@ -232,12 +312,11 @@ for (const viewport of [
       await page.goto(`/sessoes/${RES_ID}`);
 
       const stageBox = page.locator('[data-stage="media_video"]');
-      const phraseEl = page.locator('.waiting-card-countdown [class*="phrase"] span');
       const btn = page.getByRole('button', { name: 'Preparando o console…', exact: true });
 
       await expect(stageBox).toBeVisible();
       await expect(stageBox.getByText('Recebendo a imagem e abrindo o jogo', { exact: true })).toBeVisible();
-      await expect(stageBox.getByText('costuma levar 30 a 45 s', { exact: true })).toBeVisible();
+      await expect(stageBox.getByText(ESTIMATE_TEXT, { exact: true })).toBeVisible();
       await expectCurrentPhraseVisible(page);
       await expect(btn).toBeDisabled();
 
@@ -273,7 +352,7 @@ for (const viewport of [
 
       if (process.env.CARD561_SHOT_DIR) {
         await page.locator('.waiting-card-countdown').screenshot({
-          path: `${process.env.CARD561_SHOT_DIR}/card561-${viewport.name}.png`,
+          path: `${process.env.CARD561_SHOT_DIR}/card561-rv813-${viewport.name}.png`,
         });
       }
     });

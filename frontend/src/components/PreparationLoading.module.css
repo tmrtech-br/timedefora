@@ -1,10 +1,10 @@
 ﻿.root {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
   min-width: 0;
-  margin-block: 10px 4px;
+}
+
+.liveRegion {
+  width: 100%;
+  min-width: 0;
 }
 
 .stage {
@@ -12,7 +12,9 @@
   flex-direction: column;
   align-items: center;
   gap: 3px;
+  width: fit-content;
   max-width: 100%;
+  margin: 10px auto 12px;
   padding: 10px 14px;
   border-radius: var(--radius, 12px);
   background: rgba(199, 178, 255, .08);
@@ -103,12 +105,8 @@
 }
 
 @media (orientation: landscape) and (max-height: 500px) {
-  .root {
-    gap: 6px;
-    margin-block: 6px 2px;
-  }
-
   .stage {
+    margin: 6px auto 8px;
     padding: 7px 12px;
     gap: 2px;
   }

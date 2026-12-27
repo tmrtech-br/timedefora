@@ -6,7 +6,7 @@ export type PreparationStage =
   | 'media_video';
 
 /** Referência informativa do contrato do card 561 (estimativa, sem promessa nem prazo). */
-export const PREPARATION_STAGE_ESTIMATE = 'costuma levar 30 a 45 s';
+export const PREPARATION_STAGE_ESTIMATE = 'O preparo costuma levar 30 a 45 s';
 
 /**
  * Etapas reais expostas pela API em `preparation.stage` (PR 811).
