@@ -886,7 +886,9 @@ def my_payouts(p: Principal = Depends(enrolled_owner)):
             join reservations r on r.id=st.reservation_id join games g on g.id=r.game_id
             where po.owner_user_id=%s and st.status<>'rejected' and not {owner_payouts.hidden_test('po.owner_user_id')}
             order by po.created_at desc limit 100''', (p.user_id,))
-        rows += owner_payouts.streamer_test_receipts(conn, p.user_id)
+        receipts = owner_payouts.streamer_test_receipts(conn, p.user_id)
+        if receipts:  # junta por data para o recibo de teste não cair no fim da lista
+            rows = sorted(rows + receipts, key=lambda r: r['scheduled_for'], reverse=True)
         return jsonable(rows)
 
 
