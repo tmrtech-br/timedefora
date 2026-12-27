@@ -225,6 +225,18 @@ def test_polling_with_new_remaining_duration_does_not_restart_or_extend_job(cloc
         first.thread.join(5)
 
 
+def test_next_reservation_takes_over_ready_unused_prepare(clock, monkeypatch):
+    from test_recognize_reuse import _target
+    link = FakeLink()
+    rt = make(link, clock)
+    _stub_open(monkeypatch, rt)
+    first = rt.start_job(_target(), 'prepare', {'slug': 'jogo', 'reservation_id': 'r1'}, wait=5)
+    assert first.state == 'ok', first.message
+    rt.retire_session('s-no-show')
+    second = rt.start_job(_target(), 'prepare', {'slug': 'jogo', 'reservation_id': 'r2'}, wait=5)
+    assert (second.state, second.step) == ('ok', 'pronto'), second.message
+
+
 def test_remaining_duration_decreases_until_backend_dispatch(monkeypatch):
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
