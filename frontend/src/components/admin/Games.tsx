@@ -137,7 +137,7 @@ export function GameRegistrationFields({
           <Field label="Banner (URL)" help={help('Endereço da imagem larga do topo da página.')}><input maxLength={500} value={String(f.banner_url)} onChange={(e) => set('banner_url', e.target.value)} /></Field>
           <Field label="Trailer (URL)" help={help('Endereço do vídeo de apresentação.')}><input maxLength={500} value={String(f.trailer_url)} onChange={(e) => set('trailer_url', e.target.value)} /></Field>
           {!owner && <Field label="Plataformas" hint="Marque uma ou mais"><MultiSelect label="Plataformas" value={f.platform_codes as string[]} onChange={(v) => set('platform_codes', v)}
-            options={['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'].map((p) => ({ value: p, label: p }))} /></Field>}
+            options={['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'].map((p) => ({ value: p, label: PLATFORM_SHORT[p] ?? p }))} /></Field>}
           <Field label="Gêneros (separados por vírgula)" help={help('Ex.: Ação, Corrida.')}><input maxLength={200} value={String(f.genres)} onChange={(e) => set('genres', e.target.value)} /></Field>
           <Field label="Classificação etária" help={help('Idade indicada para o jogo.')}><select value={String(f.age_rating)} onChange={(e) => set('age_rating', e.target.value)}><option value="">—</option>{['L', '10', '12', '14', '16', '18'].map((x) => <option key={x}>{x}</option>)}</select></Field>
           <DateFilter label="Lançamento" help={help('Data de lançamento do jogo.')} value={String(f.release_date)} onChange={(value) => set('release_date', value)} />
@@ -163,7 +163,7 @@ export function GameSummary({ game }: { game: Game }) {
   const date = shown(game.release_date);
   const sections: { title: string; fields: [string, React.ReactNode][] }[] = [
     { title: 'Cadastro', fields: [
-      ['Título', game.title], ['Slug', game.slug], ['Plataformas', game.platform_codes.join(', ') || '—'], ['Gêneros', game.genres.join(', ') || '—'],
+      ['Título', game.title], ['Slug', game.slug], ['Plataformas', game.platform_codes.map((p) => PLATFORM_SHORT[p] ?? p).join(', ') || '—'], ['Gêneros', game.genres.join(', ') || '—'],
       ['Classificação etária', shown(game.age_rating)], ['Lançamento', date === '—' ? date : date.split('-').reverse().join('/')],
       ['Frase de destaque', shown(game.short_description)], ['Descrição', shown(game.description)], ['Requisitos', shown(game.requirements)],
     ] },
@@ -697,15 +697,15 @@ export default function Games() {
           {resultsLabel && <p className="small muted" role="status" aria-live="polite" style={{ margin: 0 }}>{resultsLabel}</p>}
         </div>
         <DataTable limit={PAGE_SIZE} rows={gamePage.rows} error={list.error?.message} empty={hasActiveFilters ? 'Nenhum jogo encontrado para os filtros aplicados.' : 'Nenhum jogo cadastrado.'} cols={[['Jogo', (g) => g.title], ['Console', (g) => g.console_names?.join(', ') || '—'],
-        ['Plataformas', (g) => g.platform_codes.join(', ')], ['Status', (g) => <StatusPill status={g.status} />],
+        ['Plataformas', (g) => g.platform_codes.map((p) => PLATFORM_SHORT[p] ?? p).join(', ')], ['Status', (g) => <StatusPill status={g.status} />],
         ...(imageRights ? [['Licença', (g: Game) => LIC[g.commercial_license_status]] as [string, (g: Game) => React.ReactNode]] : []),
         ['Demo', (g) => (g.is_demo ? 'sim' : 'não')], ['Em breve', (g) => (g.is_coming_soon ? <span className="pill amber">em breve</span> : 'não')],
         ['Ações', (g) => <DropdownActions label={`Ações de ${g.title}`} actions={[
           { id: 'view', label: 'Ver', execute: () => setViewing(g) },
           { id: 'edit', label: 'Editar', execute: () => edit(g) },
-          { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/admin/games/${g.id}`, `Excluir ${g.title}?`, (request) => run(async () => { await request(); list.reload(); }, 'Jogo excluído.')) },
           ...(g.status !== 'published' ? [{ id: 'publish', label: 'Publicar', execute: () => run(async () => { await patch(`/admin/games/${g.id}`, { status: 'published' }); list.reload(); }, 'Publicado.') }]
             : [{ id: 'unpublish', label: 'Despublicar', execute: () => run(async () => { await patch(`/admin/games/${g.id}`, { status: 'unpublished', resolution: 'keep_existing' }); list.reload(); }, 'Despublicado (reservas mantidas).') }]),
+          { id: 'delete', label: 'Excluir', danger: true, execute: () => deletion.remove(`/admin/games/${g.id}`, `Excluir ${g.title}?`, (request) => run(async () => { await request(); list.reload(); }, 'Jogo excluído.')) },
         ]} />]]} /><Pager list={gamePage} /></section>
     </div>
   );

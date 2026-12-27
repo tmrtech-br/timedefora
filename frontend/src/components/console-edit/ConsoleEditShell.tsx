@@ -3,6 +3,7 @@ import { BusyButton } from '@/components/busy/Busy';
 import { Fragment, useId, type CSSProperties, type ReactNode } from 'react';
 import { Check, CircleCheck, Gamepad2, Info, LockKeyhole, Save, Tag, type LucideIcon } from 'lucide-react';
 import { Field } from '@/components/ui';
+import { PLATFORM_SHORT } from '@/lib/format';
 import './console-edit.css';
 
 /**
@@ -129,7 +130,7 @@ export function ConsoleDataFields({ value, onChange, platforms, platformLabel, p
         <Field label="Nome" required help={help('Apelido do console, para você reconhecê-lo na lista.')}><input maxLength={60} minLength={2} value={value.name} placeholder="Ex.: PS5 da sala 1" onChange={(e) => set('name', e.target.value)} /></Field>
         <Field label={platformFieldLabel} required={!!platforms} hint={platformHint} help={platformHelp ?? help('Modelo de videogame deste cadastro.')}>
           {platforms
-            ? <select value={value.platform_code} onChange={(e) => set('platform_code', e.target.value)}>{platforms.map((code) => <option key={code}>{code}</option>)}</select>
+            ? <select value={value.platform_code} onChange={(e) => set('platform_code', e.target.value)}>{platforms.map((code) => <option key={code} value={code}>{PLATFORM_SHORT[code] ?? code}</option>)}</select>
             : <input readOnly value={platformLabel ?? value.platform_code} aria-readonly="true" />}
         </Field>
         {!ownerWizard && <><Field label="Modelo"><input maxLength={120} value={value.model} placeholder="Ex.: CFI-1214A" onChange={(e) => set('model', e.target.value)} /></Field>

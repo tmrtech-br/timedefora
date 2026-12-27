@@ -14,6 +14,7 @@ import { PAGE_SIZE, usePaged } from '@/lib/usePaged';
 import { useAuth } from '@/lib/auth';
 import { useSeesMoney } from '@/lib/useSeesMoney';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, moneyWithCents as money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
+import { adapterMethodLabel } from '@/lib/adminLabels';
 import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
 import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, Pager, toLocalInput, type GridSort, useAction, useAsk, useConfirm, useDelete, sortRows, FilterBar } from './common';
 import { LIVE_REFUND, LiveRefundNotice, type LiveSession, NEEDS_CONFIRMATION } from './liveRefund';
@@ -256,7 +257,7 @@ export function Sessions() {
       <AdminHeader eyebrow="Operação" title="Sessões ativas e incidentes" />
       {msg}
       <section className="card"><h2>Sessões ativas</h2><DataTable rows={s.data} error={s.error?.message} empty="Nenhuma sessão ativa." cols={[['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.title} · ${r.console_name}`],
-        ['Término', (r) => time(String(r.contract_ends_at))], ['Entrada', (r) => INPUT_LABEL[String(r.input_device)] || '—'], ['Método', (r) => String(r.adapter_method)],
+        ['Término', (r) => time(String(r.contract_ends_at))], ['Entrada', (r) => INPUT_LABEL[String(r.input_device)] || '—'], ['Método', (r) => adapterMethodLabel(r.adapter_method ? String(r.adapter_method) : null)],
         ['', (r) => <DropdownActions label={`Ações da sessão de ${String(r.username)}`} actions={[
           { id: 'terminate', label: 'Encerrar', execute: async () => {
             const reason = await ask({ title: `Encerrar a sessão de ${String(r.username)}?`, label: 'Justificativa do encerramento', danger: true, confirm: 'Encerrar sessão', minLength: 5, message: 'O controle é revogado na hora, sem compensação. Use "Falha → compensar" se o problema foi da plataforma.' });
