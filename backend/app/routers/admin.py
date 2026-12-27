@@ -2302,7 +2302,6 @@ def check_coupon_console(cid: uuid.UUID, console_id: uuid.UUID = Query(...), p: 
             'console_id': str(console_id),
             'blocked': result['blocked'],
             'reasons_exposed': include_reasons,
-            **({'reasons': result['reasons']} if include_reasons else {}),
         })
         return jsonable(result)
 

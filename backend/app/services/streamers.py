@@ -264,7 +264,6 @@ def create(conn, data: dict, pix: tuple[str, str] | None, by_user, *, include_ow
     audit_event(conn, 'streamer.created', 'streamers', row['id'], details={
         'commission_bps': row['commission_bps'], 'has_pix': bool(pix),
         'owner_match_checked': include_owner_match,
-        **({'owner_match_reasons': match['owner_match_reasons']} if match is not None else {}),
     })
     return {**public(row), **(match or {})}
 
@@ -298,7 +297,6 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
         audit_event(conn, 'streamer.updated', 'streamers', before['id'], details={
             'fields': [], 'pix_changed': False,
             'owner_match_checked': include_owner_match,
-            **({'owner_match_reasons': match['owner_match_reasons']} if match is not None else {}),
         })
         return {**public(before), **(match or {})}
     update(conn, 'streamers', before['id'], changed)
@@ -312,7 +310,6 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
         'commission_bps': {'before': before['commission_bps'], 'after': changed.get('commission_bps', before['commission_bps'])},
         'pix_changed': bool(pix or clear_pix),
         'owner_match_checked': include_owner_match,
-        **({'owner_match_reasons': match['owner_match_reasons']} if match is not None else {}),
     })
     return {**public(after), **(match or {})}
 

@@ -263,22 +263,24 @@ def test_m1_auditoria_e_rate_limit_em_console_check_e_streamer_write(world, free
     coupon_url = f"/admin/coupons/{coupon['id']}/console-check?console_id={cid}"
     streamer_url = f"/admin/streamers/{streamer['id']}/console-check?console_id={cid}"
 
-    # 1) console-check grava auditoria com ator, rota, console_id e cupom/streamer, sem PII/e-mail/Pix.
+    # 1) console-check grava auditoria com ator, rota, console_id e cupom/streamer, sem PII e sem reasons (MEDIA M2).
     assert operator.get(coupon_url).status_code == 200
+    assert admin.get(coupon_url).status_code == 200
     assert admin.get(streamer_url).status_code == 200
     with tx() as conn:
-        c_log = one(conn, "select actor_user_id, table_name, record_id, details from audit_logs where action='coupon.console_checked' order by id desc limit 1")
+        c_logs = all_(conn, "select actor_user_id, table_name, record_id, details from audit_logs where action='coupon.console_checked' order by id asc")
         s_log = one(conn, "select actor_user_id, table_name, record_id, details from audit_logs where action='streamer.console_checked' order by id desc limit 1")
         st_logs = all_(conn, "select action, details from audit_logs where action in ('streamer.created','streamer.updated') order by id desc")
-    assert c_log is not None
-    assert str(c_log['actor_user_id']) == str(op_user['id'])
-    assert str(c_log['record_id']) == str(coupon['id'])
-    assert c_log['details']['route'] == '/admin/coupons/{cid}/console-check'
-    assert c_log['details']['console_id'] == cid
-    assert c_log['details']['coupon_id'] == str(coupon['id'])
-    assert c_log['details']['blocked'] is True
-    assert c_log['details']['reasons_exposed'] is False
-    assert 'reasons' not in c_log['details']
+    assert len(c_logs) == 2
+    op_log, adm_c_log = c_logs
+    assert str(op_log['actor_user_id']) == str(op_user['id'])
+    assert str(op_log['record_id']) == str(coupon['id'])
+    assert op_log['details']['route'] == '/admin/coupons/{cid}/console-check'
+    assert op_log['details']['console_id'] == cid
+    assert op_log['details']['coupon_id'] == str(coupon['id'])
+    assert op_log['details']['blocked'] is True and op_log['details']['reasons_exposed'] is False
+    assert adm_c_log['details']['blocked'] is True and adm_c_log['details']['reasons_exposed'] is True
+    assert 'reasons' not in op_log['details'] and 'reasons' not in adm_c_log['details']
 
     assert s_log is not None
     assert s_log['actor_user_id'] is not None
@@ -286,14 +288,29 @@ def test_m1_auditoria_e_rate_limit_em_console_check_e_streamer_write(world, free
     assert s_log['details']['route'] == '/admin/streamers/{sid}/console-check'
     assert s_log['details']['console_id'] == cid
     assert s_log['details']['streamer_id'] == str(streamer['id'])
-    assert s_log['details']['reasons'] == ['pix_key']
+    assert s_log['details']['blocked'] is True and s_log['details']['reasons_exposed'] is True
+    assert 'reasons' not in s_log['details']
 
-    # POST/PATCH de streamer tambem registra que houve checagem de coincidencia, sem valor de e-mail/Pix.
+    # POST/PATCH de streamer grava apenas owner_match_checked (sem owner_match_reasons e sem valor de e-mail/Pix).
     assert st_logs and all(row['details'].get('owner_match_checked') is True for row in st_logs), st_logs
-    for secret in ('dono_st', 'dono@exemplo.com', 'dono_st@teste.com', 'streamer@exemplo.com'):
-        assert secret not in str(c_log['details']).lower()
-        assert secret not in str(s_log['details']).lower()
-        assert secret not in str(st_logs).lower()
+    assert all('owner_match_reasons' not in row['details'] and 'reasons' not in row['details'] for row in st_logs), st_logs
+
+    # Admin com Auditoria e SEM Financeiro consulta GET /admin/audit e nao ve motivos nem PII.
+    adm_audit, u_audit = admin_api('adm_so_audit_583', role='admin')
+    with tx() as conn:
+        insert(conn, 'user_permissions', {'user_id': u_audit['id'], 'overrides': Jsonb({'menu:financeiro': False})})
+    audit_res = adm_audit.get('/admin/audit?limit=100')
+    assert audit_res.status_code == 200, audit_res.text
+    card583_rows = [
+        row for row in audit_res.json()
+        if row['action'] in ('coupon.console_checked', 'streamer.console_checked', 'streamer.created', 'streamer.updated')
+    ]
+    assert {row['action'] for row in card583_rows} >= {'coupon.console_checked', 'streamer.console_checked', 'streamer.created'}
+    for row in card583_rows:
+        det = row.get('details') or {}
+        assert 'reasons' not in det and 'owner_match_reasons' not in det, row
+        for secret in ('dono_st', 'dono@exemplo.com', 'dono_st@teste.com', 'streamer@exemplo.com', 'pix_key', 'linked_account'):
+            assert secret not in str(det).lower(), (secret, row)
 
     # 2) Rate limit em console-check dispara HTTP 429 (compartilhado por usuario nos dois endpoints).
     op_rl, _ = admin_api('op_rl_583', role='operator')

@@ -175,3 +175,28 @@ def test_m1_delta_streamer_console_check_hides_reasons_without_permission(monkey
     assert shown['reasons'] == ['email'] and shown['reason_labels'] == ['E-mail em comum']
 
 
+def test_m2_delta_audit_events_do_not_persist_match_reasons(monkeypatch):
+    """MEDIA M2: auditoria grava owner_match_checked/blocked, nunca reasons/owner_match_reasons."""
+    recorded = []
+    monkeypatch.setattr(streamers, '_check_commission', lambda conn, bps: None)
+    monkeypatch.setattr(streamers, '_name_free', lambda conn, name, ignore=None: None)
+    monkeypatch.setattr(streamers, '_check_owner', lambda conn, uid: None)
+    monkeypatch.setattr(streamers, 'insert', lambda conn, table, data: {
+        'id': 's1', 'commission_bps': 1000, 'email': 'dono@exemplo.com', 'destination_enc': None, 'owner_user_id': None, **data,
+    })
+    monkeypatch.setattr(streamers, 'owner_match_info', lambda conn, row: {
+        'owner_match_reasons': ['email'], 'owner_match_labels': ['E-mail em comum'],
+    })
+    monkeypatch.setattr(streamers, 'audit_event', lambda conn, action, table, rid, details=None, **kw: recorded.append((action, details)))
+
+    out = streamers.create(object(), {'name': 'Fulana', 'platforms': ['twitch'], 'commission_bps': 1000, 'email': 'dono@exemplo.com'},
+                           None, 'admin-1', include_owner_match=True)
+    assert out['owner_match_reasons'] == ['email']
+    assert len(recorded) == 1
+    action, details = recorded[0]
+    assert action == 'streamer.created'
+    assert details['owner_match_checked'] is True
+    assert 'owner_match_reasons' not in details and 'reasons' not in details
+
+
+
