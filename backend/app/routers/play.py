@@ -567,6 +567,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         v['preparation'] = {'status': 'ready' if ready else ('pending' if prep and prep['status'] == 'ready' else (prep['status'] if prep else 'waiting')),
                             'message': preparation.public_message(prep['last_message'], retry_at=prep.get('attempt_until')) if prep and not ready else '',
                             'issue': preparation.public_issue(prep['status'], prep['last_message']) if prep and not ready else None,
+                            'previous_issue': preparation.public_previous_issue(prep['status'], prep['last_message']) if prep and not ready else None,
                             'started_at': prep['created_at'].isoformat() if prep else None,
                             'deadline_at': limit.isoformat() if limit else None}
         paused_until = preparation.cloud_pause_until(prep, n) if not ready and prep and prep['status'] == 'pending' else None
@@ -622,6 +623,8 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         stage = _cached_waiting_room_stage(background, ref, r['id'], prep.get('attempts'))
         if stage is not None:
             v['preparation']['stage'] = stage
+            if stage == 'media_video':
+                v['preparation']['previous_issue'] = None
     else:
         _forget_waiting_room_stage(r['id'])
     return v

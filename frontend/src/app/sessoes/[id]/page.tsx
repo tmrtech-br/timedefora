@@ -29,7 +29,7 @@ import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
   spectator?: SpectatorState;
   can_request_cancellation?: boolean; refund_min_minutes?: number; within_withdrawal_window?: boolean;
-  console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; issue?: string | null; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean; stage?: string | null };
+  console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; issue?: string | null; previous_issue?: string | null; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean; stage?: string | null };
   recovery?: { minutes: number; refund_cents: number } | null };
 
 /** Card 500 (L5): no celular começa recolhido; o conteúdo continua montado (o teste de conexão roda sozinho). */
@@ -173,6 +173,8 @@ function Room() {
   const prepExpired = preparingConsole && prepRemaining !== null && prepRemaining <= 0;
   const prepMessage = r.preparation?.message ?? '';
   const prepBlocked = r.preparation?.status === 'blocked';
+  const previousIssue = !prepBlocked && r.preparation?.status === 'pending' && r.preparation?.stage !== 'media_video'
+    ? r.preparation?.previous_issue : null;
   const retryAtMs = r.preparation?.retry_at ? Date.parse(r.preparation.retry_at) : NaN;
   const deadlineAtMs = r.preparation?.deadline_at ? Date.parse(r.preparation.deadline_at) : NaN;
   const hasAutoRetry = prepBlocked && Number.isFinite(retryAtMs) && Number.isFinite(deadlineAtMs) && retryAtMs < deadlineAtMs;
@@ -258,6 +260,7 @@ function Room() {
               <Alert inline kind="warn">{r.preparation.issue}</Alert>
               <p className="small muted">Precisa de ajuda? <Link href="/suporte">Fale com o suporte</Link>.</p>
             </>}
+            {r.status === 'confirmed' && !r.console_ready && previousIssue && <Alert inline kind="warn">{previousIssue}</Alert>}
             {startIn <= 300 && <Alert inline kind="info">Sua vez está chegando! Prepare controle ou teclado/mouse e verifique sua conexão.</Alert>}
           </> : prepExpired ? <>
             <Alert inline kind="warn">O prazo para preparar o console terminou. Seus minutos de jogo não começaram. Você já pode sair da sala.</Alert>
@@ -269,8 +272,11 @@ function Room() {
             {r.preparation?.issue && !prepBlocked ? <Alert inline kind="warn">{r.preparation.issue}</Alert> :
               <p className="muted" role="status">{prepBlocked && prepMessage ? prepMessage : prepLabel}</p>}
             {r.preparation?.issue && !prepBlocked && <p className="small muted">Precisa de ajuda? <Link href="/suporte">Fale com o suporte</Link>.</p>}
+            {previousIssue && <Alert inline kind="warn">{previousIssue}</Alert>}
             {prepBlocked && r.preparation?.ends_before_release && <Alert inline kind="warn">Sua reserva termina antes da liberação. Seu tempo não foi consumido; a equipe vai remarcar ou reembolsar.</Alert>}
-            {!r.preparation?.issue && (!err && !['error', 'failed', 'blocked'].includes(r.preparation?.status ?? '') && <PreparationLoading stage={r.preparation?.stage} />)}
+            <div data-previous-issue={previousIssue ? 'true' : undefined}>
+              {!r.preparation?.issue && (!err && !['error', 'failed', 'blocked'].includes(r.preparation?.status ?? '') && <PreparationLoading stage={r.preparation?.stage} />)}
+            </div>
             <p className="small muted">Seus {r.minutes} min ainda não começaram. Se o console não ficar pronto a tempo, a reserva vai para resolução.</p>
           </> : <>
             <p className="muted">Tempo restante do período contratado</p>

@@ -1,5 +1,5 @@
 from app.services import preparation
-from app.gamebridge.contract import AdapterError
+from app.gamebridge.contract import AdapterError, AdapterResult
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -104,10 +104,36 @@ def test_busy_preparation_never_updates_row_or_revokes_existing_spectators(monke
 ])
 def test_real_agent_errors_are_sanitized(raw, expected):
     assert preparation.public_issue('pending', raw) == expected
+    envelope = f'Em andamento (4s): conectando ao console… Última falha: {raw}'
+    previous = preparation.public_previous_issue('pending', envelope)
+    assert previous == f'A tentativa anterior falhou: {expected[0].lower() + expected[1:].removesuffix(" Vamos tentar novamente.")} Tentando novamente.'
+    assert '10.1.2.3' not in previous and 'segredo' not in previous
 
 
 def test_previous_error_in_active_progress_does_not_hide_progress():
-    assert preparation.public_issue('pending', 'Em andamento (40s): abrindo o jogo. Última falha: Console não respondeu em 10.1.2.3') is None
+    raw = 'Em andamento (4s): conectando ao console… Última falha: Console não respondeu em 10.1.2.3'
+    assert preparation.public_issue('pending', raw) is None
+    assert preparation.public_previous_issue('pending', raw) == 'A tentativa anterior falhou: o console não respondeu. Tentando novamente.'
+    assert preparation.public_previous_issue('pending', raw.replace('conectando ao console', 'abrindo o jogo')) is None
+    assert preparation.public_previous_issue('pending', raw.replace('conectando ao console', 'abrindo "Jogo" — passo 1')) is None
+    assert preparation.public_previous_issue('pending', raw.replace('conectando ao console', 'abrindo conexão')) is not None
+    assert preparation.public_previous_issue('ready', raw) is None
+    assert preparation.public_previous_issue('pending', raw, stage='media_video') is None
+    assert preparation.public_previous_issue('pending', 'Em andamento (4s): conectando… Última falha: token=segredo') is None
+
+
+def test_finish_exposes_sanitized_previous_error_from_real_envelope(monkeypatch):
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    monkeypatch.setattr(preparation.agent_capacity, 'for_console', lambda *a: None)
+    monkeypatch.setattr(preparation, 'console_ref', lambda *a: SimpleNamespace(settings={}))
+    monkeypatch.setattr(preparation, 'deadline', lambda *a: now + timedelta(minutes=3))
+    conn = Mock()
+    result = AdapterResult(False, False, message='Em andamento (4s): conectando ao console…',
+                           data={'running': True, 'previous_error': 'acordando: Console não respondeu em 10.1.2.3 token=segredo'})
+    assert preparation._finish(conn, {'console_id': 'c'}, {'id': 'p'}, SimpleNamespace(simulated=False), result, None, now) == 'pending'
+    stored = conn.execute.call_args.args[1][0]
+    assert preparation.public_issue('pending', stored) is None
+    assert preparation.public_previous_issue('pending', stored) == 'A tentativa anterior falhou: o console não respondeu. Tentando novamente.'
 
 
 def test_unknown_error_is_not_exposed_or_invented():

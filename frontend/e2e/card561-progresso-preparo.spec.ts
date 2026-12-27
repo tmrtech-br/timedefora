@@ -170,6 +170,20 @@ test('Card 562: falha transitória aparece sem frases aleatórias e some ao reto
   expect(errors).toEqual([]);
 });
 
+test('Card 562: tentativa anterior falhou sem esconder a etapa atual', async ({ page }) => {
+  let stage = 'console_join';
+  const warning = 'A tentativa anterior falhou: o console não respondeu. Tentando novamente.';
+  const errors = await setupRoom(page, () => makePreparingRoom({ status: 'pending', message: '', previous_issue: warning, stage }));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText(warning)).toBeVisible();
+  await expect(page.getByText('Console respondeu, conectando')).toBeVisible();
+  await expect(page.locator('.waiting-card-countdown [class*="phrase"]')).toBeHidden();
+  stage = 'media_video';
+  await expect(page.getByText('Recebendo a imagem e abrindo o jogo')).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText(warning)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('Card 562: falha terminal elegível mantém a remarcação existente', async ({ page }) => {
   const errors = await setupRoom(page, () => makePreparingRoom(
     { status: 'failed', message: 'O prazo para preparar o console terminou.' },
@@ -295,7 +309,7 @@ test('Card 561 (RV813): stage junto de blocked não exibe etapa nem estimativa',
     }),
   );
   await page.goto(`/sessoes/${RES_ID}`);
-  await expect(page.getByRole('status')).toHaveText(publicMessage);
+  await expect(page.locator('.waiting-card-countdown').getByRole('status')).toHaveText(publicMessage);
   await expect(page.locator('[data-stage]')).toHaveCount(0);
   await expect(page.getByText('Console respondeu, conectando')).toHaveCount(0);
   await expect(page.getByText(ESTIMATE_TEXT)).toHaveCount(0);

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from numbers import Real
@@ -66,6 +67,22 @@ def public_issue(status: str, message: str | None) -> str | None:
     if 'inconclusivo: sem quadro atual do console' in text:
         return 'Não foi possível confirmar a imagem do console. Vamos tentar novamente.'
     return None
+
+
+def public_previous_issue(status: str, message: str | None, *, stage: str | None = None) -> str | None:
+    """Descreve somente falha anterior conhecida, sem expor a mensagem do agente."""
+    if status != 'pending' or stage == 'media_video':
+        return None
+    parts = re.split(r'última falha:', message or '', maxsplit=1, flags=re.IGNORECASE)
+    if len(parts) != 2 or not parts[0].strip().casefold().startswith('em andamento'):
+        return None
+    if re.search(r'(?:\b(?:re)?abrindo\s+(?:o jogo|["“])|abertura do jogo|jogo aberto)', parts[0], re.IGNORECASE):
+        return None
+    issue = public_issue('pending', parts[1])
+    if not issue:
+        return None
+    cause = issue.removesuffix(' Vamos tentar novamente.')
+    return f'A tentativa anterior falhou: {cause[0].lower() + cause[1:]} Tentando novamente.'
 
 
 def cloud_pause_until(p, n):

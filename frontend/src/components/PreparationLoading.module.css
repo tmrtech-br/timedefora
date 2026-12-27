@@ -92,6 +92,10 @@
   animation: slide 3.4s both;
 }
 
+:global([data-previous-issue="true"]) .phrase {
+  display: none;
+}
+
 @keyframes slide {
   0% { transform: translateX(-100%); opacity: 0; animation-timing-function: cubic-bezier(.15, .72, .3, 1); }
   43% { opacity: 1; }
