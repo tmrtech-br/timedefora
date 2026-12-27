@@ -31,6 +31,7 @@ const TOGGLES: { key: string; title: string; desc: string; invert?: boolean }[] 
   { key: 'card_payments_enabled', title: 'Pagamento com cartão', desc: 'Desligado (padrão): o cliente paga só com Pix (estorno sem custo). Ligado: mostra "Pagar com cartão" no checkout; estornos de cartão seguem regras e verificações adicionais.' },
   { key: 'mp_account_money_enabled', title: 'Saldo do Mercado Pago', desc: 'Desligado (padrão): o checkout pede ao Mercado Pago somente Pix. Ligado: não pede a exclusão do saldo da conta Mercado Pago. Cartões, boleto e caixa eletrônico continuam bloqueados. O Mercado Pago pode mostrar o saldo mesmo desligado, se recusar a exclusão.' },
   { key: 'payments_live', title: 'Pagamentos reais', desc: 'Ligado: o checkout cobra de verdade pelo Mercado Pago. Desligado (padrão): pagamento simulado, só para administradores. Exige superadministrador, autenticação em dois fatores, motivo e verificação das pendências de teste.' },
+  { key: 'checkout_connection_consent_enabled', title: 'Termo de sessão e conexão no checkout', desc: 'Ligado: exibe no checkout as regras da sessão (conta PSN do proprietário, saves e requisitos de conexão) e registra o aceite ao pagar. Desligado (padrão): checkout sem esse termo. Exige superadministrador, versão aprovada em Avançado e dados do fornecedor preenchidos.' },
   { key: 'psapp_link_enabled', title: 'Vínculo do PlayStation App', desc: 'Ligado: PS5 só recebe reservas com o PlayStation App vinculado, e a tela de contas PSN mostra o passo a passo. Desligado (padrão): a exigência e o passo a passo ficam ocultos.' },
   { key: 'ai_incident_analysis_enabled', title: 'Análise de incidentes pela IA', desc: 'Ligado: a equipe vê "Analisar com a IA" nos incidentes. A IA só recomenda e não recebe nome, e-mail nem senhas. Precisa do Assistente de IA ativo e com chave.' },
   { key: 'ai_send_ticket_attachments_enabled', title: 'Enviar anexos de chamados para a IA', desc: 'Desligado (padrão recomendado pela LGPD): a IA analisa apenas o texto do chamado, sem enviar imagens ou comprovantes ao provedor externo.' },
@@ -77,8 +78,8 @@ const ADVANCED: Advanced[] = [
     desc: 'Texto exibido nos Termos do Proprietário e no portal informando como e em que prazo real o repasse manual é pago.',
     example: 'Ex.: em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe' },
   { key: 'checkout_connection_policy_version', kind: 'line', title: 'Versão ativa dos requisitos de conexão no checkout',
-    desc: 'Versão da política de conexão exibida no checkout quando o aceite está ligado. Após validação jurídica, altere de MEL-0015-v1-minuta para MEL-0015-v2 sem apagar aceites antigos.',
-    example: 'Ex.: MEL-0015-v2' },
+    desc: 'Versão do termo de sessão e conexão exibida no checkout quando o aceite está ligado. Altere para a versão aprovada (ex.: MEL-0015-v3) sem apagar aceites antigos.',
+    example: 'Ex.: MEL-0015-v3' },
   { key: 'company_legal_name', kind: 'line', title: 'Nome civil ou razão social do fornecedor',
     desc: 'Identificação legal da operadora carregada automaticamente em todos os termos e na Política de Privacidade (obrigatória antes da publicação comercial).', example: 'Ex.: Razão Social Ltda. ou Nome Civil Completo' },
   { key: 'company_document', kind: 'line', optional: true, title: 'CNPJ ou CPF do fornecedor',
@@ -196,7 +197,7 @@ export default function Params() {
   const consoleCount = (code: string) => (consoles || []).filter((c) => c.platform_code === code).length;
 
   function ask(key: string, value: unknown, label: string) {
-    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled' || key === 'payments_live') && !isSuper) return;
+    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled' || key === 'payments_live' || key === 'checkout_connection_consent_enabled' || key === 'checkout_connection_policy_version') && !isSuper) return;
     setConfirmError(null);
     setReason('');
     setPending({ key, value, label });
@@ -345,7 +346,7 @@ export default function Params() {
                     <div><h3>{t.title}{s.data!.critical.includes(t.key) && <span className="pill amber" style={{ marginLeft: 8 }}>crítico</span>}</h3><p>{t.desc}</p>
                       {t.key === 'sales_paused' && raw && <p style={{ marginTop: 4 }}>Mensagem aos clientes: <i>{String(v.sales_paused_reason || '(sem mensagem)')}</i>
                         <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => setPausedReason(String(v.sales_paused_reason || ''))}>Editar</button></p>}</div>
-                    <button className="switch" role="switch" aria-checked={on} aria-label={`${t.title}: ${on ? 'ligado' : 'desligado'}`} disabled={busy || (t.key === 'payments_live' && !isSuper)}
+                    <button className="switch" role="switch" aria-checked={on} aria-label={`${t.title}: ${on ? 'ligado' : 'desligado'}`} disabled={busy || ((t.key === 'payments_live' || t.key === 'checkout_connection_consent_enabled') && !isSuper)}
                       onClick={() => ask(t.key, t.invert ? on : !on, `${on ? 'Desligar' : 'Ligar'}: ${t.title}`
                         + (t.key === 'psapp_link_enabled' && !on ? `. ${linkWarning(s.data!.psapp_unlinked_ps5 ?? 0, s.data!.psapp_unlinked_reservations ?? 0)}` : ''))} />
                   </div>);
@@ -426,7 +427,7 @@ export default function Params() {
                         : a.kind === 'text' ? <textarea aria-label={a.title} maxLength={300} value={val} onChange={(e) => setAdv({ ...adv, [a.key]: e.target.value })} />
                         : <input aria-label={a.title} inputMode="numeric" maxLength={60} value={val} aria-invalid={invalid || undefined}
                           onChange={(e) => setAdv({ ...adv, [a.key]: e.target.value.replace(/[^\d,\s]/g, '') })} />}
-                      <button className="btn sm" disabled={busy || invalid || val === cur} onClick={() => ask(a.key, value, `${a.title}: ${ADVANCED_LABEL(a, v[a.key])} → ${ADVANCED_LABEL(a, value)}`)}>Salvar</button>
+                      <button className="btn sm" disabled={busy || invalid || val === cur || (a.key === 'checkout_connection_policy_version' && !isSuper)} onClick={() => ask(a.key, value, `${a.title}: ${ADVANCED_LABEL(a, v[a.key])} → ${ADVANCED_LABEL(a, value)}`)}>Salvar</button>
                     </div>
                   </div>);
               })}
