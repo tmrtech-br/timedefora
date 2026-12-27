@@ -2293,14 +2293,16 @@ def coupons(p: Principal = Depends(OPERATOR)):
 @router.get('/coupons/{cid}/console-check')
 def check_coupon_console(cid: uuid.UUID, console_id: uuid.UUID = Query(...), p: Principal = Depends(OPERATOR)):
     security.rate_limit(f'console-check:{p.user_id}', 15, 60)
+    include_reasons = _money_visible(p)
     with tx(p.user_id) as conn:
-        result = streamers.check_coupon_console(conn, cid, console_id)
+        result = streamers.check_coupon_console(conn, cid, console_id, include_reasons=include_reasons)
         audit_event(conn, 'coupon.console_checked', 'coupons', cid, details={
             'route': '/admin/coupons/{cid}/console-check',
             'coupon_id': str(cid),
             'console_id': str(console_id),
             'blocked': result['blocked'],
-            'reasons': result['reasons'],
+            'reasons_exposed': include_reasons,
+            **({'reasons': result['reasons']} if include_reasons else {}),
         })
         return jsonable(result)
 
