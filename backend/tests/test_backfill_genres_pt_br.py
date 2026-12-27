@@ -381,3 +381,102 @@ def test_backfill_m2_duplicate_pt_br_genre_names_not_broken_in_revisions(world):
         json={'revision_id': rev_mixed, 'approve': True, 'notes': ''},
     )
     assert dec_mixed.status_code == 200, dec_mixed.text
+
+
+def test_backfill_m3_concurrent_owner_resubmit_not_overwritten_during_apply(world):
+    """M3: durante `--apply`, `SELECT ... FOR UPDATE` impede que o backfill sobrescreva
+    uma revisão pendente reenviada concorrentemente pelo proprietário (owner.py:519)."""
+    import threading
+    import time
+
+    import psycopg
+    from psycopg.rows import dict_row
+    from psycopg.types.json import Jsonb
+    from scripts.backfill_genres_pt_br import run_backfill
+
+    owner_cli, admin_cli, cid, gid, game_slug, game_title = _setup_owner_game_for_revision(
+        world, username='dono_m3'
+    )
+    with tx() as conn:
+        conn.execute('delete from game_genres')
+        conn.execute('delete from genres')
+        g_racing = _upsert_genre(conn, 'racing', 'Racing')
+        conn.execute('insert into game_genres(game_id, genre_id) values (%s, %s)', (gid, g_racing['id']))
+
+    patch_1 = owner_cli.patch(
+        f'/owner/consoles/{cid}/game-drafts/{gid}',
+        json={
+            'title': game_title,
+            'slug': game_slug,
+            'description': 'Descrição inicial V1.',
+            'genres': ['Racing', 'Shooter'],
+        },
+    )
+    assert patch_1.status_code == 200, patch_1.text
+
+    dsn = os.environ['DATABASE_URL']
+    backfill_result: dict = {}
+    backfill_error: list[BaseException] = []
+
+    def _run_apply():
+        try:
+            backfill_result.update(run_backfill(dsn, apply=True))
+        except BaseException as exc:  # pragma: no cover
+            backfill_error.append(exc)
+
+    with psycopg.connect(dsn, row_factory=dict_row, prepare_threshold=None) as owner_conn:
+        with owner_conn.transaction():
+            rev_row = owner_conn.execute(
+                'select * from owner_game_revisions where game_id = %s for update',
+                (gid,),
+            ).fetchone()
+            assert rev_row is not None
+            updated_after = dict(rev_row['after_data'])
+            updated_after['description'] = 'Descrição reenviada V2 pelo proprietário.'
+            updated_after['genres'] = ['Horror', 'Racing']
+            owner_conn.execute(
+                'update owner_game_revisions set after_data = %s where id = %s',
+                (Jsonb(updated_after), rev_row['id']),
+            )
+
+            t = threading.Thread(target=_run_apply, daemon=True)
+            t.start()
+
+            with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as probe_conn:
+                deadline = time.monotonic() + 10.0
+                waiting = False
+                while time.monotonic() < deadline:
+                    row = probe_conn.execute(
+                        """select pid from pg_stat_activity
+                           where datname = current_database()
+                             and wait_event_type = 'Lock'
+                             and state = 'active'
+                             and pid <> pg_backend_pid()"""
+                    ).fetchone()
+                    if row is not None:
+                        waiting = True
+                        break
+                    time.sleep(0.05)
+                assert waiting, 'Backfill deveria bloquear aguardando o lock da revisão concorrente.'
+
+        t.join(timeout=10.0)
+        assert not t.is_alive(), 'Thread do backfill não finalizou dentro do prazo.'
+
+    assert not backfill_error, f'Backfill levantou erro: {backfill_error[0]!r}'
+    assert backfill_result.get('revisions_updated') == 1
+
+    with tx() as conn:
+        final_rev = one(
+            conn,
+            'select before_data, after_data, revision_id from owner_game_revisions where game_id=%s',
+            (gid,),
+        )
+        assert final_rev['after_data']['description'] == 'Descrição reenviada V2 pelo proprietário.'
+        assert final_rev['after_data']['genres'] == ['Corrida', 'Terror']
+        assert final_rev['before_data']['genres'] == ['Corrida']
+
+    decision = admin_cli.post(
+        f'/admin/owner-reviews/game-changes/{gid}/decision',
+        json={'revision_id': str(final_rev['revision_id']), 'approve': True, 'notes': ''},
+    )
+    assert decision.status_code == 200, decision.text

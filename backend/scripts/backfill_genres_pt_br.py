@@ -124,12 +124,36 @@ def _pick_free_slug(genres_by_id: dict[str, dict[str, Any]], source_id: str, des
 
 
 def _plan_and_apply(conn: psycopg.Connection, *, apply: bool) -> dict[str, Any]:
-    rows = conn.execute('select id::text as id, slug, name from genres order by created_at, id').fetchall()
+    lock_clause = ' for update' if apply else ''
+
+    # Mesma ordem de locks de admin.py e owner.py (games -> owner_game_revisions -> genres -> game_genres)
+    # para evitar deadlock e impedir sobrescrita de revisão reenviada concorrentemente durante `--apply` (M3).
+    if apply:
+        conn.execute(
+            """select id from games
+               where id in (select game_id from owner_game_revisions where status = 'pending')
+               order by id for update"""
+        )
+
+    pending_revs = conn.execute(
+        f"""select id::text as id, game_id::text as game_id, before_data, after_data, submitted_at
+            from owner_game_revisions
+            where status = 'pending'
+            order by id{lock_clause}"""
+    ).fetchall()
+    pending_revs.sort(key=lambda r: (str(r.get('submitted_at') or ''), r['id']))
+
+    rows = conn.execute(
+        f'select id::text as id, slug, name, created_at from genres order by id{lock_clause}'
+    ).fetchall()
+    rows.sort(key=lambda r: (str(r.get('created_at') or ''), r['id']))
     genres_by_id: dict[str, dict[str, Any]] = {r['id']: dict(r) for r in rows}
 
     # Carrega contagem/links atuais para cálculo preciso em dry-run e snapshot real de cada jogo.
     links_by_genre: dict[str, set[str]] = {}
-    for link in conn.execute('select game_id::text as game_id, genre_id::text as genre_id from game_genres').fetchall():
+    for link in conn.execute(
+        f'select game_id::text as game_id, genre_id::text as genre_id from game_genres order by game_id, genre_id{lock_clause}'
+    ).fetchall():
         links_by_genre.setdefault(link['genre_id'], set()).add(link['game_id'])
 
     original_names: dict[str, str] = {gid: str(r['name']) for gid, r in genres_by_id.items()}
@@ -236,14 +260,9 @@ def _plan_and_apply(conn: psycopg.Connection, *, apply: bool) -> dict[str, Any]:
     for gnames in game_genres_after.values():
         gnames.sort()
 
-    # Revisões pendentes de proprietários: preserva invariante `_owner_game_snapshot == before_data` (admin.py:350)
+    # Revisões pendentes de proprietários (já travadas com FOR UPDATE em `--apply`):
+    # preserva invariante `_owner_game_snapshot == before_data` (admin.py:350).
     revisions_updated = 0
-    pending_revs = conn.execute(
-        """select id::text as id, game_id::text as game_id, before_data, after_data
-           from owner_game_revisions
-           where status = 'pending'
-           order by submitted_at, id"""
-    ).fetchall()
     for rev in pending_revs:
         before_data = dict(rev['before_data']) if isinstance(rev['before_data'], dict) else {}
         after_data = dict(rev['after_data']) if isinstance(rev['after_data'], dict) else {}
