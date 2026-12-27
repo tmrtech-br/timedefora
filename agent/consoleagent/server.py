@@ -479,7 +479,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1']
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1', 'preparation_budget_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         if cfg.console_error_guard_enabled:
@@ -1184,7 +1184,8 @@ def _job(j) -> dict:
     if j.state == 'failed':
         return _result(False, j.message, 'error', {'step': j.step, **(j.data or {})})
     secs = int(time.monotonic() - j.started)
-    detail = j.message if j.step == 'conectando ao console: aguardando a liberação da sessão anterior' else j.step
+    detail = j.message if j.step in ('conectando ao console: aguardando a liberação da sessão anterior',
+                                     'aguardando nova tentativa de conexão') else j.step
     return _result(False, f'Em andamento ({secs}s): {detail}…', 'connecting',
                    {'step': j.step, 'running': True, 'previous_error': j.previous_error})
 
