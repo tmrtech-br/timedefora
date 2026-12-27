@@ -1,4 +1,64 @@
-﻿.loader {
+﻿.root {
+  min-width: 0;
+}
+
+.liveRegion {
+  width: 100%;
+  min-width: 0;
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 10px auto 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius, 12px);
+  background: rgba(199, 178, 255, .08);
+  border: 1px solid rgba(199, 178, 255, .24);
+}
+
+.stageLabel {
+  display: block;
+  max-width: 100%;
+  font-size: .95rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text, #faf9ff);
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.stageDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 8px;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: var(--cyan, #9ee3ee);
+  animation: pulse 1.2s ease-in-out infinite alternate;
+}
+
+.estimate {
+  max-width: 100%;
+  font-size: .82rem;
+  line-height: 1.35;
+  color: var(--muted, #c0bece);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.ambient {
+  width: 100%;
+  min-width: 0;
+}
+
+.loader {
   display: flex;
   justify-content: center;
   gap: 6px;
@@ -44,6 +104,19 @@
   to { transform: scale(1); opacity: 1; }
 }
 
+@media (orientation: landscape) and (max-height: 500px) {
+  .stage {
+    margin: 6px auto 8px;
+    padding: 7px 12px;
+    gap: 2px;
+  }
+
+  .phrase {
+    min-height: 2.75rem;
+    margin-block: .35rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .phrase span, .loader span { animation: none; }
+  .phrase span, .loader span, .stageDot { animation: none; }
 }
