@@ -839,6 +839,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
 
 type Tab = { title: string; label?: string; group: string; icon: LucideIcon; hint: string; done?: boolean; warning?: boolean; danger?: boolean };
 const CONFIG = 'Configuração', OPERATION = 'Operação', MANAGEMENT = 'Gerenciamento';
+const PLATFORM_NAMES: Record<string, string> = { PS5: 'PlayStation 5', PS4: 'PlayStation 4', XBOX_SERIES: 'Xbox Series', XBOX_ONE: 'Xbox One', SWITCH: 'Nintendo Switch' };
 
 export function consoleTabs(c: AdminConsole | null, { onboarding = false, publication = true, deletable = false } = {}): Tab[] {
   const conn = c?.connection;
@@ -855,7 +856,7 @@ export function consoleTabs(c: AdminConsole | null, { onboarding = false, public
   const allRecognized = total > 0 && recognized === total;
   const pendingDetection = total > recognized;
   const tabs: (Tab | false)[] = [
-    { title: 'Dados do console', group: CONFIG, icon: Gamepad2, hint: c ? `${c.code} · ${c.platform_code}` : 'Código, nome e plataforma', done: !!c },
+    { title: 'Dados do console', group: CONFIG, icon: Gamepad2, hint: c ? `${c.code} · ${PLATFORM_NAMES[c.platform_code] ?? c.platform_code}` : 'Código, nome e plataforma', done: !!c },
     { title: 'Método de conexão e transmissão', label: 'Conexão e transmissão', group: CONFIG, icon: Radio, hint: conn && conn.method !== 'unconfigured' ? conn.method_label ?? 'Configurado' : 'Não configurado',
       done: !!conn && conn.method !== 'unconfigured' },
     { title: 'Vínculo de jogos', label: 'Vínculo de jogos', group: CONFIG, icon: Link2, hint: c ? `Agora: ${currentGames(c)}` : 'Jogos e períodos', done: hasAssignments },
@@ -872,7 +873,6 @@ export function consoleTabs(c: AdminConsole | null, { onboarding = false, public
   return tabs.filter(Boolean) as Tab[];
 }
 
-const PLATFORM_NAMES: Record<string, string> = { PS5: 'PlayStation 5', PS4: 'PlayStation 4', XBOX_SERIES: 'Xbox Series', XBOX_ONE: 'Xbox One', SWITCH: 'Nintendo Switch' };
 const STATUS_BADGE: Record<string, [string, 'green' | 'amber' | 'red' | 'gray']> = {
   online: ['Online', 'green'], maintenance: ['Em manutenção', 'amber'], offline: ['Offline', 'red'], disabled: ['Desativado', 'gray'], unconfigured: ['Não configurado', 'gray'],
 };

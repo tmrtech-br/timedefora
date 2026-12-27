@@ -77,7 +77,7 @@ const ADVANCED: Advanced[] = [
     desc: 'Texto exibido nos Termos do Proprietário e no portal informando como e em que prazo real o repasse manual é pago.',
     example: 'Ex.: em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe' },
   { key: 'checkout_connection_policy_version', kind: 'line', title: 'Versão ativa dos requisitos de conexão no checkout',
-    desc: 'Identificador em policy_documents exibido no checkout quando o aceite de conexão está ligado. Após validação jurídica, altere de MEL-0015-v1-minuta para MEL-0015-v2 sem apagar aceites antigos.',
+    desc: 'Versão da política de conexão exibida no checkout quando o aceite está ligado. Após validação jurídica, altere de MEL-0015-v1-minuta para MEL-0015-v2 sem apagar aceites antigos.',
     example: 'Ex.: MEL-0015-v2' },
   { key: 'company_legal_name', kind: 'line', title: 'Nome civil ou razão social do fornecedor',
     desc: 'Identificação legal da operadora carregada automaticamente em todos os termos e na Política de Privacidade (obrigatória antes da publicação comercial).', example: 'Ex.: Razão Social Ltda. ou Nome Civil Completo' },

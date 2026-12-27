@@ -8,7 +8,7 @@ import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { BusyButton } from '@/components/busy/Busy';
 import PriceRule from './PriceRule';
-import { dateTime, moneyWithCents as money } from '@/lib/format';
+import { dateTime, moneyWithCents as money, PLATFORM_SHORT } from '@/lib/format';
 import { useSeesMoney } from '@/lib/useSeesMoney';
 import { DataTable, DropdownActions, fromLocalInput, need, NewRecord, nowLocalInput, useAction, useDelete } from './common';
 
@@ -31,7 +31,7 @@ export default function Pricing() {
         <Field label="Minutos" hint={pkgGame ? `${Math.max(10, pkgGame.min_minutes)} a ${pkgGame.max_minutes} (limite do jogo)` : '10 a 480'}><input type="number" min={10} max={480} value={p.minutes} onChange={(e) => setP({ ...p, minutes: Number(e.target.value) })} /></Field>
         <Field label="Preço (R$)"><input maxLength={10} inputMode="decimal" value={p.price} onChange={(e) => setP({ ...p, price: e.target.value.replace(/[^\d.,]/g, '') })} /></Field>
         <Field label="Jogo (opcional)"><select value={p.game_id} onChange={(e) => setP({ ...p, game_id: e.target.value })}><option value="">Todos</option>{games?.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select></Field>
-        <Field label="Plataforma (opcional)"><select value={p.platform_code} onChange={(e) => setP({ ...p, platform_code: e.target.value })}><option value="">Todas</option>{['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'].map((x) => <option key={x}>{x}</option>)}</select></Field>
+        <Field label="Plataforma (opcional)"><select value={p.platform_code} onChange={(e) => setP({ ...p, platform_code: e.target.value })}><option value="">Todas</option>{['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'].map((x) => <option key={x} value={x}>{PLATFORM_SHORT[x] ?? x}</option>)}</select></Field>
         <Field label="Faixa horária início"><input type="time" value={p.local_start_time} onChange={(e) => setP({ ...p, local_start_time: e.target.value })} /></Field>
         <Field label="Faixa horária fim"><input type="time" value={p.local_end_time} onChange={(e) => setP({ ...p, local_end_time: e.target.value })} /></Field>
         <Switch className="field-switch" label="Promoção" checked={p.is_promotion} onChange={(is_promotion) => setP({ ...p, is_promotion })} /></div>
@@ -50,7 +50,7 @@ export default function Pricing() {
           game_id: p.game_id || null, platform_code: p.platform_code || null, is_promotion: p.is_promotion, local_start_time: p.local_start_time || null, local_end_time: p.local_end_time || null,
           valid_until: fromLocalInput(p.valid_until) }); pk.reload(); close(); }, 'Pacote criado.')}>Criar</BusyButton></>}</NewRecord>
         <DataTable limit={5} rows={pk.data} error={pk.error?.message} cols={[['Nome', (r) => String(r.name)], ['Minutos', (r) => String(r.minutes)], ...(seesMoney ? [['Preço', (r: Record<string, unknown>) => money(Number(r.price_cents))] as [string, (r: Record<string, unknown>) => React.ReactNode]] : []),
-          ['Escopo', (r) => [r.game_title, r.console_name, r.platform_code].filter(Boolean).join(' · ') || 'geral'], ['Faixa', (r) => (r.local_start_time ? `${r.local_start_time}–${r.local_end_time}` : '—')],
+          ['Escopo', (r) => [r.game_title, r.console_name, r.platform_code ? (PLATFORM_SHORT[String(r.platform_code)] ?? String(r.platform_code)) : null].filter(Boolean).join(' · ') || 'geral'], ['Faixa', (r) => (r.local_start_time ? `${r.local_start_time}–${r.local_end_time}` : '—')],
           ['Ativo', (r) => r.active ? 'ativo' : 'inativo'],
           ['', (r) => <DropdownActions label={`Ações do pacote ${String(r.name)}`} actions={[
             { id: 'toggle', label: r.active ? 'Desativar' : 'Ativar', execute: () => run(async () => { await patch(`/admin/packages/${r.id}`, { active: !r.active }); pk.reload(); }) },

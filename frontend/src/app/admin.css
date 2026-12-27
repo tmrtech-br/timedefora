@@ -535,7 +535,7 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .admin-filters :is(.field input, .field select, .date-input) { height: 42px; }
 .admin-filters .field .date-input input { height: 100%; }
 .admin-filters > .btn, .admin-filters > .switch-field { height: 42px; margin-top: 24px; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 960px) and (max-height: 480px) {
   html:not(:has(.play-area)) .admin-filters :is(.field input, .field select, .date-input, .btn, .switch-field) { height: 44px; }
   html:not(:has(.play-area)) .admin-filters .field .date-input input { height: 100%; }
 }
@@ -553,7 +553,7 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 /* Card 503 (A29): itens de "Precisa de atenção" levam à lista. */
 .viz-bar-link { display: block; border-radius: 6px; }
 .viz-bar-link:hover .viz-bar-label span { text-decoration: underline; }
-@media (max-width: 760px) { .viz-bar-link { min-height: 44px; } }
+@media (max-width: 760px), (max-width: 960px) and (max-height: 480px) { .viz-bar-link { min-height: 44px; } }
 
 /* Card 503 (A12): ação destrutiva no fim do menu, separada. */
 .dropdown-actions-menu button.menu-danger { margin-top: 6px; border-top: 1px solid var(--line2); border-radius: 0 0 6px 6px; color: #ffa1aa; }
@@ -561,5 +561,5 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 /* Card 503 (A24): em tela estreita o seletor vai para baixo do título do cartão. */
 @media (max-width: 1024px) { .viz-card-head { flex-wrap: wrap; } .viz-card-action { flex-basis: 100%; margin-left: 0; } }
 
-/* Card 503 (A28): alvos de 44 px no painel só no celular. */
-@media (max-width: 760px) { .viz-segment { display: flex; } .viz-segment button { flex: 1; min-height: 44px; } .admin-navigation .admin-nav a { min-height: 44px; } }
+/* Card 503 (A28) / Card 576: alvos de 44 px no painel só no celular (em pé e deitado). */
+@media (max-width: 760px), (max-width: 960px) and (max-height: 480px) { .viz-segment { display: flex; } .viz-segment button { flex: 1; min-height: 44px; } .admin-navigation .admin-nav a { min-height: 44px; } }

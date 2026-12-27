@@ -114,7 +114,6 @@
 }
 
 .root :global(.table td:nth-child(2)) {
-  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -128,8 +127,9 @@
   }
 }
 
-/* Card 467: nas tabelas de revisão, códigos, valores e cabeçalhos não quebram no meio. */
-@media (min-width: 900px) {
+/* Card 467 / Card 576 (R4): em modo tabela (> 1100px, fora de tabletCards), códigos, valores e cabeçalhos não quebram no meio. */
+@media (min-width: 1101px) {
+  .root :global(.table td:nth-child(2)) { white-space: nowrap; }
   .reviewTable :global(.table th),
   .reviewTable :global(.table td) { padding-left: 6px; padding-right: 6px; }
   .reviewTable :global(.table th) { white-space: nowrap; letter-spacing: 0; }

@@ -90,6 +90,17 @@ const EVENTS: Record<string, string> = {
 
 export const CHANNEL_LABEL: Record<string, string> = { email: 'E-mail', in_app: 'Aviso no site' };
 export const DELIVERY_STATUS: Record<string, string> = { pending: 'Pendente', sending: 'Enviando', sent: 'Enviada', failed: 'Falhou', skipped: 'Não enviada' };
+export const ADAPTER_METHOD: Record<string, string> = {
+  remote_play_native: 'Remote Play nativo',
+  remote_play_direct: 'Remote Play direto',
+  remote_play_chiaki: 'Remote Play (Chiaki)',
+  hdmi_capture: 'Placa de captura HDMI',
+  native_remote_play: 'GameBridge Native',
+  simulated: 'Simulador',
+  unconfigured: 'Não configurado',
+  chiaki: 'Remote Play (Chiaki)',
+};
+export const adapterMethodLabel = (code: string | null | undefined) => (code ? ADAPTER_METHOD[code] ?? code : '—');
 export const eventLabel = (code: string) => EVENTS[code] ?? code;
 export const auditAction = (code: string) => AUDIT_ACTIONS[code] ?? code;
 export const auditTable = (name: string) => AUDIT_TABLES[name] ?? name;
