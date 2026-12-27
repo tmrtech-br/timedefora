@@ -16,15 +16,22 @@ a.tip:hover { border-color: var(--purple); }
 .arrow { margin-left: auto; flex-shrink: 0; color: var(--purple); }
 .body .check { margin-block: 4px; color: var(--muted); }
 .body h2.title:focus { outline: none; box-shadow: none; }
-.actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; width: 100%; }
+.step { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
+.tester { width: 100%; min-width: 0; }
+.actions { display: grid; grid-template-columns: 1fr 1fr 1.4fr; gap: 12px; width: 100%; }
+.actions.last { grid-template-columns: 1fr 1.4fr; }
 .actions button { justify-content: center; }
+/* Card 565: o teste dos botões é comprido; Pular e Próximo ficam à vista em qualquer tela. */
+.actions.pinned { position: sticky; bottom: -24px; z-index: 1; margin-bottom: -10px; padding-block: 10px; background: var(--panel); }
 @media (max-width: 700px) {
   .dialog:global(.modal-shell) { padding: 18px; }
+  .actions.pinned { bottom: -18px; }
   .layout { grid-template-columns: minmax(0, 1fr); }
   .art { display: none; }
   .body h2.title { font-size: 21px; }
   .tip { gap: 10px; padding: 10px 12px; }
-  .actions { grid-template-columns: minmax(0, 1fr); }
+  .actions { grid-template-columns: 1fr 1fr; }
+  .actions:not(.last) :global(.btn.primary) { grid-column: 1 / -1; }
 }
 /* 44 px de toque só no celular, em pé ou deitado. */
 @media (max-width: 700px), (max-height: 500px) {
