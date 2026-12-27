@@ -659,6 +659,99 @@ def _extract_release_date(raw: dict) -> str | None:
     return candidates[0][2].isoformat()
 
 
+_GENRE_TRANSLATIONS_RAW: dict[str, str] = {
+    # 23 gêneros oficiais do IGDB v4
+    'Adventure': 'Aventura',
+    'Arcade': 'Arcade',
+    'Card & Board Game': 'Cartas e Tabuleiro',
+    'Fighting': 'Luta',
+    "Hack and slash/Beat 'em up": 'Hack and Slash / Beat em up',
+    'Indie': 'Indie',
+    'MOBA': 'MOBA',
+    'Music': 'Música',
+    'Pinball': 'Pinball',
+    'Platform': 'Plataforma',
+    'Point-and-click': 'Apontar e Clicar',
+    'Puzzle': 'Quebra-cabeça',
+    'Quiz/Trivia': 'Quiz e Trivia',
+    'Racing': 'Corrida',
+    'Real Time Strategy (RTS)': 'Estratégia em Tempo Real (RTS)',
+    'Role-playing (RPG)': 'RPG',
+    'Shooter': 'Tiro',
+    'Simulator': 'Simulação',
+    'Sport': 'Esportes',
+    'Strategy': 'Estratégia',
+    'Tactical': 'Tático',
+    'Turn-based strategy (TBS)': 'Estratégia por Turnos',
+    'Visual Novel': 'Visual Novel',
+    # Enums da Sony PlayStation Store (chihiro) e variações comuns em inglês
+    'ACTION': 'Ação',
+    'ACTION-ADVENTURE': 'Ação e Aventura',
+    'ACTION_ADVENTURE': 'Ação e Aventura',
+    'Action Adventure': 'Ação e Aventura',
+    'ROLE_PLAYING_GAMES': 'RPG',
+    'Role-Playing': 'RPG',
+    'Role Playing': 'RPG',
+    'Role-Playing Games': 'RPG',
+    'First-Person Shooter': 'Tiro',
+    'Third-Person Shooter': 'Tiro',
+    'FIRST_PERSON_SHOOTER': 'Tiro',
+    'THIRD_PERSON_SHOOTER': 'Tiro',
+    'SPORTS': 'Esportes',
+    'DRIVING/RACING': 'Corrida',
+    'DRIVING_RACING': 'Corrida',
+    'Driving': 'Corrida',
+    'HORROR': 'Terror',
+    'SURVIVAL': 'Sobrevivência',
+    'SURVIVAL_HORROR': 'Terror de Sobrevivência',
+    'Survival Horror': 'Terror de Sobrevivência',
+    'SIMULATION': 'Simulação',
+    'PLATFORMER': 'Plataforma',
+    'FAMILY': 'Família',
+    'MUSIC/RHYTHM': 'Música e Ritmo',
+    'MUSIC_RHYTHM': 'Música e Ritmo',
+    'Rhythm': 'Música e Ritmo',
+    'PARTY': 'Festa',
+    'CASUAL': 'Casual',
+    'FITNESS': 'Fitness',
+    'QUIZ': 'Quiz e Trivia',
+    'Trivia': 'Quiz e Trivia',
+    'EDUCATIONAL': 'Educativo',
+    'BOARD_GAMES': 'Jogos de Tabuleiro',
+    'Board Game': 'Jogos de Tabuleiro',
+    'CARD_GAMES': 'Jogos de Cartas',
+    'Card Game': 'Jogos de Cartas',
+    'BRAIN_TRAINING': 'Treino Cerebral',
+    'OPEN_WORLD': 'Mundo Aberto',
+    'Open World': 'Mundo Aberto',
+    'STEALTH': 'Furtividade',
+    'SANDBOX': 'Sandbox',
+    'BATTLE_ROYALE': 'Battle Royale',
+    'Battle Royale': 'Battle Royale',
+    'ADULT': 'Adulto',
+    'UNIQUE': 'Único',
+}
+
+
+def _genre_lookup_key(text: str) -> str:
+    normalized = fold(text).replace('’', "'").replace('‘', "'").replace('_', ' ')
+    normalized = re.sub(r'\s*/\s*', '/', normalized)
+    return ' '.join(normalized.split())
+
+
+GENRE_TRANSLATIONS_PT_BR: dict[str, str] = {
+    _genre_lookup_key(src): dst for src, dst in _GENRE_TRANSLATIONS_RAW.items()
+}
+
+
+def translate_genre_pt_br(name: str) -> str:
+    """Traduz gênero conhecido (IGDB/Sony Store) para pt-BR; mantém o valor original se desconhecido."""
+    clean = ' '.join(str(name or '').split())
+    if not clean:
+        return ''
+    return GENRE_TRANSLATIONS_PT_BR.get(_genre_lookup_key(clean), clean)
+
+
 def _extract_genres(raw: dict) -> list[str]:
     genres = raw.get('genres')
     if not isinstance(genres, list):
@@ -668,15 +761,15 @@ def _extract_genres(raw: dict) -> list[str]:
     total_len = 0
     for item in genres:
         name = item.get('name') if isinstance(item, dict) else (item if isinstance(item, str) else '')
-        clean = ' '.join(str(name or '').split())
-        key = fold(clean)
-        if not clean or not key or key in seen:
+        translated = translate_genre_pt_br(name)
+        key = fold(translated)
+        if not translated or not key or key in seen:
             continue
-        added_len = len(clean) + (2 if picked else 0)
+        added_len = len(translated) + (2 if picked else 0)
         if total_len + added_len > 200:
             continue
         seen.add(key)
-        picked.append(clean)
+        picked.append(translated)
         total_len += added_len
     return picked
 
@@ -744,6 +837,7 @@ def _translate_text_pt_br(text: str, *, request=None, timeout: float = TRANSLATE
     clean = (text or '').strip()
     if not clean:
         return ''
+    eff_timeout = max(0.5, min(float(timeout), float(TRANSLATE_TIMEOUT)))
     url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=pt&dt=t'
     headers = {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'Accept': 'application/json'}
     payload = urlencode({'q': clean}).encode('utf-8')
@@ -753,19 +847,23 @@ def _translate_text_pt_br(text: str, *, request=None, timeout: float = TRANSLATE
         elif _request is not _DEFAULT_REQUEST:
             status, body, _ = _request('POST', url, headers, payload)
         else:
-            status, body, _ = _http_call('POST', url, headers, payload, timeout=timeout)
+            status, body, _ = _http_call('POST', url, headers, payload, timeout=eff_timeout)
     except Exception as exc:
         log.warning('description_translate_failed motivo=%s', type(exc).__name__)
         return None
-    if not 200 <= status < 300 or not isinstance(body, list) or not body or not isinstance(body[0], list):
-        log.warning('description_translate_failed motivo=http_%d', status)
+    if not isinstance(status, int) or not 200 <= status < 300 or not isinstance(body, list) or not body or not isinstance(body[0], list):
+        log.warning('description_translate_failed motivo=http_%s', status if isinstance(status, int) else 'invalid')
         return None
     parts = [seg[0] for seg in body[0] if isinstance(seg, list) and seg and isinstance(seg[0], str)]
     joined = ''.join(parts).strip()
     if not joined:
+        log.warning('description_translate_failed motivo=empty_body')
         return None
     paragraphs = [' '.join(line.split()) for line in joined.splitlines() if line.strip()]
-    return '\n\n'.join(paragraphs) if paragraphs else None
+    if not paragraphs:
+        log.warning('description_translate_failed motivo=empty_body')
+        return None
+    return '\n\n'.join(paragraphs)
 
 
 def _ensure_pt_br_descriptions(
@@ -1619,6 +1717,8 @@ def fetch_metadata_by_code(
         if not merged.get('banner_url') and code_info and code_info.get('banner_url'):
             merged['banner_url'] = code_info['banner_url']
             merged['source'] = 'mixed'
+        if not merged.get('genres') and code_info and code_info.get('genres'):
+            merged['genres'] = list(code_info['genres'])
         plats = list(merged.get('platform_codes') or [])
         if clean_plat in ('PS4', 'PS5') and clean_plat not in plats:
             plats.insert(0, clean_plat)

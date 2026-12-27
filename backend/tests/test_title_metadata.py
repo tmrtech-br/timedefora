@@ -251,3 +251,43 @@ def test_owner_title_metadata_and_translation_fallback(monkeypatch):
     assert b_fb['description_language'] == 'en'
     assert b_fb['description_translation_failed'] is True
     assert b_fb['description_notice']
+
+
+def test_title_metadata_translates_english_igdb_genres_for_admin_and_owner(monkeypatch):
+    from test_owner import _owner
+    adm, _ = admin_api('meta_admin_genres', role='admin')
+    owner_cli, _ = _owner('meta_owner_genres')
+    monkeypatch.setenv('IGDB_CLIENT_ID', 'test-client-id')
+    monkeypatch.setenv('IGDB_CLIENT_SECRET', 'test-client-secret')
+    monkeypatch.setenv('TITLE_DESCRIPTION_TRANSLATION_ENABLED', 'false')
+
+    def fake_request(method, url, headers, data):
+        if 'oauth2' in url:
+            return 200, {'access_token': 'tok-g', 'expires_in': 3600}, {}
+        if 'api.igdb.com/v4/games' in url:
+            return 200, [{
+                'id': 31000,
+                'name': 'Cyber Odyssey',
+                'slug': 'cyber-odyssey',
+                'summary': 'A futuristic action game.',
+                'platforms': [167],
+                'genres': [
+                    {'name': 'Role-playing (RPG)'},
+                    {'name': 'Shooter'},
+                    {'name': 'Sport'},
+                    {'name': "Hack and slash/Beat 'em up"},
+                    {'name': 'Soulslike'},
+                ],
+            }], {}
+        raise AssertionError(f'URL inesperada: {url}')
+
+    monkeypatch.setattr(catalog, '_request', fake_request)
+    expected = ['RPG', 'Tiro', 'Esportes', 'Hack and Slash / Beat em up', 'Soulslike']
+
+    res_adm = adm.get('/admin/games/title-metadata', params={'title': 'Cyber Odyssey'})
+    assert res_adm.status_code == 200, res_adm.text
+    assert res_adm.json()['genres'] == expected
+
+    res_owner = owner_cli.get('/owner/games/title-metadata', params={'title': 'Cyber Odyssey'})
+    assert res_owner.status_code == 200, res_owner.text
+    assert res_owner.json()['genres'] == expected
