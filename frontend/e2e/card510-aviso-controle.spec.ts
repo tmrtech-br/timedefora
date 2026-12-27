@@ -68,7 +68,7 @@ test('fecha sozinho se o console ficar pronto com o aviso aberto', async ({ page
   await expect(page.getByRole('button', { name: 'Começar a jogar' })).toBeEnabled();
 });
 
-for (const action of ['Voltar', 'Escape', 'Entendi'] as const) {
+for (const action of ['Voltar', 'Escape', 'Pular'] as const) {
   test(`${action} fecha, fica na sala, não inicia a sessão e o aviso volta na próxima visita`, async ({ page }) => {
     const writes = await open(page);
     await expect(notice(page)).toBeVisible();
@@ -82,10 +82,10 @@ for (const action of ['Voltar', 'Escape', 'Entendi'] as const) {
   });
 }
 
-test('"Não mostrar este aviso de novo" com Entendi pula o aviso nas próximas visitas', async ({ page }) => {
+test('"Não mostrar este aviso de novo" com Pular dispensa o aviso nas próximas visitas', async ({ page }) => {
   await open(page);
   await notice(page).getByRole('switch', { name: 'Não mostrar este aviso de novo' }).check();
-  await notice(page).getByRole('button', { name: 'Entendi' }).click();
+  await notice(page).getByRole('button', { name: 'Pular' }).click();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Sala de espera' })).toBeVisible();
   await expect(page.locator('dialog')).toHaveCount(0);
@@ -111,7 +111,7 @@ for (const [width, height] of [[390, 844], [820, 1180], [1440, 900]] as const) {
         await expect(art).toBeVisible();
         expect(await art.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(640);
       }
-      for (const name of ['Voltar', 'Entendi']) {
+      for (const name of ['Voltar', 'Pular', 'Próximo']) {
         const box = (await dialog.getByRole('button', { name }).boundingBox())!;
         // 44 px é o alvo de toque do celular; no computador os botões têm a altura normal do sistema.
         if (width <= 700) expect(box.height).toBeGreaterThanOrEqual(44);
@@ -133,7 +133,7 @@ for (const [width, height] of [[844, 390], [320, 568]] as const) {
     await expect(notice(page).getByRole('heading', { name: TITLE })).toBeInViewport({ ratio: 1 });
     await expect(notice(page).getByText('RECOMENDADO')).toBeInViewport({ ratio: 1 });
     expect(await notice(page).evaluate((el) => el.scrollTop)).toBe(0);
-    for (const name of ['Voltar', 'Entendi']) {
+    for (const name of ['Voltar', 'Pular', 'Próximo']) {
       const button = notice(page).getByRole('button', { name });
       expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await button.scrollIntoViewIfNeeded();
@@ -150,7 +150,7 @@ for (const [width, height] of [[390, 844], [844, 390], [820, 1180]] as const) {
     await page.setViewportSize({ width, height });
     await open(page);
     await expect(notice(page)).toBeVisible();
-    for (const name of ['Voltar', 'Entendi']) await expect(notice(page).getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+    for (const name of ['Voltar', 'Pular', 'Próximo']) await expect(notice(page).getByRole('button', { name })).toBeInViewport({ ratio: 1 });
     await expect(notice(page).getByRole('heading', { name: TITLE })).toBeInViewport({ ratio: 1 });
     const toggle = (await notice(page).getByText('Não mostrar este aviso de novo').locator('xpath=..').boundingBox())!;
     if (width === 820) expect(toggle.height).toBeLessThan(44);   // fora do celular o tamanho não muda
