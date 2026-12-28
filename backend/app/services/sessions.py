@@ -681,8 +681,10 @@ def session_state(user, session_id) -> dict:
             payment = forced_end.returned_payment(conn, s['reservation_id'])
             forced_end_cause = 'chargeback' if payment and payment['status'] == 'charged_back' else 'refund'
     n = timeutil.now()
-    adapter = get_adapter(ref.method)
+    # Console desativado fica sem método de conexão: a sessão continua legível, só sem métricas (card 587).
+    adapter = None
     try:
+        adapter = get_adapter(ref.method)
         metrics = adapter.get_metrics(ref, str(session_id)).to_dict()
     except AdapterError:
         metrics = None
@@ -708,7 +710,7 @@ def session_state(user, session_id) -> dict:
                 'last_reconnect': ({'since': last_outage['started_at'].isoformat(), 'until': last_outage['ended_at'].isoformat(),
                                     'credited_seconds': last_outage['credited_seconds']} if last_outage else None),
                 'recovery_available': recovery_available},
-            'input_device': s['input_device'], 'simulated': adapter.simulated, 'metrics': metrics, 'end_reason': s['end_reason'],
+            'input_device': s['input_device'], 'simulated': adapter.simulated if adapter else s['adapter_method'] == 'simulated', 'metrics': metrics, 'end_reason': s['end_reason'],
             'forced_end_at': forced_end_at.isoformat() if forced_end_at else None, 'forced_end_cause': forced_end_cause,
             # Sessão contínua: a próxima reserva do jogador já foi liberada; a tela entra nela sozinha.
             'continued_by': cont['details'] if cont else None,
