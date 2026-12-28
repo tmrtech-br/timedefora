@@ -22,10 +22,16 @@ async function open(page: Page, url: string) {
 
 test('A10: chamado abre dentro do painel com os dados do cliente', async ({ page }) => {
   await open(page, '/admin/suporte');
-  await page.getByRole('link', { name: ticket.subject }).click();
-  await expect(page).toHaveURL(/\/admin\/suporte\/t1$/);
-  const client = page.getByRole('region', { name: 'Dados do cliente' });
+  await page.getByRole('button', { name: ticket.subject }).click();
+  await expect(page).toHaveURL(/\/admin\/suporte$/);
+  const dialog = page.getByRole('dialog', { name: ticket.subject });
+  const client = dialog.getByRole('region', { name: 'Dados do cliente' });
   await expect(client).toContainText('ma***@teste.local');
+  await expect(dialog.getByLabel('Responder')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Fechar' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto('/admin/suporte/t1');
+  await expect(page.getByRole('region', { name: 'Dados do cliente' })).toContainText('ma***@teste.local');
   await expect(page.getByLabel('Responder')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Voltar aos chamados' })).toHaveAttribute('href', '/admin/suporte');
   await expect(page.getByText('Histórico para auditoria')).toHaveCount(0);

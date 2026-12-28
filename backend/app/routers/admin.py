@@ -23,7 +23,7 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, too_many, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
-from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money
+from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money, scrub_support_money
 from ..core.permissions import money_visible as _money_visible, owner_match_visible as _owner_match_visible
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
@@ -3495,7 +3495,8 @@ def support_tickets(status: str | None = None, q: str = '', p: Principal = Depen
                                         and (%s = '' or strpos(lower(t.subject), lower(%s)) > 0
                                              or strpos(lower(u.username), lower(%s)) > 0 or t.id::text = %s)''' + days,
                       [status or '', status or '', query, query, query, query, *day_params],
-                      't.updated_at desc, t.id', paged, page_size, offset, 200)
+                      't.updated_at desc, t.id', paged, page_size, offset, 200,
+                      (lambda rows: rows) if _money_visible(p) else scrub_support_money)
 
 
 @router.get('/support/tickets/{tid}')
@@ -3505,10 +3506,28 @@ def support_ticket_for_audit(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
         if not t:
             raise not_found('Chamado não encontrado.')
         client = one(conn, 'select full_name, username, email, status, created_at from users where id=%s', (t['user_id'],))
-        if client and not p.has('admin'):  # mesma máscara da lista de usuários
+        from ..core.permissions import is_allowed, route_menu, action_key
+        def may_read(path: str, level: str) -> bool:
+            return p.has(level) and is_allowed(p.permissions, f'level:{level}',
+                None if p.has('superadmin') else route_menu(path), action_key('GET', path))
+        if client and not (p.has('admin') and may_read('/admin/users', 'operator')):
             client['email'] = client['email'][:2] + '***@' + client['email'].split('@')[-1]
             client['full_name'] = client['full_name'].split(' ')[0]
-        return {**jsonable(t), 'client': jsonable(client), 'messages': jsonable(support.ticket_messages(conn, tid)), 'attachments': jsonable(support.ticket_attachments(conn, tid, staff=True))}
+        uid = t['user_id']
+        result = {**jsonable(t), 'client': jsonable(client), 'messages': jsonable(support.ticket_messages(conn, tid)),
+                  'attachments': jsonable(support.ticket_attachments(conn, tid, staff=True))}
+        if may_read('/admin/reservations', 'operator'):
+            result['reservations'] = jsonable(all_(conn, '''select code, status, starts_at, ends_at from reservations
+                                                            where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
+        if may_read('/admin/sessions', 'operator'):
+            result['sessions'] = jsonable(all_(conn, '''select status, contract_starts_at, contract_ends_at, ended_at from game_sessions
+                                                        where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
+        if _money_visible(p) and may_read('/admin/payments', 'admin'):
+            result['payments'] = jsonable(all_(conn, '''select status, amount_cents, currency, created_at from payments
+                                                       where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
+        if not _money_visible(p):
+            result = scrub_support_money(result)
+        return result
 
 
 @router.post('/support/tickets/{tid}/messages', status_code=201)
@@ -3517,7 +3536,8 @@ def reply_to_support_ticket(tid: uuid.UUID, body: SupportMessageIn, p: Principal
         t = one(conn, 'select * from support_tickets where id=%s for update', (tid,))
         if not t:
             raise not_found('Chamado não encontrado.')
-        return jsonable(support.reply(conn, t, p.user_id, body.body, is_staff=True))
+        result = jsonable(support.reply(conn, t, p.user_id, body.body, is_staff=True))
+        return result if _money_visible(p) else scrub_support_money(result)
 
 
 @router.patch('/support/tickets/{tid}')
@@ -3528,7 +3548,8 @@ def patch_ticket(tid: uuid.UUID, body: dict, p: Principal = Depends(OPERATOR)):
             if 'status' in body:
                 closed_at = timeutil.now() if body['status'] == 'closed' else None
                 row = update(conn, 'support_tickets', tid, {'closed_at': closed_at})
-            return jsonable(row)
+            result = jsonable(row)
+            return result if _money_visible(p) else scrub_support_money(result)
         except psycopg.errors.CheckViolation:
             raise unprocessable('validation_error', 'Status ou prioridade inválidos.')
 
@@ -3537,7 +3558,8 @@ def patch_ticket(tid: uuid.UUID, body: dict, p: Principal = Depends(OPERATOR)):
 def support_ai_draft(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
     """MEL-0086 fase 3: rascunho de resposta; a equipe revisa e envia (nada sai sozinho)."""
     from ..services import ai_assist
-    return jsonable(ai_assist.run_draft_ticket(tid, p.user_id))
+    result = jsonable(ai_assist.run_draft_ticket(tid, p.user_id))
+    return result if _money_visible(p) else scrub_support_money(result)
 
 
 @router.post('/owner-reviews/{cid}/ai-review', status_code=201)

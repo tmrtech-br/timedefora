@@ -20,7 +20,7 @@ from ..config import settings
 from .. import turn
 from ..core import security, timeutil
 from ..core.permissions import money_visible
-from ..core.money import scrub_money
+from ..core.money import scrub_money, scrub_support_money
 from ..core.db import all_, audit_event, get_pool, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
@@ -1223,9 +1223,10 @@ class TicketIn(BaseModel):
 @router.get('/support/tickets')
 def my_tickets(p: Principal = Depends(current_user)):
     with tx() as conn:
-        return jsonable(all_(conn, '''select id, subject, category, status, priority, reservation_id, created_at, updated_at
+        result = jsonable(all_(conn, '''select id, subject, category, status, priority, reservation_id, created_at, updated_at
                                       from support_tickets where user_id=%s and hidden_by_user_at is null
                                       order by updated_at desc, id''', (p.user_id,)))
+        return scrub_support_money(result) if p.is_staff and not money_visible(p) else result
 
 
 @router.delete('/support/tickets/{tid}', status_code=204)
@@ -1272,7 +1273,8 @@ def open_ticket(body: TicketIn, p: Principal = Depends(current_user)):
             if terms:
                 audit_event(conn, 'support.owner_terms_read', 'support_tickets', t['id'],
                             details={'policy_id': str(terms['id']), 'version': terms['version']})
-    return jsonable(t)
+    result = jsonable(t)
+    return scrub_support_money(result) if p.is_staff and not money_visible(p) else result
 
 
 @router.get('/support/tickets/{tid}')
@@ -1285,7 +1287,8 @@ def ticket(tid: uuid.UUID, p: Principal = Depends(current_user)):
             authorize_staff(p, 'operator', 'GET', '/admin/support/tickets/{tid}', require_mfa=True)
         msgs = support.ticket_messages(conn, tid)
         atts = support.ticket_attachments(conn, tid)
-    return {**jsonable(t), 'messages': jsonable(msgs), 'attachments': jsonable(atts)}
+    result = {**jsonable(t), 'messages': jsonable(msgs), 'attachments': jsonable(atts)}
+    return scrub_support_money(result) if p.is_staff and not money_visible(p) else result
 
 
 def _validate_ticket_for_attachment(conn, tid: uuid.UUID, message_id: uuid.UUID | None, p: Principal, *, lock: bool = False) -> None:
@@ -1377,7 +1380,8 @@ def reply(tid: uuid.UUID, body: SupportMessageIn, p: Principal = Depends(current
             raise not_found('Chamado não encontrado.')
         if str(t['user_id']) != p.user_id:
             authorize_staff(p, 'operator', 'POST', '/admin/support/tickets/{tid}/messages', require_mfa=True)
-        return jsonable(support.reply(conn, t, p.user_id, body.body, is_staff=p.is_staff and str(t['user_id']) != p.user_id))
+        result = jsonable(support.reply(conn, t, p.user_id, body.body, is_staff=p.is_staff and str(t['user_id']) != p.user_id))
+        return scrub_support_money(result) if p.is_staff and not money_visible(p) else result
 
 
 # ----------------------------------------------------------------- ConsoleAgent

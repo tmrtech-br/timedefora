@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useReveal } from '@/lib/useScrollTo';
 import TicketStatus from './TicketStatus';
+import AdminTicket from './AdminTicket';
 import AdminHeader, { ExportButtons } from './AdminHeader';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { toast } from '@/components/Toaster';
@@ -374,6 +375,7 @@ export function Notifications() {
 }
 
 export function Support() {
+  const [opened, setOpened] = useState<{ id: string; subject: string; hidden: boolean } | null>(null);
   const [status, setStatus] = useState('open');
   const [query, setQuery] = useState('');
   const [from, setFrom] = useState('');
@@ -392,11 +394,12 @@ export function Support() {
         <DateFilter label="Atualizado até" value={to} min={from || undefined} onChange={setTo} />
       </FilterBar>
       <section className="card"><h2>Chamados de suporte</h2><DataTable limit={PAGE_SIZE} rows={list.rows} error={list.error?.message} cols={[['Assunto', (r) => (
-        <div><a className="link-purple" href={`/admin/suporte/${r.id}${r.hidden_by_user_at ? '?auditoria=1' : ''}`}>{String(r.subject)}</a>
+        <div><button type="button" className="link-purple" onClick={() => setOpened({ id: String(r.id), subject: String(r.subject), hidden: Boolean(r.hidden_by_user_at) })}>{String(r.subject)}</button>
           {Boolean(r.hidden_by_user_at) && <div className="small muted">Removido da lista pelo usuário em {dateTime(String(r.hidden_by_user_at))}</div>}</div>
       )], ['Usuário', (r) => String(r.username)], ['Categoria', (r) => TICKET_CATEGORY[String(r.category)] ?? 'Outra'],
         ['Prioridade', (r) => <span className={`pill ${PRIORITY_TONE[String(r.priority)] ?? ''}`}>{TICKET_PRIORITY[String(r.priority)] ?? '—'}</span>], ['Atualizado', (r) => dateTime(String(r.updated_at))],
         ['Status', (r) => <TicketStatus id={String(r.id)} subject={String(r.subject)} status={String(r.status)} run={run} onSaved={list.reload} />]]} /><Pager list={list} /></section>
+      {opened && <Modal title={opened.subject} onClose={() => { setOpened(null); list.reload(); }}><AdminTicket key={opened.id} id={opened.id} hidden={opened.hidden} inDialog /></Modal>}
     </div>
   );
 }
