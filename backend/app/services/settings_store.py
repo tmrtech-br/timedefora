@@ -73,11 +73,11 @@ DEFAULTS = {
     'spectator_max_per_console': 1,          # padrão 1; aceita de 1 a 50 (acima de 10 sem capacidade validada)
     'support_tickets_enabled': True,          # abertura de novos chamados (mensagens em chamados abertos continuam)
     'share_button_enabled': False,            # botão Share do controle (compartilhar/transmitir pela conta do console)
-    'card_payments_enabled': False,
+    'card_payments_enabled': False,            # pagamento com cartão (desligado: só Pix, estorno sem custo)
     'mp_account_money_enabled': False,        # saldo do Mercado Pago no checkout Pix
     'payments_live': False,
     'payments_real_since': '',
-    'payout_provider': 'manual',              # envio do repasse ao proprietário ('manual' = equipe paga e marca como pago)           # pagamento com cartão (desligado: só Pix, estorno sem custo)
+    'payout_provider': 'manual',              # envio do repasse ao proprietário ('manual' = equipe paga e marca como pago)
     # ---- Energia do console (ver services/console_power.py). Valem junto com o cadastro de cada console.
     'console_standby_enabled': True,          # hibernar ao fim da sessão e quando o console ficar ocioso
     'keep_awake_for_next_enabled': True,      # não hibernar se houver reserva começando em breve (keep_awake_minutes do console)
@@ -147,8 +147,9 @@ def settings_generation() -> int:
 def invalidate_settings_snapshots() -> None:
     """Invalidate process-local in-flight read snapshots after a committed save.
 
-    Only an epoch is global, never settings data. Other processes start each read
-    operation afresh; there is no shared persistent cache to invalidate there.
+    Only an epoch is global, never settings data. In other processes, request snapshots
+    start each read operation afresh, and worker-thread caches (use_worker_settings_cache)
+    see the save after at most their TTL.
     """
     global _generation
     with _generation_lock:

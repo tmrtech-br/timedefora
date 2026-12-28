@@ -90,7 +90,7 @@ test('vínculo identifica o TOTP local e oferece retorno sem guardar credenciais
     '@/components/DeviceArt': {}, '@/components/ui': {},
     '@/lib/api': { ApiError }, '@/components/Toaster': { toast() {} }, './PsAppLinkWizard.module.css': {},
     '@/components/owner/OwnerActionRecovery': {},
-    '@/components/LinkVideoGuide': { default: () => null },
+    '@/components/LinkVideoGuide': { default: () => null }, '@/components/useKeepOpen': {},
     '@/components/busy/Busy': { BusyOverlay: () => null },
   });
   for (const code of ['mfa_setup_required', 'mfa_required']) {
@@ -110,7 +110,7 @@ test('card 395: vínculo usa toast e explica erros conhecidos', () => {
     '@/components/DeviceArt': {}, '@/components/ui': {},
     '@/lib/api': { ApiError }, '@/components/Toaster': { toast() {} }, './PsAppLinkWizard.module.css': {},
     '@/components/owner/OwnerActionRecovery': {},
-    '@/components/LinkVideoGuide': { default: () => null },
+    '@/components/LinkVideoGuide': { default: () => null }, '@/components/useKeepOpen': {},
     '@/components/busy/Busy': { BusyOverlay: () => null },
   });
   for (const code of ['psn_operation_pending', 'account_disabled', 'app_link_version', 'auth_required', 'forbidden']) {
