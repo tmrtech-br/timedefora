@@ -49,6 +49,60 @@ PAYABLE_SETTLEMENT = f'(({REAL_PAYABLE_SETTLEMENT}) or {COUPON_FUNDED_SETTLEMENT
 CANCELLABLE_SETTLEMENT = f'(({LIVE_ORIGIN_SETTLEMENT}) or {COUPON_FUNDED_SETTLEMENT})'
 
 
+# Card 584: repasse de TESTE. Percorre liberar -> marcar pago -> comprovante -> aviso, sem Pix.
+# Exige as três condições, todas do ambiente do processo: TEST_PAYOUTS_ENABLED=1, APP_ENV diferente de
+# production e o ID (proprietário ou streamer) em TEST_PAYOUT_IDS. Desligado, o SQL fica igual ao de sempre.
+TEST_PROOF_URL = 'https://exemplo.invalid/comprovante-de-teste'
+TEST_LABEL = 'TESTE, sem dinheiro real'
+
+
+def _test_ids() -> tuple[str, ...]:
+    if not settings.test_payouts_enabled or settings.is_production:
+        return ()
+    return settings.test_payout_ids
+
+
+def test_allowed(subject_id) -> bool:
+    return str(subject_id) in _test_ids()
+
+
+def _listed() -> str:
+    return ','.join(f"'{i}'" for i in _test_ids())   # só UUIDs canônicos, validados na configuração
+
+
+def with_test(sql: str, column: str = 'st.owner_user_id') -> str:
+    """Acrescenta a `sql` as origens SÓ de teste dos IDs liberados."""
+    return f'(({sql}) or ({TEST_ONLY_SETTLEMENT} and {column} in ({_listed()})))' if _test_ids() else sql
+
+
+APPROVED_PAYMENT = """exists (select 1 from payments pa where pa.reservation_id=st.reservation_id
+    and not pa.is_duplicate and pa.status='approved')"""
+
+
+def with_test_payable(sql: str, column: str = 'st.owner_user_id') -> str:
+    """Como `with_test`, para os caminhos que agendam ou marcam como pago: estornado ou contestado não entra."""
+    if not _test_ids():
+        return sql
+    return f'(({sql}) or ({TEST_ONLY_SETTLEMENT} and {APPROVED_PAYMENT} and {column} in ({_listed()})))'
+
+
+def test_rows(column: str) -> str:
+    """Condição SQL: a linha é de teste e o dono dela está liberado agora."""
+    return f'({TEST_ONLY_SETTLEMENT} and {column} in ({_listed()}))' if _test_ids() else 'false'
+
+
+def hidden_test(column: str = 'st.owner_user_id') -> str:
+    """O que continua fora dos saldos e do portal: origem só de teste de quem não está liberado."""
+    return f'({TEST_ONLY_SETTLEMENT} and {column} not in ({_listed()}))' if _test_ids() else TEST_ONLY_SETTLEMENT
+
+
+def is_test_payout(conn, settlement_id, owner_user_id) -> bool:
+    if not test_allowed(owner_user_id):
+        return False
+    return conn.execute(f'select 1 from owner_settlements st where st.id=%s and {TEST_ONLY_SETTLEMENT}',
+                        (settlement_id,)).fetchone() is not None
+
+
 class ManualProvider:
     """Sem API de envio: a equipe paga pelo banco e confirma no admin."""
     name = 'manual'
@@ -94,6 +148,20 @@ def has_pix_key(conn, owner_user_id) -> bool:
                         (owner_user_id,)).fetchone() is not None
 
 
+def streamer_test_receipts(conn, user_id) -> list[dict]:
+    """Repasses de TESTE do streamer ligado a esta conta, para aparecerem no portal. Vazio fora do ambiente de teste."""
+    if not test_allowed(user_id):  # a conta que vê também precisa estar na lista
+        return []
+    return conn.execute(f'''
+        select sp.id, sp.amount_cents, 'paid' status, sp.destination_masked, sp.created_at scheduled_for,
+               sp.created_at paid_at, sp.proof_url, null::int owner_share_bps, null::int base_cents,
+               'Comissão de streamer' game, true is_test
+        from streamer_payouts sp join streamers sm on sm.id=sp.streamer_id
+        where sm.owner_user_id=%s and sm.id in ({_listed()})
+          and exists (select 1 from streamer_commissions st where st.payout_id=sp.id and {TEST_ONLY_SETTLEMENT})
+        order by sp.created_at desc limit 100''', (user_id,)).fetchall()
+
+
 def schedule_due(conn, n=None) -> int:
     """Cria o repasse das apurações liberadas cujo atraso já passou (uma vez por apuração)."""
     n = n or timeutil.now()
@@ -101,7 +169,7 @@ def schedule_due(conn, n=None) -> int:
         select st.id, st.owner_user_id, st.owner_cents, s.ended_at from owner_settlements st
         join game_sessions s on s.id=st.session_id
         where st.status='eligible' and st.owner_cents > 0 and s.ended_at <= %s
-          and {PAYABLE_SETTLEMENT}
+          and {with_test_payable(PAYABLE_SETTLEMENT)}
           and not exists (select 1 from owner_payouts p where p.settlement_id=st.id)
         for update of st skip locked''', (n - PAYOUT_DELAY,)).fetchall()
     for st in rows:
@@ -109,7 +177,9 @@ def schedule_due(conn, n=None) -> int:
         insert(conn, 'owner_payouts', {
             'settlement_id': st['id'], 'owner_user_id': st['owner_user_id'], 'amount_cents': st['owner_cents'],
             'destination_kind': d['kind'] if d else None, 'destination_masked': d['masked'] if d else None,
-            'status': 'scheduled' if d else 'waiting_destination', 'scheduled_for': n, 'provider': provider(conn).name})
+            'status': 'scheduled' if d else 'waiting_destination', 'scheduled_for': n,
+            # Repasse de teste nunca vai a um provedor que envie dinheiro.
+            'provider': 'manual' if is_test_payout(conn, st['id'], st['owner_user_id']) else provider(conn).name})
     return len(rows)
 
 
@@ -126,7 +196,7 @@ def cancel_stale(conn, n=None, *, settlement_id=None) -> int:
         from owner_settlements st
         where st.id=p.settlement_id and (%s::uuid is null or st.id=%s)
           and p.status in ('scheduled','waiting_destination','awaiting_manual','failed')
-          and (st.status<>'eligible' or st.owner_cents<=0) and {CANCELLABLE_SETTLEMENT}
+          and (st.status<>'eligible' or st.owner_cents<=0) and {with_test(CANCELLABLE_SETTLEMENT)}
         returning p.id, p.amount_cents, p.settlement_id""", (n, settlement_id, settlement_id)).fetchall()
     for r in cancelled:
         audit_event(conn, 'owner.payout_cancelled', 'owner_payouts', r['id'],
@@ -143,7 +213,7 @@ def cancel_stale(conn, n=None, *, settlement_id=None) -> int:
         where st.id=p.settlement_id and (%s::uuid is null or st.id=%s)
           and st.status='eligible' and st.owner_cents>0
           and p.status in ('scheduled','waiting_destination','awaiting_manual','failed','cancelled')
-          and (p.amount_cents<>st.owner_cents or p.status='cancelled') and {FUNDED_SETTLEMENT}
+          and (p.amount_cents<>st.owner_cents or p.status='cancelled') and {with_test(FUNDED_SETTLEMENT)}
         returning p.id, p.amount_cents, p.status""", (n, n, settlement_id, settlement_id)).fetchall()
     for r in adjusted:
         audit_event(conn, 'owner.payout_adjusted', 'owner_payouts', r['id'],
@@ -162,11 +232,11 @@ def dispatch(conn, n=None) -> int:
     # Proprietário cadastrou o destino depois: o repasse volta para a fila de envio.
     conn.execute(f'''update owner_payouts p set status='scheduled', destination_kind=d.kind, destination_masked=d.masked, updated_at=%s
                     from owner_payout_destinations d, owner_settlements st where d.user_id=p.owner_user_id
-                    and st.id=p.settlement_id and p.status='waiting_destination' and {FUNDED_SETTLEMENT}''', (n,))
+                    and st.id=p.settlement_id and p.status='waiting_destination' and {with_test(FUNDED_SETTLEMENT)}''', (n,))
     rows = conn.execute(f"""select p.* from owner_payouts p
         join owner_settlements st on st.id=p.settlement_id
         join game_sessions s on s.id=st.session_id
-        where p.status='scheduled' and p.scheduled_for <= %s and s.ended_at <= %s and {PAYABLE_SETTLEMENT}
+        where p.status='scheduled' and p.scheduled_for <= %s and s.ended_at <= %s and {with_test_payable(PAYABLE_SETTLEMENT)}
         for update of p skip locked""", (n, n - PAYOUT_DELAY)).fetchall()
     prov = provider(conn)
     for p in rows:
@@ -178,14 +248,15 @@ def dispatch(conn, n=None) -> int:
             cancel_stale(conn, n, settlement_id=p['settlement_id'])
             continue
         d = destination(conn, p['owner_user_id'])
+        sender = PROVIDERS['manual'] if is_test_payout(conn, p['settlement_id'], p['owner_user_id']) else prov
         try:
-            status, ref = prov.send(p, d)
+            status, ref = sender.send(p, d)
         except Exception as e:  # provedor fora do ar: tenta de novo no próximo ciclo
             conn.execute('''update owner_payouts set attempts=attempts+1, last_error=%s, status=case when attempts >= 5 then 'failed' else status end,
                             updated_at=%s where id=%s''', (str(e)[:300], n, p['id']))
             continue
         conn.execute('update owner_payouts set status=%s, provider=%s, provider_ref=%s, attempts=attempts+1, updated_at=%s where id=%s',
-                     (status, prov.name, ref, n, p['id']))
+                     (status, sender.name, ref, n, p['id']))
         if status == 'paid':
             _settle(conn, p, n, None)
     return len(rows)
@@ -198,8 +269,11 @@ def _settle(conn, p: dict, n, by_user) -> None:
                            from owner_settlements st join reservations r on r.id=st.reservation_id
                            join games g on g.id=r.game_id left join consoles c on c.id=r.console_id where st.id=%s''',
                         (p['settlement_id'],)).fetchone()
-    variables = {'valor': timeutil.money(p['amount_cents']), 'destino': p['destination_masked'] or 'sua conta',
-                 'jogo': sale['title'] if sale else ''}
+    test = is_test_payout(conn, p['settlement_id'], p['owner_user_id'])
+    variables = {'valor': timeutil.money(p['amount_cents']) + (f' ({TEST_LABEL})' if test else ''),
+                 'destino': p['destination_masked'] or 'sua conta', 'jogo': sale['title'] if sale else ''}
+    if test:
+        variables['marca_teste'] = TEST_LABEL  # marca o assunto e o texto inteiro
     if sale and get_settings(conn).get('owner_sale_email_enabled', True):
         # E-mail completo da venda concluída (valor, sessão e confirmação do envio); o aviso curto fica só no site.
         notifications.notify(conn, str(p['owner_user_id']), 'owner_sale_completed', {
@@ -225,7 +299,7 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
     if p['status'] == 'cancelled':
         raise conflict('payout_cancelled', 'Este repasse foi cancelado porque a apuração mudou.')
     ready = conn.execute(f'''select 1 from owner_settlements st join game_sessions s on s.id=st.session_id
-                            where st.id=%s and s.ended_at <= %s and {PAYABLE_SETTLEMENT}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY)).fetchone()
+                            where st.id=%s and s.ended_at <= %s and {with_test_payable(PAYABLE_SETTLEMENT)}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY)).fetchone()
     if not ready:
         raise conflict('payout_unavailable', 'Repasse indisponível: confira a origem do pagamento e o prazo de 24 horas.')
     st = conn.execute('select status, owner_cents from owner_settlements where id=%s for update', (p['settlement_id'],)).fetchone()
@@ -233,8 +307,12 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
         # Não paga um valor desatualizado; o próximo ciclo do worker cancela o repasse e gera o novo, se couber.
         raise conflict('settlement_changed', 'A apuração mudou depois do agendamento (estorno, incidente ou valor). Atualize a lista.')
     n = timeutil.now()
+    test = is_test_payout(conn, p['settlement_id'], p['owner_user_id'])
+    if test:
+        proof_url = proof_url or TEST_PROOF_URL
     conn.execute('update owner_payouts set proof_url=%s, notes=%s where id=%s', (proof_url, notes, p['id']))
     _settle(conn, p, n, by_user)
+    # Mesma ação (mesma retenção financeira); o teste fica marcado nos detalhes.
     audit_event(conn, 'owner.payout_paid', 'owner_payouts', p['id'], reason=notes,
-                details={'amount_cents': p['amount_cents'], 'proof_url': proof_url})
+                details={'amount_cents': p['amount_cents'], 'proof_url': proof_url, **({'test': True} if test else {})})
     return {**p, 'status': 'paid'}

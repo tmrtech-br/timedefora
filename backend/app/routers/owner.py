@@ -20,6 +20,7 @@ from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
 from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_cleanup, psapp_flow, psapp_inventory, psn_link_gates, profile_policy
 from ..services import catalog as catalog_service
+from ..services import owner_payouts
 from ..services.owner_payouts import TEST_ONLY_SETTLEMENT
 from ..services.owner_settlements import owner_status_message
 from ..services.consoles import console_ref, retire_console
@@ -878,12 +879,17 @@ def save_payout_destination(body: PayoutIn, p: Principal = Depends(enrolled_owne
 @router.get('/payouts')
 def my_payouts(p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
-        return jsonable(all_(conn, f'''
+        rows = all_(conn, f'''
             select po.id, po.amount_cents, po.status, po.destination_masked, po.scheduled_for, po.paid_at, po.proof_url,
-                   st.owner_share_bps, st.base_cents, g.title game
+                   st.owner_share_bps, st.base_cents, g.title game, {TEST_ONLY_SETTLEMENT} is_test
             from owner_payouts po join owner_settlements st on st.id=po.settlement_id
             join reservations r on r.id=st.reservation_id join games g on g.id=r.game_id
-            where po.owner_user_id=%s and st.status<>'rejected' and not {TEST_ONLY_SETTLEMENT} order by po.created_at desc limit 100''', (p.user_id,)))
+            where po.owner_user_id=%s and st.status<>'rejected' and not {owner_payouts.hidden_test('po.owner_user_id')}
+            order by po.created_at desc limit 100''', (p.user_id,))
+        receipts = owner_payouts.streamer_test_receipts(conn, p.user_id)
+        if receipts:  # junta por data para o recibo de teste não cair no fim da lista
+            rows = sorted(rows + receipts, key=lambda r: r['scheduled_for'], reverse=True)
+        return jsonable(rows)
 
 
 # ------------------------------------------------------------------ validação pela equipe

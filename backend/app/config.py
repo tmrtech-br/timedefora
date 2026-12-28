@@ -3,6 +3,7 @@ import ipaddress
 import logging
 import os
 import math
+import uuid
 from dataclasses import dataclass, field
 
 log = logging.getLogger(__name__)
@@ -23,6 +24,19 @@ def _non_negative_int(name: str, default: int) -> int:
         pass
     log.warning('%s inválido; usando padrão.', name)
     return default
+
+
+def _uuid_list(name: str) -> tuple[str, ...]:
+    """UUIDs separados por vírgula, na forma canônica; item inválido é ignorado sem ecoar o conteúdo."""
+    out = []
+    for part in os.getenv(name, '').split(','):
+        if not part.strip():
+            continue
+        try:
+            out.append(str(uuid.UUID(part.strip())))
+        except ValueError:
+            log.warning('%s tem item inválido; ignorado.', name)
+    return tuple(out)
 
 
 def _positive_float(name: str, default: str) -> float:
@@ -143,6 +157,11 @@ class Settings:
     audit_retention_enabled: bool = field(default_factory=lambda: _bool('AUDIT_RETENTION_ENABLED', False))
     # Permite vender jogos is_demo sem licença comercial (somente desenvolvimento)
     allow_demo_sales: bool = field(default_factory=lambda: _bool('ALLOW_DEMO_SALES', True))
+    # Card 584: repasse de TESTE (sem Pix). Só fora de produção e só para os IDs listados; nunca vem do banco.
+    test_payouts_enabled: bool = field(default_factory=lambda: _bool('TEST_PAYOUTS_ENABLED', False)
+                                      # APP_ENV omitido vira development: exige que o ambiente tenha sido declarado.
+                                      and bool(os.getenv('APP_ENV', '').strip()))
+    test_payout_ids: tuple[str, ...] = field(default_factory=lambda: _uuid_list('TEST_PAYOUT_IDS'))
     require_admin_mfa: bool = field(default_factory=lambda: _bool('REQUIRE_ADMIN_MFA', True))
     # Vídeo do console no navegador (WebRTC): servidores STUN/TURN entregues ao navegador do jogador (JSON no formato
     # RTCIceServer[]). Em produção, inclua um TURN (ex.: coturn) para jogadores/agentes atrás de NAT restritivo.
