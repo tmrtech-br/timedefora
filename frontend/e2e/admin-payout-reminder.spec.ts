@@ -118,6 +118,7 @@ test('"Não mostrar mais hoje" (verde): some no dia; o vermelho aparece; amanhã
   await expect(hideToday(page)).toBeChecked();
   await popup(page).getByRole('button', { name: 'Fechar' }).click();
   await expect(popup(page)).toHaveCount(0);
+  await expect(page.getByText('Aviso verde de repasse silenciado até amanhã. O vermelho continua aparecendo.')).toBeVisible();
   await reloadQuiet();
 
   state.level = 'urgent';   // no mesmo dia: o vermelho não é silenciado
@@ -138,6 +139,31 @@ test('"Não mostrar mais hoje" (verde): some no dia; o vermelho aparece; amanhã
   await page.clock.setFixedTime(new Date('2026-12-29T00:05:00-03:00'));
   await page.reload();
   await expect(popup(page)).toContainText('Há repasse(s) a efetuar');
+});
+
+test('vermelho fechado, depois verde e recarrega: o verde aparece', async ({ page }) => {
+  const state = { level: 'urgent' as 'due' | 'urgent', calls: 0 };
+  await open(page, state, '/admin');
+  await popup(page).getByRole('button', { name: 'Fechar' }).click();
+  state.level = 'due';
+  await page.reload();
+  await expect(popup(page)).toContainText('Há repasse(s) a efetuar');
+});
+
+test('a hora não se separa do número em nenhum dos 4 tamanhos', async ({ page }) => {
+  await open(page, { level: 'urgent', minutes: 8 * 60 + 9, calls: 0 }, '/admin');
+  const deadline = popup(page).locator('[data-deadline]');
+  for (const [width, height] of [[390, 844], [844, 390], [820, 1180], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    await expect(deadline).toHaveText('- faltam 8\u00a0h', { useInnerText: true });
+    // Uma caixa só: o trecho do prazo inteiro fica na mesma linha.
+    expect(await deadline.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+    })).toBe(1);
+    await page.screenshot({ path: `test-results/card585-vermelho-${width}x${height}.png` });
+  }
 });
 
 for (const [name, user] of [

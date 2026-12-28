@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Clock3 } from 'lucide-react';
+import { toast } from '@/components/Toaster';
 import { Modal } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
@@ -24,13 +25,14 @@ export const reminderHiddenKey = (userId: string) => `lp_payout_reminder_hidden_
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 const storedDay = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 
-function title(level: 'due' | 'urgent', left?: number | null) {
-  if (left === undefined || left === null) return TITLES[level];
-  const late = left <= 0;
+// Duas partes: a linha só quebra entre elas. Número e unidade são unidos por espaço não separável.
+function title(level: 'due' | 'urgent', left?: number | null): [string, string] {
+  if (left === undefined || left === null) return [TITLES[level], ''];
   const minutes = Math.max(1, Math.abs(left));
   const amount = minutes < 60 ? minutes : Math.floor(minutes / 60);
-  const span = `${amount} ${minutes < 60 ? 'min' : 'h'}`;
-  return late ? `Repasse atrasado há ${span}` : `${TITLES[level]} - ${amount === 1 ? 'falta' : 'faltam'} ${span}`;
+  const span = `${amount}\u00a0${minutes < 60 ? 'min' : 'h'}`;
+  if (left <= 0) return ['Repasse atrasado', `há ${span}`];
+  return [TITLES[level], `- ${amount === 1 ? 'falta' : 'faltam'} ${span}`];
 }
 
 /** Card 585: popup ao entrar no painel. Só avisa; não paga nem libera nada. */
@@ -77,19 +79,20 @@ export default function PayoutReminder() {
       setHiddenDay(day);
       setDismissed(null);
       setHideToday(false);
+      toast('info', 'Aviso verde de repasse silenciado até amanhã. O vermelho continua aparecendo.');
       return;
     }
     try { sessionStorage.setItem(REMINDER_DISMISSED_KEY, level!); } catch { /* vale só para esta tela */ }
     setDismissed(level!);
   }
 
-  const heading = title(level, data.minutes_left);
+  const [head, deadline] = title(level, data.minutes_left);
   return (
-    <Modal title={heading} onClose={dismiss} allowEscape compact hideTitle className={`${styles.popup} ${styles[level]}`}>
+    <Modal title={deadline ? `${head} ${deadline}` : head} onClose={dismiss} allowEscape compact hideTitle className={`${styles.popup} ${styles[level]}`}>
       <div className={styles.head}>
         <Icon className={styles.icon} size={26} aria-hidden />
         <div className={styles.text}>
-          <h2>{heading}</h2>
+          <h2>{head}{deadline && <> <span className={styles.deadline} data-deadline>{deadline}</span></>}</h2>
           <p>{count} {count === 1 ? 'repasse' : 'repasses'}, {money(cents)} no total.</p>
         </div>
       </div>

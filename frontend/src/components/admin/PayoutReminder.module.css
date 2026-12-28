@@ -8,6 +8,7 @@ dialog.popup:global(.modal-shell) { width: min(440px, calc(100vw - 32px)); }
 .text { display: grid; gap: 4px; min-width: 0; }
 .text h2, .text p { margin: 0; }
 .text h2 { font-size: 19px; }
+.deadline { display: inline-block; white-space: nowrap; }
 .today { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 8px; cursor: pointer; }
 .today input { flex-shrink: 0; width: 20px; height: 20px; margin: 0; }
 .today input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
