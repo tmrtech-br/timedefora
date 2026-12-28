@@ -146,8 +146,8 @@ test.describe('MEL-0056: opção "menu" adaptada à plataforma em LaunchScripts'
 
   test('proprietário: não exibe campo "Como o console está agora?" e envia start="auto"', async ({ page }) => {
     await page.addInitScript(() => {
-      window.localStorage.setItem('timedefora:console-guide:/owner/consoles/o-ps5', '1');
-      window.localStorage.setItem('timedefora:console-guide:/owner/consoles/o-ps4', '1');
+      window.localStorage.setItem('timedefora:console-guide:detect:/owner/consoles/o-ps5', 'g-1::::');
+      window.localStorage.setItem('timedefora:console-guide:detect:/owner/consoles/o-ps4', 'g-1::::');
     });
 
     const ownerConsoles = [

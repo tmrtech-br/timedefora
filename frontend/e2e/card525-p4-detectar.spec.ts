@@ -20,7 +20,7 @@ async function detect(page: Page, unsent = 0) {
   await page.route('**/api/owner/consoles/*/diagnostics', (route) => route.fulfill({ json: { run: null, validation: { validated_at: '2026-12-02T00:00:00Z' } } }));
   await page.route('**/api/owner/consoles/*/launch-scripts', (route) => route.fulfill({ json: { console: { id: CONSOLE, name: 'Console Teste', platform_code: 'PS5' },
     games: [GAME], agent_ready: true, buttons: [], psn_online_id: 'jogador_teste' } }));
-  await page.addInitScript((key) => window.localStorage.setItem(key, '1'), `timedefora:console-guide:/owner/consoles/${CONSOLE}`);
+  await page.addInitScript((key) => window.localStorage.setItem(key, 'g1::::'), `timedefora:console-guide:detect:/owner/consoles/${CONSOLE}`);
   await open(page);
   await expect(page.locator('.launch-opening')).toBeVisible();
   return posted;
