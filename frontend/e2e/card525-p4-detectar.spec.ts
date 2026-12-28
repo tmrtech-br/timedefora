@@ -20,9 +20,15 @@ async function detect(page: Page, unsent = 0) {
   await page.route('**/api/owner/consoles/*/diagnostics', (route) => route.fulfill({ json: { run: null, validation: { validated_at: '2026-12-02T00:00:00Z' } } }));
   await page.route('**/api/owner/consoles/*/launch-scripts', (route) => route.fulfill({ json: { console: { id: CONSOLE, name: 'Console Teste', platform_code: 'PS5' },
     games: [GAME], agent_ready: true, buttons: [], psn_online_id: 'jogador_teste' } }));
-  await page.addInitScript((key) => window.localStorage.setItem(key, 'g1::::'), `timedefora:console-guide:detect:/owner/consoles/${CONSOLE}`);
   await open(page);
   await expect(page.locator('.launch-opening')).toBeVisible();
+  const guideBtn = page.getByRole('button', { name: 'Como deixar o console' });
+  await guideBtn.dispatchEvent('click');
+  const dialog = page.getByRole('dialog', { name: 'Como o console deve ficar' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('switch', { name: /Li e entendi/ }).check();
+  await dialog.getByRole('button', { name: 'Entendi, reconhecer jogos' }).click();
+  await expect(dialog).toBeHidden();
   return posted;
 }
 const send = (page: Page) => page.getByRole('button', { name: /Enviar reconhecimento para aprovação|Enviando/ });

@@ -132,6 +132,9 @@ test('Item 2A: verificação de senha (PsAppLinkWizard e PixDialog) exibe loadin
   await expect(confirmPw).toHaveAttribute('aria-busy', 'true');
   await expect(confirmPw).toBeDisabled();
   await expect(page.getByRole('dialog', { name: 'PlayStation App', exact: true })).toBeVisible();
+  if (SCREENSHOT_DIR && fs.existsSync(SCREENSHOT_DIR)) {
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'card-586-loading-senha.png') });
+  }
   await expect(page.getByText('DonoPS5')).toBeVisible({ timeout: 10_000 });
   expect(startCalls).toBe(1);
 
@@ -156,9 +159,14 @@ test('Item 2A: verificação de senha (PsAppLinkWizard e PixDialog) exibe loadin
 test('Item 2B: jogos vinculados exibe loading ao carregar, gira e bloqueia clique duplo em Adicionar período e Salvar e continuar', async ({ page }) => {
   let windowPosts = 0;
   let reviewGets = 0;
+  let initialGamesReleased = false;
   let releaseInitialGames = () => {};
-  const initialGamesGate = new Promise<void>((resolve) => { releaseInitialGames = resolve; });
-  let firstGamesLoad = true;
+  const initialGamesGate = new Promise<void>((resolve) => {
+    releaseInitialGames = () => {
+      initialGamesReleased = true;
+      resolve();
+    };
+  });
   let hasAssignment = false;
 
   await mock(page, { draftStep: 3, setup: { connection: true, psn: true, games: true } });
@@ -169,8 +177,8 @@ test('Item 2B: jogos vinculados exibe loading ao carregar, gira e bloqueia cliqu
       await new Promise((resolve) => setTimeout(resolve, 1200));
       return route.fulfill({ json: { id: 'w1' } });
     }
-    if (firstGamesLoad) {
-      firstGamesLoad = false;
+    // Segura TODAS as chamadas iniciais de GET /games (inclusive 2ª chamada em StrictMode/dev) até liberar o gate.
+    if (!initialGamesReleased) {
       await initialGamesGate;
     }
     return route.fulfill({
@@ -224,6 +232,10 @@ test('Item 2B: jogos vinculados exibe loading ao carregar, gira e bloqueia cliqu
   await expect(addWindow).toHaveAttribute('aria-busy', 'true');
   await expect(addWindow).toBeDisabled();
   await expect(addWindow.locator('[data-spinner]')).toBeVisible();
+  if (SCREENSHOT_DIR && fs.existsSync(SCREENSHOT_DIR)) {
+    await addWindow.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'card-586-loading-jogos.png') });
+  }
   await expect(page.getByText('Período adicionado.')).toBeVisible({ timeout: 10_000 });
   expect(windowPosts).toBe(1);
 
@@ -370,6 +382,17 @@ test('Itens 3 e 4: Detectar jogo exige Entendi próprio e reinicia ao alterar jo
   await expect(page.getByText('Reconhecimento bloqueado até você confirmar como o console deve ficar.')).toBeVisible();
   await expect(page.locator('fieldset.launch-games')).toHaveAttribute('disabled', '');
   await expect(page.locator('.launch-opening').filter({ hasText: 'Spider-Man 2' }).getByRole('button', { name: 'Reconhecer jogo' })).toBeDisabled();
+
+  // 7) Confirma "Entendi" e recarrega a página (page.reload): confirmação NÃO persiste em localStorage
+  await confirmGuide(page, 'Como deixar o console', 'Entendi, reconhecer jogos');
+  await expect(page.locator('fieldset.launch-games')).not.toHaveAttribute('disabled', '');
+  await page.reload();
+  await page.getByRole('button', { name: /Ações de Console Teste/ }).click();
+  await page.getByRole('menuitem', { name: 'Continuar cadastro' }).click();
+  await tab(page, 'Detectar jogo').click();
+  await expect(page.getByText('Reconhecimento bloqueado até você confirmar como o console deve ficar.')).toBeVisible();
+  await expect(page.locator('fieldset.launch-games')).toHaveAttribute('disabled', '');
+  await expect(page.locator('.launch-opening').filter({ hasText: 'Spider-Man 2' }).getByRole('button', { name: 'Reconhecer jogo' })).toBeDisabled();
 });
 
 const VIEWPORTS: { name: string; width: number; height: number; mobile: boolean }[] = [
@@ -450,6 +473,10 @@ for (const vp of VIEWPORTS) {
     // Etapa 10: Detectar jogo -> bloqueado inicialmente, botão "Como deixar o console" clicável e >= 44px no mobile/paisagem
     await nav.getByRole('button', { name: 'Detectar jogo' }).click();
     await expect(page.getByText('Reconhecimento bloqueado até você confirmar como o console deve ficar.')).toBeVisible();
+    if (SCREENSHOT_DIR && fs.existsSync(SCREENSHOT_DIR) && (vp.name === '390' || vp.name === '1440')) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, `card-586-detectar-bloqueado-${vp.name}.png`), fullPage: true });
+    }
     await checkHitTarget(page.getByRole('button', { name: 'Como deixar o console' }), `Como deixar o console (${vp.name})`, vp.mobile);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });

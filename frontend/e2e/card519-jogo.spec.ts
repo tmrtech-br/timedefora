@@ -37,9 +37,15 @@ async function setup(page: Page, flow: Flow, options: { status?: string; overrid
     await page.goto('/admin/roteiros');
     await page.getByLabel('Console', { exact: true }).selectOption('c1');
   } else {
-    // O guia "como deixar o console" já confirmado para o estado atual dos jogos libera o reconhecimento.
-    await page.addInitScript((key) => window.localStorage.setItem(key, 'g1::::'), `timedefora:console-guide:detect:/owner/consoles/${CONSOLE}`);
     await open(page);   // o rascunho local já abre na etapa "Detectar jogo"
+    const guideBtn = page.getByRole('button', { name: 'Como deixar o console' });
+    await expect(guideBtn).toBeVisible();
+    await guideBtn.dispatchEvent('click');
+    const dialog = page.getByRole('dialog', { name: 'Como o console deve ficar' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('switch', { name: /Li e entendi/ }).check();
+    await dialog.getByRole('button', { name: 'Entendi, reconhecer jogos' }).click();
+    await expect(dialog).toBeHidden();
   }
   return { state, writes };
 }

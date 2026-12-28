@@ -276,13 +276,14 @@ test('Item 2B: botão "Salvar e continuar" na etapa Jogos vinculados usa BusyBut
   releaseGet();
 });
 
-test('Itens 3 e 4: Detectar jogo exige Entendi próprio (não herda Teste de conexão) e reinicia ao adicionar ou alterar jogo', () => {
+test('Itens 3 e 4: Detectar jogo guarda confirmação só em memória (sem localStorage, zera no logout) e reinicia só ao adicionar jogo novo ou alterar jogo detectado', () => {
   const store = new Map();
   const listeners = new Map();
+  let setItemCalls = 0;
   const fakeWindow = {
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
-      setItem: (k, v) => store.set(k, String(v)),
+      setItem: (k, v) => { setItemCalls += 1; store.set(k, String(v)); },
       removeItem: (k) => store.delete(k),
     },
     addEventListener: (ev, fn) => {
@@ -294,67 +295,115 @@ test('Itens 3 e 4: Detectar jogo exige Entendi próprio (não herda Teste de con
       for (const fn of listeners.get(ev.type) ?? []) fn(ev);
     },
   };
-  const hooks = makeReact();
-  const guide = load('components/owner/ConsoleStateGuide.tsx', { react: hooks.api }, {
+  const globals = {
     window: fakeWindow,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
-  });
+  };
+  const loadGuide = (hooks) => load('components/owner/ConsoleStateGuide.tsx', { react: hooks.api }, globals);
 
-  assert.equal(typeof guide.detectGuideSignature, 'function', 'detectGuideSignature deve existir em ConsoleStateGuide');
-  assert.equal(typeof guide.useDetectGuideAck, 'function', 'useDetectGuideAck deve existir em ConsoleStateGuide');
-  assert.equal(typeof guide.resetDetectGuideAck, 'function', 'resetDetectGuideAck deve existir em ConsoleStateGuide');
+  const hooks1 = makeReact();
+  const guide1 = loadGuide(hooks1);
+
+  assert.equal(typeof guide1.useDetectGuideAck, 'function', 'useDetectGuideAck deve existir em ConsoleStateGuide');
+  assert.equal(typeof guide1.resetDetectGuideAck, 'function', 'resetDetectGuideAck deve existir em ConsoleStateGuide');
 
   const base = '/owner/consoles/c1';
+  const baseOther = '/owner/consoles/c2';
   // Passo 9 ("Teste de conexão com o console") já confirmado no localStorage:
   store.set(`timedefora:console-guide:${base}`, '1');
 
-  const game1 = { game_id: 'g1', title_id: null, title_name: null, detected_at: null, updated_at: null };
-  const sig1 = guide.detectGuideSignature([game1]);
+  const game1 = { game_id: 'g1', title_id: null, title_name: null, detected_at: null, updated_at: '2026-12-01T00:00:00Z' };
+  const game2 = { game_id: 'g2', title_id: null, title_name: null, detected_at: null, updated_at: '2026-12-01T00:00:00Z' };
 
-  hooks.reset();
-  let [understood, acknowledge] = guide.useDetectGuideAck(base, sig1);
-  hooks.flushEffects();
-  hooks.reset();
-  [understood, acknowledge] = guide.useDetectGuideAck(base, sig1);
+  hooks1.reset();
+  let [understood, acknowledge] = guide1.useDetectGuideAck(base, [game1]);
+  hooks1.flushEffects();
+  hooks1.reset();
+  [understood, acknowledge] = guide1.useDetectGuideAck(base, [game1]);
   assert.equal(understood, false, 'confirmar Teste de conexão (passo 9) NÃO pode liberar Detectar jogo (passo 10)');
 
-  // Proprietário clica "Entendi, reconhecer jogos":
+  // Proprietário clica "Entendi, reconhecer jogos": grava só em memória, NUNCA em localStorage!
   acknowledge(true);
-  hooks.reset();
-  [understood, acknowledge] = guide.useDetectGuideAck(base, sig1);
-  assert.equal(understood, true, 'após confirmar Entendi no Detectar jogo, deve liberar');
+  assert.equal(setItemCalls, 0, 'useDetectGuideAck não deve gravar nada em localStorage');
+  hooks1.reset();
+  [understood, acknowledge] = guide1.useDetectGuideAck(base, [game1]);
+  assert.equal(understood, true, 'após confirmar Entendi no Detectar jogo, deve liberar em memória');
 
-  // Caso A: adicionou um novo jogo (g2) -> assinatura muda -> reinicia para false:
-  const game2 = { game_id: 'g2', title_id: null, title_name: null, detected_at: null, updated_at: null };
-  const sigAdded = guide.detectGuideSignature([game1, game2]);
-  assert.notEqual(sigAdded, sig1);
-  hooks.reset();
-  [understood, acknowledge] = guide.useDetectGuideAck(base, sigAdded);
+  // Simula recarregamento de página (novo módulo/instância com mesmo localStorage): DEVE voltar bloqueado!
+  const hooksReload = makeReact();
+  const guideReload = loadGuide(hooksReload);
+  hooksReload.reset();
+  let [afterReload] = guideReload.useDetectGuideAck(base, [game1]);
+  hooksReload.flushEffects();
+  hooksReload.reset();
+  [afterReload] = guideReload.useDetectGuideAck(base, [game1]);
+  assert.equal(afterReload, false, 'recarregar a página (nova carga de módulo) deve voltar a exigir Entendi');
+
+  // Na mesma sessão em memória, trocar de aba (remontar hook no mesmo módulo) mantém a confirmação:
+  const hooksRemount = makeReact();
+  const sameModuleGuide = guide1;
+  // Reconfirma e testa gatilhos de reinício:
+  hooks1.reset();
+  [understood, acknowledge] = sameModuleGuide.useDetectGuideAck(base, [game1, game2]);
+  acknowledge(true);
+  hooks1.reset();
+  [understood] = sameModuleGuide.useDetectGuideAck(base, [game1, game2]);
+  assert.equal(understood, true);
+
+  // Não deve reiniciar: updated_at mudou (edição de roteiro pela equipe), período venceu (game2 saiu) ou troca de console (baseOther)
+  hooks1.reset();
+  [understood] = sameModuleGuide.useDetectGuideAck(base, [{ ...game1, updated_at: '2026-12-28T01:00:00Z' }]);
+  assert.equal(understood, true, 'alteração de updated_at ou vencimento de período não pode reiniciar Entendi');
+
+  hooksRemount.reset();
+  const [otherUnderstood] = sameModuleGuide.useDetectGuideAck(baseOther, [game1]);
+  assert.equal(otherUnderstood, false, 'outro console começa bloqueado sem apagar o primeiro');
+  hooks1.reset();
+  [understood] = sameModuleGuide.useDetectGuideAck(base, [game1, game2]);
+  assert.equal(understood, true, 'consultar outro console não apaga confirmação do primeiro');
+
+  // DEVE reiniciar (a): adicionou jogo novo (g3)
+  const game3 = { game_id: 'g3', title_id: null, title_name: null, detected_at: null, updated_at: null };
+  hooks1.reset();
+  [understood, acknowledge] = sameModuleGuide.useDetectGuideAck(base, [game1, game2, game3]);
   assert.equal(understood, false, 'adicionar novo jogo deve reiniciar a liberação do Detectar jogo');
 
-  // Reconfirma Entendi para o conjunto [g1, g2]:
+  // Reconfirma para [g1, g2, g3]
   acknowledge(true);
-  hooks.reset();
-  [understood, acknowledge] = guide.useDetectGuideAck(base, sigAdded);
+  hooks1.reset();
+  [understood] = sameModuleGuide.useDetectGuideAck(base, [game1, game2, game3]);
   assert.equal(understood, true);
 
-  // Caso B: alterou o jogo detectado (g1 recebeu title_id/detected_at) -> reinicia para false:
-  const sigDetected = guide.detectGuideSignature([
+  // DEVE reiniciar (b): alterou jogo detectado (title_id/detected_at mudou)
+  hooks1.reset();
+  [understood, acknowledge] = sameModuleGuide.useDetectGuideAck(base, [
     { ...game1, title_id: 'PPSA01547', detected_at: '2026-12-28T00:00:00Z' },
     game2,
+    game3,
   ]);
-  assert.notEqual(sigDetected, sigAdded);
-  hooks.reset();
-  [understood, acknowledge] = guide.useDetectGuideAck(base, sigDetected);
   assert.equal(understood, false, 'alterar jogo detectado deve reiniciar a liberação do Detectar jogo');
 
-  // Caso C: resetDetectGuideAck limpa mesmo antes da lista mudar:
+  // DEVE reiniciar no logout (evento timedefora:auth-logout)
   acknowledge(true);
-  hooks.reset();
-  [understood] = guide.useDetectGuideAck(base, sigDetected);
+  hooks1.reset();
+  [understood] = sameModuleGuide.useDetectGuideAck(base, [
+    { ...game1, title_id: 'PPSA01547', detected_at: '2026-12-28T00:00:00Z' },
+    game2,
+    game3,
+  ]);
   assert.equal(understood, true);
-  guide.resetDetectGuideAck(base);
-  hooks.reset();
-  [understood] = guide.useDetectGuideAck(base, sigDetected);
-  assert.equal(understood, false, 'resetDetectGuideAck deve reiniciar a liberação imediatamente');
+  fakeWindow.dispatchEvent(new globals.CustomEvent('timedefora:auth-logout'));
+  hooks1.reset();
+  [understood] = sameModuleGuide.useDetectGuideAck(base, [
+    { ...game1, title_id: 'PPSA01547', detected_at: '2026-12-28T00:00:00Z' },
+    game2,
+    game3,
+  ]);
+  assert.equal(understood, false, 'logout deve zerar a confirmação em memória');
+});
+
+test('Item 3: OwnerGames só chama resetDetectGuideAck ao cadastrar/sugerir jogo novo (não ao editar/excluir/adicionar período)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/components/owner/OwnerGames.tsx'), 'utf8');
+  const calls = src.match(/resetDetectGuideAck\(/g) ?? [];
+  assert.equal(calls.length, 2, 'OwnerGames deve chamar resetDetectGuideAck apenas em Cadastrar jogo e onGameRegistered (sugerir jogo instalado)');
 });
