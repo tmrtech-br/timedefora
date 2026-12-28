@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import game from './fixtures/mel0142-143-game.json';
 import { installMockApi, makeUserSession } from './fixtures/mockApi';
 import { assertNotProduction } from './helpers/env';
@@ -290,4 +290,75 @@ test('logado: falha 500 num refresh posterior da sessão mantém favorito e acei
   await expect(favBtn).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('dialog', { name: /Política de agendamento/ })).toHaveCount(0);
   expect(catalogSearches.every((search) => search === '')).toBe(true);
+});
+
+/** Sessão válida que só responde depois de `delayMs` (acima do limite de 15 s). */
+async function slowSession(page: Page, delayMs: number) {
+  await installMockApi(page, { authenticated: false }, async ({ route, path, url }) => {
+    if (path === '/api/maintenance') {
+      await route.fulfill({ json: { state: 'off' } });
+      return true;
+    }
+    if (path === '/api/me/session') {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await route.fulfill({ json: makeUserSession(['client']) }).catch(() => {});
+      return true;
+    }
+    if (path === '/api/catalog/games/jogo-qa') {
+      await route.fulfill({ json: url.searchParams.get('part') === 'public' ? PUBLIC_DETAIL : AUTH_DETAIL });
+      return true;
+    }
+    return false;
+  });
+}
+
+test('logado com sessão lenta (>15 s) em página protegida não é mandado para /entrar', async ({ page }) => {
+  await slowSession(page, 18_000);
+  const answered = page.waitForResponse((response) => response.url().endsWith('/api/me/session'), { timeout: 45_000 });
+  await page.goto('/perfil');
+  await page.waitForTimeout(16_500);
+  await expect(page).toHaveURL(/\/perfil$/);
+  await answered;
+  await page.waitForTimeout(1_000);
+  await expect(page).toHaveURL(/\/perfil$/);
+});
+
+test('detalhe do jogo: erro por demora some sozinho quando a resposta chega', async ({ page }) => {
+  await slowSession(page, 18_000);
+  await page.goto('/jogos/jogo-qa');
+  await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible({ timeout: 17_500 });
+  await expect(page.getByRole('button', { name: 'Favorito' })).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+});
+
+test('depois do erro, a volta da conexão refaz a checagem uma vez (sem laço)', async ({ page }) => {
+  let fail = true;
+  let sessionCalls = 0;
+  await installMockApi(page, { authenticated: false }, async ({ route, path }) => {
+    if (path === '/api/maintenance') {
+      await route.fulfill({ json: { state: 'off' } });
+      return true;
+    }
+    if (path === '/api/me/session') {
+      sessionCalls += 1;
+      await route.fulfill(fail ? { status: 500, json: { detail: 'Erro temporário.' } } : { json: makeUserSession(['client']) });
+      return true;
+    }
+    if (path === '/api/catalog/games/jogo-qa') {
+      await route.fulfill({ json: AUTH_DETAIL });
+      return true;
+    }
+    return false;
+  });
+
+  await page.goto('/jogos/jogo-qa');
+  await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible();
+  await page.waitForTimeout(3_000);
+  const before = sessionCalls;
+  await page.waitForTimeout(3_000);
+  expect(sessionCalls).toBe(before);
+
+  fail = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.getByRole('button', { name: 'Favorito' })).toHaveAttribute('aria-pressed', 'true');
+  expect(sessionCalls).toBe(before + 1);
 });

@@ -15,7 +15,7 @@ import { Alert, Field, Skeleton, Switch } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 import { ApiError, del, get, post, put, safeErrorMessage } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { SESSION_TIMEOUT_MS, useAuth } from '@/lib/auth';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { dateTime, moneyWithCents, time } from '@/lib/format';
 import type { GameCard as G, QueueItem, Reservation } from '@/lib/types';
@@ -41,7 +41,12 @@ function SessionError({ error, retry }: { error: ApiError | null; retry: () => P
   return <div className="stack" style={{ justifyItems: 'start', alignItems: 'flex-start' }}>
     <Alert kind="error" inline>{safeErrorMessage(error, 'Não foi possível verificar sua sessão. Tente novamente.')}</Alert>
     <BusyButton className="btn" busy={busy} busyLabel="Verificando…" disabled={busy}
-      onClick={async () => { setBusy(true); await retry(); setBusy(false); }}>Tentar novamente</BusyButton>
+      onClick={async () => {
+        setBusy(true);
+        // A checagem não é abortada: sem este limite, um servidor mudo deixaria o botão preso.
+        await Promise.race([retry(), new Promise((resolve) => setTimeout(resolve, SESSION_TIMEOUT_MS))]);
+        setBusy(false);
+      }}>Tentar novamente</BusyButton>
   </div>;
 }
 

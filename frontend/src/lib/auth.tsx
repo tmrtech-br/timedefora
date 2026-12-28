@@ -1,7 +1,7 @@
 'use client';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ApiError, get, post, safeErrorMessage } from './api';
+import { ApiError, get, post } from './api';
 import type { Me } from './types';
 
 const TERMS_EXEMPT_PREFIXES = ['/aceite-termos', '/termos', '/privacidade', '/politica-cancelamento'];
@@ -11,7 +11,10 @@ function isTermsExempt(pathname: string | null): boolean {
   return TERMS_EXEMPT_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix + '/'));
 }
 
-const SESSION_TIMEOUT_MS = 15_000;
+// Passado esse tempo sem resposta, quem ainda não é conhecido vira "erro de sessão". A requisição não é
+// abortada: a resposta tardia vale, e `loading` continua para nenhuma tela redirecionar antes dela.
+export const SESSION_TIMEOUT_MS = 15_000;
+const SESSION_ERROR_MESSAGE = 'Não foi possível verificar sua sessão. Tente novamente.';
 
 export type SessionStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'error';
 
@@ -21,16 +24,17 @@ export type SessionCheckResult =
   | { status: 'error'; user: null; error: ApiError };
 
 export function classifySessionResponse(s: { authenticated: boolean; user?: Me }): SessionCheckResult {
-  if (s.authenticated && s.user) {
+  if (s.authenticated === true && s.user) {
     return { status: 'authenticated', user: s.user, error: null };
   }
-  if (!s.authenticated) {
+  // Só `false` explícito desloga: resposta vazia ou incompleta é erro.
+  if (s.authenticated === false) {
     return { status: 'unauthenticated', user: null, error: null };
   }
   return {
     status: 'error',
     user: null,
-    error: new ApiError(503, { code: 'session_unavailable', detail: 'Não foi possível verificar sua sessão. Tente novamente.' }),
+    error: new ApiError(503, { code: 'session_unavailable', detail: SESSION_ERROR_MESSAGE }),
   };
 }
 
@@ -40,7 +44,7 @@ export function classifySessionError(e: unknown): SessionCheckResult {
   }
   const error = e instanceof ApiError
     ? e
-    : new ApiError(0, { code: 'network', detail: safeErrorMessage(e, 'Não foi possível verificar sua sessão. Tente novamente.') });
+    : new ApiError(0, { code: 'network', detail: SESSION_ERROR_MESSAGE }); // texto do navegador vem em inglês
   return { status: 'error', user: null, error };
 }
 
@@ -70,14 +74,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [sessionError, setSessionError] = useState<ApiError | null>(null);
   const hasUserRef = useRef(false);
   const requestIdRef = useRef(0);
-  const refresh = useCallback(async () => {
-    const reqId = ++requestIdRef.current;
-    // Sem resposta, vira erro de sessão (com "Tentar novamente") em vez de carregar para sempre.
-    // AbortController em vez de AbortSignal.timeout: navegadores antigos não têm o segundo.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SESSION_TIMEOUT_MS);
+  const latestRef = useRef({ id: 0, done: true, promise: Promise.resolve() });
+  const check = useCallback(async (reqId: number) => {
+    const timer = setTimeout(() => {
+      if (requestIdRef.current !== reqId || hasUserRef.current) return;
+      setSessionStatus('error');
+      setSessionError(new ApiError(0, { code: 'timeout', detail: SESSION_ERROR_MESSAGE }));
+    }, SESSION_TIMEOUT_MS);
     try {
-      const s = await get<{ authenticated: boolean; user?: Me }>('/me/session', { signal: controller.signal });
+      const s = await get<{ authenticated: boolean; user?: Me }>('/me/session');
       if (requestIdRef.current !== reqId) return;
       const result = classifySessionResponse(s);
       if (result.status === 'authenticated') {
@@ -113,9 +118,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (requestIdRef.current === reqId) setLoading(false);
     }
   }, []);
+  const refresh = useCallback((): Promise<void> => {
+    const reqId = ++requestIdRef.current;
+    const latest = { id: reqId, done: false, promise: Promise.resolve() };
+    latestRef.current = latest;
+    // Se outra checagem começou no meio, quem esperava esta só segue quando o estado da nova for aplicado.
+    latest.promise = check(reqId).then(() => {
+      latest.done = true;
+      return latestRef.current.id > reqId ? latestRef.current.promise : undefined;
+    });
+    return latest.promise;
+  }, [check]);
   const logout = useCallback(async () => {
     requestIdRef.current += 1;
     try { await post('/auth/logout'); } catch { /* sessão já encerrada */ }
+    // De novo: uma checagem iniciada durante o POST também não pode restaurar o usuário.
+    requestIdRef.current += 1;
     hasUserRef.current = false;
     setMe(null);
     setSessionStatus('unauthenticated');
@@ -125,6 +143,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('timedefora:auth-logout'));
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
+  // Depois de um erro, tenta de novo só quando a conexão volta ou a aba reaparece (sem temporizador, sem laço).
+  useEffect(() => {
+    if (sessionStatus !== 'error') return;
+    const recheck = () => {
+      if (document.visibilityState === 'visible' && latestRef.current.done) void refresh();
+    };
+    window.addEventListener('online', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    return () => {
+      window.removeEventListener('online', recheck);
+      document.removeEventListener('visibilitychange', recheck);
+    };
+  }, [sessionStatus, refresh]);
   useEffect(() => {
     if (!loading && me?.terms_pending && !isTermsExempt(pathname)) {
       router.replace('/aceite-termos');
