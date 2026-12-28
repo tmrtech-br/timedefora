@@ -130,6 +130,13 @@
 }
 
 /* Card 503 (A10): dados do cliente na tela do chamado no painel. */
-.client { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; }
+.client { margin: 8px 0 0; }
+.client > div { display: grid; grid-template-columns: auto 4.5rem minmax(0, 1fr); align-items: center; gap: 10px; padding-block: 8px; }
+.client > div + div { border-top: 1px solid var(--line); }
+.client svg { color: var(--purple); }
 .client dt { color: var(--muted); }
 .client dd { margin: 0; overflow-wrap: anywhere; }
+/* Card 575: tabelas de reservas e sessões rolam dentro do quadro (a janela e o 390 px não esticam). */
+.history { min-width: 0; }
+.history :global(.table-wrap) { margin-top: 8px; }
+.history :global(.table) { min-width: max-content; }

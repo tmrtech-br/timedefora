@@ -16,6 +16,9 @@ def test_contexto_respeita_titular_e_permissoes(world, freeze):
         ticket = insert(conn, 'support_tickets', {'user_id': client_a['id'], 'subject': 'Ajuda'})
         code_a = conn.execute('select code from reservations where id=%s', (ra,)).fetchone()['code']
         code_b = conn.execute('select code from reservations where id=%s', (rb,)).fetchone()['code']
+        names = conn.execute('''select g.title, c.name from reservations r join games g on g.id=r.game_id
+                                join consoles c on c.id=r.console_id where r.id=%s''', (ra,)).fetchone()
+        game_title, console_name = names['title'], names['name']
         conn.execute('''insert into game_sessions(reservation_id, user_id, console_id, status, adapter_method, contract_starts_at, contract_ends_at)
                         select id, user_id, console_id, 'ended', 'simulated', starts_at, ends_at from reservations where id in (%s, %s)''', (ra, rb))
     path = f"/admin/support/tickets/{ticket['id']}"
@@ -32,6 +35,11 @@ def test_contexto_respeita_titular_e_permissoes(world, freeze):
         assert code_b not in response.text
         assert len(body['sessions']) == 1
         assert ('payments' in body) == (api is admin)
+        for row in (body['reservations'][0], body['sessions'][0]):
+            assert row['game_title'] == game_title and row['console_name'] == console_name
+        # card 575 (layout): o valor da reserva só sai para quem tem Financeiro
+        assert ('total_cents' in body['reservations'][0]) == (api is admin)
+        assert ('total_cents' in response.text) == (api is admin)
         if api is not admin:
             assert 'amount_cents' not in response.text
         else:
