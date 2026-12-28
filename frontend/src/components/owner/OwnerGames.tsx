@@ -311,7 +311,6 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
     {msg}{deletion.dialog}{locked && <Alert inline kind="info">Console em análise: para editar, cancele o envio em Cadastro de console.</Alert>}
     {current && editingGame && !locked && <Modal title="Editar jogo" onClose={() => setEditingGame(undefined)} allowEscape>
       <EditGame key={`${current.id}:${editingGame}`} path={`/owner/consoles/${current.id}/game-drafts/${editingGame}`} onSaved={async () => {
-        resetDetectGuideAck(`/owner/consoles/${current.id}`);
         await games.reload(); onReviewChange(); setEditingGame(undefined);
       }} />
     </Modal>}
@@ -356,13 +355,12 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           ['', (g) => !locked && <DropdownActions disabled={busy} label={`Ações do jogo ${g.title}`} actions={[
             { id: 'edit', label: 'Editar jogo', execute: () => setEditingGame(g.id) },
             { id: 'delete', label: 'Excluir jogo', execute: () => deletion.remove(`/owner/consoles/${current.id}/game-drafts/${g.id}`, `Excluir o jogo ${g.title}?`,
-              (request) => void act(`delete-game:${g.id}`, () => run(async () => { await request(); resetDetectGuideAck(`/owner/consoles/${current.id}`); await games.reload(); onReviewChange(); }, 'Jogo excluído.')), 'Os períodos deste jogo também são removidos.') },
+              (request) => void act(`delete-game:${g.id}`, () => run(async () => { await request(); await games.reload(); onReviewChange(); }, 'Jogo excluído.')), 'Os períodos deste jogo também são removidos.') },
           ]} />]]} /></div>}
       {!locked && <form key={winKey} className="stack owner-window-form" onSubmit={(e) => {
         e.preventDefault();
         void act('add-window', () => run(async () => {
           await post(`/owner/consoles/${current.id}/games`, { game_id: win.game_id, starts_at: fromLocalInput(win.starts_at), ends_at: fromLocalInput(win.ends_at) });
-          resetDetectGuideAck(`/owner/consoles/${current.id}`);
           setWin({ game_id: '', starts_at: '', ends_at: '' }); setWinKey((k) => k + 1); await games.reload(); onReviewChange();
         }, 'Período adicionado.'));
       }}>
@@ -387,7 +385,7 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           ['Situação', (a) => <span className={a.status === 'pending_review' ? 'pill amber' : 'pill'}>{a.status === 'pending_review' ? 'Período aguardando aprovação' : a.game_status === 'draft' ? 'Jogo em revisão' : 'Período ativo'}</span>],
           ['', (a) => !locked && <DropdownActions disabled={busy} label={`Ações do período de ${a.title}`} actions={[
             { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/consoles/${current.id}/games/${a.id}`, `Excluir o período de ${a.title}?`,
-              (request) => void act(`delete-window:${a.id}`, () => run(async () => { await request(); resetDetectGuideAck(`/owner/consoles/${current.id}`); await games.reload(); onReviewChange(); }, 'Período excluído.')), 'Não é possível excluir um período com reservas.') },
+              (request) => void act(`delete-window:${a.id}`, () => run(async () => { await request(); await games.reload(); onReviewChange(); }, 'Período excluído.')), 'Não é possível excluir um período com reservas.') },
           ]} />]]} /></div>
       {games.data.assignments.length > 0 && <p className="small muted owner-games-note"><Info size={16} aria-hidden /><span>Depois da aprovação e dos testes, reconheça cada jogo na aba Detectar jogo
         para o sistema abrir e confirmar o jogo sozinho a cada aluguel.</span></p>}
