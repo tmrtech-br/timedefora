@@ -35,14 +35,26 @@ type Detail = G & { rate_cents_per_minute: number; description: string; age_rati
   is_favorite: boolean; commercially_licensed: boolean; cancellation_policy: { title: string; body: string; version: string } | null; cancellation_accepted?: boolean };
 type Quote = { available: boolean; error?: boolean; message?: string; console_name?: string; starts_at?: string; ends_at?: string; price_cents?: number; estimate_notice?: string; timezone?: string };
 
+/** Componente à parte: o estado do botão não pertence à página. */
+function SessionError({ error, retry }: { error: ApiError | null; retry: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  return <div className="stack" style={{ justifyItems: 'start', alignItems: 'flex-start' }}>
+    <Alert kind="error" inline>{safeErrorMessage(error, 'Não foi possível verificar sua sessão. Tente novamente.')}</Alert>
+    <BusyButton className="btn" busy={busy} busyLabel="Verificando…" disabled={busy}
+      onClick={async () => { setBusy(true); await retry(); setBusy(false); }}>Tentar novamente</BusyButton>
+  </div>;
+}
+
 export default function GamePage() {
   const { slug } = useParams<{ slug: string }>();
   const router = useRouter();
-  const { me, loading: authLoading, refresh: refreshAuth } = useAuth();
+  const { me, loading: authLoading, sessionStatus, sessionError, refresh: refreshAuth } = useAuth();
   const [queueDate, setQueueDate] = useState('');
   // Visitante usa a URL que a CDN pode guardar; quem tem conta usa a outra, que nunca é guardada.
+  // Card 594: com a sessão em erro (diferente de 401) não se sabe quem é, então não busca como visitante.
+  const sessionUnknown = !me && sessionStatus === 'error';
   const { data: g, error, reload } = useApi<Detail>(
-    authLoading ? null : queueDate ? `/catalog/games/${slug}?date=${queueDate}` : `/catalog/games/${slug}${me ? '' : '?part=public'}`,
+    authLoading || sessionUnknown ? null : queueDate ? `/catalog/games/${slug}?date=${queueDate}` : `/catalog/games/${slug}${me ? '' : '?part=public'}`,
     10000
   );
   const [preview, setPreview] = useState<G>();
@@ -247,6 +259,7 @@ export default function GamePage() {
     setPending({ start, length });
     showForm('scheduled');
   }
+  if (sessionUnknown) return <SessionError error={sessionError} retry={refreshAuth} />;
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
   if (error && !g) return <div className="stack" style={{ justifyItems: 'start', alignItems: 'flex-start' }}>
     <Alert kind="error" inline>{safeErrorMessage(error)}</Alert>
