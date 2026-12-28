@@ -3,24 +3,46 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Clock3 } from 'lucide-react';
 import { Modal } from '@/components/ui';
+import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { useSeesMoney } from '@/lib/useSeesMoney';
 import { moneyWithCents as money } from '@/lib/format';
 import styles from './PayoutReminder.module.css';
 
 type Part = { count: number; cents: number };
-type Summary = { level: 'due' | 'urgent' | null; owners: Part; streamers: Part };
+// minutes_left: prazo do repasse mais antigo; negativo = atrasado. Ausente enquanto a API antiga estiver no ar.
+type Summary = { level: 'due' | 'urgent' | null; minutes_left?: number | null; owners: Part; streamers: Part };
 
-// Guarda a faixa dispensada nesta sessão do navegador; mudou de faixa, o aviso volta.
+// Só o verde fica dispensado na sessão do navegador. O vermelho fecha só enquanto a pessoa está no painel:
+// volta a cada nova entrada ou recarga, enquanto houver repasse vermelho.
 export const REMINDER_DISMISSED_KEY = 'lp_payout_reminder_dismissed';
 const TITLES = { due: 'Há repasse(s) a efetuar', urgent: 'Repasse próximo do limite' };
 const stored = () => { try { return sessionStorage.getItem(REMINDER_DISMISSED_KEY); } catch { return null; } };
 
+// "Não mostrar mais hoje" (só no verde): por usuário, vale até virar o dia em São Paulo.
+export const reminderHiddenKey = (userId: string) => `lp_payout_reminder_hidden_day:${userId}`;
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+const storedDay = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+
+function title(level: 'due' | 'urgent', left?: number | null) {
+  if (left === undefined || left === null) return TITLES[level];
+  const late = left <= 0;
+  const minutes = Math.max(1, Math.abs(left));
+  const amount = minutes < 60 ? minutes : Math.floor(minutes / 60);
+  const span = `${amount} ${minutes < 60 ? 'min' : 'h'}`;
+  return late ? `Repasse atrasado há ${span}` : `${TITLES[level]} - ${amount === 1 ? 'falta' : 'faltam'} ${span}`;
+}
+
 /** Card 585: popup ao entrar no painel. Só avisa; não paga nem libera nada. */
 export default function PayoutReminder() {
   const seesMoney = useSeesMoney();
+  const { me } = useAuth();
+  const hiddenKey = reminderHiddenKey(me?.id ?? '');
   const { data } = useApi<Summary>(seesMoney ? '/admin/payout-reminder' : null, 60000);
   const [dismissed, setDismissed] = useState<string | null>(stored);
+  const [hiddenDay, setHiddenDay] = useState(() => storedDay(hiddenKey));
+  const [hideToday, setHideToday] = useState(false);
+  const [redClosed, setRedClosed] = useState(false);
   const level = data?.level;
   const nothing = data !== null && !data?.level;
   useEffect(() => {
@@ -29,7 +51,15 @@ export default function PayoutReminder() {
     try { sessionStorage.removeItem(REMINDER_DISMISSED_KEY); } catch { /* sem armazenamento */ }
     setDismissed(null);
   }, [nothing]);
-  if (!seesMoney || !data || !level || dismissed === level) return null;
+  useEffect(() => {
+    if (level === 'due') setRedClosed(false);   // mudou de faixa: o vermelho seguinte aparece
+    if (level !== 'urgent') return;
+    try { sessionStorage.removeItem(REMINDER_DISMISSED_KEY); } catch { /* sem armazenamento */ }
+    setDismissed(null);
+    setHideToday(false);
+  }, [level]);
+  const closed = level === 'urgent' ? redClosed : dismissed === level || hiddenDay === today();
+  if (!seesMoney || !data || !level || closed) return null;
 
   const Icon = level === 'urgent' ? AlertTriangle : Clock3;
   const parts = [
@@ -39,19 +69,34 @@ export default function PayoutReminder() {
   const count = parts.reduce((sum, part) => sum + part.count, 0);
   const cents = parts.reduce((sum, part) => sum + part.cents, 0);
   function dismiss() {
+    if (level === 'urgent') { setRedClosed(true); return; }
+    if (hideToday) {
+      const day = today();
+      // Sem a marca de sessão: amanhã o popup volta nesta mesma aba.
+      try { localStorage.setItem(hiddenKey, day); sessionStorage.removeItem(REMINDER_DISMISSED_KEY); } catch { /* vale só para esta tela */ }
+      setHiddenDay(day);
+      setDismissed(null);
+      setHideToday(false);
+      return;
+    }
     try { sessionStorage.setItem(REMINDER_DISMISSED_KEY, level!); } catch { /* vale só para esta tela */ }
     setDismissed(level!);
   }
 
+  const heading = title(level, data.minutes_left);
   return (
-    <Modal title={TITLES[level]} onClose={dismiss} allowEscape compact hideTitle className={`${styles.popup} ${styles[level]}`}>
+    <Modal title={heading} onClose={dismiss} allowEscape compact hideTitle className={`${styles.popup} ${styles[level]}`}>
       <div className={styles.head}>
         <Icon className={styles.icon} size={26} aria-hidden />
         <div className={styles.text}>
-          <h2>{TITLES[level]}</h2>
+          <h2>{heading}</h2>
           <p>{count} {count === 1 ? 'repasse' : 'repasses'}, {money(cents)} no total.</p>
         </div>
       </div>
+      {level === 'due' && <label className={styles.today}>
+        <input type="checkbox" checked={hideToday} onChange={(e) => setHideToday(e.target.checked)} />
+        Não mostrar mais hoje
+      </label>}
       <div className={styles.actions}>
         {parts.map((part) => <Link key={part.href} className="btn primary" href={part.href} onClick={dismiss}>{part.label} ({part.count} · {money(part.cents)})</Link>)}
         <button type="button" className="btn" data-autofocus onClick={dismiss}>Fechar</button>

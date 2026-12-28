@@ -4,13 +4,13 @@ import { installMockApi } from './fixtures/mockApi';
 const session = (roles: string[], overrides: Record<string, boolean> = {}) => ({ authenticated: true, user: {
   id: 'admin', username: 'admin', roles, mfa_enabled: true, mfa_verified: true, permission_overrides: overrides,
 } });
-const summary = (level: 'due' | 'urgent' | null) => ({
-  level,
+const summary = (level: 'due' | 'urgent' | null, minutes: number | null = level === 'urgent' ? 120 : level ? 360 : null) => ({
+  level, minutes_left: minutes,
   owners: { count: level ? 2 : 0, cents: level ? 1234567 : 0 },
   streamers: { count: level ? 1 : 0, cents: level ? 100 : 0 },
 });
 
-async function open(page: Page, state: { level: 'due' | 'urgent' | null; calls: number }, path = '/admin/sessoes', user = session(['superadmin'])) {
+async function open(page: Page, state: { level: 'due' | 'urgent' | null; calls: number; minutes?: number }, path = '/admin/sessoes', user = session(['superadmin'])) {
   await installMockApi(page, user, async ({ route, path: api }) => {
     if (api === '/api/admin/owner-reviews/agent-pending') {
       await route.fulfill({ json: { consoles: [], released_agents: 0 } });
@@ -18,12 +18,13 @@ async function open(page: Page, state: { level: 'due' | 'urgent' | null; calls: 
     }
     if (api !== '/api/admin/payout-reminder') return false;
     state.calls += 1;
-    await route.fulfill({ json: summary(state.level) });
+    await route.fulfill({ json: summary(state.level, state.minutes) });
     return true;
   });
   await page.goto(path);
 }
-const popup = (page: Page) => page.locator('dialog[aria-label="Há repasse(s) a efetuar"], dialog[aria-label="Repasse próximo do limite"]');
+const popup = (page: Page) => page.locator('dialog[aria-label^="Há repasse(s) a efetuar"], dialog[aria-label^="Repasse próximo do limite"], dialog[aria-label^="Repasse atrasado"]');
+const hideToday = (page: Page) => popup(page).getByRole('checkbox', { name: 'Não mostrar mais hoje' });
 
 test('abre como popup modal em qualquer tela do painel, com foco e links', async ({ page }) => {
   const state = { level: 'due' as const, calls: 0 };
@@ -48,7 +49,7 @@ test('cabe e tem alvos de 44 px em 390, 844x390, 820 e 1440', async ({ page }) =
   for (const [width, height] of [[390, 844], [844, 390], [820, 1180], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     await expect(popup(page)).toContainText('Há repasse(s) a efetuar');
-    for (const target of await popup(page).locator('a, button').all()) {
+    for (const target of await popup(page).locator('a, button, label').all()) {
       const box = (await target.boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(43.5);
       expect(box.x).toBeGreaterThanOrEqual(0);
@@ -60,24 +61,83 @@ test('cabe e tem alvos de 44 px em 390, 844x390, 820 e 1440', async ({ page }) =
   }
 });
 
-test('dispensar (Fechar ou Esc) vale para a faixa; na vermelha volta; o painel segue usável', async ({ page }) => {
+test('verde: Fechar vale para a sessão; vermelho aparece e o painel segue usável', async ({ page }) => {
   const state = { level: 'due' as 'due' | 'urgent', calls: 0 };
   await open(page, state);
   await popup(page).getByRole('button', { name: 'Fechar' }).click();
   await expect(popup(page)).toHaveCount(0);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflow)).not.toBe('hidden');
+  const before = state.calls;
   await page.reload();
-  await expect.poll(() => state.calls).toBeGreaterThan(1);
+  await expect.poll(() => state.calls).toBeGreaterThan(before);
   await expect(popup(page)).toHaveCount(0);
   state.level = 'urgent';
   await page.goto('/admin/aprovacoes');
   await expect(popup(page)).toContainText('Repasse próximo do limite');
+});
+
+test('vermelho: sem checkbox; fechado não volta ao navegar no painel, mas volta a cada entrada', async ({ page }) => {
+  const state = { level: 'urgent' as const, calls: 0 };
+  await open(page, state, '/admin');
+  await expect(popup(page)).toBeVisible();
+  await expect(hideToday(page)).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(popup(page)).toHaveCount(0);
-  await page.reload();
-  await expect(page.locator('.admin-grid')).toBeVisible();
-  await page.waitForTimeout(1000);
+  await page.getByRole('navigation', { name: 'Seções do painel' }).getByRole('link', { name: 'Agora' }).click();
+  await expect(page).toHaveURL(/\/admin\/agora$/);
   await expect(popup(page)).toHaveCount(0);
+  await page.reload();
+  await expect(popup(page)).toContainText('Repasse próximo do limite');
+});
+
+test('título diz quanto falta, em horas ou minutos, e quando atrasou', async ({ page }) => {
+  for (const [level, minutes, text] of [
+    ['due', 18 * 60 + 9, 'Há repasse(s) a efetuar - faltam 18 h'],
+    ['due', 60, 'Há repasse(s) a efetuar - falta 1 h'],
+    ['urgent', 45, 'Repasse próximo do limite - faltam 45 min'],
+    ['urgent', -5 * 60, 'Repasse atrasado há 5 h'],
+  ] as const) {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await open(page, { level, minutes, calls: 0 }, '/admin');
+    await expect(popup(page).getByRole('heading', { name: text, exact: true })).toBeVisible();
+  }
+});
+
+test('"Não mostrar mais hoje" (verde): some no dia; o vermelho aparece; amanhã volta; outro usuário não herda', async ({ page }) => {
+  const state = { level: 'due' as 'due' | 'urgent', calls: 0 };
+  const user = session(['superadmin']);
+  const reloadQuiet = async () => {
+    const before = state.calls;
+    await page.reload();
+    await expect.poll(() => state.calls).toBeGreaterThan(before);
+    await expect(popup(page)).toHaveCount(0);
+  };
+  await page.clock.setFixedTime(new Date('2026-12-28T23:00:00-03:00'));
+  await open(page, state, '/admin', user);
+  await popup(page).getByText('Não mostrar mais hoje').click();
+  await expect(hideToday(page)).toBeChecked();
+  await popup(page).getByRole('button', { name: 'Fechar' }).click();
+  await expect(popup(page)).toHaveCount(0);
+  await reloadQuiet();
+
+  state.level = 'urgent';   // no mesmo dia: o vermelho não é silenciado
+  await page.reload();
+  await expect(popup(page)).toContainText('Repasse próximo do limite');
+  await expect(hideToday(page)).toHaveCount(0);
+
+  state.level = 'due';
+  await reloadQuiet();
+
+  user.user.id = 'outro';
+  await page.reload();
+  await expect(popup(page)).toContainText('Há repasse(s) a efetuar');
+  await expect(hideToday(page)).not.toBeChecked();
+
+  user.user.id = 'admin';
+  await reloadQuiet();
+  await page.clock.setFixedTime(new Date('2026-12-29T00:05:00-03:00'));
+  await page.reload();
+  await expect(popup(page)).toContainText('Há repasse(s) a efetuar');
 });
 
 for (const [name, user] of [
