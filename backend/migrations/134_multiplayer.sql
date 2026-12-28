@@ -4,6 +4,7 @@ alter table public.consoles add column if not exists guest_psn_account_id uuid r
 alter table public.consoles add constraint consoles_multiplayer_guest_required check (not multiplayer_sale_enabled or guest_psn_account_id is not null);
 create unique index consoles_multiplayer_guest_uk on public.consoles(guest_psn_account_id) where guest_psn_account_id is not null;
 alter table public.reservations add column if not exists player_count smallint not null default 1 check (player_count in (1, 2));
+alter table public.reservations add column if not exists multiplayer_resolution_required boolean not null default false;
 alter table public.game_sessions add column if not exists guest_joined_at timestamptz;
 create table public.console_game_multiplayer (
  console_id uuid not null references public.consoles(id), game_id uuid not null references public.games(id),
@@ -102,7 +103,34 @@ end $$;
 create trigger mel0049_primary_guard before insert or update of psn_account_id,agent_id on public.console_connection_configs
  for each row execute function public.mel0049_guard_primary();
 
+create or replace function public.mel0049_resolve_future_console(target_console uuid) returns void
+language plpgsql as $$
+declare r record;
+begin
+ for r in select * from public.reservations where console_id=target_console and player_count=2
+   and status in ('pending_payment','confirmed') and ends_at>now()
+   and not exists(select 1 from public.game_sessions s where s.reservation_id=reservations.id and s.status in ('ready','active'))
+   order by id for update
+ loop
+  update public.reservations set multiplayer_resolution_required=true,
+   status=case when r.status='pending_payment' then 'expired' else 'needs_resolution' end,
+   resolution_notes='Conta multiplayer indisponível. Reserva encaminhada para estorno integral mediante solicitação.'
+   where id=r.id;
+  if r.status='pending_payment' then
+   update public.reservation_holds set released_at=now(),release_reason='expired' where reservation_id=r.id and released_at is null;
+   update public.coupon_redemptions set status='released' where reservation_id=r.id and status='reserved';
+  end if;
+  insert into public.notifications(user_id,event_code,title,body,link,dedupe_key)
+   values (r.user_id,'multiplayer_resolution','Reserva multiplayer indisponível',
+    'A conta do segundo jogador está indisponível. Acesse sua reserva ou fale com o suporte para solicitar o estorno integral.',
+    '/sessoes','multiplayer-resolution:' || r.id::text) on conflict (dedupe_key) do nothing;
+  insert into public.audit_logs(source,action,table_name,record_id,details)
+   values ('app','reservation.multiplayer_resolution','reservations',r.id::text,jsonb_build_object('previous_status',r.status));
+ end loop;
+end $$;
+
 create or replace function public.mel0049_account_change() returns trigger language plpgsql as $$
+declare target record;
 begin
  perform pg_advisory_xact_lock(hashtext('mel0049-multiplayer'));
  if tg_op='UPDATE' and new.multiplayer_guest is distinct from old.multiplayer_guest then
@@ -121,12 +149,18 @@ begin
   insert into public.service_incidents(console_id,reservation_id,kind,description)
    select c.id,r.id,'other','Conta multiplayer alterada: reserva futura requer resolução.'
    from public.consoles c join public.reservations r on r.console_id=c.id
-   where r.player_count=2 and r.status in ('pending_payment','confirmed') and r.starts_at>now()
+   where r.player_count=2 and r.status in ('pending_payment','confirmed') and r.ends_at>now()
     and (c.guest_psn_account_id=old.id or (c.guest_psn_account_id is not null and
       (c.owner_requested_psn_account_id=old.id or exists(select 1 from public.console_connection_configs cfg
        where cfg.console_id=c.id and cfg.psn_account_id=old.id))))
     and not exists(select 1 from public.service_incidents i where i.reservation_id=r.id
       and i.resolved_at is null and i.description='Conta multiplayer alterada: reserva futura requer resolução.');
+  for target in select c.id from public.consoles c where c.guest_psn_account_id=old.id or
+   (c.guest_psn_account_id is not null and (c.owner_requested_psn_account_id=old.id or exists
+    (select 1 from public.console_connection_configs cfg where cfg.console_id=c.id and cfg.psn_account_id=old.id)))
+   order by c.id loop
+   perform public.mel0049_resolve_future_console(target.id);
+  end loop;
   update public.consoles c set multiplayer_sale_enabled=false, guest_psn_account_id=null,
    owner_review_status=case when c.owner_approved_at is not null then 'changes_pending' else c.owner_review_status end
    where c.guest_psn_account_id=old.id or (c.guest_psn_account_id is not null and
@@ -136,6 +170,10 @@ begin
  if tg_op='UPDATE' and new.account_id is distinct from old.account_id and exists (
    select 1 from public.consoles c left join public.console_connection_configs cfg on cfg.console_id=c.id
    where c.owner_requested_psn_account_id=old.id or cfg.psn_account_id=old.id) then
+  for target in select c.id from public.consoles c join public.psn_accounts g on g.id=c.guest_psn_account_id
+   where public.mel0049_account(g.account_id)=public.mel0049_account(new.account_id) order by c.id loop
+   perform public.mel0049_resolve_future_console(target.id);
+  end loop;
   update public.consoles c set multiplayer_sale_enabled=false, guest_psn_account_id=null,
    owner_review_status=case when c.owner_approved_at is not null then 'changes_pending' else c.owner_review_status end
    from public.psn_accounts g where c.guest_psn_account_id=g.id and
@@ -170,3 +208,16 @@ begin
 end $$;
 create trigger mel0049_guest_insert_guard before insert on public.psn_accounts
  for each row execute function public.mel0049_guest_insert_guard();
+
+-- Os auxiliares não são uma API SQL pública; somente o papel de banco confiável os usa.
+revoke all on function public.mel0049_resolve_future_console(uuid),
+ public.mel0049_account_change(), public.mel0049_guard_console(),
+ public.mel0049_guard_primary(), public.mel0049_app_guard(),
+ public.mel0049_guest_insert_guard() from public;
+do $$ declare role_name text; begin
+ foreach role_name in array array['anon','authenticated'] loop
+  if exists(select 1 from pg_roles where rolname=role_name) then
+   execute format('revoke all on function public.mel0049_resolve_future_console(uuid) from %I', role_name);
+  end if;
+ end loop;
+end $$;

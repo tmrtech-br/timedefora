@@ -901,6 +901,10 @@ def confirm_reservation(conn, reservation_id, source: str, approved_at=None) -> 
     vai para needs_resolution (remarcação/reembolso)."""
     n = timeutil.now()
     r = conn.execute('select * from reservations where id=%s for update', (reservation_id,)).fetchone()
+    if r.get('multiplayer_resolution_required'):
+        conn.execute("update reservations set status='needs_resolution' where id=%s and status in ('pending_payment','expired','needs_resolution')", (r['id'],))
+        audit_event(conn, 'reservation.multiplayer_late_payment', 'reservations', r['id'], details={'source': source})
+        return 'needs_resolution'
     if r['status'] in ('confirmed', 'active', 'completed'):
         return r['status']
     conn.execute('select id from consoles where id=%s for update', (r['console_id'],))

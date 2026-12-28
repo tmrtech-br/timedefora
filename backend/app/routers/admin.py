@@ -2606,6 +2606,8 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
         r = recovery.lock_reservation(conn, hint) if hint else None
         if not r or r['status'] not in ('confirmed', 'needs_resolution'):
             raise conflict('not_reschedulable', 'Reserva não pode ser remarcada neste estado.')
+        if r.get('player_count', 1) == 2:
+            raise conflict('multiplayer_reschedule_unavailable', 'Remarcação multiplayer ainda não está disponível. Solicite o estorno integral.')
         if body.resolve_unleased_cleanup:
             recovery.resolve_unleased_preparation(conn, r, body.reason, p.user_id)
         if body.resolve_legacy_cleanup:

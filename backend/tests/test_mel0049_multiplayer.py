@@ -230,3 +230,96 @@ def test_proposed_primary_cannot_equal_guest(world):
         with pytest.raises(AppError) as error:
             multiplayer.validate_guest(conn, cid, guest, primary_id=guest)
         assert error.value.code == 'multiplayer_same_account'
+
+
+def _future_two_player(world, *, status, deactivate=True):
+    from datetime import timedelta
+    owner, cid, guest = _setup(world)
+    player = make_user('mel0049_payment_player')
+    with tx() as conn:
+        start = conn.execute('select now() as current').fetchone()['current'] + timedelta(days=1)
+        end = start + timedelta(minutes=30)
+        conn.execute('update consoles set guest_psn_account_id=%s,multiplayer_sale_enabled=true where id=%s', (guest,cid))
+        reservation = insert(conn, 'reservations', {'code':'MEL0049PAY', 'user_id':player['id'], 'game_id':world['game']['id'],
+            'console_id':cid, 'assignment_id':world['assignment']['id'], 'mode':'scheduled', 'minutes':30,
+            'starts_at':start, 'ends_at':end, 'blocked_until':end, 'status':status, 'price_cents':100,
+            'total_cents':100, 'player_count':2, 'hold_expires_at':end})
+        payment = insert(conn, 'payments', {'reservation_id':reservation['id'], 'user_id':player['id'],
+            'provider':'simulated', 'method':'pix', 'status':'approved' if status=='confirmed' else 'pending',
+            'amount_cents':100, 'idempotency_key':'mel0049-payment'})
+        if status == 'pending_payment':
+            insert(conn, 'reservation_holds', {'reservation_id':reservation['id'], 'expires_at':end})
+        if deactivate:
+            conn.execute("update psn_accounts set status='disabled' where id=%s", (guest,))
+    return reservation['id'], payment['id'], player
+
+
+def test_paid_future_requires_resolution_and_no_reschedule(world, monkeypatch):
+    from types import SimpleNamespace
+    from app.services import recovery, payments
+    rid, pid, player = _future_two_player(world, status='confirmed')
+    monkeypatch.setattr(payments, 'refund_after_commit', lambda conn, refund: refund)
+    with tx() as conn:
+        row = conn.execute('select * from reservations where id=%s', (rid,)).fetchone()
+        assert row['status'] == 'needs_resolution' and row['multiplayer_resolution_required']
+        assert recovery.eligibility(conn, row)['refund_cents'] == 100
+        assert recovery.options(conn, row)['suggestions'] == []
+        with pytest.raises(AppError) as error:
+            recovery.reschedule(conn, SimpleNamespace(user_id=str(player['id'])), row)
+        assert error.value.code == 'multiplayer_reschedule_unavailable'
+        assert conn.execute('select count(*) n from refunds where payment_id=%s', (pid,)).fetchone()['n'] == 0
+        with pytest.raises(AppError) as partial:
+            payments.create_refund(conn, pid, 50, 'Solicitação do painel', str(player['id']))
+        assert partial.value.code == 'multiplayer_full_refund_required'
+        refund = recovery.refund(conn, SimpleNamespace(user_id=str(player['id'])), row)
+        assert refund['amount_cents'] == 100
+
+
+def test_pending_hold_late_approval_never_reconfirms_or_auto_refunds(world):
+    from app.services import payments, scheduling, recovery
+    rid, pid, _ = _future_two_player(world, status='pending_payment')
+    with tx() as conn:
+        row = conn.execute('select * from reservations where id=%s', (rid,)).fetchone()
+        hold = conn.execute('select * from reservation_holds where reservation_id=%s', (rid,)).fetchone()
+        assert row['status'] == 'expired' and row['multiplayer_resolution_required']
+        assert hold['release_reason'] == 'expired' and hold['released_at']
+        assert payments.apply_status(conn, pid, 'approved', 'webhook', amount_cents=100) == 'approved'
+        row = conn.execute('select * from reservations where id=%s', (rid,)).fetchone()
+        assert row['status'] == 'needs_resolution'
+        assert scheduling.confirm_reservation(conn, rid, 'webhook') == 'needs_resolution'
+        assert recovery.eligibility(conn, row)['refund_cents'] == 100
+        assert conn.execute('select count(*) n from refunds where payment_id=%s', (pid,)).fetchone()['n'] == 0
+
+
+def test_payment_approval_races_guest_loss_without_reconfirmation(world):
+    from app.services import payments
+    rid, pid, _ = _future_two_player(world, status='pending_payment', deactivate=False)
+    with tx() as conn:
+        guest = conn.execute('select guest_psn_account_id from consoles where id=%s', (world['console']['id'],)).fetchone()['guest_psn_account_id']
+    barrier = Barrier(2)
+    def change(kind):
+        barrier.wait(timeout=10)
+        for attempt in range(3):
+            try:
+                with tx() as conn:
+                    if kind == 'loss':
+                        conn.execute("update psn_accounts set status='disabled' where id=%s", (guest,))
+                    else:
+                        payments.apply_status(conn, pid, 'approved', 'webhook', amount_cents=100)
+                return
+            except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
+                if attempt == 2:
+                    raise
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(change, ('loss','payment')))
+    with tx() as conn:
+        row = conn.execute('select status,multiplayer_resolution_required from reservations where id=%s', (rid,)).fetchone()
+        assert row['status'] == 'needs_resolution' and row['multiplayer_resolution_required']
+        assert conn.execute('select count(*) n from refunds where payment_id=%s', (pid,)).fetchone()['n'] == 0
+
+
+def test_resolution_helper_is_not_publicly_executable(world):
+    with tx() as conn:
+        row = conn.execute("""select exists (select 1 from pg_proc p, lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+            where p.oid='public.mel0049_resolve_future_console(uuid)'::regprocedure and a.grantee=0 and a.privilege_type='EXECUTE') exposed""").fetchone()
+        assert not row['exposed']
