@@ -24,7 +24,7 @@ from ..core.money import scrub_money
 from ..core.db import all_, audit_event, get_pool, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import agent_metrics, console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, support, support_attachments, video_diag_store
+from ..services import agent_incidents, agent_metrics, console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
 from ..services.payment_config import PaymentConfigError, get_effective_mp_config
 from ..services.settings_store import get_settings, require_enabled
@@ -1542,6 +1542,7 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
                  (n, body.agent_version, security.sha256(token)))
         if not ag:
             raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
+        agent_incidents.close_for_agent(conn, ag['id'], n, trigger='agent_heartbeat')
         fields = ('fps', 'bitrate_kbps', 'rtt_ms', 'jitter_ms', 'packet_loss_pct', 'frames_dropped', 'input_latency_ms', 'temperature_c')
         for c in body.consoles[:32]:
             owned = one(conn, 'select console_id from console_connection_configs where console_id=%s and agent_id=%s',
