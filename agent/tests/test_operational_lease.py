@@ -234,6 +234,75 @@ def test_restart_without_completed_receipt_stays_blocked(agent):
                            headers={'Authorization': 'Bearer t'}).status_code == 200
 
 
+def test_unleased_recovery_same_reservation_preserves_fence(agent, monkeypatch):
+    from consoleagent import server
+    from consoleagent.runtime import Job, Target
+    app, guard, link, old, body, command = agent
+    unleased = {k: v for k, v in body.items() if k != 'operational_lease'}
+    scope = {'console_id': 'console', 'reservation_id': 'reservation', 'attempt': 1}
+    prepare = {**unleased, 'preparation_receipt_scope': scope,
+               'game': {'slug': 'example', 'reservation_id': 'reservation'}}
+    assert command('console/prepare', prepare).status_code == 200
+    runtime = app.state.runtimes['console']
+    runtime.cfg.screen_guard_enabled = True
+    monkeypatch.setattr(server, 'target_from', lambda *args: Target('console', 'lan', None, 'PS5', '', ''))
+    runtime.session_id = 'session'
+    runtime.job = None
+    launches = []
+    def launch(*args, **kwargs):
+        launches.append(args)
+        return Job('prepare', 'example', 'running')
+    monkeypatch.setattr(runtime, '_launch', launch)
+    recovery = {**unleased, 'game': {'slug': 'example', 'reservation_id': 'reservation',
+                                    'recovery_session_id': 'session', 'profile_generation_floor': 0}}
+    assert command('console/prepare', recovery, token='wrong').status_code == 401
+    assert command('console/prepare', {**recovery, 'game': {**recovery['game'],
+                   'reservation_id': 'other'}}).status_code == 409
+    wrong_session = {**recovery, 'game': {**recovery['game'], 'recovery_session_id': 'other'}}
+    rejected = command('console/prepare', wrong_session)
+    assert rejected.status_code == 200, rejected.json()
+    assert rejected.json()['state'] == 'error'
+    assert not launches
+    assert command('console/prepare', recovery).json()['data']['running'] is True
+    assert len(launches) == 1
+    physical = unleased['target']['physical_device_id']
+    assert app.state.preparation_receipts.active(physical) == scope
+    assert not app.state.preparation_receipts.completed(physical, scope)
+
+
+def test_unleased_restart_retry_same_reservation_requires_real_cleanup(agent):
+    from fastapi.testclient import TestClient
+    from consoleagent import server
+    from consoleagent.runtime import Deps
+    from test_psn_revisao import FlakyPsnLink, cfg
+    app, guard, link, old, body, command = agent
+    unleased = {k: v for k, v in body.items() if k != 'operational_lease'}
+    scope = {'console_id': 'console', 'reservation_id': 'reservation', 'attempt': 1}
+    prepare = {**unleased, 'preparation_receipt_scope': scope,
+               'game': {'slug': 'example', 'reservation_id': 'reservation'}}
+    assert command('console/prepare', prepare).status_code == 200
+    for held in app.state.preparation_receipts._holds.values():
+        held.close()
+    app.state.preparation_receipts._holds.clear()
+    restarted = server.create_app(cfg(), deps=Deps(link=FlakyPsnLink(0)))
+    with TestClient(restarted) as client:
+        def send(action, payload):
+            return client.post('/v1/consoles/console/' + action, json=payload,
+                               headers={'Authorization': 'Bearer t'})
+        next_scope = {**scope, 'attempt': 2}
+        assert send('console/prepare', {**prepare, 'preparation_receipt_scope': next_scope}).status_code == 200
+        physical = unleased['target']['physical_device_id']
+        assert not restarted.state.preparation_receipts.completed(physical, scope)
+        other = {**scope, 'reservation_id': 'other', 'attempt': 3}
+        assert send('console/prepare', {**prepare, 'preparation_receipt_scope': other,
+                    'game': {'slug': 'other', 'reservation_id': 'other'}}).status_code == 409
+        cleanup = {**unleased, 'preparation_receipt_scope': next_scope, 'preparation_only': True,
+                   'reservation_id': 'reservation', 'session_id': '', 'standby': False}
+        result = send('stream/stop', cleanup)
+        assert result.json()['data']['preparation_cleanup'] == next_scope
+        assert restarted.state.preparation_receipts.completed(physical, scope)
+
+
 def test_scoped_cleanup_requires_auth_and_replays_only_exact_attempt(agent):
     app, guard, link, old, body, command = agent
     assert command('stream/status').status_code == 200

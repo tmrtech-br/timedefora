@@ -1110,8 +1110,16 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 prepare_started = False
                 try:
                     if scope is None:
-                        if (is_prepare or is_cleanup) and preparation_receipts.active(physical):
-                            raise ReceiptRejected('Preparo vinculado exige limpeza com escopo.')
+                        active = preparation_receipts.active(physical) if (is_prepare or is_cleanup) else None
+                        if active:
+                            game = body.get('game')
+                            same_recovery = (is_prepare and isinstance(game, dict)
+                                             and active['console_id'] == console_id
+                                             and active['reservation_id'] == game.get('reservation_id')
+                                             and isinstance(game.get('recovery_session_id'), str)
+                                             and bool(game['recovery_session_id']))
+                            if not same_recovery:
+                                raise ReceiptRejected('Preparo vinculado exige limpeza com escopo.')
                         return await execute_command(console_id, action, request)
                     if not (is_prepare or is_cleanup) or not isinstance(scope, dict) or scope.get('console_id') != console_id:
                         raise ReceiptRejected('Escopo inválido.')

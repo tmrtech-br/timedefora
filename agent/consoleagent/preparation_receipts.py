@@ -75,7 +75,10 @@ class PreparationReceipts:
             try:
                 data = self._read(physical)
                 active = data['active']
-                if active is not None and acquired:
+                if active is not None and acquired and (
+                        active['console_id'] != scope['console_id']
+                        or active['reservation_id'] != scope['reservation_id']
+                        or active['attempt'] >= scope['attempt']):
                     raise ReceiptRejected('Preparo anterior exige recuperação.')
                 if scope in data['completed'] or scope in data['pending'] or scope in data['resolved']:
                     raise ReceiptRejected('Outra tentativa exige limpeza.')
