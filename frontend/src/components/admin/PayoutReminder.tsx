@@ -1,7 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Clock3, X } from 'lucide-react';
+import { AlertTriangle, Clock3 } from 'lucide-react';
+import { Modal } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { useSeesMoney } from '@/lib/useSeesMoney';
 import { moneyWithCents as money } from '@/lib/format';
@@ -15,7 +16,7 @@ export const REMINDER_DISMISSED_KEY = 'lp_payout_reminder_dismissed';
 const TITLES = { due: 'Há repasse(s) a efetuar', urgent: 'Repasse próximo do limite' };
 const stored = () => { try { return sessionStorage.getItem(REMINDER_DISMISSED_KEY); } catch { return null; } };
 
-/** Card 585: só avisa. Não paga nem libera nada. */
+/** Card 585: popup ao entrar no painel. Só avisa; não paga nem libera nada. */
 export default function PayoutReminder() {
   const seesMoney = useSeesMoney();
   const { data } = useApi<Summary>(seesMoney ? '/admin/payout-reminder' : null, 60000);
@@ -43,16 +44,18 @@ export default function PayoutReminder() {
   }
 
   return (
-    <aside className={`${styles.reminder} ${styles[level]}`} role={level === 'urgent' ? 'alert' : 'status'} aria-label="Lembrete de repasse">
-      <Icon className={styles.icon} size={22} aria-hidden />
-      <div className={styles.text}>
-        <strong>{TITLES[level]}</strong>
-        <span>{count} {count === 1 ? 'repasse' : 'repasses'}, {money(cents)} no total.</span>
-        <div className={styles.links}>
-          {parts.map((part) => <Link key={part.href} href={part.href}>{part.label} ({part.count} · {money(part.cents)})</Link>)}
+    <Modal title={TITLES[level]} onClose={dismiss} allowEscape compact hideTitle className={`${styles.popup} ${styles[level]}`}>
+      <div className={styles.head}>
+        <Icon className={styles.icon} size={26} aria-hidden />
+        <div className={styles.text}>
+          <h2>{TITLES[level]}</h2>
+          <p>{count} {count === 1 ? 'repasse' : 'repasses'}, {money(cents)} no total.</p>
         </div>
       </div>
-      <button type="button" className={styles.close} onClick={dismiss} aria-label="Dispensar aviso de repasse"><X size={18} aria-hidden /></button>
-    </aside>
+      <div className={styles.actions}>
+        {parts.map((part) => <Link key={part.href} className="btn primary" href={part.href} onClick={dismiss}>{part.label} ({part.count} · {money(part.cents)})</Link>)}
+        <button type="button" className="btn" data-autofocus onClick={dismiss}>Fechar</button>
+      </div>
+    </Modal>
   );
 }

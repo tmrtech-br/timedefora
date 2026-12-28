@@ -23,46 +23,80 @@ async function open(page: Page, state: { level: 'due' | 'urgent' | null; calls: 
   });
   await page.goto(path);
 }
-const banner = (page: Page) => page.locator('aside[aria-label="Lembrete de repasse"]');
+const popup = (page: Page) => page.locator('dialog[aria-label="Há repasse(s) a efetuar"], dialog[aria-label="Repasse próximo do limite"]');
+
+test('abre como popup modal em qualquer tela do painel, com foco e links', async ({ page }) => {
+  const state = { level: 'due' as const, calls: 0 };
+  for (const path of ['/admin', '/admin/agora', '/admin/sessoes']) {
+    await open(page, state, path);
+    await expect(popup(page)).toBeVisible();
+    expect(await popup(page).evaluate((node) => node.matches(':modal'))).toBe(true);
+    await expect(popup(page).getByRole('button', { name: 'Fechar' })).toBeFocused();
+  }
+  await expect(popup(page)).toContainText('3 repasses');
+  await expect(popup(page).getByRole('link', { name: /Repasses a proprietários \(2 · R\$\s12\.345,67\)/ })).toHaveAttribute('href', '/admin/repasses');
+  await expect(popup(page).getByRole('link', { name: /Streamers \(1 · R\$\s1,00\)/ })).toHaveAttribute('href', '/admin/streamers');
+  // Tocar num link leva à tela e o popup não fica por cima dela.
+  await popup(page).getByRole('link', { name: /Streamers/ }).click();
+  await expect(page).toHaveURL(/\/admin\/streamers$/);
+  await expect(popup(page)).toHaveCount(0);
+});
 
 test('cabe e tem alvos de 44 px em 390, 844x390, 820 e 1440', async ({ page }) => {
   const state = { level: 'due' as const, calls: 0 };
   await open(page, state);
   for (const [width, height] of [[390, 844], [844, 390], [820, 1180], [1440, 900]]) {
     await page.setViewportSize({ width, height });
-    await expect(banner(page)).toContainText('Há repasse(s) a efetuar');
-    await expect(banner(page)).toContainText('3 repasses');
-    for (const target of await banner(page).locator('a, button').all()) {
+    await expect(popup(page)).toContainText('Há repasse(s) a efetuar');
+    for (const target of await popup(page).locator('a, button').all()) {
       const box = (await target.boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(43.5);
+      expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(box.y + box.height).toBeLessThanOrEqual(height);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: `test-results/card585-${width}x${height}.png` });
   }
-  await expect(banner(page).getByRole('link', { name: /Repasses a proprietários/ })).toHaveAttribute('href', '/admin/repasses');
-  await expect(banner(page).getByRole('link', { name: /Streamers/ })).toHaveAttribute('href', '/admin/streamers');
 });
 
-test('dispensar vale para a faixa; na faixa vermelha o aviso volta', async ({ page }) => {
+test('dispensar (Fechar ou Esc) vale para a faixa; na vermelha volta; o painel segue usável', async ({ page }) => {
   const state = { level: 'due' as 'due' | 'urgent', calls: 0 };
   await open(page, state);
-  await page.getByRole('button', { name: 'Dispensar aviso de repasse' }).click();
-  await expect(banner(page)).toHaveCount(0);
+  await popup(page).getByRole('button', { name: 'Fechar' }).click();
+  await expect(popup(page)).toHaveCount(0);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflow)).not.toBe('hidden');
   await page.reload();
   await expect.poll(() => state.calls).toBeGreaterThan(1);
-  await expect(banner(page)).toHaveCount(0);
+  await expect(popup(page)).toHaveCount(0);
   state.level = 'urgent';
   await page.goto('/admin/aprovacoes');
-  await expect(banner(page)).toContainText('Repasse próximo do limite');
-  await expect(banner(page)).toHaveAttribute('role', 'alert');
-});
-
-test('admin sem Financeiro não vê o aviso nem consulta o valor', async ({ page }) => {
-  const state = { level: 'urgent' as const, calls: 0 };
-  await open(page, state, '/admin/sessoes', session(['admin'], { 'menu:financeiro': false }));
+  await expect(popup(page)).toContainText('Repasse próximo do limite');
+  await page.keyboard.press('Escape');
+  await expect(popup(page)).toHaveCount(0);
+  await page.reload();
   await expect(page.locator('.admin-grid')).toBeVisible();
   await page.waitForTimeout(1000);
-  await expect(banner(page)).toHaveCount(0);
-  expect(state.calls).toBe(0);
+  await expect(popup(page)).toHaveCount(0);
+});
+
+for (const [name, user] of [
+  ['admin sem Financeiro', session(['admin'], { 'menu:financeiro': false })],
+  ['operador', session(['operator'])],
+] as const) {
+  test(`${name} não vê o popup nem consulta o valor`, async ({ page }) => {
+    const state = { level: 'urgent' as const, calls: 0 };
+    await open(page, state, '/admin/sessoes', user);
+    await expect(page.locator('.admin-grid')).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(popup(page)).toHaveCount(0);
+    expect(state.calls).toBe(0);
+  });
+}
+
+test('sem repasse pagável não há popup', async ({ page }) => {
+  const state = { level: null, calls: 0 };
+  await open(page, state);
+  await expect.poll(() => state.calls).toBeGreaterThan(0);
+  await expect(popup(page)).toHaveCount(0);
 });
