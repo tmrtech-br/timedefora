@@ -146,9 +146,9 @@ test('MaintenanceGate inicia pré-busca da home em paralelo sem montar telas e a
   assert.match(src, /catch \{\s*abortPrefetch\('\/catalog\/home\?part=public'\)/);
 });
 
-test('Home, AppShell, GameCard e HeroCarousel evitam tempestade de prefetch RSC e adiamento seguro de recursos', () => {
+test('Home, AppShell, GameCard e HeroCarousel evitam tempestade de prefetch RSC e preservam fallbacks (B1/B2)', () => {
   const pageSrc = readSrc('app/page.tsx');
-  assert.match(pageSrc, /streams=\{features\?\.public_streams_enabled === true\}/);
+  assert.match(pageSrc, /const streamsEnabled = !featuresState\.loading && features\?\.public_streams_enabled !== false;/);
   assert.match(pageSrc, /href="\/jogos" prefetch=\{false\}/);
   assert.match(pageSrc, /href="\/alugue-seu-console" prefetch=\{false\}/);
 
@@ -163,11 +163,71 @@ test('Home, AppShell, GameCard e HeroCarousel evitam tempestade de prefetch RSC 
   assert.match(cardSrc, /<Link className="btn-card"[^>]*prefetch=\{false\}/);
 
   const heroSrc = readSrc('components/HeroCarousel.tsx');
-  assert.match(heroSrc, /if \(!playing \|\| !nextSlug\) return;/);
-  assert.match(heroSrc, /window\.setTimeout\([\s\S]*nextSlug[\s\S]*2500\)/);
+  assert.match(heroSrc, /if \(!nextSlug\) return;\s*const timer = window\.setTimeout\([\s\S]*nextSlug[\s\S]*2500\)/);
+  assert.match(heroSrc, /preloadAdjacent\(\)/);
 
   const aiSrc = readSrc('components/AiAssistantGate.tsx');
-  assert.match(aiSrc, /dynamic\(\(\) => import\('\.\/AiAssistant'\)/);
-  assert.match(aiSrc, /if \(!me\) return null;/);
+  assert.match(aiSrc, /loadOptionalModule\(\(\) => import\('\.\/AiAssistant'\)\)/);
+  assert.match(aiSrc, /<SilentErrorBoundary>/);
   assert.match(readSrc('app/layout.tsx'), /<AiAssistantGate \/>/);
+});
+
+function loadAiGateModule() {
+  const React = require('react');
+  const code = ts.transpileModule(readSrc('components/AiAssistantGate.tsx'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText;
+  const context = {
+    exports: {},
+    module: { exports: {} },
+    setTimeout,
+    require: (name) => {
+      if (name === 'react') return React;
+      if (name === 'react/jsx-runtime') return require('react/jsx-runtime');
+      if (name === 'next/dynamic') return () => () => null;
+      if (name === '@/lib/auth') return { useAuth: () => ({ me: null }) };
+      throw new Error(`Import inesperado: ${name}`);
+    },
+  };
+  context.module.exports = context.exports;
+  vm.runInNewContext(code, context);
+  return context.module.exports;
+}
+
+test('A1: loadOptionalModule tenta novamente em falha transitória e devolve fallback silencioso em 404/rede', async () => {
+  const { loadOptionalModule, SilentErrorBoundary } = loadAiGateModule();
+  const FakeWidget = () => 'ok';
+
+  // Falha transitória na 1ª tentativa, recupera na 2ª.
+  let attempts = 0;
+  const recovered = await loadOptionalModule(
+    async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('ChunkLoadError: transient');
+      return { default: FakeWidget };
+    },
+    { retries: 1, delayMs: 1 },
+  );
+  assert.equal(attempts, 2);
+  assert.equal(recovered.default, FakeWidget);
+
+  // Falha persistente (404 / rede offline): nunca rejeita e devolve componente nulo.
+  let failAttempts = 0;
+  const fallback = await loadOptionalModule(
+    async () => {
+      failAttempts += 1;
+      throw new Error('Loading chunk 12x3e1l9yxqtx.js failed (404)');
+    },
+    { retries: 1, delayMs: 1 },
+  );
+  assert.equal(failAttempts, 2);
+  assert.equal(typeof fallback.default, 'function');
+  assert.equal(fallback.default({}), null);
+
+  // SilentErrorBoundary alterna para failed=true e renderiza null sem propagar erro.
+  const boundary = new SilentErrorBoundary({ children: 'conteudo' });
+  assert.equal(boundary.render(), 'conteudo');
+  assert.equal(SilentErrorBoundary.getDerivedStateFromError().failed, true);
+  boundary.state = { failed: true };
+  assert.equal(boundary.render(), null);
 });

@@ -10,7 +10,7 @@ import { safeErrorMessage } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { minutesLabel, moneyShort } from '@/lib/format';
 import type { GameCard as G } from '@/lib/types';
-import { useFeatures } from '@/lib/features';
+import { useFeaturesState } from '@/lib/features';
 
 // Card 340: a home era atualizada a cada 15 s (~35 KB de consulta ao banco por requisição). A disponibilidade
 // continua viva no servidor; a aba também recarrega ao voltar a ficar visível.
@@ -33,7 +33,10 @@ export default function HomePage() {
   const error = base.error ?? (data ? live.error : null);  // sem a parte pública não há página
   const reload = () => { base.reload(); live.reload(); };
   const liveWaiting = !data || (!live.data && !live.error);
-  const features = useFeatures();
+  const featuresState = useFeaturesState();
+  const features = featuresState.data;
+  // Evita disparar busca de stream antes de /features responder, mas preserva fallback se /features falhar (B2).
+  const streamsEnabled = !featuresState.loading && features?.public_streams_enabled !== false;
   const idle = !!data?.live_queue && !data.live_queue.playing && !data.live_queue.next && !data.live_queue.my_position;
   const homeJsonLd = {
     '@context': 'https://schema.org',
@@ -74,7 +77,7 @@ export default function HomePage() {
       {!data && !error && <HomeLoading />}
       {data && <HeroCarousel slides={heroSlides(data.featured, [...(data.sections?.available_now ?? []), ...data.featured_games]
         .filter((g, i, all) => all.findIndex((x) => x.id === g.id) === i))}
-        streams={features?.public_streams_enabled === true} demo={data.demo_mode} paused={data.sales_paused} />}
+        streams={streamsEnabled} demo={data.demo_mode} paused={data.sales_paused} />}
 
       {(data || !error) && <>
         <div className="section-title">

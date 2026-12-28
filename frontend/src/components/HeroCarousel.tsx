@@ -52,6 +52,13 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
   }, []);
 
   const nextSlug = many ? slides[(index + 1) % count].slug : '';
+  const prevSlug = many ? slides[(index - 1 + count) % count].slug : '';
+  const preloadAdjacent = () => {
+    setSeen((old) => {
+      const add = [nextSlug, prevSlug].filter((s): s is string => !!s && !old.includes(s));
+      return add.length ? [...old, ...add] : old;
+    });
+  };
   useEffect(() => {
     if (!playing) return;
     const timer = window.setTimeout(() => setSlug(nextSlug), INTERVAL_MS);
@@ -68,18 +75,18 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
   }, [index, count]);
 
   // Carrega o banner atual imediatamente e adia o pré-carregamento do próximo slide (Card 564)
-  // para não disputar banda/CPU com o LCP e as capas na entrada fria.
+  // para não disputar banda/CPU com o LCP; após o atraso, pré-carrega mesmo pausado ou com movimento reduzido (B1).
   useEffect(() => {
     if (!game?.slug) return;
     setSeen((old) => (old.includes(game.slug) ? old : [...old, game.slug]));
   }, [game?.slug]);
   useEffect(() => {
-    if (!playing || !nextSlug) return;
+    if (!nextSlug) return;
     const timer = window.setTimeout(() => {
       setSeen((old) => (old.includes(nextSlug) ? old : [...old, nextSlug]));
     }, 2500);
     return () => window.clearTimeout(timer);
-  }, [playing, nextSlug]);
+  }, [nextSlug]);
 
   // A home so traz os pacotes do destaque; os dos outros jogos, e se ha transmissao, vem da pagina de cada um.
   const needsDetail = !!game && (streams || !game.packages) && !details[game.slug];
@@ -102,11 +109,12 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
   const live = streams && !!game && details[game.slug]?.public_stream?.status === 'live';
   const online = !!game && ['available', 'in_use', 'queue_open'].includes(game.status);
   const free = game?.status === 'available' && game.queue_size === 0;
-  // Segura a troca com o mouse ou com o foco do teclado sobre os controles do destaque.
+  // Segura a troca com o mouse ou com o foco do teclado sobre os controles do destaque
+  // e já adianta os banners adjacentes para troca manual instantânea (B1).
   const hold = {
-    onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') setHolding(true); },
+    onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') { setHolding(true); preloadAdjacent(); } },
     onPointerLeave: () => setHolding(false),
-    onFocus: (e: React.FocusEvent) => { if (e.target.matches(':focus-visible')) setHolding(true); },
+    onFocus: (e: React.FocusEvent) => { if (e.target.matches(':focus-visible')) { setHolding(true); preloadAdjacent(); } },
     onBlur: () => setHolding(false),
   };
 
