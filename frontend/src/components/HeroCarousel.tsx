@@ -52,6 +52,13 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
   }, []);
 
   const nextSlug = many ? slides[(index + 1) % count].slug : '';
+  const prevSlug = many ? slides[(index - 1 + count) % count].slug : '';
+  const preloadAdjacent = () => {
+    setSeen((old) => {
+      const add = [nextSlug, prevSlug].filter((s): s is string => !!s && !old.includes(s));
+      return add.length ? [...old, ...add] : old;
+    });
+  };
   useEffect(() => {
     if (!playing) return;
     const timer = window.setTimeout(() => setSlug(nextSlug), INTERVAL_MS);
@@ -67,13 +74,19 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
     row.scrollLeft += b.left - a.left - (a.width - b.width) / 2;
   }, [index, count]);
 
-  // Carrega so o banner atual e o proximo.
+  // Carrega o banner atual imediatamente e adia o pré-carregamento do próximo slide (Card 564)
+  // para não disputar banda/CPU com o LCP; após o atraso, pré-carrega mesmo pausado ou com movimento reduzido (B1).
   useEffect(() => {
-    setSeen((old) => {
-      const add = [game?.slug, nextSlug].filter((s): s is string => !!s && !old.includes(s));
-      return add.length ? [...old, ...add] : old;
-    });
-  }, [game?.slug, nextSlug]);
+    if (!game?.slug) return;
+    setSeen((old) => (old.includes(game.slug) ? old : [...old, game.slug]));
+  }, [game?.slug]);
+  useEffect(() => {
+    if (!nextSlug) return;
+    const timer = window.setTimeout(() => {
+      setSeen((old) => (old.includes(nextSlug) ? old : [...old, nextSlug]));
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [nextSlug]);
 
   // A home so traz os pacotes do destaque; os dos outros jogos, e se ha transmissao, vem da pagina de cada um.
   const needsDetail = !!game && (streams || !game.packages) && !details[game.slug];
@@ -96,11 +109,12 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
   const live = streams && !!game && details[game.slug]?.public_stream?.status === 'live';
   const online = !!game && ['available', 'in_use', 'queue_open'].includes(game.status);
   const free = game?.status === 'available' && game.queue_size === 0;
-  // Segura a troca com o mouse ou com o foco do teclado sobre os controles do destaque.
+  // Segura a troca com o mouse ou com o foco do teclado sobre os controles do destaque
+  // e já adianta os banners adjacentes para troca manual instantânea (B1).
   const hold = {
-    onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') setHolding(true); },
+    onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') { setHolding(true); preloadAdjacent(); } },
     onPointerLeave: () => setHolding(false),
-    onFocus: (e: React.FocusEvent) => { if (e.target.matches(':focus-visible')) setHolding(true); },
+    onFocus: (e: React.FocusEvent) => { if (e.target.matches(':focus-visible')) { setHolding(true); preloadAdjacent(); } },
     onBlur: () => setHolding(false),
   };
 
@@ -144,9 +158,9 @@ export default function HeroCarousel({ slides, streams, demo, paused = false }: 
           </div>
           <div className="hero-actions" {...hold}>
             {paused
-              ? <Link className="btn-ghost" href={`/jogos/${game.slug}`} aria-label={`Ver detalhes: ${game.title}`}>Ver detalhes</Link>
-              : <Link className="btn-primary" href={`/jogos/${game.slug}#reservar`} aria-label={`Jogar agora: ${game.title}`}><Play size={18} aria-hidden />Jogar agora</Link>}
-            {live && <Link className="btn-ghost" href={`/jogos/${game.slug}#ao-vivo`} aria-label={`Assistir ao vivo: ${game.title}`}><Radio size={18} aria-hidden />Assistir ao vivo</Link>}
+              ? <Link className="btn-ghost" href={`/jogos/${game.slug}`} prefetch={false} aria-label={`Ver detalhes: ${game.title}`}>Ver detalhes</Link>
+              : <Link className="btn-primary" href={`/jogos/${game.slug}#reservar`} prefetch={false} aria-label={`Jogar agora: ${game.title}`}><Play size={18} aria-hidden />Jogar agora</Link>}
+            {live && <Link className="btn-ghost" href={`/jogos/${game.slug}#ao-vivo`} prefetch={false} aria-label={`Assistir ao vivo: ${game.title}`}><Radio size={18} aria-hidden />Assistir ao vivo</Link>}
           </div>
         </> : <p>Nenhum jogo publicado ainda.</p>}
       </div>

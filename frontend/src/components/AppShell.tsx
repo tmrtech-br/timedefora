@@ -39,12 +39,12 @@ export function Header({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
       <button className="icon-btn mobile-toggle" onClick={onMenu} aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={menuOpen} aria-controls="player-sidebar">
         {menuOpen ? <X size={20} /> : <Menu size={20} />}
       </button>
-      <Link href="/" className="logo" aria-label="timedefora — página inicial">
+      <Link href="/" prefetch={false} className="logo" aria-label="timedefora — página inicial">
         <LogoIcon /><span className="logo-text">timedefora</span>
       </Link>
       <nav className="top-nav" aria-label="Navegação principal">
         {TOP.map((i) => (
-          <Link key={i.href} href={i.href} className={isActive(path, i.href) ? 'active' : ''} aria-current={isActive(path, i.href) ? 'page' : undefined}>
+          <Link key={i.href} href={i.href} prefetch={false} className={isActive(path, i.href) ? 'active' : ''} aria-current={isActive(path, i.href) ? 'page' : undefined}>
             <i.icon aria-hidden />{i.label}
           </Link>
         ))}
@@ -52,19 +52,19 @@ export function Header({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
       <div className="account">
         {me ? (
           <>
-            <Link href="/favoritos" className="icon-btn" aria-label="Favoritos"><Heart size={18} /></Link>
-            <Link href="/notificacoes" className="icon-btn" aria-label={`Notificações (${me.unread_notifications} não lidas)`}>
+            <Link href="/favoritos" prefetch={false} className="icon-btn" aria-label="Favoritos"><Heart size={18} /></Link>
+            <Link href="/notificacoes" prefetch={false} className="icon-btn" aria-label={`Notificações (${me.unread_notifications} não lidas)`}>
               <Bell size={18} />{me.unread_notifications > 0 && <span className="badge-dot">{me.unread_notifications}</span>}
             </Link>
-            <Link href="/perfil" className="user-chip" title={me.username} aria-label={`Perfil de ${me.username}`}>
+            <Link href="/perfil" prefetch={false} className="user-chip" title={me.username} aria-label={`Perfil de ${me.username}`}>
               <UserAvatar src={me.avatar_url} username={me.username} fullName={me.full_name} className="avatar" />
               <span>{me.username}</span>
             </Link>
           </>
         ) : (
           <>
-            <Link href="/entrar" className="btn-outline-dark"><UserRound size={19} aria-hidden />Entrar</Link>
-            <Link href="/cadastrar" className="btn-signup"><UserRoundPlus size={19} aria-hidden />Cadastrar</Link>
+            <Link href="/entrar" prefetch={false} className="btn-outline-dark"><UserRound size={19} aria-hidden />Entrar</Link>
+            <Link href="/cadastrar" prefetch={false} className="btn-signup"><UserRoundPlus size={19} aria-hidden />Cadastrar</Link>
           </>
         )}
       </div>
@@ -99,7 +99,7 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
     const locked = Boolean(i.auth && !loading && !me);
     const ariaLabel = locked ? `${i.label}, requer login` : i.label;
     return (
-      <Link key={i.href + i.label} href={i.href} onClick={onNavigate} className={active ? 'active' : ''}
+      <Link key={i.href + i.label} href={i.href} prefetch={false} onClick={onNavigate} className={active ? 'active' : ''}
         aria-current={active ? 'page' : undefined} aria-label={ariaLabel} title={collapsed ? ariaLabel : undefined}>
         <i.icon aria-hidden /><span className="sidebar-label">{i.label}</span>
         {locked && <><span className="sr-only">, requer login</span><Lock className="side-lock" aria-hidden="true" /></>}
@@ -168,8 +168,8 @@ export function Footer() {
         </div>
       </footer>
       <div className="footer-legal">
-        <Link href="/termos">Termos de uso</Link><Link href="/privacidade">Privacidade (LGPD)</Link>
-        <Link href="/politica-cancelamento">Cancelamento e reembolso</Link><Link href="/alugue-seu-console">Alugue seu console</Link>
+        <Link href="/termos" prefetch={false}>Termos de uso</Link><Link href="/privacidade" prefetch={false}>Privacidade (LGPD)</Link>
+        <Link href="/politica-cancelamento" prefetch={false}>Cancelamento e reembolso</Link><Link href="/alugue-seu-console" prefetch={false}>Alugue seu console</Link>
         {instagram && <a className="footer-instagram" href={`https://instagram.com/${instagram}`} target="_blank" rel="noopener noreferrer"
           aria-label={`Instagram @${instagram}`}><InstagramIcon />@{instagram}</a>}
         <span>Horário de Brasília</span>
