@@ -44,7 +44,7 @@
 .provider { display: inline-flex; justify-self: center; align-items: center; gap: 6px; border: 1px solid var(--line2); border-radius: 10px; padding: 6px 14px; font-size: 13px; color: var(--muted); }
 .accept { display: grid; gap: 6px; margin: 0; text-align: center; line-height: 1.45; }
 .accept > p { margin: 0; }
-.acceptLinks { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 16px; }
+.acceptLinks { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .acceptLinks a,
 .acceptLinks a:global(.link-purple) { font-size: inherit; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 4px; max-width: 100%; text-align: center; text-decoration: underline; text-underline-offset: 3px; }
 .terms { display: grid; gap: 4px; min-width: 0; font-size: 14px; color: var(--muted); max-height: max(100px, calc(100dvh - 220px)); overflow-y: auto; overscroll-behavior: contain; padding-right: 8px; }

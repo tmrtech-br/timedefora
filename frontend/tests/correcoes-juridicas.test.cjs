@@ -22,9 +22,10 @@ test('rodape nao anuncia cartao quando pagamento com cartao esta desligado', () 
   assert.match(shell, /card_payments_enabled === true && <div className="footer-item"><CreditCard/);
 });
 
-test('checkout e sala de espera preservam direito de arrependimento (art. 49 CDC) e sem contradicao de fila', () => {
+test('checkout e sala de espera preservam acesso a politica de cancelamento, direito de arrependimento (art. 49 CDC) e sem contradicao de fila', () => {
   const checkout = src('app/checkout/[id]/page.tsx');
-  assert.match(checkout, /art\. 49 do CDC/);
+  assert.match(checkout, /href="\/politica-cancelamento"/);
+  assert.doesNotMatch(checkout, /Cancelando com pelo menos/);
   assert.doesNotMatch(checkout, /nunca atrasado/i);
   assert.match(checkout, /cardEnabled \? 'é processado' : 'por Pix é processado'/);
 

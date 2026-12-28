@@ -1,4 +1,4 @@
-/** Card 582: modal ConnectionTerms (MEL-0015-v3), alvos >= 44 px em 390/844x390/820/1440, sem bloco extra e toggle superadmin. */
+/** Card 582: ponto único do termo ConnectionTerms (MEL-0015-v3) abaixo da política de cancelamento, remoção do texto de cancelamento no checkout, termo ligado/desligado, alvos >= 44 px via elementFromPoint em 360/390/414/844x390/820/1440 e toggle superadmin. */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installMockApi, makeUserSession } from './fixtures/mockApi';
 import { assertNotProduction } from './helpers/env';
@@ -29,7 +29,9 @@ const MEL0015_V3 = {
   ].join('\n'),
 };
 
-async function openCheckout(page: Page) {
+async function openCheckout(page: Page, opts: { withTerms?: boolean } = {}) {
+  const withTerms = opts.withTerms ?? true;
+  const checkoutPayloads: Array<Record<string, unknown>> = [];
   const reservation = {
     id: 'r1',
     code: 'LP-582TST',
@@ -47,14 +49,22 @@ async function openCheckout(page: Page) {
     game: { title: 'Astro Bot', slug: 'astro-bot', cover_url: null },
     console_name: 'PS5-01',
     payment: null,
-    connection_policy: MEL0015_V3,
+    connection_policy: withTerms ? MEL0015_V3 : null,
   };
-  await installMockApi(page, makeUserSession(), async ({ route, path }) => {
-    if (path !== '/api/reservations/r1') return false;
-    await route.fulfill({ json: reservation });
-    return true;
+  await installMockApi(page, makeUserSession(), async ({ route, path, method }) => {
+    if (path === '/api/reservations/r1' && method === 'GET') {
+      await route.fulfill({ json: reservation });
+      return true;
+    }
+    if (path === '/api/reservations/r1/checkout' && method === 'POST') {
+      checkoutPayloads.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({ json: { free: true } });
+      return true;
+    }
+    return false;
   });
   await page.goto('/checkout/r1');
+  return { checkoutPayloads };
 }
 
 async function boxOf(locator: Locator) {
@@ -63,91 +73,115 @@ async function boxOf(locator: Locator) {
   return box!;
 }
 
+async function probeHitbox(locator: Locator) {
+  return locator.evaluate((el) => {
+    el.scrollIntoView({ block: 'center' });
+    const rect = el.getBoundingClientRect();
+    const hitsOwn = (x: number, y: number) => {
+      const topEl = document.elementFromPoint(x, y);
+      return Boolean(topEl && (topEl === el || el.contains(topEl)));
+    };
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const allPointsOk = rect.width > 0 && rect.height > 0
+      && hitsOwn(cx, cy)
+      && hitsOwn(cx, rect.top + 2)
+      && hitsOwn(cx, rect.bottom - 2)
+      && hitsOwn(rect.left + 4, cy)
+      && hitsOwn(rect.right - 4, cy);
+    const startY = Math.round(cy);
+    let topY = startY;
+    while (topY > 0 && hitsOwn(cx, topY - 1)) topY -= 1;
+    let botY = startY;
+    while (botY < window.innerHeight - 1 && hitsOwn(cx, botY + 1)) botY += 1;
+    return {
+      width: rect.width,
+      height: rect.height,
+      allPointsOk,
+      realHitHeight: hitsOwn(cx, startY) ? (botY - topY + 1) : 0,
+    };
+  });
+}
+
+function boxesOverlap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+) {
+  return !(a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5
+    || a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5);
+}
+
 const noSideScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
-for (const [width, height] of [[360, 800], [390, 844], [414, 896], [844, 390], [820, 1180], [1440, 900]] as const) {
-  test(`checkout ${width}x${height}: MEL-0015-v3 somente no termo e alvos >= 44 px`, async ({ page }) => {
+const VIEWPORTS = [[360, 800], [390, 844], [414, 896], [844, 390], [820, 1180], [1440, 900]] as const;
+
+for (const [width, height] of VIEWPORTS) {
+  test(`checkout ${width}x${height} (termo ligado): ponto único abaixo da política, sem texto de cancelamento e alvos >= 44 px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await openCheckout(page);
+    await openCheckout(page, { withTerms: true });
 
     const pay = page.getByRole('region', { name: 'Pagamento da reserva' });
+    const netCard = page.getByRole('region', { name: 'Teste de conexão', exact: true });
     await expect(pay).toBeVisible();
+    await expect(netCard).toBeVisible();
 
-    // Ajuste do dono: aviso somente dentro do termo (sem bloco extra na tela de checkout).
+    // Aviso de PSN/saves somente dentro do termo (sem bloco extra na tela de checkout).
     await expect(page.getByText(/Importante antes de pagar/i)).toHaveCount(0);
     await expect(page.getByText(/Os jogos não ficam salvos para você/i)).toHaveCount(0);
     await expect(page.getByText(/conta PlayStation Network \(PSN\) do proprietário/i)).toHaveCount(0);
 
-    // Links existentes no checkout e botão de termo com alvo >= 44 px.
-    const cancelLink = pay.getByRole('link', { name: 'política de cancelamento e reembolso' });
-    const inlineTermsBtn = pay.getByRole('button', { name: 'regras da sessão, conexão e pagamento' });
-    const cardTermsBtn = page.getByRole('button', { name: 'Regras da Sessão, Conexão e Pagamento', exact: true });
+    // Texto de cancelamento removido da tela de checkout (permanece apenas nas políticas).
+    await expect(page.getByText(/Cancelando com pelo menos/i)).toHaveCount(0);
+    await expect(page.getByText(/reembolso integral é automático/i)).toHaveCount(0);
+    await expect(page.getByText(/art\. 49 do CDC/i)).toHaveCount(0);
 
+    // Frase de aceite coerente com termo ligado.
+    await expect(pay).toContainText('Ao pagar, você declara ciência dos documentos abaixo:');
+
+    // Ponto de entrada ÚNICO do termo em toda a página (removido do card de teste de conexão).
+    const allTermsButtons = page.getByRole('button', { name: /Regras da Sessão, Conexão e Pagamento/i });
+    await expect(allTermsButtons).toHaveCount(1);
+    await expect(netCard.getByRole('button')).toHaveCount(1);
+    const netBtn = netCard.getByRole('button', { name: 'Abrir teste de conexão', exact: true });
+    await expect(netBtn).toBeVisible();
+    await expect(netCard.getByRole('button', { name: /Regras da Sessão/i })).toHaveCount(0);
+
+    // Links/botões do card de pagamento com alvo >= 44 px e sem sobreposição.
+    const payBtn = pay.getByRole('button', { name: 'Pagar com Pix' });
+    const cancelLink = pay.getByRole('link', { name: 'Política de cancelamento e reembolso', exact: true });
+    const termsLink = pay.getByRole('button', { name: MEL0015_V3.title, exact: true });
     const cancelBtn = pay.getByRole('button', { name: 'Cancelar reserva provisória' });
 
+    await expect(payBtn).toBeVisible();
     await expect(cancelLink).toBeVisible();
-    await expect(inlineTermsBtn).toBeVisible();
-    await expect(cardTermsBtn).toBeVisible();
+    await expect(termsLink).toBeVisible();
+    await expect(cancelBtn).toBeVisible();
 
-    // Prova real com document.elementFromPoint: centro e bordas superior/inferior (e esquerda/direita)
-    // dos DOIS links (e do botão Cancelar) resolvem para o elemento certo, sem sobreposição,
-    // sem largura 0px e com alvo real contínuo >= 44 px em todos os viewports (360/390/414/844x390/820/1440).
-    const probeHitbox = async (locator: Locator) => locator.evaluate((el) => {
-      el.scrollIntoView({ block: 'center' });
-      const rect = el.getBoundingClientRect();
-      const hitsOwn = (x: number, y: number) => {
-        const topEl = document.elementFromPoint(x, y);
-        return Boolean(topEl && (topEl === el || el.contains(topEl)));
-      };
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const allPointsOk = rect.width > 0 && rect.height > 0
-        && hitsOwn(cx, cy)
-        && hitsOwn(cx, rect.top + 2)
-        && hitsOwn(cx, rect.bottom - 2)
-        && hitsOwn(rect.left + 4, cy)
-        && hitsOwn(rect.right - 4, cy);
-      // Mede a altura real contínua (em px) onde elementFromPoint resolve para este elemento.
-      const startY = Math.round(cy);
-      let topY = startY;
-      while (topY > 0 && hitsOwn(cx, topY - 1)) topY -= 1;
-      let botY = startY;
-      while (botY < window.innerHeight - 1 && hitsOwn(cx, botY + 1)) botY += 1;
-      return {
-        width: rect.width,
-        height: rect.height,
-        allPointsOk,
-        realHitHeight: hitsOwn(cx, startY) ? (botY - topY + 1) : 0,
-      };
-    });
+    // Prova real com document.elementFromPoint em todos os links/botões do checkout.
+    for (const target of [payBtn, cancelLink, termsLink, cancelBtn, netBtn]) {
+      const hit = await probeHitbox(target);
+      expect(hit.width).toBeGreaterThanOrEqual(44);
+      expect(hit.height).toBeGreaterThanOrEqual(44);
+      expect(hit.allPointsOk).toBe(true);
+      expect(hit.realHitHeight).toBeGreaterThanOrEqual(44);
+    }
 
-    const cancelLinkHit = await probeHitbox(cancelLink);
-    const inlineTermsHit = await probeHitbox(inlineTermsBtn);
-    const cancelBtnHit = await probeHitbox(cancelBtn);
+    // Link do termo fica logo ABAIXO de "Política de cancelamento e reembolso", sem sobreposição.
+    const payBox = await boxOf(payBtn);
+    const cancelLinkBox = await boxOf(cancelLink);
+    const termsLinkBox = await boxOf(termsLink);
+    const cancelBtnBox = await boxOf(cancelBtn);
 
-    expect(cancelLinkHit.width).toBeGreaterThan(0);
-    expect(inlineTermsHit.width).toBeGreaterThan(0);
-    expect(cancelLinkHit.allPointsOk).toBe(true);
-    expect(inlineTermsHit.allPointsOk).toBe(true);
-    expect(cancelBtnHit.allPointsOk).toBe(true);
-    expect(cancelLinkHit.height).toBeGreaterThanOrEqual(44);
-    expect(inlineTermsHit.height).toBeGreaterThanOrEqual(44);
-    expect(cancelLinkHit.realHitHeight).toBeGreaterThanOrEqual(44);
-    expect(inlineTermsHit.realHitHeight).toBeGreaterThanOrEqual(44);
+    expect(termsLinkBox.y).toBeGreaterThanOrEqual(cancelLinkBox.y + cancelLinkBox.height - 0.5);
+    expect(boxesOverlap(payBox, cancelLinkBox)).toBe(false);
+    expect(boxesOverlap(cancelLinkBox, termsLinkBox)).toBe(false);
+    expect(boxesOverlap(termsLinkBox, cancelBtnBox)).toBe(false);
 
-    // Garante ausência de sobreposição entre os retângulos dos dois links.
-    const aBox = await boxOf(cancelLink);
-    const bBox = await boxOf(inlineTermsBtn);
-    const overlaps = !(aBox.x + aBox.width <= bBox.x + 0.5 || bBox.x + bBox.width <= aBox.x + 0.5
-      || aBox.y + aBox.height <= bBox.y + 0.5 || bBox.y + bBox.height <= aBox.y + 0.5);
-    expect(overlaps).toBe(false);
-
-    expect((await boxOf(cardTermsBtn)).height).toBeGreaterThanOrEqual(44);
     await noSideScroll(page);
 
-    // Abre o modal ConnectionTerms pelo link existente no checkout.
-    await inlineTermsBtn.click();
+    // Abre o modal ConnectionTerms pelo ponto de entrada único no checkout.
+    await termsLink.click();
     const dialog = page.getByRole('dialog', { name: MEL0015_V3.title });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('conta PlayStation Network (PSN) do proprietário do console');
@@ -163,7 +197,59 @@ for (const [width, height] of [[360, 800], [390, 844], [414, 896], [844, 390], [
     await okBtn.click();
     await expect(dialog).toBeHidden();
   });
+
+  test(`checkout ${width}x${height} (termo desligado): frase coerente, sem botão de termo e sem texto de cancelamento`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await openCheckout(page, { withTerms: false });
+
+    const pay = page.getByRole('region', { name: 'Pagamento da reserva' });
+    const netCard = page.getByRole('region', { name: 'Teste de conexão', exact: true });
+    await expect(pay).toBeVisible();
+
+    await expect(page.getByText(/Cancelando com pelo menos/i)).toHaveCount(0);
+    await expect(page.getByText(/art\. 49 do CDC/i)).toHaveCount(0);
+
+    await expect(pay).toContainText('Ao pagar, você declara ciência da política abaixo:');
+    await expect(pay).not.toContainText('dos documentos abaixo:');
+
+    await expect(page.getByRole('button', { name: /Regras da Sessão/i })).toHaveCount(0);
+    await expect(netCard.getByRole('button')).toHaveCount(1);
+
+    const cancelLink = pay.getByRole('link', { name: 'Política de cancelamento e reembolso', exact: true });
+    const cancelBtn = pay.getByRole('button', { name: 'Cancelar reserva provisória' });
+    const netBtn = netCard.getByRole('button', { name: 'Abrir teste de conexão', exact: true });
+
+    for (const target of [cancelLink, cancelBtn, netBtn]) {
+      const hit = await probeHitbox(target);
+      expect(hit.width).toBeGreaterThanOrEqual(44);
+      expect(hit.height).toBeGreaterThanOrEqual(44);
+      expect(hit.allPointsOk).toBe(true);
+      expect(hit.realHitHeight).toBeGreaterThanOrEqual(44);
+    }
+
+    expect(boxesOverlap(await boxOf(cancelLink), await boxOf(cancelBtn))).toBe(false);
+    await noSideScroll(page);
+  });
 }
+
+test('aceite do termo continua registrando connection_consent ao pagar com Pix (ligado vs desligado)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { checkoutPayloads: withTermsPayloads } = await openCheckout(page, { withTerms: true });
+  await page.getByRole('button', { name: 'Pagar com Pix' }).click();
+  await expect.poll(() => withTermsPayloads.length).toBe(1);
+  expect(withTermsPayloads[0]).toMatchObject({
+    method: 'pix',
+    connection_consent: {
+      accepted: true,
+      version: MEL0015_V3.version,
+    },
+  });
+
+  const { checkoutPayloads: withoutTermsPayloads } = await openCheckout(page, { withTerms: false });
+  await page.getByRole('button', { name: 'Pagar com Pix' }).click();
+  await expect.poll(() => withoutTermsPayloads.length).toBe(1);
+  expect(withoutTermsPayloads[0]).toEqual({ method: 'pix' });
+});
 
 test('tela de reserva não exibe bloco extra de resumo de PSN/saves', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
