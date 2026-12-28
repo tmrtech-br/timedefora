@@ -35,6 +35,7 @@ import { computeVideoDiagnostic, isVideoDiagEnabled, type VideoDiagnostic } from
 import { canAutoRestoreProfile, requiresExplicitEntry, shouldAutoJoinOnLoad } from '@/lib/playerEntry';
 import { markReload, recordReconnectEvent, reloadCause } from '@/lib/reconnect-diagnostics';
 import SessionMetrics from '@/components/SessionMetrics';
+import ConnectionQuality, { useQualityPreference } from '@/components/ConnectionQuality';
 import ForcedEndBanner from '@/components/ForcedEndBanner';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
@@ -80,6 +81,7 @@ function Player() {
   const prev = useRef<boolean[]>([]);
   const axes = useRef<Record<string, number>>({});
   const [vstats, setVstats] = useState<VideoStats | null>(null);
+  const [qualityOn, setQualityOn] = useQualityPreference();
   const [diagVideo, setDiagVideo] = useState(false);
   const [diagnosticSearch, setDiagnosticSearch] = useState('');
   const [videoDiag, setVideoDiag] = useState<VideoDiagnostic | null>(null);
@@ -608,7 +610,8 @@ function Player() {
                 ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted || screenCovered} paused={!tabChecked || duplicateTab || (reconnecting && !playerConnecting) || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
                     awaitingVideo={playerConnecting} onVideoReady={reload} hadVideo={hadVideo}
                     videoGeneration={s.console_connection?.video_generation || 0} reconnecting={reconnecting} reconnectSeconds={reconnecting ? reconnectLeft : undefined}
-                    diagVideo={diagVideo} reportVideoDiag={diagVideo && isStaff} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
+                    diagVideo={diagVideo} reportVideoDiag={diagVideo && isStaff} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined}
+                    badge={qualityOn && <ConnectionQuality stats={vstats} />} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
                   {!token && <p role="status">{entryFailed ? 'Não foi possível abrir o jogo nesta tela. ' : manualEntryRequired ? 'Confirme para entrar no jogo nesta tela. ' : 'Preparando o jogo nesta tela. '}{s.status === 'active' && s.reservation_id
@@ -677,6 +680,7 @@ function Player() {
                   <button className="icon-btn" onClick={() => { setSide(null); screen.current?.focus(); }} aria-label="Fechar comandos"><X size={18} /></button></header>
                 <div className="support-body">
                   <KeyLegend bindings={bindings} compact />
+                  <label className="conn-quality-toggle"><input type="checkbox" checked={qualityOn} onChange={(e) => setQualityOn(e.target.checked)} /> Mostrar aviso de qualidade da conexão</label>
                   <p className="small dim" style={{ margin: 0 }}>Controle USB/Bluetooth: os botões funcionam como no console. PS, Touchpad{!shareOn && ' e Share'} ficam bloqueados por segurança.</p>
                   <p className="small muted"><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd> Som · <kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd> Tela cheia</p>
                   {features?.controls_menu_enabled && <p className="small" style={{ margin: 0 }}><a className="link-purple" href="/controles" target="_blank" rel="noopener noreferrer">Personalizar em nova aba</a></p>}
