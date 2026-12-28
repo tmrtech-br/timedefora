@@ -26,12 +26,11 @@ test('Card 582: checkout e reserva não criam bloco extra de resumo (aviso somen
   assert.doesNotMatch(booking, /conta PSN do proprietário/i);
 });
 
-test('Card 582: ConnectionTerms e links de aceite do checkout garantem alvo de toque >= 44 px sem quebrar fluxo inline', () => {
+test('Card 582: ConnectionTerms e links de aceite fora da frase garantem alvo >= 44 px sem ::after nem sobreposição', () => {
   const css = src('app/checkout/[id]/checkout.module.css');
   assert.match(css, /\.termsClose\s*\{[^}]*min-height:\s*44px/);
-  assert.match(css, /\.accept\s+a[\s\S]*display:\s*inline/);
-  assert.match(css, /\.inlineLink\s*\{[^}]*display:\s*inline;[^}]*position:\s*relative;[^}]*padding:\s*0/);
-  assert.match(css, /\.accept\s+a::after,\s*\.inlineLink::after\s*\{[^}]*min-height:\s*44px/);
-  assert.doesNotMatch(css, /\.accept\s+a[^}]*inline-flex/);
-  assert.doesNotMatch(css, /\.inlineLink\s*\{[^}]*inline-flex/);
+  assert.match(css, /\.acceptLinks\s*\{[^}]*gap:/);
+  assert.match(css, /\.acceptLinks\s+a[\s\S]*min-height:\s*44px/);
+  assert.match(css, /\.inlineLink\s*\{[^}]*min-height:\s*44px/);
+  assert.doesNotMatch(css, /::after/);
 });

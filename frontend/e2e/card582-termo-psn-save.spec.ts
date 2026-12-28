@@ -66,7 +66,7 @@ async function boxOf(locator: Locator) {
 const noSideScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
-for (const [width, height] of [[390, 844], [844, 390], [820, 1180], [1440, 900]] as const) {
+for (const [width, height] of [[360, 800], [390, 844], [414, 896], [844, 390], [820, 1180], [1440, 900]] as const) {
   test(`checkout ${width}x${height}: MEL-0015-v3 somente no termo e alvos >= 44 px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await openCheckout(page);
@@ -84,21 +84,65 @@ for (const [width, height] of [[390, 844], [844, 390], [820, 1180], [1440, 900]]
     const inlineTermsBtn = pay.getByRole('button', { name: 'regras da sessão, conexão e pagamento' });
     const cardTermsBtn = page.getByRole('button', { name: 'Regras da Sessão, Conexão e Pagamento', exact: true });
 
+    const cancelBtn = pay.getByRole('button', { name: 'Cancelar reserva provisória' });
+
     await expect(cancelLink).toBeVisible();
     await expect(inlineTermsBtn).toBeVisible();
     await expect(cardTermsBtn).toBeVisible();
 
-    // Links existentes no checkout mantêm fluxo inline (sem vãos) e hitbox >= 44 px via ::after.
-    expect(await cancelLink.evaluate((el) => getComputedStyle(el).display)).toBe('inline');
-    expect(await cancelLink.evaluate((el) => parseFloat(getComputedStyle(el, '::after').height))).toBeGreaterThanOrEqual(44);
-    expect(await inlineTermsBtn.evaluate((el) => parseFloat(getComputedStyle(el, '::after').height))).toBeGreaterThanOrEqual(44);
-    expect(await inlineTermsBtn.evaluate((el) => {
+    // Prova real com document.elementFromPoint: centro e bordas superior/inferior (e esquerda/direita)
+    // dos DOIS links (e do botão Cancelar) resolvem para o elemento certo, sem sobreposição,
+    // sem largura 0px e com alvo real contínuo >= 44 px em todos os viewports (360/390/414/844x390/820/1440).
+    const probeHitbox = async (locator: Locator) => locator.evaluate((el) => {
       el.scrollIntoView({ block: 'center' });
-      const r = el.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      return document.elementsFromPoint(cx, cy - 18).includes(el) && document.elementsFromPoint(cx, cy + 18).includes(el);
-    })).toBe(true);
+      const rect = el.getBoundingClientRect();
+      const hitsOwn = (x: number, y: number) => {
+        const topEl = document.elementFromPoint(x, y);
+        return Boolean(topEl && (topEl === el || el.contains(topEl)));
+      };
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const allPointsOk = rect.width > 0 && rect.height > 0
+        && hitsOwn(cx, cy)
+        && hitsOwn(cx, rect.top + 2)
+        && hitsOwn(cx, rect.bottom - 2)
+        && hitsOwn(rect.left + 4, cy)
+        && hitsOwn(rect.right - 4, cy);
+      // Mede a altura real contínua (em px) onde elementFromPoint resolve para este elemento.
+      const startY = Math.round(cy);
+      let topY = startY;
+      while (topY > 0 && hitsOwn(cx, topY - 1)) topY -= 1;
+      let botY = startY;
+      while (botY < window.innerHeight - 1 && hitsOwn(cx, botY + 1)) botY += 1;
+      return {
+        width: rect.width,
+        height: rect.height,
+        allPointsOk,
+        realHitHeight: hitsOwn(cx, startY) ? (botY - topY + 1) : 0,
+      };
+    });
+
+    const cancelLinkHit = await probeHitbox(cancelLink);
+    const inlineTermsHit = await probeHitbox(inlineTermsBtn);
+    const cancelBtnHit = await probeHitbox(cancelBtn);
+
+    expect(cancelLinkHit.width).toBeGreaterThan(0);
+    expect(inlineTermsHit.width).toBeGreaterThan(0);
+    expect(cancelLinkHit.allPointsOk).toBe(true);
+    expect(inlineTermsHit.allPointsOk).toBe(true);
+    expect(cancelBtnHit.allPointsOk).toBe(true);
+    expect(cancelLinkHit.height).toBeGreaterThanOrEqual(44);
+    expect(inlineTermsHit.height).toBeGreaterThanOrEqual(44);
+    expect(cancelLinkHit.realHitHeight).toBeGreaterThanOrEqual(44);
+    expect(inlineTermsHit.realHitHeight).toBeGreaterThanOrEqual(44);
+
+    // Garante ausência de sobreposição entre os retângulos dos dois links.
+    const aBox = await boxOf(cancelLink);
+    const bBox = await boxOf(inlineTermsBtn);
+    const overlaps = !(aBox.x + aBox.width <= bBox.x + 0.5 || bBox.x + bBox.width <= aBox.x + 0.5
+      || aBox.y + aBox.height <= bBox.y + 0.5 || bBox.y + bBox.height <= aBox.y + 0.5);
+    expect(overlaps).toBe(false);
+
     expect((await boxOf(cardTermsBtn)).height).toBeGreaterThanOrEqual(44);
     await noSideScroll(page);
 
