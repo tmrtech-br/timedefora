@@ -8,9 +8,9 @@ _MONEY_KEY = re.compile(r'_cents|_bps$|amount|price|^discount_value$|^valor|^fee
 _MONEY_TEXT = re.compile(r'R\$\s*-?\d+(?:\.\d{3})*(?:,\d{1,2})?')
 _SUPPORT_NUMBER = r'-?\d+(?:[.,]\d+)*'
 _SUPPORT_MONEY_TEXT = re.compile(
-    rf'(?<!\d)(?P<explicit>(?i:r\s*\$|rs\s*\$|us\s*\$|brl|\$)\s*:?\s*{_SUPPORT_NUMBER}(?:(?i:reais|real|mil|k)\b)?'
-    rf'|(?i:rs)\s*:?\s*(?:\d{{1,3}}(?:\.\d{{3}})+(?:,\d{{1,2}})?|\d{{1,3}}(?:,\d{{3}})+(?:\.\d{{1,2}})?|\d{{1,3}}(?:[.,]\d{{1,2}})?)(?![\d-]|[.,]\d)(?!\s+(?i:vezes|vez)\b)'
-    rf'|{_SUPPORT_NUMBER}\s*(?:(?i:mil\s+reais|reais|real)\b|(?i:r\s*\$)(?!\s*:?\s*-?\d)))'
+    rf'(?P<explicit>(?i:r\s*\$|rs\s*\$|us\s*\$|brl|\$)\s*:?\s*{_SUPPORT_NUMBER}(?:(?i:reais|real|mil|k)\b)?'
+    rf'|(?<![^\W\d_])(?i:rs)\s*:?\s*(?:\d{{1,3}}(?:\.\d{{3}})+(?:,\d{{1,2}})?|\d{{1,3}}(?:,\d{{3}})+(?:\.\d{{1,2}})?|\d{{1,3}}(?:[.,]\d{{1,2}})?)(?!\d|[.,]\d|-\d)(?!\s+(?i:vezes|vez)\b)'
+    rf'|(?<![^\W_]){_SUPPORT_NUMBER}\s*(?:(?i:mil\s+reais|reais|real)\b|(?i:r\s*\$)(?!\s*:?\s*-?\d)))'
     r'|(?<![\w.,])(?P<decimal>\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2}|\d{2,}\.\d{2})(?!\w|[.,]\d)')
 _SUPPORT_TECH_PREFIX = re.compile(r'(?i)\b(?:fps|ping|versão|versao|firmware|ios|build|bitrate|dia|às|as)\s*:?\s*$')
 _SUPPORT_TECH_SUFFIX = re.compile(r'(?i)^\s*(?:%|ms\b|gb\b|mbps\b|mb\b|fps\b|ghz\b|hz\b)')

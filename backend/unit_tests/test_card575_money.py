@@ -101,3 +101,24 @@ def test_delta_valores_com_prefixo_apos_numero_e_rs_milhar(text, expected):
 ])
 def test_delta_casos_adicionais(text, expected):
     assert scrub_support_money(text) == expected
+
+
+@pytest.mark.parametrize('text', [
+    'Meu jogo Gears 5 travou', 'Warriors 3', 'Star Wars 2', 'players 2',
+    'gamers 10', 'controllers 2', 'errors: 3', 'workers 4', 'Drivers 10.2',
+    'no PS4 real', 'testei no PS5 real', 'FIFA23 reais',
+])
+def test_delta3_preserva_palavras_e_contexto(text):
+    assert scrub_support_money(text) == text
+    audit = scrub_audit_row({'table_name': 'support_tickets', 'new_data': {'subject': text}})
+    assert audit['new_data']['subject'] == text
+
+
+@pytest.mark.parametrize(('text', 'expected'), [
+    ('PS5R$ 300', 'PS5\u2022\u2022\u2022'), ('PS4R$50', 'PS4\u2022\u2022\u2022'),
+    ('por2R$30', 'por2\u2022\u2022\u2022'), ('1R$30', '1\u2022\u2022\u2022'),
+    ('rs30,00-', '\u2022\u2022\u2022-'), ('rs50,00-ok', '\u2022\u2022\u2022-ok'),
+    ('rs 5,27-', '\u2022\u2022\u2022-'),
+])
+def test_delta3_valores_com_sinais_e_numeros_anteriores(text, expected):
+    assert scrub_support_money(text) == expected
