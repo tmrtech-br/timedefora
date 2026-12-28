@@ -197,11 +197,18 @@ function Checkout() {
             </div>
           )}
           {waiting && (
-            <p className={`small muted ${styles.accept}`}>
-              {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso integral é automático. Abaixo disso ou após o início, a equipe analisa respeitando o direito de arrependimento previsto em lei (art. 49 do CDC).<br /></>}
-              Ao pagar, você declara ciência da <Link className="link-purple" href="/politica-cancelamento" target="_blank" rel="noopener noreferrer">política de cancelamento e reembolso</Link>
-              {r.connection_policy && <> e dos <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>requisitos de conexão e pagamento</button></>}.
-            </p>
+            <div className={`small muted ${styles.accept}`}>
+              <p>
+                {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso integral é automático. Abaixo disso ou após o início, a equipe analisa respeitando o direito de arrependimento previsto em lei (art. 49 do CDC).<br /></>}
+                Ao pagar, você declara ciência {r.connection_policy ? 'dos documentos abaixo:' : 'da política abaixo:'}
+              </p>
+              <div className={styles.acceptLinks}>
+                <Link className="link-purple" href="/politica-cancelamento" target="_blank" rel="noopener noreferrer">política de cancelamento e reembolso</Link>
+                {r.connection_policy && (
+                  <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>{r.connection_policy.title.toLowerCase()}</button>
+                )}
+              </div>
+            </div>
           )}
           {waiting && <BusyButton className={`btn danger ${styles.cancel}`} busy={cancelling} busyLabel="Cancelando…" disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</BusyButton>}
           {waiting && <span className={styles.provider}>{/* eslint-disable-next-line @next/next/no-img-element */}

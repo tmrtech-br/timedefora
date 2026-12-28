@@ -21,7 +21,7 @@ DEFAULTS = {
     'ai_console_review_enabled': False,        # MEL-0086 fase 4: pré-análise de console (IA só recomenda)
     'ai_auto_reply_enabled': False,            # MEL-0086 fase 5: resposta automática a dúvidas simples (geral/sessão/conta)
     'checkout_connection_consent_enabled': False,  # MEL-0015: minuta; ativação somente após revisão do dono
-    'checkout_connection_policy_version': 'MEL-0015-v1-minuta',  # trocar para 'MEL-0015-v2' após aprovação jurídica
+    'checkout_connection_policy_version': 'MEL-0015-v1-minuta',  # trocar para 'MEL-0015-v3' após aprovação (migração 132)
     'owner_terms_v21_enabled': False,         # MEL-0039: candidata privada; ativação explícita após revisão
     'owner_terms_v21_starts_at': '',          # ISO 8601 com fuso, pelo menos 30 dias após o aviso
     'owner_terms_v21_notice_at': '',          # preenchido pelo servidor ao habilitar/reagendar
