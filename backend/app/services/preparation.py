@@ -192,6 +192,26 @@ def _record_cleanup_blocked(conn, r: dict, p: dict, n, *, receipt_block=False) -
     _alert_cleanup_blocked(conn, alert_key, console['code'], f"Reserva {r['code']} aguardando. {CLEANUP_BLOCKED}")
 
 
+def _record_agent_preparation_blocked(conn, r: dict, p: dict, error: AdapterError) -> None:
+    """Alerta a reserva que precisa de suporte, sem confiar só na resposta do agente."""
+    blocker = getattr(error, 'blocking_reservation_id', None)
+    if not blocker:
+        return
+    old = conn.execute('''select prior.code, old.id, c.code console_code
+        from console_preparations old join reservations prior on prior.id=old.reservation_id
+        join consoles c on c.id=old.console_id
+        where prior.id=%s and old.id<>%s
+          and old.console_id in (select public.physical_console_ids(%s))
+          and exists (select 1 from preparation_cleanup_receipts receipt
+              where receipt.preparation_id=old.id and receipt.reservation_id=prior.id
+                and receipt.console_id=old.console_id and receipt.generation is null
+                and receipt.not_dispatched_at is null and receipt.unleased_confirmed_at is null)
+        limit 1''', (blocker, p['id'], r['console_id'])).fetchone()
+    if old:
+        _alert_cleanup_blocked(conn, f"preparation:{old['id']}", old['console_code'],
+            f"Reserva anterior {old['code']} requer resolução de suporte; reserva {r['code']} aguardando.")
+
+
 def _timeout_message(p: dict) -> str:
     message = 'Prazo de preparação esgotado antes de o console ficar pronto.'
     if not int(p.get('attempts') or 0) and p['last_message'] != CLEANUP_BLOCKED:
@@ -440,6 +460,8 @@ def _finish(conn, r, p, adapter, res, error, n):
             msg, permanent = 'O agente respondeu de forma SIMULADA; um console real não pode ser liberado assim.', True
     else:
         msg, permanent = error.message, error.code in PERMANENT
+        if error.code == 'preparation_cleanup_pending':
+            _record_agent_preparation_blocked(conn, r, p, error)
     timed_out = n >= limit
     blocked = data.get('cloud_blocked_until')
     if (data.get('cloud_launch') and type(blocked) in (int, float) and math.isfinite(blocked)):

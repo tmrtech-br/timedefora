@@ -416,6 +416,7 @@ class Database(unittest.TestCase):
                     console_id uuid references consoles,reservation_id uuid references reservations,
                     kind text,description text)""")
             c.execute(source[source.index('create or replace function public.physical_reservation_available'):])
+            c.execute((ROOT / 'backend/migrations/133_preparation_cleanup_receipts.sql').read_text(encoding='utf-8'))
             c.execute("""create trigger reservations_physical_guard before insert or update on reservations
                 for each row execute function public.guard_physical_reservation();
                 create trigger preparations_physical_guard before insert or update on console_preparations

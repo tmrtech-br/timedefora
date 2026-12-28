@@ -369,6 +369,35 @@ def test_manual_unleased_resolution_fences_late_command_without_forging_proof(di
         adapter.prepare_console(ref, {'reservation_id': str(r['id']), '_preparation_attempt': 1, 'slug': 'example'})
 
 
+def test_agent_block_alert_targets_prior_ready_reservation_with_ended_session(selected_world, monkeypatch):
+    from types import SimpleNamespace
+    old = reservation(selected_world)
+    with tx() as conn:
+        old_prep = insert(conn, 'console_preparations', dict(reservation_id=old['id'], console_id=old['console_id'],
+                          status='ready', attempts=1))
+        conn.execute('''insert into preparation_cleanup_receipts
+            (preparation_id,reservation_id,console_id,attempt,dispatch_agent_id) values (%s,%s,%s,1,%s)''',
+            (old_prep['id'], old['id'], old['console_id'], selected_world['agent']['id']))
+        insert(conn, 'game_sessions', dict(reservation_id=old['id'], user_id=old['user_id'],
+            console_id=old['console_id'], status='ended', adapter_method='remote_play_native',
+            contract_starts_at=old['starts_at'], contract_ends_at=old['ends_at']))
+        conn.execute("update reservations set status='completed' where id=%s", (old['id'],))
+    successor = reservation(selected_world, old['ends_at'])
+    notices = []
+    monkeypatch.setattr(preparation, 'notify_staff', lambda *a, **kw: notices.append((a, kw)))
+    error = AdapterError('preparation_cleanup_pending', 'Limpeza anterior pendente; procure o suporte.')
+    error.blocking_reservation_id = str(old['id'])
+    with tx() as conn:
+        new_prep = insert(conn, 'console_preparations', dict(reservation_id=successor['id'],
+                          console_id=successor['console_id'], status='pending', attempts=1))
+        assert preparation._finish(conn, successor, new_prep, SimpleNamespace(simulated=False),
+                                   None, error, successor['starts_at']) == 'pending'
+    assert len(notices) == 1
+    assert old['code'] in notices[0][0][2]['detalhe']
+    assert successor['code'] in notices[0][0][2]['detalhe']
+    assert notices[0][1]['dedupe'] == f"cleanup_blocked:preparation:{old_prep['id']}"
+
+
 def test_two_simultaneous_cleanups_are_idempotent(diagnostic_transport, monkeypatch):
     world, adapter, post = diagnostic_transport
     r, prep, lease = pending(world, adapter)

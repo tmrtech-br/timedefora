@@ -207,6 +207,15 @@ def test_restart_without_completed_receipt_stays_blocked(agent):
         result = client.post('/v1/consoles/console/stream/stop', json=cleanup,
                              headers={'Authorization': 'Bearer t'})
         assert result.status_code == 409
+        successor_scope = {'console_id': 'console', 'reservation_id': 'successor', 'attempt': 1}
+        successor = {**unleased, 'preparation_receipt_scope': successor_scope,
+                     'game': {'slug': 'other', 'reservation_id': 'successor'}}
+        blocked = client.post('/v1/consoles/console/console/prepare', json=successor,
+                              headers={'Authorization': 'Bearer t'})
+        assert blocked.status_code == 409
+        assert blocked.json()['not_started'] is True
+        assert blocked.json()['attempt_scope'] == successor_scope
+        assert blocked.json()['blocking_reservation_id'] == 'reservation'
         # Simula queda do processo anterior, que libera os handles do SO.
         for held in app.state.preparation_receipts._holds.values():
             held.close()
@@ -221,6 +230,8 @@ def test_restart_without_completed_receipt_stays_blocked(agent):
                                  'game': {'slug': 'example', 'reservation_id': 'reservation'}},
                            headers={'Authorization': 'Bearer t'})
         assert late.status_code == 409
+        assert client.post('/v1/consoles/console/console/prepare', json=successor,
+                           headers={'Authorization': 'Bearer t'}).status_code == 200
 
 
 def test_scoped_cleanup_requires_auth_and_replays_only_exact_attempt(agent):
@@ -296,6 +307,47 @@ def test_watchdog_serializes_alias_commands_on_same_physical_device(agent):
             assert future.result(timeout=5).status_code == 409
     finally:
         release.set()
+
+
+def test_unleased_input_does_not_wait_for_slow_health(agent, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from consoleagent import server
+    app, guard, link, old, body, command = agent
+    unleased = {k: v for k, v in body.items() if k != 'operational_lease'}
+    assert command('health', unleased).status_code == 200
+    runtime = app.state.runtimes['console']
+    entered, release, inputs = threading.Event(), threading.Event(), []
+    def slow_health(*args):
+        entered.set()
+        assert release.wait(5)
+        return {'ok': True, 'data': {}, 'simulated': False}
+    monkeypatch.setattr(server, '_health', slow_health)
+    monkeypatch.setattr(runtime, 'input', lambda sid, *args, **kwargs: inputs.append(sid))
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            slow = pool.submit(command, 'health', unleased)
+            assert entered.wait(5)
+            fast = pool.submit(command, 'input', {**unleased, 'session_id': 'player', 'command': {}})
+            try:
+                assert fast.result(timeout=1).status_code == 200
+                assert inputs == ['player']
+            finally:
+                release.set()
+            assert slow.result(timeout=5).status_code == 200
+    finally:
+        release.set()
+
+
+def test_unleased_input_still_rejects_wrong_session(agent):
+    app, guard, link, old, body, command = agent
+    unleased = {k: v for k, v in body.items() if k != 'operational_lease'}
+    assert command('health', unleased).status_code == 200
+    runtime = app.state.runtimes['console']
+    runtime.session_id = 'authorized'
+    response = command('input', {**unleased, 'session_id': 'other', 'command': {}})
+    assert response.status_code == 403
+    assert response.json()['code'] == 'input_revoked'
 
 
 def test_failed_transport_cleanup_never_issues_receipt(agent):

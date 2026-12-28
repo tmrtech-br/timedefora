@@ -78,6 +78,66 @@ def test_old_agent_allows_unleased_prepare_but_cannot_confirm_cleanup(monkeypatc
     assert not getattr(target, '_preparation_unleased_confirmed', False)
 
 
+def test_old_agent_receives_scoped_stop_but_cannot_confirm_receipt(monkeypatch):
+    target = ref(False)
+    target.settings.update(_preparation_unleased_cleanup=True,
+                           _preparation_cleanup_snapshot={'reservation_id': 'reservation', 'attempts': 1})
+    monkeypatch.setattr(leases, 'for_dispatch', lambda *a: None)
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(
+        status_code=200, json=lambda: {'capabilities': ['preparation_cleanup_v1']}))
+    post = Mock(return_value=SimpleNamespace(status_code=200,
+        json=lambda: {'ok': True, 'simulated': False, 'data': {'standby': True}}))
+    monkeypatch.setattr(endpoint_http, 'post', post)
+    with pytest.raises(AdapterError) as error:
+        NativePsnOrLanRemotePlayAdapter().stop_preparation(target, 'reservation', standby=True)
+    assert error.value.code == 'not_implemented'
+    assert 'procure o suporte' in error.value.message.casefold()
+    assert post.call_count == 1
+    sent = post.call_args.kwargs['json']
+    assert sent['preparation_only'] is True and sent['reservation_id'] == 'reservation'
+    assert sent['standby'] is True and not getattr(target, '_preparation_unleased_confirmed', False)
+
+
+def test_old_agent_with_lease_receives_stop_without_releasing_ledger(monkeypatch):
+    target = ref(True)
+    target.settings.update(_preparation_cleanup=True,
+                           _preparation_cleanup_snapshot={'reservation_id': 'reservation', 'attempts': 2})
+    grant = {'generation': 9, 'binding': 'opaque'}
+    monkeypatch.setattr(leases, 'for_dispatch', lambda *a: grant)
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+        json=lambda: {'capabilities': [leases.CAPABILITY, 'preparation_cleanup_v1']}))
+    post = Mock(return_value=SimpleNamespace(status_code=200, json=lambda: {'ok': True, 'simulated': False,
+        'data': {'operational_cleanup': {'generation': 9, 'binding': 'opaque'}}}))
+    release = Mock()
+    monkeypatch.setattr(endpoint_http, 'post', post)
+    monkeypatch.setattr(leases, 'release', release)
+    with pytest.raises(AdapterError) as error:
+        NativePsnOrLanRemotePlayAdapter().stop_preparation(target, 'reservation', standby=True)
+    assert error.value.code == 'not_implemented' and post.call_count == 1
+    assert post.call_args.kwargs['json']['operational_lease'] == grant
+    release.assert_not_called()
+
+
+@pytest.mark.parametrize('matching', [True, False])
+def test_agent_rejection_marks_only_exact_unstarted_attempt(monkeypatch, matching):
+    reservation = '00000000-0000-0000-0000-000000000001'
+    blocker = '00000000-0000-0000-0000-000000000002'
+    target = ref(False)
+    target.settings.update(_preparation_attempt=1, _preparation_reservation_id=reservation)
+    monkeypatch.setattr(leases, 'for_dispatch', lambda *a: None)
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(
+        status_code=200, json=lambda: {'capabilities': ['preparation_cleanup_unleased_v1']}))
+    scope = {'console_id': target.console_id, 'reservation_id': reservation, 'attempt': 1 if matching else 2}
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: SimpleNamespace(status_code=409,
+        json=lambda: {'code': 'preparation_cleanup_pending', 'not_started': True,
+                      'attempt_scope': scope, 'blocking_reservation_id': blocker}))
+    with pytest.raises(AdapterError) as error:
+        NativePsnOrLanRemotePlayAdapter()._call(target, 'console/prepare')
+    assert error.value.code == 'preparation_cleanup_pending'
+    assert target._preparation_unsubmitted is matching
+    assert getattr(error.value, 'blocking_reservation_id', None) == (blocker if matching else None)
+
+
 def test_manual_fence_ack_does_not_become_agent_cleanup_receipt(monkeypatch):
     target = ref(False)
     target.settings.update(_preparation_unleased_cleanup=True, _preparation_unleased_manual=True,

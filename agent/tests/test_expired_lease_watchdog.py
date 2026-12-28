@@ -41,8 +41,9 @@ def test_expired_watchdog_retries_until_confirmed_and_keeps_fence(failure, failu
         return True
 
     @asynccontextmanager
-    async def lock(console_id):
+    async def lock(physical_key):
         nonlocal lock_held
+        assert physical_key == 'physical-id'
         lock_held = True
         try:
             yield
@@ -53,7 +54,7 @@ def test_expired_watchdog_retries_until_confirmed_and_keeps_fence(failure, failu
                      asyncio=SimpleNamespace(sleep=sleep), lease_guard=SimpleNamespace(slots=slots, live=lambda cid: False),
                      lease_command_lock=lock, expire_operation=expire, lease_tasks=tasks, log=Mock(),
                      report_retention=report)
-    asyncio.run(load_function('watch_lease', namespace)('console'))
+    asyncio.run(load_function('watch_lease', namespace)('console', 'physical-id'))
     assert calls == ['console'] * (failures + 1), 'limpeza pendente precisa de nova tentativa'
     assert [delay for delay in sleeps if delay != 0.25] == [min(2 ** attempt, 60) for attempt in range(failures)]
     assert namespace['log'].warning.call_count == bool(failures), 'registrar pendência apenas uma vez'

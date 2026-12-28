@@ -1092,6 +1092,14 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         grant = body.get('operational_lease')
         if grant is None:
             physical = str(target.get('physical_device_id') or console_id)
+            # Controle mantém as verificações de sessão no runtime, sem esperar
+            # comandos lentos sob a trava de admissão/limpeza do aparelho.
+            if action in ('input', 'input/revoke'):
+                if body.get('preparation_receipt_scope') is not None:
+                    return _error(409, 'preparation_cleanup_pending', 'Escopo inválido para controle.')
+                if lease_guard.conflicts(console_id, target.get('physical_device_id')):
+                    return _error(409, 'operation_busy', 'Concessão operacional obrigatória para esta operação.')
+                return await execute_command(console_id, action, request)
             async with lease_command_lock(physical):
                 if lease_guard.conflicts(console_id, target.get('physical_device_id')):
                     return _error(409, 'operation_busy', 'Concessão operacional obrigatória para esta operação.')
@@ -1099,6 +1107,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 is_prepare = action == 'console/prepare'
                 is_cleanup = (action == 'stream/stop' and body.get('preparation_only') is True
                               and not body.get('session_id'))
+                prepare_started = False
                 try:
                     if scope is None:
                         if (is_prepare or is_cleanup) and preparation_receipts.active(physical):
@@ -1114,6 +1123,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     if is_prepare:
                         preparation_receipts.begin(physical, scope)
                         unleased_started.add(token)
+                        prepare_started = True
                         return await execute_command(console_id, action, request)
                     if preparation_receipts.completed(physical, scope):
                         return _result(True, 'Limpeza já confirmada.', 'stopped', {'preparation_cleanup': scope})
@@ -1141,6 +1151,16 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     result.setdefault('data', {})['preparation_cleanup'] = scope
                     return result
                 except (ReceiptRejected, KeyError, TypeError):
+                    if is_prepare and not prepare_started and isinstance(scope, dict):
+                        try:
+                            blocker = preparation_receipts.active(physical)
+                        except ReceiptRejected:
+                            blocker = None
+                        return JSONResponse(status_code=409, content={
+                            'code': 'preparation_cleanup_pending',
+                            'message': 'Limpeza de preparo pendente. Procure o suporte.',
+                            'not_started': True, 'attempt_scope': scope,
+                            'blocking_reservation_id': blocker.get('reservation_id') if blocker else None})
                     return _error(409, 'preparation_cleanup_pending', 'Limpeza de preparo pendente.')
         async with lease_command_lock(str(target.get('physical_device_id') or console_id)):
             try:
