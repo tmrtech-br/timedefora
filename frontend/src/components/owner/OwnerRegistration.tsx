@@ -23,6 +23,7 @@ import { DraftFieldsContext, useDraftValue, type RegistrationDraft } from './reg
 import { OWNER_RENTAL_ONLY_NOTICE, type OwnerConsole, type PsnAccount } from './shared';
 import { CLOUD_STATUS_LABEL } from '@/lib/ps5Cloud';
 import { BusyButton } from '@/components/busy/Busy';
+import { useActing } from '@/components/busy/useActing';
 
 const STEPS = [
   { title: 'Dados do console', icon: Gamepad2 },
@@ -117,16 +118,18 @@ function ConsoleForm({ console: c, onSave }: { console?: OwnerConsole; onSave: (
     location: c.location ?? '', description: c.description ?? '',
   } : EMPTY_CONSOLE);
   const { busy, run, msg } = useAction();
+  const { isActing, act } = useActing();
+  const saving = busy || isActing('save-console');
   const locked = c?.review_status === 'submitted';
   const platformCode = c ? form.platform_code : 'PS5';
   const platformLabel = PLATFORM_LABELS[platformCode] ?? platformCode;
   return <form className="card stack" id="owner-console-form" onSubmit={(event) => {
     event.preventDefault();
-    if (!locked) void run(() => onSave({ ...form, platform_code: platformCode }));
+    if (!locked) void act('save-console', () => run(() => onSave({ ...form, platform_code: platformCode })));
   }}>
     {msg}
     <Alert inline kind="info">{OWNER_RENTAL_ONLY_NOTICE}</Alert>
-    <ConsoleDataFields ownerWizard locked={locked || busy} platformFieldLabel="Plataforma" platformLabel={platformLabel}
+    <ConsoleDataFields ownerWizard locked={locked || saving} platformFieldLabel="Plataforma" platformLabel={platformLabel}
       platformHint={c ? undefined : 'No momento aceitamos apenas PlayStation 5 (PS5).'}
       value={{ ...form, platform_code: platformCode }} onChange={(next) => setForm({ ...form, ...next, code: form.code })}
       extra={<Field label="Código do console" help="Identificador curto e único; não muda depois do cadastro." hint={c ? undefined : 'Use de 3 a 30 letras, números ou hífens.'}>
@@ -134,7 +137,7 @@ function ConsoleForm({ console: c, onSave }: { console?: OwnerConsole; onSave: (
           onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })} />
       </Field>} />
     {locked && <p className="small muted">Cancele o envio na aba Revisão para editar os dados.</p>}
-    <div><BusyButton shared busy={busy} busyLabel="Salvando…" type="submit" className="btn primary" disabled={locked || busy}>Salvar e continuar <ArrowRight size={16} aria-hidden /></BusyButton></div>
+    <div><BusyButton busy={saving} busyLabel="Salvando…" type="submit" className="btn primary" disabled={locked || saving}>Salvar e continuar <ArrowRight size={16} aria-hidden /></BusyButton></div>
   </form>;
 }
 
@@ -174,7 +177,8 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const fields = useRef({ ...draft?.fields }).current;
   const [step, setStep] = useState<number>();
   const [visited, setVisited] = useState<number>();
-  const [advancing, setAdvancing] = useState(false);
+  const { isActing, act } = useActing();
+  const advancing = isActing('advance');
   const [scriptsKey, setScriptsKey] = useState(0);
   const tabsRef = useRef<HTMLElement>(null);
   // Card 503 (O7): há digitação que ainda não foi para o rascunho nem para o servidor.
@@ -269,18 +273,19 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
       await reload();
     }
   }
-  async function validateAndAdvance() {
-    if (!id || advancing) return;
-    setAdvancing(true);
-    try {
-      const state = await get<Review>(`${path}/review`);
-      const ready = index === USE ? state.setup?.psn && canAdvanceStep2(state.step2, state.agent_state) : index === GAMES ? state.setup?.games : state.setup?.price;
-      if (ready) advance();
-      else toast('error', index === USE ? `Escolha a conta PSN do console, conclua o login Sony testado, o PlayStation App${state.step2?.profile_required ? ', a consulta do PS5 e o Perfil do console' : ' e a consulta do PS5'} para continuar.`
-        : index === GAMES ? 'Vincule pelo menos um jogo a um período para continuar.' : 'Salve o preço antes de continuar.');
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Não foi possível conferir a etapa.');
-    } finally { setAdvancing(false); }
+  function validateAndAdvance() {
+    if (!id) return;
+    return act('advance', async () => {
+      try {
+        const state = await get<Review>(`${path}/review`);
+        const ready = index === USE ? state.setup?.psn && canAdvanceStep2(state.step2, state.agent_state) : index === GAMES ? state.setup?.games : state.setup?.price;
+        if (ready) advance();
+        else toast('error', index === USE ? `Escolha a conta PSN do console, conclua o login Sony testado, o PlayStation App${state.step2?.profile_required ? ', a consulta do PS5 e o Perfil do console' : ' e a consulta do PS5'} para continuar.`
+          : index === GAMES ? 'Vincule pelo menos um jogo a um período para continuar.' : 'Salve o preço antes de continuar.');
+      } catch (error) {
+        toast('error', error instanceof Error ? error.message : 'Não foi possível conferir a etapa.');
+      }
+    });
   }
 
   const shownSteps = canTest ? steps : steps.slice(0, TEST);   // Testes e Detectar jogo só depois da aprovação
@@ -306,10 +311,10 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const useBlocked = index === USE && !!review.data && !(review.data.setup?.psn && canAdvanceStep2(review.data.step2, review.data.agent_state));
   // Jogos: sem período vigente não há o que alugar; só o "Salvar e continuar" trava (abas e Voltar seguem livres).
   const gamesBlocked = index === GAMES && !!review.data && !review.data.setup?.games;
-  const validateButton = <><button type="button" className="btn primary" disabled={advancing || useBlocked || gamesBlocked}
+  const validateButton = <><BusyButton type="button" className="btn primary" busy={advancing} busyLabel="Conferindo…" disabled={advancing || useBlocked || gamesBlocked}
     aria-describedby={gamesBlocked ? 'owner-games-blocked' : undefined}
     title={useBlocked ? 'Conclua os itens pendentes da lista acima para continuar.' : undefined} onClick={() => void validateAndAdvance()}>
-    Salvar e continuar <ArrowRight size={16} aria-hidden /></button>
+    Salvar e continuar <ArrowRight size={16} aria-hidden /></BusyButton>
     {gamesBlocked && <span id="owner-games-blocked" className="small muted" role="status">Informe ao menos um período de jogo para continuar.</span>}</>;
   const nextButton = <button type="button" className="btn primary" onClick={() => move(index + 1)}>Avançar <ArrowRight size={16} aria-hidden /></button>;
   if (featureState.loading) return <Loading />;

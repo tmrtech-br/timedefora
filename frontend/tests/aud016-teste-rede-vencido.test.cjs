@@ -95,6 +95,7 @@ function registrationMenu(network, startAt) {
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     '@/lib/features': { useFeaturesState: () => ({ data: {}, loading: false }) },
     '@/lib/hooks': { useApi: () => ({ data: review, reload: async () => {} }) },
+    '@/components/busy/useActing': { useActing: () => ({ isActing: () => false, act: (_k, fn) => fn() }) },
     './registrationDraft': { DraftFieldsContext: { Provider: 'Provider' } },
   };
   const context = { exports: {}, require: (name) => mocks[name] ?? new Proxy({}, { get: (_, prop) => String(prop) }) };

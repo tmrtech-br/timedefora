@@ -5,6 +5,7 @@ import { ApiError, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useAction } from '@/components/admin/common';
 import { BusyButton } from '@/components/busy/Busy';
+import { useActing } from '@/components/busy/useActing';
 
 /** Cadastro da chave Pix do proprietário; usado em "Onde receber" e na janela do cadastro do console. */
 const PAYOUT_ERRORS: Record<string, string> = {
@@ -33,7 +34,11 @@ export function PayoutForm({ onSaved, onBusy }: { onSaved: () => void; onBusy?: 
   const { me } = useAuth();
   const [pixType, setPixType] = useState<PixType>('cpf');
   const { busy, msg, run } = useAction();
-  useEffect(() => onBusy?.(busy), [busy, onBusy]);
+  const { isActing, act } = useActing();
+  const saving = isActing('save');
+  const sendingCode = isActing('code');
+  const working = busy || saving || sendingCode;
+  useEffect(() => onBusy?.(working), [working, onBusy]);
   const showPassword = me ? me.has_password : true;
   const identityField = showPassword ? (
     <Field label="Senha atual">
@@ -44,8 +49,8 @@ export function PayoutForm({ onSaved, onBusy }: { onSaved: () => void; onBusy?: 
       <input name="confirmation_code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" minLength={8} maxLength={8} aria-describedby="payout-confirmation-help" required />
     </Field>
     <p id="payout-confirmation-help" className="small muted" style={{ margin: 0 }}>Confirme sua identidade com o código enviado ao seu e-mail. Ele expira em 5 minutos e só pode ser usado uma vez. Se atingir o limite de tentativas, aguarde 15 minutos.</p>
-    <div><BusyButton shared busy={busy} busyLabel="Enviando…" className="btn" type="button" disabled={busy} onClick={() => {
-      void run(() => post('/owner/payout-destination/confirmation'), 'Código enviado ao seu e-mail. Confira também a pasta de spam.');
+    <div><BusyButton busy={sendingCode} busyLabel="Enviando…" className="btn" type="button" disabled={working} onClick={() => {
+      void act('code', () => run(() => post('/owner/payout-destination/confirmation'), 'Código enviado ao seu e-mail. Confira também a pasta de spam.'));
     }}>Enviar novo código por e-mail</BusyButton></div>
   </div>;
   return <form className="stack" onSubmit={(event) => {
@@ -55,7 +60,7 @@ export function PayoutForm({ onSaved, onBusy }: { onSaved: () => void; onBusy?: 
     const values = Object.fromEntries(new FormData(form)) as Record<string, string>;
     values.pix_key = pixKeyValue(pixType, values.pix_key);
     values.pix_key_type = pixType === 'random' ? 'evp' : pixType;
-    void run(async () => {
+    void act('save', () => run(async () => {
       try {
         await put('/owner/payout-destination', { kind: 'pix', ...values });
       } catch (err) {
@@ -66,7 +71,7 @@ export function PayoutForm({ onSaved, onBusy }: { onSaved: () => void; onBusy?: 
       }
       form.reset();
       onSaved();
-    }, 'Chave Pix salva.');
+    }, 'Chave Pix salva.'));
   }}>
     {msg}
     <div className="payout-grid owner-payout-fields">
@@ -78,6 +83,6 @@ export function PayoutForm({ onSaved, onBusy }: { onSaved: () => void; onBusy?: 
     </div>
     {!showPassword && identityField}
     <p className="small muted" style={{ margin: 0 }}>Você receberá um aviso por e-mail quando a chave Pix for alterada.</p>
-    <div><BusyButton shared busy={busy} busyLabel="Salvando…" type="submit" className="btn primary" disabled={busy}>Salvar chave Pix</BusyButton></div>
+    <div><BusyButton busy={saving} busyLabel="Salvando…" type="submit" className="btn primary" disabled={working}>Salvar chave Pix</BusyButton></div>
   </form>;
 }

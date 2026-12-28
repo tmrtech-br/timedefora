@@ -10,6 +10,7 @@ import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { OWNER_RENTAL_ONLY_NOTICE } from './shared';
 import { BusyButton } from '@/components/busy/Busy';
+import { useActing } from '@/components/busy/useActing';
 
 export type ProgramTerms = { id: string; version: string; title: string; body: string; published_at: string; sections: string[];
   text_hash?: string; notice?: { version: string; starts_at: string; active: boolean; title: string; body: string } | null;
@@ -30,7 +31,8 @@ function OwnerEnrollmentForm({ terms, onDone, onDecline, reaccept = false, onAcc
   const [adultAck, setAdultAck] = useState(false);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { isActing, act } = useActing();
+  const busy = isActing('enroll');
   const needsAdult = me?.adult_confirmed === false;
   const total = sections.length;
   const done = accepted.filter(Boolean).length;
@@ -46,23 +48,25 @@ function OwnerEnrollmentForm({ terms, onDone, onDecline, reaccept = false, onAcc
         : !rentalOnlyAck
           ? 'Confirme o aviso de uso exclusivo para aluguel para continuar.'
           : 'Confirme ter 18 anos ou mais para continuar.';
-  async function submit(e: React.FormEvent) {
+  function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!all || !password || busy) return;
-    setBusy(true); setError('');
-    try {
-      if (needsAdult) {
-        await post('/me/confirm-adult', { confirm_adult: true });
-      }
-      await post(reaccept ? '/owner/terms/accept' : '/owner/self-enroll', { policy_version_id: terms.id, text_hash: terms.text_hash,
-        accepted_sections: accepted.map((_, i) => i), password, ...(reaccept ? { accepted: true } : {}) });
-      setPassword('');
-      await refresh();
-      if (onAccepted) onAccepted(); else onDone();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Não foi possível concluir a adesão.');
-      if (err instanceof ApiError && err.code === 'outdated_terms') onDone();
-    } finally { setPassword(''); setBusy(false); }
+    if (!all || !password) return;
+    void act('enroll', async () => {
+      setError('');
+      try {
+        if (needsAdult) {
+          await post('/me/confirm-adult', { confirm_adult: true });
+        }
+        await post(reaccept ? '/owner/terms/accept' : '/owner/self-enroll', { policy_version_id: terms.id, text_hash: terms.text_hash,
+          accepted_sections: accepted.map((_, i) => i), password, ...(reaccept ? { accepted: true } : {}) });
+        setPassword('');
+        await refresh();
+        if (onAccepted) onAccepted(); else onDone();
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : 'Não foi possível concluir a adesão.');
+        if (err instanceof ApiError && err.code === 'outdated_terms') onDone();
+      } finally { setPassword(''); }
+    });
   }
   return <form className="enroll" onSubmit={submit}>
     <header className="enroll-hero">

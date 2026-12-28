@@ -84,6 +84,8 @@ function renderPayments(destinationData) {
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
       if (name === 'lucide-react') return new Proxy({}, { get: (_, prop) => String(prop) });
       if (name === '@/components/ui') return { Alert: 'Alert', Field: 'Field' };
+      if (name === '@/components/busy/Busy') return { BusyButton: 'button', BusyOverlay: () => null };
+      if (name === '@/components/busy/useActing') return { useActing: () => ({ isActing: () => false, act: (_k, fn) => fn() }) };
       if (name === '@/components/admin/common') return { DataTable: 'DataTable', DropdownActions: 'DropdownActions', useAction: () => ({ busy: false, msg: null, run: async (fn) => fn() }) };
       if (name === '@/lib/format') return { dateTime: (v) => String(v), money: (v) => String(v) };
       if (name === '@/lib/features') return { useFeatures: () => ({}) };

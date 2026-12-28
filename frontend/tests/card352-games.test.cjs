@@ -42,6 +42,7 @@ test('352: wizard proprietário usa reconhecimento de todos e recarrega ao recon
     let reloads = 0;
     const { default: OwnerRegistration } = load('components/owner/OwnerRegistration.tsx', {
       react,
+      '@/components/busy/useActing': { useActing: () => ({ isActing: () => false, act: (_k, fn) => fn() }) },
       '@/lib/features': { useFeaturesState: () => ({ data: {}, loading: false }) },
       '@/lib/hooks': { useApi: () => ({ data: { status: 'approved', tests_validated: true,
         publication_games: { detection: { total_count: total, recognized_count: recognized } } },
