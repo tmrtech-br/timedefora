@@ -75,10 +75,11 @@ def should_standby(conn, ref, console_id, exclude_session=None, exclude_reservat
     if _busy(conn, console_id, exclude_session):
         return False
     if conn.execute("""select 1 from console_preparations p join reservations r on r.id=p.reservation_id
-                       where p.console_id in (select public.physical_console_ids(%s)) and (p.attempt_until > clock_timestamp() or
+                       where p.console_id in (select public.physical_console_ids(%s)) and ((p.attempt_until > clock_timestamp()
+                         and (r.id is distinct from %s::uuid or r.status in ('confirmed','active'))) or
                          ((p.status='pending' or (p.status='ready' and p.console_id<>%s))
                           and r.status='confirmed' and r.id is distinct from %s::uuid))
-                       limit 1""", (console_id, console_id, exclude_reservation)).fetchone():
+                       limit 1""", (console_id, exclude_reservation, console_id, exclude_reservation)).fetchone():
         return False                                    # alguém está sendo preparado neste console
     return not keep_connected_for_next(conn, ref, console_id, exclude_reservation)
 
@@ -104,13 +105,34 @@ def standby_if_idle(console_id, reservation_id=None) -> bool:
                                 and r.status in ('confirmed','active'))) limit 1""",
                         (console_id, console_id, console_id, console_id)).fetchone():
             return False
-        standby = should_standby(conn, ref, console_id)
+        standby = should_standby(conn, ref, console_id, None, reservation_id)
         if not standby and not reservation_id:
             return False  # sem escopo, não encerrar o trabalho de outra operação
+        scoped_generation = None
+        unleased_attempt = None
+        if reservation_id and ref.settings.get('central_exclusion_enabled') is True:
+            from . import operational_leases
+            if operational_leases._ledger_exists(conn):
+                candidates = operational_leases._preparation_candidates(
+                    conn, console_id=console_id, reservation_id=reservation_id)
+                if candidates:
+                    scoped_generation = candidates[0]['generation']
+        if reservation_id and scoped_generation is None:
+            from . import operational_leases
+            unleased_attempt = conn.execute('''select preparation_id,attempt from preparation_cleanup_receipts
+                where reservation_id=%s and console_id=%s and generation is null and dispatch_agent_id is not null
+                  and not_dispatched_at is null and unleased_confirmed_at is null order by attempt desc limit 1''',
+                (reservation_id, console_id)).fetchone()
         table, record_id = ('reservations', reservation_id) if reservation_id else ('consoles', console_id)
         agent_audit.record(conn, 'agent.stop.requested', table, record_id,
                            console_id=console_id, reservation_id=reservation_id, once=bool(reservation_id))
     try:
+        if scoped_generation is not None:
+            return bool(operational_leases.cleanup_preparation(scoped_generation, str(reservation_id), standby=standby)
+                        and standby)
+        if unleased_attempt:
+            return bool(operational_leases.cleanup_unleased_preparation(
+                unleased_attempt['preparation_id'], unleased_attempt['attempt'], standby=standby) and standby)
         res = get_adapter(ref.method).stop_preparation(ref, str(reservation_id or ''), standby=standby)
         log.info('console %s ocioso: %s', console_id, res.message[:120])
         with tx() as conn:

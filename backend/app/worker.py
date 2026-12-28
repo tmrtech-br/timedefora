@@ -483,10 +483,12 @@ def tick() -> dict:
         _record_step_duration(out, 'orphan_cleanup', orphan_started)
     prep_started = time.perf_counter()
     try:
-        operational_leases.recover_preparations()
-    except Exception:
-        log.warning('Falha na etapa de recuperação de preparo; ciclo continua.')
-        out['preparation_cleanup_error'] = True
+        for recover in (operational_leases.recover_preparations, operational_leases.recover_unleased_preparations):
+            try:
+                recover()
+            except Exception:
+                log.warning('Falha na etapa de recuperação de preparo; ciclo continua.')
+                out['preparation_cleanup_error'] = True
     finally:
         _record_step_duration(out, 'preparation_cleanup', prep_started)
     for console_id in freed:

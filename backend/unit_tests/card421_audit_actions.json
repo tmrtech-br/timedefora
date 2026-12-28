@@ -1,5 +1,7 @@
 {
   "actions": {
+    "admin.preparation_legacy_cleanup_resolved": 7,
+    "admin.preparation_unleased_cleanup_resolved": 7,
     "agent.capacity_rejected": 3,
     "agent.cloud_orphan_removed": 7,
     "admin.diagnostics_downloaded": 7,

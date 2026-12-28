@@ -27,6 +27,7 @@ def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypat
     monkeypatch.setattr(worker.operational_leases, 'recover_orphans', Mock(return_value=True))
     monkeypatch.setattr(worker.operational_leases, 'recover_preparations',
                         Mock(side_effect=RuntimeError('token=segredo') if cleanup_error else None))
+    monkeypatch.setattr(worker.operational_leases, 'recover_unleased_preparations', Mock(return_value=True))
     def failed(*args):
         if raise_error:
             raise RuntimeError('Falha sintética no levantamento dos prazos')
@@ -58,6 +59,7 @@ def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypat
     assert out['consoles_prepared'] == out['sessions_started'] == 1
     assert out['refunds_dispatched'] == out['reconciled'] == 0
     assert out.get('preparation_cleanup_error', False) is cleanup_error
+    worker.operational_leases.recover_unleased_preparations.assert_called_once()
     assert 'segredo' not in caplog.text
     prepare.assert_called_once()
     start.assert_called_once()

@@ -22,7 +22,7 @@ def pending(monkeypatch):
     from app.gamebridge import registry
     from app.services import consoles
     conn = Mock()
-    row = dict(generation=7, console_id='console', reservation_id='reservation', preparation_id='prep', attempts=1, attempt_until=None)
+    row = dict(generation=7, console_id='console', agent_id='agent', binding='binding', reservation_id='reservation', preparation_id='prep', attempts=1, attempt=1, attempt_until=None)
     conn.execute.return_value.fetchall.return_value = [row]
     ref = SimpleNamespace(method='remote_play_native', settings={'central_exclusion_generation': 99})
     adapter = Mock()
@@ -47,6 +47,41 @@ def test_cleanup_uses_exact_generation_and_reservation(pending):
     adapter.stop_preparation.assert_called_once_with(ref, 'reservation', standby=False)
 
 
+def test_cancel_cleanup_preserves_requested_standby(pending):
+    _, ref, adapter = pending
+    assert leases.cleanup_preparation(7, 'reservation', standby=True)
+    adapter.stop_preparation.assert_called_once_with(ref, 'reservation', standby=True)
+
+
+def test_cancel_cleanup_does_not_report_unconfirmed_standby(pending):
+    _, _, adapter = pending
+    adapter.stop_preparation.return_value = SimpleNamespace(ok=True, data={'standby': False})
+    assert not leases.cleanup_preparation(7, 'reservation', standby=True)
+
+
+def test_cancel_uses_scoped_cleanup_and_never_falls_back(monkeypatch):
+    from app.services import console_power
+    conn = Mock()
+    conn.execute.return_value.fetchone.return_value = None
+    @contextmanager
+    def tx():
+        yield conn
+    ref = SimpleNamespace(method='remote_play_native', settings={'central_exclusion_enabled': True})
+    monkeypatch.setattr(console_power, 'tx', tx)
+    monkeypatch.setattr(console_power, 'console_ref', lambda *a: ref)
+    monkeypatch.setattr(console_power, 'should_standby', lambda *a: True)
+    monkeypatch.setattr(console_power.agent_audit, 'record', lambda *a, **kw: None)
+    monkeypatch.setattr(leases, '_ledger_exists', lambda *a: True)
+    monkeypatch.setattr(leases, '_preparation_candidates', lambda *a, **kw: [{'generation': 7}])
+    scoped = Mock(return_value=False)
+    monkeypatch.setattr(leases, 'cleanup_preparation', scoped)
+    generic = Mock()
+    monkeypatch.setattr(console_power, 'get_adapter', generic)
+    assert not console_power.standby_if_idle('console', 'reservation')
+    scoped.assert_called_once_with(7, 'reservation', standby=True)
+    generic.assert_not_called()
+
+
 def test_offline_recovery_retries_without_releasing(monkeypatch, pending):
     conn, ref, adapter = pending
     adapter.stop_preparation.side_effect = [AdapterError('agent_unreachable', 'offline'), SimpleNamespace(ok=True)]
@@ -62,14 +97,15 @@ def test_cleanup_preserves_active_session(monkeypatch, pending):
     conn, ref, adapter = pending
     monkeypatch.setattr(leases, 'one', lambda c, sql, args=(): {'ledger': True} if 'to_regclass' in sql
                         else {'busy': True} if 'game_sessions' in sql else
-                        dict(generation=7, console_id='console', reservation_id='reservation'))
+                        dict(generation=7, console_id='console', agent_id='agent', binding='binding', reservation_id='reservation', attempt=1))
     assert not leases.cleanup_preparation(7, 'reservation')
     adapter.stop_preparation.assert_not_called()
 
 
 def test_missing_original_generation_never_cleans_successor(monkeypatch, pending):
     conn, ref, adapter = pending
-    monkeypatch.setattr(leases, 'one', lambda c, sql, args=(): {'ledger': True} if 'to_regclass' in sql else None)
+    monkeypatch.setattr(leases, 'one', lambda c, sql, args=(): {'ledger': True} if 'to_regclass' in sql else
+                        {'confirmed': True} if 'confirmed_at is not null' in sql and args == (7, 'reservation') else None)
     monkeypatch.setattr(leases, '_preparation_candidates', lambda *a, **kw: [])
     assert leases.cleanup_preparation(7, 'reservation')
     adapter.stop_preparation.assert_not_called()
@@ -128,7 +164,7 @@ def test_late_success_never_extends_ended_reservation(monkeypatch):
 def test_bad_lease_does_not_block_remaining_recoveries(monkeypatch, pending, caplog, stage):
     from app.services import consoles
     conn, ref, adapter = pending
-    rows = [dict(generation=g, console_id=f'console-{g}', reservation_id=f'reservation-{g}', attempts=1)
+    rows = [dict(generation=g, console_id=f'console-{g}', agent_id='agent', binding='binding', reservation_id=f'reservation-{g}', attempts=1)
             for g in (7, 8)]
     monkeypatch.setattr(leases, '_preparation_candidates', lambda c, console_id=None, **kw:
                         rows if not kw else [row for row in rows if row['generation'] == kw['generation']])

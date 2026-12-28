@@ -109,7 +109,9 @@ test('Card 561 (RV813): CSS preserva espaçamento sem etapa e não esconde liveR
 test('Card 561 (RV813): sala de espera passa preparation.stage, protege estados negativos e mantém frases e polling', () => {
   const roomSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'sessoes', '[id]', 'page.tsx'), 'utf8');
   assert.match(roomSrc, /<PreparationLoading\s+stage=\{r\.preparation\?\.stage\}\s*\/>/);
-  assert.match(roomSrc, /useApi<Room>\(`\/reservations\/\$\{id\}\/waiting-room`,\s*2500\)/);
+  // Card 593: a base continua 2500; o intervalo só muda quando a consulta falha.
+  assert.match(roomSrc, /useState\(2500\)/);
+  assert.match(roomSrc, /useApi<Room>\(`\/reservations\/\$\{id\}\/waiting-room`,\s*pollMs\)/);
   assert.match(roomSrc, /prepExpired\s*\?[\s\S]*?:\s*preparingConsole\s*\?/);
   assert.match(roomSrc, /!err && !\['error', 'failed', 'blocked'\]\.includes\(r\.preparation\?\.status \?\? ''\) && <PreparationLoading stage=\{r\.preparation\?\.stage\} \/>/);
 

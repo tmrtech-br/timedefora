@@ -477,6 +477,10 @@ export default function ConsoleVideo({ badge, sessionId, token, muted, paused = 
           failAttempt('acesso_encerrado', { terminalReason: 'Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.' });
           return;
         }
+        if (err.code === 'console_unconfigured') {
+          failAttempt('erro_sinalizacao', { terminalReason: 'O console desta sessão está sem conexão configurada. Fale com o suporte pelo site.', includeDiagnostic: false });
+          return;
+        }
         if (err.code === 'n12_capacidade_host') {
           failAttempt('capacidade_esgotada', { terminalReason: 'O vídeo está ocupado no momento. Tente novamente em instantes.', includeDiagnostic: false });
           return;
