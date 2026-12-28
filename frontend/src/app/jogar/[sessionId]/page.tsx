@@ -35,6 +35,7 @@ import { computeVideoDiagnostic, isVideoDiagEnabled, type VideoDiagnostic } from
 import { canAutoRestoreProfile, requiresExplicitEntry, shouldAutoJoinOnLoad } from '@/lib/playerEntry';
 import { markReload, recordReconnectEvent, reloadCause } from '@/lib/reconnect-diagnostics';
 import SessionMetrics from '@/components/SessionMetrics';
+import ConnectionQuality, { useQualityPreference } from '@/components/ConnectionQuality';
 import ForcedEndBanner from '@/components/ForcedEndBanner';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
@@ -80,6 +81,7 @@ function Player() {
   const prev = useRef<boolean[]>([]);
   const axes = useRef<Record<string, number>>({});
   const [vstats, setVstats] = useState<VideoStats | null>(null);
+  const [qualityOn, setQualityOn] = useQualityPreference();
   const [diagVideo, setDiagVideo] = useState(false);
   const [diagnosticSearch, setDiagnosticSearch] = useState('');
   const [videoDiag, setVideoDiag] = useState<VideoDiagnostic | null>(null);
@@ -630,6 +632,7 @@ function Player() {
                 <span>FPS medido {vstats?.fps ?? '—'}</span>
                 <span>RTT {vstats?.rtt_ms == null ? '—' : `${vstats.rtt_ms} ms`}</span>
               </div>}
+              {qualityOn && token && !s.simulated && <ConnectionQuality stats={vstats} />}
               {mobileFull && !(touchMode && !s.simulated) && <button className="tg-exit" onClick={fullScreen} aria-label="Sair da tela cheia">✕</button>}
               {bindings.mouse_look && token && vstats && (locked
                 ? <span className="mouse-hint locked" role="status">Mouse {bindings.mouse_sensitivity.toFixed(1)}× · <kbd>Esc</kbd> libera</span>
@@ -677,6 +680,7 @@ function Player() {
                   <button className="icon-btn" onClick={() => { setSide(null); screen.current?.focus(); }} aria-label="Fechar comandos"><X size={18} /></button></header>
                 <div className="support-body">
                   <KeyLegend bindings={bindings} compact />
+                  <label className="conn-quality-toggle"><input type="checkbox" checked={qualityOn} onChange={(e) => setQualityOn(e.target.checked)} /> Mostrar aviso de qualidade da conexão</label>
                   <p className="small dim" style={{ margin: 0 }}>Controle USB/Bluetooth: os botões funcionam como no console. PS, Touchpad{!shareOn && ' e Share'} ficam bloqueados por segurança.</p>
                   <p className="small muted"><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd> Som · <kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd> Tela cheia</p>
                   {features?.controls_menu_enabled && <p className="small" style={{ margin: 0 }}><a className="link-purple" href="/controles" target="_blank" rel="noopener noreferrer">Personalizar em nova aba</a></p>}
