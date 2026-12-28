@@ -14,4 +14,6 @@ except OSError as exc:
 h.setFormatter(logging.Formatter('%(asctime)s %(message)s'))
 lg.addHandler(h)
 lg.propagate = False
+# Card 574: a API grava o próprio log neste arquivo, lido (redigido) pelo "baixar diagnóstico".
+os.environ.setdefault('API_LOG_FILE', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs', 'api-app.log'))
 uvicorn.run('app.main:app', host='127.0.0.1', port=8000, workers=1)

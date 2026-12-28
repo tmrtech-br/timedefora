@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 import psycopg
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
 
@@ -34,7 +34,7 @@ from ..services.consoles import console_ref, retire_console, retire_owner_consol
 from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, settings_snapshot, without_settings_snapshot
 from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
-from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog
+from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog, diagnostics
 from ..services import catalog as catalog_service
 from ..services import payment_config, auth as auth_service
 
@@ -4424,6 +4424,16 @@ def owner_payout_paid(pid: uuid.UUID, body: PayoutPaidIn, p: Principal = Depends
     with tx(p.user_id) as conn:
         op.mark_paid(conn, pid, p.user_id, body.proof_url, body.notes)
     return {'ok': True}
+
+
+@router.post('/diagnostics/download')
+def download_diagnostics(hours: int = Query(24, ge=1, le=72), p: Principal = Depends(SUPER)):
+    """Card 574: logs recentes redigidos. POST (CSRF) só para superadmin; cada download fica na auditoria."""
+    content, sources = diagnostics.build(hours)
+    with tx() as conn:
+        audit_event(conn, 'diagnostics.downloaded', None, None, details={'hours': hours, 'sources': sources, 'bytes': len(content.encode())})
+    name = f'timedefora-diagnostico-{timeutil.local(timeutil.now()):%Y%m%d-%H%M}.txt'
+    return JSONResponse({'filename': name, 'content': content}, headers={'Cache-Control': 'no-store'})
 
 
 # ================================================================== simulador de pagamentos

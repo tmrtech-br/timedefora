@@ -12,7 +12,7 @@ import asyncio
 import threading
 from .restart_guard import (AdmissionGate, AdmissionMiddleware, REFUSAL, RestartRecovery, RestartVigia,
                             is_admission)
-from .telemetry import event, stage_context as lifecycle_context
+from .telemetry import event, recent_logs, stage_context as lifecycle_context
 import importlib.util
 import logging
 import json
@@ -485,6 +485,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if cfg.console_error_guard_enabled:
             capabilities.append('console_error_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
+
+    @app.get('/v1/diagnostics/logs')
+    async def diagnostics_logs(request: Request):
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        return {'ok': True, 'files': await run_in_threadpool(recent_logs)}
 
     @app.get('/v1/cloud-bindings/legacy')
     async def list_legacy_cloud_bindings(request: Request):
