@@ -321,16 +321,15 @@ def snapshot(conn, *, show_sessions: bool) -> dict:
             note = 'Teste do console em andamento.'
         elif blocked:
             note = 'Preparo parado: aguardando a confirmação de limpeza da operação anterior.'
-        own = not other
         card = {'id': console['id'], 'code': console['code'], 'name': console['name'], 'platform': console['platform'],
                 'state': state, 'status': console['status'], 'note': note, 'agent_name': console['agent_name'],
                 'last_signal_at': console['last_heartbeat_at'],
                 'next_reservation_at': upcoming.get(console['id']) if show_sessions else None,
                 'session': None, 'preparation': None, 'failure': None}
-        if show_sessions and session and own:
+        if show_sessions and session and session_at == console['id']:
             card['session'] = {'client': mask_name(session['username']), 'game': session['title'],
                                'reservation_code': session['code'], 'ends_at': session['contract_ends_at']}
-        if show_sessions and prep and own:
+        if show_sessions and prep and prep_at == console['id']:
             card['preparation'] = {'ready': prep['status'] == 'ready', 'attempts': prep['attempts'],
                                    'client': mask_name(prep['username']), 'game': prep['title'],
                                    'reservation_code': prep['code'], 'starts_at': prep['starts_at'],
@@ -363,5 +362,8 @@ def snapshot(conn, *, show_sessions: bool) -> dict:
             if not show_sessions:
                 failure.update(reservation_code=None, game=None, attempts=0, receipts=[], tried=[])
             card['failure'] = failure
+        elif state == 'limpeza':
+            # Sem falha recente para explicar (recibo antigo): o operador precisa saber a quem recorrer.
+            card['note'] = f'{note} Acione o suporte técnico com o código do console.'
         cards.append(card)
     return {'now': now, 'sessions_visible': show_sessions, 'consoles': cards}

@@ -207,7 +207,8 @@ def test_limpeza_pendente_e_recibo_antigo_nunca_aparecem_livre(world, freeze):
         conn.execute("update reservations set status='cancelled' where id=%s", (rid,))
         conn.execute('''insert into preparation_cleanup_receipts(preparation_id,reservation_id,console_id,attempt)
             select id,reservation_id,console_id,1 from console_preparations where reservation_id=%s''', (rid,))
-    assert _card(api)[1]['state'] == 'limpeza'
+    card = _card(api)[1]
+    assert card['state'] == 'limpeza' and card['failure'] is None and 'Acione o suporte' in card['note']
 
 
 def test_preparo_parado_por_limpeza_tem_motivo(world, freeze):
@@ -254,3 +255,28 @@ def test_sem_sessoes_nao_vaza_sessao_preparo_nem_reserva(world, freeze):
     text = json.dumps(body, ensure_ascii=False)
     assert 'ma••••a' not in text and 'GTA VI' not in text
     assert Api().get('/admin/console-now').status_code in (401, 403)
+
+
+def test_gemeos_cada_cartao_mostra_o_que_e_seu(world, freeze):
+    rid = _reservation(world, freeze)
+    freeze(at(2, 7, 0))
+    other = login(make_user('outro_gemeo'))
+    second = reserve(other, world, 10, 'scheduled', at(2, 9)).json()['id']
+    assert pay(other, second).status_code == 200
+    freeze(at(2, 8, 40))
+    with tx() as conn:
+        device = conn.execute('select physical_device_id d from consoles where id=%s', (world['console']['id'],)).fetchone()['d']
+        twin = insert(conn, 'consoles', {'code': 'PS5-02', 'name': 'Gêmeo', 'platform_id': world['platform']['id'],
+                                         'status': 'online', 'agent_id': world['agent']['id'], 'physical_device_id': device})
+        _session(conn, rid, world)
+        conn.execute('update reservations set console_id=%s where id=%s', (twin['id'], second))
+        # Pendente e ainda não iniciado: com tentativa ativa o próprio banco recusa o aparelho em uso.
+        conn.execute('delete from console_preparations where reservation_id=%s', (second,))
+        insert(conn, 'console_preparations', {'reservation_id': second, 'console_id': twin['id']})
+        conn.execute("""insert into service_incidents(console_id,kind,description,started_at)
+            values (%s,'stream_failure','x',%s), (%s,'stream_failure','x',%s)""",
+                     (world['console']['id'], timeutil.now(), twin['id'], timeutil.now()))
+    first, pair = _card(_staff('chefe'))[0]['consoles']
+    assert first['session']['game'] == 'GTA VI' and first['preparation'] is None and 'PS5-02' in first['note']
+    assert pair['preparation']['game'] == 'GTA VI' and pair['session'] is None and 'PS5-01' in pair['note']
+    assert first['failure']['steps'] == pair['failure']['steps'] == list(console_now.BUSY_STEPS)
