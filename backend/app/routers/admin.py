@@ -3534,7 +3534,13 @@ def support_ticket_for_audit(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
             result['payments'] = jsonable(all_(conn, '''select status, amount_cents, currency, created_at from payments
                                                        where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
         if not _money_visible(p):
+            catalog = {key: [(row['game_title'], row['console_name']) for row in result.get(key, [])]
+                       for key in ('reservations', 'sessions')}
             result = scrub_support_money(result)
+            # nomes de jogo e console são de catálogo ("PS5 11.00" não é valor): só o "R$" sai, como na tela de reservas
+            for key, names in catalog.items():
+                for row, (game, console) in zip(result.get(key, []), names):
+                    row.update(scrub_money({'game_title': game, 'console_name': console}))
         return result
 
 

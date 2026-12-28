@@ -46,6 +46,15 @@ def test_contexto_respeita_titular_e_permissoes(world, freeze):
             assert len(body['payments']) == 1
     assert a.get(path).status_code == 403
     assert op.get('/admin/support/tickets/00000000-0000-0000-0000-000000000000').status_code == 404
+    with tx() as conn:
+        conn.execute("update consoles set name='PS5 Sala 1,50' where name=%s", (console_name,))
+    assert op.get(path).json()['reservations'][0]['console_name'] == 'PS5 Sala 1,50'
+    no_payments, no_payments_user = admin_api('suporte_sem_pagto', 'admin')
+    with tx() as conn:
+        insert(conn, 'user_permissions', {'user_id': no_payments_user['id'],
+                                          'overrides': Jsonb({'action:GET:/admin/payments': False})})
+    response = no_payments.get(path)
+    assert response.json()['reservations'] and 'total_cents' not in response.text
     limited, limited_user = admin_api('suporte_limite', 'admin')
     with tx() as conn:
         insert(conn, 'user_permissions', {'user_id': limited_user['id'], 'overrides': Jsonb({
