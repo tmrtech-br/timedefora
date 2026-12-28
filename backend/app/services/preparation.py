@@ -262,6 +262,26 @@ def _row(conn, r, n) -> dict:
     return p
 
 
+# Preparo antigo sem prova de limpeza: continua ocupando o aparelho físico. Usado por quem prepara e pela tela
+# "Agora" (apelidos: old=console_preparations, prior=reservations, cut=preparation_cleanup_cutovers).
+CLEANUP_UNPROVEN = '''
+          and (old.status='failed' or prior.status not in ('confirmed','active'))
+          and not (old.status='ready' and exists (
+              select 1 from game_sessions s where s.reservation_id=old.reservation_id))
+          and ((cut.is_legacy is true and prior.status not in ('completed','cancelled','expired','refunded','no_show')
+                and not exists (select 1 from preparation_legacy_resolutions lr
+                    where lr.preparation_id=old.id and lr.reservation_id=old.reservation_id
+                      and lr.console_id=old.console_id))
+            or (select count(*) from preparation_cleanup_receipts c
+               where c.preparation_id=old.id and c.reservation_id=old.reservation_id
+                 and c.console_id=old.console_id and c.attempt between coalesce(cut.required_from,1) and old.attempts
+                 and (c.confirmed_at is not null or c.not_dispatched_at is not null or c.unleased_confirmed_at is not null
+                      or exists (select 1 from preparation_unleased_resolutions ur
+                          where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt
+                            and ur.reservation_id=c.reservation_id and ur.console_id=c.console_id)))
+                    <> greatest(0, old.attempts-coalesce(cut.required_from,1)+1))'''
+
+
 def _console_busy(conn, r) -> bool:
     return bool(conn.execute("""select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and status in ('ready','active')
                                 and reservation_id<>%s""", (r['console_id'], r['id'])).fetchone())
@@ -336,21 +356,7 @@ def _claim(conn, reservation_id, n):
         left join preparation_cleanup_cutovers cut on cut.preparation_id=old.id
         where old.console_id in (select public.physical_console_ids(%s))
           and old.id<>%s and old.attempts>0
-          and (old.status='failed' or prior.status not in ('confirmed','active'))
-          and not (old.status='ready' and exists (
-              select 1 from game_sessions s where s.reservation_id=old.reservation_id))
-          and ((cut.is_legacy is true and prior.status not in ('completed','cancelled','expired','refunded','no_show')
-                and not exists (select 1 from preparation_legacy_resolutions lr
-                    where lr.preparation_id=old.id and lr.reservation_id=old.reservation_id
-                      and lr.console_id=old.console_id))
-            or (select count(*) from preparation_cleanup_receipts c
-               where c.preparation_id=old.id and c.reservation_id=old.reservation_id
-                 and c.console_id=old.console_id and c.attempt between coalesce(cut.required_from,1) and old.attempts
-                 and (c.confirmed_at is not null or c.not_dispatched_at is not null or c.unleased_confirmed_at is not null
-                      or exists (select 1 from preparation_unleased_resolutions ur
-                          where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt
-                            and ur.reservation_id=c.reservation_id and ur.console_id=c.console_id)))
-                    <> greatest(0, old.attempts-coalesce(cut.required_from,1)+1)) limit 1''',
+          ''' + CLEANUP_UNPROVEN + ' limit 1',
         (r['console_id'], p['id'])).fetchone():
         _record_cleanup_blocked(conn, r, p, n, receipt_block=True)
         return 'pending'

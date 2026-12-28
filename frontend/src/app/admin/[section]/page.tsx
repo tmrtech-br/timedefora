@@ -2,6 +2,7 @@
 import { useParams } from 'next/navigation';
 import Agenda from '@/components/admin/Agenda';
 import Agents from '@/components/admin/Agents';
+import ConsoleNow from '@/components/admin/ConsoleNow';
 import Feedback from '@/components/admin/Feedback';
 import Consoles from '@/components/admin/Consoles';
 import Finance from '@/components/admin/Finance';
@@ -19,7 +20,7 @@ import Streamers from '@/components/admin/Streamers';
 import System from '@/components/admin/System';
 import { Alert } from '@/components/ui';
 
-const MAP: Record<string, React.ComponentType> = { consoles: Consoles, jogos: Games, agenda: Agenda, agentes: Agents, precos: Pricing, filas: Queues,
+const MAP: Record<string, React.ComponentType> = { agora: ConsoleNow, consoles: Consoles, jogos: Games, agenda: Agenda, agentes: Agents, precos: Pricing, filas: Queues,
   reservas: Reservations, sessoes: Sessions, transmissoes: Channels, financeiro: Finance, usuarios: Users, notificacoes: Notifications,
   suporte: Support, avaliacoes: Feedback, lgpd: Lgpd, auditoria: Audit, parametros: Params, aprovacoes: OwnerReviews, repasses: OwnerPayouts, configuracoes: Settings, roteiros: AdminScripts, 'simulador-pagamentos': PaymentLab, ia: AiConfig, streamers: Streamers, sistema: System };
 
