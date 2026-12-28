@@ -52,3 +52,40 @@ def test_contexto_respeita_titular_e_permissoes(world, freeze):
                      (Jsonb({'menu:suporte': False}), limited_user['id']))
     assert limited.get(path).status_code == 403
 
+
+def test_mascara_texto_livre_sem_impedir_atendimento(world):
+    client = make_user('suporte_mensagens')
+    text = 'Preciso de ajuda: R$ 30, 30 reais, 30,00 e RS30. Minha sessão caiu.'
+    context = {'description': text, 'status': 'conectando', 'pagamentos': [{'total': 30}],
+               'repasses': [12], 'amount_cents': 3000}
+    with tx() as conn:
+        ticket = insert(conn, 'support_tickets', {'user_id': client['id'], 'subject': 'Ajuda', 'technical_context': Jsonb(context)})
+        insert(conn, 'support_messages', {'ticket_id': ticket['id'], 'author_user_id': client['id'], 'body': text})
+    op, operator = admin_api('suporte_texto_op', 'operator')
+    admin, _ = admin_api('suporte_texto_admin', 'admin')
+    tid = ticket['id']
+    for path in (f'/admin/support/tickets/{tid}', f'/support/tickets/{tid}'):
+        masked = op.get(path)
+        assert masked.status_code == 200, masked.text
+        result = masked.json()
+        assert result['messages'][0]['body'] == 'Preciso de ajuda: •••, •••, ••• e •••. Minha sessão caiu.'
+        assert result['technical_context'] == {'description': result['messages'][0]['body'], 'status': 'conectando'}
+        full = admin.get(path).json()
+        assert full['messages'][0]['body'] == text
+        assert full['technical_context'] == context
+    posted = op.post(f'/admin/support/tickets/{tid}/messages', json={'body': 'Vou verificar R$ 30 e sua sessão.'})
+    assert posted.status_code == 201
+    assert posted.json()['body'] == 'Vou verificar ••• e sua sessão.'
+    assert any(m['body'] == 'Vou verificar R$ 30 e sua sessão.'
+               for m in admin.get(f'/admin/support/tickets/{tid}').json()['messages'])
+    assert 'R$ 30' not in op.get('/admin/support/tickets').text
+    updated = op.patch(f'/admin/support/tickets/{tid}', json={'status': 'in_progress'})
+    assert updated.status_code == 200
+    assert 'pagamentos' not in updated.text and 'R$ 30' not in updated.text
+    with tx() as conn:
+        own = insert(conn, 'support_tickets', {'user_id': operator['id'], 'subject': 'Ajuda R$ 30', 'technical_context': Jsonb(context)})
+    assert 'R$ 30' not in op.get('/support/tickets').text
+    assert 'R$ 30' not in op.get(f"/support/tickets/{own['id']}").text
+    answer = op.post(f"/support/tickets/{own['id']}/messages", json={'body': text})
+    assert answer.status_code == 201 and 'R$ 30' not in answer.text
+

@@ -23,7 +23,7 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, too_many, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
-from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money
+from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money, scrub_support_money
 from ..core.permissions import money_visible as _money_visible, owner_match_visible as _owner_match_visible
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
@@ -3487,7 +3487,8 @@ def support_tickets(status: str | None = None, q: str = '', p: Principal = Depen
                                         and (%s = '' or strpos(lower(t.subject), lower(%s)) > 0
                                              or strpos(lower(u.username), lower(%s)) > 0 or t.id::text = %s)''' + days,
                       [status or '', status or '', query, query, query, query, *day_params],
-                      't.updated_at desc, t.id', paged, page_size, offset, 200)
+                      't.updated_at desc, t.id', paged, page_size, offset, 200,
+                      (lambda rows: rows) if _money_visible(p) else scrub_support_money)
 
 
 @router.get('/support/tickets/{tid}')
@@ -3517,7 +3518,7 @@ def support_ticket_for_audit(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
             result['payments'] = jsonable(all_(conn, '''select status, amount_cents, currency, created_at from payments
                                                        where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
         if 'payments' not in result:
-            result = scrub_money(result)
+            result = scrub_support_money(result)
         return result
 
 
@@ -3527,7 +3528,8 @@ def reply_to_support_ticket(tid: uuid.UUID, body: SupportMessageIn, p: Principal
         t = one(conn, 'select * from support_tickets where id=%s for update', (tid,))
         if not t:
             raise not_found('Chamado não encontrado.')
-        return jsonable(support.reply(conn, t, p.user_id, body.body, is_staff=True))
+        result = jsonable(support.reply(conn, t, p.user_id, body.body, is_staff=True))
+        return result if _money_visible(p) else scrub_support_money(result)
 
 
 @router.patch('/support/tickets/{tid}')
@@ -3538,7 +3540,8 @@ def patch_ticket(tid: uuid.UUID, body: dict, p: Principal = Depends(OPERATOR)):
             if 'status' in body:
                 closed_at = timeutil.now() if body['status'] == 'closed' else None
                 row = update(conn, 'support_tickets', tid, {'closed_at': closed_at})
-            return jsonable(row)
+            result = jsonable(row)
+            return result if _money_visible(p) else scrub_support_money(result)
         except psycopg.errors.CheckViolation:
             raise unprocessable('validation_error', 'Status ou prioridade inválidos.')
 
@@ -3547,7 +3550,8 @@ def patch_ticket(tid: uuid.UUID, body: dict, p: Principal = Depends(OPERATOR)):
 def support_ai_draft(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
     """MEL-0086 fase 3: rascunho de resposta; a equipe revisa e envia (nada sai sozinho)."""
     from ..services import ai_assist
-    return jsonable(ai_assist.run_draft_ticket(tid, p.user_id))
+    result = jsonable(ai_assist.run_draft_ticket(tid, p.user_id))
+    return result if _money_visible(p) else scrub_support_money(result)
 
 
 @router.post('/owner-reviews/{cid}/ai-review', status_code=201)

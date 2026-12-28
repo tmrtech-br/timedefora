@@ -228,6 +228,7 @@ function loadPeopleRoleHelpers() {
     'next/link': { default: noop },
     'next/navigation': { useSearchParams: () => null },
     './TicketStatus': { default: noop },
+    './AdminTicket': { default: noop },
     '@/lib/reportPdf': { downloadReportPdf: noop },
     '@/components/Toaster': { toast: noop },
     '@/lib/api': { del: async () => {}, get: async () => {}, patch: async () => {}, post: async () => {}, put: async () => {} },

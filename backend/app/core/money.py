@@ -6,6 +6,12 @@ MONEY_SETTINGS = frozenset({'booking_rate_cents_per_minute', 'owner_share_bps'})
 # Chaves que carregam valor, taxa/comissão ou levam a uma página que mostra o valor.
 _MONEY_KEY = re.compile(r'_cents|_bps$|amount|price|^discount_value$|^valor|^fee|_fee|^rate_unit$|^checkout_url$|^proof_url$')
 _MONEY_TEXT = re.compile(r'R\$\s*-?\d+(?:\.\d{3})*(?:,\d{1,2})?')
+_SUPPORT_MONEY_TEXT = re.compile(
+    r'(?<!\w)(?:r\s*[$s]\s*-?\d+(?:\.\d{3})*(?:,\d{1,2})?'
+    r'|-?\d+(?:\.\d{3})*(?:,\d{1,2})?\s+reais\b'
+    r'|-?\d+(?:\.\d{3})*,\d{2})(?!\w)', re.IGNORECASE)
+_SUPPORT_MONEY_KEY = re.compile(
+    r'payment|pagamento|payout|repasse|financial|financeir|total|refund|reembolso|saldo|value|valor', re.IGNORECASE)
 
 
 def scrub_money(value):
@@ -18,6 +24,18 @@ def scrub_money(value):
         return [scrub_money(v) for v in value]
     if isinstance(value, str):
         return _MONEY_TEXT.sub('R$ •••', value)
+    return value
+
+
+def scrub_support_money(value):
+    """Redação conservadora de dados financeiros em chamados; texto livre é melhor esforço."""
+    if isinstance(value, dict):
+        return {k: scrub_support_money(v) for k, v in value.items()
+                if not _MONEY_KEY.search(str(k)) and not _SUPPORT_MONEY_KEY.search(str(k))}
+    if isinstance(value, list):
+        return [scrub_support_money(v) for v in value]
+    if isinstance(value, str):
+        return _SUPPORT_MONEY_TEXT.sub('•••', value)
     return value
 
 
