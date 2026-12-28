@@ -94,7 +94,8 @@ def options(conn, r: dict) -> dict:
     if not el:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação ou estorno disponível.')
     minutes = el['minutes']
-    slots = scheduling.recovery_queue_slots(conn, minutes) if minutes else []
+    blocked = preparation_cleanup_pending(conn, r)
+    slots = scheduling.recovery_queue_slots(conn, minutes) if minutes and not blocked else []
     slots = [(game, slot) for game, slot in slots if str(game['game_id']) == str(r['game_id'])]
     slots.sort(key=lambda pair: (pair[1].start, pair[1].console_code, pair[0]['title']))
     selected, counts = [], {}
@@ -112,7 +113,104 @@ def options(conn, r: dict) -> dict:
     same = next((o for o in suggestions if o['game_id'] == str(r['game_id'])), None)
     other = [o for o in suggestions if o['game_id'] != str(r['game_id'])]
     return {'minutes': minutes, 'refund_cents': el['refund_cents'],
-            'same_game': same, 'other_games': other, 'suggestions': suggestions}
+            'same_game': same, 'other_games': other, 'suggestions': suggestions,
+            'preparation_cleanup_pending': blocked}
+
+
+def preparation_cleanup_pending(conn, r: dict) -> bool:
+    # A reserva permanece bloqueada quando falta prova de qualquer tentativa.
+    # A trava da reserva também serializa esta decisão com a admissão de preparo.
+    pending_cleanup = conn.execute('''select 1 from console_preparations p
+        left join preparation_cleanup_cutovers cut on cut.preparation_id=p.id
+        where p.reservation_id=%s and p.attempts>0
+          and not (p.status='ready' and exists (
+              select 1 from game_sessions s where s.reservation_id=p.reservation_id)) and (
+          (coalesce(cut.required_from,1)>1 and %s not in ('completed','cancelled')
+           and not exists (select 1 from preparation_legacy_resolutions lr
+              where lr.preparation_id=p.id and lr.reservation_id=p.reservation_id and lr.console_id=p.console_id))
+          or (select count(*) from preparation_cleanup_receipts c
+             where c.preparation_id=p.id and c.reservation_id=p.reservation_id
+               and c.console_id=p.console_id and c.attempt between coalesce(cut.required_from,1) and p.attempts
+               and (c.confirmed_at is not null or c.not_dispatched_at is not null or c.unleased_confirmed_at is not null
+                    or exists (select 1 from preparation_unleased_resolutions ur
+                        where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt
+                          and ur.reservation_id=c.reservation_id and ur.console_id=c.console_id)))
+                 <> greatest(0, p.attempts-coalesce(cut.required_from,1)+1))
+        limit 1''', (r['id'], r['status'])).fetchone()
+    return bool(pending_cleanup)
+
+
+def require_preparation_cleanup(conn, r: dict) -> None:
+    if preparation_cleanup_pending(conn, r):
+        raise conflict('preparation_cleanup_pending',
+            'A limpeza do preparo ainda não foi confirmada. Aguarde ou procure o suporte.')
+
+
+def resolve_legacy_preparation(conn, r: dict, reason: str, actor_user_id: str) -> None:
+    """Registra decisão humana para legado; nunca libera concessão ou prova nova."""
+    p = conn.execute('''select p.*,coalesce(cut.required_from,1) cleanup_required_from
+        from console_preparations p left join preparation_cleanup_cutovers cut on cut.preparation_id=p.id
+        where p.reservation_id=%s for update of p''',
+                     (r['id'],)).fetchone()
+    if not p or p['cleanup_required_from'] <= 1:
+        raise conflict('legacy_resolution_unavailable', 'Não há preparo legado pendente para resolver.')
+    conn.execute('select pg_advisory_xact_lock(680205)')
+    outstanding = conn.execute('''select 1 where
+        (select count(*) from preparation_cleanup_receipts c
+         where c.preparation_id=%s and c.reservation_id=%s and c.console_id=%s
+           and c.attempt between %s and %s
+           and (c.confirmed_at is not null or c.not_dispatched_at is not null or c.unleased_confirmed_at is not null
+                or exists (select 1 from preparation_unleased_resolutions ur
+                    where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt
+                      and ur.reservation_id=c.reservation_id and ur.console_id=c.console_id))) <> %s''',
+        (p['id'], r['id'], p['console_id'], p['cleanup_required_from'], p['attempts'],
+         max(0, p['attempts'] - p['cleanup_required_from'] + 1))).fetchone()
+    occupied = conn.execute('''select 1 from operational_leases where released_at is null
+        and console_id in (select public.physical_console_ids(%s))
+        union all select 1 from game_sessions where status in ('ready','active')
+          and console_id in (select public.physical_console_ids(%s))
+        union all select 1 from console_preparations where id=%s and attempt_until>clock_timestamp() limit 1''',
+        (p['console_id'], p['console_id'], p['id'])).fetchone()
+    if outstanding or occupied:
+        raise conflict('preparation_cleanup_pending', 'Ainda há limpeza ou concessão pendente. Procure o suporte técnico.')
+    conn.execute('''insert into preparation_legacy_resolutions
+        (preparation_id,reservation_id,console_id,reason,actor_user_id) values (%s,%s,%s,%s,%s)
+        on conflict (preparation_id) do nothing''', (p['id'], r['id'], p['console_id'], reason, actor_user_id))
+    audit_event(conn, 'preparation.legacy_cleanup_resolved', 'console_preparations', p['id'],
+                reason=reason, details={'reservation_id': str(r['id']), 'console_id': str(p['console_id'])})
+
+
+def resolve_unleased_preparation(conn, r: dict, reason: str, actor_user_id: str) -> None:
+    """Decisão explícita do suporte, sem transformar a decisão em recibo do agente."""
+    p = conn.execute('select * from console_preparations where reservation_id=%s for update',
+                     (r['id'],)).fetchone()
+    if not p:
+        raise conflict('manual_resolution_unavailable', 'Não há preparo pendente para resolver.')
+    conn.execute('select pg_advisory_xact_lock(680205)')
+    busy = conn.execute('''select 1 from console_preparations where id=%s and attempt_until>clock_timestamp()
+        union all select 1 from operational_leases where released_at is null
+          and console_id in (select public.physical_console_ids(%s))
+        union all select 1 from game_sessions where status in ('ready','active')
+          and console_id in (select public.physical_console_ids(%s)) limit 1''',
+        (p['id'], p['console_id'], p['console_id'])).fetchone()
+    if busy:
+        raise conflict('preparation_cleanup_pending', 'Ainda há operação ativa; aguarde o encerramento.')
+    pending = conn.execute('''select c.attempt from preparation_cleanup_receipts c
+        where c.preparation_id=%s and c.reservation_id=%s and c.console_id=%s and c.generation is null
+          and c.not_dispatched_at is null and c.unleased_confirmed_at is null
+          and not exists (select 1 from preparation_unleased_resolutions ur
+              where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt) for update''',
+        (p['id'], r['id'], p['console_id'])).fetchall()
+    if not pending:
+        raise conflict('manual_resolution_unavailable', 'Não há tentativa sem concessão pendente.')
+    for item in pending:
+        conn.execute('''insert into preparation_unleased_resolutions
+            (preparation_id,reservation_id,console_id,attempt,reason,actor_user_id)
+            values (%s,%s,%s,%s,%s,%s)''',
+            (p['id'], r['id'], p['console_id'], item['attempt'], reason, actor_user_id))
+        audit_event(conn, 'preparation.unleased_cleanup_resolved', 'console_preparations', p['id'],
+                    reason=reason, details={'reservation_id': str(r['id']), 'console_id': str(p['console_id']),
+                                            'attempt': item['attempt']})
 
 
 def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_starts_at=None) -> dict:
@@ -122,20 +220,7 @@ def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_star
     owner_terms.lock(conn)
     maintenance.require_booking_open(conn)
     r = lock_reservation(conn, r)
-    # A reserva permanece bloqueada quando falta prova de qualquer tentativa.
-    # A trava da reserva também serializa esta decisão com a admissão de preparo.
-    pending_cleanup = conn.execute('''select 1 from console_preparations p
-        where p.reservation_id=%s and p.attempts>0
-          and not (p.status='ready' and exists (
-              select 1 from game_sessions s where s.reservation_id=p.reservation_id)) and (
-          (select count(*) from preparation_cleanup_receipts c
-             where c.preparation_id=p.id and c.reservation_id=p.reservation_id
-               and c.console_id=p.console_id and c.attempt between 1 and p.attempts
-               and c.confirmed_at is not null) <> p.attempts)
-        limit 1''', (r['id'],)).fetchone()
-    if pending_cleanup:
-        raise conflict('preparation_cleanup_pending',
-            'A limpeza do preparo ainda não foi confirmada. Aguarde ou procure o suporte.')
+    require_preparation_cleanup(conn, r)
     el = eligibility(conn, r)
     if not el or el['minutes'] <= 0:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação disponível.')

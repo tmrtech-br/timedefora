@@ -24,6 +24,7 @@ PASSIVE_ACTIONS = {'health', 'discover-lan', 'metrics', 'stream/status', 'script
 log = logging.getLogger('locaplay.operational_leases')
 _next_diagnostic_recovery = 0.0
 _next_preparation_recovery = 0.0
+_next_unleased_recovery = 0.0
 
 # Metadado interno no armazenamento já usado pelo ledger; sem mudar o schema.
 PREPARATION_KEY = '_operational_preparation:'
@@ -59,10 +60,11 @@ def _bind_preparation(conn, lease, ref):
         bound = one(conn, '''update preparation_cleanup_receipts
             set generation=%s,agent_id=%s,binding=%s
             where preparation_id=%s and reservation_id=%s and console_id=%s and attempt=%s
-              and confirmed_at is null and (generation is null or
+              and confirmed_at is null and not_dispatched_at is null and unleased_confirmed_at is null
+              and (dispatch_agent_id is null or dispatch_agent_id=%s) and (generation is null or
                 (generation=%s and agent_id=%s and binding=%s)) returning attempt''',
             (lease['generation'], lease['agent_id'], lease['binding'], valid['id'], reservation_id,
-             lease['console_id'], attempt, lease['generation'], lease['agent_id'], lease['binding']))
+             lease['console_id'], attempt, lease['agent_id'], lease['generation'], lease['agent_id'], lease['binding']))
         if not bound:
             raise _busy('operation_cleanup_pending')
 
@@ -71,13 +73,15 @@ def _preparation_candidates(conn, console_id=None, generation=None, reservation_
     # Compatibilidade com concessões anteriores ao BUG-0079: só considerar as
     # expiradas e criadas durante esse preparo. O agente ainda exige a reserva
     # exata antes de cancelar trabalho; nunca inferir posse apenas pelo console.
-    return conn.execute('''select l.*, p.reservation_id, p.attempts
+    return conn.execute('''select l.*, p.reservation_id, p.attempts, p.id as preparation_id,
+            coalesce(cut.required_from,1) as cleanup_required_from, meta.value as preparation_owner
         from operational_leases l
         left join global_settings meta on meta.key=%s || l.generation::text
         join console_preparations p on p.console_id=l.console_id and (
           meta.value->>'reservation_id'=p.reservation_id::text or
           (meta.key is null and l.expires_at<=clock_timestamp()
             and l.created_at between p.created_at and p.updated_at))
+        left join preparation_cleanup_cutovers cut on cut.preparation_id=p.id
         join reservations r on r.id=p.reservation_id
         where l.released_at is null and l.diagnostic_run_id is null and l.job_permission is null
           and (%s::uuid is null or l.console_id in (select public.physical_console_ids(%s)))
@@ -91,7 +95,7 @@ def _preparation_candidates(conn, console_id=None, generation=None, reservation_
          PREPARATION_EXPIRY_GRACE_SECONDS)).fetchall()
 
 
-def cleanup_preparation(generation, reservation_id):
+def cleanup_preparation(generation, reservation_id, *, standby=False):
     """Limpeza por geração e reserva, fora da transação e somente com recibo."""
     from .consoles import console_ref
     from ..gamebridge.registry import get_adapter
@@ -113,6 +117,22 @@ def cleanup_preparation(generation, reservation_id):
             where generation=%s and reservation_id=%s and console_id=%s and agent_id=%s and binding=%s
               and confirmed_at is null order by attempt desc limit 1''',
             (generation, reservation_id, lease['console_id'], lease['agent_id'], lease['binding']))
+        owner = lease.get('preparation_owner')
+        if not bound and isinstance(owner, dict):
+            attempt = owner.get('attempts')
+            if (owner.get('reservation_id') == str(reservation_id) and type(attempt) is int
+                    and 0 < attempt < lease['cleanup_required_from'] and attempt <= lease['attempts']):
+                # A linha ainda não é prova: a confirmação exige o recibo autenticado
+                # do agente, ligado à mesma geração, reserva e tentativa.
+                conn.execute('''insert into preparation_cleanup_receipts
+                    (preparation_id,reservation_id,console_id,attempt,generation,agent_id,binding)
+                    values (%s,%s,%s,%s,%s,%s,%s) on conflict (preparation_id,attempt) do nothing''',
+                    (lease['preparation_id'], reservation_id, lease['console_id'], attempt,
+                     generation, lease['agent_id'], lease['binding']))
+                bound = one(conn, '''select attempt from preparation_cleanup_receipts
+                    where generation=%s and reservation_id=%s and console_id=%s and agent_id=%s and binding=%s
+                      and attempt=%s and confirmed_at is null''',
+                    (generation, reservation_id, lease['console_id'], lease['agent_id'], lease['binding'], attempt))
         if not bound:
             return False
         if one(conn, '''select 1 from game_sessions where console_id in
@@ -125,11 +145,99 @@ def cleanup_preparation(generation, reservation_id):
         ref.settings['_preparation_cleanup_snapshot'] = {
             'reservation_id': str(reservation_id), 'attempts': bound['attempt']}
     try:
-        confirmed = get_adapter(ref.method).stop_preparation(ref, str(reservation_id), standby=False).ok is True
+        result = get_adapter(ref.method).stop_preparation(ref, str(reservation_id), standby=standby)
     except AdapterError:
         log.warning('Limpeza de preparo pendente (geração=%s).', generation)
         return False
-    return confirmed
+    data = getattr(result, 'data', None)
+    return bool(result.ok is True and (not standby or data is None or data.get('standby', True)))
+
+
+def cleanup_unleased_preparation(preparation_id, attempt, *, standby=False):
+    """Confirma somente recibo autenticado do agente que recebeu a tentativa."""
+    from .consoles import console_ref
+    from ..gamebridge.registry import get_adapter
+    from ..gamebridge.contract import AdapterError
+    with tx() as conn:
+        row = one(conn, '''select c.*, cfg.agent_id as current_agent_id,
+            exists(select 1 from preparation_unleased_resolutions ur
+                where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt) as manual_resolution
+            from preparation_cleanup_receipts c
+            left join console_preparations p on p.id=c.preparation_id and p.reservation_id=c.reservation_id
+            join reservations r on r.id=c.reservation_id
+            join console_connection_configs cfg on cfg.console_id=c.console_id
+            where c.preparation_id=%s and c.attempt=%s and c.generation is null
+              and c.not_dispatched_at is null and c.unleased_confirmed_at is null
+              and c.dispatch_agent_id is not null and cfg.agent_id=c.dispatch_agent_id
+              and (p.status='failed' or r.status not in ('confirmed','active') or r.ends_at<=clock_timestamp()
+                   or exists (select 1 from preparation_unleased_resolutions ur
+                       where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt))
+              and not exists (select 1 from game_sessions s where s.status in ('ready','active')
+                  and s.console_id in (select public.physical_console_ids(c.console_id)))''',
+            (preparation_id, attempt))
+        if not row:
+            return False
+        ref = console_ref(conn, row['console_id'])
+        ref.settings['_preparation_unleased_cleanup'] = True
+        ref.settings['_preparation_unleased_manual'] = row['manual_resolution']
+        ref.settings['_preparation_cleanup_snapshot'] = {
+            'reservation_id': str(row['reservation_id']), 'attempts': row['attempt']}
+    try:
+        result = get_adapter(ref.method).stop_preparation(ref, str(row['reservation_id']), standby=standby)
+    except AdapterError:
+        return False
+    if result.ok is not True:
+        return False
+    if getattr(ref, '_preparation_unleased_manual_confirmed', False) is True:
+        with tx() as conn:
+            acknowledged = bool(one(conn, '''update preparation_unleased_resolutions set fence_resolved_at=clock_timestamp()
+                where preparation_id=%s and attempt=%s and reservation_id=%s and console_id=%s
+                returning attempt''', (row['preparation_id'], row['attempt'], row['reservation_id'], row['console_id'])))
+            return acknowledged and not standby
+    if getattr(ref, '_preparation_unleased_confirmed', False) is not True:
+        return False
+    with tx() as conn:
+        updated = one(conn, '''update preparation_cleanup_receipts set unleased_confirmed_at=clock_timestamp()
+            where preparation_id=%s and reservation_id=%s and console_id=%s and attempt=%s
+              and dispatch_agent_id=%s and generation is null and not_dispatched_at is null
+              and unleased_confirmed_at is null returning attempt''',
+            (row['preparation_id'], row['reservation_id'], row['console_id'], row['attempt'], row['dispatch_agent_id']))
+        confirmed = bool(updated or one(conn, '''select 1 from preparation_cleanup_receipts
+            where preparation_id=%s and attempt=%s and dispatch_agent_id=%s and unleased_confirmed_at is not null''',
+            (row['preparation_id'], row['attempt'], row['dispatch_agent_id'])))
+        data = getattr(result, 'data', None)
+        return bool(confirmed and (not standby or data is None or data.get('standby', True)))
+
+
+def recover_unleased_preparations(console_id=None):
+    global _next_unleased_recovery
+    periodic = console_id is None
+    if periodic and time.monotonic() < _next_unleased_recovery:
+        return True
+    if periodic:
+        _next_unleased_recovery = time.monotonic() + 30
+    with tx() as conn:
+        rows = conn.execute('''select c.preparation_id,c.attempt from preparation_cleanup_receipts c
+            left join console_preparations p on p.id=c.preparation_id
+            join reservations r on r.id=c.reservation_id
+            where c.generation is null and c.dispatch_agent_id is not null
+              and c.not_dispatched_at is null and c.unleased_confirmed_at is null
+              and not exists (select 1 from preparation_unleased_resolutions ur
+                  where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt and ur.fence_resolved_at is not null)
+              and (%s::uuid is null or c.console_id in (select public.physical_console_ids(%s)))
+              and (p.status='failed' or r.status not in ('confirmed','active') or r.ends_at<=clock_timestamp()
+                   or exists (select 1 from preparation_unleased_resolutions ur
+                       where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt))
+            order by c.requested_at desc, c.attempt desc''', (console_id, console_id)).fetchall()
+    recovered = True
+    for row in rows:
+        try:
+            if not cleanup_unleased_preparation(row['preparation_id'], row['attempt']):
+                recovered = False
+        except Exception:
+            log.warning('Falha isolada na recuperação de preparo sem concessão.')
+            recovered = False
+    return recovered
 
 
 def recover_preparations(console_id=None):

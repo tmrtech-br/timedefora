@@ -42,6 +42,7 @@ from .identity import CAPABILITY, IdentityError
 from .psn_routes import create_psn_router
 from .webrtc import WebRtcHub, WebRtcUnavailable
 from .operational_lease import LeaseGuard, LeaseRejected, CAPABILITY as LEASE_CAPABILITY
+from .preparation_receipts import PreparationReceipts, ReceiptRejected
 from .lease_renewal import refresh_once, RENEW_INTERVAL_SECONDS
 from .cleanup_retention import CleanupRetention
 
@@ -162,6 +163,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     runtime_lock = threading.RLock()
     console_flag_warnings = set()
     lease_guard = LeaseGuard()
+    preparation_receipts = PreparationReceipts(lease_guard.root / 'unleased-preparations')
+    app.state.preparation_receipts = preparation_receipts
+    unleased_started = set()
     # Cada comando/watcher mantém referência forte durante posse e espera.
     lease_commands = weakref.WeakValueDictionary()
     def lease_command_lock(console_id):
@@ -479,7 +483,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'preparation_cleanup_receipt_v2', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1', 'preparation_budget_v1', 'preparation_stage_v1']
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'preparation_cleanup_receipt_v2', 'preparation_cleanup_unleased_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1', 'preparation_budget_v1', 'preparation_stage_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         if cfg.console_error_guard_enabled:
@@ -1087,13 +1091,66 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return _result(False, REFUSAL, 'unavailable', {'code': 'agent_restart_pending'})
         grant = body.get('operational_lease')
         if grant is None:
-            if lease_guard.conflicts(console_id, target.get('physical_device_id')):
-                return _error(409, 'operation_busy', 'Concessão operacional obrigatória para esta operação.')
-            return await execute_command(console_id, action, request)
-        async with lease_command_lock(console_id):
+            physical = str(target.get('physical_device_id') or console_id)
+            async with lease_command_lock(physical):
+                if lease_guard.conflicts(console_id, target.get('physical_device_id')):
+                    return _error(409, 'operation_busy', 'Concessão operacional obrigatória para esta operação.')
+                scope = body.get('preparation_receipt_scope')
+                is_prepare = action == 'console/prepare'
+                is_cleanup = (action == 'stream/stop' and body.get('preparation_only') is True
+                              and not body.get('session_id'))
+                try:
+                    if scope is None:
+                        if (is_prepare or is_cleanup) and preparation_receipts.active(physical):
+                            raise ReceiptRejected('Preparo vinculado exige limpeza com escopo.')
+                        return await execute_command(console_id, action, request)
+                    if not (is_prepare or is_cleanup) or not isinstance(scope, dict) or scope.get('console_id') != console_id:
+                        raise ReceiptRejected('Escopo inválido.')
+                    reservation_id = ((body.get('game') or {}).get('reservation_id') if is_prepare
+                                      else body.get('reservation_id'))
+                    if scope.get('reservation_id') != reservation_id:
+                        raise ReceiptRejected('Reserva divergente.')
+                    token = (physical, scope['console_id'], scope['reservation_id'], scope['attempt'])
+                    if is_prepare:
+                        preparation_receipts.begin(physical, scope)
+                        unleased_started.add(token)
+                        return await execute_command(console_id, action, request)
+                    if preparation_receipts.completed(physical, scope):
+                        return _result(True, 'Limpeza já confirmada.', 'stopped', {'preparation_cleanup': scope})
+                    if body.get('preparation_manual_resolution') is True and token not in unleased_started:
+                        current = runtimes.get(console_id)
+                        if current and (current.session_id or current.streaming or current.job is not None):
+                            raise ReceiptRejected('Console ocupado; resolução manual recusada.')
+                        preparation_receipts.resolve_manually(physical, scope)
+                        return _result(True, 'Resolução manual registrada.', 'stopped',
+                                       {'preparation_manual_resolution': scope})
+                    if preparation_receipts.active(physical) != scope or token not in unleased_started:
+                        raise ReceiptRejected('Tentativa indisponível para limpeza segura.')
+                    result = await execute_command(console_id, action, request)
+                    r = runtimes.get(console_id)
+                    job = r.job if r else None
+                    if (not isinstance(result, dict) or result.get('ok') is not True or
+                            (r and (r.session_id or r.streaming or (job and job.thread and job.thread.is_alive())))):
+                        return result
+                    if r:
+                        for alias, current in list(runtimes.items()):
+                            if current is r:
+                                await hub.confirm_closed(alias)
+                    preparation_receipts.confirm(physical, scope)
+                    unleased_started.discard(token)
+                    result.setdefault('data', {})['preparation_cleanup'] = scope
+                    return result
+                except (ReceiptRejected, KeyError, TypeError):
+                    return _error(409, 'preparation_cleanup_pending', 'Limpeza de preparo pendente.')
+        async with lease_command_lock(str(target.get('physical_device_id') or console_id)):
+            try:
+                if preparation_receipts.active(str(target.get('physical_device_id') or console_id)):
+                    raise ReceiptRejected('Preparo sem concessão ainda não foi limpo.')
+            except ReceiptRejected:
+                return _error(409, 'preparation_cleanup_pending', 'Limpeza de preparo pendente.')
             cleanup = action in ('disconnect', 'stream/stop')
             scoped = (action == 'stream/stop' and body.get('preparation_only') is True
-                      and not body.get('standby') and not body.get('session_id')
+                      and not body.get('session_id')
                       and isinstance(body.get('reservation_id'), str) and bool(body['reservation_id'])
                       and type(body.get('preparation_attempt')) is int and body['preparation_attempt'] > 0)
             preparation = ({'reservation_id': body['reservation_id'], 'attempt': body['preparation_attempt']}
@@ -1107,6 +1164,17 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return _result(True, 'Limpeza já confirmada.', 'stopped', {'operational_cleanup': {
                         'generation': grant['generation'], 'binding': grant['binding'],
                         **({'preparation': preparation} if preparation else {})}})
+                if cleanup and preparation and lease_guard.completed(grant):
+                    current = runtimes.get(console_id)
+                    if (current is None or current.session_id or current.streaming or current.job is not None):
+                        raise LeaseRejected('Não foi possível comprovar o encerramento do preparo.')
+                    for alias, runtime in list(runtimes.items()):
+                        if runtime is current:
+                            await hub.confirm_closed(alias)
+                    if not lease_guard.confirm_preparation_after_unscoped_cleanup(grant, preparation):
+                        raise LeaseRejected('Recibo anterior pertence a outro escopo.')
+                    return _result(True, 'Limpeza já confirmada.', 'stopped', {'operational_cleanup': {
+                        'generation': grant['generation'], 'binding': grant['binding'], 'preparation': preparation}})
                 if action == 'preparation/status':
                     prior = lease_guard.snapshot(console_id)
                     if (not prior or not lease_guard.live(console_id, grant['generation'])
@@ -1120,7 +1188,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             diagnostic_cleanup = action == 'disconnect' and body.get('diagnostic_only') is True
             idle_cleanup = action == 'disconnect' and body.get('idle_only') is True
             preparation_cleanup = (action == 'stream/stop' and body.get('preparation_only') is True
-                                   and bool(body.get('reservation_id')) and not body.get('standby')
+                                   and bool(body.get('reservation_id'))
                                    and not body.get('session_id'))
             started = time.monotonic()
             def retained(stage):

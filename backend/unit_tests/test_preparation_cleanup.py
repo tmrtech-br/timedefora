@@ -47,6 +47,41 @@ def test_cleanup_uses_exact_generation_and_reservation(pending):
     adapter.stop_preparation.assert_called_once_with(ref, 'reservation', standby=False)
 
 
+def test_cancel_cleanup_preserves_requested_standby(pending):
+    _, ref, adapter = pending
+    assert leases.cleanup_preparation(7, 'reservation', standby=True)
+    adapter.stop_preparation.assert_called_once_with(ref, 'reservation', standby=True)
+
+
+def test_cancel_cleanup_does_not_report_unconfirmed_standby(pending):
+    _, _, adapter = pending
+    adapter.stop_preparation.return_value = SimpleNamespace(ok=True, data={'standby': False})
+    assert not leases.cleanup_preparation(7, 'reservation', standby=True)
+
+
+def test_cancel_uses_scoped_cleanup_and_never_falls_back(monkeypatch):
+    from app.services import console_power
+    conn = Mock()
+    conn.execute.return_value.fetchone.return_value = None
+    @contextmanager
+    def tx():
+        yield conn
+    ref = SimpleNamespace(method='remote_play_native', settings={'central_exclusion_enabled': True})
+    monkeypatch.setattr(console_power, 'tx', tx)
+    monkeypatch.setattr(console_power, 'console_ref', lambda *a: ref)
+    monkeypatch.setattr(console_power, 'should_standby', lambda *a: True)
+    monkeypatch.setattr(console_power.agent_audit, 'record', lambda *a, **kw: None)
+    monkeypatch.setattr(leases, '_ledger_exists', lambda *a: True)
+    monkeypatch.setattr(leases, '_preparation_candidates', lambda *a, **kw: [{'generation': 7}])
+    scoped = Mock(return_value=False)
+    monkeypatch.setattr(leases, 'cleanup_preparation', scoped)
+    generic = Mock()
+    monkeypatch.setattr(console_power, 'get_adapter', generic)
+    assert not console_power.standby_if_idle('console', 'reservation')
+    scoped.assert_called_once_with(7, 'reservation', standby=True)
+    generic.assert_not_called()
+
+
 def test_offline_recovery_retries_without_releasing(monkeypatch, pending):
     conn, ref, adapter = pending
     adapter.stop_preparation.side_effect = [AdapterError('agent_unreachable', 'offline'), SimpleNamespace(ok=True)]

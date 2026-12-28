@@ -2560,6 +2560,8 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTask
 class RescheduleIn(BaseModel):
     start_at: datetime
     reason: str = Field(min_length=5, max_length=500)
+    resolve_legacy_cleanup: StrictBool = False
+    resolve_unleased_cleanup: StrictBool = False
 
 
 @router.post('/reservations/{rid}/reschedule')
@@ -2571,6 +2573,11 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
         r = recovery.lock_reservation(conn, hint) if hint else None
         if not r or r['status'] not in ('confirmed', 'needs_resolution'):
             raise conflict('not_reschedulable', 'Reserva não pode ser remarcada neste estado.')
+        if body.resolve_unleased_cleanup:
+            recovery.resolve_unleased_preparation(conn, r, body.reason, p.user_id)
+        if body.resolve_legacy_cleanup:
+            recovery.resolve_legacy_preparation(conn, r, body.reason, p.user_id)
+        recovery.require_preparation_cleanup(conn, r)
         payment = recovery._paid(conn, r)
         payments.require_real_credit(conn, payment)
         if payment and one(conn, """select 1 from refunds where payment_id=%s

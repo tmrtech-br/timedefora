@@ -69,6 +69,29 @@ class LeaseGuard:
             except (OSError, KeyError, ValueError):
                 return False
 
+    def confirm_preparation_after_unscoped_cleanup(self, grant, preparation):
+        """Vincula somente limpeza já concluída à tentativa verificada pelo chamador."""
+        self._validate(grant)
+        if (not isinstance(preparation, dict) or set(preparation) != {'reservation_id', 'attempt'}
+                or not isinstance(preparation['reservation_id'], str) or not preparation['reservation_id']
+                or type(preparation['attempt']) is not int or preparation['attempt'] < 1):
+            return False
+        with self.lock:
+            try:
+                fences = self._fences(grant)
+                rows = [json.loads(path.read_text(encoding='utf-8')) for path in fences]
+                if not all(row['generation'] == grant['generation'] and row['released']
+                           and row['identity'] == self._digest(grant)
+                           and row.get('preparation') in (None, preparation) for row in rows):
+                    return False
+                if any(set(slot['grant']['resources']) & set(grant['resources']) for slot in self.slots.values()):
+                    return False
+                for path in fences:
+                    self._write(path, grant, True, preparation)
+                return True
+            except (OSError, KeyError, ValueError):
+                return False
+
     def accept(self, grant, *, cleanup=False):
         self._validate(grant)
         remaining = grant['expires_at'] - time.time()

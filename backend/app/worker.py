@@ -465,6 +465,7 @@ def tick() -> dict:
     prep_started = time.perf_counter()
     try:
         operational_leases.recover_preparations()
+        operational_leases.recover_unleased_preparations()
     except Exception:
         log.warning('Falha na etapa de recuperação de preparo; ciclo continua.')
         out['preparation_cleanup_error'] = True

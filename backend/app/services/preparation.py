@@ -180,15 +180,16 @@ def _alert_cleanup_blocked(conn, session_id, console_code: str, detail: str) -> 
         dedupe=f"cleanup_blocked:{session_id}", link='/admin/sessoes')
 
 
-def _record_cleanup_blocked(conn, r: dict, p: dict, n) -> None:
+def _record_cleanup_blocked(conn, r: dict, p: dict, n, *, receipt_block=False) -> None:
     stuck = conn.execute("""select id from game_sessions where console_id in (select public.physical_console_ids(%s))
                             and agent_cleanup_pending and ended_at<=%s order by ended_at limit 1""",
                          (r['console_id'], n - CLEANUP_ALERT_AFTER)).fetchone()
-    if not stuck or p['status'] != 'pending':
+    if p['status'] != 'pending' or (not stuck and not receipt_block):
         return
     conn.execute('update console_preparations set last_message=%s where id=%s', (CLEANUP_BLOCKED, p['id']))
     console = conn.execute('select code from consoles where id=%s', (r['console_id'],)).fetchone()
-    _alert_cleanup_blocked(conn, stuck['id'], console['code'], f"Reserva {r['code']} aguardando. {CLEANUP_BLOCKED}")
+    alert_key = stuck['id'] if stuck else f"preparation:{p['id']}"
+    _alert_cleanup_blocked(conn, alert_key, console['code'], f"Reserva {r['code']} aguardando. {CLEANUP_BLOCKED}")
 
 
 def _timeout_message(p: dict) -> str:
@@ -305,17 +306,26 @@ def _claim(conn, reservation_id, n):
     # aparelho físico, inclusive quando não chegou a receber concessão.
     if conn.execute('''select 1 from console_preparations old
         join reservations prior on prior.id=old.reservation_id
+        left join preparation_cleanup_cutovers cut on cut.preparation_id=old.id
         where old.console_id in (select public.physical_console_ids(%s))
           and old.id<>%s and old.attempts>0
           and (old.status='failed' or prior.status not in ('confirmed','active'))
           and not (old.status='ready' and exists (
               select 1 from game_sessions s where s.reservation_id=old.reservation_id))
-          and (select count(*) from preparation_cleanup_receipts c
+          and ((coalesce(cut.required_from,1)>1 and prior.status not in ('completed','cancelled')
+                and not exists (select 1 from preparation_legacy_resolutions lr
+                    where lr.preparation_id=old.id and lr.reservation_id=old.reservation_id
+                      and lr.console_id=old.console_id))
+            or (select count(*) from preparation_cleanup_receipts c
                where c.preparation_id=old.id and c.reservation_id=old.reservation_id
-                 and c.console_id=old.console_id and c.attempt between 1 and old.attempts
-                 and c.confirmed_at is not null) <> old.attempts limit 1''',
+                 and c.console_id=old.console_id and c.attempt between coalesce(cut.required_from,1) and old.attempts
+                 and (c.confirmed_at is not null or c.not_dispatched_at is not null or c.unleased_confirmed_at is not null
+                      or exists (select 1 from preparation_unleased_resolutions ur
+                          where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt
+                            and ur.reservation_id=c.reservation_id and ur.console_id=c.console_id)))
+                    <> greatest(0, old.attempts-coalesce(cut.required_from,1)+1)) limit 1''',
         (r['console_id'], p['id'])).fetchone():
-        _record_cleanup_blocked(conn, r, p, n)
+        _record_cleanup_blocked(conn, r, p, n, receipt_block=True)
         return 'pending'
     # Old failed attempts must also stop blocking SQL guards and other readers.
     # Cloud suspension is persisted in the same field and must survive failure.
@@ -367,8 +377,9 @@ def _claim(conn, reservation_id, n):
         where id=%s returning attempts
     """, (CLOUD_PAUSED + '%', CLEANUP_BLOCKED, attempt_seconds, p['id'])).fetchone()['attempts']
     conn.execute('''insert into preparation_cleanup_receipts
-        (preparation_id,reservation_id,console_id,attempt) values (%s,%s,%s,%s)''',
-        (p['id'], r['id'], r['console_id'], attempt))
+        (preparation_id,reservation_id,console_id,attempt,dispatch_agent_id)
+        values (%s,%s,%s,%s,(select agent_id from console_connection_configs where console_id=%s))''',
+        (p['id'], r['id'], r['console_id'], attempt, r['console_id']))
     payload['_preparation_attempt'] = attempt
     if attempt == 1:
         agent_audit.record(conn, 'agent.prepare.requested', 'console_preparations', p['id'],
@@ -484,6 +495,7 @@ def ensure_now(reservation_id) -> str:
     def recover():
         try:
             operational_leases.recover_preparations(hint['console_id'])
+            operational_leases.recover_unleased_preparations(hint['console_id'])
             # Só a detecção expirada anterior ao pagamento pode ser recuperada
             # apesar desta reserva aguardando. idle_only nunca cancela job ativo;
             # a liberação continua exigindo recibo da geração exata do agente.
@@ -538,6 +550,17 @@ def _execute_attempt(reservation_id, original, adapter, ref, payload, attempt):
         profile_guard.require_prepared(adapter, ref, res)
     except AdapterError as exc:
         error = exc
+
+    # Só uma prova local explícita de que o POST não foi tentado permite
+    # dispensar o recibo. Timeout durante/depois do POST permanece pendente.
+    if (getattr(adapter, 'simulated', False) is True or
+            getattr(ref, '_preparation_unsubmitted', False) is True):
+        with tx() as conn:
+            conn.execute('''update preparation_cleanup_receipts set not_dispatched_at=clock_timestamp()
+                where preparation_id=%s and attempt=%s and generation is null and confirmed_at is null
+                  and unleased_confirmed_at is null''', attempt)
+    if hasattr(ref, '_preparation_unsubmitted'):
+        del ref._preparation_unsubmitted
 
     retry_until = time.monotonic() + 5
     while time.monotonic() < retry_until:

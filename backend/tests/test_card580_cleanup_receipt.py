@@ -1,5 +1,6 @@
 """Concorrência e evidência com PostgreSQL descartável e agente simulado."""
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Barrier, Event
 from types import SimpleNamespace
 
@@ -29,6 +30,265 @@ def receipt(prep):
     with tx() as conn:
         return conn.execute('select * from preparation_cleanup_receipts where preparation_id=%s',
                             (prep['id'],)).fetchone()
+
+
+def test_admin_reschedule_rejects_pending_cleanup_and_keeps_receipt(diagnostic_transport):
+    from conftest import admin_api, at
+    world, adapter, _ = diagnostic_transport
+    r, prep, lease = pending(world, adapter)
+    with tx() as conn:
+        conn.execute('update console_preparations set attempt_until=null where id=%s', (prep['id'],))
+    admin, _ = admin_api()
+    response = admin.post(f"/admin/reservations/{r['id']}/reschedule", json={
+        'start_at': at(2, 10).isoformat(), 'reason': 'Remarcação administrativa de teste'})
+    assert response.status_code == 409
+    assert response.json()['code'] == 'preparation_cleanup_pending'
+    assert receipt(prep)['generation'] == lease['generation']
+
+
+def test_legacy_resolution_requires_audit_and_keeps_new_attempts_blocked(selected_world):
+    from conftest import make_user
+    r = reservation(selected_world)
+    actor = make_user('legacy_auditor')
+    with tx() as conn:
+        prep = insert(conn, 'console_preparations', dict(reservation_id=r['id'], console_id=r['console_id'],
+                      status='failed', attempts=1))
+        conn.execute('insert into preparation_cleanup_cutovers values (%s,2)', (prep['id'],))
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (r['id'],))
+        current = conn.execute('select * from reservations where id=%s', (r['id'],)).fetchone()
+        assert recovery.preparation_cleanup_pending(conn, current)
+        recovery.resolve_legacy_preparation(conn, current, 'Verificação operacional registrada', str(actor['id']))
+        assert not recovery.preparation_cleanup_pending(conn, current)
+        assert conn.execute("select 1 from audit_logs where action='preparation.legacy_cleanup_resolved' and record_id=%s",
+                            (str(prep['id']),)).fetchone()
+        conn.execute('update console_preparations set attempts=2 where id=%s', (prep['id'],))
+        assert recovery.preparation_cleanup_pending(conn, current)
+
+
+def test_unleased_support_resolution_is_audited_without_forging_receipt(selected_world):
+    from conftest import make_user
+    r = reservation(selected_world)
+    actor = make_user('unleased_auditor')
+    with tx() as conn:
+        prep = insert(conn, 'console_preparations', dict(reservation_id=r['id'], console_id=r['console_id'],
+                      status='failed', attempts=1))
+        conn.execute('''insert into preparation_cleanup_receipts
+            (preparation_id,reservation_id,console_id,attempt,dispatch_agent_id) values (%s,%s,%s,1,%s)''',
+            (prep['id'], r['id'], r['console_id'], selected_world['agent']['id']))
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (r['id'],))
+        current = conn.execute('select * from reservations where id=%s', (r['id'],)).fetchone()
+        assert recovery.preparation_cleanup_pending(conn, current)
+        recovery.resolve_unleased_preparation(conn, current, 'Operação verificada pelo suporte', str(actor['id']))
+        assert not recovery.preparation_cleanup_pending(conn, current)
+        evidence = conn.execute('select confirmed_at,unleased_confirmed_at from preparation_cleanup_receipts '
+                                'where preparation_id=%s', (prep['id'],)).fetchone()
+        assert evidence['confirmed_at'] is None and evidence['unleased_confirmed_at'] is None
+        assert conn.execute("select 1 from audit_logs where action='preparation.unleased_cleanup_resolved' and record_id=%s",
+                            (str(prep['id']),)).fetchone()
+
+
+def test_unleased_support_refuses_active_session(selected_world):
+    r = reservation(selected_world)
+    with tx() as conn:
+        prep = insert(conn, 'console_preparations', dict(reservation_id=r['id'], console_id=r['console_id'],
+                      status='failed', attempts=1))
+        conn.execute('''insert into preparation_cleanup_receipts
+            (preparation_id,reservation_id,console_id,attempt,dispatch_agent_id) values (%s,%s,%s,1,%s)''',
+            (prep['id'], r['id'], r['console_id'], selected_world['agent']['id']))
+        insert(conn, 'game_sessions', dict(reservation_id=r['id'], user_id=r['user_id'],
+            console_id=r['console_id'], status='active', adapter_method='remote_play_native',
+            contract_starts_at=r['starts_at'], contract_ends_at=r['ends_at']))
+        with pytest.raises(AppError) as error:
+            recovery.resolve_unleased_preparation(conn, r, 'Operação verificada pelo suporte', str(r['user_id']))
+        assert error.value.code == 'preparation_cleanup_pending'
+        assert not conn.execute('select 1 from preparation_unleased_resolutions where preparation_id=%s',
+                                (prep['id'],)).fetchone()
+
+
+def test_legacy_and_unleased_resolutions_can_be_recorded_together(selected_world):
+    r = reservation(selected_world)
+    with tx() as conn:
+        prep = insert(conn, 'console_preparations', dict(reservation_id=r['id'], console_id=r['console_id'],
+                      status='failed', attempts=2))
+        conn.execute('insert into preparation_cleanup_cutovers values (%s,2)', (prep['id'],))
+        conn.execute('''insert into preparation_cleanup_receipts
+            (preparation_id,reservation_id,console_id,attempt,dispatch_agent_id) values (%s,%s,%s,2,%s)''',
+            (prep['id'], r['id'], r['console_id'], selected_world['agent']['id']))
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (r['id'],))
+        current = conn.execute('select * from reservations where id=%s', (r['id'],)).fetchone()
+        recovery.resolve_unleased_preparation(conn, current, 'Verificação operacional concluída', str(r['user_id']))
+        recovery.resolve_legacy_preparation(conn, current, 'Verificação operacional concluída', str(r['user_id']))
+        assert not recovery.preparation_cleanup_pending(conn, current)
+
+
+def test_legacy_resolution_never_releases_open_lease(diagnostic_transport):
+    world, adapter, _ = diagnostic_transport
+    r = reservation(world)
+    prep, _, lease = open_preparation(world, r, adapter, legacy=True)
+    with tx() as conn:
+        conn.execute('insert into preparation_cleanup_cutovers values (%s,2)', (prep['id'],))
+        with pytest.raises(AppError) as error:
+            recovery.resolve_legacy_preparation(conn, r, 'Verificação operacional registrada', str(r['user_id']))
+        assert error.value.code == 'preparation_cleanup_pending'
+        assert conn.execute('select released_at from operational_leases where generation=%s',
+                            (lease['generation'],)).fetchone()['released_at'] is None
+
+
+def test_legacy_owner_binding_requires_agent_receipt(diagnostic_transport, monkeypatch):
+    from psycopg.types.json import Jsonb
+    world, adapter, post = diagnostic_transport
+    r = reservation(world)
+    prep, _, lease = open_preparation(world, r, adapter, legacy=True)
+    with tx() as conn:
+        conn.execute("update console_preparations set status='failed' where id=%s", (prep['id'],))
+        conn.execute('insert into preparation_cleanup_cutovers values (%s,2)', (prep['id'],))
+        conn.execute('insert into global_settings(key,value) values (%s,%s)',
+                     (leases.PREPARATION_KEY + str(lease['generation']),
+                      Jsonb({'reservation_id': str(r['id']), 'attempts': 1})))
+    def offline(*args, **kwargs):
+        raise httpx.ConnectError('offline')
+    monkeypatch.setattr(endpoint_http, 'post', offline)
+    assert not leases.cleanup_preparation(lease['generation'], r['id'])
+    assert receipt(prep)['confirmed_at'] is None
+    with tx() as conn:
+        assert conn.execute('select released_at from operational_leases where generation=%s',
+                            (lease['generation'],)).fetchone()['released_at'] is None
+    monkeypatch.setattr(endpoint_http, 'post', post)
+    assert leases.cleanup_preparation(lease['generation'], r['id'])
+    assert receipt(prep)['confirmed_at'] is not None
+
+
+def test_migration_cutoff_is_persistent_and_idempotent(selected_world):
+    import psycopg
+    from conftest import TEST_DB
+    r = reservation(selected_world)
+    sql = (Path(__file__).resolve().parents[1] / 'migrations/133_preparation_cleanup_receipts.sql').read_text(encoding='utf-8')
+    with psycopg.connect(TEST_DB) as conn:
+        conn.execute("delete from global_settings where key='_preparation_cleanup_cutover'")
+        conn.execute('delete from preparation_cleanup_cutovers')
+        row = conn.execute('''insert into console_preparations(reservation_id,console_id,attempts)
+            values (%s,%s,3) returning id,updated_at''', (r['id'], r['console_id'])).fetchone()
+        conn.execute(sql)
+        assert conn.execute('select required_from from preparation_cleanup_cutovers where preparation_id=%s', (row[0],)).fetchone()[0] == 4
+        assert conn.execute('select updated_at from console_preparations where id=%s', (row[0],)).fetchone()[0] == row[1]
+        conn.execute('update console_preparations set attempts=4 where id=%s', (row[0],))
+        conn.execute(sql)
+        assert conn.execute('select required_from from preparation_cleanup_cutovers where preparation_id=%s', (row[0],)).fetchone()[0] == 4
+        conn.rollback()
+
+
+def test_cancel_in_flight_sends_scoped_standby(diagnostic_transport, monkeypatch):
+    from app.services import console_power
+    from consoleagent.runtime import ConsoleRuntime
+    world, adapter, post = diagnostic_transport
+    r = reservation(world)
+    prep, _, lease = open_preparation(world, r, adapter)
+    with tx() as conn:
+        conn.execute("update reservations set status='cancelled' where id=%s", (r['id'],))
+    sent = []
+    def capture(url, **kwargs):
+        if url.endswith('/stream/stop'):
+            sent.append(kwargs['json'])
+        return post(url, **kwargs)
+    monkeypatch.setattr(endpoint_http, 'post', capture)
+    standby_calls = []
+    original_standby = ConsoleRuntime.standby
+    def standby(runtime, *args, **kwargs):
+        runtime.link.running = True
+        runtime.link.standby = lambda: standby_calls.append(True) or True
+        return original_standby(runtime, *args, **kwargs)
+    monkeypatch.setattr(ConsoleRuntime, 'standby', standby)
+    assert console_power.standby_if_idle(r['console_id'], r['id'])
+    assert standby_calls == [True]
+    assert len(sent) == 1
+    assert sent[0]['standby'] is True
+    assert sent[0]['reservation_id'] == str(r['id']) and sent[0]['preparation_attempt'] == 1
+    assert receipt(prep)['confirmed_at'] is not None
+    with tx() as conn:
+        assert conn.execute('select released_at from operational_leases where generation=%s',
+                            (lease['generation'],)).fetchone()['released_at'] is not None
+
+
+def test_unleased_cleanup_retry_requires_exact_agent_receipt(diagnostic_transport, monkeypatch):
+    from app.services.settings_store import invalidate_settings_snapshots
+    world, adapter, post = diagnostic_transport
+    r = reservation(world)
+    with tx() as conn:
+        conn.execute("update global_settings set value='false' where key='ps5_psn_enabled'")
+        prep = insert(conn, 'console_preparations', dict(reservation_id=r['id'], console_id=r['console_id'], attempts=1))
+        conn.execute('''insert into preparation_cleanup_receipts
+            (preparation_id,reservation_id,console_id,attempt,dispatch_agent_id) values (%s,%s,%s,1,%s)''',
+            (prep['id'], r['id'], r['console_id'], world['agent']['id']))
+    invalidate_settings_snapshots()
+    with tx() as conn:
+        ref = console_ref(conn, r['console_id'])
+    adapter.prepare_console(ref, {'reservation_id': str(r['id']), '_preparation_attempt': 1, 'slug': 'example'})
+    with tx() as conn:
+        conn.execute("update reservations set status='cancelled' where id=%s", (r['id'],))
+        conn.execute("update console_preparations set status='failed' where id=%s", (prep['id'],))
+    def lost(url, **kwargs):
+        response = post(url, **kwargs)
+        if url.endswith('/stream/stop'):
+            raise httpx.ReadTimeout('resposta perdida')
+        return response
+    monkeypatch.setattr(endpoint_http, 'post', lost)
+    assert not leases.cleanup_unleased_preparation(prep['id'], 1)
+    assert receipt(prep)['unleased_confirmed_at'] is None
+    monkeypatch.setattr(endpoint_http, 'post', post)
+    assert leases.cleanup_unleased_preparation(prep['id'], 1)
+    assert receipt(prep)['unleased_confirmed_at'] is not None
+
+
+def test_unleased_newer_attempt_is_cleaned_before_older_receipt(diagnostic_transport):
+    from app.services.settings_store import invalidate_settings_snapshots
+    world, adapter, _ = diagnostic_transport
+    r = reservation(world)
+    with tx() as conn:
+        conn.execute("update global_settings set value='false' where key='ps5_psn_enabled'")
+        prep = insert(conn, 'console_preparations', dict(reservation_id=r['id'], console_id=r['console_id'], attempts=2))
+        for attempt in (1, 2):
+            conn.execute('''insert into preparation_cleanup_receipts
+                (preparation_id,reservation_id,console_id,attempt,dispatch_agent_id) values (%s,%s,%s,%s,%s)''',
+                (prep['id'], r['id'], r['console_id'], attempt, world['agent']['id']))
+    invalidate_settings_snapshots()
+    with tx() as conn:
+        ref = console_ref(conn, r['console_id'])
+    for attempt in (1, 2):
+        adapter.prepare_console(ref, {'reservation_id': str(r['id']), '_preparation_attempt': attempt, 'slug': 'example'})
+    with tx() as conn:
+        conn.execute("update reservations set status='cancelled' where id=%s", (r['id'],))
+        conn.execute("update console_preparations set status='failed' where id=%s", (prep['id'],))
+    assert not leases.cleanup_unleased_preparation(prep['id'], 1)
+    assert leases.cleanup_unleased_preparation(prep['id'], 2)
+    assert leases.cleanup_unleased_preparation(prep['id'], 1)
+    with tx() as conn:
+        assert conn.execute('''select count(*) n from preparation_cleanup_receipts
+            where preparation_id=%s and unleased_confirmed_at is not null''', (prep['id'],)).fetchone()['n'] == 2
+
+
+def test_manual_unleased_resolution_fences_late_command_without_forging_proof(diagnostic_transport):
+    from app.services.settings_store import invalidate_settings_snapshots
+    world, adapter, _ = diagnostic_transport
+    r = reservation(world)
+    with tx() as conn:
+        conn.execute("update global_settings set value='false' where key='ps5_psn_enabled'")
+        prep = insert(conn, 'console_preparations', dict(reservation_id=r['id'], console_id=r['console_id'],
+                      status='failed', attempts=1))
+        conn.execute('''insert into preparation_cleanup_receipts
+            (preparation_id,reservation_id,console_id,attempt,dispatch_agent_id) values (%s,%s,%s,1,%s)''',
+            (prep['id'], r['id'], r['console_id'], world['agent']['id']))
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (r['id'],))
+        current = conn.execute('select * from reservations where id=%s', (r['id'],)).fetchone()
+        recovery.resolve_unleased_preparation(conn, current, 'Verificação operacional concluída', str(r['user_id']))
+    invalidate_settings_snapshots()
+    assert leases.cleanup_unleased_preparation(prep['id'], 1)
+    with tx() as conn:
+        evidence = conn.execute('select * from preparation_cleanup_receipts where preparation_id=%s', (prep['id'],)).fetchone()
+        resolution = conn.execute('select * from preparation_unleased_resolutions where preparation_id=%s', (prep['id'],)).fetchone()
+        ref = console_ref(conn, r['console_id'])
+    assert evidence['unleased_confirmed_at'] is None and resolution['fence_resolved_at'] is not None
+    with pytest.raises(AdapterError):
+        adapter.prepare_console(ref, {'reservation_id': str(r['id']), '_preparation_attempt': 1, 'slug': 'example'})
 
 
 def test_two_simultaneous_cleanups_are_idempotent(diagnostic_transport, monkeypatch):

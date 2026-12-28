@@ -44,6 +44,54 @@ def test_old_agent_rejected_before_any_lease_or_command(monkeypatch):
     assert error.value.code == 'not_implemented'
 
 
+@pytest.mark.parametrize('before_post', [True, False])
+def test_unsubmitted_marker_distinguishes_preflight_from_post_timeout(monkeypatch, before_post):
+    target = ref(True)
+    target.settings['_preparation_attempt'] = 1
+    monkeypatch.setattr(leases, 'for_dispatch', lambda *a: None)
+    def failure(*args, **kwargs):
+        raise httpx.ReadTimeout('teste')
+    monkeypatch.setattr(endpoint_http, 'get', failure if before_post else lambda *a, **kw:
+                        SimpleNamespace(status_code=200, json=lambda: {'capabilities': [leases.CAPABILITY]}))
+    monkeypatch.setattr(endpoint_http, 'post', failure)
+    with pytest.raises(AdapterError):
+        NativePsnOrLanRemotePlayAdapter()._call(target, 'console/prepare')
+    assert target._preparation_unsubmitted is before_post
+
+
+def test_old_agent_allows_unleased_prepare_but_cannot_confirm_cleanup(monkeypatch):
+    target = ref(False)
+    target.settings.update(_preparation_attempt=1, _preparation_reservation_id='reservation')
+    monkeypatch.setattr(leases, 'for_dispatch', lambda *a: None)
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(
+        status_code=200, json=lambda: {'capabilities': []}))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: SimpleNamespace(
+        status_code=200, json=lambda: {'ok': True, 'simulated': False, 'data': {}}))
+    adapter = NativePsnOrLanRemotePlayAdapter()
+    assert adapter._call(target, 'console/prepare')['ok'] is True
+    target.settings['_preparation_unleased_cleanup'] = True
+    target.settings['_preparation_cleanup_snapshot'] = {'reservation_id': 'reservation', 'attempts': 1}
+    with pytest.raises(AdapterError) as error:
+        adapter.stop_preparation(target, 'reservation', standby=False)
+    assert error.value.code == 'not_implemented'
+    assert not getattr(target, '_preparation_unleased_confirmed', False)
+
+
+def test_manual_fence_ack_does_not_become_agent_cleanup_receipt(monkeypatch):
+    target = ref(False)
+    target.settings.update(_preparation_unleased_cleanup=True, _preparation_unleased_manual=True,
+                           _preparation_cleanup_snapshot={'reservation_id': 'reservation', 'attempts': 1})
+    scope = {'console_id': target.console_id, 'reservation_id': 'reservation', 'attempt': 1}
+    monkeypatch.setattr(leases, 'for_dispatch', lambda *a: None)
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(
+        status_code=200, json=lambda: {'capabilities': ['preparation_cleanup_unleased_v1']}))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: SimpleNamespace(status_code=200,
+        json=lambda: {'ok': True, 'simulated': False, 'data': {'preparation_manual_resolution': scope}}))
+    assert NativePsnOrLanRemotePlayAdapter().stop_preparation(target, 'reservation', standby=False).ok
+    assert target._preparation_unleased_manual_confirmed is True
+    assert target._preparation_unleased_confirmed is False
+
+
 @pytest.mark.parametrize('action', ['health', 'connect', 'input', 'disconnect', 'stream/status'])
 def test_disabled_without_lease_never_opens_transaction(monkeypatch, action):
     def forbidden(*a, **kw):

@@ -76,6 +76,17 @@ def test_scoped_preparation_receipt_survives_restart_and_rejects_other_scope(tmp
     assert not restarted.completed({**old, 'generation': 2}, preparation=scope)
 
 
+def test_unscoped_completed_fence_can_bind_exact_cleanup_once(tmp_path):
+    guard = LeaseGuard(tmp_path)
+    old = grant()
+    scope = {'reservation_id': 'reservation', 'attempt': 3}
+    guard.accept(old)
+    assert guard.finish(old, confirmed=True)
+    assert guard.confirm_preparation_after_unscoped_cleanup(old, scope)
+    assert LeaseGuard(tmp_path).completed(old, preparation=scope)
+    assert not guard.confirm_preparation_after_unscoped_cleanup(old, {**scope, 'attempt': 4})
+
+
 def test_restart_cannot_replace_binding_of_same_generation(tmp_path):
     guard = LeaseGuard(tmp_path)
     old = grant()
@@ -136,6 +147,80 @@ def test_http_generations_cleanup_failure_retry_and_late_stop(agent):
     r.session_id, link._on = 'successor', True
     assert command('disconnect').status_code == 409
     assert link.stops == stops and r.session_id == 'successor'
+
+
+def test_unleased_scoped_receipt_auth_retry_and_replay(agent):
+    app, guard, link, old, body, command = agent
+    unleased = {k: v for k, v in body.items() if k != 'operational_lease'}
+    scope = {'console_id': 'console', 'reservation_id': 'reservation', 'attempt': 1}
+    prepare = {**unleased, 'preparation_receipt_scope': scope,
+               'game': {'slug': 'example', 'reservation_id': 'reservation'}}
+    assert command('console/prepare', prepare, token='wrong').status_code == 401
+    assert command('console/prepare', prepare).status_code == 200
+    cleanup = {**unleased, 'preparation_receipt_scope': scope, 'preparation_only': True,
+               'reservation_id': 'reservation', 'session_id': '', 'standby': False}
+    wrong = {**cleanup, 'preparation_receipt_scope': {**scope, 'attempt': 2}}
+    assert command('stream/stop', wrong).status_code == 409
+    response = command('stream/stop', cleanup)
+    assert response.status_code == 200 and response.json()['data']['preparation_cleanup'] == scope
+    assert command('stream/stop', cleanup).json()['data']['preparation_cleanup'] == scope
+    assert command('console/prepare', prepare).status_code == 409
+    from fastapi.testclient import TestClient
+    from consoleagent import server
+    from consoleagent.runtime import Deps
+    from test_psn_revisao import FlakyPsnLink, cfg
+    restarted = server.create_app(cfg(), deps=Deps(link=FlakyPsnLink(0)))
+    with TestClient(restarted) as client:
+        repeated = client.post('/v1/consoles/console/stream/stop', json=cleanup,
+                               headers={'Authorization': 'Bearer t'})
+        assert repeated.json()['data']['preparation_cleanup'] == scope
+
+
+def test_scoped_retry_after_unscoped_cleanup_requires_idle_runtime(agent):
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    assert command('disconnect').json()['data']['operational_cleanup']['generation'] == old['generation']
+    scoped = {**body, 'preparation_only': True, 'reservation_id': 'reservation',
+              'preparation_attempt': 3, 'session_id': '', 'standby': False}
+    app.state.runtimes['console'].session_id = 'successor'
+    assert command('stream/stop', scoped).status_code == 409
+    app.state.runtimes['console'].session_id = None
+    response = command('stream/stop', scoped)
+    assert response.json()['data']['operational_cleanup']['preparation'] == {'reservation_id': 'reservation', 'attempt': 3}
+    assert command('stream/stop', {**scoped, 'preparation_attempt': 4}).status_code == 409
+
+
+def test_restart_without_completed_receipt_stays_blocked(agent):
+    from fastapi.testclient import TestClient
+    from consoleagent import server
+    from consoleagent.runtime import Deps
+    from test_psn_revisao import FlakyPsnLink, cfg
+    app, guard, link, old, body, command = agent
+    unleased = {k: v for k, v in body.items() if k != 'operational_lease'}
+    scope = {'console_id': 'console', 'reservation_id': 'reservation', 'attempt': 1}
+    assert command('console/prepare', {**unleased, 'preparation_receipt_scope': scope,
+                   'game': {'slug': 'example', 'reservation_id': 'reservation'}}).status_code == 200
+    cleanup = {**unleased, 'preparation_receipt_scope': scope, 'preparation_only': True,
+               'reservation_id': 'reservation', 'session_id': '', 'standby': False}
+    restarted = server.create_app(cfg(), deps=Deps(link=FlakyPsnLink(0)))
+    with TestClient(restarted) as client:
+        result = client.post('/v1/consoles/console/stream/stop', json=cleanup,
+                             headers={'Authorization': 'Bearer t'})
+        assert result.status_code == 409
+        # Simula queda do processo anterior, que libera os handles do SO.
+        for held in app.state.preparation_receipts._holds.values():
+            held.close()
+        app.state.preparation_receipts._holds.clear()
+        manual = client.post('/v1/consoles/console/stream/stop',
+                             json={**cleanup, 'preparation_manual_resolution': True},
+                             headers={'Authorization': 'Bearer t'})
+        assert manual.json()['data']['preparation_manual_resolution'] == scope
+        assert 'preparation_cleanup' not in manual.json()['data']
+        late = client.post('/v1/consoles/console/console/prepare',
+                           json={**unleased, 'preparation_receipt_scope': scope,
+                                 'game': {'slug': 'example', 'reservation_id': 'reservation'}},
+                           headers={'Authorization': 'Bearer t'})
+        assert late.status_code == 409
 
 
 def test_scoped_cleanup_requires_auth_and_replays_only_exact_attempt(agent):
