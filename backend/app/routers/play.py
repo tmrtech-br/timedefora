@@ -1538,11 +1538,24 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
     with tx(heartbeat=True) as conn:
         ag = one(conn, """update console_agents
                              set last_heartbeat_at=%s, status='online', agent_version=coalesce(%s, agent_version)
-                           where credential_hash=%s returning id""",
+                           where credential_hash=%s
+                           returning id,
+                                     exists (
+                                         select 1
+                                         from service_incidents i
+                                         join consoles c on c.id = i.console_id
+                                         left join console_connection_configs cfg on cfg.console_id = c.id
+                                         where i.kind = 'agent_offline'
+                                           and i.resolved_at is null
+                                           and i.reservation_id is null
+                                           and c.deleted_at is null
+                                           and coalesce(cfg.agent_id, c.agent_id) = console_agents.id
+                                     ) as has_open_agent_offline""",
                  (n, body.agent_version, security.sha256(token)))
         if not ag:
             raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
-        agent_incidents.close_for_agent(conn, ag['id'], n, trigger='agent_heartbeat')
+        if ag.get('has_open_agent_offline'):
+            agent_incidents.close_for_agent(conn, ag['id'], n, trigger='agent_heartbeat')
         fields = ('fps', 'bitrate_kbps', 'rtt_ms', 'jitter_ms', 'packet_loss_pct', 'frames_dropped', 'input_latency_ms', 'temperature_c')
         for c in body.consoles[:32]:
             owned = one(conn, 'select console_id from console_connection_configs where console_id=%s and agent_id=%s',
