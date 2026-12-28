@@ -7,16 +7,21 @@ from app.core.money import scrub_audit_row, scrub_support_money
     '30reais', '1 real', '30 R$', '30,00R$', 'R$30mil', 'R$ 50k',
     'R$ 30por hora', 'R$: 30', 'RS$ 30', 'BRL 30', 'R$1,234.56',
     'R$ 1500.00', 'R$30,00reais', 'R$ 30.50', '30.50', '30,00', '30,00,',
+    'R$30', 'RS30', 'BRL30', 'R$30reais', '30 real', 'R$:30', '30,00reais',
 ])
 def test_variantes_monetarias(text):
     masked = scrub_support_money(text)
     assert masked.startswith('•••')
     assert not any(c.isdigit() for c in masked)
+    row = scrub_audit_row({'table_name': 'support_tickets', 'new_data': {'subject': text}})
+    assert row['new_data']['subject'] == masked
 
 
 @pytest.mark.parametrize('text', [
     'fps 59,94', 'ping 1,50 ms', 'versão 10,15', 'PS4 2,00 GB',
-    'rs2000', 'rs 2 vezes', '99,99% de perda', '3,14', 'rs10@mail.com',
+    'rs2000', 'rs2024', 'rs 2 vezes', '99,99% de perda', '3,14', 'rs10@mail.com',
+    '28/12/2026', '28.12.2026', '2026-12-28T15:30:00Z', 'LP-ABC234',
+    'v1.20.3', '192.168.1.100', '550e8400-e29b-41d4-a716-446655440000',
 ])
 def test_contexto_tecnico_e_identificadores_preservados(text):
     assert scrub_support_money(text) == text
@@ -30,3 +35,31 @@ def test_identificadores_estruturados_nao_sao_mascarados():
 def test_auditoria_do_chamado_mascara_assunto():
     row = scrub_audit_row({'table_name': 'support_tickets', 'new_data': {'subject': 'Valor 30 reais'}})
     assert row['new_data']['subject'] == 'Valor \u2022\u2022\u2022'
+
+
+@pytest.mark.parametrize('text', [
+    '5,00', '9,90', 'cobrou 9,90 ontem', 'cobrou 5,27', '2,50', '0,50', 'valor 8,00',
+    '1.234,56', '1.500,00', '1.234,00', '12.345,00', 'paguei 1.234,56',
+    'R $ 30', 'R $30', 'rs30', 'rs 30', 'Rs 30', 'Rs30',
+    'valor.R$30', 'Total,R$ 50', '...R$ 30', 'paguei,R$30', 'foi.R$ 30',
+    'total...R$ 50', 'ok,30 reais', 'PS5 50,00', 'o PS4 89,90',
+    '5 mil reais', 'US$ 30', '$ 30',
+])
+def test_delta_valores_e_auditoria(text):
+    masked = scrub_support_money(text)
+    assert '\u2022\u2022\u2022' in masked
+    assert not any(c.isdigit() for c in masked.replace('PS4', '').replace('PS5', ''))
+    audit = scrub_audit_row({'table_name': 'support_tickets', 'old_data': {'subject': text},
+                             'new_data': {'subject': text}, 'details': {'subject': text}, 'reason': text})
+    assert all('\u2022\u2022\u2022' in audit[field]['subject'] for field in ('old_data', 'new_data', 'details'))
+    assert '\u2022\u2022\u2022' in audit['reason']
+
+
+@pytest.mark.parametrize('text', [
+    'tentei 2 realizar login', 'vi 3 realmente', '2 realidades', '3 realizações',
+    'às 14.30', 'dia 28.12', 'dia 25.12', 'firmware 11.02', 'firmware 12.00',
+    'iOS 17.40', 'build 10.15', 'bitrate 12.50 Mbps', '15,75 Mbps', '59.94 hz',
+    'porta RS-232', 'RS 2024', 'RS 90000-000', '5,27',
+])
+def test_delta_preserva_contexto(text):
+    assert scrub_support_money(text) == text

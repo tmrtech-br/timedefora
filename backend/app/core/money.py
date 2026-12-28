@@ -8,12 +8,14 @@ _MONEY_KEY = re.compile(r'_cents|_bps$|amount|price|^discount_value$|^valor|^fee
 _MONEY_TEXT = re.compile(r'R\$\s*-?\d+(?:\.\d{3})*(?:,\d{1,2})?')
 _SUPPORT_NUMBER = r'-?\d+(?:[.,]\d+)*'
 _SUPPORT_MONEY_TEXT = re.compile(
-    rf'(?<![\w.,])(?P<explicit>(?:(?i:r\$|rs\$|brl)|RS)\s*:?\s*{_SUPPORT_NUMBER}(?:(?i:reais|real|mil|k))?'
-    rf'|{_SUPPORT_NUMBER}\s*(?i:reais|real|r\$))'
-    r'|(?<![\w.,])(?P<decimal>\d{2,}[.,]\d{2})(?!\w|[.,]\d)')
-_SUPPORT_TECH_PREFIX = re.compile(r'(?i)\b(?:fps|ping|versão|versao|ps4|ps5)\s*$')
-_SUPPORT_TECH_SUFFIX = re.compile(r'(?i)^\s*(?:%|ms\b|gb\b|mb\b|fps\b)')
-_SUPPORT_IDENTIFIER = re.compile(r'(?i:\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b)|\brs\d+\b')
+    rf'(?<!\w)(?P<explicit>(?i:r\s*\$|rs\s*\$|us\s*\$|brl|\$)\s*:?\s*{_SUPPORT_NUMBER}(?:(?i:reais|real|mil|k)\b)?'
+    rf'|(?i:rs)\s*:?\s*\d{{1,3}}(?![\d-])(?:[.,]\d{{1,2}})?(?!\s+(?i:vezes)\b)'
+    rf'|{_SUPPORT_NUMBER}\s*(?:(?i:mil\s+reais|reais|real)\b|(?i:r\s*\$)))'
+    r'|(?<![\w.,])(?P<decimal>\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2}|\d{2,}\.\d{2})(?!\w|[.,]\d)')
+_SUPPORT_TECH_PREFIX = re.compile(r'(?i)\b(?:fps|ping|versão|versao|firmware|ios|build|bitrate|dia|às|as)\s*$')
+_SUPPORT_TECH_SUFFIX = re.compile(r'(?i)^\s*(?:%|ms\b|gb\b|mbps\b|mb\b|fps\b|hz\b)')
+_SUPPORT_IDENTIFIER = re.compile(r'(?i:\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b)|(?i:\brs\d{4,}\b)')
+_SUPPORT_MONEY_PREFIX = re.compile(r'(?i)\b(?:valor|cobrou|paguei|pagou|preço|preco|total)\s*$')
 _SUPPORT_MONEY_KEY = re.compile(
     r'payment|pagamento|payout|repasse|financial|financeir|total|refund|reembolso|saldo|value|valor', re.IGNORECASE)
 
@@ -45,6 +47,10 @@ def scrub_support_money(value):
             if any(start < stop and end > begin for begin, stop in protected):
                 return match.group()
             if match.group('decimal') and (_SUPPORT_TECH_PREFIX.search(value[:start]) or _SUPPORT_TECH_SUFFIX.match(value[end:])):
+                return match.group()
+            # Sem contexto monetário, preservar frações como 3,14 pode deixar valores como 5,27 visíveis.
+            if (match.group('decimal') and re.fullmatch(r'\d,\d[1-9]', match.group())
+                    and not _SUPPORT_MONEY_PREFIX.search(value[:start])):
                 return match.group()
             return '•••'
         return _SUPPORT_MONEY_TEXT.sub(redact, value)
