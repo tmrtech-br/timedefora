@@ -3497,10 +3497,28 @@ def support_ticket_for_audit(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
         if not t:
             raise not_found('Chamado não encontrado.')
         client = one(conn, 'select full_name, username, email, status, created_at from users where id=%s', (t['user_id'],))
-        if client and not p.has('admin'):  # mesma máscara da lista de usuários
+        from ..core.permissions import is_allowed, route_menu, action_key
+        def may_read(path: str, level: str) -> bool:
+            return p.has(level) and is_allowed(p.permissions, f'level:{level}',
+                None if p.has('superadmin') else route_menu(path), action_key('GET', path))
+        if client and not (p.has('admin') and may_read('/admin/users', 'operator')):
             client['email'] = client['email'][:2] + '***@' + client['email'].split('@')[-1]
             client['full_name'] = client['full_name'].split(' ')[0]
-        return {**jsonable(t), 'client': jsonable(client), 'messages': jsonable(support.ticket_messages(conn, tid)), 'attachments': jsonable(support.ticket_attachments(conn, tid, staff=True))}
+        uid = t['user_id']
+        result = {**jsonable(t), 'client': jsonable(client), 'messages': jsonable(support.ticket_messages(conn, tid)),
+                  'attachments': jsonable(support.ticket_attachments(conn, tid, staff=True))}
+        if may_read('/admin/reservations', 'operator'):
+            result['reservations'] = jsonable(all_(conn, '''select code, status, starts_at, ends_at from reservations
+                                                            where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
+        if may_read('/admin/sessions', 'operator'):
+            result['sessions'] = jsonable(all_(conn, '''select status, contract_starts_at, contract_ends_at, ended_at from game_sessions
+                                                        where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
+        if _money_visible(p) and may_read('/admin/payments', 'admin'):
+            result['payments'] = jsonable(all_(conn, '''select status, amount_cents, currency, created_at from payments
+                                                       where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
+        if 'payments' not in result:
+            result = scrub_money(result)
+        return result
 
 
 @router.post('/support/tickets/{tid}/messages', status_code=201)
