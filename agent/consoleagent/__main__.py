@@ -57,8 +57,21 @@ def configure_logging(*, queue_size=10000):
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
+def _utf8_output():
+    """Saída redirecionada no Windows sai em cp1252; o painel lê o registro como UTF-8."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):          # pythonw: os fluxos são None
+            stream.reconfigure(encoding='utf-8', errors='replace')
+
+
+def chiaki_note(cfg) -> str:
+    """O chiaki-ng é opcional (Remote Play direto): faltar não é erro e não entra no registro de início."""
+    return ' · chiaki-ng encontrado' if cfg.chiaki_found else ''
+
+
 def main() -> int:
     from .telemetry import shutdown_logging
+    _utf8_output()
     try:
         return _main()
     finally:
@@ -131,8 +144,8 @@ def _main() -> int:
     cleanup_stop = start_cleanup_worker()
     hb = Heartbeat(cfg)
     hb.start()
-    agent_log.info('ConsoleAgent %s em http://%s:%s · API %s · chiaki-ng %s', VERSION, cfg.listen_host, cfg.listen_port,
-                   cfg.api_url, 'encontrado' if cfg.chiaki_found else 'não encontrado')
+    agent_log.info('ConsoleAgent %s em http://%s:%s · API %s%s', VERSION, cfg.listen_host, cfg.listen_port,
+                   cfg.api_url, chiaki_note(cfg))
     try:
         app = create_app(cfg)
         hb.metrics = Collector(app.state)
