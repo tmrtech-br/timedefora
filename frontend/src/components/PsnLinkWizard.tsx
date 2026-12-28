@@ -202,8 +202,10 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
                 {!loginUrl && <BusyButton className="btn primary" busy={busy === 'start'} busyLabel="Gerando login…" disabled={Boolean(busy) || needsAgent || disabledAccount} onClick={() => void startLogin()}>
                   <KeyRound size={16} aria-hidden="true" />
                   {expired ? 'Gerar novo login Sony' : 'Iniciar login Sony'}</BusyButton>}
-                {loginUrl && <a className="btn primary" href={loginUrl} target="_blank" rel="noopener noreferrer" onClick={() => setOpened(true)} onAuxClick={(e) => { if (e.button === 1) setOpened(true); }}><ExternalLink size={16} aria-hidden="true" /> Abrir login Sony</a>}
-                {loginUrl && <button type="button" className="btn" disabled={Boolean(busy)} onClick={() => void startLogin()}><RefreshCw size={16} aria-hidden="true" /> Gerar outro</button>}
+                {/* Enquanto o novo endereço não chega, o antigo não abre. */}
+                {loginUrl && busy === 'start' && <button type="button" className="btn primary" disabled><ExternalLink size={16} aria-hidden="true" /> Abrir login Sony</button>}
+                {loginUrl && busy !== 'start' && <a className="btn primary" href={loginUrl} target="_blank" rel="noopener noreferrer" onClick={() => setOpened(true)} onAuxClick={(e) => { if (e.button === 1) setOpened(true); }}><ExternalLink size={16} aria-hidden="true" /> Abrir login Sony</a>}
+                {loginUrl && <BusyButton className="btn" busy={busy === 'start'} busyLabel="Gerando login…" disabled={Boolean(busy)} onClick={() => void startLogin()}><RefreshCw size={16} aria-hidden="true" /> Gerar outro</BusyButton>}
                 {loginUrl && <button type="button" className="btn" disabled={Boolean(busy)} onClick={cancelLogin}>Cancelar</button>}
               </div>
             </div></li>

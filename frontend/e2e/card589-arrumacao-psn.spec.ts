@@ -96,6 +96,35 @@ test('item 1: erro do vincular fica no corpo, junto dos botões, sem cobrir tít
   await wizard(page).getByRole('button', { name: 'Fechar', exact: true }).click({ trial: true, timeout: 3000 });
 });
 
+test('item 1: com o prazo esgotado, o aviso de prazo substitui o erro antigo', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.clock.install();
+  await mock(page, { confirmError: true });
+  await toConfirmError(page);
+  await page.clock.runFor(130_000);
+  await expect(page.getByRole('timer')).toHaveText(/0:00/);
+  await expect(wizard(page).getByRole('button', { name: 'É a minha conta, vincular' })).toBeDisabled();
+  await expect(wizard(page).getByRole('alert').filter({ hasText: 'O tempo para concluir acabou' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText(SERVER_ERROR)).toHaveCount(0);
+});
+
+test('item 1: "Não é a minha conta" não remonta o erro antigo', async ({ page }) => {
+  await mock(page, { confirmError: true });
+  await toConfirmError(page);
+  // Conta cada montagem do texto, mesmo a que dura um quadro só (o leitor de tela repetiria o erro).
+  await page.evaluate((text) => {
+    const seen = window as unknown as { remounts589: number };
+    seen.remounts589 = 0;
+    new MutationObserver((records) => {
+      for (const record of records) for (const node of record.addedNodes) if (node.textContent?.includes(text)) seen.remounts589 += 1;
+    }).observe(document.body, { childList: true, subtree: true });
+  }, SERVER_ERROR);
+  await click(wizard(page), 'Não é a minha conta');
+  await expect(npsso(page)).toBeVisible();
+  await expect(page.getByText(SERVER_ERROR)).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { remounts589: number }).remounts589)).toBe(0);
+});
+
 test('item 2: Voltar do Android não esconde a janela no meio do pedido', async ({ page }) => {
   // O "Voltar" pede o fechamento sem gerar tecla: o ouvinte de teclado é silenciado (mesma técnica do card 524).
   await page.addInitScript(() => {
@@ -155,7 +184,10 @@ test('item 5: "Gerar outro" não zera o link nem pisca o painel "testada"', asyn
   await click(actions(page), 'Gerar outro');
   await expect.poll(() => state.loginStarts).toBe(2);
   await expect(tested(page)).toHaveCount(0);
-  await expect(actions(page).getByRole('link', { name: 'Abrir login Sony' })).toBeVisible();
+  // O endereço antigo continua na tela, mas não abre; o botão mostra que está gerando.
+  await expect(actions(page).getByRole('button', { name: 'Abrir login Sony' })).toBeDisabled();
+  await expect(actions(page).getByRole('link', { name: 'Abrir login Sony' })).toHaveCount(0);
+  await expect(actions(page).getByRole('button', { name: 'Gerando login…' })).toBeVisible();
   release();
   await expect(actions(page).getByRole('link', { name: 'Abrir login Sony' })).toHaveAttribute('href', `${LOGIN_URL}?n=2`);
 });

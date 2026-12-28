@@ -190,7 +190,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
       notice_version: identity.notice.version, notice_hash: identity.notice.hash, accepted: true });
     setAuth(undefined); onChanged(); setStep('pronto'); toast('ok', 'PlayStation App vinculado.');
   });
-  const wrongAccount = () => { setIdentity(undefined); setAuth(undefined); setNpsso(''); setStep('codigo'); };
+  const wrongAccount = () => { setError(''); setIdentity(undefined); setAuth(undefined); setNpsso(''); setStep('codigo'); };
   const revoke = () => guarded(async () => {
     setCritical('Desvinculando o PlayStation App…');
     const { token, revision } = await authorize('revoke');
@@ -298,7 +298,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
           <p className={styles.who}><b>{identity.online_id}</b></p>
           <p className={styles.timer} role="timer">Tempo para concluir: {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</p></div>
         <div className={styles.actions}>
-          {!busy && !waitingMfa && (error || left === 0) && <div role="alert" className={`stack ${styles.expired}`}><span>{error || EXPIRED_ERROR}</span>{termsAction}</div>}
+          {!busy && !waitingMfa && (error || left === 0) && <div role="alert" className={`stack ${styles.expired}`}><span>{left === 0 ? EXPIRED_ERROR : error}</span>{termsAction}</div>}
           <BusyButton className="btn primary" busy={busy} busyLabel="Vinculando…" disabled={left === 0} onClick={() => void confirm()}>É a minha conta, vincular</BusyButton>
           <button className="btn" disabled={busy} onClick={wrongAccount}>Não é a minha conta</button></div></>}
 
