@@ -1192,7 +1192,7 @@ def _materialize_availability(cached: dict, viewer_id, n: datetime) -> dict:
 
 
 def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, target_date: date | None = None,
-                         offer_key: tuple | None = None) -> dict:
+                         offer_key: tuple | None = None, batch=None) -> dict:
     """Informações explícitas de disponibilidade por console para a página do jogo."""
     n = timeutil.now()
     offers_key = (
@@ -1212,51 +1212,60 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
                 return _materialize_availability(cached_payload, viewer_id, n)
             _availability_cache.pop(cache_key, None)
 
-    st = get_settings(conn)
+    st = batch.settings() if batch is not None else get_settings(conn)
     lead = n + timedelta(minutes=int(st['queue_lead_minutes']))
     setup = int(st['setup_minutes'])
-    offers = offered_minutes(conn, game) if offers is None else offers
+    consoles = batch.consoles(game['id']) if batch is not None else eligible_consoles(conn, game['id'])
+    if offers is None:
+        offers = batch.offers(game, consoles) if batch is not None else offered_minutes(conn, game)
     bonus = join_bonus(st)
     local_n = timeutil.local(n)
     day_start = (local_n.replace(hour=0, minute=0, second=0, microsecond=0) if target_date is None else
                  local_n.replace(year=target_date.year, month=target_date.month, day=target_date.day,
                                  hour=0, minute=0, second=0, microsecond=0))
     day_lead = max(lead, day_start)
-    consoles = eligible_consoles(conn, game['id'])
     windows_by_console: dict = {}
     hours_by_console: dict = {}
     queue_by_console: dict = {}
     rates_by_console: dict = {}
+    batch_ctx = None
     if consoles:
-        console_ids = [c['id'] for c in consoles]
-        for w in conn.execute('''
-            select console_id, starts_at, ends_at from console_game_assignments
-            where console_id = any(%s) and game_id=%s and status='active' and ends_at>%s
-            order by console_id, starts_at
-        ''', (console_ids, game['id'], n)).fetchall():
-            windows_by_console.setdefault(w['console_id'], []).append(w)
-        for h in conn.execute(
-            'select console_id, weekday, opens_at, closes_at from console_operating_hours where console_id = any(%s)',
-            (console_ids,),
-        ).fetchall():
-            hours_by_console.setdefault(h['console_id'], []).append(h)
-        for q_row in conn.execute(
-            """select r.console_id, r.id, r.user_id, r.game_id, r.starts_at, r.ends_at, r.minutes, u.username,
-                      s.status='active' and s.contract_starts_at <= %s and s.contract_ends_at > %s as playing
-               from reservations r join users u on u.id=r.user_id
-               left join game_sessions s on s.reservation_id=r.id
-               where r.console_id = any(%s) and r.status in ('confirmed','active') and r.ends_at > %s
-               order by r.console_id, r.starts_at, r.id""",
-            (n, n, console_ids, n),
-        ).fetchall():
-            queue_by_console.setdefault(q_row['console_id'], []).append(q_row)
-        owner_cids = [c['id'] for c in consoles if c['owner_user_id'] is not None]
-        if offers and owner_cids:
-            for rate_row in conn.execute('''
-                select c.id as console_id, c.owner_user_id, r.min_minutes, r.max_minutes, r.rate_unit, r.rate_cents, r.paused
-                from consoles c left join owner_console_rates r on r.console_id=c.id where c.id = any(%s)
-            ''', (owner_cids,)).fetchall():
-                rates_by_console[rate_row['console_id']] = rate_row
+        if batch is not None:
+            batch_ctx = batch.availability_context(game['id'], consoles, n)
+            windows_by_console = batch_ctx['windows']
+            hours_by_console = batch_ctx['hours']
+            queue_by_console = batch_ctx['queue']
+            rates_by_console = batch_ctx['rates']
+        else:
+            console_ids = [c['id'] for c in consoles]
+            for w in conn.execute('''
+                select console_id, starts_at, ends_at from console_game_assignments
+                where console_id = any(%s) and game_id=%s and status='active' and ends_at>%s
+                order by console_id, starts_at
+            ''', (console_ids, game['id'], n)).fetchall():
+                windows_by_console.setdefault(w['console_id'], []).append(w)
+            for h in conn.execute(
+                'select console_id, weekday, opens_at, closes_at from console_operating_hours where console_id = any(%s)',
+                (console_ids,),
+            ).fetchall():
+                hours_by_console.setdefault(h['console_id'], []).append(h)
+            for q_row in conn.execute(
+                """select r.console_id, r.id, r.user_id, r.game_id, r.starts_at, r.ends_at, r.minutes, u.username,
+                          s.status='active' and s.contract_starts_at <= %s and s.contract_ends_at > %s as playing
+                   from reservations r join users u on u.id=r.user_id
+                   left join game_sessions s on s.reservation_id=r.id
+                   where r.console_id = any(%s) and r.status in ('confirmed','active') and r.ends_at > %s
+                   order by r.console_id, r.starts_at, r.id""",
+                (n, n, console_ids, n),
+            ).fetchall():
+                queue_by_console.setdefault(q_row['console_id'], []).append(q_row)
+            owner_cids = [c['id'] for c in consoles if c['owner_user_id'] is not None]
+            if offers and owner_cids:
+                for rate_row in conn.execute('''
+                    select c.id as console_id, c.owner_user_id, r.min_minutes, r.max_minutes, r.rate_unit, r.rate_cents, r.paused
+                    from consoles c left join owner_console_rates r on r.console_id=c.id where c.id = any(%s)
+                ''', (owner_cids,)).fetchall():
+                    rates_by_console[rate_row['console_id']] = rate_row
 
     cached_consoles = []
     horizon = n + timedelta(days=st['booking_horizon_days'])
@@ -1313,13 +1322,21 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
         def get_busy() -> list[tuple[datetime, datetime]]:
             nonlocal console_busy
             if console_busy is None:
-                range_start = min(lead, day_lead)
-                range_end = max([horizon, *(w['ends_at'] for w in windows)]) + timedelta(minutes=setup) + bonus
-                console_busy = _busy(conn, c['id'], range_start, range_end)
+                if batch_ctx is not None:
+                    console_busy = batch_ctx['busy'].get(c['id'], [])
+                else:
+                    range_start = min(lead, day_lead)
+                    range_end = max([horizon, *(w['ends_at'] for w in windows)]) + timedelta(minutes=setup) + bonus
+                    console_busy = _busy(conn, c['id'], range_start, range_end)
             return console_busy
 
         def closed_now(console_id=c['id']) -> bool:
             """Manutenção ou bloqueio em andamento."""
+            if batch_ctx is not None:
+                block = batch_ctx['maintenance_block']
+                if block and block[0] <= lead and (block[1] is None or lead < block[1]):
+                    return True
+                return any(s <= lead < e for s, e in batch_ctx['blackouts'].get(console_id, ()))
             block = maintenance.booking_block(conn)
             if block and block[0] <= lead and (block[1] is None or lead < block[1]):
                 return True
@@ -1387,8 +1404,12 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
                 start = _first_free_start(a, b, minutes, setup, bonus, hours, busy_all)
                 if start is not None:
                     break
-            pkg = (_owner_package(game, owner_rate, minutes) if owner_rate else
-                   resolve_package(conn, game, c['id'], c['platform_id'], minutes, start or n, check_rate=False))
+            if owner_rate:
+                pkg = _owner_package(game, owner_rate, minutes)
+            elif batch is not None:
+                pkg = batch.resolve_package(game, c['id'], c['platform_id'], minutes, start or n)
+            else:
+                pkg = resolve_package(conn, game, c['id'], c['platform_id'], minutes, start or n, check_rate=False)
             if not pkg:
                 continue
             info['packages'].append({'minutes': minutes, 'price_cents': pkg['price_cents'], 'fits': start is not None,
