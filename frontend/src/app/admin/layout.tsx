@@ -12,6 +12,7 @@ import RequireAuth from '@/components/RequireAuth';
 import { Alert } from '@/components/ui';
 import { isStaff, useAuth } from '@/lib/auth';
 import { useSeesMoney } from '@/lib/useSeesMoney';
+import PayoutReminder from '@/components/admin/PayoutReminder';
 import { useApi } from '@/lib/hooks';
 import styles from './menu.module.css';
 
@@ -45,6 +46,8 @@ const GROUPS: [string, string[]][] = [
 const MENU_KEY: Record<string, string> = { streamers: 'financeiro' };
 // Telas só de dinheiro: somem para quem não abre o Financeiro (a API também recusa).
 const MONEY_ONLY = ['repasses', 'simulador-pagamentos'];
+// Card 585: telas que o dono abre no dia a dia; o aviso de repasse aparece no topo delas.
+const REMINDER_PAGES = ['sessoes', 'aprovacoes'];
 const groupOf = (section: string) => GROUPS.find(([, keys]) => keys.includes(section))?.[0];
 const RANK: Record<string, number> = { client: 0, operator: 1, admin: 2, superadmin: 3 };
 
@@ -171,7 +174,7 @@ function Guard({ children }: { children: React.ReactNode }) {
         </nav>
       </div>
       <div style={{ minWidth: 0 }}>{denied ? <Alert inline kind="error">Você não tem acesso a esta seção.</Alert> :
-        children}</div>
+        <>{REMINDER_PAGES.includes(here) && <PayoutReminder />}{children}</>}</div>
       {canSeeAlerts && <AdminPopups key={me!.id} userId={me!.id} />}
     </div>
   );

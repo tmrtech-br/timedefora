@@ -71,6 +71,7 @@ const LABELS: Record<string, string> = {
   'PATCH /admin/support/tickets/{tid}': 'Atualizar chamado de suporte',
   'GET /admin/coupons/{cid}/console-check': 'Testar cupom em console',
   'GET /admin/streamers/{sid}/console-check': 'Testar streamer em console',
+  'GET /admin/payout-reminder': 'Ver aviso de repasse a efetuar',
   'GET /admin/ai/config': 'Consultar configuração do assistente de IA',
   'PUT /admin/ai/config': 'Alterar configuração do assistente de IA',
 };
