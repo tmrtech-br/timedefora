@@ -189,7 +189,7 @@ class LiveBatch:
 
     def _assignments(self) -> list[dict]:
         def load():
-            if len(self._games) == 1:
+            if self._include_detail:
                 return self._conn.execute(
                     """select a.id, a.console_id, a.game_id, a.starts_at, a.ends_at, c.status console_status
                        from console_game_assignments a join consoles c on c.id=a.console_id
@@ -206,7 +206,7 @@ class LiveBatch:
         return self._once('assignments', load)
 
     def consoles(self, game_id) -> list[dict]:
-        if len(self._games) == 1 and str(game_id) == str(self._games[0]['id']):
+        if self._include_detail and str(game_id) == str(self._games[0]['id']):
             return list(self._eligible())
         linked = self._once('linked', lambda: {(str(a['console_id']), str(a['game_id']))
                                                for a in self._assignments() if a['recognized']})
