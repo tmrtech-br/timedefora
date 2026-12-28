@@ -3,7 +3,7 @@ import Link from 'next/link';
 import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Activity, CalendarCheck2, CalendarClock, Clock3, CreditCard, FileText, Gamepad2, QrCode, Tag, Timer } from 'lucide-react';
+import { Activity, CalendarCheck2, CalendarClock, Clock3, CreditCard, Gamepad2, QrCode, Tag, Timer } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
 import { policySections } from '@/components/PolicyPage';
 import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
@@ -41,7 +41,6 @@ function Checkout() {
   const router = useRouter();
   const { data: r, error, reload } = useApi<Reservation & {
     connection_policy?: { title: string; body: string; version: string } | null;
-    refund_min_minutes?: number;
   }>(`/reservations/${id}`, 5000);
   const now = useServerClock(r?.server_time);
   const [busy, setBusy] = useState(false);
@@ -156,11 +155,6 @@ function Checkout() {
               <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setNetOpen(true)}>
                 <Activity size={17} aria-hidden />Abrir teste de conexão
               </button>
-              {r.connection_policy && (
-                <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>
-                  <FileText size={17} aria-hidden />{r.connection_policy.title}
-                </button>
-              )}
             </div>
           </section>
         </div>
@@ -199,13 +193,12 @@ function Checkout() {
           {waiting && (
             <div className={`small muted ${styles.accept}`}>
               <p>
-                {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso integral é automático. Abaixo disso ou após o início, a equipe analisa respeitando o direito de arrependimento previsto em lei (art. 49 do CDC).<br /></>}
                 Ao pagar, você declara ciência {r.connection_policy ? 'dos documentos abaixo:' : 'da política abaixo:'}
               </p>
               <div className={styles.acceptLinks}>
-                <Link className="link-purple" href="/politica-cancelamento" target="_blank" rel="noopener noreferrer">política de cancelamento e reembolso</Link>
+                <Link className="link-purple" href="/politica-cancelamento" target="_blank" rel="noopener noreferrer">Política de cancelamento e reembolso</Link>
                 {r.connection_policy && (
-                  <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>{r.connection_policy.title.toLowerCase()}</button>
+                  <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>{r.connection_policy.title}</button>
                 )}
               </div>
             </div>

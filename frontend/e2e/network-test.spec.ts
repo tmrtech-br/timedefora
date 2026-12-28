@@ -684,7 +684,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
       const m = await setupMocks(page, 'good', { connectionPolicy: true });
       await page.goto(`/checkout/${RES_ID}`);
       const card = page.getByRole('region', { name: 'Teste de conexão', exact: true });
-      await expect(card.getByRole('button')).toHaveText(['Abrir teste de conexão', 'Requisitos de conexão e pagamento']);
+      await expect(card.getByRole('button')).toHaveText(['Abrir teste de conexão']);
       await expect(card.locator('p, .pill, [data-testid="net-summary"]')).toHaveCount(0);
       await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
       await expect(page.getByRole('dialog', { name: 'Teste de conexão' })).toBeHidden();

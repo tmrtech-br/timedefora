@@ -26,9 +26,24 @@ test('Card 582: checkout e reserva não criam bloco extra de resumo (aviso somen
   assert.doesNotMatch(booking, /conta PSN do proprietário/i);
 });
 
-test('Card 582: ConnectionTerms e links de aceite fora da frase garantem alvo >= 44 px sem ::after nem sobreposição', () => {
+test('Card 582: checkout tem ponto único do termo abaixo da política de cancelamento e sem texto de cancelamento inline', () => {
+  const checkout = src('app/checkout/[id]/page.tsx');
+  const openCalls = checkout.match(/setTermsOpen\(true\)/g) || [];
+  assert.equal(openCalls.length, 1, 'termo deve ter exatamente um ponto de entrada no checkout');
+  assert.doesNotMatch(checkout, /Cancelando com pelo menos/i);
+  assert.doesNotMatch(checkout, /art\. 49 do CDC/i);
+  assert.match(checkout, /r\.connection_policy \? 'dos documentos abaixo:' : 'da política abaixo:'/);
+  assert.match(checkout, /href="\/politica-cancelamento"[^>]*>Política de cancelamento e reembolso<\/Link>[\s\S]*setTermsOpen\(true\)/);
+  assert.match(checkout, /className=\{styles\.netActions\}[\s\S]*Abrir teste de conexão[\s\S]*<\/div>/);
+  const netSection = checkout.match(/aria-labelledby="checkout-conexao"[\s\S]*?<\/section>/);
+  assert.ok(netSection, 'secao Teste de conexao deve existir');
+  assert.doesNotMatch(netSection[0], /setTermsOpen|connection_policy/);
+});
+
+test('Card 582: ConnectionTerms e links de aceite empilhados garantem alvo >= 44 px sem ::after nem sobreposição', () => {
   const css = src('app/checkout/[id]/checkout.module.css');
   assert.match(css, /\.termsClose\s*\{[^}]*min-height:\s*44px/);
+  assert.match(css, /\.acceptLinks\s*\{[^}]*flex-direction:\s*column/);
   assert.match(css, /\.acceptLinks\s*\{[^}]*gap:/);
   assert.match(css, /\.acceptLinks\s+a[\s\S]*min-height:\s*44px/);
   assert.match(css, /\.inlineLink\s*\{[^}]*min-height:\s*44px/);
