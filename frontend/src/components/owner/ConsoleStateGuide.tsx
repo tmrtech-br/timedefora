@@ -121,8 +121,7 @@ const MENU_STEPS_PS5 = [
   { title: 'Deixe o controle parado', text: 'Com a tela inicial limpa (sem a Central de Controle nem menus abertos), deixe o controle parado: o sistema assume dali, abre o jogo do aluguel e confirma pelo próprio console.' },
 ];
 
-/** Confirmação "li e entendi como o console deve ficar", lembrada por console neste navegador.
- *  `base` é o caminho do console na API (o mesmo do Detectar jogo), para as duas etapas compartilharem. */
+/** Confirmação "li e entendi como o console deve ficar", lembrada por console neste navegador (etapa Teste de conexão). */
 export function useConsoleGuideAck(base: string) {
   const key = `timedefora:console-guide:${base}`;
   const [understood, setUnderstood] = useState(false);
@@ -132,6 +131,67 @@ export function useConsoleGuideAck(base: string) {
   function acknowledge(value: boolean) {
     setUnderstood(value);
     try { if (value) window.localStorage.setItem(key, '1'); else window.localStorage.removeItem(key); } catch { /* ignora */ }
+  }
+  return [understood, acknowledge] as const;
+}
+
+const DETECT_GUIDE_RESET_EVENT = 'timedefora:detect-guide-reset';
+export function detectGuideKey(base: string) {
+  return `timedefora:console-guide:detect:${base}`;
+}
+
+export type DetectGuideGame = {
+  game_id: string;
+  title_id?: string | null;
+  title_name?: string | null;
+  detected_at?: string | null;
+  updated_at?: string | null;
+};
+
+/** Assinatura dos jogos vinculados e do estado de detecção: muda ao adicionar jogo ou alterar jogo detectado. */
+export function detectGuideSignature(games: DetectGuideGame[]): string {
+  return [...games]
+    .sort((a, b) => a.game_id.localeCompare(b.game_id))
+    .map((g) => `${g.game_id}:${g.title_id ?? ''}:${g.title_name ?? ''}:${g.detected_at ?? ''}:${g.updated_at ?? ''}`)
+    .join('|');
+}
+
+/** Reinicia a liberação do "Detectar jogo" para um console (exige novo "Entendi"). */
+export function resetDetectGuideAck(base: string) {
+  try { window.localStorage.removeItem(detectGuideKey(base)); } catch { /* ignora */ }
+  try { window.dispatchEvent(new CustomEvent(DETECT_GUIDE_RESET_EVENT, { detail: base })); } catch { /* ignora */ }
+}
+
+/**
+ * Card 586: confirmação "Entendi" própria da etapa "Detectar jogo" (não herda do Teste de conexão)
+ * e reinicia sempre que o proprietário adiciona um novo jogo ou altera o jogo detectado.
+ */
+export function useDetectGuideAck(base: string, signature: string | null) {
+  const key = detectGuideKey(base);
+  const [ackSig, setAckSig] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(key);
+      setAckSig(stored && signature && stored === signature ? stored : null);
+    } catch { setAckSig(null); }
+  }, [key, signature]);
+  useEffect(() => {
+    const onReset = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (!detail || detail === base) setAckSig(null);
+    };
+    window.addEventListener(DETECT_GUIDE_RESET_EVENT, onReset);
+    return () => window.removeEventListener(DETECT_GUIDE_RESET_EVENT, onReset);
+  }, [base]);
+  const understood = Boolean(signature && ackSig === signature);
+  function acknowledge(value: boolean) {
+    if (value && signature) {
+      setAckSig(signature);
+      try { window.localStorage.setItem(key, signature); } catch { /* ignora */ }
+    } else {
+      setAckSig(null);
+      try { window.localStorage.removeItem(key); } catch { /* ignora */ }
+    }
   }
   return [understood, acknowledge] as const;
 }

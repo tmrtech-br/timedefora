@@ -181,10 +181,11 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
 }
 
 /** Painel "Jogos instalados neste PS5" (admin e proprietário): lista com data/hora, expiração, sem cadastro e atualizar com espera. */
-export default function InstalledGames({ inventory, consoleId, onRefreshed, scope = 'owner', accountId, allGames = [], onRegister, readOnly = false, header }: {
+export default function InstalledGames({ inventory, consoleId, onRefreshed, scope = 'owner', accountId, allGames = [], onRegister, onGameRegistered, readOnly = false, header }: {
   inventory: Inventory; consoleId: string; onRefreshed: () => Promise<void> | void; scope?: Scope; accountId?: string;
   allGames?: { id: string; title: string }[];
-  onRegister?: (item: PendingInstalledGame) => void; readOnly?: boolean;
+  onRegister?: (item: PendingInstalledGame) => void;
+  onGameRegistered?: () => void; readOnly?: boolean;
   /** Cabeçalho de quem usa o painel (card 525): recebe o "Atualizar lista", que sai de dentro do quadro. */
   header?: (refresh: React.ReactNode) => React.ReactNode;
 }) {
@@ -273,7 +274,7 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
       <ul style={{ margin: '4px 0 0' }}>{waiting.map((p) => <li key={p.code}>{p.code} — {REASON[p.reason] ?? 'aguardando análise'}</li>)}</ul>
     </details>}
     {registering && account && <RegisterGame scope={scope} accountId={account} consoleId={consoleId} code={registering.code} name={registering.name}
-      existing={allGames} onClose={() => setRegistering(null)} onDone={onRefreshed} />}
+      existing={allGames} onClose={() => setRegistering(null)} onDone={() => { onGameRegistered?.(); return onRefreshed(); }} />}
   </div>;
   return header ? <>{header(refreshButton)}{panel}</> : panel;
 }
