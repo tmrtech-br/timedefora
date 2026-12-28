@@ -18,7 +18,7 @@ from .core.db import close_pool, get_pool, insert, tx
 from .core.db_egress import observed
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
-from .services import console_power, console_profiles, forced_end, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
+from .services import agent_incidents, console_power, console_profiles, forced_end, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
 from .services.consoles import console_ref
 from .services.settings_store import get_settings, use_worker_settings_cache
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
@@ -215,11 +215,21 @@ def _session_warnings(conn, n) -> None:
 def _console_health(conn, n) -> None:
     st = get_settings(conn)
     timeout = timedelta(seconds=int(st['agent_heartbeat_timeout_seconds']))
-    rows = conn.execute("""select c.id, c.status, c.code, cfg.method, ag.id agent_id, ag.is_simulated, ag.last_heartbeat_at
+    rows = conn.execute("""select c.id, c.status, c.code, cfg.method, ag.id agent_id, ag.is_simulated, ag.last_heartbeat_at,
+                                  exists (
+                                      select 1
+                                      from service_incidents i
+                                      where i.console_id = c.id
+                                        and i.kind = 'agent_offline'
+                                        and i.resolved_at is null
+                                        and i.reservation_id is null
+                                        and i.created_by is null
+                                  ) as has_open_agent_offline
                            from consoles c join console_connection_configs cfg on cfg.console_id=c.id
                            left join console_agents ag on ag.id=cfg.agent_id
                            where c.deleted_at is null and cfg.validated_at is not null
                              and c.status in ('online','degraded','offline')""").fetchall()
+    online_consoles = []
     for c in rows:
         ok, simulated, err = False, False, None
         if c['method'] == 'simulated':
@@ -240,6 +250,8 @@ def _console_health(conn, n) -> None:
                              (c['agent_id'], n - timeout))
         conn.execute("""insert into console_health_samples(console_id, agent_id, status, simulated, error) values (%s,%s,%s,%s,%s)""",
                      (c['id'], c['agent_id'], 'online' if ok else 'offline', simulated, err))
+        if ok and c['has_open_agent_offline']:
+            online_consoles.append(c['id'])
         new_status = 'online' if ok else 'offline'
         if new_status != c['status']:
             from .services.catalog import invalidate_after_commit  # import tardio: evita ciclo
@@ -248,12 +260,19 @@ def _console_health(conn, n) -> None:
             if not ok and not conn.execute("select 1 from service_incidents where console_id=%s and resolved_at is null and kind='agent_offline'",
                                            (c['id'],)).fetchone():
                 insert(conn, 'service_incidents', {'console_id': c['id'], 'kind': 'agent_offline',
-                                                   'description': f"Console {c['code']} sem comunicação: {err}"})
+                                                   'description': f"Console {c['code']} sem comunicação: {err}",
+                                                   'started_at': n})
                 active = conn.execute("select s.user_id, s.id from game_sessions s where s.console_id=%s and s.status in ('ready','active')",
                                       (c['id'],)).fetchall()
                 for a in active:
                     notifications.notify(conn, str(a['user_id']), 'console_failure', {'console': c['code']},
                                          dedupe=f"console_failure:{a['id']}", link='/suporte')
+    if online_consoles:
+        try:
+            with conn.transaction():
+                agent_incidents.close_for_consoles(conn, online_consoles, n, trigger='console_health')
+        except Exception as error:  # noqa: BLE001 - falha no fechamento não desfaz saúde dos consoles
+            log.warning('Falha ao encerrar incidentes agent_offline em console_health (%s).', type(error).__name__)
     # Limpeza de amostras antigas (plano gratuito do Supabase: 500 MB)
     conn.execute('delete from console_health_samples where checked_at < %s', (n - timedelta(days=7),))
 
