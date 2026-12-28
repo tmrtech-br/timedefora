@@ -3,6 +3,7 @@ from datetime import date, datetime
 from uuid import UUID
 import os
 
+import psycopg
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from ..core import public_cache, security, timeutil
@@ -10,7 +11,7 @@ from ..core.db import all_, get_pool, one, tx
 from ..core.deps import SESSION_COOKIE, Principal, client_ip, optional_user
 from ..core.errors import not_found
 from ..services import catalog, game_offerings, legal, scheduling, support_attachments
-from ..services.catalog_batch import LiveBatch
+from ..services.catalog_batch import LiveBatch, _pipeline_fetchall
 from ..services.settings_store import (PUBLIC_FLAGS, disabled_platforms, get_settings, settings_generation,
                                        settings_snapshot)
 from .common import jsonable
@@ -246,6 +247,72 @@ def game_detail(slug: str, request: Request, response: Response, date: date | No
     return {**out, 'availability': {**out['availability'], 'server_time': timeutil.now().isoformat()}}
 
 
+def _detail_side_reads(conn, g: dict, p: Principal | None, *, ratings_enabled: bool, want_stream: bool):
+    """Card 590: leituras independentes do detalhe do jogo numa única ida (pipeline) quando em conexão real."""
+    n = timeutil.now()
+    if not (isinstance(conn, psycopg.Connection) and psycopg.Pipeline.is_supported()):
+        ratings_map = catalog.ratings_by_game_owner(conn, [g['id']]) if ratings_enabled else {}
+        offer_key = game_offerings.offer_cache_key(conn, g['id'])
+        ch = one(conn, """select provider, channel_name, external_url, status from streaming_channels
+                          where status<>'disabled' and (game_id=%s or console_id in
+                          (select console_id from console_game_assignments where game_id=%s and status='active'
+                           and starts_at <= %s and ends_at > %s)) order by (status='live') desc limit 1""",
+                 (g['id'], g['id'], n, n)) if want_stream else None
+        is_fav = bool(p and one(conn, 'select 1 from favorites where user_id=%s and game_id=%s', (p.user_id, g['id'])))
+        cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
+        accepted = bool(p and legal.cancellation_accepted(conn, p.user_id))
+        return ratings_map, offer_key, ch, is_fav, cp, accepted
+
+    specs: list[tuple[str, str, object]] = []
+    if ratings_enabled:
+        specs.append(('ratings',
+            """select r.game_id::text as game_id,
+                      c.owner_user_id::text as owner_user_id,
+                      count(*)::int as count,
+                      avg(f.rating)::float as avg_rating
+               from session_feedback f
+               join game_sessions s on s.id = f.session_id
+               join reservations r on r.id = s.reservation_id
+               join consoles c on c.id = s.console_id
+               where f.hidden_at is null and r.game_id = any(%s::uuid[])
+               group by r.game_id, c.owner_user_id""",
+            ([g['id']],)))
+    specs.append(('offer_key',
+        '''select a.game_id, a.id, a.xmin::text assignment_version,
+                  c.xmin::text console_version, cfg.xmin::text config_version
+           from console_game_assignments a join consoles c on c.id=a.console_id
+           left join console_connection_configs cfg on cfg.console_id=c.id
+           where a.game_id = any(%s::uuid[]) and a.status in ('active','pending_review')
+             and a.ends_at>%s and c.deleted_at is null
+           order by a.id''',
+        ([str(g['id'])], n)))
+    if want_stream:
+        specs.append(('stream',
+            """select provider, channel_name, external_url, status from streaming_channels
+               where status<>'disabled' and (game_id=%s or console_id in
+               (select console_id from console_game_assignments where game_id=%s and status='active'
+                and starts_at <= %s and ends_at > %s)) order by (status='live') desc limit 1""",
+            (g['id'], g['id'], n, n)))
+    specs.append(('policy',
+        "select title, body, version from policy_documents where kind='cancellation' and is_current", None))
+    if p:
+        specs.append(('user_flags',
+            """select exists (select 1 from favorites where user_id=%s and game_id=%s) as is_favorite,
+                      exists (select 1 from policy_acceptances a join policy_documents d on d.id=a.policy_id
+                              where a.user_id=%s and d.kind='cancellation' and d.is_current) as accepted""",
+            (p.user_id, g['id'], p.user_id)))
+    results = dict(zip((name for name, _, _ in specs),
+                       _pipeline_fetchall(conn, [(sql, params) for _, sql, params in specs])))
+    ratings_map = {(row['game_id'], row['owner_user_id']): (int(row['count']), float(row['avg_rating']))
+                   for row in results.get('ratings', ())}
+    offer_key = tuple((str(r['id']), r['assignment_version'], r['console_version'], r['config_version'])
+                      for r in results['offer_key'])
+    ch = results['stream'][0] if results.get('stream') else None
+    cp = results['policy'][0] if results.get('policy') else None
+    uflags = results['user_flags'][0] if results.get('user_flags') else None
+    return ratings_map, offer_key, ch, bool(uflags and uflags['is_favorite']), cp, bool(uflags and uflags['accepted'])
+
+
 def _game_detail(slug: str, date: date | None, p: Principal | None) -> dict:
     with tx() as conn, settings_snapshot():
         g = one(conn, f"select * from games where slug=%s and deleted_at is null and status='published' and {catalog.PLATFORM_ON} and {catalog.visible_sql()}",
@@ -254,35 +321,32 @@ def _game_detail(slug: str, date: date | None, p: Principal | None) -> dict:
             raise not_found('Jogo não encontrado.')
         st = get_settings(conn)
         ratings_enabled = bool(st.get('catalog_ratings_enabled', True))
-        ratings_map = catalog.ratings_by_game_owner(conn, [g['id']]) if ratings_enabled else {}
-        offer_key = game_offerings.offer_cache_key(conn, g['id'])
-        # Card 588: o status do card sai da leitura em lote da home (mesmas regras), que não repete consultas
-        # por console. Só leitura para a tela; cotação e reserva continuam consultando e travando na hora.
-        batch = LiveBatch(conn, [g])
+        streams_on = bool(st.get('public_streams_enabled', True))
+        want_stream = bool(g['stream_rights_allowed'] and streams_on)
+        ratings_map, offer_key, ch, is_fav, cp, accepted = _detail_side_reads(
+            conn, g, p, ratings_enabled=ratings_enabled, want_stream=want_stream)
+        # Card 588 / Card 590: card e disponibilidade por console compartilham o mesmo lote do pedido, sem
+        # repetir consultas por console nem por pacote. Cotação e reserva continuam consultando e travando na hora.
+        batch = LiveBatch(conn, [g], include_detail=True)
+        labels = batch.lazy_labels() if isinstance(conn, psycopg.Connection) else None
         out = catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, offer_key=offer_key,
-                           batch=batch)
+                           labels=labels, batch=batch)
         # Card em cache não carregou nada no lote: o caminho jogo a jogo faz uma consulta a menos.
         offers = batch.offers(g, batch.consoles(g['id'])) if batch.used else scheduling.offered_minutes(conn, g)
         out['availability'] = scheduling.availability_summary(conn, g, offers=offers, viewer_id=p.user_id if p else None,
-                                                              target_date=date, offer_key=offer_key)
-        ch = one(conn, """select provider, channel_name, external_url, status from streaming_channels
-                          where status<>'disabled' and (game_id=%s or console_id in
-                          (select console_id from console_game_assignments where game_id=%s and status='active'
-                           and starts_at <= %s and ends_at > %s)) order by (status='live') desc limit 1""",
-                 (g['id'], g['id'], timeutil.now(), timeutil.now()))
-        out['is_favorite'] = bool(p and one(conn, 'select 1 from favorites where user_id=%s and game_id=%s', (p.user_id, g['id'])))
-        cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
+                                                              target_date=date, offer_key=offer_key, batch=batch)
+        out['is_favorite'] = is_fav
         if cp:
-            cp = {**cp, 'body': legal.render(conn, cp['body'])}
-        accepted = bool(p and legal.cancellation_accepted(conn, p.user_id))
+            body = cp['body']
+            rendered = legal.render(conn, body) if '{retencao_ia_dias}' in body else legal.render_from_settings(st, body)
+            cp = {**cp, 'body': rendered}
     out.update({'description': g['description'], 'age_rating': g['age_rating'], 'requirements': g['requirements'],
                 'trailer_url': g['trailer_url'] if g['trailer_licensed'] or not st.get('game_image_rights_enabled') else None,
                 'min_minutes': g['min_minutes'], 'max_minutes': g['max_minutes'],
                 'commercially_licensed': g['commercial_license_status'] == 'authorized' or not st.get('game_image_rights_enabled')})
     out['packages'] = [{'minutes': x['minutes'], 'price_cents': x['price_cents'], 'promotion': x['promo']} for x in offers]
     out['rate_cents_per_minute'] = st['booking_rate_cents_per_minute']
-    streams_on = bool(st.get('public_streams_enabled', True))
-    out['public_stream'] = jsonable(ch) if ch and g['stream_rights_allowed'] and streams_on else None
+    out['public_stream'] = jsonable(ch) if ch and want_stream else None
     out['cancellation_policy'] = jsonable(cp)
     out['cancellation_accepted'] = accepted
     return out
