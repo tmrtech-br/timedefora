@@ -4429,9 +4429,10 @@ def owner_payout_paid(pid: uuid.UUID, body: PayoutPaidIn, p: Principal = Depends
 @router.post('/diagnostics/download')
 def download_diagnostics(hours: int = Query(24, ge=1, le=72), p: Principal = Depends(SUPER)):
     """Card 574: logs recentes redigidos. POST (CSRF) só para superadmin; cada download fica na auditoria."""
+    security.rate_limit(f'diagnostics:{p.user_id}', 6, 600)
     content, sources = diagnostics.build(hours)
     with tx() as conn:
-        audit_event(conn, 'diagnostics.downloaded', None, None, details={'hours': hours, 'sources': sources, 'bytes': len(content.encode())})
+        audit_event(conn, 'admin.diagnostics_downloaded', None, None, details={'hours': hours, 'sources': sources, 'bytes': len(content.encode())})
     name = f'timedefora-diagnostico-{timeutil.local(timeutil.now()):%Y%m%d-%H%M}.txt'
     return JSONResponse({'filename': name, 'content': content}, headers={'Cache-Control': 'no-store'})
 
