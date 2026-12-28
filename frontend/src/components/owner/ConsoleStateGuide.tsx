@@ -121,8 +121,7 @@ const MENU_STEPS_PS5 = [
   { title: 'Deixe o controle parado', text: 'Com a tela inicial limpa (sem a Central de Controle nem menus abertos), deixe o controle parado: o sistema assume dali, abre o jogo do aluguel e confirma pelo próprio console.' },
 ];
 
-/** Confirmação "li e entendi como o console deve ficar", lembrada por console neste navegador.
- *  `base` é o caminho do console na API (o mesmo do Detectar jogo), para as duas etapas compartilharem. */
+/** Confirmação "li e entendi como o console deve ficar", lembrada por console neste navegador (etapa Teste de conexão). */
 export function useConsoleGuideAck(base: string) {
   const key = `timedefora:console-guide:${base}`;
   const [understood, setUnderstood] = useState(false);
@@ -132,6 +131,111 @@ export function useConsoleGuideAck(base: string) {
   function acknowledge(value: boolean) {
     setUnderstood(value);
     try { if (value) window.localStorage.setItem(key, '1'); else window.localStorage.removeItem(key); } catch { /* ignora */ }
+  }
+  return [understood, acknowledge] as const;
+}
+
+const DETECT_GUIDE_RESET_EVENT = 'timedefora:detect-guide-reset';
+const AUTH_LOGOUT_EVENT = 'timedefora:auth-logout';
+
+export type DetectGuideGame = {
+  game_id: string;
+  title_id?: string | null;
+  title_name?: string | null;
+  detected_at?: string | null;
+  updated_at?: string | null;
+};
+
+type DetectGuideAckSnapshot = {
+  gameIds: Set<string>;
+  detected: Map<string, string>;
+};
+
+// Card 586: confirmação do "Detectar jogo" vive SOMENTE em memória (sobrevive à troca de abas
+// do cadastro, mas nunca a recarregamento, nova aba ou logout).
+const detectGuideMemory = new Map<string, DetectGuideAckSnapshot>();
+
+function detectionState(game: DetectGuideGame): string {
+  return `${game.title_id ?? ''}|${game.title_name ?? ''}|${game.detected_at ?? ''}`;
+}
+
+function buildDetectGuideSnapshot(games: DetectGuideGame[]): DetectGuideAckSnapshot {
+  const gameIds = new Set<string>();
+  const detected = new Map<string, string>();
+  for (const g of games) {
+    gameIds.add(g.game_id);
+    detected.set(g.game_id, detectionState(g));
+  }
+  return { gameIds, detected };
+}
+
+/**
+ * A confirmação só invalida nos dois casos pedidos:
+ * (a) jogo novo adicionado (novo game_id que não existia na confirmação) ou
+ * (b) jogo detectado alterado (mudança em title_id, title_name ou detected_at).
+ * Mudanças em updated_at ou vencimento de período não invalidam.
+ */
+function isDetectGuideAckValid(snapshot: DetectGuideAckSnapshot, games: DetectGuideGame[]): boolean {
+  for (const g of games) {
+    if (!snapshot.gameIds.has(g.game_id)) return false;
+    if (snapshot.detected.get(g.game_id) !== detectionState(g)) return false;
+  }
+  return true;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(AUTH_LOGOUT_EVENT, () => {
+    detectGuideMemory.clear();
+  });
+}
+
+/** Reinicia a liberação do "Detectar jogo" em memória para um console (exige novo "Entendi"). */
+export function resetDetectGuideAck(base: string) {
+  detectGuideMemory.delete(base);
+  try { window.dispatchEvent(new CustomEvent(DETECT_GUIDE_RESET_EVENT, { detail: base })); } catch { /* ignora */ }
+}
+
+/**
+ * Card 586: confirmação "Entendi" própria da etapa "Detectar jogo" (não herda do Teste de conexão),
+ * guardada somente em memória (zera no reload, nova aba e logout) e reiniciada ao adicionar jogo
+ * novo ou alterar o jogo detectado.
+ */
+export function useDetectGuideAck(base: string, games: DetectGuideGame[] | null) {
+  const [, setVersion] = useState(0);
+  useEffect(() => {
+    const onReset = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (!detail || detail === base) setVersion((n) => n + 1);
+    };
+    const onLogout = () => {
+      detectGuideMemory.clear();
+      setVersion((n) => n + 1);
+    };
+    window.addEventListener(DETECT_GUIDE_RESET_EVENT, onReset);
+    window.addEventListener(AUTH_LOGOUT_EVENT, onLogout);
+    return () => {
+      window.removeEventListener(DETECT_GUIDE_RESET_EVENT, onReset);
+      window.removeEventListener(AUTH_LOGOUT_EVENT, onLogout);
+    };
+  }, [base]);
+
+  const snapshot = detectGuideMemory.get(base);
+  let understood = false;
+  if (snapshot && games) {
+    if (isDetectGuideAckValid(snapshot, games)) {
+      understood = true;
+    } else {
+      detectGuideMemory.delete(base);
+    }
+  }
+
+  function acknowledge(value: boolean) {
+    if (value && games) {
+      detectGuideMemory.set(base, buildDetectGuideSnapshot(games));
+    } else {
+      detectGuideMemory.delete(base);
+    }
+    setVersion((n) => n + 1);
   }
   return [understood, acknowledge] as const;
 }

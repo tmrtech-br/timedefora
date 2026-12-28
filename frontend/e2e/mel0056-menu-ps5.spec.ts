@@ -145,11 +145,6 @@ test.describe('MEL-0056: opção "menu" adaptada à plataforma em LaunchScripts'
   });
 
   test('proprietário: não exibe campo "Como o console está agora?" e envia start="auto"', async ({ page }) => {
-    await page.addInitScript(() => {
-      window.localStorage.setItem('timedefora:console-guide:/owner/consoles/o-ps5', '1');
-      window.localStorage.setItem('timedefora:console-guide:/owner/consoles/o-ps4', '1');
-    });
-
     const ownerConsoles = [
       {
         id: 'o-ps5',
@@ -313,6 +308,16 @@ test.describe('MEL-0056: opção "menu" adaptada à plataforma em LaunchScripts'
     await expect(page.getByRole('heading', { name: '9. Teste de conexão com o console' })).toBeVisible();
     await page.getByRole('button', { name: 'Avançar' }).click();
     await expect(startSelect).toHaveCount(0);
+
+    // Card 586: confirmação "Entendi" é em memória e precisa ser feita na etapa Detectar jogo.
+    const guideBtn = page.getByRole('button', { name: 'Como deixar o console' });
+    await expect(guideBtn).toBeVisible();
+    await guideBtn.dispatchEvent('click');
+    const guideDialog = page.getByRole('dialog', { name: 'Como o console deve ficar' });
+    await expect(guideDialog).toBeVisible();
+    await guideDialog.getByRole('switch', { name: /Li e entendi/ }).check();
+    await guideDialog.getByRole('button', { name: 'Entendi, reconhecer jogos' }).click();
+    await expect(guideDialog).toBeHidden();
 
     await page.getByRole('button', { name: 'Reconhecer jogo' }).click();
     await expect.poll(() => detectPayloads).toEqual([{ start: 'auto' }]);

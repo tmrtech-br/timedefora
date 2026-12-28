@@ -8,6 +8,7 @@ import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import LinkVideoGuide from '@/components/LinkVideoGuide';
 import styles from './PsAppLinkWizard.module.css';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
+import { useActing } from '@/components/busy/useActing';
 import { useKeepOpen } from '@/components/useKeepOpen';
 
 /** MEL-0074 PR 5: passo a passo do vínculo do PlayStation App (admin e proprietário). */
@@ -116,6 +117,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   const [identity, setIdentity] = useState<Identity>();
   const [auth, setAuth] = useState<{ token: string; expires: number }>();
   const [busy, setBusy] = useState(false);
+  const { act } = useActing();
   // Só as etapas que consultam ou alteram a conta bloqueiam a tela; o texto é o estado real da etapa.
   const [critical, setCritical] = useState('');
   const [phase, setPhase] = useState('');
@@ -139,21 +141,23 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   // Nada sensível sobrevive ao fechamento: senha e código só existem em memória desta tela.
   useEffect(() => () => { setNpsso(''); setPassword(''); }, []);
 
-  async function guarded(task: () => Promise<void>) {
-    // O texto só é limpo na ação seguinte: o bloqueio ainda fica na tela o mínimo de 500 ms.
-    setCritical(''); setBusy(true); setError(''); setConfirmed('');
-    // O segundo fator pendente só sai quando confirmado: voltar ao começo não libera os campos que o servidor recusaria.
-    setRecoveryCode((pending) => needsMfa(pending) ? pending : '');
-    try { await task(); } catch (e) {
-      const code = e instanceof ApiError ? e.code : '';
-      // Falta o segundo fator: senha e código não ficam guardados enquanto a pessoa o resolve.
-      if (code === 'mfa_setup_required' || code === 'mfa_required') {
-        setPassword(''); setNpsso('');
-        // A autorização anterior não vale depois de um novo segundo fator: o vínculo recomeça no código.
-        if (step === 'senha' || step === 'nome') { carried.current = friendlyError(e); setIdentity(undefined); setAuth(undefined); setStep('codigo'); }
-      }
-      setError(friendlyError(e)); setErrorId((n) => n + 1); setRecoveryCode((pending) => needsMfa(pending) && !needsMfa(code) ? pending : code);
-    } finally { setBusy(false); }
+  function guarded(task: () => Promise<void>) {
+    return act('wizard', async () => {
+      // O texto só é limpo na ação seguinte: o bloqueio ainda fica na tela o mínimo de 500 ms.
+      setCritical(''); setBusy(true); setError(''); setConfirmed('');
+      // O segundo fator pendente só sai quando confirmado: voltar ao começo não libera os campos que o servidor recusaria.
+      setRecoveryCode((pending) => needsMfa(pending) ? pending : '');
+      try { await task(); } catch (e) {
+        const code = e instanceof ApiError ? e.code : '';
+        // Falta o segundo fator: senha e código não ficam guardados enquanto a pessoa o resolve.
+        if (code === 'mfa_setup_required' || code === 'mfa_required') {
+          setPassword(''); setNpsso('');
+          // A autorização anterior não vale depois de um novo segundo fator: o vínculo recomeça no código.
+          if (step === 'senha' || step === 'nome') { carried.current = friendlyError(e); setIdentity(undefined); setAuth(undefined); setStep('codigo'); }
+        }
+        setError(friendlyError(e)); setErrorId((n) => n + 1); setRecoveryCode((pending) => needsMfa(pending) && !needsMfa(code) ? pending : code);
+      } finally { setBusy(false); }
+    });
   }
   const loadNotice = () => guarded(async () => {
     setNotice(await api<Notice>(`${base}/app-link/notice`));
@@ -192,8 +196,9 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   });
   const wrongAccount = () => { setError(''); setIdentity(undefined); setAuth(undefined); setNpsso(''); setStep('codigo'); };
   const revoke = () => guarded(async () => {
-    setCritical('Desvinculando o PlayStation App…');
+    setCritical('Conferindo sua senha…');
     const { token, revision } = await authorize('revoke');
+    setCritical('Desvinculando o PlayStation App…');
     await post(`${base}/app-link/revoke`, { authorization: token, revision });
     setPassword(''); setAuth(undefined); onChanged(); setStep('revogado'); toast('ok', 'Vínculo do PlayStation App removido.');
   });
@@ -287,9 +292,9 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
       {step === 'senha' && <form className="stack" onSubmit={(e) => { e.preventDefault(); void identify(); }}>
         <div className={styles.hero}><Lock aria-hidden />
           <p>Para sua segurança, digite a senha da sua conta criada no Time de Fora. Depois disso você tem <b>2 minutos</b> para terminar.</p></div>
-        <Field label="Sua senha" help="Senha que você usa para entrar no Time de Fora."><input type="password" required autoComplete="current-password" maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+        <Field label="Sua senha" help="Senha que você usa para entrar no Time de Fora."><input type="password" required autoComplete="current-password" maxLength={128} disabled={busy} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
         {busy && <p className={styles.loading} role="status"><Loader2 size={18} className="spin" aria-hidden /> {phase || 'Aguarde…'}</p>}
-        <div className={styles.actions}><BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Aguarde…" disabled={!password}>Confirmar e consultar a conta</BusyButton>
+        <div className={styles.actions}><BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Verificando…" disabled={busy || !password}>Confirmar e consultar a conta</BusyButton>
           <button type="button" className="btn" disabled={busy} onClick={() => setStep('codigo')}>Voltar</button></div></form>}
 
       {step === 'nome' && identity && <>
@@ -312,8 +317,8 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
         <p>Ao desvincular, o console deixa de abrir jogos pela nuvem até você vincular de novo. A chave guardada no agente é apagada.</p>
         <p className="small muted">Se a limpeza no agente ficou pendente, confirme a senha de novo para repeti-la.</p>
         <p className="small muted">Se houver preparo ou sessão em andamento, aguarde o fim. Em emergência, só o superadministrador pode encerrar a sessão antes.</p>
-        <Field label="Sua senha" help="Senha que você usa para entrar no Time de Fora."><input type="password" required autoComplete="current-password" maxLength={128} disabled={waitingMfa} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-        <div className={styles.actions}><BusyButton type="submit" className="btn danger" busy={busy} busyLabel="Desvinculando…" disabled={waitingMfa || !password}>Desvincular</BusyButton>
+        <Field label="Sua senha" help="Senha que você usa para entrar no Time de Fora."><input type="password" required autoComplete="current-password" maxLength={128} disabled={busy || waitingMfa} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+        <div className={styles.actions}><BusyButton type="submit" className="btn danger" busy={busy} busyLabel="Desvinculando…" disabled={busy || waitingMfa || !password}>Desvincular</BusyButton>
           <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancelar</button></div></form>}
 
       {step === 'revogado' && <><div className={`${styles.hero} ${styles.ok}`}><CheckCircle2 aria-hidden /><p><b>Vínculo removido.</b></p></div>

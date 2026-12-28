@@ -29,6 +29,7 @@ function harness(hasPassword, failSave = false, component = 'PayoutForm') {
       if (name === '@/lib/api') return api;
       if (name === './PasswordFields') return { passwordMeetsRequirements: (value) => value.length >= 8, passwordExceedsLimit: (value) => value.length > 128 };
       if (name === '@/components/busy/Busy') return { BusyButton: 'button', BusyOverlay: () => null };
+      if (name === '@/components/busy/useActing') return { useActing: () => ({ isActing: () => false, act: (_k, fn) => fn() }) };
       if (name === '@/components/admin/common') return { useAction: () => ({ busy: false, msg: null, run(fn) { pending = Promise.resolve().then(fn).catch(() => {}); return pending; } }) };
       return {};
     },

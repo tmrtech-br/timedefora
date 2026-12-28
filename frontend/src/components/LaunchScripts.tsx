@@ -2,9 +2,10 @@
 import { notifyDetectionChanged } from '@/lib/detectionRefresh';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Camera, CircleHelp, CheckCircle2, FlaskConical, Gamepad2, Lock, Plus, Save, Trash2, UserRound, Wand2, X } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, ModalShell, StatusPill } from '@/components/ui';
-import ConsoleStateGuide, { useConsoleGuideAck } from '@/components/owner/ConsoleStateGuide';
+import ConsoleStateGuide, { useDetectGuideAck } from '@/components/owner/ConsoleStateGuide';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { del, get, patch, post, put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
@@ -634,11 +635,14 @@ export function GameOpening({ base, game, agentReady, account, platform = '', jo
         </div>}
       </div>
     </div>}
-    {job && open && <OpeningProgress job={job} title={game.title} platform={platform} staff={staff}
-      published={statusKnown ? gamePublished : undefined} mayPublish={mayPublish} busy={busy} sending={sending}
-      locked={jobLocked || !agentReady} waitSeconds={waitSeconds}
-      onConfirm={(g) => void saveTitle(g, true)} onRetry={() => void start(job.kind)}
-      onClose={() => { setOpen(false); if (job.saved) setJob(undefined); }} />}
+    {job && open && (() => {
+      const progress = <OpeningProgress job={job} title={game.title} platform={platform} staff={staff}
+        published={statusKnown ? gamePublished : undefined} mayPublish={mayPublish} busy={busy} sending={sending}
+        locked={jobLocked || !agentReady} waitSeconds={waitSeconds}
+        onConfirm={(g) => void saveTitle(g, true)} onRetry={() => void start(job.kind)}
+        onClose={() => { setOpen(false); if (job.saved) setJob(undefined); }} />;
+      return typeof document !== 'undefined' ? createPortal(progress, document.body) : progress;
+    })()}
   </div>;
 }
 
@@ -663,7 +667,7 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
   const d = data.data;
   const game = d?.games.find((g) => g.game_id === editing);
   const staff = base.startsWith('/admin');
-  const [understood, acknowledge] = useConsoleGuideAck(base);
+  const [understood, acknowledge] = useDetectGuideAck(base, d ? d.games : null);
   useEffect(() => {
     setAnyRunning(false);
     setCooldownUntil(null);
@@ -699,8 +703,10 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
   const handleSaved = useCallback(async () => {
     notifyDetectionChanged(base.split('/').at(-1)!);
     await reloadData();
+    // Card 586: ao salvar/alterar jogo detectado, a liberação do Detectar jogo reinicia (exige novo "Entendi").
+    if (!staff) acknowledge(false);
     onChange?.();
-  }, [base, reloadData, onChange]);
+  }, [base, staff, acknowledge, reloadData, onChange]);
   const gameCount = d?.games.length ?? 0;
   useEffect(() => {
     const el = listRef.current;
