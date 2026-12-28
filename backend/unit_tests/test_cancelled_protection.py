@@ -46,12 +46,14 @@ def setup(monkeypatch, standby_allowed=False, physical_busy=False):
     def tx():
         class Conn:
             def execute(self, sql, args):
+                if 'from preparation_cleanup_receipts' in sql:
+                    return SimpleNamespace(fetchone=lambda: None)
                 assert 'physical_console_ids' in sql
                 assert args == ('c1', 'c1', 'c1', 'c1')
                 return SimpleNamespace(fetchone=lambda: {'occupied': True} if physical_busy else None)
         yield Conn()
     monkeypatch.setattr(console_power, 'tx', tx)
-    monkeypatch.setattr(console_power, 'console_ref', lambda *a: SimpleNamespace(method='remote_play_native'))
+    monkeypatch.setattr(console_power, 'console_ref', lambda *a: SimpleNamespace(method='remote_play_native', settings={}))
     monkeypatch.setattr(console_power, 'should_standby', lambda *a: standby_allowed)
     monkeypatch.setattr(console_power, 'get_adapter', lambda *a: adapter)
     monkeypatch.setattr(console_power.agent_audit, 'record', lambda *a, **kw: None)

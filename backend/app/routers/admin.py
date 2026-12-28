@@ -2557,9 +2557,36 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTask
     return {'ok': True}
 
 
-class RescheduleIn(BaseModel):
-    start_at: datetime
+class PreparationCleanupResolutionIn(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
+    resolve_legacy_cleanup: StrictBool = False
+    resolve_unleased_cleanup: StrictBool = False
+
+
+@router.post('/reservations/{rid}/preparation-cleanup-resolution')
+def admin_resolve_preparation_cleanup(rid: uuid.UUID, body: PreparationCleanupResolutionIn,
+                                      p: Principal = Depends(ADMIN)):
+    """Registra resolução operacional sem remarcar ou alterar pagamentos."""
+    if not body.resolve_legacy_cleanup and not body.resolve_unleased_cleanup:
+        raise bad_request('cleanup_resolution_required', 'Informe o tipo de limpeza a resolver.')
+    with tx() as conn:
+        maintenance.lock(conn, shared=True)
+        hint = one(conn, 'select console_id from reservations where id=%s', (rid,))
+        if not hint:
+            raise not_found('Reserva não encontrada.')
+        conn.execute('select id from consoles where id=%s for update', (hint['console_id'],))
+        r = one(conn, 'select * from reservations where id=%s for update', (rid,))
+        if not r or r['console_id'] != hint['console_id']:
+            raise conflict('reservation_changed', 'Reserva alterada; tente novamente.')
+        if body.resolve_unleased_cleanup:
+            recovery.resolve_unleased_preparation(conn, r, body.reason, p.user_id)
+        if body.resolve_legacy_cleanup:
+            recovery.resolve_legacy_preparation(conn, r, body.reason, p.user_id)
+    return {'ok': True}
+
+
+class RescheduleIn(PreparationCleanupResolutionIn):
+    start_at: datetime
 
 
 @router.post('/reservations/{rid}/reschedule')
@@ -2571,6 +2598,11 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
         r = recovery.lock_reservation(conn, hint) if hint else None
         if not r or r['status'] not in ('confirmed', 'needs_resolution'):
             raise conflict('not_reschedulable', 'Reserva não pode ser remarcada neste estado.')
+        if body.resolve_unleased_cleanup:
+            recovery.resolve_unleased_preparation(conn, r, body.reason, p.user_id)
+        if body.resolve_legacy_cleanup:
+            recovery.resolve_legacy_preparation(conn, r, body.reason, p.user_id)
+        recovery.require_preparation_cleanup(conn, r)
         payment = recovery._paid(conn, r)
         payments.require_real_credit(conn, payment)
         if payment and one(conn, """select 1 from refunds where payment_id=%s

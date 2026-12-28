@@ -15,6 +15,7 @@ def test_waiting_reservation_recovers_detection_before_claim(monkeypatch):
 
     monkeypatch.setattr(preparation, 'tx', transaction)
     monkeypatch.setattr(operational_leases, 'recover_preparations', Mock())
+    monkeypatch.setattr(operational_leases, 'recover_unleased_preparations', Mock())
     events = []
     monkeypatch.setattr(operational_leases, 'recover_orphans',
                         lambda console_id, **kw: events.append((console_id, kw)))
@@ -25,6 +26,23 @@ def test_waiting_reservation_recovers_detection_before_claim(monkeypatch):
 
     monkeypatch.setattr(preparation, '_ensure_now', claim)
     assert preparation.ensure_now('reservation') == 'pending'
+
+
+def test_unleased_recovery_failure_does_not_skip_orphan_recovery(monkeypatch):
+    conn = Mock()
+    conn.execute.return_value.fetchone.return_value = {'console_id': 'console'}
+    @contextmanager
+    def transaction():
+        yield conn
+    monkeypatch.setattr(preparation, 'tx', transaction)
+    monkeypatch.setattr(operational_leases, 'recover_preparations', Mock())
+    monkeypatch.setattr(operational_leases, 'recover_unleased_preparations', Mock(side_effect=RuntimeError('offline')))
+    orphans = Mock()
+    monkeypatch.setattr(operational_leases, 'recover_orphans', orphans)
+    monkeypatch.setattr(preparation, '_ensure_now', lambda *_: 'pending')
+    assert preparation.ensure_now('reservation') == 'pending'
+    assert orphans.call_count == 2
+    orphans.assert_called_with('console', waiting_reservation_id='reservation')
 
 
 def test_timeout_explains_previous_operation_without_exposing_raw_details():

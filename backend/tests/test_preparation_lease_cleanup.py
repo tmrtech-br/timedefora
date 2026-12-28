@@ -30,11 +30,16 @@ def open_preparation(w, r, adapter, *, legacy=False):
     with tx() as conn:
         p = insert(conn, 'console_preparations', dict(reservation_id=r['id'], console_id=r['console_id'],
             created_at=timeutil.now(), attempt_until=timeutil.now()+timedelta(seconds=30), attempts=1))
+        if not legacy:
+            conn.execute('''insert into preparation_cleanup_receipts
+                (preparation_id,reservation_id,console_id,attempt) values (%s,%s,%s,1)''',
+                (p['id'],r['id'],r['console_id']))
         ref = console_ref(conn, r['console_id'])
     # Usa o transporte de status para evitar drivers; a associação é a mesma
     # que prepare_console persiste atomicamente antes do POST.
     if not legacy:
         ref.settings['_preparation_reservation_id'] = str(r['id'])
+        ref.settings['_preparation_attempt'] = 1
     # Establish ownership explicitly; status is now a read-only operation.
     leases.for_dispatch(ref, 'console/prepare')
     adapter.get_stream_status(ref, '')
@@ -58,6 +63,12 @@ def test_terminal_preparation_recovers_receipt_and_allows_next_attempt(diagnosti
         assert preparation.ensure_now(r['id']) == 'failed'
         with tx() as conn:
             assert conn.execute('select status from console_preparations where id=%s', (p['id'],)).fetchone()['status'] == 'failed'
+    if reason == 'legacy':
+        assert not leases.recover_preparations(r['console_id'])
+        with tx() as conn:
+            assert conn.execute('select released_at from operational_leases where generation=%s',
+                                (old['generation'],)).fetchone()['released_at'] is None
+        return
     assert leases.recover_preparations(r['console_id'])
     with tx() as conn:
         assert conn.execute('select released_at from operational_leases where generation=%s', (old['generation'],)).fetchone()['released_at']
@@ -156,6 +167,8 @@ def test_receipt_does_not_clear_a_later_claim_of_same_reservation(diagnostic_tra
     with tx() as conn:
         conn.execute('update console_preparations set attempts=attempts+1 where id=%s', (p['id'],))
     # Entre snapshot e recibo, outro claim pode ter incrementado attempts.
+    ref.settings['_preparation_cleanup'] = True
+    ref.settings['_preparation_cleanup_snapshot'] = {'reservation_id': str(r['id']), 'attempts': 1}
     adapter.stop_preparation(ref, str(r['id']), standby=False)
     with tx() as conn:
         row = conn.execute('select attempts,attempt_until from console_preparations where id=%s', (p['id'],)).fetchone()

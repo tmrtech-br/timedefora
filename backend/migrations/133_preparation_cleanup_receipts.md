@@ -1,0 +1,13 @@
+# Implantação do recibo de limpeza do preparo
+
+A implantação exige uma guarda externa que confirme zero sessões, zero reservas ativas e zero itens na fila. A aplicação da migração em produção depende do coordenador autorizado.
+
+A ordem prevista é aplicar a migração 133, atualizar a API e atualizar o ConsoleAgent. A API nova exige suporte do agente a `preparation_cleanup_receipt_v2` para confirmar a limpeza vinculada; enquanto o agente antigo permanecer ativo, concessões de preparo podem ficar pendentes e devem ser encaminhadas ao suporte. O agente novo mantém compatibilidade com a API antiga, que ainda não solicita o recibo vinculado. A ordem inversa das duas versões de software, agente antes da API, evita essa janela de incompatibilidade, mas também requer a guarda externa e a migração aplicada antes da API nova.
+
+Não se deve liberar uma concessão apenas por expiração, ausência de concessão registrada ou evento de solicitação. A remoção da tabela exige reverter primeiro o código que depende dela e tratar as limpezas pendentes.
+
+Para preparos reais enviados sem concessão, o protocolo anterior não produz recibo vinculado à tentativa: uma falha após o envio permanece bloqueada. Foi escolhida a ampliação do protocolo com recibo durável independente da concessão, sem mudar a semântica da configuração de exclusão central. A alternativa de exigir concessão em todos os preparos foi descartada porque alteraria o comportamento da configuração e exigiria agente compatível. Durante a janela com agente antigo, a ausência do recibo mantém a operação pendente e encaminhada ao suporte; não se deve interpretar ausência de concessão como prova de limpeza.
+
+O suporte pode registrar uma resolução administrativa explícita na remarcação usando `resolve_legacy_cleanup` para histórico anterior ao corte ou `resolve_unleased_cleanup` para tentativas sem concessão. O motivo identifica a verificação operacional feita pelo responsável; a decisão é auditada separadamente e não gera recibo do agente. A ação recusa preparação em andamento, sessão ativa e concessão aberta; tentativas com concessão continuam exigindo confirmação vinculada. A equipe deve confirmar que não há comando antigo ainda em trânsito antes de assumir manualmente a resolução.
+
+O agente novo registra a cerca da resolução manual sem convertê-la em recibo, impedindo que a mesma tentativa seja aceita novamente; a API registra a confirmação dessa cerca separadamente. O agente antigo não oferece essa cerca: nesse caso a verificação operacional do suporte é indispensável, inclusive quanto a mensagens antigas ainda em trânsito. Depois da atualização, a recuperação continua tentando confirmar a cerca sem alterar a evidência original.

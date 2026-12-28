@@ -6,6 +6,7 @@ Este módulo só fala o protocolo do agente; nenhuma biblioteca de terceiros
 """
 import math
 import logging
+from uuid import UUID
 from datetime import datetime, timezone
 
 import httpx
@@ -181,6 +182,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         return target
 
     def _call(self, ref: ConsoleRef, action: str, payload: dict | None = None, timeout: float | None = None) -> dict:
+        if action == 'console/prepare' and (ref.settings or {}).get('_preparation_attempt') is not None:
+            # A marca só vale enquanto esta chamada ainda não tentou o POST.
+            ref._preparation_unsubmitted = True
         self._check(ref)
         from ..services import operational_leases
         from ..core.errors import AppError
@@ -190,6 +194,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                          and action not in ('health', 'disconnect', 'stream/stop', 'input/revoke'))
         association = None
         cloud_binding = None
+        legacy_cleanup = False
+        sent_scope = None
         url = f"{ref.agent_endpoint.rstrip('/')}/v1/consoles/{ref.console_id}/{action}"
         try:
             if ps5_admission and action in operational_leases.PASSIVE_ACTIONS:
@@ -209,20 +215,22 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             diagnostic_cleanup = action == 'disconnect' and (payload or {}).get('diagnostic_only') is True
             idle_cleanup = action == 'disconnect' and (payload or {}).get('idle_only') is True
             preparation_cleanup = (ref.settings or {}).get('_preparation_cleanup') is True
+            unleased_cleanup = (ref.settings or {}).get('_preparation_unleased_cleanup') is True
+            unleased_prepare = action == 'console/prepare' and (ref.settings or {}).get('_preparation_attempt') is not None
             linked_recognition = ((payload or {}).get('game') or {}).get('row_name_verified') is True
             wants_cloud_binding = (
                 ref.platform_code == 'PS5'
                 and (ref.settings or {}).get('has_ps5_cloud_binding') is True
                 and action not in ('disconnect', 'stream/stop', 'input/revoke', 'preparation/status')
             )
-            if (ref.settings or {}).get('protected_identity') is True or guard or error_guard or needs_lease or ps5_admission or diagnostic_cleanup or idle_cleanup or preparation_cleanup or linked_recognition or wants_cloud_binding:
+            if (ref.settings or {}).get('protected_identity') is True or guard or error_guard or needs_lease or ps5_admission or diagnostic_cleanup or idle_cleanup or preparation_cleanup or unleased_cleanup or unleased_prepare or linked_recognition or wants_cloud_binding:
                 # Não enviar comandos a uma versão que ignore o campo novo.
                 probe = endpoint_http.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
                 try:
                     capabilities = probe.json().get('capabilities', [])
                     protected = (ref.settings or {}).get('protected_identity') is True or guard
-                    supported = (probe.status_code == 200 and isinstance(capabilities, list)
+                    supported_base = (probe.status_code == 200 and isinstance(capabilities, list)
                                  and (not (protected or error_guard) or 'strict_pairing_v1' in capabilities)
                                  and (not guard or 'screen_guard' in capabilities)
                                  and (not error_guard or 'console_error_guard' in capabilities)
@@ -232,10 +240,29 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                                  and (not preparation_cleanup or 'preparation_cleanup_v1' in capabilities)
                                  and (not linked_recognition or 'linked_game_recognition_v1' in capabilities)
                                  and (not needs_lease or operational_leases.CAPABILITY in capabilities))
+                    supported = (supported_base
+                                 and (not preparation_cleanup or 'preparation_cleanup_receipt_v2' in capabilities)
+                                 and (not unleased_cleanup or 'preparation_cleanup_unleased_v1' in capabilities))
                 except (ValueError, TypeError, AttributeError):
+                    supported_base = False
                     supported = False
                 if not supported:
-                    raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à proteção exigida de QA.')
+                    snapshot = (ref.settings or {}).get('_preparation_cleanup_snapshot')
+                    legacy_scoped_stop = (action == 'stream/stop' and isinstance(payload, dict)
+                        and payload.get('preparation_only') is True and not payload.get('session_id')
+                        and isinstance(snapshot, dict) and type(snapshot.get('attempts')) is int
+                        and snapshot['attempts'] > 0 and isinstance(snapshot.get('reservation_id'), str)
+                        and bool(snapshot['reservation_id'])
+                        and payload.get('reservation_id') == snapshot['reservation_id'])
+                    if ((preparation_cleanup or unleased_cleanup) and supported_base and legacy_scoped_stop
+                            and 'preparation_cleanup_v1' in capabilities):
+                        # O agente antigo respeita o escopo por reserva, mas não
+                        # fornece a prova necessária para liberar o bloqueio.
+                        legacy_cleanup = True
+                    elif preparation_cleanup or unleased_cleanup:
+                        raise AdapterError('not_implemented', 'ConsoleAgent sem recibo de limpeza compatível; procure o suporte.')
+                    else:
+                        raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à proteção exigida de QA.')
             try:
                 if ps5_admission:
                     from ..services.ps5_psn import association_for_dispatch
@@ -251,6 +278,10 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                         '/admin/consoles/{console_id}/launch-scripts/{game_id}/'+operation)
                 if grant is None:
                     grant = operational_leases.for_dispatch(ref, action)
+                if preparation_cleanup and not grant:
+                    raise AdapterError('operation_cleanup_pending', 'Aguarde a confirmação da limpeza da concessão operacional.')
+                if unleased_cleanup and grant:
+                    raise AdapterError('operation_cleanup_pending', 'Outra concessão está ativa neste console.')
                 if ps5_admission and not grant:
                     raise AdapterError('operation_lease_required', 'Concessão operacional PS5 obrigatória.')
             except AppError as exc:
@@ -273,6 +304,20 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 body['target'] = {**body['target'], 'ps5_cloud_binding': cloud_binding}
             if grant:
                 body['operational_lease'] = grant
+            elif action == 'console/prepare' and ref.settings.get('_preparation_attempt') is not None:
+                body['preparation_receipt_scope'] = {
+                    'console_id': ref.console_id, 'reservation_id': ref.settings.get('_preparation_reservation_id'),
+                    'attempt': ref.settings['_preparation_attempt']}
+            elif unleased_cleanup:
+                snapshot = ref.settings['_preparation_cleanup_snapshot']
+                body['preparation_receipt_scope'] = {
+                    'console_id': ref.console_id, 'reservation_id': snapshot['reservation_id'],
+                    'attempt': snapshot['attempts']}
+                if ref.settings.get('_preparation_unleased_manual') is True:
+                    body['preparation_manual_resolution'] = True
+            if action == 'console/prepare':
+                ref._preparation_unsubmitted = False
+                sent_scope = body.get('preparation_receipt_scope')
             r = endpoint_http.post(url, json=body,
                            headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=timeout or self.timeout)
         except httpx.TimeoutException:
@@ -285,6 +330,20 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             except ValueError:
                 body = {}
             msg = str(body.get('message') or body.get('detail') or f'ConsoleAgent respondeu {r.status_code}.')
+            if body.get('code') == 'preparation_cleanup_pending':
+                error = AdapterError('preparation_cleanup_pending', 'Limpeza anterior pendente; procure o suporte.')
+                scope = body.get('attempt_scope')
+                if (action == 'console/prepare' and isinstance(capabilities, list)
+                        and 'preparation_cleanup_unleased_v1' in capabilities
+                        and body.get('not_started') is True and isinstance(scope, dict)
+                        and isinstance(sent_scope, dict) and scope == sent_scope
+                        and type(scope.get('attempt')) is int):
+                    ref._preparation_unsubmitted = True
+                    try:
+                        error.blocking_reservation_id = str(UUID(body.get('blocking_reservation_id')))
+                    except (ValueError, TypeError, AttributeError):
+                        pass
+                raise error
             if r.status_code == 501 or body.get('code') == 'not_implemented':
                 raise AdapterError('not_implemented', msg)
             if body.get('code') in ('input_revoked', 'blocked_command', 'invalid_command', 'invalid_offer'):
@@ -292,18 +351,40 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             if r.status_code == 401 or body.get('code') == 'unauthorized':
                 raise AdapterError('agent_error', 'ConsoleAgent recusou a credencial (token API→agente). Rotacione os tokens e atualize o agente.')
             raise AdapterError('agent_error', msg)
+        if legacy_cleanup:
+            raise AdapterError('not_implemented', 'Stop enviado sem recibo compatível; limpeza pendente. Procure o suporte.')
         result = r.json()
         # Consumir recibo privado; não repassar concessões ao navegador/logs.
         receipt = (result.get('data') or {}).pop('operational_cleanup', None)
+        unleased_receipt = (result.get('data') or {}).pop('preparation_cleanup', None)
+        manual_ack = (result.get('data') or {}).pop('preparation_manual_resolution', None)
+        if unleased_cleanup:
+            snapshot = ref.settings['_preparation_cleanup_snapshot']
+            expected_scope = {'console_id': ref.console_id, 'reservation_id': snapshot['reservation_id'],
+                              'attempt': snapshot['attempts']}
+            manual_valid = (ref.settings.get('_preparation_unleased_manual') is True and isinstance(manual_ack, dict)
+                            and type(manual_ack.get('attempt')) is int and manual_ack == expected_scope)
+            receipt_valid = (isinstance(unleased_receipt, dict) and type(unleased_receipt.get('attempt')) is int
+                             and unleased_receipt == expected_scope)
+            if result.get('ok') is not True or result.get('simulated') is not False or not (manual_valid or receipt_valid):
+                raise AdapterError('operation_cleanup_pending', 'Aguarde a confirmação da limpeza do preparo.')
+            ref._preparation_unleased_confirmed = receipt_valid
+            ref._preparation_unleased_manual_confirmed = manual_valid
         if grant and action in operational_leases.CLEANUP_ACTIONS and result.get('ok') is True:
             confirmed = (isinstance(receipt, dict) and receipt.get('generation') == grant['generation']
                          and receipt.get('binding') == grant['binding'])
             snapshot = (ref.settings or {}).get('_preparation_cleanup_snapshot')
+            if preparation_cleanup:
+                scope = receipt.get('preparation') if isinstance(receipt, dict) else None
+                confirmed = (confirmed and result.get('simulated') is False and isinstance(snapshot, dict)
+                    and type(receipt.get('generation')) is int and isinstance(scope, dict)
+                    and type(scope.get('attempt')) is int and scope == {
+                        'reservation_id': snapshot.get('reservation_id'), 'attempt': snapshot.get('attempts')})
             released = operational_leases.release(grant, confirmed=confirmed,
                 **({'preparation': snapshot} if snapshot else {}))
             if released:
                 ref.settings.pop('central_exclusion_generation', None)
-            if not confirmed:
+            if not confirmed or (preparation_cleanup and not released):
                 raise AdapterError('operation_cleanup_pending', 'Aguarde a confirmação da limpeza da concessão operacional.')
         return result
 
@@ -341,8 +422,10 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         return self._res(self._call(ref, 'stream/stop', {'session_id': session_id, 'standby': bool(standby), 'keep_connected': keep_connected},
                                     timeout=15.0 if standby else None))
     def stop_preparation(self, ref, reservation_id='', *, standby=True):
+        snapshot = (ref.settings or {}).get('_preparation_cleanup_snapshot')
+        scope = {'preparation_attempt': snapshot['attempts']} if snapshot else {}
         return self._res(self._call(ref, 'stream/stop', {'session_id': '', 'standby': bool(standby),
-                              'preparation_only': True, 'reservation_id': str(reservation_id or '')}, timeout=15.0))
+                              'preparation_only': True, 'reservation_id': str(reservation_id or ''), **scope}, timeout=15.0))
 
     @staticmethod
     def _video_60fps(ref):
@@ -413,8 +496,12 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         key = '_preparation_reservation_id'
         missing = object()
         previous = ref.settings.get(key, missing)
+        attempt_key = '_preparation_attempt'
+        previous_attempt = ref.settings.get(attempt_key, missing)
         if game.get('reservation_id'):
             ref.settings[key] = str(game['reservation_id'])
+        if game.get('_preparation_attempt') is not None:
+            ref.settings[attempt_key] = game['_preparation_attempt']
         try:
             res = self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
                                                                'settings': ref.settings}))
@@ -434,6 +521,10 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 ref.settings.pop(key, None)
             else:
                 ref.settings[key] = previous
+            if previous_attempt is missing:
+                ref.settings.pop(attempt_key, None)
+            else:
+                ref.settings[attempt_key] = previous_attempt
 
     # Roteiros de abertura (painel): testar no console, acompanhar e capturar a tela para montar o roteiro.
     def script_test(self, ref, game):

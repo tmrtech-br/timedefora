@@ -203,6 +203,111 @@ def _falhou(world, freeze, user):
     return api, rid
 
 
+def test_admin_reschedule_preserves_attempt_evidence(world, freeze):
+    from conftest import admin_api
+    _, rid = _falhou(world, freeze, 'admin_recibo')
+    with tx() as conn:
+        prep = one(conn, 'select id from console_preparations where reservation_id=%s', (rid,))
+        evidence = conn.execute('select attempt,not_dispatched_at from preparation_cleanup_receipts '
+                                'where preparation_id=%s order by attempt', (prep['id'],)).fetchall()
+        assert evidence and all(row['not_dispatched_at'] for row in evidence)
+    admin, _ = admin_api()
+    result = admin.post(f'/admin/reservations/{rid}/reschedule', json={
+        'start_at': at(2, 9).isoformat(), 'reason': 'Remarcação administrativa de teste'})
+    assert result.status_code == 200, result.text
+    with tx() as conn:
+        assert conn.execute('select attempt,not_dispatched_at from preparation_cleanup_receipts '
+                            'where preparation_id=%s order by attempt', (prep['id'],)).fetchall() == evidence
+        assert one(conn, "select 1 from audit_logs where action='reservation.rescheduled' and record_id=%s", (rid,))
+
+
+@pytest.mark.parametrize('prep_status', ['ready', 'pending'])
+def test_admin_reschedules_confirmed_safe_preparation_without_session(world, freeze, prep_status):
+    from conftest import admin_api
+    _, rid = _falhou(world, freeze, 'admin_confirmada_' + prep_status)
+    with tx() as conn:
+        conn.execute("update reservations set status='confirmed' where id=%s", (rid,))
+        conn.execute('update console_preparations set status=%s,attempt_until=null where reservation_id=%s',
+                     (prep_status, rid))
+        assert not one(conn, 'select 1 from game_sessions where reservation_id=%s', (rid,))
+    admin, _ = admin_api()
+    result = admin.post(f'/admin/reservations/{rid}/reschedule', json={
+        'start_at': at(2, 9).isoformat(), 'reason': 'Remarcação administrativa segura'})
+    assert result.status_code == 200, result.text
+
+
+def test_admin_can_resolve_ambiguous_legacy_with_audit(world, freeze):
+    from conftest import admin_api
+    _, rid = _falhou(world, freeze, 'admin_legado')
+    with tx() as conn:
+        prep = one(conn, 'select id,attempts from console_preparations where reservation_id=%s', (rid,))
+        conn.execute('''insert into preparation_cleanup_cutovers(preparation_id,required_from)
+                        select id,attempts+1 from console_preparations where id=%s''', (prep['id'],))
+        prior = conn.execute('select attempt,not_dispatched_at from preparation_cleanup_receipts '
+                             'where preparation_id=%s order by attempt', (prep['id'],)).fetchall()
+    admin, _ = admin_api()
+    result = admin.post(f'/admin/reservations/{rid}/reschedule', json={
+        'start_at': at(2, 9).isoformat(), 'reason': 'Verificação operacional concluída',
+        'resolve_legacy_cleanup': True})
+    assert result.status_code == 200, result.text
+    with tx() as conn:
+        resolution = one(conn, 'select * from preparation_legacy_resolutions where preparation_id=%s', (prep['id'],))
+        assert resolution and resolution['reason'] == 'Verificação operacional concluída'
+        assert one(conn, "select 1 from audit_logs where action='admin.preparation_legacy_cleanup_resolved' and record_id=%s",
+                   (str(prep['id']),))
+        assert conn.execute('select attempt,not_dispatched_at from preparation_cleanup_receipts '
+                            'where preparation_id=%s order by attempt', (prep['id'],)).fetchall() == prior
+
+
+def test_admin_explicitly_resolves_unleased_attempt_without_inventing_receipt(world, freeze):
+    from conftest import admin_api
+    _, rid = _falhou(world, freeze, 'admin_sem_concessao')
+    with tx() as conn:
+        prep = one(conn, 'select id from console_preparations where reservation_id=%s', (rid,))
+        conn.execute('update preparation_cleanup_receipts set not_dispatched_at=null where preparation_id=%s', (prep['id'],))
+    admin, _ = admin_api()
+    result = admin.post(f'/admin/reservations/{rid}/reschedule', json={
+        'start_at': at(2, 9).isoformat(), 'reason': 'Verificação operacional concluída',
+        'resolve_unleased_cleanup': True})
+    assert result.status_code == 200, result.text
+    with tx() as conn:
+        assert one(conn, 'select 1 from preparation_unleased_resolutions where preparation_id=%s', (prep['id'],))
+        assert one(conn, "select 1 from audit_logs where action='admin.preparation_unleased_cleanup_resolved' and record_id=%s",
+                   (str(prep['id']),))
+        assert not one(conn, '''select 1 from preparation_cleanup_receipts where preparation_id=%s
+                                and (confirmed_at is not null or unleased_confirmed_at is not null)''', (prep['id'],))
+
+
+def test_client_cannot_use_admin_manual_cleanup_resolution(world, freeze):
+    api, rid = _falhou(world, freeze, 'sem_permissao_limpeza')
+    response = api.post(f'/admin/reservations/{rid}/reschedule', json={
+        'start_at': at(2, 9).isoformat(), 'reason': 'Verificação operacional concluída',
+        'resolve_unleased_cleanup': True})
+    assert response.status_code == 403
+    with tx() as conn:
+        assert not one(conn, 'select 1 from preparation_unleased_resolutions where reservation_id=%s', (rid,))
+
+
+@pytest.mark.parametrize('terminal_status', ['completed', 'cancelled', 'expired', 'refunded', 'no_show'])
+def test_legacy_terminal_history_does_not_block_next_preparation(world, freeze, terminal_status):
+    _, rid = _falhou(world, freeze, 'historico_terminal')
+    with tx() as conn:
+        prep = one(conn, 'select id from console_preparations where reservation_id=%s', (rid,))
+        conn.execute('delete from preparation_cleanup_receipts where preparation_id=%s', (prep['id'],))
+        conn.execute('''insert into preparation_cleanup_cutovers(preparation_id,required_from)
+                        select id,attempts+1 from console_preparations where id=%s''', (prep['id'],))
+        conn.execute('update reservations set status=%s where id=%s', (terminal_status, rid))
+    api = login(make_user('apos_historico'))
+    booking = reserve(api, world, 10, 'scheduled', at(2, 9))
+    assert booking.status_code == 201, booking.text
+    successor = booking.json()['id']
+    assert pay(api, successor).status_code == 200
+    freeze(at(2, 9))
+    assert preparation.ensure_now(successor) == 'ready'
+    with tx() as conn:
+        assert one(conn, 'select attempts from console_preparations where reservation_id=%s', (successor,))['attempts'] > 0
+
+
 def test_remarcar_no_proximo_horario_sem_custo(world, freeze, monkeypatch):
     api, rid = _falhou(world, freeze, 'rec_remarca')
     from test_energia_console import _calls

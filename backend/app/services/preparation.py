@@ -180,15 +180,36 @@ def _alert_cleanup_blocked(conn, session_id, console_code: str, detail: str) -> 
         dedupe=f"cleanup_blocked:{session_id}", link='/admin/sessoes')
 
 
-def _record_cleanup_blocked(conn, r: dict, p: dict, n) -> None:
+def _record_cleanup_blocked(conn, r: dict, p: dict, n, *, receipt_block=False) -> None:
     stuck = conn.execute("""select id from game_sessions where console_id in (select public.physical_console_ids(%s))
                             and agent_cleanup_pending and ended_at<=%s order by ended_at limit 1""",
                          (r['console_id'], n - CLEANUP_ALERT_AFTER)).fetchone()
-    if not stuck or p['status'] != 'pending':
+    if p['status'] != 'pending' or (not stuck and not receipt_block):
         return
     conn.execute('update console_preparations set last_message=%s where id=%s', (CLEANUP_BLOCKED, p['id']))
     console = conn.execute('select code from consoles where id=%s', (r['console_id'],)).fetchone()
-    _alert_cleanup_blocked(conn, stuck['id'], console['code'], f"Reserva {r['code']} aguardando. {CLEANUP_BLOCKED}")
+    alert_key = stuck['id'] if stuck else f"preparation:{p['id']}"
+    _alert_cleanup_blocked(conn, alert_key, console['code'], f"Reserva {r['code']} aguardando. {CLEANUP_BLOCKED}")
+
+
+def _record_agent_preparation_blocked(conn, r: dict, p: dict, error: AdapterError) -> None:
+    """Alerta a reserva que precisa de suporte, sem confiar só na resposta do agente."""
+    blocker = getattr(error, 'blocking_reservation_id', None)
+    if not blocker:
+        return
+    old = conn.execute('''select prior.code, old.id, c.code console_code
+        from console_preparations old join reservations prior on prior.id=old.reservation_id
+        join consoles c on c.id=old.console_id
+        where prior.id=%s and old.id<>%s
+          and old.console_id in (select public.physical_console_ids(%s))
+          and exists (select 1 from preparation_cleanup_receipts receipt
+              where receipt.preparation_id=old.id and receipt.reservation_id=prior.id
+                and receipt.console_id=old.console_id and receipt.generation is null
+                and receipt.not_dispatched_at is null and receipt.unleased_confirmed_at is null)
+        limit 1''', (blocker, p['id'], r['console_id'])).fetchone()
+    if old:
+        _alert_cleanup_blocked(conn, f"preparation:{old['id']}", old['console_code'],
+            f"Reserva anterior {old['code']} requer resolução de suporte; reserva {r['code']} aguardando.")
 
 
 def _timeout_message(p: dict) -> str:
@@ -227,11 +248,18 @@ def _row(conn, r, n) -> dict:
     if p:
         return p
     # created_at pelo relógio do servidor da aplicação: marca quando a preparação começou (ver _start_clock).
-    conn.execute('''insert into console_preparations(reservation_id, console_id, created_at) values (%s,%s,%s)
-                    on conflict (reservation_id) do nothing''', (r['id'], r['console_id'], n))
+    conn.execute('''insert into console_preparations(reservation_id, console_id, created_at, attempts)
+                    select %s,%s,%s,coalesce(max(attempt),0) from preparation_cleanup_receipts
+                    where reservation_id=%s on conflict (reservation_id) do nothing''',
+                 (r['id'], r['console_id'], n, r['id']))
     log.info('preparo criado: reserva %s console %s (início %s, agora %s)', r['code'], r['console_id'],
              r['starts_at'].isoformat(), n.isoformat())
-    return conn.execute('select * from console_preparations where reservation_id=%s for update', (r['id'],)).fetchone()
+    p = conn.execute('select * from console_preparations where reservation_id=%s for update', (r['id'],)).fetchone()
+    if p['attempts']:
+        conn.execute('''insert into preparation_cleanup_cutovers(preparation_id,required_from,is_legacy)
+                        values (%s,%s,false) on conflict (preparation_id) do nothing''',
+                     (p['id'], p['attempts'] + 1))
+    return p
 
 
 def _console_busy(conn, r) -> bool:
@@ -301,6 +329,31 @@ def _claim(conn, reservation_id, n):
     if _console_busy(conn, r):
         log.info('preparo aguardando: reserva %s, console ocupado por outra sessão', r['code'])
         return 'pending'
+    # O fence HTTP expira; um preparo antigo sem recibo continua ocupando o
+    # aparelho físico, inclusive quando não chegou a receber concessão.
+    if conn.execute('''select 1 from console_preparations old
+        join reservations prior on prior.id=old.reservation_id
+        left join preparation_cleanup_cutovers cut on cut.preparation_id=old.id
+        where old.console_id in (select public.physical_console_ids(%s))
+          and old.id<>%s and old.attempts>0
+          and (old.status='failed' or prior.status not in ('confirmed','active'))
+          and not (old.status='ready' and exists (
+              select 1 from game_sessions s where s.reservation_id=old.reservation_id))
+          and ((cut.is_legacy is true and prior.status not in ('completed','cancelled','expired','refunded','no_show')
+                and not exists (select 1 from preparation_legacy_resolutions lr
+                    where lr.preparation_id=old.id and lr.reservation_id=old.reservation_id
+                      and lr.console_id=old.console_id))
+            or (select count(*) from preparation_cleanup_receipts c
+               where c.preparation_id=old.id and c.reservation_id=old.reservation_id
+                 and c.console_id=old.console_id and c.attempt between coalesce(cut.required_from,1) and old.attempts
+                 and (c.confirmed_at is not null or c.not_dispatched_at is not null or c.unleased_confirmed_at is not null
+                      or exists (select 1 from preparation_unleased_resolutions ur
+                          where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt
+                            and ur.reservation_id=c.reservation_id and ur.console_id=c.console_id)))
+                    <> greatest(0, old.attempts-coalesce(cut.required_from,1)+1)) limit 1''',
+        (r['console_id'], p['id'])).fetchone():
+        _record_cleanup_blocked(conn, r, p, n, receipt_block=True)
+        return 'pending'
     # Old failed attempts must also stop blocking SQL guards and other readers.
     # Cloud suspension is persisted in the same field and must survive failure.
     conn.execute('''update console_preparations set attempt_until=null
@@ -350,6 +403,11 @@ def _claim(conn, reservation_id, n):
             attempt_until=clock_timestamp() + make_interval(secs=>%s)
         where id=%s returning attempts
     """, (CLOUD_PAUSED + '%', CLEANUP_BLOCKED, attempt_seconds, p['id'])).fetchone()['attempts']
+    conn.execute('''insert into preparation_cleanup_receipts
+        (preparation_id,reservation_id,console_id,attempt,dispatch_agent_id)
+        values (%s,%s,%s,%s,(select agent_id from console_connection_configs where console_id=%s))''',
+        (p['id'], r['id'], r['console_id'], attempt, r['console_id']))
+    payload['_preparation_attempt'] = attempt
     if attempt == 1:
         agent_audit.record(conn, 'agent.prepare.requested', 'console_preparations', p['id'],
                            console_id=r['console_id'], slug=game.get('slug'), reservation_id=r['id'], once=True)
@@ -402,6 +460,8 @@ def _finish(conn, r, p, adapter, res, error, n):
             msg, permanent = 'O agente respondeu de forma SIMULADA; um console real não pode ser liberado assim.', True
     else:
         msg, permanent = error.message, error.code in PERMANENT
+        if error.code == 'preparation_cleanup_pending':
+            _record_agent_preparation_blocked(conn, r, p, error)
     timed_out = n >= limit
     blocked = data.get('cloud_blocked_until')
     if (data.get('cloud_launch') and type(blocked) in (int, float) and math.isfinite(blocked)):
@@ -462,14 +522,16 @@ def ensure_now(reservation_id) -> str:
         return 'failed'
 
     def recover():
-        try:
-            operational_leases.recover_preparations(hint['console_id'])
-            # Só a detecção expirada anterior ao pagamento pode ser recuperada
-            # apesar desta reserva aguardando. idle_only nunca cancela job ativo;
-            # a liberação continua exigindo recibo da geração exata do agente.
-            operational_leases.recover_orphans(hint['console_id'], waiting_reservation_id=reservation_id)
-        except Exception:
-            log.exception('Falha ao recuperar limpeza de preparo')
+        # Cada recuperação é independente: falha em uma não deve impedir as demais.
+        for fn, kwargs in (
+            (operational_leases.recover_preparations, {}),
+            (operational_leases.recover_unleased_preparations, {}),
+            (operational_leases.recover_orphans, {'waiting_reservation_id': reservation_id}),
+        ):
+            try:
+                fn(hint['console_id'], **kwargs)
+            except Exception:
+                log.warning('Falha isolada ao recuperar limpeza de preparo.')
 
     recover()
     state = None
@@ -518,6 +580,17 @@ def _execute_attempt(reservation_id, original, adapter, ref, payload, attempt):
         profile_guard.require_prepared(adapter, ref, res)
     except AdapterError as exc:
         error = exc
+
+    # Só uma prova local explícita de que o POST não foi tentado permite
+    # dispensar o recibo. Timeout durante/depois do POST permanece pendente.
+    if (getattr(adapter, 'simulated', False) is True or
+            getattr(ref, '_preparation_unsubmitted', False) is True):
+        with tx() as conn:
+            conn.execute('''update preparation_cleanup_receipts set not_dispatched_at=clock_timestamp()
+                where preparation_id=%s and attempt=%s and generation is null and confirmed_at is null
+                  and unleased_confirmed_at is null''', attempt)
+    if hasattr(ref, '_preparation_unsubmitted'):
+        del ref._preparation_unsubmitted
 
     retry_until = time.monotonic() + 5
     while time.monotonic() < retry_until:
