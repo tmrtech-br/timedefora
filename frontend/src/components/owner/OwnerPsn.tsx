@@ -62,7 +62,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
     <BusyOverlay active={connecting} level={3} title="Salvando conexão" message="Salvando a conexão do console…" stalledHref={null} stalledMessage="O pedido continua em andamento. Recarregue a página e confira antes de tentar de novo." />
     <div className="card stack">
       <div className="spread"><h2 style={{ margin: 0 }}>Contas PSN</h2>
-        <NewRecord title="Nova conta PSN" intro={(accept, cancel) => <PsnSecondaryAccountNotice onAccept={accept} onClose={cancel} />}>{(close) => <form className="stack" onSubmit={(e) => {
+        <NewRecord title="Nova conta PSN" primary intro={(accept, cancel) => <PsnSecondaryAccountNotice onAccept={accept} onClose={cancel} />}>{(close) => <form className="stack" onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
             const consoleId = wizard ? selected : psnConsole;
