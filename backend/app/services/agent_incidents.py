@@ -3,6 +3,7 @@
 Regras de segurança:
 - Nunca apaga histórico: sempre atualiza `resolved_at`, `compensation` e `compensation_notes` e registra `incident.resolved` em `audit_logs`.
 - Nunca fecha automaticamente incidentes vinculados a uma reserva (`reservation_id IS NOT NULL`), pois exigem decisão humana de compensação/repasse/comissão.
+- Nunca fecha automaticamente incidentes abertos manualmente pela equipe (`created_by IS NOT NULL`).
 - Nunca fecha incidentes de outros tipos (`console_failure`, `stream_failure`, `platform_delay`, `other`).
 - Usa `ORDER BY i.id FOR UPDATE OF i SKIP LOCKED` para ser idempotente e seguro sob concorrência sem bloquear o heartbeat nem disputas manuais.
 """
@@ -50,6 +51,7 @@ def close_for_agent(
             where i.kind = 'agent_offline'
               and i.resolved_at is null
               and i.reservation_id is null
+              and i.created_by is null
               and c.deleted_at is null
               and coalesce(cfg.agent_id, c.agent_id) = %s
             order by i.id
@@ -110,6 +112,7 @@ def close_for_consoles(
             where i.kind = 'agent_offline'
               and i.resolved_at is null
               and i.reservation_id is null
+              and i.created_by is null
               and i.console_id = any(%s)
             order by i.id
             for update of i skip locked
@@ -163,6 +166,8 @@ def classify_open_agent_offline_incident(
         return False, 'already_resolved', 'Incidente já está resolvido.'
     if row.get('reservation_id') is not None:
         return False, 'reservation_linked', 'Incidente vinculado a reserva exige decisão manual.'
+    if row.get('created_by') is not None:
+        return False, 'manual_incident', 'Incidente aberto manualmente pela equipe exige encerramento manual.'
     if row.get('console_id') is None or row.get('console_exists') is False:
         return False, 'no_console', 'Incidente sem console associado.'
 
@@ -220,7 +225,7 @@ def close_stale_agent_offline_incidents(
     rows = all_(
         conn,
         f"""
-        select i.id, i.console_id, i.reservation_id, i.kind, i.description, i.started_at, i.resolved_at,
+        select i.id, i.console_id, i.reservation_id, i.created_by, i.kind, i.description, i.started_at, i.resolved_at,
                i.compensation, i.compensation_notes,
                (c.id is not null) as console_exists,
                c.code as console_code,
@@ -286,6 +291,8 @@ def close_stale_agent_offline_incidents(
                     end
                 where id = %s
                   and resolved_at is null
+                  and created_by is null
+                  and reservation_id is null
                 returning id, compensation, resolved_at, compensation_notes
                 """,
                 (resolved_at, note, note, row['id']),

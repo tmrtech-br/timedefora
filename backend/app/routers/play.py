@@ -1548,6 +1548,7 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
                                          where i.kind = 'agent_offline'
                                            and i.resolved_at is null
                                            and i.reservation_id is null
+                                           and i.created_by is null
                                            and c.deleted_at is null
                                            and coalesce(cfg.agent_id, c.agent_id) = console_agents.id
                                      ) as has_open_agent_offline""",

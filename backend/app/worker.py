@@ -223,6 +223,7 @@ def _console_health(conn, n) -> None:
                                         and i.kind = 'agent_offline'
                                         and i.resolved_at is null
                                         and i.reservation_id is null
+                                        and i.created_by is null
                                   ) as has_open_agent_offline
                            from consoles c join console_connection_configs cfg on cfg.console_id=c.id
                            left join console_agents ag on ag.id=cfg.agent_id
