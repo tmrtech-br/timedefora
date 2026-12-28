@@ -22,9 +22,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       const s = await get<{ authenticated: boolean; user?: Me }>('/me/session');
-      setMe(s.authenticated && s.user ? s.user : null);
+      if (s.authenticated && s.user) {
+        setMe(s.user);
+      } else {
+        setMe(null);
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('timedefora:auth-logout'));
+      }
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) setMe(null);
+      if (e instanceof ApiError && e.status === 401) {
+        setMe(null);
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('timedefora:auth-logout'));
+      }
     } finally {
       setLoading(false);
     }
@@ -32,6 +40,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     try { await post('/auth/logout'); } catch { /* sessão já encerrada */ }
     setMe(null);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('timedefora:auth-logout'));
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {

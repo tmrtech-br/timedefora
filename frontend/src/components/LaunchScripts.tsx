@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Camera, CircleHelp, CheckCircle2, FlaskConical, Gamepad2, Lock, Plus, Save, Trash2, UserRound, Wand2, X } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, ModalShell, StatusPill } from '@/components/ui';
-import ConsoleStateGuide, { detectGuideSignature, useDetectGuideAck } from '@/components/owner/ConsoleStateGuide';
+import ConsoleStateGuide, { useDetectGuideAck } from '@/components/owner/ConsoleStateGuide';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { del, get, patch, post, put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
@@ -667,8 +667,7 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
   const d = data.data;
   const game = d?.games.find((g) => g.game_id === editing);
   const staff = base.startsWith('/admin');
-  const guideSignature = d ? detectGuideSignature(d.games) : null;
-  const [understood, acknowledge] = useDetectGuideAck(base, guideSignature);
+  const [understood, acknowledge] = useDetectGuideAck(base, d ? d.games : null);
   useEffect(() => {
     setAnyRunning(false);
     setCooldownUntil(null);
