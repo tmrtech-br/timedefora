@@ -25,7 +25,7 @@ from ..core.errors import AppError, bad_request, conflict, forbidden, not_found,
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
 from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money, scrub_support_money
 from ..core.permissions import money_visible as _money_visible, owner_match_visible as _owner_match_visible
-from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
+from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback, multiplayer
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
 from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
@@ -3784,7 +3784,9 @@ def get_all_settings(p: Principal = Depends(ADMIN)):
         unlinked = psapp_flow.unlinked_ps5_count(conn)
         doomed = psapp_flow.unlinked_ps5_reservations(conn)
         spectator = spectator_metrics(conn)
-    hidden = set() if _money_visible(p) else MONEY_SETTINGS  # só as chaves: mascarar texto seria gravado de volta
+    hidden = set() if _money_visible(p) else set(MONEY_SETTINGS)  # só as chaves: mascarar texto seria gravado de volta
+    if not p.has('superadmin'):
+        hidden.update(('multiplayer_enabled', 'multiplayer_test_users'))
     return {'values': {k: v for k, v in current.items() if k not in hidden},
             'defaults': {k: v for k, v in DEFAULTS.items() if k not in hidden}, 'critical': sorted(CRITICAL_SETTINGS),
             'spectator': spectator, 'psapp_unlinked_ps5': unlinked,
@@ -3804,6 +3806,20 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         raise not_found('Configuração desconhecida.')
     if key in MONEY_SETTINGS:
         _require_money(p)
+    if key in ('multiplayer_enabled', 'multiplayer_test_users'):
+        if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin') or not p.mfa_enabled or not p.mfa_verified:
+            raise forbidden('Somente superadministrador com MFA confirmado pode alterar esta configuração.')
+        if len(body.reason.strip()) < 5:
+            raise unprocessable('validation_error', 'Informe um motivo com pelo menos 5 caracteres.')
+        if key == 'multiplayer_test_users':
+            if not isinstance(body.value, list) or len(body.value) > 2 or any(not isinstance(v, str) for v in body.value):
+                raise unprocessable('validation_error', 'Informe até dois usuários.')
+            try:
+                body.value = [str(uuid.UUID(v)) for v in body.value]
+            except ValueError:
+                raise unprocessable('validation_error', 'Identificador de usuário inválido.') from None
+            if len(set(body.value)) != len(body.value):
+                raise unprocessable('validation_error', 'Informe usuários diferentes.')
     if key == 'payments_real_since':
         raise forbidden('A data de corte é definida automaticamente.')
     if key == 'payments_live':
@@ -3899,6 +3915,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         if type(body.value) is not int or not 0 <= body.value <= 10000:
             raise unprocessable('validation_error', 'Parcela do proprietário: use de 0 a 10000 pontos-base.')
     with tx() as conn:
+        if key in ('multiplayer_enabled', 'multiplayer_test_users'):
+            conn.execute("select pg_advisory_xact_lock(hashtext('mel0049-access'))")
         from ..services import owner_terms
         owner_terms.lock(conn, exclusive=True)
         if key == 'payments_live':
@@ -4219,6 +4237,7 @@ def _notify_owner_review(conn, cid, approved: bool, notes: str) -> None:
 
 
 @router.post('/owner-reviews/{cid}/approve')
+@multiplayer.translate_conflicts
 def approve_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = Depends(SUPER)):
     from .owner import _checklist, apply_hours
 
@@ -4232,6 +4251,10 @@ def approve_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = De
                 raise not_found()
             if c['owner_review_status'] != 'submitted':
                 raise conflict('not_submitted', 'O proprietário ainda não enviou este console para análise.')
+            if c['multiplayer_sale_enabled']:
+                multiplayer.validate_guest(conn, cid, c['guest_psn_account_id'], agent_id=body.agent_id or c['owner_onboarding_agent_id'] or c['cfg_agent'])
+            if one(conn, 'select 1 from console_game_multiplayer where console_id=%s and decision is null', (cid,)):
+                raise conflict('multiplayer_game_pending', 'Decida os pedidos multiplayer antes da aprovação.')
             missing = _checklist(conn, cid, require_psn_login=False)
             if missing:
                 raise conflict('incomplete', 'O cadastro ainda tem pendências. ' + ' '.join(missing))
@@ -4502,3 +4525,88 @@ def download_diagnostics(hours: int = Query(24, ge=1, le=72), p: Principal = Dep
 # ================================================================== simulador de pagamentos
 from . import payment_lab  # noqa: E402,F401  (registra as rotas /admin/payment-lab no router acima)
 from . import streamers as streamer_routes  # noqa: E402,F401  (card 499: rotas /admin/streamers)
+
+
+class MultiplayerDecisionIn(BaseModel):
+    approved: StrictBool
+    notes: str = Field(default='', max_length=1000)
+
+
+@router.put('/owner-reviews/{cid}/games/{game_id}/multiplayer')
+@multiplayer.translate_conflicts
+def decide_multiplayer_game(cid: uuid.UUID, game_id: uuid.UUID, body: MultiplayerDecisionIn, p: Principal = Depends(SUPER)):
+    if not body.approved and len(body.notes.strip()) < 5:
+        raise unprocessable('reason_required', 'Informe o motivo da recusa.')
+    with tx(p.user_id) as conn:
+        console = one(conn, 'select owner_review_status from consoles where id=%s for update', (cid,))
+        if not console or console['owner_review_status'] != 'submitted':
+            raise conflict('not_submitted', 'O console precisa estar em análise.')
+        row = one(conn, """update console_game_multiplayer set decision=%s, decided_by=%s,
+            decided_at=now(), notes=%s where console_id=%s and game_id=%s and decision is null returning console_id""",
+            ('approved' if body.approved else 'rejected', p.user_id, body.notes.strip(), cid, game_id))
+        if not row:
+            raise not_found()
+        audit_event(conn, 'admin.multiplayer_game_decided', 'consoles', cid, reason=body.notes.strip())
+    return {'ok': True}
+
+
+@router.get('/owner-reviews/{cid}/multiplayer')
+def review_multiplayer(cid: uuid.UUID, p: Principal = Depends(SUPER)):
+    with tx() as conn:
+        if not one(conn, 'select 1 from consoles where id=%s and deleted_at is null', (cid,)):
+            raise not_found()
+        rows = all_(conn, """select m.game_id, g.title, m.decision, m.notes, m.requested_at, m.decided_at
+                         from console_game_multiplayer m join games g on g.id=m.game_id where m.console_id=%s""", (cid,))
+    return jsonable(rows)
+
+
+class AdminMultiplayerIn(BaseModel):
+    enabled: StrictBool
+    guest_psn_account_id: uuid.UUID | None = None
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.put('/consoles/{cid}/multiplayer')
+@multiplayer.translate_conflicts
+def admin_configure_multiplayer(cid: uuid.UUID, body: AdminMultiplayerIn, p: Principal = Depends(SUPER)):
+    with tx(p.user_id) as conn:
+        conn.execute("select pg_advisory_xact_lock(hashtext('mel0049-multiplayer'))")
+        c = one(conn, 'select * from consoles where id=%s and deleted_at is null for update', (cid,))
+        if not c:
+            raise not_found()
+        if c['owner_user_id'] is not None:
+            multiplayer.require_access(conn, c['owner_user_id'])
+        elif not multiplayer.allowed(conn, p.user_id):
+            raise not_found()
+        if body.enabled:
+            if not body.guest_psn_account_id:
+                raise unprocessable('multiplayer_guest_required', 'Selecione a conta B.')
+            multiplayer.validate_guest(conn, cid, body.guest_psn_account_id)
+        elif one(conn, """select 1 from reservations where console_id=%s and player_count=2
+                          and status in ('pending_payment','confirmed','active') and ends_at>now()""", (cid,)):
+            raise conflict('multiplayer_future_reservations', 'Há reservas multiplayer futuras ou em andamento.')
+        conn.execute('update consoles set multiplayer_sale_enabled=%s, guest_psn_account_id=%s where id=%s',
+                     (body.enabled, body.guest_psn_account_id if body.enabled else None, cid))
+        if c['owner_approved_at']:
+            conn.execute("update consoles set owner_review_status='changes_pending' where id=%s", (cid,))
+        audit_event(conn, 'admin.multiplayer_changed', 'consoles', cid, reason=body.reason)
+    return {'ok': True}
+
+
+@router.put('/consoles/{cid}/games/{game_id}/multiplayer')
+@multiplayer.translate_conflicts
+def admin_multiplayer_game(cid: uuid.UUID, game_id: uuid.UUID, body: MultiplayerDecisionIn, p: Principal = Depends(SUPER)):
+    if not body.approved and len(body.notes.strip()) < 5:
+        raise unprocessable('reason_required', 'Informe o motivo da recusa.')
+    with tx(p.user_id) as conn:
+        c = one(conn, 'select * from consoles where id=%s and deleted_at is null for update', (cid,))
+        if not c or c['owner_user_id'] is not None or not multiplayer.allowed(conn, p.user_id):
+            raise not_found()
+        if not c['multiplayer_sale_enabled'] or not one(conn, "select 1 from console_game_assignments where console_id=%s and game_id=%s and status='active'", (cid,game_id)):
+            raise conflict('multiplayer_assignment_required', 'Habilite a venda e vincule o jogo primeiro.')
+        conn.execute("""insert into console_game_multiplayer(console_id,game_id,requested_by,decision,decided_by,decided_at,notes)
+          values (%s,%s,%s,%s,%s,now(),%s) on conflict(console_id,game_id) do update set
+          decision=excluded.decision, decided_by=excluded.decided_by, decided_at=excluded.decided_at, notes=excluded.notes""",
+          (cid,game_id,p.user_id,'approved' if body.approved else 'rejected',p.user_id,body.notes.strip()))
+        audit_event(conn, 'admin.multiplayer_game_decided', 'consoles', cid, reason=body.notes.strip())
+    return {'ok': True}

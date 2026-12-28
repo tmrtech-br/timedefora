@@ -105,6 +105,11 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
         if not c:
             raise not_found()
         cfg = one(conn, 'select * from console_connection_configs where console_id=%s for update', (cid,))
+        if c.get('multiplayer_sale_enabled'):
+            from . import multiplayer
+            if not body.psn_account_id or not body.agent_id:
+                raise conflict('multiplayer_connection_required', 'Desative o multiplayer antes de remover a conexão PSN.')
+            multiplayer.validate_guest(conn, cid, c['guest_psn_account_id'], agent_id=body.agent_id, primary_id=body.psn_account_id)
         _check_application_context(c, cfg, body, owner_user_id, approved_proposal, snapshot)
         info = method_info(body.method)
         if body.method != 'unconfigured' and info['platforms'] and c['platform_code'] not in info['platforms']:

@@ -33,6 +33,8 @@ def require_query_ready(conn, account_id) -> None:
     """Consultar PS5 só depois do login Sony testado e, com o recurso ligado, do PlayStation App vinculado."""
     if not one(conn, 'select 1 from psn_accounts where id=%s', (account_id,)):
         raise not_found('Conta PSN não encontrada.')
+    if one(conn, 'select 1 from psn_accounts where id=%s and multiplayer_guest', (account_id,)):
+        raise not_found('Conta PSN não encontrada.')
     require_not_disabled(conn, account_id)
     if not sony_tested(conn, account_id):
         raise conflict('sony_not_tested', 'Conclua e teste o login Sony da conta antes de consultar o PS5.')

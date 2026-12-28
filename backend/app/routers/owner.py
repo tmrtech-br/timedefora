@@ -12,7 +12,7 @@ from dataclasses import replace
 from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import ConfigDict, BaseModel, Field, StrictBool, ValidationError
 
-from ..services import connection_config, owner_terms
+from ..services import connection_config, owner_terms, multiplayer
 from ..core.context import actor_ip_var
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
@@ -151,8 +151,12 @@ def accounts(p: Principal = Depends(enrolled_owner)):
                    ''' + psn_link_gates.recorded_sql('a', 'l') + ', ' + psn_accounts.disabled_by_team_sql('a') + '''
             from psn_accounts a
             left join psapp_links l on l.psn_account_id=a.id
-            where a.owner_user_id=%s order by a.label
-        ''', (p.user_id,))
+            where a.owner_user_id=%s and (not a.multiplayer_guest or %s) order by a.label
+        ''', (p.user_id, multiplayer.allowed(conn, p.user_id)))
+        if multiplayer.allowed(conn, p.user_id):
+            guests = {str(row['id']) for row in all_(conn, 'select id from psn_accounts where owner_user_id=%s and multiplayer_guest', (p.user_id,))}
+            for row in rows:
+                row['multiplayer_guest'] = str(row['id']) in guests
         return jsonable(psn_link_gates.finish_rows(conn, rows))
 
 
@@ -289,6 +293,7 @@ def _changed(conn, row) -> None:
 
 class OwnerAccountIn(BaseModel):
     console_id: UUID | None = None
+    multiplayer_guest: StrictBool = False
     label: str = Field(min_length=2, max_length=80, pattern=r'^[a-zA-Z0-9_.\- ]+$')
 
 
@@ -297,21 +302,31 @@ def create_account(body: OwnerAccountIn, p: Principal = Depends(enrolled_owner))
     label = body.label.strip()
     if len(label) < 2:
         raise unprocessable('invalid_label', 'Informe um rótulo com pelo menos dois caracteres.')
+    if body.multiplayer_guest:
+        with tx() as conn:
+            multiplayer.require_access(conn, p.user_id)
     if body.console_id:
         prepare_owner_agent(body.console_id, p.user_id, required=False)
     try:
         with tx(p.user_id) as conn:
+            if body.multiplayer_guest:
+                multiplayer.require_access(conn, p.user_id)
+                if not body.console_id:
+                    raise unprocessable('console_required', 'Selecione o PS5 da conta B.')
             console = owned_console(conn, body.console_id, p.user_id) if body.console_id else None
+            if console and body.multiplayer_guest and console['platform_code'] != 'PS5':
+                raise unprocessable('invalid_platform', 'A conta B exige PS5.')
             if console and console['platform_code'] not in ('PS4', 'PS5'):
                 raise unprocessable('invalid_platform', 'Selecione um console PlayStation.')
             agent_id = console['agent_id'] if console else None
             if agent_id:
                 psn_accounts._agent(conn, agent_id)
             row = insert(conn, 'psn_accounts', {'label': label, 'agent_id': agent_id,
-                                               'owner_user_id': p.user_id, 'created_by': p.user_id},
+                                               'owner_user_id': p.user_id, 'created_by': p.user_id,
+                                               'multiplayer_guest': body.multiplayer_guest},
                          returning='id, label, status')
             audit_event(conn, 'psn.account_created', 'psn_accounts', row['id'])
-            if console:   # já associa ao console escolhido (a equipe aprova o vínculo)
+            if console and not body.multiplayer_guest:   # já associa ao console escolhido (a equipe aprova o vínculo)
                 conn.execute('update consoles set owner_requested_psn_account_id=coalesce(owner_requested_psn_account_id, %s) where id=%s',
                              (row['id'], console['id']))
     except psycopg.errors.UniqueViolation:
@@ -361,7 +376,7 @@ def start_login(account_id: UUID, p: Principal = Depends(enrolled_owner)):
 @router.post('/psn-accounts/{account_id}/login/finish')
 def finish_login(account_id: UUID, body: psn_accounts.FinishLogin, p: Principal = Depends(enrolled_owner)):
     row = psn_accounts.finish_account_login(account_id, body, p.user_id)
-    return {key: row[key] for key in ('id', 'label', 'status', 'online_id')}
+    return {key: row.get(key) for key in ('id', 'label', 'status', 'online_id')}
 
 
 @router.post('/psn-accounts/{account_id}/test')
@@ -379,6 +394,8 @@ def request_connection(console_id: UUID, body: ConnectionRequestIn, p: Principal
     with tx(p.user_id) as conn:
         console = owned_console(conn, console_id, p.user_id, edit=True)
         account = psn_accounts._account(conn, body.psn_account_id, lock=True, owner_user_id=p.user_id)
+        if account.get('multiplayer_guest'):
+            raise conflict('multiplayer_guest_primary', 'Conta B não pode ser principal.')
         psn_link_gates.require_not_disabled(conn, body.psn_account_id)
         if console['agent_id'] and account['agent_id'] and account['agent_id'] != console['agent_id']:
             raise conflict('account_not_ready', 'Esta conta PSN pertence a outro agente. Use uma conta deste console.')
@@ -1044,9 +1061,14 @@ def review_state(console_id: UUID, p: Principal = Depends(enrolled_owner)):
 
 
 @router.post('/consoles/{console_id}/submit')
+@multiplayer.translate_conflicts
 def submit_review(console_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx(p.user_id) as conn:
         row = owned_console(conn, console_id, p.user_id, edit=True)
+        state = one(conn, 'select multiplayer_sale_enabled, guest_psn_account_id from consoles where id=%s', (console_id,))
+        if state['multiplayer_sale_enabled']:
+            multiplayer.require_access(conn, p.user_id)
+            multiplayer.validate_guest(conn, console_id, state['guest_psn_account_id'])
         missing = _checklist(conn, console_id)
         if missing:
             raise unprocessable('incomplete', 'Complete o cadastro antes de enviar: ' + ' '.join(missing))
@@ -1844,3 +1866,58 @@ def delete_owner_game(console_id: UUID, game_id: UUID, body: DeleteIn, p: Princi
         catalog_service.invalidate_after_commit(conn)
         audit_event(conn, 'owner.game_deleted', 'games', game_id, reason=body.reason)
     return {'ok': True}
+
+
+class MultiplayerConsoleIn(BaseModel):
+    enabled: StrictBool
+    guest_psn_account_id: UUID | None = None
+
+
+@router.put('/consoles/{console_id}/multiplayer')
+@multiplayer.translate_conflicts
+def configure_multiplayer(console_id: UUID, body: MultiplayerConsoleIn, p: Principal = Depends(enrolled_owner)):
+    with tx(p.user_id) as conn:
+        multiplayer.require_access(conn, p.user_id)
+        conn.execute("select pg_advisory_xact_lock(hashtext('mel0049-multiplayer'))")
+        console = owned_console(conn, console_id, p.user_id, edit=True)
+        if console['platform_code'] != 'PS5':
+            raise not_found()
+        if body.enabled:
+            if body.guest_psn_account_id is None:
+                raise unprocessable('multiplayer_guest_required', 'Selecione a conta B.')
+            multiplayer.validate_guest(conn, console_id, body.guest_psn_account_id)
+        elif one(conn, """select 1 from reservations where console_id=%s and player_count=2
+                      and status in ('pending_payment','confirmed','active') and ends_at>now()""", (console_id,)):
+            raise conflict('multiplayer_future_reservations', 'Há reservas multiplayer futuras ou em andamento.')
+        conn.execute('update consoles set multiplayer_sale_enabled=%s, guest_psn_account_id=%s where id=%s',
+                     (body.enabled, body.guest_psn_account_id if body.enabled else None, console_id))
+        _changed(conn, console)
+        audit_event(conn, 'owner.multiplayer_changed', 'consoles', console_id)
+    return {'ok': True}
+
+
+@router.put('/consoles/{console_id}/games/{game_id}/multiplayer')
+@multiplayer.translate_conflicts
+def request_game_multiplayer(console_id: UUID, game_id: UUID, p: Principal = Depends(enrolled_owner)):
+    with tx(p.user_id) as conn:
+        multiplayer.require_access(conn, p.user_id)
+        console = owned_console(conn, console_id, p.user_id, edit=True)
+        state = one(conn, 'select multiplayer_sale_enabled from consoles where id=%s', (console_id,))
+        if not state['multiplayer_sale_enabled'] or not one(conn, "select 1 from console_game_assignments where console_id=%s and game_id=%s and status in ('active','pending_review')", (console_id, game_id)):
+            raise conflict('multiplayer_assignment_required', 'Habilite a venda e vincule o jogo primeiro.')
+        conn.execute("""insert into console_game_multiplayer(console_id,game_id,requested_by)
+          values (%s,%s,%s) on conflict(console_id,game_id) do update set requested_by=excluded.requested_by,
+          requested_at=now(), decision=null, decided_by=null, decided_at=null, notes=''""", (console_id,game_id,p.user_id))
+        _changed(conn, console)
+        audit_event(conn, 'owner.multiplayer_game_requested', 'consoles', console_id)
+    return {'ok': True}
+
+
+@router.get('/consoles/{console_id}/multiplayer')
+def get_multiplayer(console_id: UUID, p: Principal = Depends(enrolled_owner)):
+    with tx() as conn:
+        multiplayer.require_access(conn, p.user_id)
+        owned_console(conn, console_id, p.user_id)
+        console = one(conn, 'select multiplayer_sale_enabled, guest_psn_account_id from consoles where id=%s', (console_id,))
+        games = all_(conn, 'select game_id, decision, notes from console_game_multiplayer where console_id=%s', (console_id,))
+    return jsonable({'enabled': console['multiplayer_sale_enabled'], 'guest_psn_account_id': console['guest_psn_account_id'], 'games': games})
