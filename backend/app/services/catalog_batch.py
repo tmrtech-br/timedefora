@@ -61,6 +61,11 @@ class LiveBatch:
     def settings(self) -> dict:
         return self._once('settings', lambda: get_settings(self._conn))
 
+    @property
+    def used(self) -> bool:
+        """Algum card já carregou os consoles neste pedido (card vindo do cache não consulta nada)."""
+        return 'eligible' in self._cache
+
     def lazy_labels(self):
         return _LazyLabels(self)
 

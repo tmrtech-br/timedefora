@@ -296,8 +296,10 @@ def _game_detail(slug: str, date: date | None, p: Principal | None) -> dict:
         labels = batch.lazy_labels() if isinstance(conn, psycopg.Connection) else None
         out = catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, offer_key=offer_key,
                            labels=labels, batch=batch)
-        # Sempre pelo lote, mesmo com o card em cache: a disponibilidade abaixo reaproveita estes consoles.
-        offers = batch.offers(g, batch.consoles(g['id']))
+        # Card em cache não carregou nada no lote: o caminho jogo a jogo faz menos consultas. Os consoles vêm
+        # do lote nos dois casos, para a disponibilidade abaixo não consultá-los de novo.
+        offers = (batch.offers(g, batch.consoles(g['id'])) if batch.used
+                  else scheduling.offered_minutes(conn, g, batch.consoles(g['id'])))
         out['availability'] = scheduling.availability_summary(conn, g, offers=offers, viewer_id=p.user_id if p else None,
                                                               target_date=date, offer_key=offer_key, batch=batch)
         out['is_favorite'] = is_fav

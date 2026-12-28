@@ -17,6 +17,8 @@ from test_card590_disponibilidade import _Rollback, _random_scenario, _setting, 
 class _GameByGame:
     """Referência: o caminho antigo, uma consulta por console e por pacote."""
 
+    used = False
+
     def __init__(self, conn, games, **_):
         self.conn = conn
 
