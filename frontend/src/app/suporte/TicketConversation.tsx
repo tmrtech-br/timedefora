@@ -22,8 +22,8 @@ export type Ticket = {
   messages: { id: string; body: string; is_staff: boolean; author: string; created_at: string }[];
   attachments?: Attachment[];
   client?: { full_name: string; username: string; email: string; status: string; created_at: string };
-  reservations?: { code: string; status: string; starts_at: string; ends_at: string }[];
-  sessions?: { status: string; contract_starts_at: string; contract_ends_at: string; ended_at: string | null }[];
+  reservations?: { code: string; status: string; starts_at: string; ends_at: string; game_title?: string | null; console_name?: string | null; total_cents?: number }[];
+  sessions?: { status: string; contract_starts_at: string; contract_ends_at: string; ended_at: string | null; game_title?: string | null; console_name?: string | null }[];
   payments?: { status: string; amount_cents: number; currency: string; created_at: string }[];
 };
 

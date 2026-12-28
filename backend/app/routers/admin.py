@@ -3514,19 +3514,33 @@ def support_ticket_for_audit(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
             client['email'] = client['email'][:2] + '***@' + client['email'].split('@')[-1]
             client['full_name'] = client['full_name'].split(' ')[0]
         uid = t['user_id']
+        may_see_amounts = _money_visible(p) and may_read('/admin/payments', 'admin')
         result = {**jsonable(t), 'client': jsonable(client), 'messages': jsonable(support.ticket_messages(conn, tid)),
                   'attachments': jsonable(support.ticket_attachments(conn, tid, staff=True))}
         if may_read('/admin/reservations', 'operator'):
-            result['reservations'] = jsonable(all_(conn, '''select code, status, starts_at, ends_at from reservations
-                                                            where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
+            amount = ', r.total_cents' if may_see_amounts else ''
+            result['reservations'] = jsonable(all_(conn, f'''select r.code, r.status, r.starts_at, r.ends_at,
+                                                                   g.title game_title, c.name console_name{amount}
+                                                            from reservations r left join games g on g.id=r.game_id
+                                                            left join consoles c on c.id=r.console_id
+                                                            where r.user_id=%s order by r.created_at desc, r.id desc limit 10''', (uid,)))
         if may_read('/admin/sessions', 'operator'):
-            result['sessions'] = jsonable(all_(conn, '''select status, contract_starts_at, contract_ends_at, ended_at from game_sessions
-                                                        where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
-        if _money_visible(p) and may_read('/admin/payments', 'admin'):
+            result['sessions'] = jsonable(all_(conn, '''select s.status, s.contract_starts_at, s.contract_ends_at, s.ended_at,
+                                                               g.title game_title, c.name console_name
+                                                        from game_sessions s left join reservations r on r.id=s.reservation_id
+                                                        left join games g on g.id=r.game_id left join consoles c on c.id=s.console_id
+                                                        where s.user_id=%s order by s.created_at desc, s.id desc limit 10''', (uid,)))
+        if may_see_amounts:
             result['payments'] = jsonable(all_(conn, '''select status, amount_cents, currency, created_at from payments
                                                        where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
         if not _money_visible(p):
+            catalog = {key: [(row['game_title'], row['console_name']) for row in result.get(key, [])]
+                       for key in ('reservations', 'sessions')}
             result = scrub_support_money(result)
+            # nomes de jogo e console são de catálogo ("PS5 11.00" não é valor): só o "R$" sai, como na tela de reservas
+            for key, names in catalog.items():
+                for row, (game, console) in zip(result.get(key, []), names):
+                    row.update(scrub_money({'game_title': game, 'console_name': console}))
         return result
 
 
