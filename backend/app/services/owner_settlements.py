@@ -324,6 +324,9 @@ def _evaluate_review_state(st: dict, reservation: dict, session: dict | None,
     approved_payment = facts['approved_payment']
     refunded = facts['refunded']
     origin, is_real_payable = _settlement_origin(facts)
+    # Card 584: origem só de teste pode ser liberada apenas no ambiente de teste, para quem está na lista.
+    test_release = bool(origin == 'test' and facts['is_test'] and approved_payment
+                        and owner_payouts.test_allowed(st['owner_user_id']))
     coupon_funded = facts['coupon_funded']
     released_causes = set(st.get('released_causes') or ())
     failed_refunds = _uncovered_from_rows(facts['refund_rows'], released_causes)
@@ -387,10 +390,10 @@ def _evaluate_review_state(st: dict, reservation: dict, session: dict | None,
     elif has_chargeback:
         release_block_code = 'chargeback_blocks_release'
         release_block_reason = 'Há contestação (chargeback) no pagamento; não é possível liberar.'
-    elif origin == 'test':
+    elif origin == 'test' and not test_release:
         release_block_code = 'origin_test_blocks_release'
         release_block_reason = 'Origem de teste ou simulação nunca pode ser liberada para pagamento real.'
-    elif origin != 'coupon' and (origin != 'real' or not is_real_payable or not approved_payment):
+    elif not test_release and origin != 'coupon' and (origin != 'real' or not is_real_payable or not approved_payment):
         release_block_code = 'origin_check_blocks_release'
         release_block_reason = 'Origem a conferir (sem pagamento real comprovado) não pode ser liberada para pagamento real.'
 

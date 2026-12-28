@@ -14,6 +14,7 @@ type Payout = {
   id: string; amount_cents: number; status: string; destination_kind: string | null; destination_masked: string | null;
   destination?: Record<string, string> | null; scheduled_for: string; owner_username: string; owner_email: string;
   game: string; session_ended_at: string; reservation_code: string; last_error: string | null; platform_funded?: boolean;
+  is_test?: boolean; test_payout?: boolean;
 };
 
 type ReviewOrigin = 'real' | 'coupon' | 'test' | 'check';
@@ -241,14 +242,16 @@ export default function OwnerPayouts() {
       </form>
       <DataTable mobileCards="tablet" limit={10} rows={list.data} error={list.error?.message} empty="Nenhum repasse encontrado."
         cols={[['Proprietário', (p) => <span>{p.owner_username}<br /><small className="muted">{p.owner_email}</small>
+          {p.is_test && <><br /><span className="pill amber">TESTE</span></>}
           {p.platform_funded && <><br /><span className="pill purple">Cupom integral (plataforma paga)</span></>}</span>],
           ['Valor', (p) => <b>{money(p.amount_cents)}</b>], ['Sessão', (p) => `${p.game} · ${p.reservation_code} · ${dateTime(p.session_ended_at)}`],
           ['Destino', (p) => <DestinationText d={p.destination} kind={p.destination_kind} />],
           ['Situação', (p) => PAYOUT_STATUS[p.status] ?? p.status],
-          ['', (p) => filters.view === 'real' && (p.status === 'awaiting_manual' || p.status === 'failed')
+          ['', (p) => (filters.view === 'real' || p.test_payout) && (p.status === 'awaiting_manual' || p.status === 'failed')
             ? <DropdownActions label={`Ações do repasse de ${p.owner_username}`} actions={[{ id: 'paid', label: 'Marcar como pago', execute: () => { setPaying(p); setProof(''); setNotes(''); } }]} /> : null]]} />
       {paying && <Modal title={`Repasse de ${money(paying.amount_cents)} para ${paying.owner_username}`} onClose={() => setPaying(null)}>
         <div className="stack">
+          {paying.test_payout && <Alert inline kind="warn"><b>Repasse de TESTE: não envie Pix.</b> Nenhum dinheiro é movido; sem link, o comprovante fica fictício.</Alert>}
           <Alert inline kind="info"><DestinationText d={paying.destination} kind={paying.destination_kind} /></Alert>
           <Field label="Link do comprovante (opcional)" hint="https://…"><input maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
           <Field label="Observação (opcional)"><input maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>

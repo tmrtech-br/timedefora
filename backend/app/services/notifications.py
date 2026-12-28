@@ -36,7 +36,11 @@ class _SafeDict(dict):
 
 def render(template: str, variables: dict, escape: bool) -> str:
     vals = {k: (html.escape(str(v)) if escape else str(v)) for k, v in variables.items()}
-    return string.Formatter().vformat(template, (), _SafeDict(vals))
+    text = string.Formatter().vformat(template, (), _SafeDict(vals))
+    mark = vals.get('marca_teste')  # repasse de teste (card 584): assunto e corpo avisam que nada foi enviado
+    if not mark or not text:
+        return text
+    return (f'<p><b>[{mark}] Nenhum Pix foi enviado.</b></p>' if escape else f'[{mark}] ') + text
 
 
 def _template(conn, code: str, channel: str) -> dict | None:
