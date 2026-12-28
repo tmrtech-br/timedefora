@@ -5,8 +5,10 @@ from contextlib import contextmanager
 from datetime import time, timedelta
 from types import SimpleNamespace
 
+import psycopg
+
 from app.core import db_egress, timeutil
-from app.core.db import all_, one, tx
+from app.core.db import all_, insert, one, tx
 from app.routers import catalog as router
 from app.services import catalog, game_offerings, scheduling
 from app.services.catalog_batch import LiveBatch, _pipeline_fetchall
@@ -179,3 +181,23 @@ def test_metrica_de_egress_enxerga_o_pipeline(world, monkeypatch):
     assert sum(r.calls for r in records) == 2
     assert sum(r.command_cycles for r in records) == 1     # uma ida à rede
     assert sum(r.errors for r in records) == 0
+
+
+def test_detalhe_sem_pipeline_igual_ao_com_pipeline(world, freeze, monkeypatch):
+    """O router tem um ramo para conexão sem pipeline: os dois precisam responder o mesmo."""
+    freeze(at(2, 7))
+    user = make_user('ramo595')['id']
+    with tx() as conn:
+        conn.execute('update games set stream_rights_allowed=true where id=%s', (world['game']['id'],))
+        insert(conn, 'streaming_channels', {'game_id': world['game']['id'], 'provider': 'twitch',
+                                            'channel_name': 'canal', 'status': 'live'})
+        insert(conn, 'favorites', {'user_id': user, 'game_id': world['game']['id']})
+    principal = SimpleNamespace(user_id=user)
+    _clear()
+    expected = router._game_detail('gta-vi', None, principal)
+    _clear()
+    monkeypatch.setattr(psycopg.Pipeline, 'is_supported', classmethod(lambda cls: False))
+
+    assert router._game_detail('gta-vi', None, principal) == expected
+    assert expected['is_favorite'] and expected['public_stream']
+
