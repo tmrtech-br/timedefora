@@ -3517,7 +3517,7 @@ def support_ticket_for_audit(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
         if _money_visible(p) and may_read('/admin/payments', 'admin'):
             result['payments'] = jsonable(all_(conn, '''select status, amount_cents, currency, created_at from payments
                                                        where user_id=%s order by created_at desc, id desc limit 10''', (uid,)))
-        if 'payments' not in result:
+        if not _money_visible(p):
             result = scrub_support_money(result)
         return result
 

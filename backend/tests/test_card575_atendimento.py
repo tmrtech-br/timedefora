@@ -73,6 +73,13 @@ def test_mascara_texto_livre_sem_impedir_atendimento(world):
         full = admin.get(path).json()
         assert full['messages'][0]['body'] == text
         assert full['technical_context'] == context
+    admin_limited, admin_limited_user = admin_api('suporte_pagto_negado', 'admin')
+    with tx() as conn:
+        insert(conn, 'user_permissions', {'user_id': admin_limited_user['id'],
+                                         'overrides': Jsonb({'action:GET:/admin/payments': False})})
+    limited_detail = admin_limited.get(f'/admin/support/tickets/{tid}').json()
+    assert 'payments' not in limited_detail
+    assert limited_detail['messages'][0]['body'] == text
     posted = op.post(f'/admin/support/tickets/{tid}/messages', json={'body': 'Vou verificar R$ 30 e sua sessão.'})
     assert posted.status_code == 201
     assert posted.json()['body'] == 'Vou verificar ••• e sua sessão.'
@@ -88,4 +95,20 @@ def test_mascara_texto_livre_sem_impedir_atendimento(world):
     assert 'R$ 30' not in op.get(f"/support/tickets/{own['id']}").text
     answer = op.post(f"/support/tickets/{own['id']}/messages", json={'body': text})
     assert answer.status_code == 201 and 'R$ 30' not in answer.text
+
+
+def test_variantes_e_contexto_tecnico_na_api(world):
+    client = make_user('suporte_variantes')
+    text = '30reais | 1 real | 30 R$ | R$30mil | R$: 30 | RS$ 30 | BRL 30 | R$1,234.56 | R$ 1500.00 | 30.50'
+    tech = 'fps 59,94, ping 1,50 ms, versão 10,15, PS4 2,00 GB e rs2000'
+    with tx() as conn:
+        ticket = insert(conn, 'support_tickets', {'user_id': client['id'], 'subject': 'Ajuda', 'technical_context': Jsonb({'descricao': tech})})
+        insert(conn, 'support_messages', {'ticket_id': ticket['id'], 'author_user_id': client['id'], 'body': text})
+    op, _ = admin_api('suporte_variantes_op', 'operator')
+    admin, _ = admin_api('suporte_variantes_admin', 'admin')
+    path = f"/admin/support/tickets/{ticket['id']}"
+    result = op.get(path).json()
+    assert result['messages'][0]['body'] == ' | '.join(['\u2022\u2022\u2022'] * 10)
+    assert result['technical_context']['descricao'] == tech
+    assert admin.get(path).json()['messages'][0]['body'] == text
 

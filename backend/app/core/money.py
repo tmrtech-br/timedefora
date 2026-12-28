@@ -6,10 +6,14 @@ MONEY_SETTINGS = frozenset({'booking_rate_cents_per_minute', 'owner_share_bps'})
 # Chaves que carregam valor, taxa/comissão ou levam a uma página que mostra o valor.
 _MONEY_KEY = re.compile(r'_cents|_bps$|amount|price|^discount_value$|^valor|^fee|_fee|^rate_unit$|^checkout_url$|^proof_url$')
 _MONEY_TEXT = re.compile(r'R\$\s*-?\d+(?:\.\d{3})*(?:,\d{1,2})?')
+_SUPPORT_NUMBER = r'-?\d+(?:[.,]\d+)*'
 _SUPPORT_MONEY_TEXT = re.compile(
-    r'(?<!\w)(?:r\s*[$s]\s*-?\d+(?:\.\d{3})*(?:,\d{1,2})?'
-    r'|-?\d+(?:\.\d{3})*(?:,\d{1,2})?\s+reais\b'
-    r'|-?\d+(?:\.\d{3})*,\d{2})(?!\w)', re.IGNORECASE)
+    rf'(?<![\w.,])(?P<explicit>(?:(?i:r\$|rs\$|brl)|RS)\s*:?\s*{_SUPPORT_NUMBER}(?:(?i:reais|real|mil|k))?'
+    rf'|{_SUPPORT_NUMBER}\s*(?i:reais|real|r\$))'
+    r'|(?<![\w.,])(?P<decimal>\d{2,}[.,]\d{2})(?!\w|[.,]\d)')
+_SUPPORT_TECH_PREFIX = re.compile(r'(?i)\b(?:fps|ping|versão|versao|ps4|ps5)\s*$')
+_SUPPORT_TECH_SUFFIX = re.compile(r'(?i)^\s*(?:%|ms\b|gb\b|mb\b|fps\b)')
+_SUPPORT_IDENTIFIER = re.compile(r'(?i:\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b)|\brs\d+\b')
 _SUPPORT_MONEY_KEY = re.compile(
     r'payment|pagamento|payout|repasse|financial|financeir|total|refund|reembolso|saldo|value|valor', re.IGNORECASE)
 
@@ -30,12 +34,20 @@ def scrub_money(value):
 def scrub_support_money(value):
     """Redação conservadora de dados financeiros em chamados; texto livre é melhor esforço."""
     if isinstance(value, dict):
-        return {k: scrub_support_money(v) for k, v in value.items()
+        return {k: (v if str(k).lower() in ('username', 'email', 'author') else scrub_support_money(v)) for k, v in value.items()
                 if not _MONEY_KEY.search(str(k)) and not _SUPPORT_MONEY_KEY.search(str(k))}
     if isinstance(value, list):
         return [scrub_support_money(v) for v in value]
     if isinstance(value, str):
-        return _SUPPORT_MONEY_TEXT.sub('•••', value)
+        protected = [m.span() for m in _SUPPORT_IDENTIFIER.finditer(value)]
+        def redact(match):
+            start, end = match.span()
+            if any(start < stop and end > begin for begin, stop in protected):
+                return match.group()
+            if match.group('decimal') and (_SUPPORT_TECH_PREFIX.search(value[:start]) or _SUPPORT_TECH_SUFFIX.match(value[end:])):
+                return match.group()
+            return '•••'
+        return _SUPPORT_MONEY_TEXT.sub(redact, value)
     return value
 
 
@@ -45,6 +57,7 @@ _AUDIT_BLOBS = {'payment_simulations': ('events',), 'webhook_events': ('payload'
 
 def scrub_audit_row(row: dict) -> dict:
     table = row.get('table_name')
+    scrub = scrub_support_money if table == 'support_tickets' else scrub_money
     drop = set(_AUDIT_BLOBS.get(table, ()))
     if table == 'global_settings' and row.get('record_id') in MONEY_SETTINGS:
         drop.add('value')
@@ -53,7 +66,7 @@ def scrub_audit_row(row: dict) -> dict:
     out = dict(row)
     for column in ('old_data', 'new_data', 'details'):
         if isinstance(out.get(column), dict):
-            out[column] = scrub_money({k: v for k, v in out[column].items() if k not in drop})
+            out[column] = scrub({k: v for k, v in out[column].items() if k not in drop})
     if out.get('reason'):
-        out['reason'] = scrub_money(out['reason'])
+        out['reason'] = scrub(out['reason'])
     return out
