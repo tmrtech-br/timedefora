@@ -1555,7 +1555,13 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
         if not ag:
             raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
         if ag.get('has_open_agent_offline'):
-            agent_incidents.close_for_agent(conn, ag['id'], n, trigger='agent_heartbeat')
+            try:
+                with conn.transaction():
+                    agent_incidents.close_for_agent(conn, ag['id'], n, trigger='agent_heartbeat')
+            except Exception as error:  # noqa: BLE001 - falha no incidente nunca derruba o heartbeat
+                logging.getLogger(__name__).warning(
+                    'Falha ao encerrar incidente agent_offline no heartbeat (%s).', type(error).__name__,
+                )
         fields = ('fps', 'bitrate_kbps', 'rtt_ms', 'jitter_ms', 'packet_loss_pct', 'frames_dropped', 'input_latency_ms', 'temperature_c')
         for c in body.consoles[:32]:
             owned = one(conn, 'select console_id from console_connection_configs where console_id=%s and agent_id=%s',
