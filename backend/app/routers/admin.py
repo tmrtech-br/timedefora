@@ -27,7 +27,7 @@ from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money
 from ..core.permissions import money_visible as _money_visible, owner_match_visible as _owner_match_visible
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, preparation, recovery, scheduling, sessions, streamers, support, support_attachments
+from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services import owners as owner_program
 from ..services.consoles import console_ref, retire_console, retire_owner_consoles
@@ -4274,6 +4274,15 @@ def reject_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = Dep
 
 
 # ================================================================== repasses aos proprietários
+@router.get('/payout-reminder')
+def payout_reminder_summary(p: Principal = Depends(ADMIN)):
+    """Card 585: quantidade e valor a repassar agora, para o aviso em Sessões e em Aprovação de consoles."""
+    _require_money(p)
+    with tx() as conn:
+        return payout_reminder.summary(
+            conn, include_owners=p.has('superadmin') or is_allowed(p.permissions, menu_key('repasses')))
+
+
 @router.get('/owner-payouts')
 def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=120),
                        date_from: date | None = None, date_to: date | None = None,

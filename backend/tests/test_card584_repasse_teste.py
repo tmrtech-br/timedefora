@@ -305,3 +305,12 @@ def test_sem_app_env_declarado_o_teste_nao_liga(monkeypatch, app_env, expected):
     else:
         monkeypatch.setenv('APP_ENV', app_env)
     assert Settings().test_payouts_enabled is expected
+
+
+def test_origem_a_conferir_nao_entra_pelo_ramo_de_teste(world, freeze, monkeypatch):
+    owner, _, admin, rid = _owner_sale(world, freeze)
+    with tx() as conn:  # live, sem corte payments_real_since: nem real nem teste
+        conn.execute("update payments set provider='mercadopago', provider_environment='live' where reservation_id=%s", (rid,))
+    _enable(monkeypatch, owner['id'])
+    freeze(at(4, 9))
+    assert _schedule() == 0 and _payouts() == []
