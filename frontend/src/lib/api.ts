@@ -186,3 +186,54 @@ export const post = <T,>(p: string, json?: unknown) => api<T>(p, { method: 'POST
 export const put = <T,>(p: string, json?: unknown) => api<T>(p, { method: 'PUT', json: json ?? {} });
 export const patch = <T,>(p: string, json?: unknown) => api<T>(p, { method: 'PATCH', json: json ?? {} });
 export const del = <T,>(p: string, json?: unknown) => api<T>(p, { method: 'DELETE', json });
+
+type InflightPrefetch = {
+  controller: AbortController;
+  promise: Promise<unknown>;
+  startedAt: number;
+};
+
+// Card 564: pré-início de uso único (em voo, sem cache) apenas para a parte pública da home.
+// Nunca guarda reserva, cotação de preço ou dado de usuário; ao ser consumido é apagado na hora.
+const ALLOWED_PREFETCH_PATHS = new Set(['/catalog/home?part=public']);
+const PREFETCH_MAX_AGE_MS = 10_000;
+const inflightPrefetches = new Map<string, InflightPrefetch>();
+
+export function prefetchOnce(path: string): void {
+  if (typeof window === 'undefined' || !ALLOWED_PREFETCH_PATHS.has(path)) return;
+  const existing = inflightPrefetches.get(path);
+  if (existing && !existing.controller.signal.aborted && Date.now() - existing.startedAt < PREFETCH_MAX_AGE_MS) {
+    return;
+  }
+  if (existing) existing.controller.abort();
+  const controller = new AbortController();
+  const promise = api(path, { signal: controller.signal });
+  // Evita rejeição não tratada se a rota mudar ou entrar em manutenção antes do consumo.
+  promise.catch(() => {});
+  inflightPrefetches.set(path, { controller, promise, startedAt: Date.now() });
+}
+
+export function abortPrefetch(path: string): void {
+  const entry = inflightPrefetches.get(path);
+  if (!entry) return;
+  inflightPrefetches.delete(path);
+  entry.controller.abort();
+}
+
+export function consumePrefetch<T>(path: string, signal?: AbortSignal): Promise<T> | null {
+  const entry = inflightPrefetches.get(path);
+  if (!entry) return null;
+  inflightPrefetches.delete(path);
+  if (entry.controller.signal.aborted || Date.now() - entry.startedAt >= PREFETCH_MAX_AGE_MS) {
+    entry.controller.abort();
+    return null;
+  }
+  if (signal) {
+    if (signal.aborted) {
+      entry.controller.abort();
+      return null;
+    }
+    signal.addEventListener('abort', () => entry.controller.abort(), { once: true });
+  }
+  return entry.promise as Promise<T>;
+}

@@ -1,6 +1,6 @@
 'use client';
 import { type SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError } from './api';
+import { api, ApiError, consumePrefetch } from './api';
 
 export type ReloadResult<T> = { ok: true; data: T } | { ok: false; error: ApiError };
 
@@ -35,7 +35,8 @@ export function useApi<T>(path: string | null, intervalMs = 0, hiddenIntervalMs 
       controller.abort();
     }, POLL_TIMEOUT_MS);
     try {
-      const d = await api<T>(path, { signal: controller.signal });
+      const prefetched = consumePrefetch<T>(path, controller.signal);
+      const d = await (prefetched ?? api<T>(path, { signal: controller.signal }));
       if (!controller.signal.aborted) {
         setDataState({ path, value: d });
         setErrorState({ path, value: null });

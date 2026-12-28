@@ -65,7 +65,7 @@ export default function HomePage() {
           <Alert kind="error" inline>{safeErrorMessage(error)}</Alert>
           <div className="row">
             <button type="button" className="btn primary" onClick={reload}>Tentar novamente</button>
-            <Link className="btn" href="/jogos">Ver catálogo</Link>
+            <Link className="btn" href="/jogos" prefetch={false}>Ver catálogo</Link>
           </div>
         </section>
       )}
@@ -74,12 +74,12 @@ export default function HomePage() {
       {!data && !error && <HomeLoading />}
       {data && <HeroCarousel slides={heroSlides(data.featured, [...(data.sections?.available_now ?? []), ...data.featured_games]
         .filter((g, i, all) => all.findIndex((x) => x.id === g.id) === i))}
-        streams={features?.public_streams_enabled !== false} demo={data.demo_mode} paused={data.sales_paused} />}
+        streams={features?.public_streams_enabled === true} demo={data.demo_mode} paused={data.sales_paused} />}
 
       {(data || !error) && <>
         <div className="section-title">
           <h2>Jogos em destaque</h2>
-          <Link className="link-purple" href="/jogos">Ver catálogo completo <ArrowRight size={16} aria-hidden /></Link>
+          <Link className="link-purple" href="/jogos" prefetch={false}>Ver catálogo completo <ArrowRight size={16} aria-hidden /></Link>
         </div>
         <div className="games-grid">
           {!data ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} h={182} />) : data.featured_games.map((g) => <GameCard key={g.id} g={g} />)}
@@ -94,7 +94,7 @@ export default function HomePage() {
           <h2 id="rent-cta-title">Tem um console parado? <span>Alugue e ganhe dinheiro.</span></h2>
           <p>Você define os horários e recebe por Pix a cada sessão.</p>
         </div>
-        <Link className="rent-cta-btn" href="/alugue-seu-console">Quero alugar meu console <ArrowRight size={18} aria-hidden /></Link>
+        <Link className="rent-cta-btn" href="/alugue-seu-console" prefetch={false}>Quero alugar meu console <ArrowRight size={18} aria-hidden /></Link>
       </section>
       <section className="devices" aria-labelledby="devices-title">
         <div className="devices-head">

@@ -58,7 +58,7 @@ export default function GameCard({ g, favorite, onFavorite, priceMeta }: { g: G;
           </div>
         )}
         {priceMeta && <div className="small muted game-card-price">{priceMeta}</div>}
-        <Link className="btn-card" href={`/jogos/${g.slug}`} onClick={(event) => { rememberGamePreview(g); openWithCover(event, `/jogos/${g.slug}`, (href) => router.push(href)); }} aria-label={`Ver detalhes de ${g.title}`}>Ver detalhes</Link>
+        <Link className="btn-card" href={`/jogos/${g.slug}`} prefetch={false} onClick={(event) => { rememberGamePreview(g); openWithCover(event, `/jogos/${g.slug}`, (href) => router.push(href)); }} aria-label={`Ver detalhes de ${g.title}`}>Ver detalhes</Link>
       </div>
     </TiltSpotlight>
   );

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
-import { get } from '@/lib/api';
+import { abortPrefetch, get, prefetchOnce } from '@/lib/api';
 import { startPolling } from '@/lib/polling';
 import { useAuth } from '@/lib/auth';
 import LogoIcon from './LogoIcon';
@@ -44,6 +44,16 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
   const authPage = pathname === '/entrar' || pathname === '/mfa';
 
   useEffect(() => {
+    // Card 564: na entrada fria da home, inicia a busca pública em paralelo com /maintenance
+    // (uso único em voo, sem cache e sem montar a tela). Se houver manutenção, aborta abaixo.
+    if (pathname === '/') prefetchOnce('/catalog/home?part=public');
+    return () => {
+      abortPrefetch('/catalog/home?part=public');
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     let wasActive = false;
     // Card 539: 30 s no dia a dia; 8 s enquanto a tela está bloqueada; acompanha o início programado.
@@ -52,6 +62,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
       try {
         const state = await get<MaintenanceState>('/maintenance');
         if (cancelled) return;
+        if (state.state === 'active') abortPrefetch('/catalog/home?part=public');
         if (wasActive && state.state !== 'active') await refreshAuth();
         if (!cancelled) {
           wasActive = state.state === 'active';
@@ -61,6 +72,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
           interval = wasActive ? 8_000 : Math.min(30_000, Math.max(5_000, start));
         }
       } catch {
+        abortPrefetch('/catalog/home?part=public');
         if (!cancelled) setUnavailable(true);
       }
     }
