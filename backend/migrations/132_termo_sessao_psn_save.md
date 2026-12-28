@@ -1,6 +1,7 @@
 # 132: termo de sessão, conta PSN e saves no checkout (`MEL-0015-v3`, card 582)
 
-- Aditiva e idempotente: insere a nova versão `MEL-0015-v3` em `policy_documents` (`kind='cancellation'`, `is_current=false`, `requires_legal_review=false`) sem alterar `MEL-0015-v1-minuta`, `MEL-0015-v2`, `cancellation 2.0` nem `policy_acceptances`.
-- Aponta `global_settings.checkout_connection_policy_version` para `'MEL-0015-v3'`.
-- Não liga `checkout_connection_consent_enabled` (ativação posterior via `PUT /admin/settings/checkout_connection_consent_enabled` por superadmin, após conferência dos dados do fornecedor).
-- Desfazer: apontar `checkout_connection_policy_version` para a versão anterior ou desligar `checkout_connection_consent_enabled`. A linha `MEL-0015-v3` deve permanecer para preservar eventual histórico.
+- **Conferência obrigatória antes de aplicar em produção:** verificar o valor atual de `global_settings.checkout_connection_consent_enabled` (e de `checkout_connection_policy_version`) em produção antes de executar a migração.
+- **Aditiva e idempotente:** insere a nova versão `MEL-0015-v3` em `policy_documents` (`kind='cancellation'`, `is_current=false`, `requires_legal_review=false`) com `on conflict do nothing`, sem alterar `MEL-0015-v1-minuta`, `MEL-0015-v2`, `cancellation 2.0` nem `policy_acceptances`.
+- **Proteção contra troca silenciosa:** só atualiza `global_settings.checkout_connection_policy_version` para `'MEL-0015-v3'` quando `checkout_connection_consent_enabled` ainda **não** estiver `true`. Se o consentimento já estiver ativo (`true`) em produção com outra versão, a migração apenas cadastra `MEL-0015-v3` sem sobrescrever a versão em vigor; a troca fica sob controle explícito do superadmin em Parâmetros.
+- **Não liga o consentimento:** `checkout_connection_consent_enabled` permanece `false` (`on conflict do nothing`); a ativação posterior cabe somente a superadmin via `PUT /admin/settings/checkout_connection_consent_enabled` (ou toggle em Parâmetros), após confirmar os 4 dados de `supplier_readiness`.
+- **Desfazer:** apontar `checkout_connection_policy_version` para a versão anterior ou desligar `checkout_connection_consent_enabled`. A linha `MEL-0015-v3` deve permanecer para preservar eventual histórico.

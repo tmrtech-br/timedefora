@@ -7,7 +7,6 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from app import migrate
-from app.core import timeutil
 from app.core.db import all_, one, tx
 from app.services import legal
 from conftest import TEST_DB, admin_api, assert_safe_test_database, at, login, make_user, reserve
@@ -159,6 +158,49 @@ def test_migration_132_inserts_mel0015_v3_idempotently_preserves_history_and_kee
         _drop_db(dbname)
 
 
+def test_migration_132_does_not_overwrite_active_version_when_consent_already_enabled(monkeypatch):
+    """Se checkout_connection_consent_enabled já estiver true em produção, a migração 132 cadastra v3 sem sobrescrever a versão ativa."""
+    dbname, dsn = _isolated_db(monkeypatch)
+    try:
+        with psycopg.connect(dsn) as conn:
+            conn.execute(
+                "insert into global_settings(key, value) values ('checkout_connection_consent_enabled', 'true'::jsonb) "
+                "on conflict (key) do update set value=excluded.value"
+            )
+            conn.execute(
+                "insert into global_settings(key, value) values ('checkout_connection_policy_version', '\"MEL-0015-v2\"'::jsonb) "
+                "on conflict (key) do update set value=excluded.value"
+            )
+            conn.commit()
+
+        applied = _run_up_to_132(monkeypatch, dsn)
+        assert MIGRATION.name in applied
+        assert _run_up_to_132(monkeypatch, dsn) == []
+
+        # Reexecução direta do SQL também preserva a versão ativa.
+        with psycopg.connect(dsn) as conn:
+            conn.execute(MIGRATION.read_text(encoding='utf-8'))
+            conn.commit()
+
+        with psycopg.connect(dsn, row_factory=psycopg.rows.dict_row) as conn:
+            v3 = conn.execute(
+                "select version, is_current, requires_legal_review from policy_documents "
+                "where kind='cancellation' and version='MEL-0015-v3'"
+            ).fetchone()
+            assert v3 is not None and v3['is_current'] is False and v3['requires_legal_review'] is False
+            gs = {
+                r['key']: r['value']
+                for r in conn.execute(
+                    "select key, value from global_settings "
+                    "where key in ('checkout_connection_policy_version', 'checkout_connection_consent_enabled')"
+                ).fetchall()
+            }
+            assert gs['checkout_connection_consent_enabled'] is True
+            assert gs['checkout_connection_policy_version'] == 'MEL-0015-v2'
+    finally:
+        _drop_db(dbname)
+
+
 def test_checkout_serves_mel0015_v3_records_evidence_rejects_old_version_and_isolates_cancellation(world, freeze):
     """GET /reservations/{rid} retorna MEL-0015-v3, checkout grava connection_evidence, recusa versão antiga (409) e isola cancellation_policy."""
     freeze(at(2, 8))
@@ -229,13 +271,13 @@ def test_checkout_serves_mel0015_v3_records_evidence_rejects_old_version_and_iso
         assert ev['client_reported'] is True
         assert 'Os jogos não ficam salvos para você' in ev['body']
 
-        # Defesa do filtro d.version not like 'MEL-0015-%' em GET /reservations/{rid}:
-        # mesmo com um registro sem connection_evidence para MEL-0015-v3 mais recente,
-        # cancellation_policy continua sendo a política principal (2.0), nunca MEL-0015-v3.
+        # Defesa do filtro d.version not like 'MEL-0015-%%' em GET /reservations/{rid}:
+        # usa data futura (2099-01-01) para garantir que vença o accepted_at real (now()) da 2.0
+        # no ORDER BY accepted_at DESC; falha com o código antigo (not in v1/v2) e passa com o novo.
         conn.execute(
             "insert into policy_acceptances(user_id, reservation_id, policy_id, context, accepted_at, connection_evidence) "
-            "values (%s, %s, %s, 'checkout', %s, null)",
-            (user['id'], rid, v3['id'], timeutil.now()),
+            "values (%s, %s, %s, 'checkout', '2099-01-01T00:00:00Z'::timestamptz, null)",
+            (user['id'], rid, v3['id']),
         )
 
     detail_after = api.get(f'/reservations/{rid}').json()

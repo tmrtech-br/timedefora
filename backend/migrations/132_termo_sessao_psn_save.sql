@@ -7,6 +7,8 @@
 set local lock_timeout = '3s';
 
 do $$
+declare
+  v_consent_enabled boolean := false;
 begin
   perform pg_advisory_xact_lock(390021);
 
@@ -44,11 +46,22 @@ $conn_v3$,
   )
   on conflict (kind, version) do nothing;
 
-  insert into public.global_settings(key, value)
-  values ('checkout_connection_policy_version', '"MEL-0015-v3"'::jsonb)
-  on conflict (key) do update
-     set value      = excluded.value,
-         updated_at = now();
+  -- Proteção contra troca silenciosa em produção: só atualiza checkout_connection_policy_version
+  -- para MEL-0015-v3 se checkout_connection_consent_enabled ainda NÃO estiver ligado (true).
+  select exists (
+    select 1
+      from public.global_settings
+     where key = 'checkout_connection_consent_enabled'
+       and value = 'true'::jsonb
+  ) into v_consent_enabled;
+
+  if not v_consent_enabled then
+    insert into public.global_settings(key, value)
+    values ('checkout_connection_policy_version', '"MEL-0015-v3"'::jsonb)
+    on conflict (key) do update
+       set value      = excluded.value,
+           updated_at = now();
+  end if;
 
   -- Mantém o consentimento no checkout desligado; ativação posterior cabe somente a superadmin.
   insert into public.global_settings(key, value)
