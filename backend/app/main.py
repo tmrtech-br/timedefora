@@ -31,7 +31,7 @@ from .core.security import consteq, PASSWORD_MAX_LENGTH, PASSWORD_MAX_LENGTH_MES
 from .gamebridge import CONTRACT_VERSION
 from .routers import admin, admin_popups, ai_admin, ai_chat as ai_chat_routes, auth, catalog, console_profiles, db_connections as db_connections_routes, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts, title_suggestions
 from .routers.me import MEDIA_DIR
-from .services import maintenance, payments
+from .services import diagnostics, maintenance, payments
 
 log = logging.getLogger('locaplay')
 
@@ -81,6 +81,7 @@ def _timed_maintenance_status(queued_at, probe=None):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings.validate()
+    diagnostics.configure_api_log()
     log.warning('Política SSRF estrita para ConsoleAgent: agentes em loopback/LAN exigem '
                 'origem e CIDR explícitos em AGENT_ENDPOINT_ALLOWLIST no ambiente do backend; '
                 'confirme a configuração antes do rollout. Consulte backend/docs/CONF05_ROLLOUT.md.')

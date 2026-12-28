@@ -2,6 +2,7 @@
   "actions": {
     "agent.capacity_rejected": 3,
     "agent.cloud_orphan_removed": 7,
+    "admin.diagnostics_downloaded": 7,
     "agent.credentials_rotated": 7,
     "agent.deleted": 7,
     "agent.prepare.discarded": 0,

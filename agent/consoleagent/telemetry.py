@@ -306,6 +306,24 @@ def configure_file_logging(folder=None, *, max_bytes=2 * 1024 * 1024, backup_cou
         return handler
 
 
+def recent_logs(folder=None, *, max_bytes=256 * 1024):
+    """Card 574: cauda de agent.log e agent-tecnico.log. Só esses dois; a redação é feita na API."""
+    folder = Path(folder) if folder is not None else Path(__file__).resolve().parents[1] / 'logs'
+    files = {}
+    for name in ('agent.log', 'agent-tecnico.log'):
+        try:
+            with open(folder / name, 'rb') as handle:
+                size = handle.seek(0, 2)
+                handle.seek(max(0, size - max_bytes))
+                data = handle.read(max_bytes)
+        except OSError:
+            continue
+        if size > max_bytes:
+            data = data.partition(b'\n')[2]  # a primeira linha veio cortada
+        files[name] = data.decode('utf-8', 'replace')
+    return files
+
+
 def configure_technical_file_logging(folder=None, *, max_bytes=5 * 1024 * 1024, backup_count=3):
     """Registra log técnico completo (com tracebacks) em logs/agent-tecnico.log, fora do terminal."""
     folder = Path(folder) if folder is not None else Path(__file__).resolve().parents[1] / 'logs'
