@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { csrfToken } from '@/lib/api';
 import { collectIceDiagnostic, collectTurnUsage, serializeBrowserIce, collectDecoderCapabilities } from '@/lib/ice-diagnostics';
@@ -72,8 +72,8 @@ function androidTabletHint() {
     && window.matchMedia('(pointer: coarse)').matches; // caneta ou mouse ligados ao tablet não mudam o principal
 }
 
-export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnecting = false, reconnectSeconds, diagVideo = false, reportVideoDiag = false, onToggleSound, onStats, onVideoDiag, awaitingVideo = false, onVideoReady, hadVideo = true }: {
-  sessionId: string; token: string; muted: boolean; onToggleSound: () => void; onStats?: (s: VideoStats | null) => void;
+export default function ConsoleVideo({ badge, sessionId, token, muted, paused = false, videoGeneration = 0, reconnecting = false, reconnectSeconds, diagVideo = false, reportVideoDiag = false, onToggleSound, onStats, onVideoDiag, awaitingVideo = false, onVideoReady, hadVideo = true }: {
+  badge?: ReactNode; sessionId: string; token: string; muted: boolean; onToggleSound: () => void; onStats?: (s: VideoStats | null) => void;
   onVideoDiag?: (d: VideoDiagnostic | null) => void;
   paused?: boolean; videoGeneration?: number; reconnecting?: boolean; reconnectSeconds?: number | null; diagVideo?: boolean; reportVideoDiag?: boolean;
   awaitingVideo?: boolean; onVideoReady?: () => void; hadVideo?: boolean;
@@ -623,8 +623,11 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       <video ref={video} autoPlay playsInline muted={muted} aria-label="Imagem do console"
         style={{ visibility: showVideo ? 'visible' : 'hidden' }}
         onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }} />
-      {!paused && capacityWarning && <p className="cv-fps-warning" role="status">{capacityWarning}</p>}
-      {!paused && phase === 'live' && fpsWarning && <p className="cv-fps-warning" role="status">{fpsWarning}</p>}
+      <div className="cv-top">
+        {!paused && capacityWarning && <p className="cv-fps-warning" role="status">{capacityWarning}</p>}
+        {!paused && phase === 'live' && fpsWarning && <p className="cv-fps-warning" role="status">{fpsWarning}</p>}
+        {badge}
+      </div>
       {!showVideo && (() => {
         const hasBannerStatus = reconnecting && hadVideo;
         const overlayTicks = (paused || phase === 'retrying') && typeof reconnectSeconds === 'number' && reconnectSeconds > 0;

@@ -8,7 +8,7 @@ export type QualityState = { level: QualityLevel | null; cause: QualityCause | n
 export const QUALITY_TIPS: Record<QualityCause, string> = {
   delay: 'Feche outros downloads na sua rede.',
   jitter: 'Aproxime-se do roteador ou use cabo.',
-  fps: 'Feche outros programas e abas neste aparelho.',
+  fps: 'A imagem está falhando. Se continuar, fale com o suporte.',
 };
 export const INITIAL_QUALITY: QualityState = { level: null, cause: null, seen: 0, recent: [] };
 
@@ -36,6 +36,23 @@ function grade(sample: QualitySample, current: number): Grade {
   return out;
 }
 
+const STORAGE_KEY = 'tdf.connection_quality';
+type Store = Pick<Storage, 'getItem' | 'setItem'>;
+
+/** Preferência por aparelho; ligado até a pessoa desligar. */
+export function readQualityPreference(store: () => Store): boolean {
+  try { return store().getItem(STORAGE_KEY) !== '0'; } catch { return true; }
+}
+export function writeQualityPreference(store: () => Store, on: boolean): void {
+  try { store().setItem(STORAGE_KEY, on ? '1' : '0'); } catch { /* vale só nesta tela */ }
+}
+
+/** Sem vídeo ao vivo (reconectando) recomeça; com a aba escondida o FPS cai sem culpa da rede. */
+export function advanceQuality(state: QualityState, stats: QualitySample | null, hidden: boolean): QualityState {
+  if (!stats) return INITIAL_QUALITY;
+  return hidden ? state : nextQuality(state, stats);
+}
+
 export function nextQuality(state: QualityState, sample: QualitySample): QualityState {
   if (sample.rtt_ms == null && sample.jitter_ms == null && sample.fps == null) return state;
   const seen = state.seen + 1;
@@ -50,6 +67,7 @@ export function nextQuality(state: QualityState, sample: QualitySample): Quality
   // Causa: a mais frequente entre as amostras que sustentam o nível.
   const causes = recent.filter((g) => rank > 0 && g.rank >= rank).map((g) => g.cause);
   if (rank === 0) cause = null;
-  else if (causes.length) cause = causes.sort((a, b) => causes.filter((c) => c === b).length - causes.filter((c) => c === a).length)[0];
+  // A dica não troca a cada amostra: fica enquanto o nível for o mesmo e a causa ainda aparecer.
+  else if (causes.length && !(rank === current && causes.includes(state.cause))) cause = causes.sort((a, b) => causes.filter((c) => c === b).length - causes.filter((c) => c === a).length)[0];
   return { level: LEVELS[rank], cause, seen, recent };
 }

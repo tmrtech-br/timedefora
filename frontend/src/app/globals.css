@@ -719,22 +719,28 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .console-video { position: absolute; inset: 0; background: #000; }
 .console-video video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
 .console-video video.cv-native-video { position: absolute; inset: 0; margin: auto; max-width: var(--native-video-width); max-height: var(--native-video-height); }
-.cv-fps-warning { position: absolute; top: 12px; left: 12px; right: 12px; margin: 0; padding: 6px 10px; background: rgba(10, 8, 22, .85); color: #fff; font-size: 12px; pointer-events: none; }
+.cv-top { position: absolute; top: 12px; left: 12px; right: 12px; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.cv-fps-warning { align-self: stretch; margin: 0; padding: 6px 10px; background: rgba(10, 8, 22, .85); color: #fff; font-size: 12px; }
 .cv-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center; color: var(--muted); background: rgb(5, 4, 9); }
 .cv-overlay p { margin: 0; max-width: 520px; }
 .cv-sound { position: absolute; right: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(10, 8, 22, .7); color: #fff; font-size: 13px; cursor: pointer; }
 .cv-sound:hover { background: rgba(120, 45, 205, .7); }
 .play-stream-stats { position: absolute; top: 12px; left: 12px; z-index: 2; display: flex; gap: 10px; padding: 5px 9px; border-radius: 6px; background: #101018d9; color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
-/* Card 555: qualidade da conexão. Cor + ícone + texto; no topo central, longe dos botões de toque. */
-.conn-quality { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 6px; width: max-content; max-width: min(92%, 420px); padding: 4px 10px; border-radius: 12px; border: 1px solid rgba(110, 231, 160, .5); background: rgba(16, 16, 24, .85); color: #b7f7d8; font-size: 12px; line-height: 1.35; text-align: center; pointer-events: none; }
+/* Card 555: qualidade da conexão. Cor + ícone + texto; empilhado sob os avisos do vídeo, no .cv-top. */
+.conn-quality { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 6px; width: max-content; max-width: min(100%, 420px); padding: 4px 10px; border-radius: 12px; border: 1px solid rgba(110, 231, 160, .5); background: rgba(16, 16, 24, .85); color: #b7f7d8; font-size: 12px; line-height: 1.35; text-align: center; }
 .conn-quality span { color: #fff; }
 .conn-quality--unstable { border-color: rgba(255, 200, 80, .7); color: #ffd66b; }
 .conn-quality--weak { border-color: rgba(255, 90, 105, .8); color: #ffa3ab; }
-.player:has(.mouse-hint.locked) .conn-quality, .player:has(.play-stream-stats) .conn-quality { top: 44px; }
+.conn-quality--compact { padding: 5px; border-radius: 999px; }
+.conn-quality--compact b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+/* Com o controle na tela, cabe entre L2/R2 (em qualquer orientação, com ou sem tela cheia). */
+.player:has(.touch-gamepad) .conn-quality { max-width: min(calc(100% - 132px), 420px); }
+.player:has(.touch-gamepad) .cv-fps-warning { margin: 0 66px; }
+@media (orientation: landscape) and (max-height: 500px) { .play-area.touch-device:not(.mobile-full) .player:has(.touch-gamepad) .cv-fps-warning { margin: 0; } }
+.player:has(.mouse-hint.locked) .cv-top, .player:has(.play-stream-stats) .cv-top { top: 44px; }
 /* Em tela cheia no celular o relógio ocupa o topo; o aviso de encerramento tem prioridade. */
-.play-area.mobile-full .conn-quality { top: calc(44px + env(safe-area-inset-top, 0px)); }
-/* Em pé, cabe entre os gatilhos. */
-@media (orientation: portrait) { .play-area.mobile-full .conn-quality { top: calc(46px + env(safe-area-inset-top, 0px)); max-width: calc(100% - 144px); } }
+.play-area.mobile-full .cv-top { top: calc(44px + env(safe-area-inset-top, 0px)); }
+@media (orientation: portrait) { .play-area.mobile-full .cv-top { top: calc(46px + env(safe-area-inset-top, 0px)); } }
 .play-area:fullscreen .player:has(> .forced-end) .conn-quality, .play-area.mobile-full .player:has(> .forced-end) .conn-quality { display: none; }
 .conn-quality-toggle { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; cursor: pointer; }
 .spin { animation: spin 1s linear infinite; }

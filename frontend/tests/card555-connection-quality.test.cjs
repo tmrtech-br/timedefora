@@ -10,7 +10,7 @@ const context = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/lib/connectionQuality.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText, context);
-const { nextQuality, INITIAL_QUALITY, QUALITY_TIPS } = context.exports;
+const { nextQuality, advanceQuality, readQualityPreference, writeQualityPreference, INITIAL_QUALITY, QUALITY_TIPS } = context.exports;
 
 const good = { rtt_ms: 40, jitter_ms: 5, fps: 60 };
 const slow = { rtt_ms: 150, jitter_ms: 5, fps: 60 };
@@ -60,4 +60,33 @@ test('não oscila em volta do limite e só volta a boa depois de estabilizar', (
 test('amostra sem medição é ignorada', () => {
   const bad = run([...times(8, good), ...times(5, slow)]).state;
   assert.equal(nextQuality(bad, { rtt_ms: null, jitter_ms: null, fps: null }), bad);
+});
+
+test('a dica não troca a cada amostra quando atraso e jitter se alternam', () => {
+  const jittery = { ...good, jitter_ms: 40 };
+  let { state } = run([...times(8, good), ...times(5, slow)]);
+  const causes = [];
+  for (let i = 0; i < 12; i += 1) { state = nextQuality(state, i % 2 ? slow : jittery); causes.push(state.cause); }
+  assert.deepEqual([...new Set(causes)], ['delay']);
+  assert.equal(run(times(6, jittery), state).state.cause, 'jitter');   // o atraso sumiu da janela: troca
+});
+
+test('sem vídeo ao vivo recomeça; aba escondida não conta', () => {
+  const bad = run([...times(8, good), ...times(5, slow)]).state;
+  assert.equal(advanceQuality(bad, null, false), INITIAL_QUALITY);
+  assert.equal(advanceQuality(bad, good, true), bad);
+  assert.equal(advanceQuality(bad, slow, false).seen, bad.seen + 1);
+});
+
+test('preferência desligada é lembrada; sem armazenamento fica ligado', () => {
+  const data = new Map();
+  const store = () => ({ getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) });
+  const broken = () => { throw new Error('bloqueado'); };
+  assert.equal(readQualityPreference(store), true);
+  writeQualityPreference(store, false);
+  assert.equal(readQualityPreference(store), false);
+  writeQualityPreference(store, true);
+  assert.equal(readQualityPreference(store), true);
+  assert.equal(readQualityPreference(broken), true);
+  writeQualityPreference(broken, false);
 });
