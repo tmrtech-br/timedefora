@@ -173,9 +173,9 @@ def _safe_site():
         return '<measurement>'
 
 
-def _safe_cursor_observation(cursor, *, site, calls=1, error=False, batch=False, returning=False):
+def _safe_cursor_observation(cursor, *, site, calls=1, cycles=1, error=False, batch=False, returning=False):
     try:
-        _observe_results(() if error else cursor._results, calls=calls, error=error, site=site,
+        _observe_results(() if error else cursor._results, calls=calls, cycles=cycles, error=error, site=site,
                          affected=cursor.rowcount if batch and not returning and not error else None)
     except Exception:
         _measurement_failure_once()
@@ -196,6 +196,10 @@ class EgressCursor(psycopg.Cursor):
         except Exception:
             _safe_cursor_observation(self, error=True, site=site)
             raise
+        pending = getattr(getattr(self, '_conn', None), '_egress_pending', None)
+        if pending is not None:
+            pending.append((self, site))   # em pipeline o resultado ainda não chegou
+            return result
         # _results includes all already-received sets, including unfetched rows.
         _safe_cursor_observation(self, site=site)
         return result
@@ -222,6 +226,24 @@ class EgressCursor(psycopg.Cursor):
 
 
 class EgressConnection(psycopg.Connection):
+    _egress_pending = None
+
+    @contextmanager
+    def pipeline(self):
+        """Conta as consultas do pipeline quando os resultados chegam (saída do bloco): uma ida só."""
+        outer = enabled() and self._egress_pending is None
+        if outer:
+            self._egress_pending = []
+        try:
+            with super().pipeline() as pipe:
+                yield pipe
+        finally:
+            if outer:
+                pending, self._egress_pending = self._egress_pending, None
+                for position, (cursor, site) in enumerate(pending):
+                    _safe_cursor_observation(cursor, site=site, cycles=int(position == 0),
+                                             error=not getattr(cursor, '_results', None))
+
     def _exec_command(self, command, result_format=psycopg.pq.Format.TEXT):
         # Psycopg's transaction manager bypasses Cursor for BEGIN/COMMIT/SAVEPOINT.
         # Keep its generator semantics and observe after the original command.

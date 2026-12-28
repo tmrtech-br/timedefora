@@ -250,42 +250,10 @@ def game_detail(slug: str, request: Request, response: Response, date: date | No
 def _detail_side_reads(conn, g: dict, p: Principal | None, *, ratings_enabled: bool, want_stream: bool):
     """Card 590: leituras independentes do detalhe do jogo numa única ida (pipeline) quando em conexão real."""
     n = timeutil.now()
-    if not (isinstance(conn, psycopg.Connection) and psycopg.Pipeline.is_supported()):
-        ratings_map = catalog.ratings_by_game_owner(conn, [g['id']]) if ratings_enabled else {}
-        offer_key = game_offerings.offer_cache_key(conn, g['id'])
-        ch = one(conn, """select provider, channel_name, external_url, status from streaming_channels
-                          where status<>'disabled' and (game_id=%s or console_id in
-                          (select console_id from console_game_assignments where game_id=%s and status='active'
-                           and starts_at <= %s and ends_at > %s)) order by (status='live') desc limit 1""",
-                 (g['id'], g['id'], n, n)) if want_stream else None
-        is_fav = bool(p and one(conn, 'select 1 from favorites where user_id=%s and game_id=%s', (p.user_id, g['id'])))
-        cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
-        accepted = bool(p and legal.cancellation_accepted(conn, p.user_id))
-        return ratings_map, offer_key, ch, is_fav, cp, accepted
-
     specs: list[tuple[str, str, object]] = []
     if ratings_enabled:
-        specs.append(('ratings',
-            """select r.game_id::text as game_id,
-                      c.owner_user_id::text as owner_user_id,
-                      count(*)::int as count,
-                      avg(f.rating)::float as avg_rating
-               from session_feedback f
-               join game_sessions s on s.id = f.session_id
-               join reservations r on r.id = s.reservation_id
-               join consoles c on c.id = s.console_id
-               where f.hidden_at is null and r.game_id = any(%s::uuid[])
-               group by r.game_id, c.owner_user_id""",
-            ([g['id']],)))
-    specs.append(('offer_key',
-        '''select a.game_id, a.id, a.xmin::text assignment_version,
-                  c.xmin::text console_version, cfg.xmin::text config_version
-           from console_game_assignments a join consoles c on c.id=a.console_id
-           left join console_connection_configs cfg on cfg.console_id=c.id
-           where a.game_id = any(%s::uuid[]) and a.status in ('active','pending_review')
-             and a.ends_at>%s and c.deleted_at is null
-           order by a.id''',
-        ([str(g['id'])], n)))
+        specs.append(('ratings', *catalog.ratings_query([g['id']])))
+    specs.append(('offer_key', *game_offerings.offer_keys_query([g['id']])))
     if want_stream:
         specs.append(('stream',
             """select provider, channel_name, external_url, status from streaming_channels
@@ -298,15 +266,12 @@ def _detail_side_reads(conn, g: dict, p: Principal | None, *, ratings_enabled: b
     if p:
         specs.append(('user_flags',
             """select exists (select 1 from favorites where user_id=%s and game_id=%s) as is_favorite,
-                      exists (select 1 from policy_acceptances a join policy_documents d on d.id=a.policy_id
-                              where a.user_id=%s and d.kind='cancellation' and d.is_current) as accepted""",
+                      exists (""" + legal.CANCELLATION_ACCEPTED_SQL + """) as accepted""",
             (p.user_id, g['id'], p.user_id)))
     results = dict(zip((name for name, _, _ in specs),
                        _pipeline_fetchall(conn, [(sql, params) for _, sql, params in specs])))
-    ratings_map = {(row['game_id'], row['owner_user_id']): (int(row['count']), float(row['avg_rating']))
-                   for row in results.get('ratings', ())}
-    offer_key = tuple((str(r['id']), r['assignment_version'], r['console_version'], r['config_version'])
-                      for r in results['offer_key'])
+    ratings_map = catalog.ratings_map(results.get('ratings', ()))
+    offer_key = game_offerings.offer_keys([g['id']], results['offer_key'])[str(g['id'])]
     ch = results['stream'][0] if results.get('stream') else None
     cp = results['policy'][0] if results.get('policy') else None
     uflags = results['user_flags'][0] if results.get('user_flags') else None
@@ -331,8 +296,8 @@ def _game_detail(slug: str, date: date | None, p: Principal | None) -> dict:
         labels = batch.lazy_labels() if isinstance(conn, psycopg.Connection) else None
         out = catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, offer_key=offer_key,
                            labels=labels, batch=batch)
-        # Card em cache não carregou nada no lote: o caminho jogo a jogo faz uma consulta a menos.
-        offers = batch.offers(g, batch.consoles(g['id'])) if batch.used else scheduling.offered_minutes(conn, g)
+        # Sempre pelo lote, mesmo com o card em cache: a disponibilidade abaixo reaproveita estes consoles.
+        offers = batch.offers(g, batch.consoles(g['id']))
         out['availability'] = scheduling.availability_summary(conn, g, offers=offers, viewer_id=p.user_id if p else None,
                                                               target_date=date, offer_key=offer_key, batch=batch)
         out['is_favorite'] = is_fav

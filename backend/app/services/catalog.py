@@ -89,25 +89,30 @@ def _shared(key: tuple, loader, bucket: str = 'main'):
     return value
 
 
+def ratings_query(game_ids: list) -> tuple[str, tuple]:
+    """Contagem e média das avaliações visíveis por (jogo, proprietário). Usada também no pipeline do detalhe."""
+    return ("""select r.game_id::text as game_id,
+                      c.owner_user_id::text as owner_user_id,
+                      count(*)::int as count,
+                      avg(f.rating)::float as avg_rating
+               from session_feedback f
+               join game_sessions s on s.id = f.session_id
+               join reservations r on r.id = s.reservation_id
+               join consoles c on c.id = s.console_id
+               where f.hidden_at is null
+                 and r.game_id = any(%s::uuid[])
+               group by r.game_id, c.owner_user_id""", (game_ids,))
+
+
+def ratings_map(rows) -> dict[tuple[str, str | None], tuple[int, float]]:
+    return {(row['game_id'], row['owner_user_id']): (int(row['count']), float(row['avg_rating'])) for row in rows}
+
+
 def ratings_by_game_owner(conn, game_ids: list) -> dict[tuple[str, str | None], tuple[int, float]]:
     """Busca em lote (1 consulta) a contagem e a média real de avaliações visíveis por (jogo, proprietário)."""
     if not game_ids:
         return {}
-    rows = conn.execute(
-        """select r.game_id::text as game_id,
-                  c.owner_user_id::text as owner_user_id,
-                  count(*)::int as count,
-                  avg(f.rating)::float as avg_rating
-           from session_feedback f
-           join game_sessions s on s.id = f.session_id
-           join reservations r on r.id = s.reservation_id
-           join consoles c on c.id = s.console_id
-           where f.hidden_at is null
-             and r.game_id = any(%s::uuid[])
-           group by r.game_id, c.owner_user_id""",
-        (game_ids,),
-    ).fetchall()
-    return {(row['game_id'], row['owner_user_id']): (int(row['count']), float(row['avg_rating'])) for row in rows}
+    return ratings_map(conn.execute(*ratings_query(game_ids)).fetchall())
 
 
 def _effective_rating(count: int, real_avg: float) -> float:

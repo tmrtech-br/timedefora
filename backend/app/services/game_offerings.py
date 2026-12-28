@@ -15,16 +15,25 @@ def offer_cache_keys(conn, game_ids) -> dict[str, tuple]:
     O instante de expiração é filtrado mesmo quando nenhuma linha foi escrita.
     O mapa deve ser compartilhado apenas dentro do request atual, nunca entre requests.
     """
-    keys = {str(gid): [] for gid in game_ids}
-    if not keys:
+    ids = [str(gid) for gid in game_ids]
+    if not ids:
         return {}
-    rows = conn.execute('''select a.game_id, a.id, a.xmin::text assignment_version,
-                                  c.xmin::text console_version, cfg.xmin::text config_version
-        from console_game_assignments a join consoles c on c.id=a.console_id
-        left join console_connection_configs cfg on cfg.console_id=c.id
-        where a.game_id = any(%s::uuid[]) and a.status in ('active','pending_review')
-          and a.ends_at>%s and c.deleted_at is null
-        order by a.id''', (list(keys), timeutil.now())).fetchall()
+    return offer_keys(ids, conn.execute(*offer_keys_query(ids)).fetchall())
+
+
+def offer_keys_query(game_ids) -> tuple[str, tuple]:
+    """Consulta da chave de ofertas; usada também no pipeline do detalhe do jogo."""
+    return ('''select a.game_id, a.id, a.xmin::text assignment_version,
+                      c.xmin::text console_version, cfg.xmin::text config_version
+               from console_game_assignments a join consoles c on c.id=a.console_id
+               left join console_connection_configs cfg on cfg.console_id=c.id
+               where a.game_id = any(%s::uuid[]) and a.status in ('active','pending_review')
+                 and a.ends_at>%s and c.deleted_at is null
+               order by a.id''', ([str(gid) for gid in game_ids], timeutil.now()))
+
+
+def offer_keys(game_ids, rows) -> dict[str, tuple]:
+    keys = {str(gid): [] for gid in game_ids}
     for r in rows:
         keys[str(r['game_id'])].append((str(r['id']), r['assignment_version'], r['console_version'], r['config_version']))
     return {gid: tuple(versions) for gid, versions in keys.items()}
