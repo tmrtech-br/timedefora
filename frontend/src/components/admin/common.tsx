@@ -169,6 +169,16 @@ export function DropdownActions({ actions, disabled, loading = false, loadingLab
   const restoreFocusRef = useRef(false);
   const isLoading = running || loading;
   const isDisabled = Boolean(disabled || isLoading);
+  // Card 506: o giro dura ao menos 300 ms para não piscar. Só o desenho espera; a ação e o botão são liberados na hora.
+  const [lingering, setLingering] = useState(false);
+  const spinStart = useRef(0);
+
+  useEffect(() => {
+    if (isLoading) { spinStart.current = Date.now(); setLingering(true); return; }
+    if (!spinStart.current) return;
+    const timer = window.setTimeout(() => setLingering(false), Math.max(0, 300 - (Date.now() - spinStart.current)));
+    return () => window.clearTimeout(timer);
+  }, [isLoading]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -249,7 +259,7 @@ export function DropdownActions({ actions, disabled, loading = false, loadingLab
 
   return <div className={`dropdown-actions${isLoading ? ' is-loading' : ''}`}>
     <button ref={trigger} type="button" className="btn sm dropdown-actions-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(position)} aria-busy={isLoading || undefined} disabled={isDisabled} onClick={openMenu} onKeyDown={(event) => { if (event.key === 'Escape' && position) { event.preventDefault(); setPosition(null); trigger.current?.focus({ preventScroll: true }); } else if (event.key === 'Tab' && position) setPosition(null); }}>{placeholder ? placeholder : <span aria-hidden="true">•••</span>}</button>
-    {isLoading && <span className="dropdown-actions-indicator" role="status" aria-live="polite" aria-label={loadingLabel}><span className="dropdown-actions-spinner spin" aria-hidden="true" /></span>}
+    {(isLoading || lingering) && <span className="dropdown-actions-indicator" role="status" aria-live="polite" aria-label={loadingLabel}><span className="dropdown-actions-spinner spin" aria-hidden="true" /></span>}
     {position && createPortal(<div ref={menu} className="dropdown-actions-menu" role="menu" style={{ top: position.top, left: position.left, maxHeight: position.maxHeight }} onKeyDown={(event) => {
       if (event.key === 'Escape') { event.preventDefault(); setPosition(null); trigger.current?.focus(); }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
