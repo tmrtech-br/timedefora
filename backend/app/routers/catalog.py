@@ -262,7 +262,7 @@ def _game_detail(slug: str, date: date | None, p: Principal | None) -> dict:
         out = catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, offer_key=offer_key,
                            batch=batch)
         # Card em cache não carregou nada no lote: o caminho jogo a jogo faz uma consulta a menos.
-        offers = batch.offers(g, batch.consoles(g['id'])) if batch and batch.used else scheduling.offered_minutes(conn, g)
+        offers = batch.offers(g, batch.consoles(g['id'])) if batch.used else scheduling.offered_minutes(conn, g)
         out['availability'] = scheduling.availability_summary(conn, g, offers=offers, viewer_id=p.user_id if p else None,
                                                               target_date=date, offer_key=offer_key)
         ch = one(conn, """select provider, channel_name, external_url, status from streaming_channels

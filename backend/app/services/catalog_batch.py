@@ -34,7 +34,9 @@ class LiveBatch:
 
     # -- consoles e vínculos -------------------------------------------------
     def _eligible(self) -> list[dict]:
-        return self._once('eligible', lambda: scheduling.eligible_consoles(self._conn, None))
+        # Um jogo só (página do jogo): só os consoles dele, para não pagar pelos consoles dos outros jogos.
+        only = self._games[0]['id'] if len(self._games) == 1 else None
+        return self._once('eligible', lambda: scheduling.eligible_consoles(self._conn, only))
 
     def _assignments(self) -> list[dict]:
         def load():
