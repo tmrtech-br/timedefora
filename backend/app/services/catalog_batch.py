@@ -1,7 +1,8 @@
 """Card 537 (parte 2): dados de disponibilidade de todos os cards numa quantidade fixa de consultas.
 
-Somente leitura, para as listas públicas (home e catálogo). Reserva, fila e página do jogo continuam
-usando as funções de `scheduling`, que consultam e travam no momento. As regras (filtro de console,
+Somente leitura, para as listas públicas (home e catálogo) e o card da página do jogo (card 588). Reserva,
+fila, cotação e a disponibilidade por console continuam usando as funções de `scheduling`, que consultam e
+travam no momento. As regras (filtro de console,
 ofertas, primeiro horário livre, capacidade do agente) são as mesmas; `tests/test_card537_batch.py`
 compara este caminho com o caminho jogo a jogo.
 """
@@ -26,9 +27,16 @@ class LiveBatch:
             self._cache[key] = loader()
         return self._cache[key]
 
+    @property
+    def used(self) -> bool:
+        """Algum card já carregou os consoles neste pedido (card vindo do cache não consulta nada)."""
+        return 'eligible' in self._cache
+
     # -- consoles e vínculos -------------------------------------------------
     def _eligible(self) -> list[dict]:
-        return self._once('eligible', lambda: scheduling.eligible_consoles(self._conn, None))
+        # Um jogo só (página do jogo): só os consoles dele, para não pagar pelos consoles dos outros jogos.
+        only = self._games[0]['id'] if len(self._games) == 1 else None
+        return self._once('eligible', lambda: scheduling.eligible_consoles(self._conn, only))
 
     def _assignments(self) -> list[dict]:
         def load():
