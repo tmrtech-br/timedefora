@@ -63,3 +63,41 @@ def test_delta_valores_e_auditoria(text):
 ])
 def test_delta_preserva_contexto(text):
     assert scrub_support_money(text) == text
+
+
+@pytest.mark.parametrize(('text', 'expected'), [
+    ('reserva 1234 R$ 50', 'reserva 1234 \u2022\u2022\u2022'),
+    ('paguei 2 R$ 30', 'paguei 2 \u2022\u2022\u2022'),
+    ('2 horas 1 R$ 30', '2 horas 1 \u2022\u2022\u2022'),
+    ('ps plus 12 R$ 80', 'ps plus 12 \u2022\u2022\u2022'),
+    ('dia 5 R$30', 'dia 5 \u2022\u2022\u2022'),
+    ('chamado #77 R$30', 'chamado #77 \u2022\u2022\u2022'),
+    ('2\nR$ 30', '2\n\u2022\u2022\u2022'),
+    ('30 R$ 40', '30 \u2022\u2022\u2022'),
+    ('plano 2 r$ 30,00', 'plano 2 \u2022\u2022\u2022'),
+    ('rs 1.500', '\u2022\u2022\u2022'),
+    ('rs 2.500 ontem', '\u2022\u2022\u2022 ontem'),
+    ('rs 1.500,00', '\u2022\u2022\u2022'),
+    ('RS 1.500,00', '\u2022\u2022\u2022'),
+    ('RS 1.234,56', '\u2022\u2022\u2022'),
+    ('Rs1.200', '\u2022\u2022\u2022'),
+    ('rs: 1.200,50', '\u2022\u2022\u2022'),
+    ('rs 1,500.00', '\u2022\u2022\u2022'),
+    ('rs 30,500', '\u2022\u2022\u2022'),
+])
+def test_delta_valores_com_prefixo_apos_numero_e_rs_milhar(text, expected):
+    assert scrub_support_money(text) == expected
+    audit = scrub_audit_row({'table_name': 'support_tickets', 'new_data': {'subject': text}})
+    assert audit['new_data']['subject'] == expected
+
+
+@pytest.mark.parametrize(('text', 'expected'), [
+    ('valorR$ 30', 'valor\u2022\u2022\u2022'), ('deR$30', 'de\u2022\u2022\u2022'),
+    ('éR$ 30', 'é\u2022\u2022\u2022'), ('PIX_R$30', 'PIX_\u2022\u2022\u2022'),
+    ('valor: 5,27', 'valor: \u2022\u2022\u2022'), ('valor é 5,27', 'valor é \u2022\u2022\u2022'),
+    ('cobrou: 9,99', 'cobrou: \u2022\u2022\u2022'),
+    ('firmware: 12.00', 'firmware: 12.00'), ('iOS: 17.40', 'iOS: 17.40'),
+    ('2,40 GHz', '2,40 GHz'), ('5,00 GHz', '5,00 GHz'), ('kkk rs 1 vez', 'kkk rs 1 vez'),
+])
+def test_delta_casos_adicionais(text, expected):
+    assert scrub_support_money(text) == expected
