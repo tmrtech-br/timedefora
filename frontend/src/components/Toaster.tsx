@@ -20,6 +20,18 @@ export function updateNoticeDialog() {
   window.dispatchEvent(new Event(DIALOG_EVENT));
 }
 
+/** Há uma janela aberta cobrindo a tela? Acompanha os avisos de abrir e fechar do `ModalShell`. */
+export function useDialogOpen() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const sync = () => setOpen(!!document.querySelector('dialog[open]'));
+    sync();
+    window.addEventListener(DIALOG_EVENT, sync);
+    return () => window.removeEventListener(DIALOG_EVENT, sync);
+  }, []);
+  return open;
+}
+
 function Notice({ kind, children, onDismiss }: { kind: NoticeKind; children: ReactNode; onDismiss?: () => void }) {
   const Icon = icons[kind];
   return (

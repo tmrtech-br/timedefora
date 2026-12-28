@@ -10,10 +10,15 @@ const summary = (level: 'due' | 'urgent' | null, minutes: number | null = level 
   streamers: { count: level ? 1 : 0, cents: level ? 100 : 0 },
 });
 
-async function open(page: Page, state: { level: 'due' | 'urgent' | null; calls: number; minutes?: number }, path = '/admin/sessoes', user = session(['superadmin'])) {
+async function open(page: Page, state: { level: 'due' | 'urgent' | null; calls: number; minutes?: number; alerts?: boolean }, path = '/admin/sessoes', user = session(['superadmin'])) {
   await installMockApi(page, user, async ({ route, path: api }) => {
     if (api === '/api/admin/owner-reviews/agent-pending') {
       await route.fulfill({ json: { consoles: [], released_agents: 0 } });
+      return true;
+    }
+    if (api === '/api/admin/popup-alerts' && state.alerts) {
+      await route.fulfill({ json: { now: '2026-12-28T20:00:00Z', sticky: false,
+        items: [{ id: 'i1', kind: 'incident', title: 'Incidente de teste', text: 'Console sem resposta', link: '/admin/sessoes', at: '2026-12-28T20:00:00Z' }] } });
       return true;
     }
     if (api !== '/api/admin/payout-reminder') return false;
@@ -164,6 +169,44 @@ test('a hora não se separa do número em nenhum dos 4 tamanhos', async ({ page 
     })).toBe(1);
     await page.screenshot({ path: `test-results/card585-vermelho-${width}x${height}.png` });
   }
+});
+
+test('aviso de incidente coberto pelo popup não some: conta os 5 s só depois de fechar', async ({ page }) => {
+  await open(page, { level: 'urgent', alerts: true, calls: 0 }, '/admin');
+  await expect(popup(page)).toBeVisible();
+  const alert = page.getByRole('region', { name: 'Avisos do administrador' }).getByText('Incidente de teste');
+  await expect(alert).toBeAttached();
+  await page.waitForTimeout(6500);   // mais que o cronômetro do aviso
+  await expect(alert).toBeAttached();
+  await popup(page).getByRole('button', { name: 'Fechar' }).click();
+  await page.waitForTimeout(2000);
+  await expect(alert).toBeVisible();
+  await expect(alert).toHaveCount(0, { timeout: 8000 });
+});
+
+test('o Fechar do verde vale só para quem fechou, mesmo na mesma aba', async ({ page }) => {
+  const state = { level: 'due' as const, calls: 0 };
+  const user = session(['superadmin']);
+  await open(page, state, '/admin', user);
+  await popup(page).getByRole('button', { name: 'Fechar' }).click();
+  user.user.id = 'outro';
+  await page.reload();
+  await expect(popup(page)).toContainText('Há repasse(s) a efetuar');
+});
+
+test('vermelho fechado que sumiu e voltou sem recarregar aparece de novo; leitor de tela recebe o valor', async ({ page }) => {
+  await page.clock.install();
+  const state = { level: 'urgent' as 'urgent' | null, calls: 0 };
+  await open(page, state, '/admin');
+  await expect(popup(page)).toHaveAccessibleDescription(/3 repasses, R\$\s12\.346,67 no total/);
+  await popup(page).getByRole('button', { name: 'Fechar' }).click();
+  for (const level of [null, 'urgent'] as const) {
+    state.level = level;
+    const before = state.calls;
+    await page.clock.runFor(61_000);
+    await expect.poll(() => state.calls).toBeGreaterThan(before);
+  }
+  await expect(popup(page)).toBeVisible();
 });
 
 for (const [name, user] of [

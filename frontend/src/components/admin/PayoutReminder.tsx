@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { AlertTriangle, Clock3 } from 'lucide-react';
 import { toast } from '@/components/Toaster';
 import { Modal } from '@/components/ui';
@@ -16,9 +16,9 @@ type Summary = { level: 'due' | 'urgent' | null; minutes_left?: number | null; o
 
 // Só o verde fica dispensado na sessão do navegador. O vermelho fecha só enquanto a pessoa está no painel:
 // volta a cada nova entrada ou recarga, enquanto houver repasse vermelho.
-export const REMINDER_DISMISSED_KEY = 'lp_payout_reminder_dismissed';
+export const reminderDismissedKey = (userId: string) => `lp_payout_reminder_dismissed:${userId}`;
 const TITLES = { due: 'Há repasse(s) a efetuar', urgent: 'Repasse próximo do limite' };
-const stored = () => { try { return sessionStorage.getItem(REMINDER_DISMISSED_KEY); } catch { return null; } };
+const stored = (key: string) => { try { return sessionStorage.getItem(key); } catch { return null; } };
 
 // "Não mostrar mais hoje" (só no verde): por usuário, vale até virar o dia em São Paulo.
 export const reminderHiddenKey = (userId: string) => `lp_payout_reminder_hidden_day:${userId}`;
@@ -40,8 +40,10 @@ export default function PayoutReminder() {
   const seesMoney = useSeesMoney();
   const { me } = useAuth();
   const hiddenKey = reminderHiddenKey(me?.id ?? '');
+  const dismissedKey = reminderDismissedKey(me?.id ?? '');
+  const summaryId = useId();
   const { data } = useApi<Summary>(seesMoney ? '/admin/payout-reminder' : null, 60000);
-  const [dismissed, setDismissed] = useState<string | null>(stored);
+  const [dismissed, setDismissed] = useState<string | null>(() => stored(dismissedKey));
   const [hiddenDay, setHiddenDay] = useState(() => storedDay(hiddenKey));
   const [hideToday, setHideToday] = useState(false);
   const [redClosed, setRedClosed] = useState(false);
@@ -50,16 +52,16 @@ export default function PayoutReminder() {
   useEffect(() => {
     // Tudo pago: a próxima pendência aparece de novo, mesmo na mesma faixa.
     if (!nothing) return;
-    try { sessionStorage.removeItem(REMINDER_DISMISSED_KEY); } catch { /* sem armazenamento */ }
+    try { sessionStorage.removeItem(dismissedKey); } catch { /* sem armazenamento */ }
     setDismissed(null);
-  }, [nothing]);
+  }, [nothing, dismissedKey]);
   useEffect(() => {
-    if (level === 'due') setRedClosed(false);   // mudou de faixa: o vermelho seguinte aparece
+    if (level !== undefined && level !== 'urgent') setRedClosed(false);   // o vermelho saiu: o próximo aparece
     if (level !== 'urgent') return;
-    try { sessionStorage.removeItem(REMINDER_DISMISSED_KEY); } catch { /* sem armazenamento */ }
+    try { sessionStorage.removeItem(dismissedKey); } catch { /* sem armazenamento */ }
     setDismissed(null);
     setHideToday(false);
-  }, [level]);
+  }, [level, dismissedKey]);
   const closed = level === 'urgent' ? redClosed : dismissed === level || hiddenDay === today();
   if (!seesMoney || !data || !level || closed) return null;
 
@@ -75,25 +77,25 @@ export default function PayoutReminder() {
     if (hideToday) {
       const day = today();
       // Sem a marca de sessão: amanhã o popup volta nesta mesma aba.
-      try { localStorage.setItem(hiddenKey, day); sessionStorage.removeItem(REMINDER_DISMISSED_KEY); } catch { /* vale só para esta tela */ }
+      try { localStorage.setItem(hiddenKey, day); sessionStorage.removeItem(dismissedKey); } catch { /* vale só para esta tela */ }
       setHiddenDay(day);
       setDismissed(null);
       setHideToday(false);
       toast('info', 'Aviso verde de repasse silenciado até amanhã. O vermelho continua aparecendo.');
       return;
     }
-    try { sessionStorage.setItem(REMINDER_DISMISSED_KEY, level!); } catch { /* vale só para esta tela */ }
+    try { sessionStorage.setItem(dismissedKey, level!); } catch { /* vale só para esta tela */ }
     setDismissed(level!);
   }
 
   const [head, deadline] = title(level, data.minutes_left);
   return (
-    <Modal title={deadline ? `${head} ${deadline}` : head} onClose={dismiss} allowEscape compact hideTitle className={`${styles.popup} ${styles[level]}`}>
+    <Modal title={deadline ? `${head} ${deadline}` : head} onClose={dismiss} allowEscape compact hideTitle describedBy={summaryId} className={`${styles.popup} ${styles[level]}`}>
       <div className={styles.head}>
         <Icon className={styles.icon} size={26} aria-hidden />
         <div className={styles.text}>
           <h2>{head}{deadline && <> <span className={styles.deadline} data-deadline>{deadline}</span></>}</h2>
-          <p>{count} {count === 1 ? 'repasse' : 'repasses'}, {money(cents)} no total.</p>
+          <p id={summaryId}>{count} {count === 1 ? 'repasse' : 'repasses'}, {money(cents)} no total.</p>
         </div>
       </div>
       {level === 'due' && <label className={styles.today}>
