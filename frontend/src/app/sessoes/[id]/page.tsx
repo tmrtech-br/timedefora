@@ -21,6 +21,7 @@ import StatusPanel from '@/components/StatusPanel';
 import RequireAuth from '@/components/RequireAuth';
 import { Alert, ErrorBox, Field, PageHeader, Skeleton, StatusPill } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
+import { nextPollMs } from '@/lib/pollBackoff';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, minutesLabel, money, moneyWithCents, shortRange, time } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
@@ -45,7 +46,9 @@ function Collapsible({ title, children }: { title: string; children: React.React
 function Room() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { data: r, error, reload } = useApi<Room>(`/reservations/${id}/waiting-room`, 2500);
+  const [pollMs, setPollMs] = useState(2500);
+  const { data: r, error, reload } = useApi<Room>(`/reservations/${id}/waiting-room`, pollMs);
+  useEffect(() => { setPollMs((ms) => nextPollMs(ms, 2500, error ? error.status : null)); }, [error]);
   const now = useServerClock(r?.server_time);
   const [device, setDevice] = useState<'keyboard_mouse' | 'gamepad'>('gamepad');
   const spectator = useRef<SpectatorHandle>(null);
@@ -242,7 +245,10 @@ function Room() {
       <BusyOverlay active={joining} level={2} title="Abrindo a sessão" message="Entrando na sessão…" />
       <BusyOverlay active={cancelling} level={2} title="Sua reserva" message="Enviando o pedido de cancelamento…" />
       <PageHeader title="Sala de espera" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
-      {error && <Alert inline kind="warn">Reconectando… os dados podem estar desatualizados.</Alert>}
+      {error && (pollMs
+        ? <Alert inline kind="warn">Reconectando… os dados podem estar desatualizados.</Alert>
+        : <Alert inline kind="error">Não foi possível atualizar esta reserva: {error.message}{' '}
+          <button type="button" className="btn sm" onClick={reload}>Tentar de novo</button></Alert>)}
       {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}
       {r.preparation?.status === 'failed' && r.preparation.message && <Alert inline kind="warn">{r.preparation.message}</Alert>}
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
