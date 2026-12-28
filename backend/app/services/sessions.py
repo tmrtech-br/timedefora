@@ -26,6 +26,13 @@ from .console_reconnect import (player_video_deadline, apply_console_status, res
 log = logging.getLogger('locaplay.sessions')
 
 
+def _no_connection() -> AppError:
+    """Card 593: console que perdeu o método de conexão vira erro tratado nas ações do jogador, nunca 500."""
+    log.warning('event=session.console_unconfigured')
+    return AppError(503, 'console_unconfigured',
+                    'O console desta sessão está sem conexão configurada. Fale com o suporte pelo site.')
+
+
 def _event(conn, session_id, kind: str, details: dict | None = None) -> None:
     conn.execute('insert into session_events(session_id, event_type, details) values (%s,%s,%s)',
                  (session_id, kind, Jsonb(details or {})))
@@ -208,7 +215,7 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         connection = insert(conn, 'session_connections', {'session_id': s['id'], 'ip': ip, 'user_agent': (ua or '')[:300]})
         if s['first_connected_at'] is None:
             _event(conn, s['id'], 'initial_stream_pending')
-        first_video_wait = s['first_connected_at'] is None and not get_adapter(s['adapter_method']).simulated
+        first_video_wait = s['first_connected_at'] is None and s['adapter_method'] != 'unconfigured' and not get_adapter(s['adapter_method']).simulated
         if first_video_wait:
             deadline = n + timedelta(seconds=int(get_settings(conn)['console_reconnect_timeout_seconds']))
             conn.execute('insert into session_console_outages(session_id, started_at) values (%s,%s)', (s['id'], n))
@@ -223,6 +230,8 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         ref = profile_guard.bind_session(console_ref(conn, r['console_id']), s)
         ref.settings['require_media'] = s['first_connected_at'] is None
         ref.settings['control_epoch'] = control_epoch(conn, s['id'])
+        if 'unconfigured' in (s['adapter_method'], ref.method):
+            raise _no_connection()   # dentro da transação: nada muda (tempo, controle, conexão)
     from .console_reconnect import wake_status_worker
     wake_status_worker()  # acompanhamento de consoles em intervalo ocioso volta ao ritmo normal
     adapter = get_adapter(ref.method)
@@ -343,6 +352,8 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
         ref.settings['input_policy'] = {'share_button_enabled': policy.get('share_button_enabled') is True}
         max_kbps = int(policy.get('player_video_max_kbps') or 4000)   # Parâmetros do painel
         ref.settings['video_60fps'] = policy.get('player_video_60fps_enabled') is True
+    if ref.method == 'unconfigured':
+        raise _no_connection()
     adapter = get_adapter(ref.method)
     agent_offer = {'type': 'offer', 'sdp': offer['sdp']}
     ice_servers = turn.offer_servers(session_id, offer.get('turn_ticket'))
@@ -408,6 +419,8 @@ def send_input(session_id, token: str, command: dict) -> dict:
         s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
         ref = profile_guard.bind_session(console_ref(conn, t['console_id']), s)
         ref.settings['input_policy'] = {'share_button_enabled': share_enabled}
+    if ref.method == 'unconfigured':
+        raise _no_connection()
     adapter = get_adapter(ref.method)
     try:
         try:
