@@ -2,7 +2,8 @@
 -- Snapshot separado evita alterar updated_at e disparar auditoria em todo o histórico.
 create table if not exists public.preparation_cleanup_cutovers (
     preparation_id uuid primary key,
-    required_from integer not null check (required_from > 1)
+    required_from integer not null check (required_from > 1),
+    is_legacy boolean not null default true
 );
 alter table public.preparation_cleanup_cutovers enable row level security;
 revoke all on public.preparation_cleanup_cutovers from public;

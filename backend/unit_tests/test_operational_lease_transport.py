@@ -74,6 +74,7 @@ def test_old_agent_allows_unleased_prepare_but_cannot_confirm_cleanup(monkeypatc
     with pytest.raises(AdapterError) as error:
         adapter.stop_preparation(target, 'reservation', standby=False)
     assert error.value.code == 'not_implemented'
+    assert 'procure o suporte' in error.value.message.casefold()
     assert not getattr(target, '_preparation_unleased_confirmed', False)
 
 

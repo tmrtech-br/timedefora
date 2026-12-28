@@ -74,7 +74,8 @@ def _preparation_candidates(conn, console_id=None, generation=None, reservation_
     # expiradas e criadas durante esse preparo. O agente ainda exige a reserva
     # exata antes de cancelar trabalho; nunca inferir posse apenas pelo console.
     return conn.execute('''select l.*, p.reservation_id, p.attempts, p.id as preparation_id,
-            coalesce(cut.required_from,1) as cleanup_required_from, meta.value as preparation_owner
+            coalesce(cut.required_from,1) as cleanup_required_from,
+            coalesce(cut.is_legacy,false) as cleanup_is_legacy, meta.value as preparation_owner
         from operational_leases l
         left join global_settings meta on meta.key=%s || l.generation::text
         join console_preparations p on p.console_id=l.console_id and (
@@ -120,7 +121,7 @@ def cleanup_preparation(generation, reservation_id, *, standby=False):
         owner = lease.get('preparation_owner')
         if not bound and isinstance(owner, dict):
             attempt = owner.get('attempts')
-            if (owner.get('reservation_id') == str(reservation_id) and type(attempt) is int
+            if (lease['cleanup_is_legacy'] and owner.get('reservation_id') == str(reservation_id) and type(attempt) is int
                     and 0 < attempt < lease['cleanup_required_from'] and attempt <= lease['attempts']):
                 # A linha ainda não é prova: a confirmação exige o recibo autenticado
                 # do agente, ligado à mesma geração, reserva e tentativa.

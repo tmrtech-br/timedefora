@@ -241,6 +241,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 except (ValueError, TypeError, AttributeError):
                     supported = False
                 if not supported:
+                    if preparation_cleanup or unleased_cleanup:
+                        raise AdapterError('not_implemented', 'ConsoleAgent sem recibo de limpeza compatível; procure o suporte.')
                     raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à proteção exigida de QA.')
             try:
                 if ps5_admission:

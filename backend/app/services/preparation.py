@@ -228,11 +228,18 @@ def _row(conn, r, n) -> dict:
     if p:
         return p
     # created_at pelo relógio do servidor da aplicação: marca quando a preparação começou (ver _start_clock).
-    conn.execute('''insert into console_preparations(reservation_id, console_id, created_at) values (%s,%s,%s)
-                    on conflict (reservation_id) do nothing''', (r['id'], r['console_id'], n))
+    conn.execute('''insert into console_preparations(reservation_id, console_id, created_at, attempts)
+                    select %s,%s,%s,coalesce(max(attempt),0) from preparation_cleanup_receipts
+                    where reservation_id=%s on conflict (reservation_id) do nothing''',
+                 (r['id'], r['console_id'], n, r['id']))
     log.info('preparo criado: reserva %s console %s (início %s, agora %s)', r['code'], r['console_id'],
              r['starts_at'].isoformat(), n.isoformat())
-    return conn.execute('select * from console_preparations where reservation_id=%s for update', (r['id'],)).fetchone()
+    p = conn.execute('select * from console_preparations where reservation_id=%s for update', (r['id'],)).fetchone()
+    if p['attempts']:
+        conn.execute('''insert into preparation_cleanup_cutovers(preparation_id,required_from,is_legacy)
+                        values (%s,%s,false) on conflict (preparation_id) do nothing''',
+                     (p['id'], p['attempts'] + 1))
+    return p
 
 
 def _console_busy(conn, r) -> bool:
@@ -312,7 +319,7 @@ def _claim(conn, reservation_id, n):
           and (old.status='failed' or prior.status not in ('confirmed','active'))
           and not (old.status='ready' and exists (
               select 1 from game_sessions s where s.reservation_id=old.reservation_id))
-          and ((coalesce(cut.required_from,1)>1 and prior.status not in ('completed','cancelled')
+          and ((cut.is_legacy is true and prior.status not in ('completed','cancelled','expired','refunded','no_show')
                 and not exists (select 1 from preparation_legacy_resolutions lr
                     where lr.preparation_id=old.id and lr.reservation_id=old.reservation_id
                       and lr.console_id=old.console_id))
@@ -493,15 +500,16 @@ def ensure_now(reservation_id) -> str:
         return 'failed'
 
     def recover():
-        try:
-            operational_leases.recover_preparations(hint['console_id'])
-            operational_leases.recover_unleased_preparations(hint['console_id'])
-            # Só a detecção expirada anterior ao pagamento pode ser recuperada
-            # apesar desta reserva aguardando. idle_only nunca cancela job ativo;
-            # a liberação continua exigindo recibo da geração exata do agente.
-            operational_leases.recover_orphans(hint['console_id'], waiting_reservation_id=reservation_id)
-        except Exception:
-            log.exception('Falha ao recuperar limpeza de preparo')
+        # Cada recuperação é independente: falha em uma não deve impedir as demais.
+        for fn, kwargs in (
+            (operational_leases.recover_preparations, {}),
+            (operational_leases.recover_unleased_preparations, {}),
+            (operational_leases.recover_orphans, {'waiting_reservation_id': reservation_id}),
+        ):
+            try:
+                fn(hint['console_id'], **kwargs)
+            except Exception:
+                log.warning('Falha isolada ao recuperar limpeza de preparo.')
 
     recover()
     state = None

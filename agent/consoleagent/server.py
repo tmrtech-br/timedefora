@@ -969,7 +969,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 await hub.confirm_closed(alias)
         return stopped is True
 
-    async def watch_lease(console_id):
+    async def watch_lease(console_id, physical_key):
         next_renewal = time.monotonic() + RENEW_INTERVAL_SECONDS
         cleanup_retry_delay = 1
         try:
@@ -988,7 +988,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 if not lease_guard.live(console_id):
                     retry_cleanup = False
                     started = time.monotonic()
-                    async with lease_command_lock(console_id):
+                    async with lease_command_lock(physical_key):
                         if console_id in lease_guard.slots and not lease_guard.live(console_id):
                             try:
                                 if await expire_operation(console_id) is True:
@@ -1196,7 +1196,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 if not (idle_cleanup and lease_guard.live(console_id)):
                     report_retention(console_id, stage, started)
             if console_id not in lease_tasks and not cleanup and action != 'preparation/status':
-                lease_tasks[console_id] = asyncio.create_task(watch_lease(console_id))
+                lease_tasks[console_id] = asyncio.create_task(
+                    watch_lease(console_id, str(target.get('physical_device_id') or console_id)))
             if cleanup:
                 existing_rt(console_id, body)
             if cleanup and not diagnostic_cleanup and not idle_cleanup and not preparation_cleanup and not lease_guard.live(console_id):

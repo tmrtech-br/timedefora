@@ -221,6 +221,21 @@ def test_admin_reschedule_preserves_attempt_evidence(world, freeze):
         assert one(conn, "select 1 from audit_logs where action='reservation.rescheduled' and record_id=%s", (rid,))
 
 
+@pytest.mark.parametrize('prep_status', ['ready', 'pending'])
+def test_admin_reschedules_confirmed_safe_preparation_without_session(world, freeze, prep_status):
+    from conftest import admin_api
+    _, rid = _falhou(world, freeze, 'admin_confirmada_' + prep_status)
+    with tx() as conn:
+        conn.execute("update reservations set status='confirmed' where id=%s", (rid,))
+        conn.execute('update console_preparations set status=%s,attempt_until=null where reservation_id=%s',
+                     (prep_status, rid))
+        assert not one(conn, 'select 1 from game_sessions where reservation_id=%s', (rid,))
+    admin, _ = admin_api()
+    result = admin.post(f'/admin/reservations/{rid}/reschedule', json={
+        'start_at': at(2, 9).isoformat(), 'reason': 'Remarcação administrativa segura'})
+    assert result.status_code == 200, result.text
+
+
 def test_admin_can_resolve_ambiguous_legacy_with_audit(world, freeze):
     from conftest import admin_api
     _, rid = _falhou(world, freeze, 'admin_legado')
@@ -238,7 +253,7 @@ def test_admin_can_resolve_ambiguous_legacy_with_audit(world, freeze):
     with tx() as conn:
         resolution = one(conn, 'select * from preparation_legacy_resolutions where preparation_id=%s', (prep['id'],))
         assert resolution and resolution['reason'] == 'Verificação operacional concluída'
-        assert one(conn, "select 1 from audit_logs where action='preparation.legacy_cleanup_resolved' and record_id=%s",
+        assert one(conn, "select 1 from audit_logs where action='admin.preparation_legacy_cleanup_resolved' and record_id=%s",
                    (str(prep['id']),))
         assert conn.execute('select attempt,not_dispatched_at from preparation_cleanup_receipts '
                             'where preparation_id=%s order by attempt', (prep['id'],)).fetchall() == prior
@@ -257,7 +272,7 @@ def test_admin_explicitly_resolves_unleased_attempt_without_inventing_receipt(wo
     assert result.status_code == 200, result.text
     with tx() as conn:
         assert one(conn, 'select 1 from preparation_unleased_resolutions where preparation_id=%s', (prep['id'],))
-        assert one(conn, "select 1 from audit_logs where action='preparation.unleased_cleanup_resolved' and record_id=%s",
+        assert one(conn, "select 1 from audit_logs where action='admin.preparation_unleased_cleanup_resolved' and record_id=%s",
                    (str(prep['id']),))
         assert not one(conn, '''select 1 from preparation_cleanup_receipts where preparation_id=%s
                                 and (confirmed_at is not null or unleased_confirmed_at is not null)''', (prep['id'],))
@@ -273,14 +288,15 @@ def test_client_cannot_use_admin_manual_cleanup_resolution(world, freeze):
         assert not one(conn, 'select 1 from preparation_unleased_resolutions where reservation_id=%s', (rid,))
 
 
-def test_legacy_terminal_history_does_not_block_next_preparation(world, freeze):
+@pytest.mark.parametrize('terminal_status', ['completed', 'cancelled', 'expired', 'refunded', 'no_show'])
+def test_legacy_terminal_history_does_not_block_next_preparation(world, freeze, terminal_status):
     _, rid = _falhou(world, freeze, 'historico_terminal')
     with tx() as conn:
         prep = one(conn, 'select id from console_preparations where reservation_id=%s', (rid,))
         conn.execute('delete from preparation_cleanup_receipts where preparation_id=%s', (prep['id'],))
         conn.execute('''insert into preparation_cleanup_cutovers(preparation_id,required_from)
                         select id,attempts+1 from console_preparations where id=%s''', (prep['id'],))
-        conn.execute("update reservations set status='cancelled' where id=%s", (rid,))
+        conn.execute('update reservations set status=%s where id=%s', (terminal_status, rid))
     api = login(make_user('apos_historico'))
     booking = reserve(api, world, 10, 'scheduled', at(2, 9))
     assert booking.status_code == 201, booking.text

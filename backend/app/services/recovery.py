@@ -125,7 +125,7 @@ def preparation_cleanup_pending(conn, r: dict) -> bool:
         where p.reservation_id=%s and p.attempts>0
           and not (p.status='ready' and exists (
               select 1 from game_sessions s where s.reservation_id=p.reservation_id)) and (
-          (coalesce(cut.required_from,1)>1 and %s not in ('completed','cancelled')
+          (cut.is_legacy is true and %s not in ('completed','cancelled','expired','refunded','no_show')
            and not exists (select 1 from preparation_legacy_resolutions lr
               where lr.preparation_id=p.id and lr.reservation_id=p.reservation_id and lr.console_id=p.console_id))
           or (select count(*) from preparation_cleanup_receipts c
@@ -148,11 +148,12 @@ def require_preparation_cleanup(conn, r: dict) -> None:
 
 def resolve_legacy_preparation(conn, r: dict, reason: str, actor_user_id: str) -> None:
     """Registra decisão humana para legado; nunca libera concessão ou prova nova."""
-    p = conn.execute('''select p.*,coalesce(cut.required_from,1) cleanup_required_from
+    p = conn.execute('''select p.*,coalesce(cut.required_from,1) cleanup_required_from,
+        coalesce(cut.is_legacy,false) cleanup_is_legacy
         from console_preparations p left join preparation_cleanup_cutovers cut on cut.preparation_id=p.id
         where p.reservation_id=%s for update of p''',
                      (r['id'],)).fetchone()
-    if not p or p['cleanup_required_from'] <= 1:
+    if not p or not p['cleanup_is_legacy']:
         raise conflict('legacy_resolution_unavailable', 'Não há preparo legado pendente para resolver.')
     conn.execute('select pg_advisory_xact_lock(680205)')
     outstanding = conn.execute('''select 1 where
@@ -176,7 +177,7 @@ def resolve_legacy_preparation(conn, r: dict, reason: str, actor_user_id: str) -
     conn.execute('''insert into preparation_legacy_resolutions
         (preparation_id,reservation_id,console_id,reason,actor_user_id) values (%s,%s,%s,%s,%s)
         on conflict (preparation_id) do nothing''', (p['id'], r['id'], p['console_id'], reason, actor_user_id))
-    audit_event(conn, 'preparation.legacy_cleanup_resolved', 'console_preparations', p['id'],
+    audit_event(conn, 'admin.preparation_legacy_cleanup_resolved', 'console_preparations', p['id'],
                 reason=reason, details={'reservation_id': str(r['id']), 'console_id': str(p['console_id'])})
 
 
@@ -208,7 +209,7 @@ def resolve_unleased_preparation(conn, r: dict, reason: str, actor_user_id: str)
             (preparation_id,reservation_id,console_id,attempt,reason,actor_user_id)
             values (%s,%s,%s,%s,%s,%s)''',
             (p['id'], r['id'], p['console_id'], item['attempt'], reason, actor_user_id))
-        audit_event(conn, 'preparation.unleased_cleanup_resolved', 'console_preparations', p['id'],
+        audit_event(conn, 'admin.preparation_unleased_cleanup_resolved', 'console_preparations', p['id'],
                     reason=reason, details={'reservation_id': str(r['id']), 'console_id': str(p['console_id']),
                                             'attempt': item['attempt']})
 

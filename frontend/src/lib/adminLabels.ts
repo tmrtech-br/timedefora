@@ -46,6 +46,7 @@ const AUDIT_ACTIONS: Record<string, string> = {
   'refund.completed': 'Reembolso concluído', 'refund.payment_reversed': 'Pagamento estornado', 'refund.reconciliation_required': 'Reembolso precisa de conferência', 'report.exported': 'Relatório exportado',
   'reservation.admin_cancel': 'Reserva cancelada pela equipe', 'reservation.cancellation_requested': 'Cancelamento pedido', 'reservation.cancelled_by_admin': 'Reserva cancelada pela equipe',
   'reservation.hold_created': 'Reserva iniciada', 'reservation.late_payment_reconfirmed': 'Pagamento atrasado reconfirmado', 'reservation.needs_resolution': 'Reserva precisa de resolução', 'reservation.rescheduled': 'Reserva remarcada',
+  'admin.preparation_legacy_cleanup_resolved': 'Limpeza legada resolvida pela equipe', 'admin.preparation_unleased_cleanup_resolved': 'Limpeza sem concessão resolvida pela equipe',
   'session.admin_terminated': 'Sessão encerrada pela equipe', 'session.refund_end_scheduled': 'Fim de sessão agendado por reembolso', 'settings.changed': 'Parâmetro alterado', 'spectator.preference': 'Preferência de espectador',
   'streamer.archived': 'Streamer arquivado', 'streamer.art_downloaded': 'Arte de streamer baixada', 'streamer.commission_changed': 'Comissão alterada', 'streamer.commission_paid_refund_after': 'Reembolso após comissão paga',
   'streamer.commission_released': 'Comissão liberada', 'streamer.console_checked': 'Streamer testado em console', 'streamer.created': 'Streamer cadastrado', 'streamer.deleted': 'Streamer excluído', 'streamer.email_sent': 'E-mail enviado ao streamer',

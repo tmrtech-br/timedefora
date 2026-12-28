@@ -269,6 +269,35 @@ def test_watchdog_cleans_transport_but_retains_resources_until_ack(agent):
     assert command('disconnect').json()['data']['operational_cleanup']['generation'] == old['generation']
 
 
+def test_watchdog_serializes_alias_commands_on_same_physical_device(agent):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    runtime = app.state.runtimes['console']
+    entered, release = threading.Event(), threading.Event()
+    def slow_cleanup(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return True
+    runtime.disconnect_if_idle = slow_cleanup
+    guard.slots['console']['deadline'] = time.monotonic() - 1
+    assert entered.wait(5)
+    alias_body = {k: v for k, v in body.items() if k != 'operational_lease'}
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(command, 'connect', alias_body, 'alias')
+            try:
+                assert not future.done()
+                time.sleep(.3)
+                assert not future.done()
+            finally:
+                release.set()
+            assert future.result(timeout=5).status_code == 409
+    finally:
+        release.set()
+
+
 def test_failed_transport_cleanup_never_issues_receipt(agent):
     app, guard, link, old, body, command = agent
     assert command('stream/status').status_code == 200
