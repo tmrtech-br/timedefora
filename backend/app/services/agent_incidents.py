@@ -222,6 +222,12 @@ def close_stale_agent_offline_incidents(
     """Analisa (`apply=False`) ou encerra (`apply=True`) incidentes antigos abertos de `agent_offline`."""
     resolved_at = now or timeutil.now()
     timeout_sec = _heartbeat_timeout_seconds(conn, timeout_seconds)
+    total_open = None
+    if apply:
+        total_open = one(
+            conn,
+            "select count(*) as n from service_incidents where kind = 'agent_offline' and resolved_at is null",
+        )['n']
     lock_clause = ' for update of i skip locked' if apply else ''
     rows = all_(
         conn,
@@ -318,12 +324,15 @@ def close_stale_agent_offline_incidents(
                 )
         eligible_items.append(item)
 
+    locked_skipped = max(0, total_open - len(rows)) if total_open is not None else 0
+
     return {
         'dry_run': not apply,
         'checked': len(rows),
         'eligible': len(eligible_items),
         'closed': closed_count,
         'skipped': len(skipped_items),
+        'locked_skipped': locked_skipped,
         'timeout_seconds': timeout_sec,
         'include_retired': include_retired,
         'items': eligible_items,

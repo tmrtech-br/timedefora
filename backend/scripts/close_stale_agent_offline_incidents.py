@@ -63,14 +63,20 @@ def run_cleanup(
     with psycopg.connect(dsn, row_factory=dict_row, prepare_threshold=None) as conn:
         if not apply:
             conn.read_only = True
-            return close_stale_agent_offline_incidents(
-                conn,
-                now=resolved_now,
-                apply=False,
-                include_retired=include_retired,
-                older_than=older_than,
-            )
+            with conn.transaction():
+                conn.execute("set local statement_timeout = '15s'")
+                conn.execute("set local idle_in_transaction_session_timeout = '30s'")
+                return close_stale_agent_offline_incidents(
+                    conn,
+                    now=resolved_now,
+                    apply=False,
+                    include_retired=include_retired,
+                    older_than=older_than,
+                )
         with conn.transaction():
+            conn.execute("set local statement_timeout = '15s'")
+            conn.execute("set local lock_timeout = '2s'")
+            conn.execute("set local idle_in_transaction_session_timeout = '30s'")
             return close_stale_agent_offline_incidents(
                 conn,
                 now=resolved_now,
@@ -108,12 +114,16 @@ def main(argv: list[str] | None = None) -> int:
         print('Erro: informe --dsn ou defina DATABASE_URL.', file=sys.stderr)
         return 2
 
-    summary = run_cleanup(
-        dsn,
-        apply=bool(args.apply),
-        include_retired=bool(args.include_retired),
-        older_than_minutes=int(args.older_than_minutes),
-    )
+    try:
+        summary = run_cleanup(
+            dsn,
+            apply=bool(args.apply),
+            include_retired=bool(args.include_retired),
+            older_than_minutes=int(args.older_than_minutes),
+        )
+    except Exception as exc:  # noqa: BLE001 - nunca expor DSN ou senha no traceback/erro
+        print(f'Erro ao executar saneamento ({type(exc).__name__}).', file=sys.stderr)
+        return 1
     if args.json:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
     else:
@@ -123,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
             f"elegiveis={summary['eligible']} "
             f"encerrados={summary['closed']} "
             f"ignorados={summary['skipped']} "
+            f"travados_ignorados={summary['locked_skipped']} "
             f"timeout_s={summary['timeout_seconds']}"
         )
         for item in summary['items']:
