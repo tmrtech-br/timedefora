@@ -88,8 +88,17 @@ for (const [width, height] of [[390, 844], [844, 390], [820, 1180], [1440, 900]]
     await expect(inlineTermsBtn).toBeVisible();
     await expect(cardTermsBtn).toBeVisible();
 
-    expect((await boxOf(cancelLink)).height).toBeGreaterThanOrEqual(44);
-    expect((await boxOf(inlineTermsBtn)).height).toBeGreaterThanOrEqual(44);
+    // Links existentes no checkout mantêm fluxo inline (sem vãos) e hitbox >= 44 px via ::after.
+    expect(await cancelLink.evaluate((el) => getComputedStyle(el).display)).toBe('inline');
+    expect(await cancelLink.evaluate((el) => parseFloat(getComputedStyle(el, '::after').height))).toBeGreaterThanOrEqual(44);
+    expect(await inlineTermsBtn.evaluate((el) => parseFloat(getComputedStyle(el, '::after').height))).toBeGreaterThanOrEqual(44);
+    expect(await inlineTermsBtn.evaluate((el) => {
+      el.scrollIntoView({ block: 'center' });
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      return document.elementsFromPoint(cx, cy - 18).includes(el) && document.elementsFromPoint(cx, cy + 18).includes(el);
+    })).toBe(true);
     expect((await boxOf(cardTermsBtn)).height).toBeGreaterThanOrEqual(44);
     await noSideScroll(page);
 
