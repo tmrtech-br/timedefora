@@ -1544,13 +1544,14 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
                                          select 1
                                          from service_incidents i
                                          join consoles c on c.id = i.console_id
-                                         left join console_connection_configs cfg on cfg.console_id = c.id
+                                         join console_connection_configs cfg on cfg.console_id = c.id
                                          where i.kind = 'agent_offline'
                                            and i.resolved_at is null
                                            and i.reservation_id is null
                                            and i.created_by is null
                                            and c.deleted_at is null
-                                           and coalesce(cfg.agent_id, c.agent_id) = console_agents.id
+                                           and c.status <> 'disabled'
+                                           and cfg.agent_id = console_agents.id
                                      ) as has_open_agent_offline""",
                  (n, body.agent_version, security.sha256(token)))
         if not ag:
