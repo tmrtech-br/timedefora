@@ -23,7 +23,7 @@ test('erro de termos do vínculo explica a recuperação', () => {
     'next/link': {}, 'next/navigation': {}, 'lucide-react': {},
     '@/components/DeviceArt': {}, '@/components/ui': {},
     '@/components/owner/OwnerActionRecovery': {},
-    '@/components/LinkVideoGuide': { default: () => null },
+    '@/components/LinkVideoGuide': { default: () => null }, '@/components/useKeepOpen': {},
     '@/components/busy/Busy': { BusyOverlay: () => null, BusyButton: 'button' },
     '@/lib/api': { ApiError }, '@/components/Toaster': { toast() {} }, './PsAppLinkWizard.module.css': {},
   });

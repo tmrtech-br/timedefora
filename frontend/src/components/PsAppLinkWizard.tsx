@@ -8,6 +8,7 @@ import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import LinkVideoGuide from '@/components/LinkVideoGuide';
 import styles from './PsAppLinkWizard.module.css';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
+import { useKeepOpen } from '@/components/useKeepOpen';
 
 /** MEL-0074 PR 5: passo a passo do vínculo do PlayStation App (admin e proprietário). */
 export type AppLinkState = 'incomplete' | 'active' | 'revoked';
@@ -21,6 +22,7 @@ const EXPIRED_ERROR = 'O tempo para concluir acabou (são 2 minutos depois da se
 type Notice = { version: string; text: string; hash: string };
 type Identity = { account_id: string; online_id: string; revision: number; identity_proof: string; notice: Notice };
 type Step = 'intro' | 'aviso' | 'codigo' | 'senha' | 'nome' | 'pronto' | 'revogar' | 'revogado';
+const needsMfa = (code: string) => code === 'mfa_setup_required' || code === 'mfa_required';
 const FLOW: Step[] = ['intro', 'aviso', 'codigo', 'senha', 'nome', 'pronto'];
 const TITLES: Record<string, string> = { intro: 'Entenda o vínculo do PS5', aviso: 'Aviso e autorização', codigo: 'Código de acesso da PlayStation',
   senha: 'Confirme que é você', nome: 'Confira o nome da conta', pronto: 'Tudo certo' };
@@ -124,6 +126,9 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   const heading = useRef<HTMLHeadingElement>(null);
   const carried = useRef('');   // erro que acompanha a volta a um passo anterior
   const scroller = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);   // devolver o foco ao título quando a janela do segundo fator sair
+  // Com pedido em andamento, nem Esc nem o "Voltar" do Android fecham ou escondem a janela.
+  const keep = useKeepOpen(busy);
 
   useEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; heading.current?.focus({ preventScroll: true }); setConfirmed(''); setError(carried.current); if (carried.current) setErrorId((n) => n + 1); carried.current = ''; }, [step]);
   useEffect(() => {
@@ -134,17 +139,11 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   // Nada sensível sobrevive ao fechamento: senha e código só existem em memória desta tela.
   useEffect(() => () => { setNpsso(''); setPassword(''); }, []);
 
-  // O navegador fecha um <dialog> no Esc repetido mesmo com o `cancel` recusado; barrar a tecla durante o pedido evita isso.
-  useEffect(() => {
-    if (!busy) return;
-    const block = (event: KeyboardEvent) => { if (event.key === 'Escape') event.preventDefault(); };
-    window.addEventListener('keydown', block, true);
-    return () => window.removeEventListener('keydown', block, true);
-  }, [busy]);
-
   async function guarded(task: () => Promise<void>) {
     // O texto só é limpo na ação seguinte: o bloqueio ainda fica na tela o mínimo de 500 ms.
-    setCritical(''); setBusy(true); setError(''); setRecoveryCode(''); setConfirmed('');
+    setCritical(''); setBusy(true); setError(''); setConfirmed('');
+    // O segundo fator pendente só sai quando confirmado: voltar ao começo não libera os campos que o servidor recusaria.
+    setRecoveryCode((pending) => needsMfa(pending) ? pending : '');
     try { await task(); } catch (e) {
       const code = e instanceof ApiError ? e.code : '';
       // Falta o segundo fator: senha e código não ficam guardados enquanto a pessoa o resolve.
@@ -153,7 +152,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
         // A autorização anterior não vale depois de um novo segundo fator: o vínculo recomeça no código.
         if (step === 'senha' || step === 'nome') { carried.current = friendlyError(e); setIdentity(undefined); setAuth(undefined); setStep('codigo'); }
       }
-      setError(friendlyError(e)); setErrorId((n) => n + 1); setRecoveryCode(code);
+      setError(friendlyError(e)); setErrorId((n) => n + 1); setRecoveryCode((pending) => needsMfa(pending) && !needsMfa(code) ? pending : code);
     } finally { setBusy(false); }
   }
   const loadNotice = () => guarded(async () => {
@@ -200,14 +199,21 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   });
 
   // Segundo fator pendente: nada de digitar código ou senha, que o pedido recusaria.
-  const waitingMfa = recoveryCode === 'mfa_setup_required' || recoveryCode === 'mfa_required';
+  const waitingMfa = needsMfa(recoveryCode);
+  // Só depois que a janela do segundo fator desmonta: enquanto aberta, o resto da tela não recebe foco.
+  useEffect(() => {
+    if (!refocus.current || waitingMfa) return;
+    refocus.current = false;
+    heading.current?.focus({ preventScroll: true });
+  }, [waitingMfa]);
+  const termsAction = base.startsWith('/owner/') && recoveryCode === 'owner_terms_outdated' && <OwnerActionRecovery code={recoveryCode} />;
   const title = step === 'revogar' ? 'Desvincular o PlayStation App' : step === 'revogado' ? 'Vínculo removido' : TITLES[step];
   const guided = FLOW.includes(step);
   const at = FLOW.indexOf(step);
   // Enquanto há pedido em andamento, nem Esc nem "Fechar" interrompem.
   return <Modal title={`${guided ? 'Vincular PlayStation App' : title} · ${accountLabel}`} onClose={() => { if (!busy) onClose(); }} allowEscape
     className={`${styles.window} ${guided ? '' : styles.compact}`}>
-    <div className={styles.layout}>
+    <div ref={keep} className={styles.layout}>
     {guided && <aside className={styles.side}>
       <h3>Vincular console</h3>
       <p className="small muted">PS5 · {accountLabel}</p>
@@ -227,12 +233,12 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
             setRecoveryCode(''); setError('');
             setConfirmed(step === 'codigo' ? 'MFA confirmado: cole o código de novo e digite a senha.'
               : step === 'revogar' ? 'MFA confirmado: digite de novo a senha.' : 'MFA confirmado: tente de novo.');
-            heading.current?.focus();
+            refocus.current = true;
           }} autoOpen />
           <p className="small"><b>Para continuar, clique em {recoveryCode === 'mfa_setup_required' ? 'Ativar MFA' : 'Confirmar MFA'}.</b></p>
         </div>
-        : error && <Alert key={errorId} kind="error"><div className="stack"><span>{error}</span>{base.startsWith('/owner/') && recoveryCode === 'owner_terms_outdated'
-          && <OwnerActionRecovery code={recoveryCode} />}</div></Alert>}
+        // No passo de vincular o erro vai para junto dos botões: o aviso flutuante cobria o título e o "Fechar".
+        : error && step !== 'nome' && <Alert key={errorId} kind="error"><div className="stack"><span>{error}</span>{termsAction}</div></Alert>}
 
       {step === 'intro' && <>
         <p>Vamos guiar você, passo a passo, para conectar o PlayStation 5 à timedefora de forma simples e segura.</p>
@@ -292,7 +298,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
           <p className={styles.who}><b>{identity.online_id}</b></p>
           <p className={styles.timer} role="timer">Tempo para concluir: {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</p></div>
         <div className={styles.actions}>
-          {left === 0 && !busy && <p role="alert" className={styles.expired}>{EXPIRED_ERROR}</p>}
+          {!busy && !waitingMfa && (error || left === 0) && <div role="alert" className={`stack ${styles.expired}`}><span>{error || EXPIRED_ERROR}</span>{termsAction}</div>}
           <BusyButton className="btn primary" busy={busy} busyLabel="Vinculando…" disabled={left === 0} onClick={() => void confirm()}>É a minha conta, vincular</BusyButton>
           <button className="btn" disabled={busy} onClick={wrongAccount}>Não é a minha conta</button></div></>}
 

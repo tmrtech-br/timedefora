@@ -55,6 +55,7 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
   const [loginUrl, setLoginUrl] = useState('');
   const [redirect, setRedirect] = useState('');
   const [expired, setExpired] = useState(false);
+  const [opened, setOpened] = useState(false);   // o link atual já foi aberto
   const [devices, setDevices] = useState<Device[]>();
   const [appMode, setAppMode] = useState<'link' | 'revoke'>();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -91,16 +92,21 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
   }
 
   const startLogin = () => run('start', async () => {
-    setExpired(false); setRedirect(''); setLoginUrl('');
+    // Link e texto atuais só saem quando o novo chega: zerar antes piscava o painel "testada".
     try {
       if (account.status === 'disabled' && scope === 'admin') { await patch(`/admin/psn-accounts/${account.id}`, { status: 'pending' }); await onChanged(); }
       const response = await post<{ login_url: string }>(`${base}/login/start`);
-      setLoginUrl(response.login_url);
+      setLoginUrl(response.login_url); setRedirect(''); setExpired(false); setOpened(false);
       return { kind: 'info', text: 'Login pronto. Abra a página da Sony; o endereço vale por 10 minutos.' };
     } catch (error) {
       return { kind: 'fail', text: messageOf(error, START_MESSAGE) };
     }
   });
+
+  const cancelLogin = () => {
+    setLoginUrl(''); setRedirect(''); setExpired(false); setFeedback(undefined);
+    headingRef.current?.focus({ preventScroll: true });
+  };
 
   /** Concluir login e já testar: o vínculo Sony só é aceito depois do teste bem-sucedido. */
   const finishAndTest = () => run('finish', async () => {
@@ -190,14 +196,15 @@ export default function PsnLinkWizard({ scope, account, appLinkOn, includePs5 = 
           </div>
         </> : <>
           <ol className={styles.steps}>
-            <li className={loginUrl || account.status === 'linked' ? styles.doneItem : undefined}><div className={styles.stepBody}>
+            <li className={(loginUrl ? opened : account.status === 'linked' && !expired) ? styles.doneItem : undefined}><div className={styles.stepBody}>
               <span><b>Abra o login oficial da Sony.</b> Ele abre em uma nova aba, na página da própria Sony.</span>
               <div className={styles.actions}>
                 {!loginUrl && <BusyButton className="btn primary" busy={busy === 'start'} busyLabel="Gerando login…" disabled={Boolean(busy) || needsAgent || disabledAccount} onClick={() => void startLogin()}>
                   <KeyRound size={16} aria-hidden="true" />
                   {expired ? 'Gerar novo login Sony' : 'Iniciar login Sony'}</BusyButton>}
-                {loginUrl && <a className="btn primary" href={loginUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true" /> Abrir login Sony</a>}
+                {loginUrl && <a className="btn primary" href={loginUrl} target="_blank" rel="noopener noreferrer" onClick={() => setOpened(true)} onAuxClick={(e) => { if (e.button === 1) setOpened(true); }}><ExternalLink size={16} aria-hidden="true" /> Abrir login Sony</a>}
                 {loginUrl && <button type="button" className="btn" disabled={Boolean(busy)} onClick={() => void startLogin()}><RefreshCw size={16} aria-hidden="true" /> Gerar outro</button>}
+                {loginUrl && <button type="button" className="btn" disabled={Boolean(busy)} onClick={cancelLogin}>Cancelar</button>}
               </div>
             </div></li>
             <li><div className={styles.stepBody}><span><b>Entre na conta PlayStation usada no console.</b></span></div></li>
