@@ -14,7 +14,7 @@ from app import worker
 from app.core import security
 from app.core.db import all_, insert, one, tx
 from app.gamebridge.registry import _ADAPTERS
-from tests.conftest import Api, at, login, make_user, reserve
+from tests.conftest import Api, admin_api, at, login, make_user, reserve
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
@@ -362,3 +362,193 @@ def test_stale_cleanup_dry_run_apply_idempotent_and_cli(world, freeze, capsys):
         assert row_ret['compensation_notes'] and 'arquivado' in row_ret['compensation_notes'].lower()
         for inc in (inc_off, inc_res, inc_other_kind):
             assert one(conn, 'select resolved_at from service_incidents where id=%s', (inc['id'],))['resolved_at'] is None
+
+
+def test_heartbeat_and_worker_survive_incident_close_failure(freeze, caplog):
+    """ALTA 1: erro de banco no fechamento do incidente não pode derrubar o heartbeat nem console_health."""
+    t0 = at(2, 10, 0)
+    freeze(t0)
+    token = 'tok-card551-fail-close'
+    ag, console = _make_real_agent_and_console('PS5-551F', 'PS5 551 Fail', token, t0,
+                                               status='offline', agent_status='offline',
+                                               last_heartbeat_at=t0 - timedelta(minutes=10))
+    with tx() as conn:
+        inc = insert(conn, 'service_incidents', {
+            'console_id': console['id'], 'kind': 'agent_offline',
+            'description': 'Falha simulada no UPDATE', 'started_at': t0 - timedelta(minutes=5),
+        })
+        # Trigger temporário força erro no UPDATE de service_incidents (prova real no PostgreSQL)
+        conn.execute("""
+            create or replace function public._card551_fail_incident_update() returns trigger
+            language plpgsql as $$
+            begin
+                raise exception 'erro simulado ao encerrar incidente';
+            end $$;
+            drop trigger if exists _card551_fail_update on public.service_incidents;
+            create trigger _card551_fail_update before update on public.service_incidents
+            for each row execute function public._card551_fail_incident_update();
+        """)
+
+    try:
+        # 1. Heartbeat segue 200 e atualiza last_heartbeat_at/status='online' mesmo com erro no fechamento
+        t1 = t0 + timedelta(minutes=1)
+        freeze(t1)
+        resp = Api().post('/agents/heartbeat', json={'agent_version': '2.0.0', 'consoles': []},
+                          headers={'Authorization': f'Bearer {token}'})
+        assert resp.status_code == 200, resp.text
+        with tx() as conn:
+            ag_after = one(conn, 'select status, last_heartbeat_at, agent_version from console_agents where id=%s',
+                           (ag['id'],))
+            assert ag_after['status'] == 'online'
+            assert ag_after['last_heartbeat_at'] == t1
+            assert ag_after['agent_version'] == '2.0.0'
+            assert one(conn, 'select resolved_at from service_incidents where id=%s', (inc['id'],))['resolved_at'] is None
+
+        # 2. Worker _console_health também sobrevive ao erro no fechamento e ainda marca o console online
+        t2 = t1 + timedelta(seconds=15)
+        freeze(t2)
+        out = worker.tick()
+        assert not out.get('console_health_error')
+        with tx() as conn:
+            assert one(conn, 'select status from consoles where id=%s', (console['id'],))['status'] == 'online'
+            assert one(conn, 'select resolved_at from service_incidents where id=%s', (inc['id'],))['resolved_at'] is None
+    finally:
+        with tx() as conn:
+            conn.execute('drop trigger if exists _card551_fail_update on public.service_incidents')
+            conn.execute('drop function if exists public._card551_fail_incident_update()')
+
+    # 3. Sem a falha injetada, próximo heartbeat fecha normalmente
+    t3 = t2 + timedelta(seconds=15)
+    freeze(t3)
+    resp_ok = Api().post('/agents/heartbeat', json={'consoles': []}, headers={'Authorization': f'Bearer {token}'})
+    assert resp_ok.status_code == 200, resp_ok.text
+    with tx() as conn:
+        assert one(conn, 'select resolved_at from service_incidents where id=%s', (inc['id'],))['resolved_at'] == t3
+
+
+def test_manual_agent_offline_incident_is_never_auto_closed(freeze):
+    """MEDIA 1: incidente agent_offline criado manualmente pelo admin (created_by != NULL) não fecha sozinho."""
+    from scripts.close_stale_agent_offline_incidents import run_cleanup
+
+    t0 = at(2, 11, 0)
+    freeze(t0)
+    token = 'tok-card551-manual'
+    _, console = _make_real_agent_and_console('PS5-551M', 'PS5 551 Manual', token, t0,
+                                              status='offline', agent_status='offline',
+                                              last_heartbeat_at=t0 - timedelta(minutes=10))
+    op_api, _ = admin_api('op_card551_manual', 'operator')
+    created = op_api.post('/admin/incidents', json={
+        'console_id': str(console['id']),
+        'kind': 'agent_offline',
+        'description': 'Investigando quedas intermitentes no PC do agente.',
+    })
+    assert created.status_code == 201, created.text
+    manual_id = created.json()['id']
+
+    with tx() as conn:
+        auto_inc = insert(conn, 'service_incidents', {
+            'console_id': console['id'], 'kind': 'agent_offline',
+            'description': 'Console PS5-551M sem comunicação: Sem heartbeat do ConsoleAgent',
+            'started_at': t0 - timedelta(minutes=5),
+        })
+
+    # 1. Heartbeat + worker fecham apenas o automático, nunca o manual
+    t1 = t0 + timedelta(minutes=1)
+    freeze(t1)
+    resp = Api().post('/agents/heartbeat', json={'consoles': []}, headers={'Authorization': f'Bearer {token}'})
+    assert resp.status_code == 200, resp.text
+    worker.tick()
+
+    with tx() as conn:
+        assert one(conn, 'select resolved_at from service_incidents where id=%s', (auto_inc['id'],))['resolved_at'] == t1
+        manual_row = one(conn, 'select resolved_at, compensation_notes, created_by from service_incidents where id=%s',
+                         (manual_id,))
+        assert manual_row['created_by'] is not None
+        assert manual_row['resolved_at'] is None
+        assert manual_row['compensation_notes'] is None
+
+    # 2. Rotina CLI (--dry-run e --apply) também ignora o manual com motivo explícito
+    dsn = os.environ['DATABASE_URL']
+    dry = run_cleanup(dsn, apply=False, now=t1 + timedelta(seconds=10))
+    assert dry['eligible'] == 0
+    assert any(item['id'] == manual_id and item['reason_code'] == 'manual_incident' for item in dry['skipped_items'])
+
+    applied = run_cleanup(dsn, apply=True, include_retired=True, now=t1 + timedelta(seconds=10))
+    assert applied['closed'] == 0
+    with tx() as conn:
+        assert one(conn, 'select resolved_at from service_incidents where id=%s', (manual_id,))['resolved_at'] is None
+
+
+def test_agent_binding_uses_connection_config_and_cli_reports_locked_skipped(freeze):
+    """BAIXA 3 e BAIXA 4: usa cfg.agent_id (alinhado ao worker) e CLI reporta locked_skipped sob contenção."""
+    from scripts.close_stale_agent_offline_incidents import run_cleanup
+
+    t0 = at(2, 13, 0)
+    freeze(t0)
+    token_old = 'tok-card551-old-ag'
+    ag_old, console = _make_real_agent_and_console('PS5-551B3', 'PS5 551 B3', token_old, t0,
+                                                   status='offline', agent_status='offline',
+                                                   last_heartbeat_at=t0 - timedelta(minutes=10))
+    # Simula console reconfigurado para simulated (cfg.agent_id = NULL) mas mantendo consoles.agent_id legado
+    with tx() as conn:
+        conn.execute("""update console_connection_configs
+                           set method='simulated', agent_id=null
+                         where console_id=%s""", (console['id'],))
+        inc_b3 = insert(conn, 'service_incidents', {
+            'console_id': console['id'], 'kind': 'agent_offline',
+            'description': 'Incidente após troca de configuração',
+            'started_at': t0 - timedelta(minutes=5),
+        })
+
+    # Heartbeat do agente antigo (não vinculado em cfg.agent_id) NÃO fecha o incidente
+    t1 = t0 + timedelta(minutes=1)
+    freeze(t1)
+    resp = Api().post('/agents/heartbeat', json={'consoles': []}, headers={'Authorization': f'Bearer {token_old}'})
+    assert resp.status_code == 200, resp.text
+    with tx() as conn:
+        assert one(conn, 'select resolved_at from service_incidents where id=%s', (inc_b3['id'],))['resolved_at'] is None
+
+    # BAIXA 4: CLI --apply reporta locked_skipped quando uma linha está travada por outro processo
+    dsn = os.environ['DATABASE_URL']
+    _, c_lock = _make_real_agent_and_console('PS5-551B4', 'PS5 551 B4', 'tok-card551-b4', t1,
+                                             status='online', agent_status='online',
+                                             last_heartbeat_at=t1 - timedelta(seconds=10))
+    with tx() as conn:
+        inc_b4 = insert(conn, 'service_incidents', {
+            'console_id': c_lock['id'], 'kind': 'agent_offline',
+            'description': 'Incidente travado durante CLI apply',
+            'started_at': t1 - timedelta(hours=1),
+        })
+
+    with psycopg.connect(dsn, row_factory=dict_row) as locker:
+        locker.execute('select id from service_incidents where id=%s for update', (inc_b4['id'],))
+        res_locked = run_cleanup(dsn, apply=True, now=t1)
+        locker.rollback()
+
+    assert res_locked['locked_skipped'] == 1
+    assert res_locked['closed'] == 0
+    with tx() as conn:
+        assert one(conn, 'select resolved_at from service_incidents where id=%s', (inc_b4['id'],))['resolved_at'] is None
+
+
+def test_heartbeat_does_not_close_disabled_console_incident(freeze):
+    """Revisor A B3: console disabled não tem incidente fechado automaticamente pelo heartbeat."""
+    t0 = at(2, 14, 0)
+    freeze(t0)
+    token = 'tok-card551-disabled'
+    _, c_disabled = _make_real_agent_and_console('PS5-551D', 'PS5 551 Disabled', token, t0,
+                                                 status='disabled', agent_status='offline',
+                                                 last_heartbeat_at=t0 - timedelta(minutes=10))
+    with tx() as conn:
+        inc_dis = insert(conn, 'service_incidents', {
+            'console_id': c_disabled['id'], 'kind': 'agent_offline',
+            'description': 'Console desativado', 'started_at': t0 - timedelta(hours=1),
+        })
+
+    t1 = t0 + timedelta(minutes=1)
+    freeze(t1)
+    resp = Api().post('/agents/heartbeat', json={'consoles': []}, headers={'Authorization': f'Bearer {token}'})
+    assert resp.status_code == 200, resp.text
+    with tx() as conn:
+        assert one(conn, 'select resolved_at from service_incidents where id=%s', (inc_dis['id'],))['resolved_at'] is None
+

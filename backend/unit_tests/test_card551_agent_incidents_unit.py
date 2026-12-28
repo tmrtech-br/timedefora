@@ -20,6 +20,7 @@ def _base_row(**overrides) -> dict:
     row = {
         'id': '00000000-0000-0000-0000-000000000001',
         'kind': 'agent_offline',
+        'created_by': None,
         'resolved_at': None,
         'reservation_id': None,
         'console_id': '00000000-0000-0000-0000-000000000010',
@@ -102,6 +103,10 @@ def test_classify_skips_non_agent_offline_and_reservation_linked_and_resolved():
     )[:2] == (False, 'reservation_linked')
 
     assert classify_open_agent_offline_incident(
+        _base_row(created_by='00000000-0000-0000-0000-000000000077'), now=NOW, timeout_seconds=90,
+    )[:2] == (False, 'manual_incident')
+
+    assert classify_open_agent_offline_incident(
         _base_row(console_id=None, console_exists=False), now=NOW, timeout_seconds=90,
     )[:2] == (False, 'no_console')
 
@@ -148,3 +153,13 @@ def test_cli_missing_dsn_returns_2_and_validates_args(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc_neg:
         cli.main(['--dsn', 'postgresql://postgres@127.0.0.1:55495/test', '--older-than-minutes', '-1'])
     assert exc_neg.value.code == 2
+
+
+def test_cli_malformed_dsn_never_leaks_password(capsys):
+    secret = 'SENHAFALSA123'
+    rc = cli.main(['--dsn', f'postgres//usuario:{secret}@127.0.0.1:55495/locaplay'])
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert secret not in captured.err
+    assert secret not in captured.out
+    assert 'ProgrammingError' in captured.err or 'Erro' in captured.err
