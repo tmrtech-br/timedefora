@@ -1,0 +1,31 @@
+.filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); align-items: start; }
+.card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.name { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.meta { margin: 0; color: var(--dim); font-size: 12px; }
+.pill { flex: none; padding: 3px 10px; border: 1px solid currentColor; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.livre { color: var(--green); }
+.sessao { color: var(--blue); }
+.preparando { color: var(--cyan); }
+.manutencao { color: var(--amber); }
+.offline { color: var(--red); }
+.box { padding: 10px; background: var(--panel2); border-radius: 8px; overflow-wrap: anywhere; }
+.box h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.box h4 { margin: 8px 0 2px; font-size: 13px; }
+.box p { margin: 0; }
+.box ol, .box ul { margin: 0; padding-inline-start: 20px; }
+.box li { margin-bottom: 3px; }
+.box summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--purple); }
+.open { border-left: 3px solid var(--red); }
+.closed { border-left: 3px solid var(--line2); }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 6px 0 0; }
+.facts dt { color: var(--dim); }
+.facts dd { margin: 0; }
+.list { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.row { border-bottom: 1px solid var(--line); }
+.row:last-child { border-bottom: 0; }
+.toggle { width: 100%; display: grid; grid-template-columns: 1fr auto auto; gap: 4px 10px; align-items: center; padding: 12px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.line { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.warn { color: var(--red); }
+.details { display: flex; flex-direction: column; gap: 10px; padding: 0 14px 14px; }

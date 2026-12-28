@@ -3,7 +3,7 @@
 ADMIN_MENUS = {
     'overview turn-budget': ('', 'Visão geral', 'operator'),
     'games platforms': ('jogos', 'Jogos', 'operator'),
-    'consoles connection-methods console-onboardings': ('consoles', 'Consoles e conexão', 'operator'),
+    'consoles connection-methods console-onboardings console-now': ('consoles', 'Consoles e conexão', 'operator'),
     'psn-accounts': ('contas-psn', 'Contas PSN', 'admin'),
     'agents capture-devices control-adapters': ('agentes', 'Agentes e dispositivos', 'operator'),
     'assignments blackouts calendar': ('agenda', 'Vínculos e calendário', 'operator'),

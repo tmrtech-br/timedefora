@@ -1004,6 +1004,14 @@ def _console_view(conn, c: dict) -> dict:
     return out
 
 
+@router.get('/console-now')
+def console_now_view(p: Principal = Depends(OPERATOR)):
+    """Card 569: tela "Agora", só leitura. Sessão e cliente seguem o menu Sessões e incidentes."""
+    from ..services import console_now
+    with tx() as conn:
+        return jsonable(console_now.snapshot(conn, show_sessions=is_allowed(p.permissions, menu_key('sessoes'))))
+
+
 @router.get('/consoles')
 def list_consoles(p: Principal = Depends(OPERATOR)):
     with tx() as conn:
