@@ -2,11 +2,13 @@
 import json
 from datetime import timedelta
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from app.core import timeutil
 from app.core.db import insert, tx
-from conftest import admin_api, at, login, make_user, pay, reserve
+from app.services import console_now, console_reconnect, preparation
+from conftest import Api, admin_api, at, login, make_user, pay, reserve
 
 SECRET = 'token=abc123segredo postgresql://u:s@h/db ocupado'
 
@@ -106,3 +108,149 @@ def test_offline_quando_o_agente_para(world, freeze):
     card = _card(_staff('chefe'))[1]
     assert card['state'] == 'offline'
     assert card['failure']['code'] == 'agente_offline' and card['failure']['open'] is True
+
+
+# --- Revisão do PR 847 -------------------------------------------------------------------------------------------
+
+def _session(conn, rid, world, status='active'):
+    r = conn.execute('select * from reservations where id=%s', (rid,)).fetchone()
+    conn.execute("update reservations set status='active' where id=%s", (rid,))
+    return insert(conn, 'game_sessions', {'reservation_id': rid, 'user_id': r['user_id'], 'console_id': world['console']['id'],
+                                          'status': status, 'adapter_method': 'simulated', 'contract_starts_at': at(2, 8, 10),
+                                          'contract_ends_at': at(2, 8, 20)})
+
+
+PREP_CASES = [
+    ('limpeza_pendente', preparation.CLEANUP_BLOCKED),
+    ('perfil', 'Perfil divergente ou inconclusivo.'),
+    ('tela_inicial', 'Tela inicial não reconhecida'),
+    ('psn_nao_encontrou', 'A PSN não encontrou o console'),
+    ('console_ocupado', 'O console pode estar ocupado'),
+    ('abertura_suspensa', preparation.CLOUD_PAUSED),
+    ('abertura_recusada', 'Abertura cloud falhou após 3 recusas repetidas (perfil).'),
+    ('prazo_esgotado', 'Prazo de preparação esgotado antes de o console ficar pronto.'),
+    ('vinculo_psapp', 'Vínculo do PlayStation App incompleto neste PS5.'),
+    ('codigo_divergente', 'Código do jogo divergente; liberação bloqueada para revisão.'),
+    ('manutencao_programada', 'A manutenção impediu a preparação do console.'),
+    ('agente_incompativel', 'ConsoleAgent sem recibo de limpeza compatível; procure o suporte.'),
+    ('agente_offline', 'Não foi possível falar com o computador que controla o console.'),
+    ('console_sem_resposta', 'O console demorou para responder (pode estar reconectando).'),
+    ('preparo_nao_concluido', 'erro qualquer'),
+]
+INCIDENT_CASES = [
+    ('transmissao', 'stream_failure', False, 'Falha ao iniciar stream: x'),
+    ('jogo_errado', 'stream_failure', False, console_reconnect.WRONG_GAME_REASON),
+    ('agente_offline', 'agent_offline', False, 'sem comunicação'),
+    ('plataforma', 'platform_delay', True, 'atraso'),
+    ('registro_manual', 'other', True, 'cortesia'),
+    ('registro_manual', 'console_failure', True, 'registro da equipe'),
+]
+
+
+def test_nenhum_passo_mexe_no_console_com_sessao_ou_preparo(world, freeze):
+    """Cada tipo de falha, sem e com sessão ativa (e com preparo em andamento)."""
+    rid = _reservation(world, freeze)
+    freeze(at(2, 7, 0))
+    other = login(make_user('outro_agora'))
+    second = reserve(other, world, 10, 'scheduled', at(2, 9)).json()['id']
+    freeze(at(2, 8, 5))
+    author = make_user('autor_agora')['id']
+    assert {c for c, *_ in [*PREP_CASES, *INCIDENT_CASES]} == set(console_now.FAILURES)
+
+    def check(expected):
+        with tx() as conn:
+            idle = console_now.snapshot(conn, show_sessions=True)['consoles'][0]['failure']
+            assert idle['code'] == expected and idle['steps'] == list(console_now.FAILURES[expected][3])
+            session = _session(conn, second, world)
+            busy = console_now.snapshot(conn, show_sessions=True)['consoles'][0]
+            assert busy['state'] == 'sessao' and busy['failure']['steps'] == list(console_now.BUSY_STEPS), expected
+            conn.execute('delete from game_sessions where id=%s', (session['id'],))
+            conn.execute("update reservations set status='confirmed' where id=%s", (second,))
+            conn.execute('''insert into console_preparations(reservation_id,console_id,attempt_until)
+                values (%s,%s,clock_timestamp() + interval '1 minute')''', (second, world['console']['id']))
+            preparing = console_now.snapshot(conn, show_sessions=False)['consoles'][0]
+            assert preparing['state'] != 'livre' and preparing['failure']['steps'] == list(console_now.BUSY_STEPS), expected
+            conn.execute('delete from console_preparations where reservation_id=%s', (second,))
+
+    with tx() as conn:
+        _prep(conn, rid, world, status='failed', failed_at=timeutil.now())
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (rid,))
+    for code, message in PREP_CASES:
+        with tx() as conn:
+            conn.execute('update console_preparations set last_message=%s where reservation_id=%s', (message, rid))
+        check(code)
+    with tx() as conn:
+        conn.execute('delete from console_preparations where reservation_id=%s', (rid,))
+    for code, kind, manual, description in INCIDENT_CASES:
+        with tx() as conn:
+            conn.execute('delete from service_incidents')
+            insert(conn, 'service_incidents', {'console_id': world['console']['id'], 'kind': kind, 'description': description,
+                                               'created_by': author if manual else None, 'started_at': timeutil.now()})
+        check(code)
+    for step in console_now.FAILURES['registro_manual'][3] + console_now.FAILURES['plataforma'][3]:
+        assert 'cancele' not in step
+
+
+def test_limpeza_pendente_e_recibo_antigo_nunca_aparecem_livre(world, freeze):
+    rid = _reservation(world, freeze)
+    with tx() as conn:
+        session = _session(conn, rid, world, status='ended')
+        conn.execute('update game_sessions set agent_cleanup_pending=true, ended_at=%s where id=%s',
+                     (timeutil.now() - timedelta(minutes=5), session['id']))
+    api = _staff('chefe')
+    card = _card(api)[1]
+    assert card['state'] == 'limpeza' and card['note'] and card['failure']['code'] == 'limpeza_pendente'
+    assert card['failure']['steps'] == list(console_now.FAILURES['limpeza_pendente'][3])
+    with tx() as conn:
+        conn.execute('delete from game_sessions')
+        _prep(conn, rid, world, attempts=1, status='failed', failed_at=timeutil.now() - timedelta(days=3))
+        conn.execute("update reservations set status='cancelled' where id=%s", (rid,))
+        conn.execute('''insert into preparation_cleanup_receipts(preparation_id,reservation_id,console_id,attempt)
+            select id,reservation_id,console_id,1 from console_preparations where reservation_id=%s''', (rid,))
+    assert _card(api)[1]['state'] == 'limpeza'
+
+
+def test_preparo_parado_por_limpeza_tem_motivo(world, freeze):
+    rid = _reservation(world, freeze)
+    with tx() as conn:
+        _prep(conn, rid, world, last_message=preparation.CLEANUP_BLOCKED)
+    card = _card(_staff('chefe'))[1]
+    assert card['state'] == 'limpeza' and card['failure']['code'] == 'limpeza_pendente'
+    assert card['failure']['steps'] == list(console_now.BUSY_STEPS)
+
+
+def test_aparelho_compartilhado_nao_aparece_livre(world, freeze):
+    rid = _reservation(world, freeze)
+    with tx() as conn:
+        device = conn.execute('select physical_device_id d from consoles where id=%s', (world['console']['id'],)).fetchone()['d']
+        insert(conn, 'consoles', {'code': 'PS5-02', 'name': 'Gêmeo', 'platform_id': world['platform']['id'],
+                                  'status': 'online', 'agent_id': world['agent']['id'], 'physical_device_id': device})
+        _session(conn, rid, world)
+    body = _card(_staff('chefe'))[0]
+    twin = body['consoles'][1]
+    assert twin['state'] == 'sessao' and 'PS5-01' in twin['note'] and twin['session'] is None
+
+
+@pytest.mark.parametrize('status,state', [('disabled', 'desativado'), ('maintenance', 'manutencao')])
+def test_console_retirado_nao_vira_offline_com_falha(world, freeze, status, state):
+    freeze(at(2, 8))
+    with tx() as conn:
+        conn.execute("update console_agents set status='offline', last_heartbeat_at=%s", (timeutil.now(),))
+        conn.execute('update consoles set status=%s where id=%s', (status, world['console']['id']))
+    card = _card(_staff('chefe'))[1]
+    assert card['state'] == state and card['failure'] is None
+
+
+def test_sem_sessoes_nao_vaza_sessao_preparo_nem_reserva(world, freeze):
+    rid = _reservation(world, freeze)
+    api = _staff('operador_agora', 'operator', **{'menu:sessoes': False})
+    freeze(at(2, 8))
+    assert _card(api)[1]['next_reservation_at'] is None
+    freeze(at(2, 8, 12))
+    with tx() as conn:
+        _session(conn, rid, world)
+    body, card = _card(api)
+    assert card['state'] == 'sessao' and card['session'] is None and card['preparation'] is None
+    text = json.dumps(body, ensure_ascii=False)
+    assert 'ma••••a' not in text and 'GTA VI' not in text
+    assert Api().get('/admin/console-now').status_code in (401, 403)

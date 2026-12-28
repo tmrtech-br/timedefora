@@ -10,6 +10,8 @@
 .preparando { color: var(--cyan); }
 .manutencao { color: var(--amber); }
 .offline { color: var(--red); }
+.limpeza { color: var(--amber); }
+.desativado { color: var(--muted); }
 .box { padding: 10px; background: var(--panel2); border-radius: 8px; overflow-wrap: anywhere; }
 .box h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .box h4 { margin: 8px 0 2px; font-size: 13px; }

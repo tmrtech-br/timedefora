@@ -7,7 +7,7 @@ import { duration, timeWithDay } from '@/lib/format';
 import { useApi, useServerClock } from '@/lib/hooks';
 import styles from './ConsoleNow.module.css';
 
-type State = 'livre' | 'sessao' | 'preparando' | 'manutencao' | 'offline';
+type State = 'livre' | 'sessao' | 'preparando' | 'limpeza' | 'manutencao' | 'offline' | 'desativado';
 type Receipt = { attempt: number; status: 'confirmada' | 'sem_envio' | 'liberada_manualmente' | 'aguardando'; at: string };
 type Failure = {
   code: string; what: string; stage: string; reason: string; steps: string[]; at: string; open: boolean;
@@ -15,14 +15,15 @@ type Failure = {
 };
 type ConsoleCard = {
   id: string; code: string; name: string; platform: string; state: State; status: string; agent_name: string | null;
-  last_signal_at: string | null; next_reservation_at: string | null;
+  note: string | null; last_signal_at: string | null; next_reservation_at: string | null;
   session: { client: string; game: string; reservation_code: string; ends_at: string } | null;
   preparation: { ready: boolean; attempts: number; client: string; game: string; reservation_code: string; starts_at: string; receipts: Receipt[] } | null;
   failure: Failure | null;
 };
 type Snapshot = { now: string; sessions_visible: boolean; consoles: ConsoleCard[] };
 
-const STATES: Record<State, string> = { livre: 'Livre', sessao: 'Em sessão', preparando: 'Preparando', manutencao: 'Manutenção', offline: 'Offline' };
+const STATES: Record<State, string> = { livre: 'Livre', sessao: 'Em sessão', preparando: 'Preparando',
+  limpeza: 'Aguardando limpeza', manutencao: 'Manutenção', offline: 'Offline', desativado: 'Desativado' };
 const STATUS_NOTE: Record<string, string> = { unconfigured: 'Ainda não configurado.', disabled: 'Console desativado.',
   maintenance: 'Marcado como em manutenção.', degraded: 'Funcionando com instabilidade.' };
 const RECEIPT: Record<Receipt['status'], string> = { confirmada: 'confirmada', sem_envio: 'o comando nem chegou ao agente, nada a limpar',
@@ -68,6 +69,7 @@ function Details({ card, visible, now }: { card: ConsoleCard; visible: boolean; 
   const { session, preparation: prep } = card;
   return <>
     {STATUS_NOTE[card.status] && <p className={styles.meta}>{STATUS_NOTE[card.status]}</p>}
+    {card.note && <p className={styles.meta}>{card.note}</p>}
     {card.state === 'offline' && <p className={styles.meta}>Último sinal do agente: {card.last_signal_at ? timeWithDay(card.last_signal_at) : 'nunca'}.</p>}
     {session && <section className={styles.box}>
       <h3>Sessão atual</h3>
@@ -81,8 +83,8 @@ function Details({ card, visible, now }: { card: ConsoleCard; visible: boolean; 
       <p>Tentativa {prep.attempts || 'ainda não iniciada'}</p>
       {prep.receipts.map((r) => <p key={r.attempt} className={styles.meta}>{receiptText(r)}</p>)}
     </section>}
-    {!visible && card.state === 'sessao' && <p className={styles.meta}>Detalhes da sessão exigem acesso a “Sessões e incidentes”.</p>}
-    {card.state === 'livre' && !prep && <p className={styles.meta}>{card.next_reservation_at
+    {!visible && card.state === 'sessao' && !card.note && <p className={styles.meta}>Detalhes da sessão exigem acesso a “Sessões e incidentes”.</p>}
+    {card.state === 'livre' && visible && <p className={styles.meta}>{card.next_reservation_at
       ? `Próxima reserva: ${timeWithDay(card.next_reservation_at)}.` : 'Sem reservas nas próximas 24 horas.'}</p>}
     {card.failure ? <FailureBox failure={card.failure} consoleCode={card.code} />
       : <p className={styles.meta}>Nenhuma falha nas últimas 24 horas.</p>}
@@ -90,9 +92,11 @@ function Details({ card, visible, now }: { card: ConsoleCard; visible: boolean; 
 }
 
 function summary(card: ConsoleCard, now: number) {
-  if (card.session) return `${card.session.game} · restam ${duration((Date.parse(card.session.ends_at) - now) / 1000)}`;
-  if (card.preparation) return `${card.preparation.game} · tentativa ${card.preparation.attempts}`;
-  return card.failure?.open ? card.failure.what : STATES[card.state];
+  const failed = card.failure?.open ? ' · falha em aberto' : '';
+  if (card.session) return `${card.session.game} · restam ${duration((Date.parse(card.session.ends_at) - now) / 1000)}${failed}`;
+  if (card.preparation) return `${card.preparation.game} · ${card.preparation.attempts ? `tentativa ${card.preparation.attempts}` : 'ainda não iniciada'}${failed}`;
+  if (card.failure?.open) return card.failure.what;
+  return card.note ?? STATES[card.state];
 }
 
 /** Card 569, pacote 1: só consulta, sem botões de ação. */

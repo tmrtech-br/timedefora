@@ -6,7 +6,7 @@ import { assertNotProduction } from './helpers/env';
 test.beforeEach(() => assertNotProduction('card569-tela-agora'));
 
 const NOW = '2026-12-28T17:00:00Z';
-const base = { platform: 'PS5', status: 'online', agent_name: 'PC Sala A', last_signal_at: NOW, next_reservation_at: null, session: null, preparation: null, failure: null };
+const base = { platform: 'PS5', status: 'online', agent_name: 'PC Sala A', last_signal_at: NOW, next_reservation_at: null, note: null, session: null, preparation: null, failure: null };
 const failure = { code: 'limpeza_pendente', what: 'O console não pôde ser preparado.', stage: 'Antes de abrir o jogo', reason: 'O agente não confirmou a limpeza.',
   steps: ['Veja se o agente está online.', 'Ligue o computador.'], at: '2026-12-28T16:30:00Z', open: true, attempts: 3,
   receipts: [{ attempt: 3, status: 'aguardando', at: '2026-12-28T16:20:00Z' }], tried: ['3 tentativa(s) automática(s) de preparo.'],
@@ -15,6 +15,9 @@ const consoles = [
   { ...base, id: 'c1', code: 'DEMO-01', name: 'Console Azul', state: 'sessao',
     session: { client: 'ma••••a', game: 'Corrida das Dunas', reservation_code: 'TDF-DEMO0', ends_at: '2026-12-28T17:30:00Z' } },
   { ...base, id: 'c2', code: 'DEMO-02', name: 'Console Laranja', state: 'manutencao', status: 'maintenance', failure },
+  { ...base, id: 'c3', code: 'DEMO-03', name: 'Console Verde', state: 'limpeza', failure,
+    note: 'Aguardando a confirmação de limpeza da operação anterior; novos preparos ficam parados.' },
+  { ...base, id: 'c4', code: 'DEMO-04', name: 'Console Cinza', state: 'desativado', status: 'disabled' },
 ];
 
 async function open(page: Page) {
@@ -41,6 +44,8 @@ for (const width of [1440, 390] as const) {
       await laranja.getByRole('button').click();
       await azul.getByRole('button').click();
     }
+    await expect(card(page, 'Console Verde')).toContainText('Aguardando limpeza');
+    await expect(card(page, 'Console Cinza')).toContainText('Desativado');
     await expect(azul).toContainText('ma••••a');
     await expect(azul).toContainText(/restam (30:00|29:5\d)/);
     for (const text of ['Como resolver', 'Ligue o computador.', 'TDF-DEMO1', 'ainda não confirmada pelo agente', 'O que o sistema já tentou', 'em aberto']) {
