@@ -94,4 +94,6 @@ def test_notificacoes_in_app_curtas_sem_url_crua_nem_assinatura():
         assert 'http' not in rendered
         assert 'Equipe Time de Fora' not in rendered
         assert 'Pix não muda' in rendered
+        if code == 'stripe_account_status':
+            assert 'Se não foi você, fale com o suporte imediatamente.' in rendered
 
