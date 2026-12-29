@@ -156,6 +156,21 @@ Preparação: migrações `137` a `140`, nesta ordem.
 | 2 | Estornar com a conta do recebedor sem saldo | "Dívida R$ X (falta abater R$ X)" e aviso aos superadministradores |
 | 3 | Transferir outra venda dessa pessoa | Sai o valor menos a dívida; a dívida zera |
 
+## Pacote 6: conciliação e relatório semanal
+
+Somente superadministrador, em **Repasses**. "Conciliação Stripe" mostra as pendências do sistema (retidos, falhas,
+dívidas, reversões, divergências, contas não ativas) e, em **Conferir no Stripe**, o saldo, os depósitos e as
+diferenças entre as transferências dos últimos 30 dias e o registro. A conferência só lê; se cortar por limite, avisa
+que foi parcial. Ao fechar o lote semanal, o relatório é gravado (não muda depois) e os superadministradores recebem
+um aviso só com totais.
+
+Preparação: migrações `137` a `141`, nesta ordem.
+
+| # | Fazer | Esperado |
+|---|---|---|
+| 1 | Abrir Repasses e tocar em **Conferir no Stripe** | Saldo, depósitos e "Nenhuma diferença" |
+| 2 | Deixar o lote semanal rodar | E-mail e sino "Relatório semanal do repasse"; botão **Ver relatório** no lote |
+
 ## Segurança de quem recebe (decisão do dono: opção mais segura)
 
 - **Todo** link de cadastro (primeiro, refazer, conta nova, completar ou trocar banco) exige código de 8 dígitos

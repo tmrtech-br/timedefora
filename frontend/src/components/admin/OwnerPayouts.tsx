@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
 import { Alert, Field, Modal } from '@/components/ui';
 import AdminHeader from './AdminHeader';
+import StripeReconciliation, { BatchReportButton } from './StripeReconciliation';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
@@ -149,7 +150,7 @@ const TRANSFER_STATUS: Record<string, string> = { offset: 'Abatido de dívida', 
 /** Card 597 (pacote 3): divisão por venda do Stripe de teste. Só aparece quando há venda. */
 function StripeSplitsSection() {
   const list = useApi<StripeSplit[]>('/admin/stripe-splits');
-  const batches = useApi<{ slot: string; finished_at: string | null; sent: number; held: number; failed: number }[]>('/admin/stripe-batches');
+  const batches = useApi<{ id: string; has_report: boolean; slot: string; finished_at: string | null; sent: number; held: number; failed: number }[]>('/admin/stripe-batches');
   const last = batches.data?.[0];
   const { me } = useAuth();
   const { run, msg, busy } = useAction();
@@ -157,7 +158,7 @@ function StripeSplitsSection() {
   const [resolving, setResolving] = useState<{ sale: StripeSplit; transferId: string } | null>(null);
   const [reason, setReason] = useState('');
   const isSuper = !!me?.roles.includes('superadmin');
-  if (!list.data?.length) return null;
+  if (!list.data?.length) return isSuper ? <StripeReconciliation /> : null;
   const send = (s: StripeSplit) => run(async () => {
     const { results } = await post<{ results: { status: string; reason?: string }[] }>(`/admin/stripe-splits/${s.payment_id}/transfer`, { reason: reason.trim() });
     setSending(null);
@@ -178,10 +179,11 @@ function StripeSplitsSection() {
     ...s.transfers.map((t) => `${TRANSFER_STATUS[t.status] ?? t.status} ${money(t.status === 'offset' ? t.offset_cents ?? 0 : t.amount_cents)}${t.status !== 'offset' && t.offset_cents ? ` (mais ${money(t.offset_cents)} abatido de dívida)` : ''}${t.reason ? ` (${t.reason})` : ''}`),
     s.hold,
   ].filter(Boolean).join(' · ') || (s.eligible ? 'Pronta para transferir' : 'Aguardando 7 dias');
-  return <section className="card stack">
+  return <>{isSuper && <StripeReconciliation />}<section className="card stack">
     <h2 style={{ margin: 0 }}>Divisão por venda no Stripe (teste)</h2>
     <p className="small muted">Só teste. A transferência vale para venda com mais de 7 dias e conta ativa; repetir não paga duas vezes.</p>
     {last && <p className="small">Último lote semanal: {dateTime(last.slot)} · {last.sent} enviada(s), {last.held} retida(s), {last.failed} com falha{last.finished_at ? '' : ' (em andamento)'}</p>}
+    {isSuper && <div className="row wrap">{batches.data?.filter((b) => b.has_report).slice(0, 4).map((b) => <BatchReportButton key={b.id} id={b.id} slot={b.slot} />)}</div>}
     {msg}
     <DataTable mobileCards="tablet" limit={10} rows={list.data} empty="Nenhuma venda." cols={[
       ['Venda', (s) => s.reservation_code],
@@ -209,7 +211,7 @@ function StripeSplitsSection() {
         <BusyButton className="btn primary" style={{ minHeight: 44 }} busy={busy} busyLabel="Conferindo…" disabled={busy || reason.trim().length < 5} onClick={() => void resolve()}>Confirmar baixa</BusyButton>
       </div>
     </Modal>}
-  </section>;
+  </section></>;
 }
 
 export default function OwnerPayouts() {
