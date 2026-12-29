@@ -77,13 +77,15 @@ class StripeProvider:
 
     def request(self, method: str, path: str, *, data: dict | None = None, params: dict | None = None,
                 idempotency_key: str | None = None, missing_ok: bool = False,
-                json: dict | None = None, base: str = API) -> dict | None:
+                json: dict | None = None, base: str = API, account: str | None = None) -> dict | None:
         key = secret_key()
         if not key:
             raise AppError(503, 'stripe_unavailable', 'Stripe de teste não configurado.')
         headers = {'Authorization': f'Bearer {key}', 'Stripe-Version': API_VERSION}
         if idempotency_key:
             headers['Idempotency-Key'] = idempotency_key
+        if account:   # ler em nome de uma conta conectada
+            headers['Stripe-Account'] = account
         try:
             body_kwargs = {'json': json} if json is not None else {'data': data}
             response = httpx.request(method, base + path, headers=headers, params=params, timeout=15, **body_kwargs)

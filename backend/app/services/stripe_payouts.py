@@ -8,6 +8,8 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from psycopg.types.json import Jsonb
+
 from ..core import timeutil
 from ..core.db import all_, audit_event, one, tx
 from ..core.errors import AppError
@@ -99,14 +101,14 @@ def _summary(conn, batch_id) -> list[dict]:
 
     def entry(user_id):
         return people.setdefault(str(user_id), {'user_id': str(user_id), 'sent': 0, 'sales': 0, 'held': 0,
-                                                'reasons': set()})
+                                                'offset': 0, 'reasons': set()})
 
     for row in all_(conn, '''select recipient_user_id, sum(owner_cents + streamer_cents - offset_cents)::bigint cents,
             count(*)::bigint sales, sum(offset_cents)::bigint offs from stripe_transfers
             where batch_id=%s and status in ('created', 'offset') and recipient_user_id is not null
             group by recipient_user_id''', (batch_id,)):
         person = entry(row['recipient_user_id'])
-        person.update(sent=int(row['cents']), sales=int(row['sales']))
+        person.update(sent=int(row['cents']), sales=int(row['sales']), offset=int(row['offs'] or 0))
         if row['offs']:
             person['reasons'].add(f"Descontado para compensar valor recebido a mais: {_money(int(row['offs']))}.")
     items = all_(conn, '''select i.payment_id, p.reservation_id, s.streamer_user_id, s.streamer_cents, s.hold_reason,
@@ -133,6 +135,37 @@ def _summary(conn, batch_id) -> list[dict]:
     return list(people.values())
 
 
+def _report(conn, batch: dict, people: list[dict]) -> dict:
+    """Fotografia do lote no fechamento (sem chave Pix, e-mail ou id de conta)."""
+    sales = all_(conn, '''select r.code reservation_code, i.status, i.reason from stripe_batch_items i
+            join payments p on p.id=i.payment_id join reservations r on r.id=p.reservation_id
+            where i.batch_id=%s order by r.code''', (batch['id'],))
+    names = {str(u['id']): u['username'] for u in all_(conn, 'select id, username from users where id = any(%s::uuid[])',
+                                                       ([row['user_id'] for row in people],))}
+    rows = sorted(({'username': names.get(row['user_id'], '—'), 'sent_cents': row['sent'], 'sales': row['sales'],
+                    'offset_cents': row['offset'], 'held_cents': row['held'], 'reasons': sorted(row['reasons'])}
+                   for row in people), key=lambda row: row['username'])
+    totals = {f'sales_{status}': sum(s['status'] == status for s in sales) for status in ('sent', 'held', 'failed')}
+    totals.update({key: sum(row[key] for row in rows) for key in ('sent_cents', 'offset_cents', 'held_cents')})
+    return {'slot': batch['slot'].isoformat(), 'finished_at': timeutil.now().isoformat(), 'sales': sales,
+            'people': rows, 'totals': totals}
+
+
+def _publish_report(conn, batch: dict, people: list[dict]) -> None:
+    """Grava a fotografia uma única vez e avisa os superadministradores, só com data e totais."""
+    report = _report(conn, batch, people)
+    if not report['sales'] and not report['people']:
+        return   # lote sem nenhuma venda
+    conn.execute('update stripe_batches set report=%s where id=%s and report is null', (Jsonb(report), batch['id']))
+    totals = report['totals']
+    for user in stripe_splits.superadmins(conn):
+        notifications.notify(conn, str(user['id']), 'stripe_batch_report', {
+            'data': batch['slot'].astimezone(TZ).strftime('%d/%m/%Y'), 'vendas': str(len(report['sales'])),
+            'enviado': _money(totals['sent_cents']), 'retido': _money(totals['held_cents']),
+            'falhas': str(totals['sales_failed'])},
+            dedupe=f"stripe-report:{batch['id']}:{user['id']}", link='/admin/repasses')
+
+
 def _finish(batch: dict) -> None:
     """Um resumo por pessoa e, se algo ficou sem sair, alerta aos superadministradores."""
     if not _confirm(batch) and timeutil.now() - batch['created_at'] <= WINDOW:
@@ -149,7 +182,9 @@ def _finish(batch: dict) -> None:
         conn.execute('''update stripe_transfers set batch_id=%s
                          where batch_id is null and status in ('created', 'offset') and updated_at >= %s''',
                      (batch['id'], batch['created_at']))
-        for row in _summary(conn, batch['id']):
+        people = _summary(conn, batch['id'])
+        _publish_report(conn, batch, people)
+        for row in people:
             # Só quem está na lista de teste vê o repasse; sem valor, sem resumo.
             if not (row['sent'] or row['held'] or row['sales']) or not stripe_accounts.enabled_for(conn, str(row['user_id'])):
                 continue
@@ -218,7 +253,7 @@ def run_due() -> int:
 
 
 def admin_listing(conn) -> list[dict]:
-    return all_(conn, '''select b.slot, b.finished_at,
+    return all_(conn, '''select b.id, b.slot, b.finished_at, b.report is not null has_report,
             count(i.*) filter (where i.status='sent') sent, count(i.*) filter (where i.status='held') held,
             count(i.*) filter (where i.status in ('retry','failed')) failed
         from stripe_batches b left join stripe_batch_items i on i.batch_id=b.id

@@ -189,10 +189,14 @@ def settle_items(conn, payment_id=None, batch_id=None) -> None:
                 where t.payment_id=i.payment_id and t.status in ('created', 'offset'))""", (payment_id, batch_id))
 
 
-def alert_superadmins(conn, message: str, code: str, dedupe: str) -> None:
-    for user in all_(conn, '''select distinct u.id from users u
+def superadmins(conn) -> list:
+    return all_(conn, '''select distinct u.id from users u
             join role_assignments ra on ra.user_id=u.id and ra.revoked_at is null
-            join roles r on r.id=ra.role_id where r.code='superadmin' and u.status='active' '''):
+            join roles r on r.id=ra.role_id where r.code='superadmin' and u.status='active' ''')
+
+
+def alert_superadmins(conn, message: str, code: str, dedupe: str) -> None:
+    for user in superadmins(conn):
         notifications.notify(conn, str(user['id']), 'stripe_money_alert', {'aviso': message, 'codigo': code},
                              dedupe=f"stripe-alert:{dedupe}:{user['id']}", link='/admin/repasses')
 

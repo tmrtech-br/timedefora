@@ -244,6 +244,12 @@ def _template(conn, code: str, channel: str) -> dict | None:
         return {'subject': 'Atenção: transferência no Stripe', 'body_text': body,
                 'body_html': '<!doctype html><html lang="pt-BR"><body><p>' + body +
                              '</p><p><a href="{link}">Ver repasses</a></p></body></html>'}
+    if code == 'stripe_batch_report' and channel in ('email', 'in_app'):
+        body = ('Lote de {data} (Stripe, ambiente de teste) fechado: {vendas} venda(s), {enviado} enviados, '
+                '{retido} retidos, {falhas} falha(s). O relatório está em Repasses.')
+        return {'subject': 'Relatório semanal do repasse', 'body_text': body,
+                'body_html': '<!doctype html><html lang="pt-BR"><body><p>' + body +
+                             '</p><p><a href="{link}">Ver repasses</a></p></body></html>'}
     if code == 'stripe_payout_summary' and channel in ('email', 'in_app'):
         body = ('Repasse de {data} (Stripe, ambiente de teste): {enviado} em {vendas} venda(s). Retido: {retido}.'
                 '{motivo} O repasse por Pix não muda.')

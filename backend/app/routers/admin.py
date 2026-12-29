@@ -36,7 +36,7 @@ from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog, diagnostics
 from ..services import catalog as catalog_service
-from ..services import payment_config, stripe_accounts, stripe_payouts, stripe_provider, stripe_splits, auth as auth_service
+from ..services import payment_config, stripe_accounts, stripe_reconciliation, stripe_payouts, stripe_provider, stripe_splits, auth as auth_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -4441,6 +4441,37 @@ def stripe_batches_list(p: Principal = Depends(ADMIN)):
     _require_money(p)
     with tx() as conn:
         return jsonable(stripe_payouts.admin_listing(conn))
+
+
+def _require_superadmin_only(p: Principal) -> None:
+    if not p.has('superadmin'):
+        raise forbidden('Somente superadministradores veem a conciliação do Stripe.')
+
+
+@router.get('/stripe-reconciliation')
+def stripe_reconciliation_pending(p: Principal = Depends(ADMIN)):
+    """Card 597 (pacote 6): pendências registradas no sistema (sem consultar o Stripe)."""
+    _require_superadmin_only(p)
+    with tx() as conn:
+        return jsonable(stripe_reconciliation.pending(conn))
+
+
+@router.get('/stripe-reconciliation/stripe')
+def stripe_reconciliation_check(p: Principal = Depends(ADMIN)):
+    """Card 597 (pacote 6): conferência no Stripe de teste, só leitura, quando pedida."""
+    _require_superadmin_only(p)
+    return jsonable(stripe_reconciliation.check())
+
+
+@router.get('/stripe-batches/{batch_id}/report')
+def stripe_batch_report(batch_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    """Card 597 (pacote 6): fotografia do lote gravada no fechamento."""
+    _require_superadmin_only(p)
+    with tx() as conn:
+        report = stripe_reconciliation.batch_report(conn, batch_id)
+    if not report:
+        raise not_found('Este lote não tem relatório.')
+    return report
 
 
 class StripeTransferIn(BaseModel):
