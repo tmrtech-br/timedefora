@@ -111,6 +111,7 @@ async def authenticate_ps4_control(channel, registration, nonce: bytes, *, platf
 
 
 class Ps4Control:
+    couch_replies = None  # ausente ou não habilitado equivale a solo
     platform = 'PS4'  # quem abre a conexão informa a plataforma real
 
     def __init__(self, channel, cipher, initial: bytes):

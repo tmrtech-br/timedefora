@@ -120,3 +120,14 @@ def test_receive_seat_reply_and_ps4_guard():
         await control._consume()
         assert replies.get_nowait() == couch.Reply(couch.JOIN_PS5_REPLY, 1, 0)
     asyncio.run(run())
+
+
+def test_control_without_initializer_starts_with_couch_disabled():
+    async def run():
+        control = object.__new__(Ps4Control)
+        control.platform = 'PS5'
+        assert control.couch_replies is None
+        queue = control.enable_couch()
+        assert control.couch_replies is queue
+        assert queue.empty()
+    asyncio.run(run())
