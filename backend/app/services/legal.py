@@ -211,6 +211,15 @@ def streamer_payout_rule(st: dict) -> str:
     return f'Liberada {hours} horas depois de a sessão ser concluída sem problema.'
 
 
+def streamer_retention_rule(st: dict) -> str:
+    """Card 597 S1b: o que acontece com a comissão retida por cadastro incompleto, pelo parâmetro real."""
+    days = int(st.get('streamer_retained_expiry_days') or 0)
+    if days <= 0:
+        return 'Enquanto o cadastro não for completado, o valor continua retido.'
+    return (f'Se em {days} dias o cadastro de recebimento não for configurado, o valor retido deixa de ser devido e '
+            'fica com o Time de Fora; avisamos antes.')
+
+
 def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str, str]:
     share = int(st.get('owner_share_bps') or 0)
     doc = str(st.get('company_document') or '').strip()
@@ -234,6 +243,7 @@ def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str
         '{email_privacidade}': privacy_email or support_fallback,
         '{encarregado_lgpd}': dpo_contact or support_fallback,
         '{prazo_streamer}': streamer_payout_rule(st),
+        '{retencao_streamer}': streamer_retention_rule(st),
         '{parcela_proprietario}': _pct(share),
         '{parcela_plataforma}': _pct(10000 - share),
         '{prazo_repasse}': f'{minutes // 60} horas' if minutes and minutes % 60 == 0 else f'{minutes} minutos',

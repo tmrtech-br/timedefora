@@ -1,0 +1,267 @@
+"""Card 597 S1b: comissão retida por falta de conta de recebimento expira.
+
+Só expira o que está parado por causa do cadastro de quem recebe: sem chave Pix ou, em venda pelo Stripe, sem
+conta vinculada e ativa. Retenção por incidente, antifraude, estorno ou divergência não conta. Nenhum dinheiro é
+movido: o valor apenas deixa de ser devido e fica com a plataforma (estado `expired`).
+
+Prazo: conta da data em que a comissão ficaria pagável se o cadastro estivesse completo, ou da última vez em que
+o cadastro esteve completo (ou em que um superadministrador devolveu o valor), o que for mais recente. Nada expira
+sem o último aviso, dado até 7 dias antes.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+
+from ..core import timeutil
+from ..core.db import all_, audit_event, one, tx
+from ..core.errors import conflict, not_found
+from . import notifications, owner_payouts, streamer_commissions, streamers
+from .settings_store import get_settings
+
+log = logging.getLogger(__name__)
+DAYS_KEY = 'streamer_retained_expiry_days'
+TEST_KEY = 'streamer_retained_expiry_test'
+NOTICE_MARKS = (30, 60)           # além do último aviso, 7 dias antes
+FINAL_NOTICE_DAYS = 7
+REASON = 'Cadastro de recebimento não configurado no prazo de {days} dias.'
+EVENT = 'streamer_retention'
+
+
+def _marks(days: int) -> tuple[list[int], int]:
+    """(marcos em dias, antecedência do último aviso)."""
+    grace = min(FINAL_NOTICE_DAYS, days)
+    final = days - grace
+    return sorted({m for m in NOTICE_MARKS if m < final} | {final}), grace
+
+
+def _scope(include_test: bool) -> str:
+    """Comissões que podem expirar. Alias `st`. Teste só entra se o dono ligar."""
+    test = f' or {owner_payouts.TEST_ONLY_SETTLEMENT}' if include_test else ''
+    return f'''st.status='eligible' and st.amount_cents>0 and (({streamers.PAYABLE}){test})
+        and not {streamers._REFUND_IN_FLIGHT}
+        and not exists (select 1 from stripe_transfers t join payments tp on tp.id=t.payment_id
+                        where tp.reservation_id=st.reservation_id and t.streamer_cents>0
+                          and t.status in ('sending', 'created', 'offset'))
+        and not exists (select 1 from stripe_divergences d join payments dp on dp.id=d.payment_id
+                        where dp.reservation_id=st.reservation_id and d.resolved_at is null)'''
+
+
+def _stripe_payment(conn, reservation_id):
+    return one(conn, '''select * from payments
+        where reservation_id=%s and provider='stripe' and not is_duplicate and status='approved' ''',
+               (reservation_id,))
+
+
+# Retenções da venda que não são do cadastro do streamer (a plataforma ou o proprietário precisam agir).
+_PLATFORM_HOLDS = ('sem_apuracao', 'apuracao_retida', 'donos_diferentes', 'estorno_pendente',
+                   'venda_nao_cobre', 'transferencia_divergente')
+
+
+def _platform_hold(conn, payment) -> bool:
+    """A venda está parada por algo que o cadastro do streamer não resolve (conferido agora, não no último lote)."""
+    from . import stripe_splits
+    return bool(payment) and bool(set(stripe_splits._compute(conn, payment)['holds']) & set(_PLATFORM_HOLDS))
+
+
+def has_pix(streamer: dict) -> bool:
+    from ..routers.owner import _pix_key_ok
+    return bool(_pix_key_ok(streamers._safe_pix_of(streamer['destination_enc'], context='coupon')))
+
+
+def _missing(conn, streamer: dict, payment) -> str | None:
+    """O que falta no cadastro para esta venda ser paga (None: nada)."""
+    from . import stripe_accounts
+    missing = []
+    if not has_pix(streamer):
+        missing.append('cadastrar a chave Pix (informe a chave ao suporte)')
+    if payment:
+        user_id = streamer['user_id']
+        if user_id and not stripe_accounts.enabled_for(conn, user_id):
+            return ' e '.join(missing) or None      # fora do teste do Stripe: não há conta que ele possa criar
+        if not user_id:
+            missing.append('vincular a sua conta com o código de convite')
+        elif not stripe_accounts.account_ready(conn, user_id):
+            missing.append('ativar a conta de recebimento no Stripe')
+    return ' e '.join(missing) or None
+
+
+def _lock_sales(conn, streamer_id, reservation_ids: list) -> dict:
+    """Mesma ordem de trava do repasse: pagamento, cadastro, venda, comissão. O lote semanal trava o pagamento
+    antes de reservar o envio, então nunca paga o que esta transação expira (nem o contrário)."""
+    conn.execute('select id from payments where reservation_id = any(%s) order by id for update', (reservation_ids,))
+    streamer = one(conn, 'select * from streamers where id=%s for no key update', (streamer_id,))
+    for reservation_id in sorted(reservation_ids, key=str):
+        streamer_commissions._lock_sale(conn, reservation_id)
+    return streamer
+
+
+def _resplit(conn, reservation_id) -> None:
+    """A divisão do Stripe passa a refletir o novo estado: o que expirou fica na parte da plataforma."""
+    from . import stripe_splits
+    for row in all_(conn, '''select p.* from stripe_splits s join payments p on p.id=s.payment_id
+                              where p.reservation_id=%s''', (reservation_id,)):
+        stripe_splits._record(conn, row)
+
+
+def _expire(conn, commission: dict, days: int, now) -> None:
+    conn.execute('''update streamer_commissions set status='expired', expired_at=%s, expired_reason=%s,
+                    version=version+1 where id=%s''', (now, REASON.format(days=days), commission['id']))
+    # Linhas só "retidas" do Stripe deixam de representar dinheiro a enviar.
+    held = """from stripe_transfers t using payments p where p.id=t.payment_id and p.reservation_id=%s
+              and t.status='held' and t.streamer_cents>0"""
+    conn.execute(f'delete {held} and t.owner_cents=0', (commission['reservation_id'],))
+    conn.execute('''update stripe_transfers t set streamer_cents=0 from payments p where p.id=t.payment_id
+                    and p.reservation_id=%s and t.status='held' and t.owner_cents>0''', (commission['reservation_id'],))
+    _resplit(conn, commission['reservation_id'])
+    audit_event(conn, 'streamer.commission_expired', 'streamer_commissions', commission['id'],
+                reason=REASON.format(days=days),
+                details={'streamer_id': str(commission['streamer_id']), 'amount_cents': commission['amount_cents'],
+                         'kept_by': 'platform'})
+
+
+def _tell(conn, streamer: dict, message: str, dedupe: str) -> None:
+    """Aviso à conta vinculada (site e e-mail); sem vínculo, e-mail para o endereço do cadastro."""
+    if streamer['user_id']:
+        notifications.notify(conn, str(streamer['user_id']), EVENT, {'aviso': message}, dedupe=dedupe,
+                             link='/recebimentos')
+    elif streamer['email']:
+        notifications.email_only(conn, streamer['email'], EVENT,
+                                 {'nome_usuario': streamer['name'], 'aviso': message}, dedupe=dedupe)
+
+
+def _streamer_run(conn, streamer_id, reservation_ids: list, days: int, include_test: bool, now) -> int:
+    streamer = _lock_sales(conn, streamer_id, reservation_ids)
+    if not streamer or not (streamer['user_id'] or streamer['email']):
+        return 0      # sem como avisar, nada expira
+    rows = all_(conn, f'''select st.*, gs.ended_at from streamer_commissions st
+        join game_sessions gs on gs.id=st.session_id
+        where st.streamer_id=%s and st.reservation_id = any(%s) and {_scope(include_test)}
+        order by st.id for update of st''', (streamer_id, reservation_ids))
+    marks, grace = _marks(days)
+    final = days - grace
+    warn: dict[int, list] = {}
+    expired = []
+    for row in rows:
+        payment = _stripe_payment(conn, row['reservation_id'])
+        missing = None if _platform_hold(conn, payment) else _missing(conn, streamer, payment)
+        if not missing:       # completo, ou parado em análise: o prazo não corre
+            conn.execute('update streamer_commissions set retention_reset_at=%s where id=%s', (now, row['id']))
+            continue
+        payable = [row['eligible_since'] or row['created_at'], row['ended_at'] + owner_payouts.PAYOUT_DELAY]
+        if payment and payment['approved_at']:
+            from .stripe_splits import MIN_AGE
+            payable.append(payment['approved_at'] + MIN_AGE)
+        start = max(payable + ([row['retention_reset_at']] if row['retention_reset_at'] else []))
+        if start > now:
+            continue
+        age = now - start
+        due = [m for m in marks if age >= timedelta(days=m)]
+        if not due:
+            continue
+        sent = {n['mark']: n['sent_at'] for n in all_(conn, '''select mark, sent_at from streamer_retention_notices
+                    where commission_id=%s and cycle=%s''', (row['id'], start))}
+        if final in sent and age >= timedelta(days=days) and sent[final] <= now - timedelta(days=grace):
+            _expire(conn, row, days, now)
+            expired.append(row)
+            continue
+        if due[-1] not in sent:
+            left = max((start + timedelta(days=days) - now).days, grace if due[-1] == final else 0)
+            warn.setdefault(due[-1], []).append((row, left, missing))
+        for mark in due:     # marcos atrasados contam como dados: sai um aviso só
+            conn.execute('''insert into streamer_retention_notices(commission_id, cycle, mark, sent_at)
+                            values (%s,%s,%s,%s) on conflict do nothing''', (row['id'], start, mark, now))
+    for mark, items in warn.items():
+        total = sum(row['amount_cents'] for row, _, _ in items)
+        left = min(left for _, left, _ in items)
+        todo = ' e '.join(sorted({missing for _, _, missing in items}))
+        _tell(conn, streamer,
+              f'Você tem {timeutil.money(total)} em comissão retida por cadastro incompleto. Para receber, é preciso '
+              f'{todo}. Se isso não for feito em {left} dias, o valor deixa de ser devido e fica com o Time de Fora.',
+              dedupe=f"{EVENT}:{streamer_id}:{mark}:{min(str(row['id']) for row, _, _ in items)}:{now.date()}")
+    if expired:
+        total = sum(row['amount_cents'] for row in expired)
+        _tell(conn, streamer,
+              f'{timeutil.money(total)} em comissão retida deixou de ser devido porque o cadastro de recebimento não '
+              f'foi completado em {days} dias. Se você acha que houve engano, fale com o suporte.',
+              dedupe=f"{EVENT}:{streamer_id}:expired:{min(str(row['id']) for row in expired)}:{now.date()}")
+    return len(expired)
+
+
+def run() -> int:
+    """Avisos e expiração. Repetir não duplica aviso nem expira duas vezes."""
+    with tx() as conn:
+        settings = get_settings(conn)
+        days, include_test = int(settings.get(DAYS_KEY) or 0), settings.get(TEST_KEY) is True
+        if days <= 0:
+            return 0
+        pending: dict = {}
+        for row in all_(conn, f'''select st.streamer_id, st.reservation_id from streamer_commissions st
+                                   where {_scope(include_test)}'''):
+            pending.setdefault(row['streamer_id'], []).append(row['reservation_id'])
+    expired = 0
+    for streamer_id, reservation_ids in pending.items():
+        try:
+            with tx() as conn:
+                expired += _streamer_run(conn, streamer_id, reservation_ids, days, include_test, timeutil.now())
+        except Exception as exc:     # um cadastro com problema não trava os demais
+            log.warning('Expiração de comissão do streamer %s falhou: %s', streamer_id, type(exc).__name__)
+    return expired
+
+
+_last_run = None
+
+
+def run_due() -> int:
+    """Worker: basta uma vez por hora."""
+    global _last_run
+    now = timeutil.now()
+    if _last_run and timedelta(0) <= now - _last_run < timedelta(hours=1):
+        return 0
+    _last_run = now
+    return run()
+
+
+def at_risk(conn, streamer_id) -> dict:
+    """Para o portal do streamer: quanto está com prazo correndo e quando o primeiro valor expira."""
+    days = int(get_settings(conn).get(DAYS_KEY) or 0)
+    row = one(conn, '''select coalesce(sum(st.amount_cents), 0)::bigint cents, min(n.cycle) since
+        from streamer_commissions st
+        join lateral (select max(cycle) cycle from streamer_retention_notices where commission_id=st.id) n
+          on n.cycle is not null and n.cycle >= coalesce(st.retention_reset_at, n.cycle)
+        where st.streamer_id=%s and st.status='eligible' ''', (streamer_id,))
+    since = row['since']
+    return {'days': days, 'cents': int(row['cents']) if days else 0,
+            'expires_at': since + timedelta(days=days) if days and since else None}
+
+
+def expired_report(conn) -> dict:
+    """Para o financeiro: o que deixou de ser devido e ficou com a plataforma."""
+    items = all_(conn, '''select st.id, st.streamer_id, sm.name streamer_name, r.code reservation_code,
+            st.amount_cents, st.expired_at, st.expired_reason,
+            exists (select 1 from payments pt where pt.reservation_id=st.reservation_id
+                    and pt.provider in ('stripe', 'simulated')) is_test
+        from streamer_commissions st join streamers sm on sm.id=st.streamer_id
+        join reservations r on r.id=st.reservation_id
+        where st.status='expired' order by st.expired_at desc, st.id''')
+    return {'items': items, 'total_cents': sum(i['amount_cents'] for i in items if not i['is_test']),
+            'test_total_cents': sum(i['amount_cents'] for i in items if i['is_test'])}
+
+
+def restore(conn, commission_id, reason: str) -> dict:
+    """Só superadministrador: devolve o valor expirado à retenção e reinicia o prazo."""
+    lookup = one(conn, 'select reservation_id, streamer_id from streamer_commissions where id=%s', (commission_id,))
+    if not lookup:
+        raise not_found('Comissão não encontrada.')
+    _lock_sales(conn, lookup['streamer_id'], [lookup['reservation_id']])
+    row = one(conn, 'select * from streamer_commissions where id=%s for update', (commission_id,))
+    if row['status'] != 'expired':
+        raise conflict('commission_not_expired', 'Somente comissões expiradas podem ser devolvidas.')
+    now = timeutil.now()
+    conn.execute('''update streamer_commissions set status='eligible', expired_at=null, expired_reason=null,
+                    retention_reset_at=%s, version=version+1 where id=%s''', (now, row['id']))
+    audit_event(conn, 'streamer.commission_restored', 'streamer_commissions', row['id'], reason=reason,
+                details={'amount_cents': row['amount_cents']})
+    streamer_commissions.refresh(conn, row['reservation_id'])      # estorno ocorrido no meio tempo aparece
+    _resplit(conn, row['reservation_id'])
+    return {'ok': True}

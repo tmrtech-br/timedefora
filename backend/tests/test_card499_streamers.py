@@ -354,7 +354,7 @@ def test_rls_nas_tabelas_novas():
     with tx() as conn:
         rows = all_(conn, """select relrowsecurity from pg_class where relnamespace='public'::regnamespace
                              and relkind='r' and relname like 'streamer%%'""")
-    assert len(rows) == 5 and all(r['relrowsecurity'] for r in rows)
+    assert len(rows) == 6 and all(r['relrowsecurity'] for r in rows)
 
 
 def test_editar_comissao_e_reativar_cupom_revalidam_os_100_por_cento(world, freeze):

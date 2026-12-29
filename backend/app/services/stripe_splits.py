@@ -28,6 +28,7 @@ HOLDS = {
     'venda_nao_cobre': 'A venda não cobre as partes.',
     'donos_diferentes': 'A venda envolve consoles de donos diferentes; revise à mão.',
     'sem_conta_no_site': 'Streamer sem conta no site.',
+    'sem_pix': 'Cadastre sua chave Pix para receber (informe a chave ao suporte).',
     'fora_do_teste': 'Pessoa fora da lista de teste.',
     'conta_nao_ativa': 'Conta no Stripe ainda não está ativa.',
     'aguarda_24h': 'Aguardando 24 horas depois do fim da sessão.',
@@ -53,7 +54,7 @@ def _compute(conn, payment: dict) -> dict:
     if len({str(r['owner_user_id']) for r in owner_rows}) > 1:   # remarcação em console de outro dono
         holds.append('donos_diferentes')
     live = list(owner_rows)
-    if commission and commission['status'] not in ('cancelled', 'rejected'):
+    if commission and commission['status'] not in ('cancelled', 'rejected', 'expired'):
         live.append(commission)
     if any(r['status'] == 'held' for r in live):
         holds.append('apuracao_retida')
@@ -65,7 +66,7 @@ def _compute(conn, payment: dict) -> dict:
     if refunds['open']:
         holds.append('estorno_pendente')
     owner_cents = sum(r['owner_cents'] for r in owner_rows)
-    streamer_cents = commission['amount_cents'] if commission and commission['status'] not in ('cancelled', 'rejected') else 0
+    streamer_cents = commission['amount_cents'] if commission and commission['status'] not in ('cancelled', 'rejected', 'expired') else 0
     platform = payment['amount_cents'] - refunds['done'] - owner_cents - streamer_cents
     if platform < 0:
         holds.append('venda_nao_cobre')
@@ -441,6 +442,7 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
     now = timeutil.now()
     with tx(actor_id) as conn:
         current = _payment(conn, payment_id, lock=True)   # serializa duas execuções da mesma venda
+        no_pix = _streamer_without_pix(conn, current['reservation_id'])
         if current['status'] != 'approved' or _record(conn, current) != split:
             raise conflict('split_changed', 'A venda mudou enquanto conferíamos. Tente de novo.')
         sent = _sent_cents(conn, payment_id)
@@ -451,7 +453,7 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
         room = (split['total_cents'] - split['refunded_cents'] - sent['owner'] - sent['streamer'] - flying
                 - _divergent_cents(conn, payment_id))
         done_roles = _paid_roles(conn, payment_id)
-        for user_id, part in shares.items():
+        for user_id, part, block in _entries(shares, blocked, no_pix):
             done = done_roles
             part = {f'{role}_cents': 0 if role in done else part[f'{role}_cents'] for role in ('owner', 'streamer')}
             roles = _roles(part)
@@ -480,18 +482,18 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
             if since <= now - NEW_KEY_AFTER:
                 attempts, since = attempts + 1, now
             conn.execute('delete from stripe_transfers where id = any(%s)', ([r['id'] for r in rows],))
-            status = 'held' if user_id in blocked else 'sending'
+            status = 'held' if block else 'sending'
             row = one(conn, '''insert into stripe_transfers(payment_id, recipient_user_id, owner_cents, streamer_cents,
                     status, hold_reason, attempts, claimed_at, account_id, batch_id, sent_since)
                     values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id''',
                       (payment_id, user_id, part['owner_cents'], part['streamer_cents'], status,
-                       blocked.get(user_id), attempts, now, accounts.get(user_id), batch_id,
+                       block, attempts, now, accounts.get(user_id), batch_id,
                        since if status == 'sending' else None))
             if status == 'held':
                 room += part['owner_cents'] + part['streamer_cents']   # nada saiu
                 audit_event(conn, 'payment.stripe_transfer_held', 'stripe_transfers', row['id'], reason=reason,
-                            details={'payment_id': str(payment_id), 'reason': blocked[user_id]})
-                results.append({'roles': roles, 'status': 'held', 'reason': HOLDS[blocked[user_id]]})
+                            details={'payment_id': str(payment_id), 'reason': block})
+                results.append({'roles': roles, 'status': 'held', 'reason': HOLDS[block]})
             else:
                 total = part['owner_cents'] + part['streamer_cents']
                 taken = stripe_recovery.offset_debt(conn, user_id, row['id'], total)
@@ -506,6 +508,28 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
     for item in claimed:
         results.append(_send(payment_id, charge, accounts[item['user_id']], item, actor_id, reason))
     return results
+
+
+def _streamer_without_pix(conn, reservation_id) -> bool:
+    """Card 597 S1b: o repasse ao streamer exige a chave Pix no cadastro, mesmo pagando pelo Stripe."""
+    from . import streamer_retention
+    streamer = one(conn, '''select s.destination_enc from coupon_redemptions cr join streamers s on s.id=cr.streamer_id
+                           where cr.reservation_id=%s''', (reservation_id,))
+    return bool(streamer) and not streamer_retention.has_pix(streamer)
+
+
+def _entries(shares: dict, blocked: dict, no_pix: bool) -> list:
+    """(pessoa, partes, motivo da retenção). Sem Pix, só a parte de streamer fica retida: a de proprietário sai."""
+    out = []
+    for user_id, part in shares.items():
+        block = blocked.get(user_id)
+        if block or not no_pix or not part['streamer_cents']:
+            out.append((user_id, part, block))
+            continue
+        if part['owner_cents']:
+            out.append((user_id, {'owner_cents': part['owner_cents'], 'streamer_cents': 0}, None))
+        out.append((user_id, {'owner_cents': 0, 'streamer_cents': part['streamer_cents']}, 'sem_pix'))
+    return out
 
 
 def _send(payment_id, charge: str, account_id: str, item: dict, actor_id: str, reason: str) -> dict:
