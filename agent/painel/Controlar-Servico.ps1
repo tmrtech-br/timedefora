@@ -113,28 +113,85 @@ function Tunel-Iniciar {
 }
 
 # ---- API (vigia + uvicorn; ordem importa: vigia primeiro, senão ele sobe a API de novo) ---------
-function Api-Vigias {
+function Get-ApiState {
+    $statePath = Join-Path $here 'supervisor-state\owner.json'
+    if (!(Test-Path -LiteralPath $statePath)) { return $null }
+    try { return Get-Content -LiteralPath $statePath -Raw -ErrorAction Stop | ConvertFrom-Json }
+    catch { return $null }
+}
+function Test-ProcInaccessible([int]$id) {
+    if ($id -le 0) { return $false }
+    $row = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
+    if (-not $row) { return $false }
+    return [string]::IsNullOrWhiteSpace([string]$row.CommandLine) -and
+        [string]::IsNullOrWhiteSpace([string]$row.ExecutablePath)
+}
+function Test-ApiInaccessible {
+    foreach ($listenPid in @(Get-ApiListenPids)) {
+        if (Test-ProcInaccessible ([int]$listenPid)) { return $true }
+    }
+    $state = Get-ApiState
+    if ($state) {
+        foreach ($cand in @($state.api_pid, $state.supervisor_pid)) {
+            if (-not $cand -or [int]$cand -le 0) { continue }
+            $proc = Get-Process -Id ([int]$cand) -ErrorAction SilentlyContinue
+            if (-not $proc) { continue }
+            if (Test-ProcInaccessible ([int]$cand)) { return $true }
+            try { $null = $proc.StartTime } catch { return $true }
+        }
+    }
+    return $false
+}
+function Api-Vigias($knownUvicorn = $null) {
     $launcher = Normalize-FullPath (Join-Path $here 'Iniciar-Api.ps1')
     $launcherSlash = $launcher.Replace('\', '/')
-    Get-Proc 'powershell*' '*Iniciar-Api.ps1*' | Where-Object {
-        $cmd = [string]$_.CommandLine
-        $cmd -and (
-            $cmd.IndexOf($launcher, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
-            $cmd.IndexOf($launcherSlash, [StringComparison]::OrdinalIgnoreCase) -ge 0
-        )
+    $state = Get-ApiState
+    $stateSupPid = if ($state -and $state.supervisor_pid -and [int]$state.supervisor_pid -gt 0) { [int]$state.supervisor_pid } else { 0 }
+    $parentCreationByPid = @{}
+    foreach ($u in @($knownUvicorn)) {
+        if ($u -and $u.ParentProcessId -and [int]$u.ParentProcessId -gt 0) {
+            $ppid = [int]$u.ParentProcessId
+            if (-not $parentCreationByPid.ContainsKey($ppid) -or ($u.CreationDate -and $u.CreationDate -lt $parentCreationByPid[$ppid])) {
+                $parentCreationByPid[$ppid] = $u.CreationDate
+            }
+        }
     }
+    $matched = @{}
+    foreach ($p in @(Get-Proc 'powershell*' '*Iniciar-Api.ps1*'; Get-Proc 'pwsh*' '*Iniciar-Api.ps1*')) {
+        if (-not $p) { continue }
+        $pidInt = [int]$p.ProcessId
+        if ($matched.ContainsKey($pidInt)) { continue }
+        $cmd = [string]$p.CommandLine
+        if ([string]::IsNullOrWhiteSpace($cmd)) { continue }
+        $isFullPath = $cmd.IndexOf($launcher, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+            $cmd.IndexOf($launcherSlash, [StringComparison]::OrdinalIgnoreCase) -ge 0
+        $isStateSup = ($stateSupPid -gt 0 -and $pidInt -eq $stateSupPid)
+        $isTargetParent = $parentCreationByPid.ContainsKey($pidInt) -and (
+            -not $p.CreationDate -or -not $parentCreationByPid[$pidInt] -or $p.CreationDate -le $parentCreationByPid[$pidInt]
+        )
+        if ($isFullPath -or $isStateSup -or $isTargetParent) {
+            $matched[$pidInt] = $p
+        }
+    }
+    return @($matched.Values)
 }
 function Get-ApiListenPids {
     @(Get-NetTCPConnection -LocalPort $ApiPort -State Listen -ErrorAction SilentlyContinue |
         Where-Object { $_.OwningProcess -gt 0 } |
         Select-Object -ExpandProperty OwningProcess -Unique)
 }
+function Get-ListenPortsByPid {
+    $map = @{}
+    foreach ($c in @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue)) {
+        $pidInt = [int]$c.OwningProcess
+        if ($pidInt -le 0) { continue }
+        if (-not $map.ContainsKey($pidInt)) { $map[$pidInt] = [System.Collections.Generic.HashSet[int]]::new() }
+        [void]$map[$pidInt].Add([int]$c.LocalPort)
+    }
+    return $map
+}
 function Get-ApiStatePid {
-    $statePath = Join-Path $here 'supervisor-state\owner.json'
-    if (!(Test-Path -LiteralPath $statePath)) { return $null }
-    try {
-        $state = Get-Content -LiteralPath $statePath -Raw -ErrorAction Stop | ConvertFrom-Json
-    } catch { return $null }
+    $state = Get-ApiState
     if (-not $state -or -not $state.api_pid -or [int]$state.api_pid -le 0) { return $null }
     if (-not $state.child_ticks -or [long]$state.child_ticks -le 0) { return $null }
     $proc = Get-Process -Id ([int]$state.api_pid) -ErrorAction SilentlyContinue
@@ -183,17 +240,45 @@ function Test-ApiVenv($row, $byId) {
 function Test-ApiUvicornRow($row, $byId) {
     return (Test-ApiCommand $row) -and (Test-ApiVenv $row $byId)
 }
-function Api-Uvicorn {
-    # Identifica apenas a árvore da API desta instalação (porta alvo e/ou PID do supervisor + caminho do api-venv).
-    $seedIds = [System.Collections.Generic.List[int]]::new()
-    foreach ($listenPid in @(Get-ApiListenPids)) {
-        if ($listenPid -gt 0 -and -not $seedIds.Contains([int]$listenPid)) { $seedIds.Add([int]$listenPid) }
+function Test-ApiStartupMatch($row) {
+    $cmd = [string]$row.CommandLine
+    if ([string]::IsNullOrWhiteSpace($cmd)) { return $false }
+    $egress = Normalize-FullPath (Join-Path $here 'uvicorn_egress.py')
+    $egressSlash = $egress.Replace('\', '/')
+    if ($egress -and (
+        $cmd.IndexOf($egress, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+        $cmd.IndexOf($egressSlash, [StringComparison]::OrdinalIgnoreCase) -ge 0
+    )) { return $true }
+    return $cmd -match ('(?i)(?:^|\s)--port(?:=|\s+)["'']?' + [regex]::Escape([string]$ApiPort) + '["'']?(?:\s|$)')
+}
+function Test-TreeListensOtherPort($row, $childrenByParent, $portsByPid) {
+    if (-not $portsByPid -or $portsByPid.Count -eq 0) { return $false }
+    $q = [System.Collections.Queue]::new()
+    $seen = @{}
+    $q.Enqueue($row)
+    while ($q.Count -gt 0) {
+        $cur = $q.Dequeue()
+        $id = [int]$cur.ProcessId
+        if ($seen.ContainsKey($id)) { continue }
+        $seen[$id] = $true
+        if ($portsByPid.ContainsKey($id)) {
+            foreach ($port in $portsByPid[$id]) {
+                if ($port -ne $ApiPort) { return $true }
+            }
+        }
+        if ($childrenByParent.ContainsKey($id)) {
+            foreach ($child in $childrenByParent[$id]) {
+                if ($cur.CreationDate -and $child.CreationDate -and $child.CreationDate -lt $cur.CreationDate) { continue }
+                $q.Enqueue($child)
+            }
+        }
     }
-    $statePid = Get-ApiStatePid
-    if ($statePid -and $statePid -gt 0 -and -not $seedIds.Contains([int]$statePid)) { $seedIds.Add([int]$statePid) }
-    if ($seedIds.Count -eq 0) { return @() }
-
+    return $false
+}
+function Api-Uvicorn {
+    # Identifica apenas a árvore da API desta instalação (porta alvo, PID do supervisor ou partida no api-venv na porta alvo).
     $rows = @(Get-PythonProcs)
+    if ($rows.Count -eq 0) { return @() }
     $byId = @{}
     $childrenByParent = @{}
     foreach ($r in $rows) {
@@ -205,6 +290,26 @@ function Api-Uvicorn {
         }
         $childrenByParent[$ppid].Add($r)
     }
+
+    $seedIds = [System.Collections.Generic.List[int]]::new()
+    foreach ($listenPid in @(Get-ApiListenPids)) {
+        if ($listenPid -gt 0 -and -not $seedIds.Contains([int]$listenPid)) { $seedIds.Add([int]$listenPid) }
+    }
+    $statePid = Get-ApiStatePid
+    if ($statePid -and $statePid -gt 0 -and -not $seedIds.Contains([int]$statePid)) { $seedIds.Add([int]$statePid) }
+
+    # Janela de partida (sem owner.json e ainda sem escutar): só processos do api-venv voltados à porta alvo / uvicorn_egress.py.
+    $portsByPid = $null
+    foreach ($r in $rows) {
+        $id = [int]$r.ProcessId
+        if ($seedIds.Contains($id)) { continue }
+        if (-not (Test-ApiUvicornRow $r $byId)) { continue }
+        if (-not (Test-ApiStartupMatch $r)) { continue }
+        if ($null -eq $portsByPid) { $portsByPid = Get-ListenPortsByPid }
+        if (Test-TreeListensOtherPort $r $childrenByParent $portsByPid) { continue }
+        $seedIds.Add($id)
+    }
+    if ($seedIds.Count -eq 0) { return @() }
 
     $matched = @{}
     foreach ($seedId in $seedIds) {
@@ -246,8 +351,24 @@ function Api-Uvicorn {
 }
 function Api-Escuta { [bool](Get-NetTCPConnection -LocalPort $ApiPort -State Listen -ErrorAction SilentlyContinue) }
 function Api-Parar {
-    $w = @(Api-Vigias); if ($w.Count) { Stop-All $w }
-    $u = @(Api-Uvicorn); if ($u.Count) { Stop-All $u }
+    # Falha segura: identifica o uvicorn alvo ANTES de encerrar o vigia. Se não identificar, nada é encerrado.
+    $u = @(Api-Uvicorn)
+    $listening = Api-Escuta
+    if ($listening -and $u.Count -eq 0) {
+        if (Test-ApiInaccessible) {
+            Fail "A porta $ApiPort continua em uso por processo inacessível neste contexto (ex.: Sessão 0 sem elevação); nada foi encerrado. Use Pedir-Reinicio.ps1 ou um shell elevado."
+        }
+        Fail "A porta $ApiPort continua em uso por outro processo; nada foi encerrado."
+    }
+    if ($u.Count -eq 0 -and (Test-ApiInaccessible)) {
+        Fail "A API está em execução em contexto inacessível (ex.: Sessão 0 sem elevação); nada foi encerrado. Use Pedir-Reinicio.ps1 ou um shell elevado."
+    }
+    $w = @(Api-Vigias $u); if ($w.Count) { Stop-All $w }
+    if ($u.Count) { Stop-All $u }
+    if ($w.Count) {
+        $uAfter = @(Api-Uvicorn)
+        if ($uAfter.Count) { Stop-All $uAfter }
+    }
     $deadline = (Get-Date).AddSeconds(15)
     while ((Get-Date) -lt $deadline -and (Api-Escuta)) { Start-Sleep -Milliseconds 400 }
     if (Api-Escuta) { Fail "A porta $ApiPort continua em uso por outro processo." }
@@ -271,7 +392,7 @@ function Api-Iniciar {
 }
 function Api-Reiniciar {
     $u = @(Api-Uvicorn)
-    if (@(Api-Vigias).Count -eq 1 -and $u.Count) {
+    if (@(Api-Vigias $u).Count -eq 1 -and $u.Count) {
         # Caminho sem senha: o vigia sobe a API de novo em poucos segundos.
         Stop-All $u
         if (Api-Esperar 60) { return 'API reiniciada pelo vigia.' }

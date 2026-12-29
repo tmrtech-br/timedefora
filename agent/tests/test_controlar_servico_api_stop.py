@@ -1,4 +1,4 @@
-"""Testes de isolamento de parada da API em agent/painel/Controlar-Servico.ps1.
+"""Testes de isolamento de parada/reinício da API em agent/painel/Controlar-Servico.ps1.
 
 Usa apenas ambientes descartáveis (PAINEL_HOME temporário, portas livres != 8000/8765/8770,
 ASGI mínimo em pasta temporária) e encerra apenas os PIDs exatos iniciados pelo próprio teste.
@@ -120,41 +120,61 @@ class ControlarServicoStaticTest(unittest.TestCase):
         self.assertIn('ApiPort', text)
         self.assertIn('api-venv', text)
         self.assertIn('owner.json', text)
+        self.assertIn('Test-ApiInaccessible', text)
 
 
 @unittest.skipUnless(os.name == 'nt', 'PowerShell Windows necessario')
 class ControlarServicoApiIsolationTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='tdf-ctrl-api-', ignore_cleanup_errors=True)
-        self.root = Path(self.tmp.name).resolve()
-        self.home = self.root / 'home'
-        self.other_home = self.root / 'other-home'
-        self.app_dir = self.root / 'mini_backend'
-        (self.app_dir / 'app').mkdir(parents=True)
-        (self.app_dir / 'app' / '__init__.py').write_text('', encoding='utf-8')
-        (self.app_dir / 'app' / 'main.py').write_text(MINI_ASGI, encoding='utf-8')
-        self.home.mkdir()
-        self.other_home.mkdir()
+    @classmethod
+    def setUpClass(cls):
+        cls._class_tmp = tempfile.TemporaryDirectory(prefix='tdf-ctrl-api-', ignore_cleanup_errors=True)
+        cls.root = Path(cls._class_tmp.name).resolve()
+        cls.home = cls.root / 'home'
+        cls.other_home = cls.root / 'other-home'
+        cls.app_dir = cls.root / 'mini_backend'
+        (cls.app_dir / 'app').mkdir(parents=True)
+        (cls.app_dir / 'app' / '__init__.py').write_text('', encoding='utf-8')
+        (cls.app_dir / 'app' / 'main.py').write_text(MINI_ASGI, encoding='utf-8')
+        cls.home.mkdir()
+        cls.other_home.mkdir()
 
         subprocess.run(
-            [sys.executable, '-m', 'venv', '--system-site-packages', '--without-pip', str(self.home / 'api-venv')],
+            [sys.executable, '-m', 'venv', '--system-site-packages', '--without-pip', str(cls.home / 'api-venv')],
             check=True,
             capture_output=True,
             text=True,
         )
         subprocess.run(
-            [sys.executable, '-m', 'venv', '--system-site-packages', '--without-pip', str(self.other_home / 'api-venv')],
+            [sys.executable, '-m', 'venv', '--system-site-packages', '--without-pip', str(cls.other_home / 'api-venv')],
             check=True,
             capture_output=True,
             text=True,
         )
-        self.target_python = self.home / 'api-venv' / 'Scripts' / 'python.exe'
-        self.other_python = self.other_home / 'api-venv' / 'Scripts' / 'python.exe'
+        cls.target_python = cls.home / 'api-venv' / 'Scripts' / 'python.exe'
+        cls.other_python = cls.other_home / 'api-venv' / 'Scripts' / 'python.exe'
+        cls.site_packages = _site_packages_for_uvicorn()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._class_tmp.cleanup()
+
+    def setUp(self):
         self.spawned_procs: list[subprocess.Popen] = []
         self.tracked_pids: set[int] = set()
-        self.site_packages = _site_packages_for_uvicorn()
+        self._clean_home_state()
 
     def tearDown(self):
+        # Coleta eventual filho vivo anotado em owner.json antes de encerrar os PIDs deste teste.
+        state_file = self.home / 'supervisor-state' / 'owner.json'
+        if state_file.is_file():
+            try:
+                data = json.loads(state_file.read_text(encoding='utf-8-sig'))
+                for key in ('supervisor_pid', 'api_pid'):
+                    val = data.get(key)
+                    if isinstance(val, int) and val > 0:
+                        self.tracked_pids.add(val)
+            except (OSError, ValueError):
+                pass
         for proc in self.spawned_procs:
             self.tracked_pids.add(proc.pid)
         _stop_exact_pids(self.tracked_pids)
@@ -163,7 +183,18 @@ class ControlarServicoApiIsolationTest(unittest.TestCase):
                 proc.wait(timeout=5)
             except Exception:
                 pass
-        self.tmp.cleanup()
+        self._clean_home_state()
+
+    def _clean_home_state(self):
+        for rel in ('supervisor-state', 'uvicorn_egress.py', 'Iniciar-Api.ps1'):
+            target = self.home / rel
+            if target.is_dir():
+                shutil.rmtree(target, ignore_errors=True)
+            elif target.exists():
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
 
     def _start_uvicorn(self, python_exe: Path, port: int, *, egress_script: Path | None = None) -> tuple[subprocess.Popen, int]:
         env = _clean_ps_env({'PYTHONPATH': os.pathsep.join([str(self.app_dir), self.site_packages])})
@@ -235,13 +266,29 @@ class ControlarServicoApiIsolationTest(unittest.TestCase):
         self.assertTrue(_process_alive(other_proc.pid))
 
     def test_parar_api_recusa_derrubar_uvicorn_de_outro_venv_na_porta_alvo(self):
-        """Se a porta alvo estiver ocupada por uvicorn de outro venv, nao mata e falha fechado."""
+        """Se a porta alvo estiver ocupada por uvicorn de outro venv, nao mata nem o vigia nem o uvicorn."""
         target_port = _free_port()
         foreign_proc, foreign_worker = self._start_uvicorn(self.other_python, target_port)
+        fake_watcher_script = self.home / 'Iniciar-Api.ps1'
+        fake_watcher_script.write_text('param([string]$BackendDirectory, [switch]$Watch)\nStart-Sleep -Seconds 120\n', encoding='utf-8')
+        watcher_proc = subprocess.Popen(
+            ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(fake_watcher_script), '-Watch'],
+            cwd=str(self.home),
+            env=_clean_ps_env(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+        self.spawned_procs.append(watcher_proc)
+        self.tracked_pids.add(watcher_proc.pid)
+        time.sleep(0.6)
+        self.assertTrue(_process_alive(watcher_proc.pid), 'Vigia descartavel nao subiu')
 
         res = self._run_control('parar', target_port)
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertTrue(_process_alive(watcher_proc.pid), 'Vigia foi encerrado antes de identificar o uvicorn alvo')
         self.assertIn('continua em uso por outro processo', res.stderr)
+        self.assertIn('nada foi encerrado', res.stderr)
         self.assertEqual(_http_pid(target_port), foreign_worker)
         self.assertTrue(_process_alive(foreign_worker))
         self.assertTrue(_process_alive(foreign_proc.pid))
@@ -285,6 +332,135 @@ class ControlarServicoApiIsolationTest(unittest.TestCase):
         res_stale = self._run_control('parar', target_port)
         self.assertEqual(res_stale.returncode, 0, res_stale.stderr + res_stale.stdout)
         self.assertEqual(_http_pid(other_port), other_worker)
+
+    def test_vigia_relativo_e_reiniciar_real_preservam_outro_uvicorn(self):
+        """Vigia aberto com caminho relativo e reinicio real reiniciam so o alvo e preservam outra porta."""
+        target_port = _free_port()
+        other_port = _free_port({target_port})
+        other_proc, other_worker = self._start_uvicorn(self.other_python, other_port)
+
+        # Vigia descartavel leve (mesmo contrato de owner.json), iniciado com caminho relativo .\Iniciar-Api.ps1.
+        watcher_script = self.home / 'Iniciar-Api.ps1'
+        watcher_script.write_text(f'''
+param([string]$BackendDirectory, [switch]$Watch)
+$ErrorActionPreference = 'Stop'
+$stateDir = Join-Path $PSScriptRoot 'supervisor-state'
+New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+$statePath = Join-Path $stateDir 'owner.json'
+$py = Join-Path $PSScriptRoot 'api-venv\\Scripts\\python.exe'
+$env:PYTHONPATH = '{os.pathsep.join([str(self.app_dir), self.site_packages])}'
+while ($true) {{
+    $child = Start-Process -FilePath $py -ArgumentList '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '{target_port}' -WorkingDirectory '{self.app_dir}' -WindowStyle Hidden -PassThru
+    $null = $child.Handle
+    $state = @{{ nonce = 'test'; supervisor_pid = $PID; api_pid = $child.Id; child_ticks = $child.StartTime.ToUniversalTime().Ticks }}
+    [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Compress))
+    while (-not $child.WaitForExit(150)) {{ }}
+    $child.Dispose()
+    Start-Sleep -Milliseconds 300
+}}
+''', encoding='utf-8')
+
+        watcher_proc = subprocess.Popen(
+            ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '.\\Iniciar-Api.ps1', '-Watch'],
+            cwd=str(self.home),
+            env=_clean_ps_env(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+        self.spawned_procs.append(watcher_proc)
+        self.tracked_pids.add(watcher_proc.pid)
+        first_worker = _wait_http_pid(target_port)
+        self.tracked_pids.add(first_worker)
+
+        # 1) Reiniciar real: o vigia permanece vivo e sobe novo worker; demo em outra porta intacta.
+        res_restart = self._run_control('reiniciar', target_port)
+        self.assertEqual(res_restart.returncode, 0, res_restart.stderr + res_restart.stdout)
+        self.assertIn('API reiniciada pelo vigia.', res_restart.stdout)
+        second_worker = _wait_http_pid(target_port)
+        self.tracked_pids.add(second_worker)
+        self.assertNotEqual(second_worker, first_worker, 'Worker alvo deveria ter sido substituido no reinicio')
+        self.assertTrue(_process_alive(watcher_proc.pid), 'Vigia deveria permanecer vivo no reinicio')
+        self.assertEqual(_http_pid(other_port), other_worker, 'Outro uvicorn foi afetado pelo reinicio')
+
+        # 2) Parar real com vigia de caminho relativo: encerra vigia + alvo e preserva demo.
+        res_stop = self._run_control('parar', target_port)
+        self.assertEqual(res_stop.returncode, 0, res_stop.stderr + res_stop.stdout)
+        self.assertIn('API parada.', res_stop.stdout)
+        self.assertFalse(_process_alive(watcher_proc.pid), 'Vigia aberto com caminho relativo nao foi encerrado')
+        self.assertIsNone(_http_pid(target_port))
+        self.assertFalse(_process_alive(second_worker))
+        self.assertEqual(_http_pid(other_port), other_worker, 'Outro uvicorn morreu ao parar a API')
+        self.assertTrue(_process_alive(other_proc.pid))
+
+    def test_sessao0_inacessivel_falha_seguro_sem_matar_outro_uvicorn_nem_declarar_parada(self):
+        """Quando a API esta inacessivel (Sessao 0 sem elevacao), falha claro e nada e encerrado."""
+        harness = self.root / 'session0_harness.ps1'
+        harness.write_text(r'''
+param([string]$ScriptPath)
+$ErrorActionPreference = 'Stop'
+$here = 'C:\Timedefora'
+$ApiPort = 8000
+$tokens = $null; $errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw 'Sintaxe invalida' }
+foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+    Invoke-Expression $fn.Extent.Text
+}
+$global:stopped = @()
+$global:failed = @()
+function Fail($msg) { $global:failed += $msg; throw "FAIL:$msg" }
+function Stop-All($procs) { $global:stopped += @($procs | ForEach-Object ProcessId) }
+function Get-ApiListenPids { @(45640) }
+function Get-ListenPortsByPid { @{ 45640 = [System.Collections.Generic.HashSet[int]]::new([int[]]@(8000)); 33701 = [System.Collections.Generic.HashSet[int]]::new([int[]]@(3370)) } }
+function Get-ApiStatePid { $null }
+function Get-ApiState { $null }
+function Api-Escuta { $true }
+function Api-Vigias($knownUvicorn = $null) { @([pscustomobject]@{ ProcessId = 200 }) }
+function Test-ProcInaccessible([int]$id) { return ($id -eq 45640) }
+function Get-PythonProcs {
+    $t0 = Get-Date '2026-12-01T10:00:00Z'
+    @(
+        [pscustomobject]@{ ProcessId = 45640; ParentProcessId = 100; Name = 'python.exe'; ExecutablePath = $null; CommandLine = $null; CreationDate = $t0 },
+        [pscustomobject]@{ ProcessId = 33701; ParentProcessId = 1; Name = 'python.exe'; ExecutablePath = 'C:\Timedefora\api-venv\Scripts\python.exe'; CommandLine = '"C:\Timedefora\api-venv\Scripts\python.exe" -m uvicorn app.main:app --port 3370'; CreationDate = $t0 }
+    )
+}
+# Caso A: porta 8000 ocupada por processo inacessivel (Sessao 0) + demo visivel na 3370.
+try { Api-Parar; throw 'Deveria ter falhado' } catch { if ($_.Exception.Message -notlike 'FAIL:*') { throw } }
+if ($global:stopped.Count -ne 0) { throw "Encerrou processos indevidamente: $($global:stopped -join ',')" }
+if ($global:failed[-1] -notlike '*Sessão 0*' -or $global:failed[-1] -notlike '*nada foi encerrado*') { throw "Mensagem inesperada: $($global:failed[-1])" }
+
+# Caso B: janela sem escuta na porta, mas owner.json aponta para processo inacessivel (Sessao 0).
+function Api-Escuta { $false }
+function Get-ApiListenPids { @() }
+function Test-ApiInaccessible { $true }
+try { Api-Parar; throw 'Deveria ter falhado sem declarar parada' } catch { if ($_.Exception.Message -notlike 'FAIL:*') { throw } }
+if ($global:stopped.Count -ne 0) { throw "Encerrou processos no caso B: $($global:stopped -join ',')" }
+if ($global:failed[-1] -notlike '*Sessão 0*' -or $global:failed[-1] -notlike '*nada foi encerrado*') { throw "Mensagem inesperada no caso B: $($global:failed[-1])" }
+
+# Caso C (BAIXO #3): janela de partida sem owner.json e sem escuta -> identifica alvo --port 8000 e ignora --port 3370.
+function Test-ApiInaccessible { $false }
+function Get-PythonProcs {
+    $t0 = Get-Date '2026-12-01T10:00:00Z'
+    @(
+        [pscustomobject]@{ ProcessId = 8001; ParentProcessId = 1; Name = 'python.exe'; ExecutablePath = 'C:\Timedefora\api-venv\Scripts\python.exe'; CommandLine = '"C:\Timedefora\api-venv\Scripts\python.exe" -m uvicorn app.main:app --port 8000'; CreationDate = $t0 },
+        [pscustomobject]@{ ProcessId = 33701; ParentProcessId = 1; Name = 'python.exe'; ExecutablePath = 'C:\Timedefora\api-venv\Scripts\python.exe'; CommandLine = '"C:\Timedefora\api-venv\Scripts\python.exe" -m uvicorn app.main:app --port 3370'; CreationDate = $t0 }
+    )
+}
+$startupFound = @(Api-Uvicorn | ForEach-Object { [int]$_.ProcessId })
+if (($startupFound -notcontains 8001) -or ($startupFound -contains 33701)) { throw "Selecao de partida incorreta: $($startupFound -join ',')" }
+'OK'
+''', encoding='utf-8-sig')
+
+        res = subprocess.run(
+            ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(harness), '-ScriptPath', str(SCRIPT)],
+            env=_clean_ps_env(),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertIn('OK', res.stdout)
 
     def test_sintaxe_valida_em_powershell_e_pwsh(self):
         for shell in ('powershell.exe', 'pwsh.exe'):

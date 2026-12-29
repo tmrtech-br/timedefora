@@ -262,3 +262,19 @@ def test_agent_service_state_refreshes_cache_after_restart_and_accepts_http_fall
     services._scan_cache.update(at=0.0, data={})
     http_only = services.service_state('agente')
     assert http_only['estado'] == 'rodando' and http_only['respondendo'] is True
+
+
+def test_scan_ignores_demo_uvicorn_on_other_port_and_keeps_session0_fallback(monkeypatch, tmp_path):
+    demo = _FakeProc(337, 'python.exe', ['python.exe', '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '3370'])
+    prod_s0 = _FakeProc(102, 'python.exe', psutil.AccessDenied(102), ppid=101)
+    procs = {p.pid: p for p in (demo, prod_s0)}
+
+    monkeypatch.setattr(services, 'HOME', tmp_path)
+    monkeypatch.setattr(services.psutil, 'process_iter', lambda attrs: [demo, prod_s0])
+    monkeypatch.setattr(services.psutil, 'Process', lambda pid: procs[pid])
+    monkeypatch.setattr(services.psutil, 'net_connections', lambda kind='tcp': [_conn('127.0.0.1', services.API_PORT, 102)])
+
+    assert services._is_api_cmdline('python.exe -m uvicorn app.main:app --port 3370') is False
+    assert services._is_api_cmdline('python.exe -m uvicorn app.main:app --port 8000') is True
+    found = services._scan()
+    assert [p.pid for p in found['api']] == [102]

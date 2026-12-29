@@ -66,7 +66,7 @@ $ApiPort = 8000
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Sintaxe invalida' }
-$names = @('Normalize-FullPath', 'Get-CommandExecutable', 'Test-PathInside', 'Test-ApiCommand', 'Test-ApiVenv', 'Test-ApiUvicornRow', 'Api-Uvicorn', 'Api-Reiniciar')
+$names = @('Normalize-FullPath', 'Get-CommandExecutable', 'Test-PathInside', 'Test-ApiCommand', 'Test-ApiVenv', 'Test-ApiUvicornRow', 'Test-ApiStartupMatch', 'Test-TreeListensOtherPort', 'Api-Uvicorn', 'Api-Reiniciar')
 foreach ($name in $names) {
  $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | Where-Object Name -eq $name
  Invoke-Expression $fn.Extent.Text
@@ -74,6 +74,7 @@ foreach ($name in $names) {
 $global:events = @()
 $t0 = Get-Date '2026-12-01T10:00:00Z'
 function Get-ApiListenPids { @(10) }
+function Get-ListenPortsByPid { @{} }
 function Get-ApiStatePid { 11 }
 function Get-PythonProcs {
  @(
