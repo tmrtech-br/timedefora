@@ -7,9 +7,14 @@ from psycopg.types.json import Jsonb
 from app.core.db import all_, one, tx
 from app.services import stripe_payouts, stripe_splits
 from conftest import admin_api
-from test_card597_split import LATER, _account, _audit, _rows, _sale, _sql, connect  # noqa: F401 (fixture)
+from test_card597_split import LATER, _account, _audit, _sale, _sql, connect  # noqa: F401 (fixture)
 
 TZ = stripe_payouts.TZ
+
+
+@pytest.fixture(autouse=True)
+def sem_lotes_antigos(world):
+    _sql('delete from stripe_batches')   # a limpeza entre testes não alcança os lotes (nada aponta para pagamentos)
 
 
 def _set(key, value):
@@ -51,7 +56,8 @@ def test_lote_envia_uma_vez_e_resume_por_pessoa(world, freeze, connect, monkeypa
     assert sorted(c.data['amount'] for c in connect.posts()) == [100, 300]
     assert [i['status'] for i in _items()] == ['sent'] and len(_summaries()) == 2
     assert [a['details'] for a in _audit('payment.stripe_batch_finished')] == [{'sent': 1}]
-    assert all(r['batch_id'] for r in _rows(sale))
+    with tx() as conn:
+        assert all(r['batch_id'] for r in all_(conn, 'select batch_id from stripe_transfers'))
 
 
 @pytest.mark.parametrize('caso', ['mercado_pago', 'pagamento_real', 'sem_chave', 'fora_do_prazo'])
