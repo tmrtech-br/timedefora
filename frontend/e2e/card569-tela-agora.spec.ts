@@ -5,20 +5,51 @@ import { assertNotProduction } from './helpers/env';
 // Card 569: tela "Agora" (só leitura). Toda a API é simulada.
 test.beforeEach(() => assertNotProduction('card569-tela-agora'));
 
-const NOW = '2026-12-28T17:00:00Z';
-const base = { platform: 'PS5', status: 'online', agent_name: 'PC Sala A', last_signal_at: NOW, next_reservation_at: null, note: null, session: null, preparation: null, failure: null };
-const failure = { code: 'limpeza_pendente', what: 'O console não pôde ser preparado.', stage: 'Antes de abrir o jogo', reason: 'O agente não confirmou a limpeza.',
-  steps: ['Veja se o agente está online.', 'Ligue o computador.'], at: '2026-12-28T16:30:00Z', open: true, attempts: 3,
-  receipts: [{ attempt: 3, status: 'aguardando', at: '2026-12-28T16:20:00Z' }], tried: ['3 tentativa(s) automática(s) de preparo.'],
-  reservation_code: 'TDF-DEMO1', game: 'Ilha dos Autômatos' };
+const NOW = '2026-12-28T21:57:00Z';
+const base = {
+  platform: 'PS5', status: 'online', agent_name: 'PC Sala A', owner_name: 'Time de Fora',
+  last_signal_at: NOW, next_reservation_at: null, note: null, session: null, preparation: null, failure: null,
+};
+const failure = {
+  code: 'limpeza_pendente',
+  what: 'O console não pôde ser preparado porque a operação anterior não foi encerrada com confirmação.',
+  stage: 'Antes de abrir o jogo: encerramento da operação anterior',
+  reason: 'O computador do agente ainda não confirmou que limpou o console.',
+  steps: [
+    'Veja em "Agentes e dispositivos" se o computador do agente deste console está online.',
+    'Se estiver offline, ligue o computador, confira a internet e abra o programa do agente.',
+    'Aguarde cerca de 2 minutos e veja nesta tela se o recibo de limpeza passou a "confirmada".',
+    'Se a reserva afetada ainda estiver pendente, remarque ou cancele em "Reservas".',
+    'Se o recibo continuar sem confirmação, chame o suporte técnico com o código do console.',
+  ],
+  at: '2026-12-28T21:57:00Z',
+  open: true,
+  attempts: 3,
+  receipts: [{ attempt: 3, status: 'aguardando', at: '2026-12-28T21:45:00Z' }],
+  tried: ['3 tentativa(s) automática(s) de preparo.', 'Incidente aberto e equipe avisada.'],
+  reservation_code: 'TDF-DEMO1',
+  game: 'Ilha dos Autômatos',
+};
 const consoles = [
-  { ...base, id: 'c1', code: 'DEMO-01', name: 'Console Azul', state: 'sessao',
-    session: { client: 'ma••••a', game: 'Corrida das Dunas', reservation_code: 'TDF-DEMO0', ends_at: '2026-12-28T17:30:00Z' } },
+  {
+    ...base, id: 'c1', code: 'DEMO-01', name: 'Console Azul', state: 'sessao',
+    session: { client: 'ma••••a', game: 'Corrida das Dunas', reservation_code: 'TDF-DEMO0', ends_at: '2026-12-28T22:27:00Z' },
+  },
   { ...base, id: 'c2', code: 'DEMO-02', name: 'Console Laranja', state: 'manutencao', status: 'maintenance', failure },
-  { ...base, id: 'c3', code: 'DEMO-03', name: 'Console Verde', state: 'limpeza', failure,
-    note: 'Aguardando a confirmação de limpeza da operação anterior; novos preparos ficam parados.' },
-  { ...base, id: 'c4', code: 'DEMO-04', name: 'Console Cinza', state: 'desativado', status: 'disabled' },
+  {
+    ...base, id: 'c3', code: 'DEMO-03', name: 'Console Verde', state: 'limpeza',
+    agent_name: 'PC Sala B', owner_name: 'dono_ps5', failure,
+    note: 'Aguardando a confirmação de limpeza da operação anterior; novos preparos ficam parados.',
+  },
+  { ...base, id: 'c4', code: 'DEMO-04', name: 'Console Cinza', state: 'desativado', status: 'disabled', agent_name: null },
 ];
+
+const VIEWPORTS = [
+  { name: '1440', width: 1440, height: 900 },
+  { name: '820', width: 820, height: 1180 },
+  { name: '844x390', width: 844, height: 390 },
+  { name: '390', width: 390, height: 844 },
+] as const;
 
 async function open(page: Page) {
   await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path }) => {
@@ -33,28 +64,94 @@ async function open(page: Page) {
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 const card = (page: Page, name: string) => page.getByRole('article', { name });
 
-for (const width of [1440, 390] as const) {
-  test(`tela Agora em ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
+for (const vp of VIEWPORTS) {
+  test(`tela Agora em ${vp.name} (${vp.width}x${vp.height})`, async ({ page }) => {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
     await open(page);
+
     const azul = card(page, 'Console Azul');
     const laranja = card(page, 'Console Laranja');
-    if (width < 900) {
-      await expect(laranja.getByText('Como resolver')).toHaveCount(0);
-      await laranja.getByRole('button').click();
-      await azul.getByRole('button').click();
+    const verde = card(page, 'Console Verde');
+    const cinza = card(page, 'Console Cinza');
+
+    // 1) Grade uniforme: todos os cartões com mesma largura e mesma altura nos 4 viewports.
+    const boxes = await Promise.all([azul, laranja, verde, cinza].map((c) => c.boundingBox()));
+    for (const box of boxes) expect(box).not.toBeNull();
+    const [first, ...rest] = boxes as NonNullable<(typeof boxes)[number]>[];
+    for (const box of rest) {
+      expect(Math.abs(box.width - first.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(box.height - first.height)).toBeLessThanOrEqual(1);
     }
-    await expect(card(page, 'Console Verde')).toContainText('Aguardando limpeza');
-    await expect(card(page, 'Console Cinza')).toContainText('Desativado');
+
+    // Rolagem interna quando o conteúdo excede a altura do cartão, sem expandir o cartão.
+    const scrollInfo = await laranja.getByTestId('card-scroll').evaluate((el) => {
+      const style = getComputedStyle(el);
+      const before = el.scrollTop;
+      el.scrollTop = 120;
+      const after = el.scrollTop;
+      el.scrollTop = 0;
+      return { overflowY: style.overflowY, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, before, after };
+    });
+    expect(['auto', 'scroll']).toContain(scrollInfo.overflowY);
+    expect(scrollInfo.scrollHeight).toBeGreaterThan(scrollInfo.clientHeight);
+    expect(scrollInfo.after).toBeGreaterThan(scrollInfo.before);
+
+    // 2) Ordem dos campos da falha + linha divisória entre eles.
+    const failureHeading = laranja.getByRole('heading', { name: /^Última falha - .+ - em aberto$/ });
+    await expect(failureHeading).toBeVisible();
+    const layoutOrder = await laranja.evaluate((article) => {
+      const head = article.querySelector('h3');
+      const dts = Array.from(article.querySelectorAll('section dl dt'));
+      const etapa = dts.find((el) => el.textContent === 'Etapa')?.parentElement;
+      const motivo = dts.find((el) => el.textContent === 'Motivo')?.parentElement;
+      const codigo = dts.find((el) => el.textContent === 'Código')?.parentElement;
+      const resolve = Array.from(article.querySelectorAll('h4')).find((el) => el.textContent === 'Como resolver')?.parentElement;
+      const olItems = resolve?.querySelectorAll('ol li').length ?? 0;
+      const rows = [etapa, motivo, codigo, resolve];
+      return {
+        ys: [head, ...rows].map((el) => el?.getBoundingClientRect().top ?? -1),
+        borders: rows.map((el) => el ? { w: getComputedStyle(el).borderTopWidth, s: getComputedStyle(el).borderTopStyle } : null),
+        olItems,
+      };
+    });
+    for (let i = 1; i < layoutOrder.ys.length; i += 1) {
+      expect(layoutOrder.ys[i]).toBeGreaterThan(layoutOrder.ys[i - 1]);
+    }
+    for (const border of layoutOrder.borders) {
+      expect(border).not.toBeNull();
+      expect(border!.w).not.toBe('0px');
+      expect(border!.s).toBe('solid');
+    }
+    expect(layoutOrder.olItems).toBe(5);
+
+    // 3) Agente e Proprietário em cada cartão + preserva máscara do cliente e informações.
+    await expect(azul).toContainText('Agente');
+    await expect(azul).toContainText('PC Sala A');
+    await expect(azul).toContainText('Proprietário');
+    await expect(azul).toContainText('Time de Fora');
     await expect(azul).toContainText('ma••••a');
     await expect(azul).toContainText(/restam (30:00|29:5\d)/);
-    for (const text of ['Como resolver', 'Ligue o computador.', 'TDF-DEMO1', 'ainda não confirmada pelo agente', 'O que o sistema já tentou', 'em aberto']) {
+
+    await expect(verde).toContainText('Aguardando limpeza');
+    await expect(verde).toContainText('PC Sala B');
+    await expect(verde).toContainText('dono_ps5');
+
+    await expect(cinza).toContainText('Desativado');
+    await expect(cinza).toContainText('Sem agente');
+    await expect(cinza).toContainText('Time de Fora');
+
+    for (const text of ['Como resolver', 'TDF-DEMO1', 'ainda não confirmada pelo agente', 'O que o sistema já tentou', 'em aberto']) {
       await expect(laranja).toContainText(text);
     }
+
     expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
-    // Pacote 1: só consulta.
+    // Só consulta: sem botões de ação.
     await expect(page.getByRole('button', { name: /Encerrar|Manutenção \/|Liberar|Ver log/ })).toHaveCount(0);
-    if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/card-569-${width}.png`, fullPage: true });
+
+    if (process.env.SHOT_DIR) {
+      await page.screenshot({ path: `${process.env.SHOT_DIR}/card-569-${vp.name}.png`, fullPage: true });
+    }
+
     await page.getByRole('button', { name: 'Em sessão (1)' }).click();
     await expect(laranja).toHaveCount(0);
     await expect(azul).toBeVisible();
