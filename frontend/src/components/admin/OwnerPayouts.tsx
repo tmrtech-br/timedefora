@@ -143,6 +143,54 @@ function StripeAccountsSection() {
   </section>;
 }
 
+type StripeSplit = { payment_id: string; reservation_code: string; total_cents: number; refunded_cents: number; owner_cents: number; streamer_cents: number; platform_cents: number; excess_cents: number; owner_username: string | null; streamer_username: string | null; hold: string | null; eligible: boolean; transfers: { status: string; amount_cents: number; reason: string | null }[] };
+const TRANSFER_STATUS: Record<string, string> = { created: 'Transferido', held: 'Retido', sending: 'Enviando', failed: 'Recusado' };
+
+/** Card 597 (pacote 3): divisão por venda do Stripe de teste. Só aparece quando há venda. */
+function StripeSplitsSection() {
+  const list = useApi<StripeSplit[]>('/admin/stripe-splits');
+  const { me } = useAuth();
+  const { run, msg, busy } = useAction();
+  const [sending, setSending] = useState<StripeSplit | null>(null);
+  const [reason, setReason] = useState('');
+  const isSuper = !!me?.roles.includes('superadmin');
+  if (!list.data?.length) return null;
+  const send = (s: StripeSplit) => run(async () => {
+    const { results } = await post<{ results: { status: string; reason?: string }[] }>(`/admin/stripe-splits/${s.payment_id}/transfer`, { reason: reason.trim() });
+    setSending(null);
+    await list.reload();
+    const problem = results.find((r) => r.reason);
+    if (problem) throw new Error(problem.reason);
+  });
+  const situation = (s: StripeSplit) => [
+    s.excess_cents ? `Estorno após transferência: ${money(s.excess_cents)} a recuperar` : null,
+    ...s.transfers.map((t) => `${TRANSFER_STATUS[t.status] ?? t.status} ${money(t.amount_cents)}${t.reason ? ` (${t.reason})` : ''}`),
+    s.hold,
+  ].filter(Boolean).join(' · ') || (s.eligible ? 'Pronta para transferir' : 'Aguardando 7 dias');
+  return <section className="card stack">
+    <h2 style={{ margin: 0 }}>Divisão por venda no Stripe (teste)</h2>
+    <p className="small muted">Só teste. A transferência vale para venda com mais de 7 dias e conta ativa; repetir não paga duas vezes.</p>
+    {msg}
+    <DataTable mobileCards="tablet" limit={10} rows={list.data} empty="Nenhuma venda." cols={[
+      ['Venda', (s) => s.reservation_code],
+      ['Total', (s) => money(s.total_cents - s.refunded_cents)],
+      ['Proprietário', (s) => s.owner_cents ? `${money(s.owner_cents)} · ${s.owner_username ?? '—'}` : '—'],
+      ['Streamer', (s) => s.streamer_cents ? `${money(s.streamer_cents)} · ${s.streamer_username ?? 'sem conta no site'}` : '—'],
+      ['Plataforma', (s) => money(s.platform_cents)],
+      ['Situação', situation],
+      ['', (s) => isSuper && s.eligible && !s.hold && s.owner_cents + s.streamer_cents > 0 && (!s.transfers.length || s.transfers.some((t) => t.status !== 'created'))
+        ? <BusyButton shared className="btn sm" style={{ minHeight: 44 }} busy={busy} busyLabel="Transferindo…" disabled={busy} onClick={() => { setReason(''); setSending(s); }}>Transferir</BusyButton> : null],
+    ]} />
+    {sending && <Modal title="Transferir no Stripe (teste)?" onClose={() => setSending(null)}>
+      <div className="stack">
+        <p className="small muted">Venda {sending.reservation_code}: proprietário {money(sending.owner_cents)}, streamer {money(sending.streamer_cents)}.</p>
+        <label className="stack">Motivo<textarea className="input" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+        <BusyButton className="btn primary" style={{ minHeight: 44 }} busy={busy} busyLabel="Transferindo…" disabled={busy || reason.trim().length < 5} onClick={() => void send(sending)}>Confirmar transferência</BusyButton>
+      </div>
+    </Modal>}
+  </section>;
+}
+
 export default function OwnerPayouts() {
   const [draft, setDraft] = useState(DEFAULT_FILTERS);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
@@ -305,6 +353,7 @@ export default function OwnerPayouts() {
     </section>
 
     <StripeAccountsSection />
+    <StripeSplitsSection />
     <section className="card stack" aria-labelledby="review-settlements-heading">
       <div className={styles.sectionHead}>
         <div>

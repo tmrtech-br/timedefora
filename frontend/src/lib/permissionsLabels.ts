@@ -75,6 +75,8 @@ const LABELS: Record<string, string> = {
   'GET /admin/stripe-accounts': 'Ver cadastro Stripe de quem recebe',
   'POST /admin/stripe-accounts/{user_id}/unlink': 'Desvincular cadastro Stripe',
   'GET /admin/settings/stripe-status': 'Ver configuração do Stripe de teste',
+  'GET /admin/stripe-splits': 'Ver divisão das vendas no Stripe',
+  'POST /admin/stripe-splits/{payment_id}/transfer': 'Transferir venda no Stripe (teste)',
   'GET /admin/ai/config': 'Consultar configuração do assistente de IA',
   'PUT /admin/ai/config': 'Alterar configuração do assistente de IA',
 };
