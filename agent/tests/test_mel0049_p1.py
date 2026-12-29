@@ -131,3 +131,32 @@ def test_control_without_initializer_starts_with_couch_disabled():
         assert control.couch_replies is queue
         assert queue.empty()
     asyncio.run(run())
+
+@pytest.mark.parametrize('payload', [b'', b'\x00\x00', b'\x01'])
+def test_bad_seat_reply_does_not_stop_parser(payload):
+    async def run():
+        control = object.__new__(Ps4Control)
+        control.platform = 'PS5'
+        control.couch_replies = asyncio.Queue()
+        control.cipher = SimpleNamespace(decrypt=lambda value: value)
+        control.identifier = None
+        control.frame = couch.frame(couch.JOIN_PS5_REPLY, payload) + couch.frame(0x33, b'\x00' + b'A' * 24)
+        await control._consume()
+        assert control.identifier == b'A' * 24
+        assert control.couch_replies.empty()
+    asyncio.run(run())
+
+
+def test_full_seat_reply_queue_does_not_stop_parser():
+    async def run():
+        control = object.__new__(Ps4Control)
+        control.platform = 'PS5'
+        control.couch_replies = asyncio.Queue(maxsize=1)
+        control.couch_replies.put_nowait('existing')
+        control.cipher = SimpleNamespace(decrypt=lambda value: value)
+        control.identifier = None
+        control.frame = couch.frame(couch.JOIN_PS5_REPLY, b'\x01\x00') + couch.frame(0x33, b'\x00' + b'A' * 24)
+        await control._consume()
+        assert control.identifier == b'A' * 24
+        assert control.couch_replies.get_nowait() == 'existing'
+    asyncio.run(run())

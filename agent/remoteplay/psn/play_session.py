@@ -7,6 +7,7 @@ import ipaddress
 import secrets
 import struct
 import asyncio
+import logging
 from collections import deque
 
 from pyremoteplay.const import OS_TYPE, USER_AGENT
@@ -14,6 +15,8 @@ from pyremoteplay.crypt import SessionCipher
 from pyremoteplay.session import _gen_did, _get_aes_key, _get_rp_nonce, _get_session_headers
 from .profiles import profile_for
 from remoteplay import couch
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class RemotePlaySessionError(ConnectionError):
@@ -161,11 +164,12 @@ class Ps4Control:
             if self.couch_replies is not None and kind in couch.INCOMING:
                 reply = couch.parse(kind, data)
                 if reply is None:
-                    raise RemotePlaySessionError("Resposta de assento malformada.")
-                try:
-                    self.couch_replies.put_nowait(reply)
-                except asyncio.QueueFull as exc:
-                    raise RemotePlaySessionError("Fila de respostas de assento cheia.") from exc
+                    _LOGGER.warning("Resposta de assento malformada: tipo=0x%04x tamanho=%d", kind, len(data))
+                else:
+                    try:
+                        self.couch_replies.put_nowait(reply)
+                    except asyncio.QueueFull:
+                        _LOGGER.warning("Fila de assento cheia: tipo=0x%04x tamanho=%d", kind, len(data))
             if kind == 0x33:
                 identifier = data[1:].strip(b'\0')
                 if 24 <= len(identifier) <= 79 and identifier.isalnum():
