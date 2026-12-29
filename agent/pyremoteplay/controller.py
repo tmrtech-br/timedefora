@@ -195,6 +195,40 @@ class Controller:
                 self.last_state_was_keepalive = keepalive
                 self.on_state_sent(time.monotonic())
 
+    def send_seat_state(self, seat, state):
+        """Envia um estado adicional usando a sequência comum dos analógicos."""
+        if seat != 1 or not isinstance(state, ControllerState):
+            raise ValueError("Estado adicional exige assento 1 e ControllerState")
+        if not self._check_session():
+            return False
+        if self._session.type != "PS5":
+            raise ValueError("Segundo jogador disponível somente no PS5")
+        with self._send_lock:
+            self._session.stream.send_feedback(
+                FeedbackHeader.Type.STATE, self._sequence_state, state=state, seat=seat
+            )
+            self._sequence_state = (self._sequence_state + 1) & 0xFFFF
+        return True
+
+    def send_seat_event(self, seat, button, pressed):
+        """Insere o evento do convidado no mesmo histórico do titular."""
+        if seat != 1 or not isinstance(button, FeedbackEvent.Type) or type(pressed) is not bool:
+            raise ValueError("Evento de assento inválido")
+        if button in (FeedbackEvent.Type.PS, FeedbackEvent.Type.SHARE, FeedbackEvent.Type.TOUCHPAD):
+            raise ValueError("Botão indisponível para o segundo jogador")
+        if not self._check_session():
+            return False
+        if self._session.type != "PS5":
+            raise ValueError("Segundo jogador disponível somente no PS5")
+        with self._event_lock:
+            self._add_event_buffer(FeedbackEvent(button, is_active=pressed, seat=seat))
+            if self.robust_controls:
+                now = time.monotonic()
+                self._event_retries = [now + delay for delay in (.05, .1, .2)]
+                self._should_send.release()
+            self._send_event_locked()
+        return True
+
     def _send_event(self):
         """Send controller button event."""
         with self._event_lock:
