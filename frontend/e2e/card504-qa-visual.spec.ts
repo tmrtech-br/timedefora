@@ -18,8 +18,10 @@ for (const [width, side] of [[390, false], [820, true], [1440, true]] as const) 
     await page.setViewportSize({ width, height: 900 });
     await mock(page);
     await page.goto('/proprietario#recebimento');
+    await page.getByRole('button', { name: /^Chave Pix atual/ }).click();
+    // Com chave cadastrada e sem Stripe, o formulário já aparece ao abrir o cartão.
     const y = async (name: RegExp) => (await page.getByLabel(name).boundingBox())!.y;
-    const boxes = [await y(/^Tipo de chave Pix/), await y(/^Chave Pix/), await y(/^Senha atual/)];
+    const boxes = [await y(/^Tipo de chave Pix/), await y(/^Chave Pix(?! atual)/), await y(/^Senha atual/)];
     expect(Math.max(...boxes) - Math.min(...boxes) < 4).toBe(side);
   });
 }

@@ -30,8 +30,9 @@ function pixKeyValue(type: PixType, raw: string) {
   return type === 'phone' && !key.startsWith('+') ? `+55${key.replace(/\D/g, '')}` : key;
 }
 
-export function PayoutForm({ onSaved, onBusy, suppressSuccessNotice = false }: {
+export function PayoutForm({ onSaved, onBusy, onError, suppressSuccessNotice = false }: {
   onSaved: () => void;
+  onError?: () => void;
   onBusy?: (busy: boolean) => void;
   suppressSuccessNotice?: boolean;
 }) {
@@ -68,6 +69,7 @@ export function PayoutForm({ onSaved, onBusy, suppressSuccessNotice = false }: {
       try {
         await put('/owner/payout-destination', { kind: 'pix', ...values });
       } catch (err) {
+        onError?.();
         if (err instanceof ApiError && PAYOUT_ERRORS[err.code]) {
           throw new Error(PAYOUT_ERRORS[err.code]);
         }

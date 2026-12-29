@@ -1,98 +1,202 @@
-.steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.layout {
   display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.layout > * {
+  min-width: 0;
+}
+
+/* Uma coluna: Pix, depois Stripe, cada um em acordeão. */
+.cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
-.step {
+.cards > .card {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.card .heading {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.3;
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 14px 18px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.trigger:hover {
+  background: rgba(177, 60, 255, 0.08);
+}
+
+.trigger:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: -2px;
+}
+
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.titleRow :global(.pill) {
+  flex: none;
+}
+
+.chevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.15s ease-out;
+}
+
+.trigger[aria-expanded='true'] .chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 4px 18px 18px;
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.intro {
+  margin: 0;
+}
+
+.rules,
+.extra {
+  display: grid;
+  min-width: 0;
+}
+
+.footer {
   display: grid;
   gap: 12px;
-  padding: 16px;
-  border-radius: 14px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.02);
   min-width: 0;
 }
 
-.stepActive {
-  border-color: rgba(177, 60, 255, 0.45);
-  background: rgba(177, 60, 255, 0.05);
+.rules:empty,
+.extra:empty,
+.footer:empty {
+  display: none;
 }
 
-.stepHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.stepTitleRow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.stepNumber {
+.mark {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 999px;
   display: inline-grid;
   place-items: center;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   background: rgba(177, 60, 255, 0.22);
   color: #e9d4ff;
   border: 1px solid rgba(177, 60, 255, 0.5);
 }
 
-.stepNumberDone {
+.markDone {
   background: rgba(46, 204, 113, 0.18);
   color: #8af0b4;
   border-color: rgba(46, 204, 113, 0.45);
 }
 
-.stepHeading {
-  margin: 0;
-  font-size: 16px;
-  line-height: 1.3;
+.pixMasked {
+  font-size: 14px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 
-.pixSummaryRow {
+.codeForm {
+  min-width: 0;
+}
+
+.box {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel2);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.box h3 {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.pixMasked {
-  margin: 0;
+  gap: 8px;
+  margin: 0 0 8px;
   font-size: 14px;
   color: var(--text);
 }
 
-.codeForm {
-  display: grid;
-  gap: 14px;
-  min-width: 0;
+.box h3 svg {
+  flex: none;
+  color: var(--purple);
 }
 
-.codeFieldWrap {
-  max-width: 420px;
-  width: 100%;
-  min-width: 0;
+.box ul {
+  list-style: disc;
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+}
+
+.box p {
+  margin: 0;
+}
+
+.box ul + p {
+  margin-top: 10px;
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  align-items: center;
+  align-items: stretch;
+}
+
+.actionsCentered {
+  justify-content: center;
+}
+
+.actionsEnd {
+  justify-content: flex-end;
 }
 
 .actions > button,
@@ -107,9 +211,43 @@
   gap: 8px;
 }
 
+.resend {
+  display: grid;
+  justify-items: center;
+  line-height: 1.25;
+}
+
+.resend small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.returnNotice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line2);
+  border-radius: var(--radius);
+  background: var(--panel2);
+  font-size: 14px;
+}
+
 @media (max-width: 480px) {
-  .step {
-    padding: 13px;
+  .trigger {
+    gap: 8px;
+    padding: 12px 14px;
+  }
+
+  .card .heading {
+    font-size: 15.5px;
+  }
+
+  .panel {
+    padding: 4px 14px 14px;
   }
 
   .actions > button,

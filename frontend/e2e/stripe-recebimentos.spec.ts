@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installMockApi } from './fixtures/mockApi';
 
 const CAPTURES_DIR = process.env.CARD597_CAPTURES_DIR || 'test-results';
@@ -42,6 +42,8 @@ type State = {
   codes?: number;
   sent?: string[];
   linkDelayMs?: number;
+  syncDelayMs?: number;
+  syncResults?: State['status'][];
   failCodeStatus?: number;
   failCodeBody?: Record<string, unknown>;
   failLinkStatus?: number;
@@ -70,8 +72,9 @@ async function open(page: Page, state: State, targetPath = '/recebimentos', sess
     }
     if (api === '/api/me/stripe-account/sync') {
       state.synced.push(route.request().url().split('?')[1] ?? '');
-      state.status = 'active';
-      await route.fulfill({ json: { enabled: true, status: 'active' } });
+      if (state.syncDelayMs) await new Promise((r) => setTimeout(r, state.syncDelayMs));
+      state.status = state.syncResults?.shift() ?? 'active';
+      await route.fulfill({ json: { enabled: true, status: state.status } });
       return true;
     }
     if (api === '/api/me/stripe-account/code') {
@@ -112,42 +115,104 @@ async function open(page: Page, state: State, targetPath = '/recebimentos', sess
   await page.goto(targetPath);
 }
 
-test('Portal do proprietário > Configurações bancárias: card único Como você recebe nos 4 tamanhos', async ({ page }) => {
+const pixHeader = (page: Page) => page.getByRole('button', { name: /^Chave Pix atual/ });
+const stripeHeader = (page: Page) => page.getByRole('button', { name: /^Conta Stripe de teste/ });
+
+/** A ação fica a no máximo um espaço do último bloco e encosta no fim do cartão (só o respiro interno). */
+async function expectActionFollowsContent(card: Locator, action: Locator, lastBlockText: string) {
+  const [outer, button, block] = [
+    (await card.boundingBox())!,
+    (await action.boundingBox())!,
+    (await card.getByText(lastBlockText).locator('xpath=ancestor-or-self::div[1]').boundingBox())!,
+  ];
+  expect(button.y - (block.y + block.height)).toBeLessThan(16);
+  expect(outer.y + outer.height - (button.y + button.height)).toBeLessThan(32);
+}
+
+test('Portal do proprietário > Configurações bancárias: coluna única em acordeão, um cartão por vez', async ({ page }) => {
   const state: State = { enabled: true, status: 'pending', links: 0, synced: [] };
   await open(page, state, '/proprietario#recebimento');
+  await page.setViewportSize({ width: 1440, height: 900 });
 
-  const cardHeading = page.getByRole('heading', { name: 'Como você recebe' });
-  await expect(cardHeading).toBeVisible();
-  // Um só card unificado (não existe mais o segundo card "Onde receber" separado).
-  await expect(page.getByRole('heading', { name: 'Onde receber' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Configurações bancárias' })).toBeVisible();
   await expect(page.getByText(/Passo 1 concluído \(Pix ••••09\)/)).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Chave Pix atual' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Conta Stripe de teste' })).toBeVisible();
+  const pixCard = page.getByRole('region', { name: 'Chave Pix atual' });
+  const stripeCard = page.getByRole('region', { name: 'Conta Stripe de teste' });
+  await expect(page.getByRole('region', { name: 'Meus repasses' })).toContainText('Nenhum repasse ainda.');
+  const box = async (l: typeof pixCard) => (await l.boundingBox())!;
 
-  // Uma ação principal por vez dentro do card.
-  const card = page.locator('section.card', { has: cardHeading });
-  await expect(card.locator('.btn.primary')).toHaveCount(1);
-  await expect(card.locator('.btn.primary')).toHaveText('Completar cadastro no Stripe');
+  // Abre retraído, com o status legível no cabeçalho.
+  await expect(pixHeader(page)).toContainText('Cadastrada');
+  await expect(stripeHeader(page)).toContainText('Pendente');
+  for (const header of [pixHeader(page), stripeHeader(page)]) {
+    await expect(header).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator(`#${await header.getAttribute('aria-controls')}`)).toBeHidden();
+  }
+  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    const [top, bottom] = [await box(pixCard), await box(stripeCard)];
+    expect(bottom.y).toBeGreaterThan(top.y + top.height - 1);
+    expect(Math.abs(top.width - bottom.width)).toBeLessThan(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: capturePath(`proprietario-fechado-${width}.png`), fullPage: true });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
 
-  for (const [width, height] of [[1440, 900], [820, 1180], [844, 390], [390, 844]]) {
+  // Teclado: Enter e Espaço abrem e fecham, com foco visível.
+  await pixHeader(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(pixHeader(page)).toHaveAttribute('aria-expanded', 'true');
+  expect(await pixHeader(page).evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid');
+  await page.keyboard.press('Space');
+  await expect(pixHeader(page)).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Space');
+
+  await expect(pixCard).toContainText('nunca substitui o Pix');
+  const toggle = page.getByRole('button', { name: 'Alterar chave Pix' });
+  await expectActionFollowsContent(pixCard, toggle, 'nunca substitui o Pix');
+
+  // Abrir um fecha o outro.
+  await stripeHeader(page).click();
+  await expect(pixHeader(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toBeHidden();
+  await expectActionFollowsContent(stripeCard, page.getByRole('button', { name: 'Completar cadastro no Stripe' }), 'Requisitos do cadastro no Stripe');
+  await expect(stripeCard).toContainText('a chave Pix continua obrigatória');
+  await expect(stripeCard).toContainText('nenhuma transferência de dinheiro real');
+  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [390, 844]]) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: capturePath(`proprietario-recebimentos-${width}x${height}.png`), fullPage: true });
+    await page.screenshot({ path: capturePath(`proprietario-stripe-${width}.png`), fullPage: true });
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
 
-  // Alterar chave Pix continua disponível sem perder função existente.
-  await page.getByRole('button', { name: 'Alterar chave Pix' }).click();
-  await expect(page.getByRole('button', { name: 'Salvar chave Pix' })).toBeVisible();
+  // O que foi digitado continua lá depois de alternar os cartões.
+  await pixHeader(page).click();
+  await toggle.click();
+  const key = page.getByRole('textbox', { name: /^Chave Pix/ });
+  await key.fill('123.456.789-09');
+  // Com o formulário, "Fechar edição" fica logo abaixo dele.
+  const save = await box(page.getByRole('button', { name: 'Salvar chave Pix' }));
+  const close = await box(page.getByRole('button', { name: 'Fechar edição' }));
+  expect(close.y - (save.y + save.height)).toBeLessThan(24);
+  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: capturePath(`proprietario-pix-${width}.png`), fullPage: true });
+  }
+  await stripeHeader(page).click();
+  await expect(key).toBeHidden();
+  await pixHeader(page).click();
+  await expect(key).toHaveValue('123.456.789-09');
 });
 
 test('/recebimentos: campo 8 dígitos MFA, toasts padrão, erro/limite/rede e botão não reabilita nem duplica link', async ({ page }) => {
   const state: State = { enabled: true, status: 'pending', links: 0, synced: [] };
   await open(page, state, '/recebimentos');
 
-  await expect(page.getByRole('heading', { name: 'Como você recebe' })).toBeVisible();
+  await stripeHeader(page).click();
   const startBtn = page.getByRole('button', { name: 'Completar cadastro no Stripe' });
 
-  for (const [width, height] of [[1440, 900], [820, 1180], [844, 390], [390, 844]]) {
+  for (const [width, height] of [[1440, 900], [1024, 768], [820, 1180], [844, 390], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await expect(startBtn).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -188,38 +253,53 @@ test('/recebimentos: campo 8 dígitos MFA, toasts padrão, erro/limite/rede e bo
   await expect(boxes.nth(7)).toHaveValue('8');
 
   // Capturas da tela de código nos 4 tamanhos.
-  for (const [width, height] of [[1440, 900], [820, 1180], [844, 390], [390, 844]]) {
+  for (const [width, height] of [[1440, 900], [1024, 768], [820, 1180], [844, 390], [390, 844]]) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: capturePath(`recebimentos-codigo-${width}x${height}.png`), fullPage: true });
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 
+  const openBtn = page.getByRole('button', { name: 'Abrir o cadastro no Stripe' });
+  const dialog = page.getByRole('dialog', { name: 'Abrir o cadastro no Stripe' });
+  const confirmOpen = async () => { await openBtn.click(); await dialog.getByRole('button', { name: 'Continuar' }).click(); };
+
+  // Antes de navegar, confirmação; Cancelar (ou Esc) não envia nada.
+  await openBtn.click();
+  await expect(dialog).toContainText('Você será redirecionado para o Stripe para concluir o cadastro. Ao terminar, você volta automaticamente para esta tela.');
+  await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused();
+  await page.screenshot({ path: capturePath('recebimentos-confirmacao-1440.png') });
+  await dialog.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(dialog).toHaveCount(0);
+  await openBtn.click();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(state.sent).toBeUndefined();
+
   // 1) Código inválido (403) -> toast padrão + reabilita botão.
   state.failLinkStatus = 403;
   state.failLinkBody = { code: 'invalid_confirmation', detail: 'Código inválido ou vencido.' };
-  const openBtn = page.getByRole('button', { name: 'Abrir o cadastro no Stripe' });
-  await openBtn.click();
+  await confirmOpen();
   await expect(page.locator('.toaster .toast.error')).toContainText('Código inválido ou vencido');
   await expect(openBtn).toBeEnabled();
 
   // 2) Erro de rede -> toast padrão + reabilita botão.
   state.networkFailLink = true;
-  await openBtn.click();
+  await confirmOpen();
   await expect(page.locator('.toaster .toast.error')).toContainText('Sem conexão com o servidor');
   await expect(openBtn).toBeEnabled();
 
   // 3) Limite de tentativas (429 com retry_after) -> toast padrão + contagem regressiva respeita servidor.
   state.failLinkStatus = 429;
   state.failLinkBody = { code: 'rate_limited', detail: 'Muitas tentativas.', retry_after: 120 };
-  await openBtn.click();
+  await confirmOpen();
   await expect(page.locator('.toaster .toast.warn')).toContainText('Limite de tentativas atingido');
   await expect(page.getByRole('button', { name: /Reenviar em 2 min/ })).toBeDisabled();
 
   // 4) Sucesso com atraso + tentativa de duplo clique:
   //    botão fica desabilitado com "Abrindo o Stripe..." até a navegação começar e gera apenas 1 link.
   state.linkDelayMs = 400;
-  await openBtn.click();
+  await confirmOpen();
   const openingBtn = page.getByRole('button', { name: 'Abrindo o Stripe...' });
   await expect(openingBtn).toBeVisible();
   await expect(openingBtn).toBeDisabled();
@@ -230,23 +310,40 @@ test('/recebimentos: campo 8 dígitos MFA, toasts padrão, erro/limite/rede e bo
 });
 
 test('volta do Stripe relê a conta uma vez; link vencido exibe toast padrão (sem texto solto)', async ({ page }) => {
-  const state: State = { enabled: true, status: 'pending', links: 0, synced: [] };
+  const state: State = { enabled: true, status: 'pending', links: 0, synced: [], syncDelayMs: 1500 };
   await open(page, state, '/recebimentos?retorno=1');
+  await expect(page.getByText('Cadastro enviado. Atualizando a situação...')).toBeVisible();
+  await expect(stripeHeader(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(pixHeader(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByText(/Tudo pronto: chave Pix ativa/)).toBeVisible();
   await expect(page.locator('.toaster .toast.ok')).toContainText('Cadastro concluído no Stripe de teste');
+  await expect(page.getByText('Cadastro enviado. Atualizando a situação...')).toHaveCount(0);
   expect(state.synced).toEqual(['returned=true']);
   await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toHaveCount(0);
 
   state.status = 'pending';
   await page.goto('/recebimentos?renovar=1');
   await expect(page.locator('.toaster .toast.warn')).toContainText('O link anterior venceu');
+  await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toBeVisible();
   expect(state.links).toBe(0);
+});
+
+test('volta do Stripe ainda em conferência: relê sozinho até ativar', async ({ page }) => {
+  await page.clock.install();
+  const state: State = { enabled: true, status: 'pending', links: 0, synced: [], syncResults: ['restricted', 'active'] };
+  await open(page, state, '/recebimentos?retorno=1');
+  await expect(page.getByText(/Passo 2 restrito/)).toBeVisible();
+  await page.clock.fastForward(6000);
+  await expect(page.getByText(/Tudo pronto: chave Pix ativa/)).toBeVisible();
+  expect(state.synced).toEqual(['returned=true', '']);
 });
 
 test('streamer fora da lista de teste não oferece cadastro nem quebra Pix', async ({ page }) => {
   await open(page, { enabled: false, status: 'pending', links: 0, synced: [] }, '/recebimentos', streamerSession);
   await expect(page.getByText('Não há cadastro de recebimento pendente')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toHaveCount(0);
+  // Regras do Stripe só para quem está na lista de teste.
+  await expect(page.getByText('Repasse pelo Stripe (modo teste)')).toHaveCount(0);
 });
 
 test('owner + superadmin em /recebimentos não consulta destino Pix e mantém passo Stripe acessível', async ({ page }) => {
@@ -277,7 +374,7 @@ test('owner + superadmin em /recebimentos não consulta destino Pix e mantém pa
     return false;
   });
   await page.goto('/recebimentos');
-  await expect(page.getByRole('heading', { name: 'Como você recebe' })).toBeVisible();
+  await stripeHeader(page).click();
   await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toBeVisible();
   expect(pixCalls).toBe(0);
 });
@@ -295,8 +392,10 @@ test('owner com 403 no destino Pix exibe BlockError no passo 1 sem esconder pass
     return false;
   });
   await page.goto('/recebimentos');
-  await expect(page.getByRole('heading', { name: 'Como você recebe' })).toBeVisible();
+  await expect(pixHeader(page)).toContainText('Indisponível');
+  await pixHeader(page).click();
   await expect(page.getByText(/Não foi possível carregar a chave Pix/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible();
+  await stripeHeader(page).click();
   await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toBeVisible();
 });

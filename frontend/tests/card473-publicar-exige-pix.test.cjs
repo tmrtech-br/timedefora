@@ -74,16 +74,19 @@ function renderOwnerReviewPanel(payoutData) {
   return context.exports.default({ consoleId: 'c1', phase: 'publish', onChange() {} });
 }
 
-function renderPayments(destinationData) {
-  const source = fs.readFileSync(path.join(__dirname, '../src/components/OwnerInventory.tsx'), 'utf8');
+async function renderPayments(destinationData) {
+  const onboarding = await import('../src/lib/stripeOnboarding.mjs');
+  const source = fs.readFileSync(path.join(__dirname, '../src/components/StripeOnboarding.tsx'), 'utf8');
   const formSource = fs.readFileSync(path.join(__dirname, '../src/components/owner/PayoutForm.tsx'), 'utf8');
   const context = {
     exports: {},
     require(name) {
-      if (name === 'react') return { useEffect() {}, useState: (v) => [typeof v === 'function' ? v() : v, () => {}] };
+      if (name === 'react') return { useEffect() {}, useRef: (v) => ({ current: v }), useState: (v) => [typeof v === 'function' ? v() : v, () => {}] };
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
       if (name === 'lucide-react') return new Proxy({}, { get: (_, prop) => String(prop) });
       if (name === '@/components/ui') return { Alert: 'Alert', Field: 'Field' };
+      if (name === '@/lib/stripeOnboarding.mjs') return onboarding;
+      if (name === './PayoutSetup.module.css') return { default: {} };
       if (name === '@/components/busy/Busy') return { BusyButton: 'button', BusyOverlay: () => null };
       if (name === '@/components/busy/useActing') return { useActing: () => ({ isActing: () => false, act: (_k, fn) => fn() }) };
       if (name === '@/components/admin/common') return { DataTable: 'DataTable', DropdownActions: 'DropdownActions', useAction: () => ({ busy: false, msg: null, run: async (fn) => fn() }) };
@@ -102,8 +105,8 @@ function renderPayments(destinationData) {
     },
   };
   vm.runInNewContext(
-    ts.transpileModule(source + '\nexports.Payments = Payments;', {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
     }).outputText,
     context,
   );
@@ -113,7 +116,7 @@ function renderPayments(destinationData) {
     formContext,
   );
   return {
-    payments: context.exports.Payments(),
+    payments: context.exports.PayoutSetup({ showPix: true }),
     form: formContext.exports.PayoutForm({ onSaved() {} }),
   };
 }
@@ -162,22 +165,22 @@ test('Com chave Pix cadastrada, botão Publicar é liberado e aviso some', () =>
   assert.equal(pixItem.ok, true);
 });
 
-test('Tela de recebimento retira conta bancária e pede Pix para conta bancária legada ou sem destino', () => {
-  const empty = renderPayments(null);
+test('Tela de recebimento retira conta bancária e pede Pix para conta bancária legada ou sem destino', async () => {
+  const empty = await renderPayments(null);
   assert.equal(nodes(empty.form, (n) => n.type === 'option' && n.props?.value === 'bank').length, 0);
   assert.equal(nodes(empty.form, (n) => ['bank_code', 'branch', 'account_number', 'account_type', 'holder_document'].includes(n.props?.name)).length, 0);
   const emptyWarn = nodes(empty.payments, (n) => n.type === 'Alert' && n.props?.kind === 'warn')[0];
   assert.ok(emptyWarn);
   assert.match(textOf(emptyWarn), /Nenhuma chave Pix cadastrada/);
 
-  const legacyBank = renderPayments({ kind: 'bank', masked: 'Banco 001 · ••••-1', updated_at: '2026-11-01T10:00:00Z' });
+  const legacyBank = await renderPayments({ kind: 'bank', masked: 'Banco 001 · ••••-1', updated_at: '2026-11-01T10:00:00Z' });
   const bankWarn = nodes(legacyBank.payments, (n) => n.type === 'Alert' && n.props?.kind === 'warn')[0];
   assert.ok(bankWarn, 'conta bancária legada deve exibir alerta warn pedindo Pix');
   assert.match(textOf(bankWarn), /Cadastre sua chave Pix/);
   assert.match(textOf(bankWarn), /Banco 001/);
   assert.equal(nodes(legacyBank.payments, (n) => n.type === 'Alert' && n.props?.kind === 'ok').length, 0);
 
-  const withPix = renderPayments({ kind: 'pix', masked: '••••89', updated_at: '2026-12-20T10:00:00Z' });
+  const withPix = await renderPayments({ kind: 'pix', masked: '••••89', updated_at: '2026-12-20T10:00:00Z' });
   const pixOk = nodes(withPix.payments, (n) => n.type === 'Alert' && n.props?.kind === 'ok')[0];
   assert.ok(pixOk);
   assert.match(textOf(pixOk), /Atual: Pix/);
