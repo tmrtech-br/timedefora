@@ -97,10 +97,18 @@ test('contagem regressiva e mensagens de toast (erro, limite, rede) sem vazar da
   assert.equal(done409.kind, 'info');
   assert.match(done409.text, /já está concluído/);
 
-  // 502 após consumir código orienta pedir NOVO código.
+  // 502 após consumir código orienta pedir NOVO código; no envio do código ou sync não fala em novo código.
   const stripe502 = stripeToastForError({ status: 502, code: 'stripe_error' });
   assert.equal(stripe502.kind, 'error');
   assert.match(stripe502.text, /novo código/i);
+
+  const stripe502Code = stripeToastForError({ status: 502, code: 'stripe_error' }, 'code');
+  assert.equal(stripe502Code.kind, 'error');
+  assert.doesNotMatch(stripe502Code.text, /novo código/i);
+
+  const stripe502Sync = stripeToastForError({ status: 503, code: 'stripe_error' }, 'sync');
+  assert.equal(stripe502Sync.kind, 'error');
+  assert.doesNotMatch(stripe502Sync.text, /novo código/i);
 
   const limited = stripeToastForError({
     status: 429,
@@ -213,11 +221,76 @@ test('resumo unificado mantém um cabeçalho de situação e uma ação principa
   });
   assert.notEqual(stripeFailed.kind, 'ok');
   assert.doesNotMatch(stripeFailed.text, /Tudo certo|Tudo pronto/);
+  assert.match(stripeFailed.text, /Pix · ••••09/);
+  assert.doesNotMatch(stripeFailed.text, /Stripe/i);
+});
+
+test('RV-861 delta: toast Pix só quando formulário desmonta e skeleton não exibe falso "Nenhuma chave Pix cadastrada"', async () => {
+  const { onboarding } = await loadModules();
+  const { shouldToastPixSaved, shouldShowPayoutSkeleton } = onboarding;
+
+  // N1/B1: só emite toast quando o PayoutForm vai desmontar (Stripe ligado e não ativo).
+  assert.equal(shouldToastPixSaved({ stripeEnabled: false, stripeStatus: null }), false);
+  assert.equal(shouldToastPixSaved({ stripeEnabled: true, stripeStatus: 'active' }), false);
+  assert.equal(shouldToastPixSaved({ stripeEnabled: true, stripeStatus: 'pending' }), true);
+  assert.equal(shouldToastPixSaved({ stripeEnabled: true, stripeStatus: 'restricted' }), true);
+
+  // N6/B2: enquanto o destino Pix carrega em /recebimentos, mantém skeleton mesmo se /me/stripe-account já respondeu.
+  assert.equal(shouldShowPayoutSkeleton({
+    showPix: true,
+    destinationLoading: true,
+    destinationData: null,
+    destinationError: null,
+    stripeData: { enabled: false, status: null },
+    stripeError: null,
+  }), true);
+  assert.equal(shouldShowPayoutSkeleton({
+    showPix: true,
+    destinationLoading: true,
+    destinationData: null,
+    destinationError: null,
+    stripeData: { enabled: true, status: 'pending' },
+    stripeError: null,
+  }), true);
+  assert.equal(shouldShowPayoutSkeleton({
+    showPix: true,
+    destinationLoading: false,
+    destinationData: null,
+    destinationError: null,
+    stripeData: { enabled: false, status: null },
+    stripeError: null,
+  }), false);
+  assert.equal(shouldShowPayoutSkeleton({
+    showPix: true,
+    destinationLoading: true,
+    destinationData: null,
+    destinationError: { status: 403 },
+    stripeData: { enabled: true, status: 'pending' },
+    stripeError: null,
+  }), false);
+  assert.equal(shouldShowPayoutSkeleton({
+    showPix: false,
+    destinationLoading: false,
+    destinationData: null,
+    destinationError: null,
+    stripeData: null,
+    stripeError: null,
+  }), true);
+  assert.equal(shouldShowPayoutSkeleton({
+    showPix: false,
+    destinationLoading: false,
+    destinationData: null,
+    destinationError: null,
+    stripeData: { enabled: false, status: null },
+    stripeError: null,
+  }), false);
 });
 
 test('componentes usam DigitCodeField (8 dígitos, one-time-code), toast sem duplicar Pix e guardas do parecer RV-861', () => {
   const onboardingSrc = fs.readFileSync(path.join(__dirname, '..', 'src/components/StripeOnboarding.tsx'), 'utf8');
   const ownerSrc = fs.readFileSync(path.join(__dirname, '..', 'src/components/OwnerInventory.tsx'), 'utf8');
+  const payoutFormSrc = fs.readFileSync(path.join(__dirname, '..', 'src/components/owner/PayoutForm.tsx'), 'utf8');
+  const digitFieldSrc = fs.readFileSync(path.join(__dirname, '..', 'src/components/DigitCodeField.tsx'), 'utf8');
   const pageSrc = fs.readFileSync(path.join(__dirname, '..', 'src/app/recebimentos/page.tsx'), 'utf8');
   const docsSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'docs/card597-stripe-teste.md'), 'utf8');
 
@@ -235,11 +308,25 @@ test('componentes usam DigitCodeField (8 dígitos, one-time-code), toast sem dup
 
   // RV-861 #1: showPix só para owner que não é equipe.
   assert.match(pageSrc, /!isStaff\(me\)/);
-  // RV-861 #4: PayoutForm já exibe "Chave Pix salva." — onSaved não pode duplicar toast.
-  assert.doesNotMatch(onboardingSrc, /toast\([^)]*Chave Pix salva/);
-  assert.doesNotMatch(ownerSrc, /toast\([^)]*Chave Pix salva/);
-  // RV-861 B3/B4: falha no destino Pix ou Stripe renderiza BlockError no passo sem esconder o outro.
+  // RV-861 N1/B1: sem duplicar nem perder "Chave Pix salva." — toast só quando PayoutForm desmonta e com suppressSuccessNotice.
+  assert.match(payoutFormSrc, /suppressSuccessNotice/);
+  assert.match(onboardingSrc, /suppressSuccessNotice=\{willCollapsePixForm\}/);
+  assert.match(onboardingSrc, /if\s*\(willCollapsePixForm\)\s*toast\('ok',\s*'Chave Pix salva\.'/);
+  assert.match(ownerSrc, /suppressSuccessNotice=\{willCollapsePixForm\}/);
+  assert.match(ownerSrc, /if\s*\(willCollapsePixForm\)\s*toast\?\.\('ok',\s*'Chave Pix salva\.'/);
+  // RV-861 N2/B4: limpa código de uso único assim que o link é gerado, evitando reenvio e apagamento do link alternativo.
+  assert.match(onboardingSrc, /post<\{ url: string \}>\('\/me\/stripe-account\/link',\s*\{ code: clean \}\);\s*setCode\(''\);/s);
+  // RV-861 N3: DigitCodeField só move o foco quando focusSignal muda, não quando disabled volta a falso.
+  assert.match(digitFieldSrc, /handledFocusSignal/);
+  // RV-861 N4: contexto de 502/503 diferencia code/sync de link.
+  assert.match(onboardingSrc, /stripeToastForError\(err,\s*'code'\)/);
+  assert.match(onboardingSrc, /stripeToastForError\(err,\s*'sync'\)/);
+  // RV-861 N6/B2: skeleton de /recebimentos espera o destino Pix.
+  assert.match(onboardingSrc, /shouldShowPayoutSkeleton/);
+  // RV-861 B3/N5: falha no destino Pix ou Stripe renderiza BlockError no passo sem expor "Conta Stripe de teste" no erro de dono.
   assert.match(ownerSrc, /BlockError/);
+  assert.match(onboardingSrc, /Cadastro adicional de recebimento/);
+  assert.match(ownerSrc, /Cadastro adicional de recebimento/);
   // RV-861 B6: docs atualizados para "Como você recebe".
   assert.doesNotMatch(docsSrc, /Onde receber/);
   assert.match(docsSrc, /Como você recebe/);

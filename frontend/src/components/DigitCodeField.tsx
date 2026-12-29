@@ -44,6 +44,7 @@ export default function DigitCodeField({
   const labelId = `${id}-label`;
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
   const autoFocused = useRef(false);
+  const handledFocusSignal = useRef(0);
   const normalizedValue = onlyDigits(value).slice(0, length);
   const [slots, setSlots] = useState<string[]>(() => toSlots(normalizedValue, length));
 
@@ -58,7 +59,8 @@ export default function DigitCodeField({
   }, [autoFocus, disabled]);
 
   useEffect(() => {
-    if (!focusSignal || disabled) return;
+    if (!focusSignal || focusSignal === handledFocusSignal.current || disabled) return;
+    handledFocusSignal.current = focusSignal;
     requestAnimationFrame(() => {
       inputs.current[0]?.focus();
       inputs.current[0]?.select();

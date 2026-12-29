@@ -30,7 +30,11 @@ function pixKeyValue(type: PixType, raw: string) {
   return type === 'phone' && !key.startsWith('+') ? `+55${key.replace(/\D/g, '')}` : key;
 }
 
-export function PayoutForm({ onSaved, onBusy }: { onSaved: () => void; onBusy?: (busy: boolean) => void }) {
+export function PayoutForm({ onSaved, onBusy, suppressSuccessNotice = false }: {
+  onSaved: () => void;
+  onBusy?: (busy: boolean) => void;
+  suppressSuccessNotice?: boolean;
+}) {
   const { me } = useAuth();
   const [pixType, setPixType] = useState<PixType>('cpf');
   const { busy, msg, run } = useAction();
@@ -71,7 +75,7 @@ export function PayoutForm({ onSaved, onBusy }: { onSaved: () => void; onBusy?: 
       }
       form.reset();
       onSaved();
-    }, 'Chave Pix salva.'));
+    }, suppressSuccessNotice ? undefined : 'Chave Pix salva.'));
   }}>
     {msg}
     <div className="payout-grid owner-payout-fields">

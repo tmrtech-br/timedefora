@@ -51,9 +51,10 @@ function safeServerReason(raw) {
 /**
  * Maps errors in the Stripe onboarding flow to clear PT-BR toast messages without exposing sensitive data.
  * @param {unknown} err
+ * @param {'code' | 'link' | 'sync'} [context='link']
  * @returns {{ kind: 'error' | 'warn' | 'info', text: string, retryAfter?: number, codeError?: string }}
  */
-export function stripeToastForError(err) {
+export function stripeToastForError(err, context = 'link') {
   const obj = err && typeof err === 'object' ? /** @type {Record<string, unknown>} */ (err) : {};
   const code = typeof obj.code === 'string' ? obj.code : '';
   const status = typeof obj.status === 'number' ? obj.status : -1;
@@ -113,7 +114,9 @@ export function stripeToastForError(err) {
   if (code === 'stripe_error' || status === 502 || status === 503) {
     return {
       kind: 'error',
-      text: 'Não foi possível falar com o Stripe agora. Peça um novo código para tentar novamente.',
+      text: context === 'link'
+        ? 'Não foi possível falar com o Stripe agora. Peça um novo código para tentar novamente.'
+        : 'Não foi possível falar com o Stripe agora. Tente novamente em instantes.',
     };
   }
   return {
@@ -195,6 +198,41 @@ export function openStripeRedirect(url, handlers = {}) {
 }
 
 /**
+ * Returns true only when saving Pix will unmount/collapse PayoutForm (so the parent must emit the toast).
+ * @param {{ stripeEnabled: boolean, stripeStatus?: 'pending' | 'restricted' | 'active' | null }} input
+ * @returns {boolean}
+ */
+export function shouldToastPixSaved({ stripeEnabled, stripeStatus }) {
+  return Boolean(stripeEnabled && stripeStatus !== 'active');
+}
+
+/**
+ * Keeps the loading skeleton visible until the required payout destination data finishes loading.
+ * @param {{
+ *   showPix: boolean,
+ *   destinationLoading: boolean,
+ *   destinationData: unknown,
+ *   destinationError: unknown,
+ *   stripeData: unknown,
+ *   stripeError: unknown,
+ * }} input
+ * @returns {boolean}
+ */
+export function shouldShowPayoutSkeleton({
+  showPix,
+  destinationLoading,
+  destinationData,
+  destinationError,
+  stripeData,
+  stripeError,
+}) {
+  if (!showPix) {
+    return !stripeData && !stripeError;
+  }
+  return Boolean(destinationLoading && destinationData === null && !destinationError);
+}
+
+/**
  * Computes the single unified status header and which step holds the primary CTA.
  * @param {{
  *   showPix: boolean,
@@ -233,10 +271,31 @@ export function computePayoutSummary({
   }
 
   if (stripeError) {
+    if (showPix && hasPix && destination) {
+      return {
+        kind: 'warn',
+        text: `Atual: Pix · ${destination.masked}. Não foi possível verificar o cadastro adicional de recebimento agora. Use "Tentar novamente" abaixo.`,
+        primaryStep: 'none',
+      };
+    }
+    if (showPix && isLegacyBank && destination) {
+      return {
+        kind: 'warn',
+        text: `Cadastre sua chave Pix (conta bancária anterior ${destination.masked} mantida só para regularização). Não foi possível verificar o cadastro adicional de recebimento agora.`,
+        primaryStep: 'pix',
+      };
+    }
+    if (showPix) {
+      return {
+        kind: 'warn',
+        text: 'Nenhuma chave Pix cadastrada. Não foi possível verificar o cadastro adicional de recebimento agora.',
+        primaryStep: 'pix',
+      };
+    }
     return {
       kind: 'warn',
       text: 'Não foi possível verificar o cadastro no Stripe agora. Use "Tentar novamente" abaixo.',
-      primaryStep: showPix && !hasPix ? 'pix' : 'none',
+      primaryStep: 'none',
     };
   }
 

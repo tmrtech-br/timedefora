@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
 import { BarChart3, Check, CircleHelp, Headphones, Landmark, LifeBuoy, MonitorSmartphone } from 'lucide-react';
 import { Alert, BlockError } from '@/components/ui';
+import { toast } from '@/components/Toaster';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
@@ -110,6 +111,7 @@ function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
   const rawDest = destinationApi.data;
   const destination: Destination | null = rawDest && !Array.isArray(rawDest) && typeof rawDest === 'object' && 'kind' in rawDest ? rawDest : null;
   const hasPix = destination?.kind === 'pix';
+  const pixLoading = Boolean(destinationApi.loading && destinationApi.data === null && !destinationApi.error);
   const pixError = Boolean(destinationApi.error);
   const stripeError = Boolean(!readOnly && stripeApi.error);
   const rawStripe = stripeApi.data;
@@ -122,9 +124,11 @@ function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
   if (pixError) {
     statusKind = 'warn';
     statusNode = <>Não foi possível verificar sua chave Pix agora. Use &ldquo;Tentar novamente&rdquo; abaixo.</>;
-  } else if (stripeError) {
+  } else if (stripeError && !pixLoading) {
     statusKind = 'warn';
-    statusNode = <>Não foi possível verificar o cadastro no Stripe agora. Use &ldquo;Tentar novamente&rdquo; abaixo.</>;
+    statusNode = hasPix && destination
+      ? <>Atual: Pix · {destination.masked} (desde {dateTime(destination.updated_at)}). Não foi possível verificar o cadastro adicional de recebimento agora. Use &ldquo;Tentar novamente&rdquo; abaixo.</>
+      : <>Não foi possível verificar o cadastro adicional de recebimento agora. Use &ldquo;Tentar novamente&rdquo; abaixo.</>;
   } else if (!destinationApi.loading) {
     if (!stripeEnabled) {
       if (hasPix && destination) {
@@ -152,7 +156,8 @@ function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
     }
   }
 
-  const showPixForm = !pixError && (!hasPix || editingPix || !stripeEnabled || stripeStatus === 'active');
+  const showPixForm = !pixLoading && !pixError && (!hasPix || editingPix || !stripeEnabled || stripeStatus === 'active');
+  const willCollapsePixForm = Boolean(stripeEnabled && stripeStatus !== 'active');
   const stripeIsPrimary = Boolean(stripeEnabled && hasPix && stripeStatus !== 'active' && !editingPix);
   const ps = payoutStyles ?? {};
 
@@ -169,7 +174,9 @@ function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
               </span>
               <h3 className={ps.stepHeading}>Chave Pix atual</h3>
             </div>
-            <span className={`pill ${pixError ? 'red' : hasPix ? 'green' : 'amber'}`}>{pixError ? 'Indisponível' : hasPix ? 'Cadastrada' : 'Obrigatória'}</span>
+            <span className={`pill ${pixError ? 'red' : pixLoading ? 'muted' : hasPix ? 'green' : 'amber'}`}>
+              {pixError ? 'Indisponível' : pixLoading ? 'Carregando…' : hasPix ? 'Cadastrada' : 'Obrigatória'}
+            </span>
           </div>
           {destinationApi.error && (
             <BlockError what="a chave Pix" error={destinationApi.error} onRetry={() => void destinationApi.reload()} />
@@ -191,7 +198,14 @@ function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
               <li><b>O que trava:</b> só conta sessão concluída sem problemas. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização, e o console não pode ser publicado (a chave é obrigatória).</li>
             </ul>
             <fieldset disabled={readOnly} className="owner-readonly-fieldset">
-              <PayoutForm onSaved={() => { setEditingPix(false); void destinationApi.reload(); }} />
+              <PayoutForm
+                suppressSuccessNotice={willCollapsePixForm}
+                onSaved={() => {
+                  setEditingPix(false);
+                  if (willCollapsePixForm) toast?.('ok', 'Chave Pix salva.', 'pix-saved');
+                  void destinationApi.reload();
+                }}
+              />
             </fieldset>
           </>}
         </li>
@@ -200,11 +214,11 @@ function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
             <div className={ps.stepHeader}>
               <div className={ps.stepTitleRow}>
                 <span className={ps.stepNumber} aria-hidden="true">2</span>
-                <h3 className={ps.stepHeading}>Conta Stripe de teste</h3>
+                <h3 className={ps.stepHeading}>Cadastro adicional de recebimento</h3>
               </div>
               <span className="pill red">Indisponível</span>
             </div>
-            <BlockError what="o cadastro no Stripe" error={stripeApi.error} onRetry={() => void stripeApi.reload()} />
+            <BlockError what="o cadastro adicional de recebimento" error={stripeApi.error} onRetry={() => void stripeApi.reload()} />
           </li>
         )}
         {stripeEnabled && stripeStatus && (
