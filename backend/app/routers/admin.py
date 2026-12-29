@@ -3812,6 +3812,18 @@ def get_all_settings(p: Principal = Depends(ADMIN)):
             'stripe': {'configured': stripe_provider.configured(), 'test_users': len(settings.stripe_test_user_ids)}}
 
 
+@router.get('/settings/stripe-status')
+def stripe_status(p: Principal = Depends(ADMIN)):
+    """Card 597: o que está configurado para o Stripe de teste. Só sim/não, nomes da lista e id mascarado."""
+    with tx() as conn:
+        users = all_(conn, 'select username from users where id::text = any(%s) order by username',
+                     (list(settings.stripe_test_user_ids),))
+    return {'secret_key': bool(stripe_provider.secret_key()),
+            'webhook_secret': settings.stripe_webhook_secret.startswith('whsec_'),
+            'test_users': [u['username'] for u in users],
+            **stripe_provider.webhook_endpoint()}
+
+
 class SettingIn(BaseModel):
     value: object
     reason: str = Field(default='', max_length=500)

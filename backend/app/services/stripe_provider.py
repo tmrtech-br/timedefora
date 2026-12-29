@@ -58,6 +58,19 @@ def verify_signature(header: str, body: bytes, secret: str, max_age_seconds: int
     return matches and abs(time.time() - timestamp) <= max_age_seconds, timestamp
 
 
+def webhook_endpoint() -> dict:
+    """Card 597: id mascarado do aviso cadastrado no Stripe de teste (só leitura, para a tela de Parâmetros)."""
+    try:
+        found = StripeProvider().request('GET', '/webhook_endpoints', params={'limit': 20}).get('data') or []
+    except AppError:
+        return {'webhook_lookup': 'unavailable', 'webhook_id': None}
+    ids = [str(e.get('id') or '') for e in found
+           if str(e.get('url') or '').endswith('/webhooks/stripe') and e.get('status') == 'enabled']
+    if not ids:
+        return {'webhook_lookup': 'missing', 'webhook_id': None}
+    return {'webhook_lookup': 'found', 'webhook_id': f'we_…{ids[0][-4:]}'}
+
+
 class StripeProvider:
     name = 'stripe'
 
