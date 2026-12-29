@@ -14,3 +14,13 @@ Validação local: 121 testes unitários direcionados e 35 de integração passa
 Uma execução inicial foi interrompida antes de gerar resumo e mostrou falhas cujos nomes não foram capturados. Outra seleção identificou 12 falhas causadas por imports adicionados no P8; a comparação estática com a base confirmou a origem e as falhas passaram após correção. Não foi executada uma suíte completa na main limpa, então as falhas não identificadas não podem ser classificadas. A guarda de streaming interrompeu uma rodada de integração; nenhuma proteção foi contornada.
 
 O pacote não cria migração. CI remoto, revisões independentes A/B e aprovação humana para área sensível permanecem pendentes; não foi feito merge nem deploy.
+
+## Correções após os pareceres A e B
+
+- Remarcações do jogador e da equipe respeitam a restrição; a política vale também quando a equipe escolhe o mesmo console. O catálogo não oferece consoles com estado local restrito.
+- Edições que ativam ou retomam comissão, alteram recebedor ou ampliam prazo ou limites passam pela verificação. Outra leitura concorrente da mesma conta ativa não invalida o resultado anterior.
+- Quando o Stripe ou sua configuração estiver indisponível, publica-se alerta operacional ao superadministrador e registra-se log sem credenciais. Publicação e ativação de comissão aguardam; novas reservas em consoles publicados usam o estado local e continuam bloqueadas se ele for restrito.
+- Republicação recusada por Pix ou Stripe mantém a marca e avisa o proprietário e a equipe. Fora da lista ou com a flag desligada, o comportamento anterior de Pix é preservado. Conta restrita desvinculada mantém a restrição para uma futura ativação da flag.
+- Streamer sem usuário identificável não pertence à lista de IDs de teste e segue fora da exigência Stripe; a decisão de retirar a lista continua reservada ao dono. Nenhuma contagem foi feita no banco real.
+- Dependência preexistente para revisão: `admin_reschedule` altera o console da reserva sem alterar o `owner_user_id` e o percentual registrados na reserva. A política financeira dessa troca de titular precisa de avaliação separada; este pacote verifica a elegibilidade Stripe do console escolhido e não altera a apuração existente.
+- Validação do delta: `ci-local.ps1 -Only unit,integration -NoPause` com seleção de P8, republicação, horário e parâmetro passou com 34 unitários (incluindo os 14 casos reprovados no CI) e 21 testes de integração. `libJerasure` continua não coberto no Windows. Uma rodada anterior falhou apenas por nome fictício de teste acima do limite; o fixture foi corrigido e a seleção repetida passou.

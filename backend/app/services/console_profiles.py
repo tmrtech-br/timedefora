@@ -162,12 +162,26 @@ def deactivate_requirement(conn, console_id, stripe_tokens=None):
                              where id=%s and profile_requirement_enabled returning id''', (device['id'],)).fetchone()
     if changed:
         from . import stripe_readiness, owner_payouts
-        candidates = conn.execute('select id, owner_user_id from consoles where physical_device_id=%s order by id for update',
+        candidates = conn.execute('''select id, owner_user_id from consoles where physical_device_id=%s
+                                  and not is_published and deleted_at is null
+                                  and profile_unpublished_revision=publication_revision order by id for update''',
                                   (device['id'],)).fetchall()
         tokens = stripe_tokens or {}
         allowed = [row['id'] for row in candidates if (not row['owner_user_id'] or
                    owner_payouts.has_pix_key(conn, row['owner_user_id'])) and stripe_readiness.ready(
                    conn, row['owner_user_id'], tokens.get(str(row['owner_user_id'])))]
+        skipped = [row for row in candidates if row['id'] not in allowed]
+        if skipped:
+            from . import notifications
+            from .preparation import notify_staff
+            for row in skipped:
+                if row['owner_user_id']:
+                    notifications.notify(conn, str(row['owner_user_id']), 'stripe_account_status',
+                                         {'aviso': 'Seu console não foi republicado. Confira Pix e Stripe em Recebimentos.'},
+                                         dedupe=f"profile-republish:{row['id']}:{device['revision']}", link='/recebimentos')
+                notify_staff(conn, 'staff_incident', {'incidente': 'Republicação pendente',
+                             'detalhe': f"Confira Pix e Stripe do console {row['id']}."},
+                             dedupe=f"profile-republish:{row['id']}:{device['revision']}", link='/admin/repasses')
         from .catalog import invalidate_after_commit  # import tardio: evita ciclo
         invalidate_after_commit(conn)  # cache do catálogo (card 340 C)
         conn.execute('''update consoles c set is_published=true from console_connection_configs cfg
@@ -188,7 +202,7 @@ def deactivate_requirement(conn, console_id, stripe_tokens=None):
                                        and g.deleted_at is null and g.status='published')))''',
                      (device['id'], allowed, timeutil.now() - timedelta(days=OWNER_NETWORK_TEST_MAX_AGE_DAYS),
                       NETWORK_MIN_DOWNLOAD_MBPS, NETWORK_MIN_UPLOAD_MBPS, timeutil.now()))
-        conn.execute('update consoles set profile_unpublished_revision=null where physical_device_id=%s', (device['id'],))
+        conn.execute('update consoles set profile_unpublished_revision=null where physical_device_id=%s and id=any(%s::uuid[])', (device['id'], allowed))
         audit_event(conn, 'profile.requirement_disabled', 'physical_console_devices', device['id'])
     return current(conn, console_id)
 

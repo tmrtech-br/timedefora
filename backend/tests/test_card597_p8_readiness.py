@@ -1,17 +1,20 @@
 """P8 exercitado em banco descartável com transporte Stripe substituído."""
 from datetime import timedelta
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from app.core import timeutil
+from app.core.errors import AppError
 from app.core.db import one, tx
-from app.services import stripe_accounts, stripe_readiness
-from conftest import add_pix, admin_api, at, login, make_user, reserve
+from app.services import stripe_accounts, stripe_readiness, console_profiles
+from conftest import add_pix, admin_api, at, login, make_user, pay, reserve
 from test_card473_publicar_exige_pix import _owner_console
 from test_card499_streamers import _coupon, _streamer
 from test_card597_cadastro import connect  # noqa: F401
 from test_card597_stripe import use_stripe
 from test_repasses import _console_do_dono
+from test_recuperacao import _falhou_durante_sessao
 
 
 def test_parametro_exige_superadmin_mfa_e_motivo():
@@ -23,6 +26,81 @@ def test_parametro_exige_superadmin_mfa_e_motivo():
     assert super_sem_mfa.put(url, json={'value': True, 'reason': 'teste do parâmetro'}).status_code == 403
     assert sup.put(url, json={'value': True, 'reason': 'x'}).status_code == 422
     assert sup.put(url, json={'value': True, 'reason': 'teste do parâmetro'}).status_code == 200
+
+
+def test_remarcacao_nao_cria_reserva_em_console_restrito(world, freeze, connect, monkeypatch):  # noqa: F811
+    player, rid, _ = _falhou_durante_sessao(world, freeze)
+    owner = make_user('dono_remarcacao_p8', roles=('client', 'owner'))
+    _console_do_dono(world, owner)
+    use_stripe(owner, monkeypatch=monkeypatch)
+    with tx() as conn:
+        conn.execute("insert into stripe_accounts(user_id, account_id, status) values (%s,'acct_recovery_p8','restricted')", (owner['id'],))
+        conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
+    result = player.post(f'/reservations/{rid}/reschedule', json={'game_id': str(world['game']['id']),
+                         'console_id': str(world['console']['id'])})
+    assert result.status_code == 409
+    with tx() as conn:
+        assert not one(conn, 'select 1 from reservations where rescheduled_from=%s', (rid,))
+
+
+def test_republicacao_restrita_preserva_marca_e_avisa(world, connect, monkeypatch):  # noqa: F811
+    _, owner, cid = _owner_console(world, 'dono_perfil_p8')
+    _, supervisor = admin_api('super_perfil_p8')
+    use_stripe(owner, monkeypatch=monkeypatch)
+    connect.accounts['fixture'] = {'id': 'acct_profile_p8', 'capability': 'restricted'}
+    with tx() as conn:
+        add_pix(conn, owner['id'])
+        conn.execute("insert into stripe_accounts(user_id, account_id, status) values (%s,'acct_profile_p8','active')", (owner['id'],))
+        conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
+        conn.execute('update consoles set is_published=true where id=%s', (cid,))
+        state = console_profiles.activate_deadline(conn, cid)
+        conn.execute("update console_game_assignments set ends_at=ends_at+interval '8 days'")
+        assert console_profiles.expire_deadlines(conn, state['deadline'] + timedelta(seconds=1), strict=True)['expired'] == 1
+    token = stripe_readiness.prepare(owner['id'])
+    with tx() as conn:
+        console_profiles.deactivate_requirement(conn, cid, stripe_tokens={str(owner['id']): token})
+        row = one(conn, 'select is_published, profile_unpublished_revision from consoles where id=%s', (cid,))
+        assert not row['is_published'] and row['profile_unpublished_revision'] is not None
+        assert one(conn, "select 1 from notification_deliveries where user_id=%s and event_code='staff_incident'", (supervisor['id'],))
+
+
+def test_remarcacao_da_equipe_nao_move_para_console_restrito(world, freeze, connect, monkeypatch):  # noqa: F811
+    owner = make_user('dono_remarcacao_admin_p8', roles=('client', 'owner'))
+    _console_do_dono(world, owner)
+    freeze(at(2, 8))
+    player = login(make_user('jogador_remarc_p8'))
+    reservation = reserve(player, world, 10, 'scheduled', at(2, 9))
+    assert reservation.status_code == 201
+    rid = reservation.json()['id']
+    assert pay(player, rid).status_code == 200
+    use_stripe(owner, monkeypatch=monkeypatch)
+    with tx() as conn:
+        conn.execute("insert into stripe_accounts(user_id, account_id, status) values (%s,'acct_admin_resched_p8','restricted')", (owner['id'],))
+        conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
+    admin, _ = admin_api('admin_remarcacao_p8')
+    result = admin.post(f'/admin/reservations/{rid}/reschedule', json={'start_at': at(2, 9, 30).isoformat(), 'reason': 'Teste de remarcação'})
+    assert result.status_code == 409 and result.json()['code'] == 'slot_unavailable'
+
+
+def test_indisponibilidade_avisa_e_preserva_reserva_de_conta_ativa(world, connect, monkeypatch, caplog):  # noqa: F811
+    owner = make_user('dono_offline_p8', roles=('client', 'owner'))
+    _console_do_dono(world, owner)
+    _, supervisor = admin_api('super_offline_p8')
+    use_stripe(owner, monkeypatch=monkeypatch)
+    with tx() as conn:
+        conn.execute("insert into stripe_accounts(user_id, account_id, status) values (%s,'acct_offline_p8','active')", (owner['id'],))
+        conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
+    def unavailable(*args, **kwargs):
+        raise RuntimeError('simulada')
+    monkeypatch.setattr(stripe_accounts.StripeProvider, 'request_v2', unavailable)
+    token = stripe_readiness.prepare(owner['id'])
+    with tx() as conn:
+        assert stripe_readiness.booking_ready(conn, owner['id'], token)
+        with pytest.raises(AppError) as error:
+            stripe_readiness.require(conn, owner['id'], token)
+        assert error.value.code == 'stripe_unavailable'
+        assert one(conn, "select 1 from notification_deliveries where user_id=%s and event_code='staff_incident'", (supervisor['id'],))
+    assert 'indisponível' in caplog.text
 
 
 def test_publicacao_rele_conta_e_exige_pix(world, connect, monkeypatch):  # noqa: F811
@@ -83,6 +161,45 @@ def test_restricao_impede_renovacao_mas_nao_antecipacao_do_fim(world, connect, m
     assert refused.status_code == 409 and refused.json()['code'] == 'stripe_account_required'
 
 
+@pytest.mark.parametrize('mode', ['commission', 'resume', 'limit', 'user_limit'])
+def test_edicao_nao_ativa_comissao_com_conta_restrita(world, connect, monkeypatch, mode):  # noqa: F811
+    payee = make_user('streamer_edicao_p8')
+    use_stripe(payee, monkeypatch=monkeypatch)
+    connect.accounts['fixture'] = {'id': 'acct_edit_p8', 'capability': 'active'}
+    with tx() as conn:
+        conn.execute("insert into stripe_accounts(user_id, account_id, status) values (%s,'acct_edit_p8','active')", (payee['id'],))
+        conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
+    admin, _ = admin_api('admin_edicao_p8')
+    streamer = _streamer(admin, bps=0 if mode == 'commission' else 1000, owner_user_id=str(payee['id']))
+    coupon = _coupon(admin, streamer, max_redemptions=2)
+    assert coupon.status_code == 201
+    if mode == 'resume':
+        assert admin.patch(f"/admin/streamers/{streamer['id']}", json={'status': 'paused'}).status_code == 200
+    connect.set_capability('restricted')
+    if mode in ('limit', 'user_limit'):
+        result = admin.patch(f"/admin/coupons/{coupon.json()['id']}", json={'max_redemptions': 3} if mode == 'limit' else {'per_user_limit': 51})
+    else:
+        result = admin.patch(f"/admin/streamers/{streamer['id']}", json={'commission_bps': 1000} if mode == 'commission' else {'status': 'active'})
+    assert result.status_code == 409 and result.json()['code'] == 'stripe_account_required'
+
+
+def test_troca_de_recebedor_exige_stripe_do_novo_titular(world, connect, monkeypatch):  # noqa: F811
+    first = make_user('streamer_titular_a_p8')
+    second = make_user('streamer_titular_b_p8')
+    use_stripe(first, second, monkeypatch=monkeypatch)
+    connect.accounts['a'] = {'id': 'acct_change_a', 'capability': 'active'}
+    connect.accounts['b'] = {'id': 'acct_change_b', 'capability': 'restricted'}
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
+        for user, account in ((first, 'acct_change_a'), (second, 'acct_change_b')):
+            conn.execute("insert into stripe_accounts(user_id, account_id, status) values (%s,%s,'active')", (user['id'], account))
+    admin, _ = admin_api('admin_troca_p8')
+    streamer = _streamer(admin, owner_user_id=str(first['id']))
+    assert _coupon(admin, streamer).status_code == 201
+    result = admin.patch(f"/admin/streamers/{streamer['id']}", json={'owner_user_id': str(second['id'])})
+    assert result.status_code == 409 and result.json()['code'] == 'stripe_account_required'
+
+
 def test_restricao_bloqueia_nova_reserva_sem_alterar_existente(world, freeze, connect, monkeypatch):  # noqa: F811
     owner = make_user('dono_p8', roles=('client', 'owner'))
     _console_do_dono(world, owner)
@@ -136,3 +253,16 @@ def test_desvinculo_nao_reabre_reservas_nem_reutiliza_chave_de_criacao(connect, 
         assert after['account_id'] is None and after['status'] == 'restricted'
         assert int(after['created_at'].timestamp()) > int(before['created_at'].timestamp())
     assert stripe_readiness.prepare(user['id']) is None
+
+
+def test_desvinculo_restrito_com_flag_desligada_nao_reabre_apos_ativacao(connect, monkeypatch):  # noqa: F811
+    user = make_user('titular_p8_baixa')
+    use_stripe(user, monkeypatch=monkeypatch)
+    with tx() as conn:
+        conn.execute("insert into stripe_accounts(user_id,account_id,status) values (%s,'acct_baixa_p8','restricted')", (user['id'],))
+    stripe_accounts.unlink(user['id'], user['id'], 'cadastro incorreto')
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
+    token = stripe_readiness.prepare(user['id'])
+    with tx() as conn:
+        assert not stripe_readiness.booking_ready(conn, user['id'], token)

@@ -130,6 +130,9 @@ def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> lis
         params.append(console_id)
     q += ' order by c.id' + (' for update of c' if lock else '')
     rows = conn.execute(q, params).fetchall()
+    from app.services import stripe_readiness
+    rows = [row for row in rows if not stripe_readiness.required(conn, row['owner_user_id']) or not conn.execute(
+        "select 1 from stripe_accounts where user_id=%s and status='restricted'", (row['owner_user_id'],)).fetchone()]
     # BUG-0105: PS5 sem o vínculo do PlayStation App completo não recebe reservas (o preparo nunca rodaria).
     rows = [row for row in rows if psapp_flow.console_link_ready(conn, row['id'])]
     if lock and rows:

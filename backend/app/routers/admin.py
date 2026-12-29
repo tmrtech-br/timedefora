@@ -2367,7 +2367,8 @@ def patch_coupon(cid: uuid.UUID, body: CouponPatch, p: Principal = Depends(ADMIN
     with tx() as read_conn:
         prior = one(read_conn, 'select streamer_id from coupons where id=%s', (cid,))
         _require_finance(p, prior and prior['streamer_id'])
-        receiver = stripe_readiness.streamer_user(read_conn, prior['streamer_id']) if prior and prior['streamer_id'] else None
+        receiver = stripe_readiness.streamer_user(read_conn, prior['streamer_id']) if (prior and prior['streamer_id'] and
+                    any(key in data for key in ('active', 'valid_until', 'max_redemptions', 'per_user_limit'))) else None
     token = stripe_readiness.prepare(receiver)
     try:
         with tx() as conn:
@@ -2379,6 +2380,10 @@ def patch_coupon(cid: uuid.UUID, body: CouponPatch, p: Principal = Depends(ADMIN
             changed = {k: v for k, v in data.items() if before[k] != v}
             renewal = (before['active'] and 'valid_until' in changed and before['valid_until'] is not None and
                        (changed['valid_until'] is None or changed['valid_until'] > before['valid_until']))
+            renewal = renewal or (before['active'] and 'max_redemptions' in changed and before['max_redemptions'] is not None and
+                       (changed['max_redemptions'] is None or changed['max_redemptions'] > before['max_redemptions']))
+            renewal = renewal or (before['active'] and 'per_user_limit' in changed and
+                                  changed['per_user_limit'] > before['per_user_limit'])
             if before['streamer_id'] and (changed.get('active') or renewal):
                 streamers.check_coupon_reactivation(conn, before, token)
             if changed:
@@ -2623,7 +2628,15 @@ class RescheduleIn(PreparationCleanupResolutionIn):
 @router.post('/reservations/{rid}/reschedule')
 def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundTasks, p: Principal = Depends(ADMIN)):
     """Remarcação (ex.: pagamento tardio ou falha operacional). Valida a nova janela com o mesmo motor."""
+    from ..services import stripe_readiness
+    with tx() as read_conn:
+        original = one(read_conn, 'select game_id from reservations where id=%s', (rid,))
+    if not original:
+        raise not_found('Reserva não encontrada.')
+    tokens = stripe_readiness.prepare_game(original['game_id'])
     with tx() as conn:
+        from ..services import owner_terms
+        owner_terms.lock(conn)
         maintenance.lock(conn, shared=True)
         hint = one(conn, 'select * from reservations where id=%s', (rid,))
         r = recovery.lock_reservation(conn, hint) if hint else None
@@ -2642,6 +2655,9 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
                                    and status in ('requested','processing','completed') limit 1""", (payment['id'],)):
             raise conflict('refund_in_progress', 'Um estorno já comprometeu o crédito desta reserva.')
         slots = scheduling.find_slots(conn, r['game_id'], r['minutes'], 'scheduled', body.start_at, lock=True, exclude_reservation=rid, today_only=False)
+        slots = [slot for slot in slots if stripe_readiness.booking_ready(conn,
+                 (owner := one(conn, 'select owner_user_id from consoles where id=%s', (slot.console_id,)))['owner_user_id'],
+                 tokens.get(str(owner['owner_user_id'])))]
         if not slots:
             raise conflict('slot_unavailable', 'Horário indisponível para remarcação.')
         sl = slots[0]

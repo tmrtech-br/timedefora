@@ -46,7 +46,7 @@ def test_default_is_off():
     assert DEFAULTS['stripe_required_to_publish'] is False
 
 
-@pytest.mark.parametrize('change', ['account_id', 'status', 'last_synced_at', 'version'])
+@pytest.mark.parametrize('change', ['account_id', 'status'])
 def test_revalidates_account_after_external_read(env, change):
     token = readiness.prepare('owner')
     assert token and env['calls'] == 1
@@ -60,11 +60,40 @@ def test_revalidates_account_after_external_read(env, change):
     assert exc.value.code == 'stripe_account_required'
 
 
-@pytest.mark.parametrize('status', ['restricted', None, RuntimeError('indisponível')])
+@pytest.mark.parametrize('change', ['last_synced_at', 'version'])
+def test_newer_equivalent_read_does_not_invalidate(env, change):
+    token = readiness.prepare('owner')
+    env['row'][change] = {'last_synced_at': datetime(2026, 2, 1, tzinfo=timezone.utc), 'version': '2'}[change]
+    assert readiness.ready(object(), 'owner', token)
+    assert readiness.booking_ready(object(), 'owner', token)
+
+
+def test_two_concurrent_preparations_accept_same_active_account(env):
+    first = readiness.prepare('owner')
+    env['row']['version'] = '2'
+    second = readiness.prepare('owner')
+    assert readiness.ready(object(), 'owner', first)
+    assert readiness.booking_ready(object(), 'owner', second)
+    env['row']['status'] = 'restricted'
+    assert not readiness.booking_ready(object(), 'owner', first)
+    assert not readiness.ready(object(), 'owner', second)
+
+
+@pytest.mark.parametrize('status', ['restricted', None])
 def test_external_failure_fails_closed(env, status):
     env['sync'] = status
     assert readiness.prepare('owner') is None
     assert not readiness.ready(object(), 'owner', None)
+
+
+def test_outage_allows_only_nonrestricted_existing_console(env, monkeypatch):
+    monkeypatch.setattr(readiness, '_unavailable', lambda user_id: (str(user_id), None, None, 'unavailable', None))
+    env['sync'] = RuntimeError('indisponível')
+    token = readiness.prepare('owner')
+    assert not readiness.ready(object(), 'owner', token)
+    assert readiness.booking_ready(object(), 'owner', token)
+    env['row']['status'] = 'restricted'
+    assert not readiness.booking_ready(object(), 'owner', token)
 
 
 def test_flag_allowlist_and_activation_race(env):
@@ -119,6 +148,22 @@ def test_restricted_unlinked_account_still_blocks_booking(env):
 def test_pix_guard_revalidates_decrypted_destination(monkeypatch, payload, expected):
     from app.services import owner_payouts
     from types import SimpleNamespace
+    monkeypatch.setattr(readiness, 'required', lambda *args: True)
     monkeypatch.setattr(owner_payouts.security, 'decrypt', lambda _: payload)
     conn = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchone=lambda: {'destination_enc': 'fake'}))
     assert owner_payouts.has_pix_key(conn, 'owner') is expected
+
+
+def test_legacy_pix_preserved_when_requirement_does_not_apply(monkeypatch):
+    from app.services import owner_payouts
+    from types import SimpleNamespace
+    monkeypatch.setattr(readiness, 'required', lambda *args: False)
+    conn = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchone=lambda: {'exists': 1}))
+    assert owner_payouts.has_pix_key(conn, 'owner')
+
+
+def test_streamer_without_pix_is_unchanged_outside_requirement(monkeypatch):
+    from app.services import streamers
+    monkeypatch.setattr(readiness, 'streamer_user', lambda *args: 'owner')
+    monkeypatch.setattr(readiness, 'required', lambda *args: False)
+    streamers._require_receiving(object(), 'streamer', {'commission_bps': 1000, 'destination_enc': None}, None)

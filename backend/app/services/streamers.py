@@ -294,7 +294,7 @@ def _lock(conn, streamer_id) -> dict:
 
 
 def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: bool, *,
-         include_owner_match: bool = True) -> dict:
+         include_owner_match: bool = True, stripe_token=None) -> dict:
     before = _lock(conn, streamer_id)
     if 'name' in data:
         _name_free(conn, data['name'], before['id'])
@@ -308,6 +308,13 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
         changed.update(email_sent_at=None, email_sent_by=None)
     if pix or clear_pix:
         changed.update(_pix_columns(*(pix or (None, None))))
+    prospective = {**before, **changed}
+    if prospective['commission_bps'] and prospective['status'] == 'active' and any(
+            k in changed for k in ('commission_bps', 'status', 'owner_user_id', 'email', 'destination_enc')):
+        if one(conn, 'select 1 from coupons where streamer_id=%s and active limit 1', (streamer_id,)):
+            from . import stripe_readiness
+            receiver = stripe_readiness.resolve_streamer_user(conn, prospective.get('owner_user_id'), prospective.get('email'))
+            _require_receiving(conn, streamer_id, prospective, stripe_token, receiver=receiver)
     if not changed:
         match = owner_match_info(conn, before) if include_owner_match else None
         audit_event(conn, 'streamer.updated', 'streamers', before['id'], details={
@@ -510,14 +517,20 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: st
     return {'ok': True, 'idempotent': False, 'payout': payout}
 
 
-def _require_receiving(conn, streamer_id, streamer, stripe_token):
+_RECEIVER_UNSET = object()
+
+
+def _require_receiving(conn, streamer_id, streamer, stripe_token, *, receiver=_RECEIVER_UNSET):
     if not streamer['commission_bps']:
+        return
+    from . import stripe_readiness
+    user_id = stripe_readiness.streamer_user(conn, streamer_id) if receiver is _RECEIVER_UNSET else receiver
+    if not stripe_readiness.required(conn, user_id):
         return
     from ..routers.owner import _pix_key_ok
     if not _pix_key_ok(_safe_pix_of(streamer['destination_enc'], context='coupon')):
         raise conflict('pix_required', 'Cadastre uma chave Pix válida para o streamer antes de ativar o cupom.')
-    from . import stripe_readiness
-    stripe_readiness.require(conn, stripe_readiness.streamer_user(conn, streamer_id), stripe_token)
+    stripe_readiness.require(conn, user_id, stripe_token)
 
 
 def prepare_coupon(conn, streamer_id, active: bool, stripe_token=None) -> int:

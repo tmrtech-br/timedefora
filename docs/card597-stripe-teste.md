@@ -80,6 +80,11 @@ mediante motivo auditado. Quando ligado, o gateway for Stripe e o recebedor esti
 reativar exige Pix válido e conta Stripe ativa, consultada novamente no Stripe; falhas na consulta bloqueiam a operação.
 Ativar ou renovar cupom com comissão também verifica o cadastro do recebedor. A chave Pix continua obrigatória.
 
+Indisponibilidade do Stripe ou de sua configuração registra aviso e alerta aos superadministradores. A publicação e a
+ativação de comissão aguardam nova consulta; para reservas e remarcações de consoles já publicados, vale o estado
+local: `restricted` continua bloqueado e contas ativas, pendentes ou ainda sem vínculo não são bloqueadas pela falha.
+Contas desvinculadas após restrição mantêm a restrição até um novo cadastro ser ativado.
+
 A ativação não despublica consoles. Uma conta que se torne restrita impede novas reservas e mantém as reservas e
 sessões existentes; proprietário e superadministradores recebem aviso e repasses permanecem retidos. Contas ainda
 pendentes ou sem vínculo em consoles publicados antes da ativação não bloqueiam reservas apenas pela ativação.

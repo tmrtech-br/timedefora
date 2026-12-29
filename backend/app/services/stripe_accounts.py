@@ -245,7 +245,7 @@ def unlink(user_id, actor_id: str, reason: str) -> None:
         row = one(conn, 'select account_id, status from stripe_accounts where user_id=%s for update', (user_id,))
         if not row:
             raise AppError(404, 'not_found', 'Não há cadastro no Stripe para esta pessoa.')
-        if row['status'] in ('active', 'restricted') and stripe_readiness.required(conn, user_id):
+        if row['status'] == 'restricted' or (row['status'] == 'active' and stripe_readiness.required(conn, user_id)):
             # A desvinculação não deve reabrir reservas de uma conta já restrita.
             now = timeutil.now()
             conn.execute("""update stripe_accounts set account_id=null, status='restricted', returned_at=null,

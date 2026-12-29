@@ -998,10 +998,14 @@ def recovery_options(rid: uuid.UUID, p: Principal = Depends(verified_user)):
 
 @router.post('/reservations/{rid}/reschedule')
 def reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundTasks, p: Principal = Depends(verified_user)):
+    from ..services import stripe_readiness
+    with tx() as conn:
+        original = _own_reservation(conn, rid, p)
+    tokens = stripe_readiness.prepare_game(original['game_id'], body.console_id)
     with tx() as conn:
         if body.expected_starts_at is not None and body.expected_starts_at.tzinfo is None:
             raise bad_request('invalid_start', 'O início esperado deve conter o fuso horário.')
-        new = recovery.reschedule(conn, p, _own_reservation(conn, rid, p), body.game_id, body.console_id, body.expected_starts_at)
+        new = recovery.reschedule(conn, p, _own_reservation(conn, rid, p), body.game_id, body.console_id, body.expected_starts_at, stripe_tokens=tokens)
     background.add_task(preparation.refresh_due, new['id'])
     return {'reservation_id': str(new['id']), 'code': new['code'], 'starts_at': new['starts_at'].isoformat()}
 

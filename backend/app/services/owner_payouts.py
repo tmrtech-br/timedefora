@@ -144,6 +144,10 @@ def destination(conn, owner_user_id) -> dict | None:
 def has_pix_key(conn, owner_user_id) -> bool:
     """Os repasses são por Pix: conta bancária não basta para publicar. A trava de leitura impede trocar o
     destino enquanto a publicação é gravada."""
+    from . import stripe_readiness
+    if not stripe_readiness.required(conn, owner_user_id):
+        return conn.execute("select 1 from owner_payout_destinations where user_id=%s and kind='pix' for share",
+                            (owner_user_id,)).fetchone() is not None
     row = conn.execute("select destination_enc from owner_payout_destinations where user_id=%s and kind='pix' for share",
                        (owner_user_id,)).fetchone()
     if not row:
