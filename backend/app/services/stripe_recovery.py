@@ -45,41 +45,66 @@ def _returned(conn, item: dict, cents: int) -> None:
                  (item['payment_id'], item['transfer_id'], item['recipient_user_id'], owner, cents - owner))
 
 
-def _outside(client, item: dict) -> int:
-    """Quanto já voltou desta transferência sem estar registrado aqui (revertido no painel do Stripe)."""
-    total = int(client.request('GET', f"/transfers/{item['stripe_transfer_id']}").get('amount_reversed') or 0)
-    with tx() as conn:
-        known = one(conn, '''select coalesce(sum(owner_cents + streamer_cents), 0)::int c from stripe_recoveries
-                             where transfer_id=%s and status='reversed' ''', (item['transfer_id'],))['c']
+def _outside_total(client, item: dict) -> int:
+    """Total já revertido desta transferência, segundo o Stripe."""
+    return int(client.request('GET', f"/transfers/{item['stripe_transfer_id']}").get('amount_reversed') or 0)
+
+
+def _beyond_known(conn, transfer_id, total: int) -> int:
+    """Do total do Stripe, o que não está registrado aqui: foi revertido no painel."""
+    known = one(conn, '''select coalesce(sum(owner_cents + streamer_cents), 0)::int c from stripe_recoveries
+                         where transfer_id=%s and status='reversed' ''', (transfer_id,))['c']
     return max(0, total - known)
 
 
-def settle_debts(user_ids: list) -> None:
-    """Baixa a dívida (ainda não abatida) que foi revertida depois no painel do Stripe."""
+def _outside(client, item: dict) -> int:
+    total = _outside_total(client, item)
+    with tx() as conn:
+        return _beyond_known(conn, item['transfer_id'], total)
+
+
+def settle_debts(user_ids: list, strict: bool = True) -> None:
+    """Baixa a dívida (ainda não abatida) que foi revertida depois no painel do Stripe.
+
+    `strict` (antes de transferir): confere todas e qualquer falha impede o envio. No worker, uma dívida com erro
+    não trava as outras."""
     if not user_ids:
         return
     with tx() as conn:
-        debts = all_(conn, '''select r.id, r.transfer_id, t.stripe_transfer_id from stripe_recoveries r
+        debts = all_(conn, f'''select r.id, r.payment_id, r.transfer_id, t.stripe_transfer_id from stripe_recoveries r
             join stripe_transfers t on t.id=r.transfer_id
             where r.status='debt' and r.recipient_user_id = any(%s::uuid[]) and t.stripe_transfer_id is not null
-            order by r.updated_at limit 20''', ([str(u) for u in user_ids],))
+            order by r.updated_at {'' if strict else 'limit 20'}''', ([str(u) for u in user_ids],))
     for debt in debts:
-        outside = _outside(StripeProvider(), debt)
-        with tx() as conn:
+        with tx() as conn:   # vai para o fim da fila mesmo que a consulta falhe
             conn.execute('update stripe_recoveries set updated_at=%s where id=%s', (timeutil.now(), debt['id']))
-            if not outside:
-                continue
-            item = one(conn, "select * from stripe_recoveries where id=%s and status='debt' for update", (debt['id'],))
-            if not item:
-                continue
-            taken = one(conn, '''select coalesce(sum(o.cents), 0)::int c from stripe_debt_offsets o
-                join stripe_transfers t on t.id=o.transfer_id
-                where o.recovery_id=%s and t.status in ('sending', 'created', 'offset')''', (item['id'],))['c']
-            back = min(outside, item['owner_cents'] + item['streamer_cents'] - taken)
-            if back > 0:
-                _returned(conn, item, back)
-                audit_event(conn, 'payment.stripe_debt_returned', 'stripe_recoveries', item['id'],
-                            details={'payment_id': str(item['payment_id']), 'amount_cents': back})
+        try:
+            _settle_debt(debt)
+        except Exception as exc:
+            if strict:
+                raise
+            log.warning('Conferência de dívida Stripe falhou: %s', getattr(exc, 'code', type(exc).__name__))
+
+
+def _settle_debt(debt: dict) -> None:
+    total = _outside_total(StripeProvider(), debt)
+    with tx() as conn:
+        stripe_splits._payment(conn, debt['payment_id'], lock=True)
+        # Reversão nossa sem resposta já pode constar no Stripe: não dá para saber o que foi do painel.
+        if one(conn, "select 1 from stripe_recoveries where transfer_id=%s and status='sending'", (debt['transfer_id'],)):
+            return
+        outside = _beyond_known(conn, debt['transfer_id'], total)
+        item = one(conn, "select * from stripe_recoveries where id=%s and status='debt' for update", (debt['id'],))
+        if not item or not outside:
+            return
+        taken = one(conn, '''select coalesce(sum(o.cents), 0)::int c from stripe_debt_offsets o
+            join stripe_transfers t on t.id=o.transfer_id
+            where o.recovery_id=%s and t.status in ('sending', 'created', 'offset')''', (item['id'],))['c']
+        back = min(outside, item['owner_cents'] + item['streamer_cents'] - taken)
+        if back > 0:
+            _returned(conn, item, back)
+            audit_event(conn, 'payment.stripe_debt_returned', 'stripe_recoveries', item['id'],
+                        details={'payment_id': str(item['payment_id']), 'amount_cents': back})
 
 
 def _plan(payment_id) -> list:
@@ -167,7 +192,9 @@ def _reverse(recovery_id) -> None:
     with tx() as conn:   # a situação da venda pode ter mudado desde o planejamento
         payment = stripe_splits._payment(conn, item['payment_id'], lock=True)
         if _blocked(conn, payment):   # nada chegou ao Stripe: o excesso volta a aparecer para revisão
-            conn.execute("delete from stripe_recoveries where id=%s and status='sending'", (recovery_id,))
+            if one(conn, "delete from stripe_recoveries where id=%s and status='sending' returning id", (recovery_id,)):
+                audit_event(conn, 'payment.stripe_reversal_cancelled', 'stripe_recoveries', recovery_id,
+                            details={'payment_id': str(item['payment_id']), 'amount_cents': cents})
             stripe_splits._record(conn, payment)
             return
     # Revertido por fora (painel do Stripe) conta: pede só o que falta.
@@ -212,10 +239,7 @@ def run_due(limit: int = 20) -> int:
     with tx() as conn:
         debtors = [r['recipient_user_id'] for r in all_(conn, '''select distinct recipient_user_id
                 from stripe_recoveries where status='debt' and recipient_user_id is not null''')]
-    try:
-        settle_debts(debtors)
-    except Exception as exc:
-        log.warning('Conferência de dívida Stripe falhou: %s', getattr(exc, 'code', type(exc).__name__))
+    settle_debts(debtors, strict=False)
     with tx() as conn:
         rows = all_(conn, '''select s.payment_id from stripe_splits s where s.excess_cents > 0
                 or exists (select 1 from stripe_recoveries r where r.payment_id=s.payment_id and r.status='sending')

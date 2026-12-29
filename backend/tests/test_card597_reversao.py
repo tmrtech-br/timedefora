@@ -7,6 +7,7 @@ import pytest
 from app import worker
 from app.config import settings
 from app.core.db import all_, one, tx
+from app.core.errors import AppError
 from app.services import stripe_provider, stripe_recovery, stripe_splits
 from conftest import admin_api, at
 from test_card597_split import LATER, WHSEC, FakeConnect, _account, _audit, _refund, _sale, _split, _sql, _transfer
@@ -281,6 +282,10 @@ def test_reversao_pendente_nao_e_reenviada_se_a_venda_entrou_em_duvida(world, fr
     freeze(LATER + timedelta(minutes=6))
     stripe_recovery.recover(sale.pid)
     assert len(connect.reversed_posts()) == before and _recoveries() == []
+    assert len(_audit('payment.stripe_reversal_cancelled')) == 2
+    with tx() as conn:
+        assert one(conn, """select count(*) n from notification_deliveries where event_code='stripe_money_alert'
+                             and channel='email' and payload->>'aviso' like %s""", ('%bloqueada%',))['n'] >= 1
     assert _split(sale)['excess_cents'] > 0                      # volta a aparecer para revisão
 
 
@@ -293,3 +298,40 @@ def test_aviso_diz_quando_a_reversao_esta_bloqueada(world, freeze, connect, monk
         body = one(conn, """select payload->>'aviso' a from notification_deliveries
                              where event_code='stripe_money_alert' and channel='email' """)['a']
     assert 'bloqueada' in body and 'divergente' in body and 'automática.' not in body.split('bloqueada')[1]
+
+
+def test_reversao_nossa_sem_resposta_nao_baixa_a_divida(world, freeze, connect, monkeypatch):
+    """N1: parte da transferência tinha abatido dívida; o resto é revertido e a resposta se perde."""
+    sale = _paid(world, freeze, connect, monkeypatch)
+    _sql('update stripe_transfers set offset_cents=100 where owner_cents>0')
+    _refund(sale, connect, 900)
+    connect.reverse_fail = 'lost'
+    stripe_recovery.recover(sale.pid)
+    assert _sum('debt') == 100 and _sum('sending') == 300
+    connect.reverse_fail = None
+    freeze(LATER + timedelta(minutes=6))
+    stripe_recovery.run_due()
+    assert _sum('debt') == 100 and _sum('reversed') == 300
+    assert _audit('payment.stripe_debt_returned') == []
+    stripe_recovery.run_due()                                    # já respondida: continua sem baixar
+    assert _sum('debt') == 100
+
+
+def test_conferencia_de_uma_divida_com_erro_nao_trava_as_outras(world, freeze, connect, monkeypatch):
+    sale = _paid(world, freeze, connect, monkeypatch)
+    _refund(sale, connect, 900)
+    connect.reverse_fail = 'refused'
+    stripe_recovery.recover(sale.pid)
+    broken = _owner_transfer(connect)
+    other = next(t for t in connect.transfers if t['id'] != broken)['id']
+    _panel(connect, other, 100)
+    real = stripe_recovery._outside_total
+
+    def fail(client, item):
+        if item['stripe_transfer_id'] == broken:
+            raise AppError(502, 'stripe_error', 'não existe')
+        return real(client, item)
+
+    monkeypatch.setattr(stripe_recovery, '_outside_total', fail)
+    stripe_recovery.run_due()
+    assert _sum('debt') == 300 and _sum('reversed') == 100

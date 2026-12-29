@@ -212,7 +212,10 @@ def _record(conn, payment: dict) -> dict:
         _alert(conn, payment['id'], 'Há valor já transferido a mais, por estorno ou revisão. ' +
                (f'A reversão automática está bloqueada, confira em Repasses: {blocked}' if blocked
                 else 'A reversão é automática.'),
-               f"excess:{payment['id']}:{split['excess_cents']}")
+               f"excess:{payment['id']}:{split['excess_cents']}:{'manual' if blocked else 'auto'}")
+    elif split['excess_cents'] and (blocked := reversal_blocker(holds, _divergences(conn, payment['id']))):
+        _alert(conn, payment['id'], 'Há valor transferido a mais e a reversão automática está bloqueada, '
+               f'confira em Repasses: {blocked}', f"excess:{payment['id']}:{split['excess_cents']}:manual")
     columns = list(split)
     conn.execute(f'''insert into stripe_splits(payment_id, {', '.join(columns)}, updated_at)
         values (%s, {', '.join(['%s'] * len(columns))}, %s)
