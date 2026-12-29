@@ -297,6 +297,22 @@ def _lock(conn, streamer_id) -> dict:
     return row
 
 
+def _changes_holder(conn, before: dict, changed: dict) -> bool:
+    """Passa o cadastro a outra pessoa: troca um e-mail já preenchido, muda quem recebe, ou volta a preencher um
+    cadastro solto por exclusão de conta. Identificar pela primeira vez quem nunca foi identificado não conta."""
+    if 'email' not in changed and 'owner_user_id' not in changed:
+        return False
+    after = {**before, **changed}
+    if 'email' in changed and before['email'] and (after['email'] or '').lower() != before['email'].lower():
+        return True
+    from . import stripe_readiness
+    receiver = stripe_readiness.resolve_streamer_user(conn, before['owner_user_id'], before['email'])
+    if receiver and receiver != stripe_readiness.resolve_streamer_user(conn, after['owner_user_id'], after['email']):
+        return True
+    return bool(one(conn, """select 1 from audit_logs where action='streamer.account_released' and record_id=%s
+        limit 1""", (str(before['id']),)))
+
+
 def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: bool, *,
          include_owner_match: bool = True, stripe_token=None) -> dict:
     before = _lock(conn, streamer_id)
@@ -308,6 +324,11 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
     changed = {k: v for k, v in data.items() if before[k] != v}
     if changed.get('owner_user_id'):
         _check_owner(conn, changed['owner_user_id'])
+    if _changes_holder(conn, before, changed) and one(conn, '''select 1 where
+            exists (select 1 from streamer_commissions where streamer_id=%(id)s)
+            or exists (select 1 from streamer_payouts where streamer_id=%(id)s)''', {'id': before['id']}):
+        raise conflict('recipient_has_history', 'Este cadastro já tem comissões ou repasses: o e-mail e a conta '
+                       'vinculada não podem ser trocados. Arquive-o e crie um cadastro novo.')
     if 'email' in changed:      # endereço novo ainda não recebeu as boas-vindas; o envio antigo fica na auditoria
         changed.update(email_sent_at=None, email_sent_by=None)
     if pix or clear_pix:
@@ -424,15 +445,25 @@ def _summaries(conn, rows: list[dict]) -> list[dict]:
     return out
 
 
-def release_account(conn, user_id, email: str) -> None:
-    """Exclusão de conta (LGPD): tira o vínculo e o e-mail; o cadastro e o histórico financeiro ficam.
+def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
+    """Exclusão de conta (LGPD), pelo titular ou pelo admin. Nome e histórico financeiro ficam.
 
-    Se a conta excluída era a vinculada, o e-mail do cadastro também sai, mesmo sendo outro: sem isso o recebedor
-    passaria em silêncio para quem tiver aquele e-mail."""
-    rows = all_(conn, '''update streamers set
-            owner_user_id=case when owner_user_id=%(user)s then null else owner_user_id end,
-            email=null, email_sent_at=null, email_sent_by=null
-        where owner_user_id=%(user)s or lower(email)=lower(%(email)s) returning id''', {'user': user_id, 'email': email})
+    Cadastro em que a pessoa é o recebedor (conta vinculada ou, sem vínculo, e-mail confirmado): saem vínculo,
+    e-mail, chave Pix, contato e canal; o cadastro é pausado e os cupons desativados (a equipe reativa se a
+    parceria continuar). A conta vinculada leva junto o e-mail do cadastro, mesmo sendo outro: sem isso o
+    recebedor passaria em silêncio para quem tiver aquele e-mail. E-mail não confirmado não prova titularidade.
+    Cadastro ligado a OUTRA conta que só guarda o e-mail excluído perde apenas o e-mail."""
+    params = {'user': user_id, 'email': email if email_verified else None}
+    mine = '(owner_user_id=%(user)s or (owner_user_id is null and lower(email)=lower(%(email)s)))'
+    # Cupons antes do streamer: mesma ordem de travas de `_lock`.
+    conn.execute(f'''update coupons set active=false
+        where active and streamer_id in (select id from streamers where {mine})''', params)
+    rows = all_(conn, f'''update streamers set owner_user_id=null, email=null, email_sent_at=null, email_sent_by=null,
+            pix_key_type=null, destination_enc=null, destination_masked=null, contact='', channel_url='',
+            status=case when status='active' then 'paused' else status end
+        where {mine} returning id''', params)
+    conn.execute('''update streamers set email=null, email_sent_at=null, email_sent_by=null
+        where lower(email)=lower(%(email)s)''', params)
     for row in rows:
         audit_event(conn, 'streamer.account_released', 'streamers', row['id'], reason='account_deleted')
 
@@ -445,7 +476,7 @@ def export_data(conn, user_id) -> dict:
         # E-mail só quando é o da própria conta: com conta vinculada, o do cadastro pode ser de outra pessoa.
         'streamer_cadastros': all_(conn, '''select name, platforms, commission_bps, status,
                 case when lower(email)=(select lower(email) from users where id=%s) then email end email,
-                contact, channel_url, started_on, pix_key_type, destination_masked, created_at
+                channel_url, started_on, pix_key_type, destination_masked, created_at
             from streamers where id = any(%s) order by created_at''', (user_id, mine)),
         'streamer_cupons': all_(conn, '''select code, discount_type, discount_value, active, valid_from, valid_until,
                 created_at from coupons where streamer_id = any(%s) order by created_at''', (mine,)),

@@ -88,11 +88,36 @@ def test_exclusao_da_conta_vinculada_nao_passa_o_recebimento_para_o_email(freeze
 
 
 # ---------------------------------------------------------------- 3. exportação LGPD
+def _other_streamer_with_payout(admin):
+    """Segundo cadastro com comissão e repasse próprios, de valor e chave diferentes."""
+    other = _streamer(admin, name='Beltrano', email='outro@exemplo.com',
+                      pix_key_type='email', pix_key='beltrano@exemplo.zz')
+    assert _coupon(admin, other, code='BELTRANO10').status_code == 201
+    return other
+
+
+def _add_history(streamer_id, amount, masked, admin_id, source_reservation):
+    """Copia a venda jogada para outra reserva e registra comissão paga e repasse para `streamer_id`."""
+    with tx() as conn:
+        payout = one(conn, """insert into streamer_payouts(streamer_id, amount_cents, destination_masked, paid_on,
+                paid_by, idempotency_key) values (%s,%s,%s,current_date,%s,%s) returning id""",
+                     (streamer_id, amount, masked, admin_id, str(uuid4())))
+        conn.execute("""insert into streamer_commissions(streamer_id, reservation_id, session_id, base_cents,
+                share_bps, amount_cents, status, payout_id)
+            select %s, reservation_id, id, 9999, 1000, %s, 'paid', %s from game_sessions where reservation_id=%s""",
+                     (streamer_id, amount, payout['id'], source_reservation))
+
+
 def test_exportacao_traz_so_os_dados_do_proprio_streamer(world, freeze):
     person, admin, streamer, rid = _commission_sale(world, freeze)
-    other = _streamer(admin, name='Beltrano', email='outro@exemplo.com')
-    assert _coupon(admin, other, code='BELTRANO10').status_code == 201
-    _sql('update streamers set notes=%s where id=%s', 'nota interna da equipe', streamer['id'])
+    other = _other_streamer_with_payout(admin)
+    player, other_rid, _ = _buy(world, freeze, coupon='BELTRANO10', username='cliente_beltrano')
+    _play(freeze, player, other_rid)
+    _sql('delete from streamer_commissions where reservation_id=%s', other_rid)
+    admin_id = _one("select id from users where username='chefe_st'")['id']
+    _add_history(other['id'], 777, '••••zz', admin_id, other_rid)
+    _sql('update streamers set notes=%s, contact=%s where id=%s', 'nota interna da equipe', 'agente Ciclano',
+         streamer['id'])
     freeze(at(4, 9))
     assert _pay_streamer(admin, streamer, 300).status_code == 201
 
@@ -103,13 +128,130 @@ def test_exportacao_traz_so_os_dados_do_proprio_streamer(world, freeze):
     assert [(c['amount_cents'], c['status']) for c in data['streamer_comissoes']] == [(300, 'paid')]
     assert [p['amount_cents'] for p in data['streamer_repasses_pix']] == [300]
     text = str({k: v for k, v in data.items() if k.startswith('streamer_')})
-    player = _one('select u.id, u.username, u.email from users u join reservations r on r.user_id=u.id where r.id=%s', rid)
-    for secret in ('streamer@exemplo.com', 'nota interna', 'Beltrano', 'BELTRANO10', 'outro@exemplo.com',
-                   str(player['id']), player['username'], player['email'], str(rid)):
+    buyer = _one('select u.id, u.username, u.email from users u join reservations r on r.user_id=u.id where r.id=%s', rid)
+    for secret in ('streamer@exemplo.com', 'nota interna', 'Ciclano', 'Beltrano', 'BELTRANO10', 'outro@exemplo.com',
+                   '••••zz', '777', str(buyer['id']), buyer['username'], buyer['email'], str(rid)):
         assert secret not in text, secret
 
     stranger = login(make_user('sem_parceria')).get('/me/export').json()
     assert not any(stranger[k] for k in stranger if k.startswith('streamer_'))
+
+
+def test_dono_de_console_que_tambem_e_streamer_exporta_e_libera(world, freeze):
+    person = make_user('dono_streamer_s0', roles=('client', 'owner'))
+    admin, streamer = _setup(world, freeze)
+    assert admin.patch(f"/admin/streamers/{streamer['id']}",
+                       json={'owner_user_id': str(person['id'])}).status_code == 200
+    data = login(person).get('/me/export').json()
+    assert [r['name'] for r in data['streamer_cadastros']] == ['Fulana']
+    assert [c['code'] for c in data['streamer_cupons']] == ['FULANA10']
+    assert _delete(login(person), person).status_code == 202
+    assert _record(streamer)['owner_user_id'] is None
+
+
+# ---------------------------------------------------------------- 2b. venda em aberto, limpeza e admin
+def _record(streamer):
+    return _one('select * from streamers where id=%s', streamer['id'])
+
+
+def _linked(world, freeze, username='pessoa_s0'):
+    person = make_user(username)
+    admin, streamer = _setup(world, freeze)
+    assert admin.patch(f"/admin/streamers/{streamer['id']}", json={'email': person['email']}).status_code == 200
+    return person, admin, streamer
+
+
+def _assert_released(streamer):
+    row = _record(streamer)
+    assert (row['email'], row['owner_user_id'], row['destination_enc'], row['destination_masked'],
+            row['pix_key_type'], row['contact'], row['channel_url'], row['status']) == (
+        None, None, None, None, None, '', '', 'paused')
+    assert not _one('select 1 from coupons where streamer_id=%s and active', streamer['id'])
+
+
+def test_venda_paga_e_nao_jogada_impede_a_exclusao(world, freeze):
+    person, _, streamer = _linked(world, freeze)
+    _, rid, _ = _buy(world, freeze)
+    _real_sale(rid)
+    api = login(person)
+    blocks = api.get('/me/deletion-eligibility').json()['impediments']
+    assert [b['code'] for b in blocks] == ['streamer_pending_sales']
+    assert _delete(api, person).status_code == 409
+    assert _record(streamer)['email'] == person['email']
+    _sql("update reservations set status='cancelled' where id=%s", rid)
+    assert _delete(login(person), person).status_code == 202
+
+
+def test_remarcacao_ainda_nao_jogada_impede_a_exclusao(world, freeze):
+    person, _, _ = _linked(world, freeze)
+    _, rid, _ = _buy(world, freeze)
+    _real_sale(rid)
+    columns = _one("""select string_agg(quote_ident(column_name), ',') c from information_schema.columns
+        where table_schema='public' and table_name='reservations' and is_generated='NEVER'""")['c']
+    _sql(f"""insert into reservations({columns}) select {",".join("n." + c for c in columns.split(","))} from reservations r,
+        lateral jsonb_populate_record(r, jsonb_build_object('id', gen_random_uuid(), 'code', 'REMARC1',
+            'rescheduled_from', r.id, 'starts_at', r.starts_at + interval '2 days',
+            'ends_at', r.ends_at + interval '2 days', 'blocked_until', r.blocked_until + interval '2 days')) n
+        where r.id=%s""", rid)
+    _sql("update reservations set status='cancelled' where id=%s", rid)
+    blocks = login(person).get('/me/deletion-eligibility').json()['impediments']
+    assert 'streamer_pending_sales' in [b['code'] for b in blocks]
+
+
+def test_comissao_ja_paga_nao_impede_e_a_chave_e_apagada(world, freeze):
+    person, admin, streamer, _ = _commission_sale(world, freeze)
+    _sql("update streamers set contact='11 99999', channel_url='https://twitch.tv/x' where id=%s", streamer['id'])
+    freeze(at(4, 9))
+    assert _pay_streamer(admin, streamer, 300).status_code == 201
+    assert _delete(login(person), person).status_code == 202
+    _assert_released(streamer)
+    assert _one('select destination_masked from streamer_payouts where streamer_id=%s',
+                streamer['id'])['destination_masked'] == '••••om'
+    # O cadastro solto, com histórico, não passa para outra pessoa.
+    r = admin.patch(f"/admin/streamers/{streamer['id']}", json={'email': 'nova@exemplo.com'})
+    assert r.status_code == 409 and r.json()['code'] == 'recipient_has_history', r.text
+
+
+def test_cadastro_com_historico_nao_troca_de_recebedor(world, freeze):
+    _, admin, streamer, _ = _commission_sale(world, freeze)
+    other = make_user('outra_pessoa_s0')
+    for change in ({'email': other['email']}, {'owner_user_id': str(other['id'])}):
+        r = admin.patch(f"/admin/streamers/{streamer['id']}", json=change)
+        assert r.status_code == 409 and r.json()['code'] == 'recipient_has_history', r.text
+
+
+def test_email_nao_confirmado_nao_mexe_no_cadastro(world, freeze):
+    person = make_user('sem_confirmar_s0', verified=False)
+    admin, streamer = _setup(world, freeze)
+    assert admin.patch(f"/admin/streamers/{streamer['id']}", json={'email': person['email']}).status_code == 200
+    player, rid, _ = _buy(world, freeze)
+    _play(freeze, player, rid)
+    _real_sale(rid)
+    assert _delete(login(person), person).status_code == 202
+    row = _record(streamer)
+    assert row['email'] == person['email'] and row['destination_enc'] and row['status'] == 'active'
+    assert _one('select 1 from coupons where streamer_id=%s and active', streamer['id'])
+
+
+def test_exclusao_pelo_admin_solta_o_cadastro(freeze):
+    person = make_user('vinculada_admin_s0')
+    admin, _ = admin_api('chefe_s0')
+    streamer = _streamer(admin, owner_user_id=str(person['id']), email=person['email'])
+    assert _coupon(admin, streamer).status_code == 201
+    r = admin.delete(f"/admin/users/{person['id']}", json={'reason': 'pedido do titular'})
+    assert r.status_code == 200, r.text
+    _assert_released(streamer)
+    assert not _payee(person)
+
+
+def test_conta_apagada_pelo_admin_nunca_e_recebedora(freeze):
+    person = make_user('fantasma_s0')
+    admin, _ = admin_api('chefe_s0')
+    streamer = _streamer(admin, owner_user_id=str(person['id']))
+    _sql("update users set status='suspended', deleted_at=now() where id=%s", person['id'])
+    with tx() as conn:
+        assert stripe_readiness.streamer_user(conn, streamer['id']) is None
+    assert not _payee(person)
 
 
 # ---------------------------------------------------------------- 4. arquivado
