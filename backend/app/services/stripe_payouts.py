@@ -54,7 +54,7 @@ def _send(batch_id, payment_id, reason: str) -> None:
         if exc.code == 'stripe_charge_mismatch':
             with tx() as conn:
                 stripe_splits.alert_superadmins(conn, 'Uma cobrança no Stripe não confere com a venda; o repasse ficou retido.',
-                                                'repasse semanal', f'charge:{payment_id}')
+                                                'repasse semanal', f'charge:{payment_id}:{batch_id}')
     except Exception as exc:
         log.warning('Repasse Stripe falhou: %s', type(exc).__name__)
         status, note = 'retry', 'Falha inesperada.'
@@ -67,8 +67,14 @@ def _send(batch_id, payment_id, reason: str) -> None:
                      (batch_id, payment_id, status, note, timeutil.now(), MAX_ATTEMPTS))
 
 
+_unanswered: dict = {}   # lote -> quando o Stripe não respondeu pela última vez
+
+
 def _confirm(batch: dict) -> bool:
     """Antes de dar algo como falho, pergunta ao Stripe. Devolve False se não deu para perguntar."""
+    last = _unanswered.get(batch['id'])
+    if last and timeutil.now() - last < RETRY_AFTER:
+        return False   # Stripe fora: não insiste a cada ciclo
     with tx() as conn:
         doubtful = all_(conn, '''select distinct i.payment_id from stripe_batch_items i
             join stripe_transfers t on t.payment_id=i.payment_id and t.status='sending'
@@ -80,28 +86,48 @@ def _confirm(batch: dict) -> bool:
         except Exception as exc:
             answered = False
             log.warning('Conferência do lote falhou: %s', getattr(exc, 'code', type(exc).__name__))
+    if answered:
+        _unanswered.pop(batch['id'], None)
+    else:
+        _unanswered[batch['id']] = timeutil.now()
     return answered
 
 
 def _summary(conn, batch_id) -> list[dict]:
-    """Por pessoa: o que saiu neste lote e o que ficou retido, inclusive venda retida antes de haver transferência."""
-    return all_(conn, '''
-        with sent as (
-            select recipient_user_id user_id, sum(owner_cents + streamer_cents) sent, count(*) sales, 0 held
-              from stripe_transfers where batch_id=%s and status='created' and recipient_user_id is not null
-             group by recipient_user_id),
-        waiting as (
-            select part.user_id, 0 sent, 0 sales, sum(part.cents) held
-              from stripe_batch_items i join stripe_splits s on s.payment_id=i.payment_id
-             cross join lateral (values (s.owner_user_id, s.owner_cents, 'owner'),
-                                        (s.streamer_user_id, s.streamer_cents, 'streamer')) part(user_id, cents, role)
-             where i.batch_id=%s and i.status='held' and coalesce(s.hold_reason, '') <> 'ja_pago'
-               and part.user_id is not null and part.cents > 0
-               and not exists (select 1 from stripe_transfers t where t.payment_id=i.payment_id and t.status='created'
-                               and case part.role when 'owner' then t.owner_cents else t.streamer_cents end > 0)
-             group by part.user_id)
-        select user_id, sum(sent)::bigint sent, sum(sales)::bigint sales, sum(held)::bigint held
-          from (select * from sent union all select * from waiting) both_sides group by user_id''', (batch_id, batch_id))
+    """Por pessoa, só o que é DELA: o que saiu neste lote e o que ficou retido, com o motivo."""
+    people: dict = {}
+
+    def entry(user_id):
+        return people.setdefault(str(user_id), {'user_id': str(user_id), 'sent': 0, 'sales': 0, 'held': 0,
+                                                'reasons': set()})
+
+    for row in all_(conn, '''select recipient_user_id, sum(owner_cents + streamer_cents)::bigint cents,
+            count(*)::bigint sales from stripe_transfers
+            where batch_id=%s and status='created' and recipient_user_id is not null
+            group by recipient_user_id''', (batch_id,)):
+        entry(row['recipient_user_id']).update(sent=int(row['cents']), sales=int(row['sales']))
+    items = all_(conn, '''select i.payment_id, p.reservation_id, s.streamer_user_id, s.streamer_cents, s.hold_reason,
+            s.total_cents - s.refunded_cents kept from stripe_batch_items i
+            join stripe_splits s on s.payment_id=i.payment_id join payments p on p.id=i.payment_id
+            where i.batch_id=%s and i.status='held' ''', (batch_id,))
+    for item in items:
+        parts = [(o['user_id'], 'owner', int(o['cents']))
+                 for o in stripe_splits.owner_parts(conn, item['reservation_id'], include_paid=False)]
+        paid = one(conn, "select 1 from streamer_commissions where reservation_id=%s and status='paid'",
+                   (item['reservation_id'],))
+        if item['streamer_user_id'] and not paid:
+            parts.append((item['streamer_user_id'], 'streamer', item['streamer_cents']))
+        for user_id, role, cents in parts:
+            if cents <= 0 or one(conn, f"""select 1 from stripe_transfers where payment_id=%s and status='created'
+                                           and {role}_cents>0""", (item['payment_id'],)):
+                continue
+            own = one(conn, '''select hold_reason from stripe_transfers where payment_id=%s and status='held'
+                                 and recipient_user_id=%s''', (item['payment_id'], user_id))
+            reason = (own and own['hold_reason']) or item['hold_reason']
+            person = entry(user_id)
+            person['held'] += min(cents, item['kept'])
+            person['reasons'].add(stripe_splits.HOLDS.get(reason, 'Aguardando liberação.'))
+    return list(people.values())
 
 
 def _finish(batch: dict) -> None:
@@ -125,7 +151,8 @@ def _finish(batch: dict) -> None:
             if not (row['sent'] or row['held']) or not stripe_accounts.enabled_for(conn, str(row['user_id'])):
                 continue
             notifications.notify(conn, str(row['user_id']), 'stripe_payout_summary', {
-                'data': day, 'enviado': _money(row['sent']), 'vendas': str(row['sales']), 'retido': _money(row['held'])},
+                'data': day, 'enviado': _money(row['sent']), 'vendas': str(row['sales']), 'retido': _money(row['held']),
+                'motivo': ''.join(f' Motivo: {text}' for text in sorted(row['reasons']))},
                 dedupe=f"stripe-batch:{batch['id']}:{row['user_id']}", link='/recebimentos')
         totals = {r['status']: r['n'] for r in all_(conn, '''select status, count(*) n from stripe_batch_items
                                                             where batch_id=%s group by status''', (batch['id'],))}

@@ -115,7 +115,8 @@ pacote 3. Dia e hora ficam em Parâmetros > Pagamentos e recebimentos, só para 
 Stripe selecionado. Se o servidor estiver fora na hora marcada, o lote roda **uma vez ao voltar** e os
 superadministradores são avisados quando o atraso passa de 24 h; lote interrompido é retomado. Ao ligar o Stripe
 ou mudar dia e hora, horário que já passou **não** dispara lote (a hora atual dispara). Há no máximo um lote por
-semana.
+semana; ao mudar o dia, o intervalo até o lote seguinte pode chegar a 13 dias. Salvar o mesmo valor não conta como
+mudança. Cada pessoa vê no resumo só a própria parte, com o motivo do que ficou retido.
 
 - Quem não está apto fica **retido** e entra no lote da semana seguinte.
 - Falha é repetida até 3 vezes, de 10 em 10 minutos. Antes de avisar, o sistema pergunta ao Stripe: só conta como

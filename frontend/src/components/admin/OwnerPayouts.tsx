@@ -143,7 +143,7 @@ function StripeAccountsSection() {
   </section>;
 }
 
-type StripeSplit = { payment_id: string; reservation_code: string; total_cents: number; refunded_cents: number; owner_cents: number; streamer_cents: number; platform_cents: number; excess_cents: number; divergences: { transfer_id: string; amount_cents: number }[]; owner_username: string | null; streamer_username: string | null; hold: string | null; eligible: boolean; transfers: { status: string; amount_cents: number; reason: string | null }[] };
+type StripeSplit = { payment_id: string; reservation_code: string; total_cents: number; refunded_cents: number; owner_cents: number; streamer_cents: number; platform_cents: number; excess_cents: number; divergences: { transfer_id: string; amount_cents: number }[]; owners?: { username: string; cents: number }[]; owner_username: string | null; streamer_username: string | null; hold: string | null; eligible: boolean; transfers: { status: string; amount_cents: number; reason: string | null }[] };
 const TRANSFER_STATUS: Record<string, string> = { created: 'Transferido', held: 'Retido', sending: 'Enviando', failed: 'Recusado' };
 
 /** Card 597 (pacote 3): divisão por venda do Stripe de teste. Só aparece quando há venda. */
@@ -185,7 +185,7 @@ function StripeSplitsSection() {
     <DataTable mobileCards="tablet" limit={10} rows={list.data} empty="Nenhuma venda." cols={[
       ['Venda', (s) => s.reservation_code],
       ['Total', (s) => money(s.total_cents - s.refunded_cents)],
-      ['Proprietário', (s) => s.owner_cents ? `${money(s.owner_cents)} · ${s.owner_username ?? '—'}` : '—'],
+      ['Proprietário', (s) => (s.owners?.length ?? 0) > 1 ? s.owners!.map((o) => `${money(o.cents)} · ${o.username}`).join(' / ') : s.owner_cents ? `${money(s.owner_cents)} · ${s.owner_username ?? '—'}` : '—'],
       ['Streamer', (s) => s.streamer_cents ? `${money(s.streamer_cents)} · ${s.streamer_username ?? 'sem conta no site'}` : '—'],
       ['Plataforma', (s) => money(s.platform_cents)],
       ['Situação', situation],

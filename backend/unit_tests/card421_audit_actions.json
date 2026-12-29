@@ -117,6 +117,7 @@
     "package.deleted": 7,
     "payment.stripe_account_created": 90,
     "payment.stripe_batch_finished": 90,
+    "payment.stripe_divergence_reduced": 90,
     "payment.stripe_divergence_resolved": 90,
     "payment.stripe_account_unlinked": 90,
     "payment.stripe_link_issued": 90,

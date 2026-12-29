@@ -4025,9 +4025,11 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         if key in ('prewake_enabled', 'prep_lead_minutes', 'setup_minutes', 'join_bonus_seconds'):
             agents = all_(conn, 'select id from console_agents order by id')
             occupancy_before = {row['id']: agent_capacity.snapshot(conn, row['id']) for row in agents}
+        previous_value = one(conn, 'select value from global_settings where key=%s', (key,))
         conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                         on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''', (key, Jsonb(body.value), p.user_id))
-        if key in ('payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour'):
+        if (key in ('payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour')
+                and (not previous_value or previous_value['value'] != body.value)):
             # Card 597: horário anterior à mudança não dispara lote.
             conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                             on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''',

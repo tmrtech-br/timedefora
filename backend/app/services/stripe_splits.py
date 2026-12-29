@@ -88,6 +88,16 @@ def _compute(conn, payment: dict) -> dict:
             'hold_reason': holds[0] if holds else None}
 
 
+def owner_parts(conn, reservation_id, include_paid: bool = True) -> list[dict]:
+    """Quanto cabe a CADA proprietário na venda (remarcação pode envolver donos diferentes)."""
+    out = ('cancelled', 'rejected') if include_paid else ('cancelled', 'rejected', 'paid')
+    return all_(conn, '''select o.owner_user_id user_id, u.username, sum(o.owner_cents)::bigint cents
+                           from owner_settlements o join users u on u.id=o.owner_user_id
+                          where o.reservation_id = any(%s) and o.status <> all(%s)
+                          group by o.owner_user_id, u.username order by u.username''',
+                (streamer_commissions._chain(conn, reservation_id), list(out)))
+
+
 def _sent_cents(conn, payment_id) -> dict:
     row = one(conn, '''select coalesce(sum(owner_cents), 0) owner, coalesce(sum(streamer_cents), 0) streamer
                          from stripe_transfers where payment_id=%s and status='created' ''', (payment_id,))
@@ -120,11 +130,21 @@ def resolve_divergence(payment_id, transfer_id: str, actor_id: str, reason: str)
     found = StripeProvider().request('GET', f'/transfers/{transfer_id}')
     left = 0 if found.get('reversed') else int(found.get('amount') or 0) - int(found.get('amount_reversed') or 0)
     if left > 0:
-        with tx() as conn:   # reversão parcial: passa a contar só o que continua lá
-            conn.execute('update stripe_divergences set amount_cents=%s where transfer_id=%s', (left, transfer_id))
+        if left != row['amount_cents']:
+            with tx(actor_id) as conn:   # reversão parcial: passa a contar só o que continua lá
+                _payment(conn, payment_id, lock=True)
+                conn.execute('''update stripe_divergences set amount_cents=%s
+                                 where transfer_id=%s and resolved_at is null''', (left, transfer_id))
+                audit_event(conn, 'payment.stripe_divergence_reduced', 'stripe_transfers', payment_id, reason=reason,
+                            details={'payment_id': str(payment_id), 'transfer_id': transfer_id,
+                                     'before_cents': row['amount_cents'], 'amount_cents': left})
+                _record(conn, _payment(conn, payment_id))
         raise conflict('not_reversed', 'Reverta a transferência inteira no Stripe antes de dar baixa.')
     with tx(actor_id) as conn:
         _payment(conn, payment_id, lock=True)
+        if one(conn, '''select 1 from stripe_transfers where payment_id=%s and status='sending' and claimed_at > %s''',
+               (payment_id, timeutil.now() - CLAIM_TTL)):
+            raise conflict('in_progress', 'Há um envio em andamento nesta venda. Tente em 5 minutos.')
         if not one(conn, '''update stripe_divergences set resolved_at=%s, resolved_by=%s, resolve_reason=%s
                             where transfer_id=%s and resolved_at is null returning transfer_id''',
                    (timeutil.now(), actor_id, reason, transfer_id)):
@@ -465,7 +485,7 @@ def _send(payment_id, charge: str, account_id: str, item: dict, actor_id: str, r
 
 
 def admin_listing(conn) -> list[dict]:
-    rows = all_(conn, '''select s.payment_id, r.code reservation_code, p.approved_at, s.total_cents, s.refunded_cents,
+    rows = all_(conn, '''select s.payment_id, p.reservation_id, r.code reservation_code, p.approved_at, s.total_cents, s.refunded_cents,
             s.owner_cents, s.streamer_cents, s.platform_cents, s.excess_cents, s.hold_reason,
             o.username owner_username, m.username streamer_username,
             coalesce((select json_agg(json_build_object('status', t.status, 'amount_cents', t.owner_cents + t.streamer_cents,
@@ -481,6 +501,9 @@ def admin_listing(conn) -> list[dict]:
             p.approved_at desc nulls last limit 100''')
     now = timeutil.now()
     for row in rows:
+        reservation_id = row.pop('reservation_id')
+        row['owners'] = [{'username': o['username'], 'cents': int(o['cents'])}
+                         for o in owner_parts(conn, reservation_id)] if row['hold_reason'] else []
         row['hold'] = HOLDS.get(row.pop('hold_reason'))
         row['eligible'] = bool(row['approved_at'] and row['approved_at'] <= now - MIN_AGE)
         for item in row['transfers']:
