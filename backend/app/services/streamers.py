@@ -7,11 +7,14 @@ import logging
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, update
 from ..core.errors import AppError, conflict, not_found, unprocessable
-from . import notifications, owner_payouts, scheduling
+from . import notifications, owner_payouts, scheduling, stripe_accounts
 from .settings_store import get_settings
 from .streamer_commissions import PAYABLE
 
 log = logging.getLogger(__name__)
+
+# Página que o streamer abre para receber (qualquer usuário logado). Passa a /streamer quando o portal existir.
+STREAMER_PAGE = '/recebimentos'
 
 _REFUND_IN_FLIGHT = '''exists (select 1 from refunds rf join payments p on p.id=rf.payment_id
     where p.reservation_id=st.reservation_id and not p.is_duplicate and rf.status in ('requested','processing'))'''
@@ -53,7 +56,8 @@ def _name_free(conn, name: str, ignore=None) -> None:
 
 
 def _check_owner(conn, user_id) -> None:
-    if user_id and not one(conn, 'select 1 from users where id=%s', (user_id,)):
+    if user_id and not one(conn, "select 1 from users where id=%s and deleted_at is null and status<>'deleted'",
+                           (user_id,)):
         raise unprocessable('invalid_owner_account', 'Conta de proprietário não encontrada.')
 
 
@@ -420,6 +424,38 @@ def _summaries(conn, rows: list[dict]) -> list[dict]:
     return out
 
 
+def release_account(conn, user_id, email: str) -> None:
+    """Exclusão de conta (LGPD): tira o vínculo e o e-mail; o cadastro e o histórico financeiro ficam.
+
+    Se a conta excluída era a vinculada, o e-mail do cadastro também sai, mesmo sendo outro: sem isso o recebedor
+    passaria em silêncio para quem tiver aquele e-mail."""
+    rows = all_(conn, '''update streamers set
+            owner_user_id=case when owner_user_id=%(user)s then null else owner_user_id end,
+            email=null, email_sent_at=null, email_sent_by=null
+        where owner_user_id=%(user)s or lower(email)=lower(%(email)s) returning id''', {'user': user_id, 'email': email})
+    for row in rows:
+        audit_event(conn, 'streamer.account_released', 'streamers', row['id'], reason='account_deleted')
+
+
+def export_data(conn, user_id) -> dict:
+    """Portabilidade: só o que é do próprio streamer. Nada do jogador, de outro streamer ou da equipe."""
+    mine = [r['id'] for r in all_(conn, f'''select s.id from streamers s
+        where {stripe_accounts._STREAMER_USER}=%s''', (user_id,))]
+    return {
+        # E-mail só quando é o da própria conta: com conta vinculada, o do cadastro pode ser de outra pessoa.
+        'streamer_cadastros': all_(conn, '''select name, platforms, commission_bps, status,
+                case when lower(email)=(select lower(email) from users where id=%s) then email end email,
+                contact, channel_url, started_on, pix_key_type, destination_masked, created_at
+            from streamers where id = any(%s) order by created_at''', (user_id, mine)),
+        'streamer_cupons': all_(conn, '''select code, discount_type, discount_value, active, valid_from, valid_until,
+                created_at from coupons where streamer_id = any(%s) order by created_at''', (mine,)),
+        'streamer_comissoes': all_(conn, '''select base_cents, share_bps, amount_cents, status, created_at, updated_at
+            from streamer_commissions where streamer_id = any(%s) order by created_at''', (mine,)),
+        'streamer_repasses_pix': all_(conn, '''select amount_cents, destination_masked, paid_on, created_at
+            from streamer_payouts where streamer_id = any(%s) order by created_at''', (mine,)),
+    }
+
+
 def listing(conn, streamer_id=None, status: str | None = None) -> dict:
     rows = all_(conn, f'''select * from streamers
         where (%s::uuid is null or id=%s)
@@ -514,7 +550,7 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: st
                              {'valor': f'{timeutil.money(total)} ({owner_payouts.TEST_LABEL})',
                               'destino': streamer['destination_masked'], 'jogo': 'comissão de streamer',
                               'marca_teste': owner_payouts.TEST_LABEL},
-                             dedupe=f"streamer_test_payout:{payout['id']}", link='/proprietario#recebimento')
+                             dedupe=f"streamer_test_payout:{payout['id']}", link=STREAMER_PAGE)
     return {'ok': True, 'idempotent': False, 'payout': payout}
 
 

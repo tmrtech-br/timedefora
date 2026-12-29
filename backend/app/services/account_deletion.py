@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import STAFF_ROLES
 from ..core.errors import AppError, bad_request, conflict, not_found
-from . import auth, consoles, deletion_email, support_attachments, stripe_accounts
+from . import auth, consoles, deletion_email, streamers, support_attachments, stripe_accounts
 from .owner_payouts import TEST_ONLY_SETTLEMENT
 
 
@@ -128,6 +128,16 @@ def impediments(conn, user_id: str) -> list[dict]:
     ]
     out = [{'code': code, 'message': message} for code, message, query in checks
            if one(conn, query + ' limit 1', (user_id,) * query.count('%s'))]
+    # Comissão de streamer ainda devida à pessoa (mesma regra do recebedor; origem só de teste não impede).
+    due = one(conn, f'''select coalesce(sum(st.amount_cents) filter (where st.status='held'), 0) held,
+            coalesce(sum(st.amount_cents) filter (where st.status='eligible'), 0) eligible
+        from streamer_commissions st join streamers s on s.id=st.streamer_id
+        where {stripe_accounts._STREAMER_USER}=%s and st.status in ('held','eligible')
+          and not {TEST_ONLY_SETTLEMENT}''', (user_id,))
+    if due['held'] or due['eligible']:
+        out.append({'code': 'streamer_commissions', 'message':
+                    f"Há comissão de streamer ainda não paga: {timeutil.money(due['eligible'])} a receber e "
+                    f"{timeutil.money(due['held'])} retido para análise. Fale com o suporte."})
     for block in out:
         if block['code'] in ('reservations', 'sessions'):
             block['items'] = _blocking_items(conn, block['code'], user_id)
@@ -257,6 +267,7 @@ def _minimize(conn, u: dict, did):
         conn.execute(f'delete from {table} where user_id=%s', (uid,))
     conn.execute('delete from ps_app_link_authorizations where actor_user_id=%s', (uid,))
     stripe_accounts.forget(conn, uid)   # card 597
+    streamers.release_account(conn, uid, u['email'])   # card 597: antes de o e-mail da conta ser trocado
     conn.execute('update role_assignments set revoked_at=%s,revoked_by=%s where user_id=%s and revoked_at is null', (now, uid, uid))
     conn.execute("update user_permissions set overrides='{}'::jsonb,profile_id=null,version=version+1 where user_id=%s", (uid,))
     conn.execute('delete from dev_mailbox where lower(btrim(to_address))=%s', (deletion_email.normalize(u['email']),))
