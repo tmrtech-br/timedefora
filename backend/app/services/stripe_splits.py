@@ -76,8 +76,8 @@ def _compute(conn, payment: dict) -> dict:
     sent = _sent_cents(conn, payment['id'])
     kept = payment['amount_cents'] - refunds['done'] if payment['status'] == 'approved' else 0
     excess = max(0, sent['owner'] + sent['streamer'] + _divergent_cents(conn, payment['id']) - kept)
-    over = sum(row['amount_cents'] for row in all_(conn, 'select roles, amount_cents from stripe_divergences where payment_id=%s',
-                                                   (payment['id'],)) if any(sent[r] for r in row['roles'].split('+')))
+    over = sum(row['amount_cents'] for row in _divergences(conn, payment['id'])
+               if any(sent[r] for r in row['roles'].split('+')))
     if not {'apuracao_retida', 'sem_apuracao'} & set(holds):
         over += max(0, sent['owner'] - owner_cents) + max(0, sent['streamer'] - streamer_cents)
     excess = max(excess, over)
@@ -88,20 +88,75 @@ def _compute(conn, payment: dict) -> dict:
             'hold_reason': holds[0] if holds else None}
 
 
+def owner_parts(conn, reservation_id, include_paid: bool = True) -> list[dict]:
+    """Quanto cabe a CADA proprietário na venda (remarcação pode envolver donos diferentes)."""
+    out = ('cancelled', 'rejected') if include_paid else ('cancelled', 'rejected', 'paid')
+    return all_(conn, '''select o.owner_user_id user_id, u.username, sum(o.owner_cents)::bigint cents
+                           from owner_settlements o join users u on u.id=o.owner_user_id
+                          where o.reservation_id = any(%s) and o.status <> all(%s)
+                          group by o.owner_user_id, u.username order by u.username''',
+                (streamer_commissions._chain(conn, reservation_id), list(out)))
+
+
 def _sent_cents(conn, payment_id) -> dict:
     row = one(conn, '''select coalesce(sum(owner_cents), 0) owner, coalesce(sum(streamer_cents), 0) streamer
                          from stripe_transfers where payment_id=%s and status='created' ''', (payment_id,))
     return {'owner': row['owner'], 'streamer': row['streamer']}
 
 
+def _divergences(conn, payment_id) -> list[dict]:
+    """Só as que ainda não receberam baixa."""
+    return all_(conn, '''select transfer_id, roles, amount_cents from stripe_divergences
+                         where payment_id=%s and resolved_at is null''', (payment_id,))
+
+
 def _divergent_cents(conn, payment_id) -> int:
-    return one(conn, 'select coalesce(sum(amount_cents), 0) c from stripe_divergences where payment_id=%s',
-               (payment_id,))['c']
+    return sum(row['amount_cents'] for row in _divergences(conn, payment_id))
 
 
 def _divergent_roles(conn, payment_id) -> set[str]:
-    return {role for row in all_(conn, 'select roles from stripe_divergences where payment_id=%s', (payment_id,))
-            for role in row['roles'].split('+')}
+    return {role for row in _divergences(conn, payment_id) for role in row['roles'].split('+')}
+
+
+def resolve_divergence(payment_id, transfer_id: str, actor_id: str, reason: str) -> None:
+    """Baixa de uma divergência: só depois de revertida por inteiro no Stripe, conferido na hora."""
+    if not stripe_provider.configured():
+        raise AppError(503, 'stripe_unavailable', 'Stripe de teste não configurado.')
+    with tx() as conn:
+        row = one(conn, '''select roles, amount_cents from stripe_divergences
+                           where payment_id=%s and transfer_id=%s and resolved_at is null''', (payment_id, transfer_id))
+    if not row:
+        raise not_found('Divergência não encontrada.')
+    found = StripeProvider().request('GET', f'/transfers/{transfer_id}')
+    left = 0 if found.get('reversed') else int(found.get('amount') or 0) - int(found.get('amount_reversed') or 0)
+    if left > 0:
+        if left != row['amount_cents']:
+            with tx(actor_id) as conn:   # reversão parcial: passa a contar só o que continua lá
+                _payment(conn, payment_id, lock=True)
+                conn.execute('''update stripe_divergences set amount_cents=%s
+                                 where transfer_id=%s and resolved_at is null''', (left, transfer_id))
+                audit_event(conn, 'payment.stripe_divergence_reduced', 'stripe_transfers', payment_id, reason=reason,
+                            details={'payment_id': str(payment_id), 'transfer_id': transfer_id,
+                                     'before_cents': row['amount_cents'], 'amount_cents': left})
+                _record(conn, _payment(conn, payment_id))
+        raise conflict('not_reversed', 'Reverta a transferência inteira no Stripe antes de dar baixa.')
+    with tx(actor_id) as conn:
+        _payment(conn, payment_id, lock=True)
+        if one(conn, '''select 1 from stripe_transfers where payment_id=%s and status='sending' and claimed_at > %s''',
+               (payment_id, timeutil.now() - CLAIM_TTL)):
+            raise conflict('in_progress', 'Há um envio em andamento nesta venda. Tente em 5 minutos.')
+        if not one(conn, '''update stripe_divergences set resolved_at=%s, resolved_by=%s, resolve_reason=%s
+                            where transfer_id=%s and resolved_at is null returning transfer_id''',
+                   (timeutil.now(), actor_id, reason, transfer_id)):
+            raise conflict('already_resolved', 'Esta divergência já recebeu baixa.')
+        # O envio que ficou esperando usa outra chave: a antiga devolveria a transferência revertida.
+        roles = row['roles'].split('+')
+        conn.execute('''update stripe_transfers set status='failed', attempts=attempts+1, sent_since=null
+                         where payment_id=%s and status='sending' and ((owner_cents>0 and %s) or (streamer_cents>0 and %s))''',
+                     (payment_id, 'owner' in roles, 'streamer' in roles))
+        audit_event(conn, 'payment.stripe_divergence_resolved', 'stripe_transfers', payment_id, reason=reason,
+                    details={'payment_id': str(payment_id), 'transfer_id': transfer_id})
+        _record(conn, _payment(conn, payment_id))
 
 
 def _alert(conn, payment_id, message: str, dedupe: str) -> None:
@@ -266,10 +321,10 @@ def _reconcile(payment_id, actor_id, reason: str) -> set[str]:
                 continue
             conn.execute('delete from stripe_transfers where id = any(%s)', ([r['id'] for r in rows],))
             row = one(conn, '''insert into stripe_transfers(payment_id, recipient_user_id, owner_cents,
-                    streamer_cents, status, account_id, stripe_transfer_id, batch_id)
-                    values (%s,%s,%s,%s,'created',%s,%s,%s) returning id''',
+                    streamer_cents, status, account_id, stripe_transfer_id, batch_id, updated_at)
+                    values (%s,%s,%s,%s,'created',%s,%s,%s,%s) returning id''',
                       (payment_id, meta.get('user_id') or None, expected['owner'], expected['streamer'],
-                       found.get('destination'), found['id'], next((r['batch_id'] for r in rows), None)))
+                       found.get('destination'), found['id'], next((r['batch_id'] for r in rows), None), timeutil.now()))
             audit_event(conn, 'payment.stripe_transfer_adopted', 'stripe_transfers', row['id'], reason=reason,
                         details=details)
             settle_items(conn, payment_id=payment_id)
@@ -430,12 +485,15 @@ def _send(payment_id, charge: str, account_id: str, item: dict, actor_id: str, r
 
 
 def admin_listing(conn) -> list[dict]:
-    rows = all_(conn, '''select s.payment_id, r.code reservation_code, p.approved_at, s.total_cents, s.refunded_cents,
+    rows = all_(conn, '''select s.payment_id, p.reservation_id, r.code reservation_code, p.approved_at, s.total_cents, s.refunded_cents,
             s.owner_cents, s.streamer_cents, s.platform_cents, s.excess_cents, s.hold_reason,
             o.username owner_username, m.username streamer_username,
             coalesce((select json_agg(json_build_object('status', t.status, 'amount_cents', t.owner_cents + t.streamer_cents,
                         'reason', t.hold_reason) order by t.created_at) from stripe_transfers t
-                       where t.payment_id=s.payment_id), '[]'::json) transfers
+                       where t.payment_id=s.payment_id), '[]'::json) transfers,
+            coalesce((select json_agg(json_build_object('transfer_id', d.transfer_id, 'amount_cents', d.amount_cents))
+                        from stripe_divergences d where d.payment_id=s.payment_id and d.resolved_at is null),
+                     '[]'::json) divergences
         from stripe_splits s join payments p on p.id=s.payment_id join reservations r on r.id=p.reservation_id
         left join users o on o.id=s.owner_user_id left join users m on m.id=s.streamer_user_id
         order by (s.excess_cents>0) desc,
@@ -443,6 +501,9 @@ def admin_listing(conn) -> list[dict]:
             p.approved_at desc nulls last limit 100''')
     now = timeutil.now()
     for row in rows:
+        reservation_id = row.pop('reservation_id')
+        row['owners'] = [{'username': o['username'], 'cents': int(o['cents'])}
+                         for o in owner_parts(conn, reservation_id)] if row['hold_reason'] else []
         row['hold'] = HOLDS.get(row.pop('hold_reason'))
         row['eligible'] = bool(row['approved_at'] and row['approved_at'] <= now - MIN_AGE)
         for item in row['transfers']:

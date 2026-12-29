@@ -245,8 +245,8 @@ def _template(conn, code: str, channel: str) -> dict | None:
                 'body_html': '<!doctype html><html lang="pt-BR"><body><p>' + body +
                              '</p><p><a href="{link}">Ver repasses</a></p></body></html>'}
     if code == 'stripe_payout_summary' and channel in ('email', 'in_app'):
-        body = ('Repasse de {data} (Stripe, ambiente de teste): {enviado} em {vendas} venda(s). Retido até o cadastro '
-                'ficar ativo: {retido}. O repasse por Pix não muda.')
+        body = ('Repasse de {data} (Stripe, ambiente de teste): {enviado} em {vendas} venda(s). Retido: {retido}.'
+                '{motivo} O repasse por Pix não muda.')
         return {'subject': 'Seu repasse semanal', 'body_text': 'Olá, {nome_usuario}! ' + body,
                 'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
                              '</p><p><a href="{link}">Ver meu cadastro</a></p><p>Equipe Time de Fora</p></body></html>'}

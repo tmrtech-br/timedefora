@@ -3,7 +3,7 @@ import { installMockApi } from './fixtures/mockApi';
 
 const me = { authenticated: true, user: { id: 'a', username: 'chefe', roles: ['superadmin'], mfa_enabled: true, mfa_verified: true, permission_overrides: {} } };
 const sale = { payment_id: 'p1', reservation_code: 'R-TESTE', total_cents: 900, refunded_cents: 0, owner_cents: 300, streamer_cents: 100,
-  platform_cents: 500, excess_cents: 0, owner_username: 'dono', streamer_username: 'fulana', hold: null, eligible: true, transfers: [] as unknown[] };
+  platform_cents: 500, excess_cents: 0, divergences: [], owner_username: 'dono', streamer_username: 'fulana', hold: null, eligible: true, transfers: [] as unknown[] };
 
 test('mostra a divisão, confirma e transfere uma vez; cabe no celular', async ({ page }) => {
   let posts = 0;

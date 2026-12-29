@@ -4025,8 +4025,15 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         if key in ('prewake_enabled', 'prep_lead_minutes', 'setup_minutes', 'join_bonus_seconds'):
             agents = all_(conn, 'select id from console_agents order by id')
             occupancy_before = {row['id']: agent_capacity.snapshot(conn, row['id']) for row in agents}
+        schedule_key = key in ('payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour')
+        previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key else None
         conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                         on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''', (key, Jsonb(body.value), p.user_id))
+        if schedule_key and (not previous_value or previous_value['value'] != body.value):
+            # Card 597: horário anterior à mudança não dispara lote.
+            conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
+                            on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''',
+                         (stripe_payouts.CHANGED_KEY, Jsonb(timeutil.now().isoformat()), p.user_id))
         for agent_id, before in occupancy_before.items():
             agent_capacity.validate(conn, agent_id, previous=before)
         audit_event(conn, 'settings.changed', 'global_settings', key, reason=body.reason, details={'value': body.value})
@@ -4448,6 +4455,18 @@ def stripe_splits_transfer(payment_id: uuid.UUID, body: StripeTransferIn, p: Pri
     if len(reason) < 5:
         raise unprocessable('validation_error', 'Informe o motivo (ao menos 5 caracteres).')
     return {'results': stripe_splits.transfer(payment_id, p.user_id, reason)}
+
+
+@router.post('/stripe-splits/{payment_id}/divergences/{transfer_id}/resolve')
+def stripe_divergence_resolve(payment_id: uuid.UUID, transfer_id: str, body: StripeTransferIn,
+                              p: Principal = Depends(SUPER)):
+    """Baixa de transferência divergente já revertida no Stripe."""
+    security.rate_limit(f'stripe-transfer:{p.user_id}', 30, 600)
+    reason = body.reason.strip()
+    if len(reason) < 5:
+        raise unprocessable('validation_error', 'Informe o motivo (ao menos 5 caracteres).')
+    stripe_splits.resolve_divergence(payment_id, transfer_id, p.user_id, reason)
+    return {'resolved': True}
 
 
 class StripeUnlinkIn(BaseModel):
