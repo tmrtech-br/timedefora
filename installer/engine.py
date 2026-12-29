@@ -185,6 +185,7 @@ class Installer:
         self.newer_files = []
         self.newer_secrets = []
         self.chiaki_status = None
+        self.skip_startup = False
 
     def _no_orca(self):
         fn = self.hooks.no_orca if self.hooks.no_orca is not None else no_orca
@@ -827,8 +828,12 @@ class Installer:
             command(['powercfg', '/change', option, '0'])
 
     def startup(self):
+        if self.skip_startup or not self.s.allow_elevation:
+            self.warn('Início automático não registrado; configure a tarefa manualmente com autorização.')
+            return
         if not self.s.windows_password:
             raise StageError('Informe a senha da conta Windows para registrar o início automático.')
+        self.require_startup_credential()
         script = Path(__file__).with_name('register-startup.ps1')
         payload = base64.b64encode(self.s.windows_password.encode('utf-8')) + b'\n'
         try:
@@ -840,12 +845,37 @@ class Installer:
             raise StageError('Não foi possível registrar a tarefa. Confira permissões e tente novamente.') from None
         finally:
             self.s.windows_password = ''
-        if result.returncode:
-            raise StageError('Não foi possível registrar a tarefa. Confira a senha, permissões e se já existe uma tarefa com esse nome.')
+        if result.returncode == 10:
+            self.warn('Tarefa de início já existente preservada; confira seus gatilhos, usuário e ação.')
+        elif result.returncode:
+            raise StageError('Não foi possível registrar a tarefa. Confira permissões e o direito de logon em lote.')
 
     def require_startup_credential(self):
+        if not self.s.allow_elevation:
+            self.skip_startup = True
+            self.warn('Início automático não será registrado: informe uma senha Windows utilizável no aplicativo ou configure a tarefa manualmente.')
+            return
+        self.skip_startup = False
+        if not system.is_elevated():
+            self.s.windows_password = ''
+            raise StageError('Abra o aplicativo como administrador antes de restaurar para registrar a tarefa de boot.')
         if not self.s.windows_password:
-            raise StageError('Restaure pelo aplicativo de backup e informe a senha da conta Windows para o início automático.')
+            self.skip_startup = True
+            self.warn('Conta sem senha Windows informada: início automático não registrado; configure-o manualmente.')
+            return
+        try:
+            code = system.validate_windows_password(self.s.windows_password)
+        except OSError:
+            code = -1
+        if code:
+            self.s.windows_password = ''
+            if code == 1326:
+                raise StageError('Senha da conta Windows incorreta. Informe a senha da conta, não o PIN.')
+            if code == 1385:
+                raise StageError('A conta Windows não tem direito de logon em lote; ajuste a política antes de restaurar.')
+            if code in (1327, 1331):
+                raise StageError('Conta Windows indisponível ou sem senha utilizável para logon em lote.')
+            raise StageError('Não foi possível validar a conta Windows e o direito de logon em lote.')
 
     def start(self):
         if not self.s.start_services:

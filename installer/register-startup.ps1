@@ -4,7 +4,7 @@ $script = Join-Path $TdfDirectory 'Iniciar-Tudo.ps1'
 if (!(Test-Path -LiteralPath $script -PathType Leaf)) { throw 'Script de inicio ausente.' }
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 if (Get-ScheduledTask -TaskName 'Time de Fora - Iniciar' -ErrorAction SilentlyContinue) {
-    throw 'Tarefa existente: substituicao automatica recusada.'
+    exit 10
 }
 $encoded = [Console]::In.ReadLine()
 if (!$encoded) { throw 'Credencial ausente.' }

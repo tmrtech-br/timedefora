@@ -218,6 +218,8 @@ def test_secrets_reject_incomplete_before_writing(tmp_path):
 def test_preflight_rejects_wrong_password_before_restore(tmp_path, monkeypatch):
     install = Installer(settings(tmp_path))
     install.s.windows_password = 'senha-Windows-de-teste'
+    monkeypatch.setattr(engine.system, 'is_elevated', lambda: True)
+    monkeypatch.setattr(engine.system, 'validate_windows_password', lambda _: 0)
     install.s.backup.mkdir()
     (install.s.backup / 'segredos.tdfvault').write_bytes(seal(DATA, PASSWORD + '!'))
     write_manifest(install.s.backup)
