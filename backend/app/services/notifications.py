@@ -161,6 +161,9 @@ def _template(conn, code: str, channel: str) -> dict | None:
         return {'subject': subject, 'body_text': body_text, 'body_html': body_html}
     if code == 'stripe_onboarding_reminder' and channel in ('email', 'in_app'):
         subject = 'Conclua seu cadastro para receber repasses'
+        if channel == 'in_app':
+            short_text = 'Falta concluir o seu cadastro de recebimento no Stripe (ambiente de teste). O repasse atual por Pix não muda.'
+            return {'subject': subject, 'body_text': short_text, 'body_html': ''}
         body_text = (
             'Olá, {nome_usuario}!\n\n'
             'Falta concluir o seu cadastro de recebimento no Stripe (ambiente de teste). '
@@ -186,6 +189,9 @@ def _template(conn, code: str, channel: str) -> dict | None:
         return {'subject': subject, 'body_text': body_text, 'body_html': body_html}
     if code == 'stripe_account_status' and channel in ('email', 'in_app'):
         subject = 'Aviso sobre o seu cadastro de recebimento'
+        if channel == 'in_app':
+            short_text = '{aviso} (Stripe, ambiente de teste.) O repasse atual por Pix não muda.'
+            return {'subject': subject, 'body_text': short_text, 'body_html': ''}
         body_text = (
             'Olá, {nome_usuario}!\n\n'
             '{aviso} (Stripe, ambiente de teste.)\n'

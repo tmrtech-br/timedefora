@@ -58,6 +58,50 @@ test('contagem regressiva e mensagens de toast (erro, limite, rede) sem vazar da
   assert.equal(invalidCode.text.includes('dono@email.com'), false);
   assert.ok(invalidCode.codeError);
 
+  // 403 sem invalid_confirmation nunca vira "Código inválido ou vencido".
+  const unverified = stripeToastForError({
+    status: 403,
+    code: 'email_not_verified',
+    message: 'Confirme seu e-mail para usar recursos pagos.',
+  });
+  assert.equal(unverified.kind, 'warn');
+  assert.match(unverified.text, /Confirme o seu e-mail/i);
+  assert.doesNotMatch(unverified.text, /Código inválido/);
+  assert.equal(unverified.codeError, undefined);
+
+  const other403 = stripeToastForError({
+    status: 403,
+    code: 'csrf_failed',
+    message: 'Sessão expirada ou CSRF inválido. Recarregue a página.',
+  });
+  assert.equal(other403.kind, 'error');
+  assert.doesNotMatch(other403.text, /Código inválido/);
+  assert.match(other403.text, /Sessão expirada/);
+  assert.equal(other403.codeError, undefined);
+
+  // 409 diferencia stripe_onboarding_changed de stripe_onboarding_done.
+  const changed409 = stripeToastForError({
+    status: 409,
+    code: 'stripe_onboarding_changed',
+    message: 'O cadastro mudou. Tente de novo.',
+  });
+  assert.equal(changed409.kind, 'warn');
+  assert.match(changed409.text, /situação do seu cadastro mudou/);
+  assert.doesNotMatch(changed409.text, /já está concluído/);
+
+  const done409 = stripeToastForError({
+    status: 409,
+    code: 'stripe_onboarding_done',
+    message: 'Seu cadastro no Stripe já está concluído.',
+  });
+  assert.equal(done409.kind, 'info');
+  assert.match(done409.text, /já está concluído/);
+
+  // 502 após consumir código orienta pedir NOVO código.
+  const stripe502 = stripeToastForError({ status: 502, code: 'stripe_error' });
+  assert.equal(stripe502.kind, 'error');
+  assert.match(stripe502.text, /novo código/i);
+
   const limited = stripeToastForError({
     status: 429,
     code: 'rate_limited',
@@ -148,16 +192,39 @@ test('resumo unificado mantém um cabeçalho de situação e uma ação principa
   });
   assert.equal(streamerPending.kind, 'warn');
   assert.equal(streamerPending.primaryStep, 'stripe');
+
+  // Erro ao carregar Pix ou Stripe nunca pode informar "Tudo certo" / kind ok.
+  const pixFailed = computePayoutSummary({
+    showPix: true,
+    destination: null,
+    stripeEnabled: true,
+    stripeStatus: 'pending',
+    pixError: true,
+  });
+  assert.notEqual(pixFailed.kind, 'ok');
+  assert.doesNotMatch(pixFailed.text, /Tudo certo|Tudo pronto/);
+
+  const stripeFailed = computePayoutSummary({
+    showPix: true,
+    destination: { kind: 'pix', masked: '••••09' },
+    stripeEnabled: false,
+    stripeStatus: null,
+    stripeError: true,
+  });
+  assert.notEqual(stripeFailed.kind, 'ok');
+  assert.doesNotMatch(stripeFailed.text, /Tudo certo|Tudo pronto/);
 });
 
-test('componentes usam DigitCodeField (8 dígitos, one-time-code), toast padrão e fluxo unificado', () => {
+test('componentes usam DigitCodeField (8 dígitos, one-time-code), toast sem duplicar Pix e guardas do parecer RV-861', () => {
   const onboardingSrc = fs.readFileSync(path.join(__dirname, '..', 'src/components/StripeOnboarding.tsx'), 'utf8');
   const ownerSrc = fs.readFileSync(path.join(__dirname, '..', 'src/components/OwnerInventory.tsx'), 'utf8');
   const pageSrc = fs.readFileSync(path.join(__dirname, '..', 'src/app/recebimentos/page.tsx'), 'utf8');
+  const docsSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'docs/card597-stripe-teste.md'), 'utf8');
 
   assert.match(onboardingSrc, /<DigitCodeField/);
   assert.match(onboardingSrc, /length=\{8\}/);
   assert.match(onboardingSrc, /autoComplete="one-time-code"/);
+  assert.match(onboardingSrc, /focusSignal=/);
   assert.match(onboardingSrc, /Abrindo o Stripe\.\.\./);
   assert.match(onboardingSrc, /openingRef\.current/);
   assert.match(onboardingSrc, /from '@\/components\/Toaster'/);
@@ -165,4 +232,15 @@ test('componentes usam DigitCodeField (8 dígitos, one-time-code), toast padrão
   assert.match(ownerSrc, /Como você recebe/);
   assert.match(ownerSrc, /<StripeOnboardingStep/);
   assert.match(pageSrc, /<PayoutSetup/);
+
+  // RV-861 #1: showPix só para owner que não é equipe.
+  assert.match(pageSrc, /!isStaff\(me\)/);
+  // RV-861 #4: PayoutForm já exibe "Chave Pix salva." — onSaved não pode duplicar toast.
+  assert.doesNotMatch(onboardingSrc, /toast\([^)]*Chave Pix salva/);
+  assert.doesNotMatch(ownerSrc, /toast\([^)]*Chave Pix salva/);
+  // RV-861 B3/B4: falha no destino Pix ou Stripe renderiza BlockError no passo sem esconder o outro.
+  assert.match(ownerSrc, /BlockError/);
+  // RV-861 B6: docs atualizados para "Como você recebe".
+  assert.doesNotMatch(docsSrc, /Onde receber/);
+  assert.match(docsSrc, /Como você recebe/);
 });

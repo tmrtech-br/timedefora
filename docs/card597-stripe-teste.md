@@ -48,8 +48,8 @@ Uma reserva paga no teste **fica confirmada de verdade** e usa o console, sem en
 ## Pacote 2: cadastro de quem recebe
 
 Quem é proprietário de console ou streamer (conta de proprietário ligada a ele, ou mesmo e-mail **confirmado**),
-está em `STRIPE_TEST_USER_IDS` e com o Stripe escolhido vê **Completar cadastro no Stripe** em `/recebimentos` e no
-topo de "Onde receber". Uma conta por pessoa. O link é criado na hora, só para a própria pessoa logada (vale poucos
+está em `STRIPE_TEST_USER_IDS` e com o Stripe escolhido vê **Completar cadastro no Stripe** em `/recebimentos` e em
+"Como você recebe" (Configurações bancárias). Uma conta por pessoa. O link é criado na hora, só para a própria pessoa logada (vale poucos
 minutos e o Stripe pede para não enviá-lo por e-mail). CPF, banco, termos e selfie são informados no Stripe.
 
 Situação: **Pendente** (não concluiu), **Restrito** (voltou do cadastro, ou já foi ativo, e o Stripe ainda barra) e
@@ -65,7 +65,7 @@ Sem ele, o worker consulta as pendentes de hora em hora e as ativas uma vez por 
 
 | # | Fazer | Esperado |
 |---|---|---|
-| 1 | Com um dono da lista, abrir Área do proprietário > Onde receber | Cartão do Stripe "Pendente"; o Pix continua igual |
+| 1 | Com um dono da lista, abrir Portal do proprietário > Configurações bancárias ("Como você recebe") | Passo do Stripe "Pendente" no mesmo card; o Pix continua igual |
 | 2 | Tocar em **Completar cadastro no Stripe**, digitar o código recebido por e-mail e abrir | Abre o cadastro do Stripe em modo de teste; chegam os avisos de conta criada e link gerado |
 | 3 | Preencher com dados de teste e voltar ao site | "Ativo", ou "Restrito" enquanto o Stripe confere |
 | 4 | Financeiro: Repasses a proprietários | Tabela "Cadastro no Stripe (teste)" com a mesma situação |

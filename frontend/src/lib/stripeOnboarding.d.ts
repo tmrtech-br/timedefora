@@ -19,7 +19,7 @@ export declare function openStripeRedirect(
   url: string,
   handlers?: {
     assign?: (target: string) => void;
-    open?: (target: string, name?: string, features?: string) => unknown;
+    open?: (target: string, name?: string) => unknown;
   },
 ): { started: boolean; blocked: boolean; invalid: boolean };
 
@@ -28,4 +28,6 @@ export declare function computePayoutSummary(input: {
   destination?: { kind: 'pix' | 'bank'; masked: string } | null;
   stripeEnabled: boolean;
   stripeStatus?: 'pending' | 'restricted' | 'active' | null;
+  pixError?: boolean;
+  stripeError?: boolean;
 }): { kind: NoticeKind; text: string; primaryStep: 'pix' | 'stripe' | 'none' };

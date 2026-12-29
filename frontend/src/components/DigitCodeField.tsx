@@ -17,6 +17,7 @@ export type DigitCodeFieldProps = {
   disabled?: boolean;
   autoComplete?: 'one-time-code' | 'off';
   autoFocus?: boolean;
+  focusSignal?: number;
   centered?: boolean;
   className?: string;
 };
@@ -35,6 +36,7 @@ export default function DigitCodeField({
   disabled = false,
   autoComplete = 'off',
   autoFocus = false,
+  focusSignal = 0,
   centered = false,
   className = '',
 }: DigitCodeFieldProps) {
@@ -54,6 +56,14 @@ export default function DigitCodeField({
       autoFocused.current = false;
     }
   }, [autoFocus, disabled]);
+
+  useEffect(() => {
+    if (!focusSignal || disabled) return;
+    requestAnimationFrame(() => {
+      inputs.current[0]?.focus();
+      inputs.current[0]?.select();
+    });
+  }, [focusSignal, disabled]);
 
   if (slots.length !== length || fromSlots(slots) !== normalizedValue) {
     setSlots(toSlots(normalizedValue, length));

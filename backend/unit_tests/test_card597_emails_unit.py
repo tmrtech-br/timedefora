@@ -76,3 +76,22 @@ def test_email_aviso_status_cadastro_recebimento_escapa_html():
     assert '#6525ad' in body_html
     assert 'Pix não muda' in body_html and 'Pix não muda' in text
     assert 'suporte' in body_html.lower()
+
+
+def test_notificacoes_in_app_curtas_sem_url_crua_nem_assinatura():
+    for code, variables in (
+        ('stripe_onboarding_reminder', {'nome_usuario': 'dono_teste', 'link': 'https://timedefora.com.br/recebimentos'}),
+        ('stripe_account_status', {
+            'nome_usuario': 'dono_teste',
+            'aviso': 'A situação do seu cadastro de recebimento agora é: ativo.',
+            'link': 'https://timedefora.com.br/recebimentos',
+        }),
+    ):
+        tpl = notifications._template(None, code, 'in_app')
+        assert tpl is not None
+        rendered = notifications.render(tpl['body_text'], variables, False)
+        assert '\n' not in rendered
+        assert 'http' not in rendered
+        assert 'Equipe Time de Fora' not in rendered
+        assert 'Pix não muda' in rendered
+

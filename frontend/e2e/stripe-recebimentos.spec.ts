@@ -248,3 +248,55 @@ test('streamer fora da lista de teste não oferece cadastro nem quebra Pix', asy
   await expect(page.getByText('Não há cadastro de recebimento pendente')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toHaveCount(0);
 });
+
+test('owner + superadmin em /recebimentos não consulta destino Pix e mantém passo Stripe acessível', async ({ page }) => {
+  let pixCalls = 0;
+  const ownerSuperSession = {
+    authenticated: true,
+    user: {
+      id: 'dono-super',
+      username: 'chefe_dono',
+      roles: ['client', 'owner', 'superadmin'],
+      has_password: true,
+      email_verified: true,
+      mfa_enabled: true,
+      mfa_verified: true,
+      permission_overrides: {},
+    },
+  };
+  await installMockApi(page, ownerSuperSession, async ({ route, path: api }) => {
+    if (api === '/api/owner/payout-destination') {
+      pixCalls += 1;
+      await route.fulfill({ status: 422, json: { code: 'owner_required', detail: 'Informe o proprietário.' } });
+      return true;
+    }
+    if (api === '/api/me/stripe-account') {
+      await route.fulfill({ json: { enabled: true, status: 'pending' } });
+      return true;
+    }
+    return false;
+  });
+  await page.goto('/recebimentos');
+  await expect(page.getByRole('heading', { name: 'Como você recebe' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toBeVisible();
+  expect(pixCalls).toBe(0);
+});
+
+test('owner com 403 no destino Pix exibe BlockError no passo 1 sem esconder passo Stripe', async ({ page }) => {
+  await installMockApi(page, ownerSession, async ({ route, path: api }) => {
+    if (api === '/api/owner/payout-destination') {
+      await route.fulfill({ status: 403, json: { code: 'owner_terms_required', detail: 'Aceite os termos vigentes.' } });
+      return true;
+    }
+    if (api === '/api/me/stripe-account') {
+      await route.fulfill({ json: { enabled: true, status: 'pending' } });
+      return true;
+    }
+    return false;
+  });
+  await page.goto('/recebimentos');
+  await expect(page.getByRole('heading', { name: 'Como você recebe' })).toBeVisible();
+  await expect(page.getByText(/Não foi possível carregar a chave Pix/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toBeVisible();
+});

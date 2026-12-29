@@ -4,12 +4,12 @@ import { Suspense } from 'react';
 import RequireAuth from '@/components/RequireAuth';
 import { PayoutSetup } from '@/components/StripeOnboarding';
 import { PageHeader, Skeleton } from '@/components/ui';
-import { useAuth } from '@/lib/auth';
+import { isStaff, useAuth } from '@/lib/auth';
 
 function Recebimentos() {
   const params = useSearchParams();
   const { me } = useAuth();
-  const isOwner = !!me?.roles.includes('owner');
+  const isOwner = !!me?.roles.includes('owner') && !isStaff(me);
   return (
     <div className="stack">
       <PageHeader title="Recebimentos" subtitle="Situação do seu cadastro para receber repasses." />
