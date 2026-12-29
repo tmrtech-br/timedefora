@@ -6,7 +6,7 @@ classificada no servidor e a tela recebe só textos fixos, códigos e horários.
 from datetime import timedelta
 
 from ..core import timeutil
-from . import console_reconnect, preparation
+from . import console_reconnect, preparation, scheduling
 
 FAILURE_WINDOW = timedelta(hours=24)
 PREP_LEAD = timedelta(minutes=30)
@@ -247,9 +247,11 @@ def snapshot(conn, *, show_sessions: bool) -> dict:
     """Número fixo de consultas. `show_sessions` libera sessão, preparo, cliente, jogo e reserva."""
     now = timeutil.now()
     since = now - FAILURE_WINDOW
-    consoles = conn.execute('''select c.id, c.code, c.name, c.status, p.code platform, ag.id agent_id,
-          ag.name agent_name, ag.status agent_status, ag.last_heartbeat_at
+    consoles = conn.execute('''select c.id, c.code, c.name, c.status, p.code platform, c.owner_user_id,
+          nullif(btrim(ou.username), '') owner_username, ag.id agent_id, ag.name agent_name,
+          ag.status agent_status, ag.last_heartbeat_at
         from consoles c join platforms p on p.id=c.platform_id
+        left join users ou on ou.id=c.owner_user_id and ou.deleted_at is null
         left join console_connection_configs cfg on cfg.console_id=c.id
         left join console_agents ag on ag.id=coalesce(cfg.agent_id, c.agent_id)
         where c.deleted_at is null order by c.code''').fetchall()
@@ -323,6 +325,7 @@ def snapshot(conn, *, show_sessions: bool) -> dict:
             note = 'Preparo parado: aguardando a confirmação de limpeza da operação anterior.'
         card = {'id': console['id'], 'code': console['code'], 'name': console['name'], 'platform': console['platform'],
                 'state': state, 'status': console['status'], 'note': note, 'agent_name': console['agent_name'],
+                'owner_name': scheduling.console_owner_label(console),
                 'last_signal_at': console['last_heartbeat_at'],
                 'next_reservation_at': upcoming.get(console['id']) if show_sessions else None,
                 'session': None, 'preparation': None, 'failure': None}

@@ -1,8 +1,28 @@
 .filters { display: flex; flex-wrap: wrap; gap: 6px; }
-.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); align-items: start; }
-.card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
-.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
+  align-items: stretch;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  height: 440px;
+  padding: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+@media (max-height: 480px) {
+  .card { height: 310px; }
+}
+.head { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .name { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta { margin: 0; color: var(--dim); font-size: 12px; }
 .pill { flex: none; padding: 3px 10px; border: 1px solid currentColor; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .livre { color: var(--green); }
@@ -12,22 +32,73 @@
 .offline { color: var(--red); }
 .limpeza { color: var(--amber); }
 .desativado { color: var(--muted); }
+.identity {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.idRow { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.idRow dt { flex: none; color: var(--dim); }
+.idRow dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line2) rgba(255, 255, 255, 0.06);
+}
+.body::-webkit-scrollbar { width: 6px; }
+.body::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.06); border-radius: 999px; }
+.body::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 999px; }
 .box { padding: 10px; background: var(--panel2); border-radius: 8px; overflow-wrap: anywhere; }
 .box h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.box h4 { margin: 8px 0 2px; font-size: 13px; }
+.box h4 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; }
 .box p { margin: 0; }
 .box ol, .box ul { margin: 0; padding-inline-start: 20px; }
-.box li { margin-bottom: 3px; }
+.box li { margin-bottom: 4px; }
+.box li:last-child { margin-bottom: 0; }
 .box summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--purple); }
 .open { border-left: 3px solid var(--red); }
 .closed { border-left: 3px solid var(--line2); }
-.facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 6px 0 0; }
-.facts dt { color: var(--dim); }
-.facts dd { margin: 0; }
-.list { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.row { border-bottom: 1px solid var(--line); }
-.row:last-child { border-bottom: 0; }
-.toggle { width: 100%; display: grid; grid-template-columns: 1fr auto auto; gap: 4px 10px; align-items: center; padding: 12px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-.line { grid-column: 1 / -1; overflow-wrap: anywhere; }
-.warn { color: var(--red); }
-.details { display: flex; flex-direction: column; gap: 10px; padding: 0 14px 14px; }
+.failureBox { display: flex; flex-direction: column; padding: 0; }
+.failureHead { padding: 10px; }
+.failureHead h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.failureWhat { margin: 4px 0 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.facts { margin: 0; }
+.factRow {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.factRow dt { color: var(--dim); font-weight: 500; }
+.factRow dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.failureSection {
+  padding: 8px 10px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
