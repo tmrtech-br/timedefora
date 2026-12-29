@@ -168,10 +168,6 @@ export default function StreamerDashboard({
     () => statusParts.reduce((acc, item) => acc + item.value, 0),
     [statusParts],
   );
-  const balanceHeldCount = useMemo(
-    () => groupByStatus(balanceData?.por_situacao, activeOrigin).find((item) => item.key === 'retida')?.value ?? 0,
-    [balanceData?.por_situacao, activeOrigin],
-  );
   const couponMeta = periodData?.cupom ?? balanceData?.cupom ?? null;
   const couponUses = periodData?.cupom
     ? periodData.cupom.usos[activeOrigin] ?? 0
@@ -489,8 +485,8 @@ export default function StreamerDashboard({
             label="Retido"
             value={moneyWithCents(balanceTotals.retido_centavos)}
             hint={
-              balanceHeldCount > 0
-                ? `Saldo atual · ${balanceHeldCount} ${balanceHeldCount === 1 ? 'venda' : 'vendas'} (${ORIGIN_LABEL[activeOrigin]})`
+              balanceTotals.retido_centavos > 0
+                ? `Saldo atual retido (${ORIGIN_LABEL[activeOrigin]}) · veja o motivo abaixo`
                 : 'Nenhum valor retido'
             }
           />
@@ -507,6 +503,15 @@ export default function StreamerDashboard({
 
       {summaryQs && periodApi.error && !balanceApi.error && (
         <BlockError what="os gráficos do período" error={periodApi.error} onRetry={() => void periodApi.reload()} />
+      )}
+
+      {summaryQs && !periodData && !periodApi.error && !balanceApi.error && (
+        <div className="viz-grid" role="status" aria-label="Carregando gráficos do período">
+          <div className="skeleton viz-span-8" style={{ height: 240 }} />
+          <div className="skeleton viz-span-4" style={{ height: 240 }} />
+          <div className="skeleton viz-span-6" style={{ height: 200 }} />
+          <div className="skeleton viz-span-6" style={{ height: 200 }} />
+        </div>
       )}
 
       {periodData && (

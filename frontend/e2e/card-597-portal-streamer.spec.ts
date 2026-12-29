@@ -220,6 +220,7 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
     },
   );
 
+  await page.clock.setFixedTime(new Date('2026-12-29T18:00:00Z'));
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/streamer');
 
@@ -236,8 +237,8 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
   await expect(page.getByText('Há valor retido porque sua conta Stripe não está ativa.')).toBeVisible();
   await expect(page.getByText('Disponível para o próximo repasse')).toBeVisible();
   await expect(page.getByText('R$ 31,80').first()).toBeVisible();
-  await expect(page.getByText('R$ 24,60')).toBeVisible();
-  await expect(page.getByText('R$ 131,40')).toBeVisible();
+  await expect(page.getByText('R$ 24,60', { exact: true })).toBeVisible();
+  await expect(page.getByText('R$ 131,40', { exact: true })).toBeVisible();
 
   // Separação real vs teste (nunca somados): alternar para Teste mostra R$ 9,00, não R$ 40,80.
   const originGroup = page.getByRole('group', { name: 'Origem dos valores' });
@@ -248,7 +249,7 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
 
   // Tabelas, alternativa acessível do gráfico (M3), data Pix sem hora (M5) e paginação.
   await page.getByText('Ver em tabela').click();
-  await expect(page.getByRole('cell', { name: '28/12/2026' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '28/12/2026', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Vendas com cupom' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Meus repasses dos cupons' })).toBeVisible();
   const payoutsSoloRegion = page.getByRole('region', { name: 'Meus repasses dos cupons' });
@@ -333,6 +334,7 @@ test('Proprietário puro: Resumo aluguel com Meus repasses do aluguel no fim e C
     return false;
   });
 
+  await page.clock.setFixedTime(new Date('2026-12-29T18:00:00Z'));
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/proprietario');
 
@@ -409,6 +411,7 @@ test('Proprietário + streamer: Meu portal, UM Resumo com alternador Console/Cup
     return false;
   });
 
+  await page.clock.setFixedTime(new Date('2026-12-29T18:00:00Z'));
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/proprietario');
 
@@ -491,6 +494,7 @@ test('Estados: vazio, erro com retry, 403 termos não aceitos e bloqueio para eq
     return false;
   });
 
+  await page.clock.setFixedTime(new Date('2026-12-29T18:00:00Z'));
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/streamer');
   await expect(page.getByText(/Não foi possível carregar o resumo de cupons/)).toBeVisible();

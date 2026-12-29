@@ -192,6 +192,7 @@ export default function OwnerInventory({
         onClose={() => setSupportOpen(false)}
         defaultSubject={supportSubject}
         dialogLabel={supportLabel}
+        matchSubjects={isDual ? ['Portal do proprietário', 'Meu portal', 'Portal do streamer'] : undefined}
       />
     )}
   </div>;

@@ -25,7 +25,7 @@ const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
  * fala com a equipe. Reaproveita o chamado aberto desta reserva; sem chamado, faz diagnóstico real e abre chamado
  * marcado como "Sessão" com contexto técnico obrigatório e até 3 imagens.
  */
-export default function SupportPanel({ open, onClose, reservationId, game, consoleName, onStaffReply, sessionDiagnostic, streamMetrics, defaultSubject = 'Portal do proprietário', dialogLabel = 'Suporte do proprietário' }: {
+export default function SupportPanel({ open, onClose, reservationId, game, consoleName, onStaffReply, sessionDiagnostic, streamMetrics, defaultSubject = 'Portal do proprietário', dialogLabel = 'Suporte do proprietário', matchSubjects }: {
   open: boolean;
   onClose: () => void;
   reservationId?: string;
@@ -36,8 +36,10 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
   streamMetrics?: Partial<VideoStats>;
   defaultSubject?: string;
   dialogLabel?: string;
+  matchSubjects?: string[];
 }) {
   const subject = reservationId ? `Sessão: ${game} em ${consoleName}`.slice(0, 140) : defaultSubject;
+  const acceptedSubjectsKey = matchSubjects?.join('\0') ?? subject;
   const features = useFeatures();
   const attachmentsEnabled = features?.support_attachments_enabled !== false;
   const [ticket, setTicket] = useState<Ticket | null>(null);
@@ -73,12 +75,13 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
   const load = useCallback(async () => {
     try {
       const all = await get<Ticket[]>('/support/tickets');
+      const allowed = new Set(acceptedSubjectsKey.split('\0'));
       const mine = all.find((t) => t.status !== 'closed' && (reservationId
-        ? t.reservation_id === reservationId : !t.reservation_id && t.subject === subject));
+        ? t.reservation_id === reservationId : !t.reservation_id && allowed.has(t.subject)));
       setTicket(mine ? await get<Ticket>(`/support/tickets/${mine.id}`) : null);
     } catch { /* mantém o que já está na tela */ }
     setLoaded(true);
-  }, [reservationId, subject]);
+  }, [reservationId, acceptedSubjectsKey]);
 
   useEffect(() => {
     if (!open && !reservationId) return;

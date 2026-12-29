@@ -233,7 +233,14 @@ test('S3/S4: isolamento do portal, saldos sem filtro (M1), tabela acessível (M3
   assert.match(streamerDashSrc, /useApi<StreamerSummary>\('\/streamer\/summary'/);
   // M3: alternativa em tabela para o gráfico de linha.
   assert.match(streamerDashSrc, /Ver em tabela/);
+  // N3: skeleton enquanto gráficos do período carregam.
+  assert.match(streamerDashSrc, /Carregando gráficos do período/);
+  // N4: dica do KPI Retido não mistura contagem de aguardando quando retido é zero.
+  assert.doesNotMatch(streamerDashSrc, /balanceHeldCount/);
   // B3: AppShell e recebimentos usam os helpers reais.
   assert.match(appShellSrc, /sidebarPortalEntry\(/);
   assert.match(recebimentosSrc, /resolvePortalProfile\(/);
+  // N2: perfil duplo preserva chamado aberto independente do assunto anterior.
+  const ownerInvSrc = fs.readFileSync(path.join(root, 'src/components/OwnerInventory.tsx'), 'utf8');
+  assert.match(ownerInvSrc, /matchSubjects=\{isDual \? \['Portal do proprietário', 'Meu portal', 'Portal do streamer'\] : undefined\}/);
 });
