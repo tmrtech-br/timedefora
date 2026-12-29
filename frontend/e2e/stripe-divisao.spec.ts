@@ -58,11 +58,47 @@ test('conciliação: pendências, conferência parcial e relatório do lote no c
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/admin/repasses');
   await page.getByText('Dívidas em aberto (1)').click();
-  await expect(page.getByText(/fulana · R\$/)).toBeVisible();
+  await expect(page.locator('details').getByRole('row').filter({ hasText: 'fulana' }).getByRole('cell', { name: /R\$\s*3,00/ })).toBeVisible();
   await page.getByRole('button', { name: 'Conferir no Stripe' }).click();
   await expect(page.getByText(/Conferência parcial/)).toBeVisible();
   await expect(page.getByText('Nenhuma diferença na parte conferida.')).toBeVisible();
   await page.getByRole('button', { name: /Ver relatório de/ }).click();
   await expect(page.getByRole('dialog').getByText(/R-LOTE: enviada/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('conciliação: divergências e depósitos em grade, com rolagem e páginas', async ({ page }) => {
+  const differences = Array.from({ length: 23 }, (_, i) => ({ kind: 'sem_registro', transfer_id: `tr_${i + 1}`, reservation_code: null, system_cents: null, stripe_cents: 300 }));
+  await installMockApi(page, me, async ({ route, path }) => {
+    const json = async (body: unknown) => { await route.fulfill({ json: body }); return true; };
+    if (path === '/api/admin/stripe-reconciliation') return json(empty);
+    if (path === '/api/admin/stripe-reconciliation/stripe') {
+      return json({ checked_at: '2026-12-28T13:00:00Z', days: 30, available_cents: 500, pending_cents: 70, account_failures: [], differences, waiting: 0, partial: false,
+        payouts: [{ amount_cents: 1200, status: 'paid', arrival_date: null, failure: null }] });
+    }
+    if (path === '/api/admin/stripe-splits' || path === '/api/admin/stripe-batches') return json([]);
+    if (path === '/api/admin/stripe-accounts') return json({ configured: false, items: [] });
+    if (path.startsWith('/api/admin/owner-payouts')) return json([]);
+    return false;
+  });
+  await page.goto('/admin/repasses');
+  const card = page.locator('section.card', { has: page.getByRole('heading', { name: 'Conciliação Stripe (teste)' }) });
+  await expect(card.getByText('Nenhuma pendência registrada no sistema.')).toBeVisible();
+  await card.getByRole('button', { name: 'Conferir no Stripe' }).click();
+  const grid = card.getByRole('table').first();
+  await expect(grid.getByRole('columnheader')).toHaveText(['Tipo da divergência', 'Transferência', 'Reserva', 'Valor no Stripe', 'Valor no sistema']);
+  await expect(grid.locator('tbody tr')).toHaveCount(20);
+  await expect(card.getByRole('listitem')).toHaveCount(0);
+  // a altura para na 10ª linha; o resto da página rola dentro da grade
+  const box = grid.locator('..');
+  await expect.poll(() => box.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(card.getByText('Mostrando 1–20 de 23')).toBeVisible();
+  await card.getByRole('button', { name: 'Próxima' }).first().click();
+  await expect(grid.locator('tbody tr')).toHaveCount(3);
+  await expect(grid.getByRole('cell', { name: 'tr_23' })).toBeVisible();
+  expect(await box.evaluate((el) => el.scrollTop)).toBe(0);      // página nova começa no topo
+  await expect(card.getByRole('table').filter({ hasText: 'Chegada' }).getByRole('cell', { name: /R\$\s*12,00/ })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
