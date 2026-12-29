@@ -38,7 +38,7 @@ def _candidates(conn, batch_id, due: datetime, now: datetime, limit: int | None 
         left join stripe_batch_items i on i.payment_id=p.id and i.batch_id=%s
         where p.provider='stripe' and not p.is_duplicate and p.status='approved' and p.approved_at <= %s
           and least(s.owner_cents + s.streamer_cents, s.total_cents - s.refunded_cents) > coalesce((select sum(t.owner_cents + t.streamer_cents)
-                from stripe_transfers t where t.payment_id=p.id and t.status='created'), 0)
+                from stripe_transfers t where t.payment_id=p.id and t.status in ('created', 'offset')), 0)
           and (i.payment_id is null or (i.status='retry' and i.updated_at <= %s))
         order by p.approved_at limit %s''', (batch_id, due - stripe_splits.MIN_AGE, now - RETRY_AFTER, limit))
 
@@ -101,11 +101,14 @@ def _summary(conn, batch_id) -> list[dict]:
         return people.setdefault(str(user_id), {'user_id': str(user_id), 'sent': 0, 'sales': 0, 'held': 0,
                                                 'reasons': set()})
 
-    for row in all_(conn, '''select recipient_user_id, sum(owner_cents + streamer_cents)::bigint cents,
-            count(*)::bigint sales from stripe_transfers
-            where batch_id=%s and status='created' and recipient_user_id is not null
+    for row in all_(conn, '''select recipient_user_id, sum(owner_cents + streamer_cents - offset_cents)::bigint cents,
+            count(*)::bigint sales, sum(offset_cents)::bigint offs from stripe_transfers
+            where batch_id=%s and status in ('created', 'offset') and recipient_user_id is not null
             group by recipient_user_id''', (batch_id,)):
-        entry(row['recipient_user_id']).update(sent=int(row['cents']), sales=int(row['sales']))
+        person = entry(row['recipient_user_id'])
+        person.update(sent=int(row['cents']), sales=int(row['sales']))
+        if row['offs']:
+            person['reasons'].add(f"Descontado para compensar valor recebido a mais: {_money(int(row['offs']))}.")
     items = all_(conn, '''select i.payment_id, p.reservation_id, s.streamer_user_id, s.streamer_cents, s.hold_reason,
             s.total_cents - s.refunded_cents kept from stripe_batch_items i
             join stripe_splits s on s.payment_id=i.payment_id join payments p on p.id=i.payment_id
@@ -118,7 +121,7 @@ def _summary(conn, batch_id) -> list[dict]:
         if item['streamer_user_id'] and not paid:
             parts.append((item['streamer_user_id'], 'streamer', item['streamer_cents']))
         for user_id, role, cents in parts:
-            if cents <= 0 or one(conn, f"""select 1 from stripe_transfers where payment_id=%s and status='created'
+            if cents <= 0 or one(conn, f"""select 1 from stripe_transfers where payment_id=%s and status in ('created', 'offset')
                                            and {role}_cents>0""", (item['payment_id'],)):
                 continue
             own = one(conn, '''select hold_reason from stripe_transfers where payment_id=%s and status='held'
@@ -144,11 +147,11 @@ def _finish(batch: dict) -> None:
         day = batch['slot'].astimezone(TZ).strftime('%d/%m/%Y')
         # Envio pelo botão (ou adotado) enquanto o lote estava aberto entra no resumo deste lote.
         conn.execute('''update stripe_transfers set batch_id=%s
-                         where batch_id is null and status='created' and updated_at >= %s''',
+                         where batch_id is null and status in ('created', 'offset') and updated_at >= %s''',
                      (batch['id'], batch['created_at']))
         for row in _summary(conn, batch['id']):
             # Só quem está na lista de teste vê o repasse; sem valor, sem resumo.
-            if not (row['sent'] or row['held']) or not stripe_accounts.enabled_for(conn, str(row['user_id'])):
+            if not (row['sent'] or row['held'] or row['sales']) or not stripe_accounts.enabled_for(conn, str(row['user_id'])):
                 continue
             notifications.notify(conn, str(row['user_id']), 'stripe_payout_summary', {
                 'data': day, 'enviado': _money(row['sent']), 'vendas': str(row['sales']), 'retido': _money(row['held']),
