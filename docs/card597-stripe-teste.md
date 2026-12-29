@@ -57,5 +57,12 @@ Uma reserva paga no teste **fica confirmada de verdade** e usa o console, sem en
 
 - Não testado: pagamento completo ponta a ponta com o webhook real (depende de endereço público) e encerramento de
   sessão depois de o QR Code já ter sido gerado.
-- Se o cliente gerar o Pix no fim do prazo e pagar depois de expirar, vale a regra atual de pagamento tardio
-  (reconfirma se o horário estiver livre; senão, estorna).
+- O Stripe conta a validade do Pix a partir da geração do QR Code, então um código gerado no fim do prazo ainda
+  pode ser pago depois. **Pix pago após o prazo da reserva é estornado sem confirmar**, mesmo com o horário livre
+  (só no Stripe; a regra do Mercado Pago não mudou). Pagamento no prazo com aviso atrasado confirma normalmente.
+- Estorno: antes de criar, o sistema procura no Stripe um estorno com a mesma chave do pedido, para não duplicar
+  depois das 24 h em que o Stripe guarda a idempotência. No pacote 5: guardar o id do estorno Stripe e tratar
+  `charge.refunded` e estornos feitos pelo painel.
+- Conciliação roda em thread própria: até 10 cobranças por ciclo e, uma vez por dia, até 1000 lançamentos.
+- Antes de qualquer chave live: conferir `metadata.origin` também no webhook e exigir MFA e motivo na troca de
+  provedor.

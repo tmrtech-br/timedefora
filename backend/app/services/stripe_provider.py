@@ -19,7 +19,7 @@ from .settings_store import get_settings, without_settings_snapshot
 API = 'https://api.stripe.com/v1'
 API_VERSION = '2026-12-16.endive'
 BRAND_NAME = 'Time de Fora'
-# O Checkout não aceita sessão com menos de 30 min; o código Pix vence antes, junto com a reserva.
+# O Checkout não aceita sessão com menos de 30 min.
 SESSION_SECONDS = 31 * 60
 PIX_MIN_SECONDS, PIX_MAX_SECONDS = 10, 1_209_600
 
@@ -92,6 +92,8 @@ class StripeProvider:
         if method != 'pix':
             raise AppError(400, 'card_disabled', 'No momento aceitamos apenas Pix.')
         remaining = int((payment['expires_at'] - timeutil.now()).total_seconds())
+        if remaining < PIX_MIN_SECONDS:
+            raise AppError(409, 'hold_expired', 'Esta reserva provisória expirou. Faça uma nova reserva.')
         # A página dura ao menos tanto quanto a reserva (o Stripe aceita no máximo 24 h).
         session_ends = int(time.time()) + max(SESSION_SECONDS, min(remaining, 86_000))
         back = f"{settings.frontend_url.rstrip('/')}/checkout/retorno?reserva={reservation['id']}"
@@ -104,7 +106,9 @@ class StripeProvider:
             'line_items[0][price_data][currency]': 'brl',
             'line_items[0][price_data][unit_amount]': payment['amount_cents'],
             'line_items[0][price_data][product_data][name]': f"{BRAND_NAME}: {game_title} ({reservation['minutes']} min)",
-            'payment_method_options[pix][expires_after_seconds]': min(max(remaining, PIX_MIN_SECONDS), PIX_MAX_SECONDS),
+            # O Stripe conta a partir da geração do QR Code, então o código pode passar um pouco do prazo;
+            # Pix pago depois do prazo é estornado sem confirmar (`payments.apply_status`).
+            'payment_method_options[pix][expires_after_seconds]': min(remaining, PIX_MAX_SECONDS),
             'expires_at': session_ends,
             'client_reference_id': reference,
             'metadata[payment_id]': reference,
@@ -140,20 +144,31 @@ class StripeProvider:
             status = 'rejected'
         else:
             status = 'pending'
+        detail = str(state)
+        currency = intent.get('currency')
+        if status == 'approved' and currency != 'brl':
+            status, detail = 'rejected', f'moeda divergente: {str(currency)[:8]}'
         charge = intent.get('latest_charge')
         created = charge.get('created') if isinstance(charge, dict) else None
         return ProviderPayment(
-            str(intent['id']), status, str(state), (intent.get('metadata') or {}).get('payment_id'),
-            int(intent.get('amount_received' if status == 'approved' else 'amount') or 0), 'pix',
+            str(intent['id']), status, detail, (intent.get('metadata') or {}).get('payment_id'),
+            int(intent.get('amount_received' if state == 'succeeded' else 'amount') or 0), 'pix',
             datetime.fromtimestamp(created, timezone.utc) if created else None)
 
     def refund(self, provider_payment_id: str, amount_cents: int, idempotency_key: str) -> str:
-        """Os códigos `mp_*` são os que a fila de estornos já entende (retentar, recusar ou conciliar)."""
+        """Procura o estorno deste pedido antes de criar: o Stripe só guarda a chave de idempotência por 24 h.
+
+        Os códigos `mp_*` são os que a fila de estornos já entende (retentar, recusar ou conciliar)."""
         try:
-            refund = self.request('POST', '/refunds', data={'payment_intent': provider_payment_id, 'amount': amount_cents},
-                                  idempotency_key=idempotency_key)
-            if refund.get('status') == 'pending':   # a repetição idempotente devolve o corpo antigo
-                refund = self.request('GET', f"/refunds/{refund['id']}")
+            listed = self.request('GET', '/refunds', params={'payment_intent': provider_payment_id, 'limit': 100})
+            refund = next((r for r in listed.get('data') or []
+                           if (r.get('metadata') or {}).get('refund_key') == idempotency_key), None)
+            if refund is None:
+                if listed.get('has_more'):
+                    raise AppError(502, 'stripe_unreachable', 'Estornos demais para conferir.')
+                refund = self.request('POST', '/refunds', data={
+                    'payment_intent': provider_payment_id, 'amount': amount_cents,
+                    'metadata[refund_key]': idempotency_key}, idempotency_key=idempotency_key)
         except AppError as error:
             if error.code == 'stripe_error':
                 raise AppError(502, 'mp_refund_error', 'Estorno recusado pelo Stripe.') from None

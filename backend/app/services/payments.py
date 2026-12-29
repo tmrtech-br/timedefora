@@ -345,6 +345,10 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
         notifications.notify(conn, uid, 'profile_adequacy_expired', {'codigo': r['code']},
                              dedupe=f"profile-payment-resolution:{p['id']}", link='/sessoes')
         audit_event(conn, 'payment.profile_resolution_required', 'payments', p['id'])
+    elif (new_status == 'approved' and p.get('provider') == 'stripe' and p.get('expires_at')
+            and upd['approved_at'] > p['expires_at']):
+        # Card 597: o QR do Stripe pode passar do prazo da reserva. Pago depois, devolve sem confirmar.
+        _request_refund(conn, p['id'], p['amount_cents'], 'Pix pago após o prazo da reserva.', None)
     elif new_status == 'approved':
         outcome = scheduling.confirm_reservation(conn, r['id'], source, approved_at=upd['approved_at'])
         if outcome == 'confirmed':

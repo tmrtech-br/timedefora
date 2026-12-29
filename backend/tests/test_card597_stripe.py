@@ -4,6 +4,7 @@ Nenhuma chamada sai para o Stripe: `FakeStripe` substitui o transporte HTTP do m
 import hashlib
 import hmac
 import json
+import threading
 import time
 from datetime import timedelta
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from app.config import settings
 from app.core import timeutil
+from app.core.errors import AppError
 from app.core.db import one, tx
 from app.services import scheduling, stripe_gateway, stripe_provider
 from conftest import admin_api, at, login, make_user, reserve
@@ -22,7 +24,8 @@ WHSEC = 'whsec_card597'
 
 class FakeStripe:
     def __init__(self):
-        self.calls, self.sessions, self.intents = [], {}, {}
+        self.calls, self.sessions, self.intents, self.refunds = [], {}, {}, []
+        self.refund_status = 'succeeded'
 
     def __call__(self, method, url, *, headers, data=None, params=None, timeout=None):
         path = url.removeprefix('https://api.stripe.com/v1')
@@ -45,6 +48,14 @@ class FakeStripe:
             return self._ok(intent) if intent else SimpleNamespace(status_code=404, json=lambda: {})
         if method == 'GET' and path == '/payment_intents':
             return self._ok({'object': 'list', 'data': list(self.intents.values()), 'has_more': False})
+        if method == 'GET' and path == '/refunds':
+            found = [r for r in self.refunds if r['payment_intent'] == params['payment_intent']]
+            return self._ok({'object': 'list', 'data': found, 'has_more': False})
+        if method == 'POST' and path == '/refunds':
+            refund = {'id': f're_{len(self.refunds) + 1}', 'payment_intent': data['payment_intent'], 'amount': data['amount'],
+                      'status': self.refund_status, 'metadata': {'refund_key': data['metadata[refund_key]']}}
+            self.refunds.append(refund)
+            return self._ok(refund)
         raise AssertionError(f'chamada inesperada {method} {path}')
 
     @staticmethod
@@ -53,7 +64,7 @@ class FakeStripe:
         return SimpleNamespace(status_code=200, json=lambda: copy)
 
     def intent(self, payment_id, amount, status='succeeded', pi='pi_1', **extra):
-        self.intents[pi] = {'id': pi, 'object': 'payment_intent', 'livemode': False, 'status': status, 'amount': amount,
+        self.intents[pi] = {'id': pi, 'object': 'payment_intent', 'livemode': False, 'status': status, 'amount': amount, 'currency': 'brl',
                             'amount_received': amount if status == 'succeeded' else 0, 'last_payment_error': None,
                             'metadata': {'payment_id': str(payment_id), 'origin': settings.api_public_url}, **extra}
         return self.intents[pi]
@@ -333,3 +344,128 @@ def test_reconcile_does_not_repeat_events_for_closed_payment(world, freeze, stri
     freeze(timeutil.now() + timedelta(minutes=3))
     stripe_gateway.reconcile_pending()
     assert events() == before
+
+
+# ------------------------------------------------------------------ ressalvas dos revisores A/B
+
+def test_webhook_unexpected_failure_is_reprocessed_on_redelivery(world, freeze, stripe, monkeypatch):
+    _, api, rid, row = started(world, freeze, monkeypatch, stripe)
+    done = event('checkout.session.completed', paid(stripe, row))
+    real = stripe_gateway.payments.apply_status
+
+    def boom(*args, **kwargs):
+        raise RuntimeError('banco caiu')
+
+    monkeypatch.setattr(stripe_gateway.payments, 'apply_status', boom)
+    failed = signed(api, done)
+    assert failed.status_code == 503 and failed.json()['code'] == 'retry_later'
+    with tx() as conn:
+        assert one(conn, "select processing_status s from webhook_events where dedupe_key='evt_1'")['s'] == 'failed'
+    monkeypatch.setattr(stripe_gateway.payments, 'apply_status', real)
+    assert signed(api, done).json() == {'status': 'approved'}
+    assert res_status(rid) == 'confirmed'
+
+
+def test_webhook_left_received_by_a_crash_is_reprocessed(world, freeze, stripe, monkeypatch):
+    _, api, rid, row = started(world, freeze, monkeypatch, stripe)
+    done = event('checkout.session.completed', paid(stripe, row))
+    with tx() as conn:
+        stripe_gateway.payments.record_webhook(conn, 'stripe', 'evt_1', {'id': 'evt_1'}, True, 'x', 'x', None)
+    assert signed(api, done).json() == {'status': 'approved'}
+    assert res_status(rid) == 'confirmed'
+    assert signed(api, done).json() == {'status': 'duplicate'}
+
+
+def hold_of(rid):
+    with tx() as conn:
+        return one(conn, 'select hold_expires_at from reservations where id=%s', (rid,))['hold_expires_at']
+
+
+def test_pix_paid_after_deadline_is_refunded_even_with_free_slot(world, freeze, stripe, monkeypatch):
+    _, api, rid, row = started(world, freeze, monkeypatch, stripe)
+    deadline = hold_of(rid)
+    session = paid(stripe, row)
+    stripe.intents['pi_1']['latest_charge'] = {'created': int(deadline.timestamp()) + 5}
+    freeze(deadline + timedelta(seconds=10))
+    with tx() as conn:
+        scheduling.expire_stale_holds(conn)
+    assert signed(api, event('checkout.session.completed', session)).json() == {'status': 'approved'}
+    assert res_status(rid) == 'expired'
+    assert [r['amount'] for r in stripe.refunds] == [row['amount_cents']]
+    assert pay_row(rid)['status'] == 'refunded'
+
+
+def test_pix_paid_on_time_but_delivered_late_still_confirms(world, freeze, stripe, monkeypatch):
+    _, api, rid, row = started(world, freeze, monkeypatch, stripe)
+    deadline = hold_of(rid)
+    session = paid(stripe, row)
+    stripe.intents['pi_1']['latest_charge'] = {'created': int(deadline.timestamp()) - 5}
+    freeze(deadline + timedelta(seconds=10))
+    with tx() as conn:
+        scheduling.expire_stale_holds(conn)
+    assert signed(api, event('checkout.session.completed', session)).status_code == 200
+    assert res_status(rid) == 'confirmed' and stripe.refunds == []
+
+
+def test_pix_never_outlives_the_hold(world, stripe, freeze):
+    freeze(at(2, 8))
+    payment = {'id': 'p', 'amount_cents': 100, 'idempotency_key': 'k', 'expires_at': timeutil.now() + timedelta(seconds=9)}
+    with pytest.raises(AppError) as error:
+        stripe_provider.StripeProvider().create_checkout(payment, {'id': 'r', 'minutes': 10}, 'Jogo', 'pix')
+    assert error.value.code == 'hold_expired' and stripe.calls == []
+
+
+def test_wrong_currency_never_confirms(world, freeze, stripe, monkeypatch):
+    _, api, rid, row = started(world, freeze, monkeypatch, stripe)
+    session = paid(stripe, row)
+    stripe.intents['pi_1']['currency'] = 'usd'
+    assert signed(api, event('checkout.session.completed', session)).json() == {'status': 'rejected'}
+    assert res_status(rid) == 'pending_payment'
+
+
+def test_refund_is_not_created_twice_after_idempotency_window(stripe):
+    provider = stripe_provider.StripeProvider()
+    stripe.refund_status = 'pending'
+    for _ in range(2):
+        with pytest.raises(AppError) as error:
+            provider.refund('pi_1', 300, 'refund-abc')
+        assert error.value.code == 'mp_unreachable'
+    stripe.refunds[0]['status'] = stripe.refund_status = 'succeeded'
+    assert provider.refund('pi_1', 300, 'refund-abc') == 're_1'
+    assert provider.refund('pi_1', 300, 'refund-outro') != 're_1'   # outro pedido, outro estorno
+    stripe.refunds[0]['status'] = 'failed'
+    with pytest.raises(AppError) as error:
+        provider.refund('pi_1', 300, 'refund-abc')
+    assert error.value.code == 'mp_refund_error' and len(stripe.refunds) == 2
+
+
+def test_closed_session_is_not_polled_again(world, freeze, stripe, monkeypatch):
+    _, _, _, row = started(world, freeze, monkeypatch, stripe)
+    freeze(timeutil.now() + timedelta(hours=1))
+    with tx() as conn:
+        scheduling.expire_stale_holds(conn)
+    assert stripe_gateway.reconcile_pending() == 1
+    calls = len(stripe.calls)
+    freeze(timeutil.now() + timedelta(minutes=10))
+    assert stripe_gateway.reconcile_pending() == 0 and len(stripe.calls) == calls
+
+
+def test_one_broken_payment_does_not_abort_the_batch(world, freeze, stripe, monkeypatch):
+    _, _, rid, row = started(world, freeze, monkeypatch, stripe)
+    paid(stripe, row)
+    stripe.sessions.clear()   # KeyError dentro do falso: falha inesperada
+    freeze(timeutil.now() + timedelta(minutes=3))
+    assert stripe_gateway.reconcile_pending() == 0
+
+
+def test_reconciliation_runs_outside_the_worker_cycle(stripe, monkeypatch):
+    release, seen = threading.Event(), []
+    monkeypatch.setattr(stripe_gateway, 'reconcile_pending', lambda: (seen.append('pending'), release.wait(5)))
+    monkeypatch.setattr(stripe_gateway, 'reconcile_daily', lambda: seen.append('daily'))
+    first = stripe_gateway.reconcile_in_background()
+    assert first.is_alive() and stripe_gateway.reconcile_in_background() is None   # nunca duas ao mesmo tempo
+    release.set()
+    first.join(5)
+    assert seen == ['pending', 'daily']
+    monkeypatch.setattr(settings, 'stripe_secret_key', '')
+    assert stripe_gateway.reconcile_in_background() is None

@@ -549,9 +549,8 @@ def tick() -> dict:
     reconciled = _step(out, 'reconcile_pending', payments.reconcile_pending)
     if 'reconcile_pending_error' not in out:
         out['reconciled'] = reconciled
-    # Card 597: sem chave de teste do Stripe, as duas rotinas retornam sem consultar o banco.
-    _step(out, 'stripe_reconcile_pending', stripe_gateway.reconcile_pending)
-    _step(out, 'stripe_reconcile_daily', stripe_gateway.reconcile_daily)
+    # Card 597: em thread própria; sem chave de teste do Stripe nada é iniciado.
+    _step(out, 'stripe_reconcile', lambda: stripe_gateway.reconcile_in_background() and None)
     def _reconcile_psn_operations():
         from .routers import psn_accounts
         with tx() as conn:
