@@ -100,7 +100,7 @@ def _summary(conn, batch_id) -> list[dict]:
                and not exists (select 1 from stripe_transfers t where t.payment_id=i.payment_id and t.status='created'
                                and case part.role when 'owner' then t.owner_cents else t.streamer_cents end > 0)
              group by part.user_id)
-        select user_id, sum(sent) sent, sum(sales) sales, sum(held) held
+        select user_id, sum(sent)::bigint sent, sum(sales)::bigint sales, sum(held)::bigint held
           from (select * from sent union all select * from waiting) both_sides group by user_id''', (batch_id, batch_id))
 
 
@@ -150,10 +150,10 @@ def run_due() -> int:
         if current.get('payment_gateway') != 'stripe' or current.get('payments_live') is True:
             return 0
         due = slot(now, int(current['stripe_payout_weekday']), int(current['stripe_payout_hour']))
-        since = one(conn, "select value #>> '{}' at from global_settings where key=%s", (CHANGED_KEY,))
+        since = one(conn, "select value #>> '{}' as changed from global_settings where key=%s", (CHANGED_KEY,))
         # Só abre lote para horário posterior à última mudança e no máximo um por semana. Sem mudança, o horário
         # perdido (API fora) roda uma vez ao voltar.
-        new = not (since and due < datetime.fromisoformat(since['at']).astimezone(TZ).replace(minute=0, second=0, microsecond=0))
+        new = not (since and due < datetime.fromisoformat(since['changed']).astimezone(TZ).replace(minute=0, second=0, microsecond=0))
         new = new and not one(conn, 'select 1 from stripe_batches where slot > %s', (due - timedelta(days=6),))
         stale = all_(conn, 'select id, slot, created_at from stripe_batches where finished_at is null') if new else []
     for batch in stale:   # chegou o horário seguinte: fecha; o que faltou entra no lote novo
