@@ -66,9 +66,19 @@ def test_other_retention_classes_do_not_change():
         # Só as tabelas novas mudam, sempre para 90 (gatilho saía de 3; rótulos administrativos, de 7):
         # a desta migração e, desde a 127 (card 499), as quatro de streamers.
         streamer_tables = ('streamers', 'streamer_commissions', 'streamer_commission_decisions', 'streamer_payouts')
-        # Os rótulos streamer.* valem 90 em qualquer tabela; fora deles, só as tabelas citadas mudam.
-        assert {r['after'] for r in changed if r['a'].startswith('streamer.')} == {90}
-        assert {(r['t'], r['after']) for r in changed if not r['a'].startswith('streamer.')} \
+        # A 134 classifica expressamente estas quatro ações novas por 7 dias.
+        multiplayer_actions = {
+            'owner.multiplayer_changed', 'owner.multiplayer_game_requested',
+            'reservation.multiplayer_late_payment', 'reservation.multiplayer_resolution',
+        }
+        multiplayer_changes = [r for r in changed if r['a'] in multiplayer_actions and r['after'] == 7]
+        assert {(r['a'], r['before'], r['after']) for r in multiplayer_changes} == {
+            (action, 3, 7) for action in multiplayer_actions
+        }
+        # Todas as demais mudanças continuam restritas às classes financeiras declaradas.
+        other_changes = [r for r in changed if not (r['a'] in multiplayer_actions and r['after'] == 7)]
+        assert {r['after'] for r in other_changes if r['a'].startswith('streamer.')} == {90}
+        assert {(r['t'], r['after']) for r in other_changes if not r['a'].startswith('streamer.')} \
             == {(t, 90) for t in (TABLE, *streamer_tables)}
         assert {r['before'] for r in changed if r['a'] in ('INSERT', 'UPDATE', 'DELETE')} == {3}
         assert {r['before'] for r in changed} == {3, 7}
