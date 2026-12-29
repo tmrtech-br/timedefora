@@ -115,7 +115,10 @@ export default function ConsoleNow() {
             <div className={styles.head}>
               <span className={styles.name}>
                 <b title={card.name}>{card.name}</b>
-                <span className={styles.meta}>{card.code} · {card.platform}</span>
+                <span className={styles.meta}>
+                  {card.code} · {card.platform}
+                  {card.failure?.open && <span className={styles.openAlert}> · Falha em aberto</span>}
+                </span>
               </span>
               <span className={`${styles.pill} ${styles[card.state]}`}>{STATES[card.state]}</span>
             </div>
@@ -129,8 +132,9 @@ export default function ConsoleNow() {
                 <dd title={ownerLabel}>{ownerLabel}</dd>
               </div>
             </dl>
-            <div className={styles.body} data-testid="card-scroll">
+            <div className={styles.body} data-testid="card-scroll" tabIndex={0} role="region" aria-label={`Detalhes de ${card.name}`}>
               <Details card={card} visible={data.sessions_visible} now={now} />
+              <span className={styles.scrollFade} aria-hidden="true" />
             </div>
           </article>;
         })}

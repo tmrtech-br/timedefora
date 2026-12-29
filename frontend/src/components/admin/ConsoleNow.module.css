@@ -24,6 +24,7 @@
 .name { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta { margin: 0; color: var(--dim); font-size: 12px; }
+.openAlert { color: var(--red); font-weight: 600; }
 .pill { flex: none; padding: 3px 10px; border: 1px solid currentColor; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .livre { color: var(--green); }
 .sessao { color: var(--blue); }
@@ -66,6 +67,16 @@
   padding-right: 4px;
   scrollbar-width: thin;
   scrollbar-color: var(--line2) rgba(255, 255, 255, 0.06);
+}
+.body:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; border-radius: 6px; }
+.scrollFade {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  height: 18px;
+  margin-top: auto;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--panel));
 }
 .body::-webkit-scrollbar { width: 6px; }
 .body::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.06); border-radius: 999px; }
