@@ -301,7 +301,7 @@ test('componentes usam DigitCodeField (8 dígitos, one-time-code), toast sem dup
   assert.match(onboardingSrc, /Abrindo o Stripe\.\.\./);
   assert.match(onboardingSrc, /openingRef\.current/);
   assert.match(onboardingSrc, /from '@\/components\/Toaster'/);
-  assert.match(onboardingSrc, /Cadastro enviado\. Atualizando a situação/);
+  assert.match(onboardingSrc, /Confirmando seu cadastro no Stripe\.\.\./);
   assert.match(onboardingSrc, /Você será redirecionado para o Stripe para concluir o cadastro/);
   // Portal e /recebimentos usam a mesma tela.
   assert.match(ownerSrc, /<PayoutSetup showPix readOnly=\{readOnly\}/);
