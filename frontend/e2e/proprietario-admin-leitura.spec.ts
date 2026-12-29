@@ -38,6 +38,7 @@ test('visão da equipe: cadastro, dados bancários e suporte são somente leitur
 
   await menu.getByRole('link', { name: 'Configurações bancárias' }).click();
   await expect(notice).toBeVisible();
+  await page.getByRole('button', { name: /^Chave Pix atual/ }).click();
   await expect(page.getByRole('textbox', { name: 'Chave Pix', exact: true })).toBeDisabled();
   await expect(page.getByRole('textbox', { name: 'Senha atual' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Salvar chave Pix' })).toBeDisabled();

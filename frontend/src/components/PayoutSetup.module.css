@@ -8,38 +8,89 @@
   min-width: 0;
 }
 
-/* Duas colunas só quando cabem (o portal tem dois menus laterais); senão Pix, depois Stripe. */
-.columns {
+/* Uma coluna: Pix, depois Stripe, cada um em acordeão. */
+.cards {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.cards > .card {
+  margin: 0;
+  padding: 0;
   min-width: 0;
 }
 
-.cardHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 32px;
+.card .heading {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.3;
 }
 
-.cardHeader :global(.pill) {
-  flex: none;
+.trigger {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 14px 18px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.trigger:hover {
+  background: rgba(177, 60, 255, 0.08);
+}
+
+.trigger:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: -2px;
 }
 
 .titleRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 6px 12px;
   flex: 1;
   min-width: 0;
+}
+
+.titleRow :global(.pill) {
+  flex: none;
+}
+
+.chevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.15s ease-out;
+}
+
+.trigger[aria-expanded='true'] .chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 4px 18px 18px;
+}
+
+.panel[hidden] {
+  display: none;
 }
 
 .intro {
@@ -64,51 +115,6 @@
   display: none;
 }
 
-/* Só o cartão Pix aberto em tela larga usa estes dois grupos como colunas. */
-.info,
-.side {
-  display: contents;
-}
-
-/* Lado a lado só em tela larga. Cada cartão tem a altura do próprio conteúdo: esticar o mais
-   curto deixaria um vazio dentro dele e afastaria o botão do texto. */
-@media (min-width: 1280px) {
-  .columns[data-two] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-  }
-
-  .columns[data-two] > .card {
-    margin: 0;
-  }
-
-  /* Pix aberto ocupa a linha: regras à esquerda, formulário e ação à direita. */
-  .card[data-open] {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 16px;
-    align-content: start;
-  }
-
-  .card[data-open] > .cardHeader,
-  .card[data-open] > .intro {
-    grid-column: 1 / -1;
-  }
-
-  .card[data-open] > .info,
-  .card[data-open] > .side {
-    display: grid;
-    gap: 12px;
-    align-content: start;
-    min-width: 0;
-  }
-
-  /* Na coluna do formulário, a ação alinha com o botão de salvar. */
-  .card[data-open] .actionsCentered {
-    justify-content: flex-start;
-  }
-}
-
 .mark {
   flex: none;
   width: 32px;
@@ -129,20 +135,10 @@
   border-color: rgba(46, 204, 113, 0.45);
 }
 
-.titleRow .heading {
-  margin: 0;
-  font-size: 17px;
-  line-height: 1.3;
-}
-
 .pixMasked {
   font-size: 14px;
   color: var(--text);
   font-variant-numeric: tabular-nums;
-}
-
-.pixForm :global(.owner-payout-fields) {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 .codeForm {
@@ -241,12 +237,17 @@
 }
 
 @media (max-width: 480px) {
-  .titleRow {
+  .trigger {
     gap: 8px;
+    padding: 12px 14px;
   }
 
-  .titleRow .heading {
+  .card .heading {
     font-size: 15.5px;
+  }
+
+  .panel {
+    padding: 4px 14px 14px;
   }
 
   .actions > button,

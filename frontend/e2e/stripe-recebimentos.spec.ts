@@ -115,6 +115,9 @@ async function open(page: Page, state: State, targetPath = '/recebimentos', sess
   await page.goto(targetPath);
 }
 
+const pixHeader = (page: Page) => page.getByRole('button', { name: /^Chave Pix atual/ });
+const stripeHeader = (page: Page) => page.getByRole('button', { name: /^Conta Stripe de teste/ });
+
 /** A ação fica a no máximo um espaço do último bloco e encosta no fim do cartão (só o respiro interno). */
 async function expectActionFollowsContent(card: Locator, action: Locator, lastBlockText: string) {
   const [outer, button, block] = [
@@ -126,68 +129,87 @@ async function expectActionFollowsContent(card: Locator, action: Locator, lastBl
   expect(outer.y + outer.height - (button.y + button.height)).toBeLessThan(32);
 }
 
-test('Portal do proprietário > Configurações bancárias: duas colunas no desktop e empilhado no celular', async ({ page }) => {
+test('Portal do proprietário > Configurações bancárias: coluna única em acordeão, um cartão por vez', async ({ page }) => {
   const state: State = { enabled: true, status: 'pending', links: 0, synced: [] };
   await open(page, state, '/proprietario#recebimento');
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   await expect(page.getByRole('heading', { name: 'Configurações bancárias' })).toBeVisible();
   await expect(page.getByText(/Passo 1 concluído \(Pix ••••09\)/)).toBeVisible();
   const pixCard = page.getByRole('region', { name: 'Chave Pix atual' });
   const stripeCard = page.getByRole('region', { name: 'Conta Stripe de teste' });
-  await expect(pixCard).toBeVisible();
-  await expect(stripeCard.getByText('Requisitos do cadastro no Stripe')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Meus repasses' })).toContainText('Nenhum repasse ainda.');
-
-  // Desktop largo, Pix fechado: duas colunas; cada ação vem logo após o conteúdo, sem vazio no cartão.
-  await page.setViewportSize({ width: 1440, height: 900 });
   const box = async (l: typeof pixCard) => (await l.boundingBox())!;
-  const [pix, stripe] = [await box(pixCard), await box(stripeCard)];
-  expect(stripe.x).toBeGreaterThan(pix.x + pix.width);
-  expect(Math.abs(pix.y - stripe.y)).toBeLessThan(1);
-  const toggle = page.getByRole('button', { name: 'Alterar chave Pix' });
-  const start = page.getByRole('button', { name: 'Completar cadastro no Stripe' });
-  await expectActionFollowsContent(pixCard, toggle, 'nunca substitui o Pix');
-  await expectActionFollowsContent(stripeCard, start, 'Requisitos do cadastro no Stripe');
 
-  // O Stripe deixa claro que o Pix segue obrigatório.
-  await expect(stripeCard).toContainText('a chave Pix continua obrigatória');
-  await expect(stripeCard).toContainText('nenhuma transferência de dinheiro real');
-  await expect(pixCard).toContainText('nunca substitui o Pix');
-
-  // Pix aberto ocupa a linha inteira e o Stripe desce.
-  await page.getByRole('button', { name: 'Alterar chave Pix' }).click();
-  const [openPix, below] = [await box(pixCard), await box(stripeCard)];
-  expect(below.y).toBeGreaterThan(openPix.y + openPix.height - 1);
-  expect(Math.abs(openPix.width - below.width)).toBeLessThan(1);
-  // Aberto, "Fechar edição" fica logo abaixo do formulário, não no fundo do cartão.
-  const save = await box(page.getByRole('button', { name: 'Salvar chave Pix' }));
-  const close = await box(page.getByRole('button', { name: 'Fechar edição' }));
-  expect(close.y - (save.y + save.height)).toBeLessThan(24);
-  await page.getByRole('button', { name: 'Fechar edição' }).click();
-
-  // Tablet e celular empilham: Pix, depois Stripe.
-  for (const [width, height] of [[1024, 768], [390, 844]]) {
+  // Abre retraído, com o status legível no cabeçalho.
+  await expect(pixHeader(page)).toContainText('Cadastrada');
+  await expect(stripeHeader(page)).toContainText('Pendente');
+  for (const header of [pixHeader(page), stripeHeader(page)]) {
+    await expect(header).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator(`#${await header.getAttribute('aria-controls')}`)).toBeHidden();
+  }
+  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [390, 844]]) {
     await page.setViewportSize({ width, height });
     const [top, bottom] = [await box(pixCard), await box(stripeCard)];
     expect(bottom.y).toBeGreaterThan(top.y + top.height - 1);
+    expect(Math.abs(top.width - bottom.width)).toBeLessThan(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: capturePath(`proprietario-fechado-${width}.png`), fullPage: true });
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
 
-  for (const [width, height] of [[1440, 900], [1024, 768], [820, 1180], [844, 390], [390, 844]]) {
+  // Teclado: Enter e Espaço abrem e fecham, com foco visível.
+  await pixHeader(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(pixHeader(page)).toHaveAttribute('aria-expanded', 'true');
+  expect(await pixHeader(page).evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid');
+  await page.keyboard.press('Space');
+  await expect(pixHeader(page)).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Space');
+
+  await expect(pixCard).toContainText('nunca substitui o Pix');
+  const toggle = page.getByRole('button', { name: 'Alterar chave Pix' });
+  await expectActionFollowsContent(pixCard, toggle, 'nunca substitui o Pix');
+
+  // Abrir um fecha o outro.
+  await stripeHeader(page).click();
+  await expect(pixHeader(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toBeHidden();
+  await expectActionFollowsContent(stripeCard, page.getByRole('button', { name: 'Completar cadastro no Stripe' }), 'Requisitos do cadastro no Stripe');
+  await expect(stripeCard).toContainText('a chave Pix continua obrigatória');
+  await expect(stripeCard).toContainText('nenhuma transferência de dinheiro real');
+  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [390, 844]]) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: capturePath(`proprietario-recebimentos-${width}x${height}.png`), fullPage: true });
+    await page.screenshot({ path: capturePath(`proprietario-stripe-${width}.png`), fullPage: true });
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
 
-  // Alterar chave Pix continua disponível sem perder função existente.
-  await page.getByRole('button', { name: 'Alterar chave Pix' }).click();
-  await expect(page.getByRole('button', { name: 'Salvar chave Pix' })).toBeVisible();
+  // O que foi digitado continua lá depois de alternar os cartões.
+  await pixHeader(page).click();
+  await toggle.click();
+  const key = page.getByRole('textbox', { name: /^Chave Pix/ });
+  await key.fill('123.456.789-09');
+  // Com o formulário, "Fechar edição" fica logo abaixo dele.
+  const save = await box(page.getByRole('button', { name: 'Salvar chave Pix' }));
+  const close = await box(page.getByRole('button', { name: 'Fechar edição' }));
+  expect(close.y - (save.y + save.height)).toBeLessThan(24);
+  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: capturePath(`proprietario-pix-${width}.png`), fullPage: true });
+  }
+  await stripeHeader(page).click();
+  await expect(key).toBeHidden();
+  await pixHeader(page).click();
+  await expect(key).toHaveValue('123.456.789-09');
 });
 
 test('/recebimentos: campo 8 dígitos MFA, toasts padrão, erro/limite/rede e botão não reabilita nem duplica link', async ({ page }) => {
   const state: State = { enabled: true, status: 'pending', links: 0, synced: [] };
   await open(page, state, '/recebimentos');
 
-  await expect(page.getByRole('heading', { name: 'Conta Stripe de teste' })).toBeVisible();
+  await stripeHeader(page).click();
   const startBtn = page.getByRole('button', { name: 'Completar cadastro no Stripe' });
 
   for (const [width, height] of [[1440, 900], [1024, 768], [820, 1180], [844, 390], [390, 844]]) {
@@ -291,6 +313,8 @@ test('volta do Stripe relê a conta uma vez; link vencido exibe toast padrão (s
   const state: State = { enabled: true, status: 'pending', links: 0, synced: [], syncDelayMs: 1500 };
   await open(page, state, '/recebimentos?retorno=1');
   await expect(page.getByText('Cadastro enviado. Atualizando a situação...')).toBeVisible();
+  await expect(stripeHeader(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(pixHeader(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByText(/Tudo pronto: chave Pix ativa/)).toBeVisible();
   await expect(page.locator('.toaster .toast.ok')).toContainText('Cadastro concluído no Stripe de teste');
   await expect(page.getByText('Cadastro enviado. Atualizando a situação...')).toHaveCount(0);
@@ -300,6 +324,7 @@ test('volta do Stripe relê a conta uma vez; link vencido exibe toast padrão (s
   state.status = 'pending';
   await page.goto('/recebimentos?renovar=1');
   await expect(page.locator('.toaster .toast.warn')).toContainText('O link anterior venceu');
+  await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toBeVisible();
   expect(state.links).toBe(0);
 });
 
@@ -349,7 +374,7 @@ test('owner + superadmin em /recebimentos não consulta destino Pix e mantém pa
     return false;
   });
   await page.goto('/recebimentos');
-  await expect(page.getByRole('heading', { name: 'Conta Stripe de teste' })).toBeVisible();
+  await stripeHeader(page).click();
   await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toBeVisible();
   expect(pixCalls).toBe(0);
 });
@@ -367,8 +392,10 @@ test('owner com 403 no destino Pix exibe BlockError no passo 1 sem esconder pass
     return false;
   });
   await page.goto('/recebimentos');
-  await expect(page.getByRole('heading', { name: 'Conta Stripe de teste' })).toBeVisible();
+  await expect(pixHeader(page)).toContainText('Indisponível');
+  await pixHeader(page).click();
   await expect(page.getByText(/Não foi possível carregar a chave Pix/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible();
+  await stripeHeader(page).click();
   await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toBeVisible();
 });

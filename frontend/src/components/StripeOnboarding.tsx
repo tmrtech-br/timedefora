@@ -1,5 +1,5 @@
 'use client';
-import { Check, ExternalLink, Info, Loader2 } from 'lucide-react';
+import { Check, ChevronDown, ExternalLink, Info, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { BusyButton } from '@/components/busy/Busy';
 import DigitCodeField from '@/components/DigitCodeField';
@@ -28,8 +28,8 @@ type Destination = { kind: 'pix' | 'bank'; masked: string; updated_at: string };
 
 const STRIPE_PILL: Record<'pending' | 'restricted' | 'active', { tone: string; label: string }> = {
   pending: { tone: 'amber', label: 'Pendente' },
-  restricted: { tone: 'amber', label: 'Restrito' },
-  active: { tone: 'green', label: 'Ativo' },
+  restricted: { tone: 'amber', label: 'Restrita' },
+  active: { tone: 'green', label: 'Ativa' },
 };
 
 /** Depois da volta do Stripe, a conferência dele pode demorar: relê sozinho nestes intervalos enquanto não ativa. */
@@ -40,10 +40,14 @@ type StripeStepProps = {
   stepNumber: number;
   onReload: () => Promise<unknown> | void;
   renew?: boolean;
+  open: boolean;
+  onToggle: () => void;
+  /** Erro ou link manual que o usuário precisa ver: abre o cartão. */
+  onAttention: () => void;
 };
 
 /** Passo 2 (ou passo único para streamer): cadastro adicional no Stripe de teste com código 8 dígitos estilo MFA. */
-export function StripeOnboardingStep({ status, stepNumber, onReload, renew = false }: StripeStepProps) {
+export function StripeOnboardingStep({ status, stepNumber, onReload, renew = false, open, onToggle, onAttention }: StripeStepProps) {
   const [asking, setAsking] = useState(false);
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState('');
@@ -169,6 +173,7 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
         openingRef.current = false;
         setOpeningStripe(false);
         setBlockedUrl(url);
+        onAttention();
         toast('warn', 'O navegador bloqueou a abertura automática. Use o botão abaixo para abrir o cadastro no Stripe.', 'stripe-link');
         return;
       }
@@ -178,12 +183,14 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
         openingRef.current = false;
         setOpeningStripe(false);
         setBlockedUrl(url);
+        onAttention();
         toast('warn', 'Se o cadastro no Stripe não abriu automaticamente, toque em "Continuar para o Stripe".', 'stripe-link');
       }, 6000);
     } catch (err) {
       openingRef.current = false;
       setOpeningStripe(false);
       const mapped = stripeToastForError(err, 'link');
+      onAttention();
       if (mapped.codeError) {
         setCodeError(mapped.codeError);
         setFocusTick((n) => n + 1);
@@ -200,9 +207,27 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
   const done = status === 'active';
 
   return (
-    <section className={`card ${styles.card}`} aria-labelledby="stripe-titulo">
-      <CardHeader id="stripe-titulo" mark={done ? <Check size={16} /> : stepNumber} done={done} title="Conta Stripe de teste" pill={STRIPE_PILL[status]} />
-
+    <AccordionCard id="stripe" mark={done ? <Check size={16} /> : stepNumber} done={done} title="Conta Stripe de teste" pill={STRIPE_PILL[status]}
+      open={open} onToggle={onToggle}
+      overlay={confirming && (
+        <ModalShell
+          title="Abrir o cadastro no Stripe"
+          compact
+          allowEscape
+          showCloseButton={false}
+          describedBy="stripe-confirmacao-texto"
+          onClose={() => setConfirming(false)}
+        >
+          <p id="stripe-confirmacao-texto" style={{ marginTop: 0 }}>
+            Você será redirecionado para o Stripe para concluir o cadastro. Ao terminar, você volta automaticamente para esta tela.
+          </p>
+          <div className={`${styles.actions} ${styles.actionsEnd}`}>
+            <button type="button" className="btn" data-autofocus onClick={() => setConfirming(false)}>Cancelar</button>
+            <button type="button" className="btn primary" onClick={() => void handleOpenStripe()}>Continuar</button>
+          </div>
+        </ModalShell>
+      )}
+    >
       <p className={`small muted ${styles.intro}`}>
         {done
           ? 'Cadastro concluído no ambiente de teste do Stripe. A conta Stripe é adicional: a chave Pix continua obrigatória.'
@@ -328,44 +353,39 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
       )}
 
       </div>
-
-      {confirming && (
-        <ModalShell
-          title="Abrir o cadastro no Stripe"
-          compact
-          allowEscape
-          showCloseButton={false}
-          describedBy="stripe-confirmacao-texto"
-          onClose={() => setConfirming(false)}
-        >
-          <p id="stripe-confirmacao-texto" style={{ marginTop: 0 }}>
-            Você será redirecionado para o Stripe para concluir o cadastro. Ao terminar, você volta automaticamente para esta tela.
-          </p>
-          <div className={`${styles.actions} ${styles.actionsEnd}`}>
-            <button type="button" className="btn" data-autofocus onClick={() => setConfirming(false)}>Cancelar</button>
-            <button type="button" className="btn primary" onClick={() => void handleOpenStripe()}>Continuar</button>
-          </div>
-        </ModalShell>
-      )}
-    </section>
+    </AccordionCard>
   );
 }
 
-function CardHeader({ id, mark, done, title, pill }: {
-  id: string;
+/** Cartão em acordeão. O conteúdo fica montado quando retraído, então nada digitado se perde. */
+function AccordionCard({ id, mark, done, title, pill, open, onToggle, overlay, children }: {
+  id: 'pix' | 'stripe';
   mark: React.ReactNode;
   done: boolean;
   title: string;
   pill: { tone: string; label: string };
+  open: boolean;
+  onToggle: () => void;
+  overlay?: React.ReactNode;
+  children: React.ReactNode;
 }) {
   return (
-    <div className={styles.cardHeader}>
-      <div className={styles.titleRow}>
-        <span className={`${styles.mark} ${done ? styles.markDone : ''}`} aria-hidden="true">{mark}</span>
-        <h2 id={id} className={styles.heading}>{title}</h2>
+    <section className={`card ${styles.card}`} aria-labelledby={`${id}-titulo`}>
+      <h2 className={styles.heading}>
+        <button type="button" className={styles.trigger} aria-expanded={open} aria-controls={`${id}-painel`} onClick={onToggle}>
+          <span className={`${styles.mark} ${done ? styles.markDone : ''}`} aria-hidden="true">{mark}</span>
+          <span className={styles.titleRow}>
+            <span id={`${id}-titulo`}>{title}</span>
+            <span className={`pill ${pill.tone}`}>{pill.label}</span>
+          </span>
+          <ChevronDown className={styles.chevron} size={20} aria-hidden="true" />
+        </button>
+      </h2>
+      <div id={`${id}-painel`} className={styles.panel} hidden={!open}>
+        {children}
       </div>
-      <span className={`pill ${pill.tone}`}>{pill.label}</span>
-    </div>
+      {overlay}
+    </section>
   );
 }
 
@@ -382,6 +402,9 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
   const stripeApi = useApi<StripeView>(readOnly ? null : '/me/stripe-account');
   const features = useFeatures();
   const [editingPix, setEditingPix] = useState(false);
+  // Um cartão aberto por vez; começam retraídos, salvo na volta do Stripe.
+  const [openCard, setOpenCard] = useState<'pix' | 'stripe' | null>(returned || renew ? 'stripe' : null);
+  const toggleCard = (card: 'pix' | 'stripe') => setOpenCard((current) => (current === card ? null : card));
   const syncHandled = useRef(false);
   const [syncing, setSyncing] = useState(returned);
   const alive = useRef(true);
@@ -404,6 +427,10 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
       if (recheckTimer.current !== null) window.clearTimeout(recheckTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (returned || renew) setOpenCard('stripe');
+  }, [returned, renew]);
 
   useEffect(() => {
     if (!returned || syncHandled.current || readOnly || !stripeApi.data?.enabled) return;
@@ -477,10 +504,8 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
   const showPixForm = !pixError && (!hasPix || editingPix || !stripeEnabled || stripeStatus === 'active');
   const willCollapsePixForm = shouldToastPixSaved({ stripeEnabled, stripeStatus });
   const stripeCard = stripeError || stripeEnabled;
-  // Com o formulário aberto o Pix ocupa a linha inteira e o Stripe vai para baixo (sem vazio ao lado).
-  const sideBySide = showPix && stripeCard && !showPixForm;
   const canToggle = stripeEnabled && stripeStatus !== 'active';
-  const pixPill = pixError ? { tone: 'red', label: 'Indisponível' } : hasPix ? { tone: 'green', label: 'Cadastrada' } : { tone: 'amber', label: 'Obrigatória' };
+  const pixPill = pixError ? { tone: 'red', label: 'Indisponível' } : hasPix ? { tone: 'green', label: 'Cadastrada' } : { tone: 'amber', label: 'Não cadastrada' };
 
   return (
     <div className={styles.layout}>
@@ -493,10 +518,10 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
       )}
 
       {(showPix || stripeCard) && (
-        <div className={styles.columns} data-two={sideBySide || undefined}>
+        <div className={styles.cards}>
           {showPix && (
-            <section className={`card ${styles.card}`} aria-labelledby="pix-titulo" data-open={showPixForm || undefined}>
-              <CardHeader id="pix-titulo" mark={hasPix ? <Check size={16} /> : '1'} done={hasPix} title="Chave Pix atual" pill={pixPill} />
+            <AccordionCard id="pix" mark={hasPix ? <Check size={16} /> : '1'} done={hasPix} title="Chave Pix atual" pill={pixPill}
+              open={openCard === 'pix'} onToggle={() => toggleCard('pix')}>
 
               <p className={`small ${styles.intro}`}>
                 {!pixError && hasPix && destination
@@ -504,7 +529,6 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
                   : <span className="muted">Os repasses são feitos para a chave Pix cadastrada em seu nome.</span>}
               </p>
 
-              <div className={styles.info}>
               <div className={styles.rules}>
                 {destinationApi.error && (
                   <BlockError what="a chave Pix" error={destinationApi.error} onRetry={() => void destinationApi.reload()} />
@@ -529,13 +553,12 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
                   </div>
                 )}
               </div>
-              </div>
 
-              <div className={styles.side}>
               {showPixForm && !pixError && (
-                <fieldset disabled={readOnly} className={`owner-readonly-fieldset ${styles.pixForm}`}>
+                <fieldset disabled={readOnly} className="owner-readonly-fieldset">
                   <PayoutForm
                     suppressSuccessNotice={willCollapsePixForm}
+                    onError={() => setOpenCard('pix')}
                     onSaved={() => {
                       setEditingPix(false);
                       if (willCollapsePixForm) toast('ok', 'Chave Pix salva.', 'pix-saved');
@@ -554,20 +577,18 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
                   </div>
                 )}
               </div>
-              </div>
-            </section>
+            </AccordionCard>
           )}
 
           {stripeError && (
-            <section className={`card ${styles.card}`} aria-labelledby="stripe-titulo">
-              <CardHeader id="stripe-titulo" mark={showPix ? 2 : 1} done={false}
-                title={showPix ? 'Cadastro adicional de recebimento' : 'Conta Stripe de teste'} pill={{ tone: 'red', label: 'Indisponível' }} />
+            <AccordionCard id="stripe" mark={showPix ? 2 : 1} done={false} open={openCard === 'stripe'} onToggle={() => toggleCard('stripe')}
+              title={showPix ? 'Cadastro adicional de recebimento' : 'Conta Stripe de teste'} pill={{ tone: 'red', label: 'Indisponível' }}>
               <BlockError
                 what={showPix ? 'o cadastro adicional de recebimento' : 'o cadastro no Stripe'}
                 error={stripeApi.error}
                 onRetry={() => void stripeApi.reload()}
               />
-            </section>
+            </AccordionCard>
           )}
 
           {stripeEnabled && stripeStatus && (
@@ -576,6 +597,9 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
               stepNumber={showPix ? 2 : 1}
               onReload={stripeApi.reload}
               renew={renew}
+              open={openCard === 'stripe'}
+              onToggle={() => toggleCard('stripe')}
+              onAttention={() => setOpenCard('stripe')}
             />
           )}
         </div>
