@@ -134,7 +134,7 @@ def _streamer_run(conn, streamer_id, reservation_ids: list, days: int, include_t
     streamer = _lock_sales(conn, streamer_id, reservation_ids)
     if not streamer or not (streamer['user_id'] or streamer['email']):
         return 0      # sem como avisar, nada expira
-    rows = all_(conn, f'''select st.*, gs.ended_at from streamer_commissions st
+    rows = all_(conn, f'''select st.*, gs.ended_at, {streamers._PAID_AT} paid_at from streamer_commissions st
         join game_sessions gs on gs.id=st.session_id
         where st.streamer_id=%s and st.reservation_id = any(%s) and {_scope(include_test)}
         order by st.id for update of st''', (streamer_id, reservation_ids))
@@ -149,9 +149,9 @@ def _streamer_run(conn, streamer_id, reservation_ids: list, days: int, include_t
             conn.execute('update streamer_commissions set retention_reset_at=%s where id=%s', (now, row['id']))
             continue
         payable = [row['eligible_since'] or row['created_at'], row['ended_at'] + owner_payouts.PAYOUT_DELAY]
-        if payment and payment['approved_at']:
+        if row['paid_at']:     # o prazo de 7 dias vale para as duas vias de repasse
             from .stripe_splits import MIN_AGE
-            payable.append(payment['approved_at'] + MIN_AGE)
+            payable.append(row['paid_at'] + MIN_AGE)
         start = max(payable + ([row['retention_reset_at']] if row['retention_reset_at'] else []))
         if start > now:
             continue

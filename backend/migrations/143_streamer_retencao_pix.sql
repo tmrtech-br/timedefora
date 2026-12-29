@@ -26,10 +26,10 @@ do $$ begin
   end if;
 end $$;
 
--- Versão nova dos termos: quem aceitou a 1.0 aceita de novo.
+-- Versão nova dos termos: quem aceitou a anterior aceita de novo.
 update public.policy_documents set is_current = false where kind = 'streamer_terms' and is_current;
 insert into public.policy_documents (kind, version, title, body, is_current, requires_legal_review, published_at)
-values ('streamer_terms', '1.1', 'Termos do Streamer', $streamer$
+values ('streamer_terms', '1.2', 'Termos do Streamer', $streamer$
 Este termo regula a parceria de divulgação por cupom entre você ("Streamer") e a plataforma Time de Fora, operada por {empresa}{empresa_documento}{empresa_endereco} ("Plataforma"). O aceite é registrado com a sua conta, a versão deste texto, data, hora e IP. Dúvidas: {email_suporte}.
 
 ## 1. Quando a comissão é devida

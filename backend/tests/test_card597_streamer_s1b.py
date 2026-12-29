@@ -45,6 +45,7 @@ def sale(world, freeze, connect, monkeypatch):  # noqa: F811
     _account(sale.owner, connect)
     sale.account = _account(sale.person, connect)
     sale.connect = connect
+    _set('streamer_retained_expiry_days', 90)     # desligado por padrão
     _sql("update stripe_accounts set status='active'")
     return sale
 
@@ -189,12 +190,19 @@ def test_sem_vinculo_avisa_o_email_do_cadastro(sale, freeze):
     assert _run(freeze, 300) == 0 and len(_mails()) == 1 and _commission()['status'] == 'eligible'   # sem como avisar
 
 
-def test_termos_1_1_citam_o_prazo_real_e_pedem_novo_aceite(sale):
+def test_termos_1_2_citam_o_prazo_real_e_pedem_novo_aceite(sale):
     with tx() as conn:
         terms = streamer_link.current_terms(conn)
-        assert terms['version'] == '1.1' and 'Se em 90 dias' in terms['body'] and '{' not in terms['body']
+        assert terms['version'] == '1.2' and 'Se em 90 dias' in terms['body'] and '{' not in terms['body']
         assert streamer_link.terms_pending(conn, sale.person['id']) is False    # o vínculo de teste já aceitou a atual
     assert 'continua retido' in legal.streamer_retention_rule({'streamer_retained_expiry_days': 0})
+
+
+def test_expiracao_vem_desligada(world):
+    from app.services.settings_store import get_settings
+    with tx() as conn:
+        assert get_settings(conn)['streamer_retained_expiry_days'] == 0
+    assert streamer_retention.run() == 0
 
 
 def test_prazo_so_muda_por_superadmin_com_valor_valido(world):

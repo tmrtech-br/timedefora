@@ -370,11 +370,11 @@ export default function Params() {
           </fieldset>}
           <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
             <div><h3>Comissão de streamer retida por cadastro incompleto<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
-              <p>Sem chave Pix (ou conta Stripe ativa) no prazo, o valor deixa de ser devido e fica com a plataforma, com avisos antes. 0 desliga. Comissões de teste só expiram com a chave ao lado ligada.</p></div>
+              <p>Sem chave Pix (ou conta Stripe ativa) no prazo, o valor deixa de ser devido e fica com a plataforma, com avisos antes. 0 desliga (padrão). Comissões de teste só expiram com a chave ao lado ligada.</p></div>
             <div className="param-ctrl">
               <label className="field" style={{ flex: 1, minWidth: 0 }}>Dias
-                <input key={String(v.streamer_retained_expiry_days)} type="number" min={0} max={3650} defaultValue={Number(v.streamer_retained_expiry_days ?? 90)}
-                  onBlur={(e) => { const days = Number(e.target.value); if (e.target.value !== '' && Number.isInteger(days) && days !== Number(v.streamer_retained_expiry_days ?? 90)) ask('streamer_retained_expiry_days', days, `Prazo da comissão retida: ${days} dias`); }} />
+                <input key={String(v.streamer_retained_expiry_days)} type="number" min={0} max={3650} defaultValue={Number(v.streamer_retained_expiry_days ?? 0)}
+                  onBlur={(e) => { const days = Number(e.target.value); if (e.target.value !== '' && Number.isInteger(days) && days !== Number(v.streamer_retained_expiry_days ?? 0)) ask('streamer_retained_expiry_days', days, `Prazo da comissão retida: ${days} dias`); }} />
               </label>
               <button type="button" className="switch" role="switch" aria-checked={v.streamer_retained_expiry_test === true}
                 aria-label={`Expirar também comissões de teste: ${v.streamer_retained_expiry_test === true ? 'ligado' : 'desligado'}`}
