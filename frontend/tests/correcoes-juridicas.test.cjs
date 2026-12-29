@@ -39,6 +39,8 @@ test('checkout e sala de espera preservam acesso a politica de cancelamento, dir
 test('paginas de proprietario e como-funciona nao prometem Pix automatico ou 10 minutos', () => {
   const files = [
     'components/OwnerInventory.tsx',
+    'components/StripeOnboarding.tsx',
+    'components/owner/MyPayouts.tsx',
     'components/owner/OwnerHelp.tsx',
     'app/alugue-seu-console/page.tsx',
     'app/como-funciona/page.tsx',
@@ -49,8 +51,8 @@ test('paginas de proprietario e como-funciona nao prometem Pix automatico ou 10 
     assert.doesNotMatch(content, /Repasse automático/i, `${rel} nao deve prometer repasse automatico`);
     assert.doesNotMatch(content, /10 minutos após o fim/i, `${rel} nao deve prometer 10 minutos apos o fim`);
   }
-  assert.match(src('components/OwnerInventory.tsx'), /owner_payout_sla_text/);
-  assert.match(src('components/OwnerInventory.tsx'), /owner_share_bps/);
+  assert.match(src('components/StripeOnboarding.tsx'), /owner_payout_sla_text/);
+  assert.match(src('components/owner/MyPayouts.tsx'), /owner_share_bps/);
   assert.match(src('app/alugue-seu-console/page.tsx'), /autorização comercial da Sony/i);
   assert.doesNotMatch(src('app/como-funciona/page.tsx'), /Pix ou cartão/i);
 });
@@ -99,6 +101,6 @@ test('admin politicas permite editar rascunho e publicar versao revisada', () =>
 test('textos publicos nao prometem confirmacao/reembolso inexistente na fila e refletem prazo de 2 dias uteis', () => {
   assert.doesNotMatch(src('app/checkout/[id]/page.tsx'), /pedimos sua confirmação/i);
   assert.doesNotMatch(src('app/suporte/page.tsx'), /pedimos confirmação antes/i);
-  assert.match(src('components/OwnerInventory.tsx'), /2 dias úteis/);
+  assert.match(src('components/StripeOnboarding.tsx'), /2 dias úteis/);
   assert.match(src('app/alugue-seu-console/page.tsx'), /2 dias úteis/);
 });

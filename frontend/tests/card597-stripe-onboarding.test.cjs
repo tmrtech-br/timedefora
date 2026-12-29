@@ -301,9 +301,10 @@ test('componentes usam DigitCodeField (8 dígitos, one-time-code), toast sem dup
   assert.match(onboardingSrc, /Abrindo o Stripe\.\.\./);
   assert.match(onboardingSrc, /openingRef\.current/);
   assert.match(onboardingSrc, /from '@\/components\/Toaster'/);
-  assert.match(onboardingSrc, /Como você recebe/);
-  assert.match(ownerSrc, /Como você recebe/);
-  assert.match(ownerSrc, /<StripeOnboardingStep/);
+  assert.match(onboardingSrc, /Cadastro enviado\. Atualizando a situação/);
+  assert.match(onboardingSrc, /Você será redirecionado para o Stripe para concluir o cadastro/);
+  // Portal e /recebimentos usam a mesma tela.
+  assert.match(ownerSrc, /<PayoutSetup showPix readOnly=\{readOnly\}/);
   assert.match(pageSrc, /<PayoutSetup/);
 
   // RV-861 #1: showPix só para owner que não é equipe.
@@ -312,8 +313,6 @@ test('componentes usam DigitCodeField (8 dígitos, one-time-code), toast sem dup
   assert.match(payoutFormSrc, /suppressSuccessNotice/);
   assert.match(onboardingSrc, /suppressSuccessNotice=\{willCollapsePixForm\}/);
   assert.match(onboardingSrc, /if\s*\(willCollapsePixForm\)\s*toast\('ok',\s*'Chave Pix salva\.'/);
-  assert.match(ownerSrc, /suppressSuccessNotice=\{willCollapsePixForm\}/);
-  assert.match(ownerSrc, /if\s*\(willCollapsePixForm\)\s*toast\?\.\('ok',\s*'Chave Pix salva\.'/);
   // RV-861 N2/B4: limpa código de uso único assim que o link é gerado, evitando reenvio e apagamento do link alternativo.
   assert.match(onboardingSrc, /post<\{ url: string \}>\('\/me\/stripe-account\/link',\s*\{ code: clean \}\);\s*setCode\(''\);/s);
   // RV-861 N3: DigitCodeField só move o foco quando focusSignal muda, não quando disabled volta a falso.
@@ -324,10 +323,9 @@ test('componentes usam DigitCodeField (8 dígitos, one-time-code), toast sem dup
   // RV-861 N6/B2: skeleton de /recebimentos espera o destino Pix.
   assert.match(onboardingSrc, /shouldShowPayoutSkeleton/);
   // RV-861 B3/N5: falha no destino Pix ou Stripe renderiza BlockError no passo sem expor "Conta Stripe de teste" no erro de dono.
-  assert.match(ownerSrc, /BlockError/);
+  assert.match(onboardingSrc, /BlockError/);
   assert.match(onboardingSrc, /Cadastro adicional de recebimento/);
-  assert.match(ownerSrc, /Cadastro adicional de recebimento/);
   // RV-861 B6: docs atualizados para "Como você recebe".
   assert.doesNotMatch(docsSrc, /Onde receber/);
-  assert.match(docsSrc, /Como você recebe/);
+  assert.match(docsSrc, /Configurações bancárias/);
 });

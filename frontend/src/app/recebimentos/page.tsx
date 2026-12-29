@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import RequireAuth from '@/components/RequireAuth';
@@ -12,7 +13,9 @@ function Recebimentos() {
   const isOwner = !!me?.roles.includes('owner') && !isStaff(me);
   return (
     <div className="stack">
-      <PageHeader title="Recebimentos" subtitle="Situação do seu cadastro para receber repasses." />
+      <PageHeader title={isOwner ? 'Configurações bancárias' : 'Recebimentos'} subtitle="Situação do seu cadastro para receber repasses.">
+        {isOwner && <Link className="btn" href="/proprietario#recebimento">Portal do proprietário</Link>}
+      </PageHeader>
       <PayoutSetup
         showPix={isOwner}
         returned={params.get('retorno') === '1'}
