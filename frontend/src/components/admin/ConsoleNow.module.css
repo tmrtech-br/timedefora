@@ -22,9 +22,10 @@
   .grid { grid-auto-rows: 340px; }
   .card { height: 340px; }
 }
-.head { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-.name { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
-.name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.head { flex: none; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.headTop { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
+.name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.headMeta { margin: 0; color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta { margin: 0; color: var(--dim); font-size: 12px; }
 .openAlert { color: var(--red); font-weight: 600; white-space: nowrap; }
 .pill { flex: none; padding: 3px 10px; border: 1px solid currentColor; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }

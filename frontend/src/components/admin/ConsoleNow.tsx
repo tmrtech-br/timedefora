@@ -125,14 +125,14 @@ export default function ConsoleNow() {
           const ownerLabel = card.owner_name || 'Não informado';
           return <article key={card.id} className={styles.card} aria-label={card.name}>
             <div className={styles.head}>
-              <span className={styles.name}>
-                <b title={card.name}>{card.name}</b>
-                <span className={styles.meta}>
-                  {card.code} · {card.platform}
-                  {card.failure?.open && <span className={styles.openAlert}> · Falha em aberto</span>}
-                </span>
+              <div className={styles.headTop}>
+                <b className={styles.name} title={card.name}>{card.name}</b>
+                <span className={`${styles.pill} ${styles[card.state]}`}>{STATES[card.state]}</span>
+              </div>
+              <span className={styles.headMeta}>
+                {card.code} · {card.platform}
+                {card.failure?.open && <span className={styles.openAlert}> · Falha em aberto</span>}
               </span>
-              <span className={`${styles.pill} ${styles[card.state]}`}>{STATES[card.state]}</span>
             </div>
             <dl className={styles.identity}>
               <div className={styles.idRow}>

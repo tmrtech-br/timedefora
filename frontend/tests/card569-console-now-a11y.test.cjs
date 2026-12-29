@@ -102,4 +102,11 @@ test('Card 569b: cartoes tem mesma altura real e area rolavel ocupa toda a altur
   const fadeBlock = css.match(/\.scrollFade\s*\{[^}]*\}/s)?.[0] ?? '';
   assert.match(fadeBlock, /margin-top:\s*-\d+px/, '.scrollFade deve compensar a própria altura com margin-top negativo');
   assert.doesNotMatch(fadeBlock, /var\(--panel\)/, '.scrollFade não pode mascarar o fim do cartão com var(--panel) opaco');
+
+  // Cabeçalho mantém linha de metadados em largura total e linha única para que pílulas largas
+  // (ex.: Aguardando limpeza) não quebrem o topo nem reduzam a altura útil de .body.
+  assert.match(tsx, /className=\{styles\.headTop\}/);
+  assert.match(tsx, /className=\{styles\.headMeta\}/);
+  const headMetaBlock = css.match(/\.headMeta\s*\{[^}]*\}/s)?.[0] ?? '';
+  assert.match(headMetaBlock, /white-space:\s*nowrap/);
 });
