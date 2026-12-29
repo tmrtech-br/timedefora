@@ -27,6 +27,8 @@ create table if not exists public.stripe_divergences (
 create index if not exists stripe_divergences_payment_idx on public.stripe_divergences(payment_id);
 alter table public.stripe_transfers add column if not exists batch_id uuid references public.stripe_batches(id) on delete restrict;
 alter table public.stripe_transfers add column if not exists checked_at timestamptz;
+alter table public.stripe_transfers add column if not exists sent_since timestamptz;   -- primeiro envio com a chave atual
+create index if not exists stripe_transfers_batch_idx on public.stripe_transfers(batch_id);
 
 alter table public.stripe_batches enable row level security;
 alter table public.stripe_batch_items enable row level security;

@@ -7,7 +7,8 @@ from psycopg.types.json import Jsonb
 from app.core.db import all_, one, tx
 from app.services import stripe_payouts, stripe_splits
 from conftest import admin_api
-from test_card597_split import LATER, _account, _audit, _sale, _sql, connect  # noqa: F401 (fixture)
+from test_card597_split import LATER, _account, _audit, _refund, _sale, _sql, connect  # noqa: F401 (fixture)
+from test_card597_stripe import booking, checkout, pay_row, use_stripe
 
 TZ = stripe_payouts.TZ
 
@@ -60,12 +61,12 @@ def test_lote_envia_uma_vez_e_resume_por_pessoa(world, freeze, connect, monkeypa
         assert all(r['batch_id'] for r in all_(conn, 'select batch_id from stripe_transfers'))
 
 
-@pytest.mark.parametrize('caso', ['mercado_pago', 'pagamento_real', 'sem_chave', 'fora_do_prazo'])
+@pytest.mark.parametrize('caso', ['mercado_pago', 'pagamento_real', 'sem_chave'])
 def test_lote_nao_roda(world, freeze, connect, monkeypatch, caso):
     from app.config import settings
     sale = _sale(world, freeze, monkeypatch, connect)
     _account(sale.owner, connect)
-    _schedule(LATER - timedelta(hours=25) if caso == 'fora_do_prazo' else LATER)
+    _schedule(LATER)
     if caso == 'mercado_pago':
         _set('payment_gateway', 'mercadopago')
     if caso == 'pagamento_real':
@@ -121,7 +122,7 @@ def test_divergente_ou_repetida_avisa_sem_derrubar(world, freeze, connect, monke
     stripe_splits.record_due()
     with tx() as conn:
         split = one(conn, 'select excess_cents from stripe_splits where payment_id=%s', (sale.pid,))
-    assert split['excess_cents'] >= 0 and len(connect.posts()) == 2
+    assert split['excess_cents'] == 300 and len(connect.posts()) == 2
 
 
 def test_so_superadmin_muda_dia_e_hora(world):
@@ -130,3 +131,104 @@ def test_so_superadmin_muda_dia_e_hora(world):
     assert boss.put('/admin/settings/stripe_payout_hour', json={'value': 24, 'reason': 'Teste do dono'}).status_code == 422
     ordinary, _ = admin_api('admin_hora', role='admin')
     assert ordinary.put('/admin/settings/stripe_payout_weekday', json={'value': 1}).status_code == 403
+
+
+def test_resposta_perdida_no_lote_nao_vira_falha(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    admin_api('chefe_lote3')
+    _schedule(LATER)
+    connect.fail = 'lost'
+    stripe_payouts.run_due()
+    connect.fail = None
+    freeze(LATER + timedelta(minutes=6))
+    stripe_splits.reconcile_sending()                     # adota antes da repetição
+    stripe_payouts.run_due()
+    assert [i['status'] for i in _items()] == ['sent'] and len(connect.posts()) == 2
+    assert [a['details'] for a in _audit('payment.stripe_batch_finished')] == [{'sent': 1}]
+    with tx() as conn:
+        assert not one(conn, "select 1 from notification_deliveries where event_code='stripe_money_alert'")
+
+
+def test_conferencia_durante_o_envio_nao_cria_divergencia(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    connect.fail = 'lost'
+    stripe_splits.transfer(sale.pid, None, 'envio em curso')
+    connect.fail = None
+    real = stripe_splits.all_
+
+    def racing(conn, query, *args):
+        if "status<>'created'" in query and 'for update' in query:   # o envio grava bem agora
+            for t in connect.transfers:
+                _sql("""update stripe_transfers set status='created', stripe_transfer_id=%s
+                         where payment_id=%s and status='sending' and owner_cents + streamer_cents=%s""",
+                     t['id'], sale.pid, t['amount'])
+        return real(conn, query, *args)
+
+    monkeypatch.setattr(stripe_splits, 'all_', racing)
+    stripe_splits._reconcile(sale.pid, None, 'botão ao mesmo tempo')
+    with tx() as conn:
+        assert not all_(conn, 'select 1 from stripe_divergences')
+    assert _audit('payment.stripe_transfer_mismatch') == []
+
+
+def test_horario_perdido_roda_uma_vez_com_aviso(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    admin_api('chefe_lote4')
+    _schedule(LATER)
+    freeze(LATER + timedelta(days=2))                     # API fora na hora marcada
+    assert stripe_payouts.run_due() == 1 and stripe_payouts.run_due() == 0
+    assert [i['status'] for i in _items()] == ['sent']
+    with tx() as conn:
+        assert one(conn, "select 1 from notification_deliveries where event_code='stripe_money_alert'")
+    _schedule(LATER - timedelta(days=1))                  # horário anterior ao já cumprido: não roda de novo
+    assert stripe_payouts.run_due() == 0 and len(connect.posts()) == 2
+
+
+def test_chave_nova_apos_uma_hora_sem_resposta(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    connect.fail = 'down'
+    for minutes in (0, 20, 40, 61):                       # tentar de novo não reinicia a contagem
+        freeze(LATER + timedelta(minutes=minutes))
+        stripe_splits.transfer(sale.pid, None, 'tentativa')
+    keys = [c.headers['Idempotency-Key'] for c in connect.posts()]
+    assert len(keys) == 8 and len(set(keys[:6])) == 2 and not set(keys[6:]) & set(keys[:6])
+
+
+def test_conferencia_faz_rodizio(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    connect.fail = 'down'
+    stripe_splits.transfer(sale.pid, None, 'sem resposta')
+    other, api, rid = booking(world, freeze, 'cliente_rodizio')
+    use_stripe(other, sale.owner, sale.person, monkeypatch=monkeypatch)
+    assert checkout(api, rid).status_code == 200
+    second = pay_row(rid)['id']
+    _sql("""insert into stripe_transfers(payment_id, owner_cents, streamer_cents, status, claimed_at)
+            values (%s,100,0,'sending',%s)""", second, LATER)
+    freeze(LATER + timedelta(minutes=30))
+    for _ in range(2):                                    # uma por vez: cada chamada pega a outra venda
+        assert stripe_splits.reconcile_sending(limit=1) == 1
+        freeze(LATER + timedelta(minutes=31))
+    with tx() as conn:
+        assert not all_(conn, 'select 1 from stripe_transfers where checked_at is null')
+
+
+def test_venda_antiga_ja_transferida_continua_no_excesso(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    stripe_splits.transfer(sale.pid, None, 'repasse')
+    _sql('update payments set created_at=%s where id=%s', LATER - timedelta(days=100), sale.pid)
+    _refund(sale, connect, 900)
+    stripe_splits.record_due()
+    with tx() as conn:
+        assert one(conn, 'select excess_cents from stripe_splits where payment_id=%s', (sale.pid,))['excess_cents'] == 400

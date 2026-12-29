@@ -95,7 +95,7 @@ def _template(conn, code: str, channel: str) -> dict | None:
                 'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
                              '</p><p><a href="{link}">Ver o cadastro</a></p><p>Equipe Time de Fora</p></body></html>'}
     if code == 'stripe_money_alert' and channel in ('email', 'in_app'):
-        body = 'Venda {codigo} (Stripe, ambiente de teste): {aviso}'
+        body = 'Stripe (ambiente de teste), {codigo}: {aviso}'
         return {'subject': 'Atenção: transferência no Stripe', 'body_text': body,
                 'body_html': '<!doctype html><html lang="pt-BR"><body><p>' + body +
                              '</p><p><a href="{link}">Ver repasses</a></p></body></html>'}

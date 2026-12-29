@@ -76,8 +76,11 @@ def _compute(conn, payment: dict) -> dict:
     sent = _sent_cents(conn, payment['id'])
     kept = payment['amount_cents'] - refunds['done'] if payment['status'] == 'approved' else 0
     excess = max(0, sent['owner'] + sent['streamer'] + _divergent_cents(conn, payment['id']) - kept)
+    over = sum(row['amount_cents'] for row in all_(conn, 'select roles, amount_cents from stripe_divergences where payment_id=%s',
+                                                   (payment['id'],)) if any(sent[r] for r in row['roles'].split('+')))
     if not {'apuracao_retida', 'sem_apuracao'} & set(holds):
-        excess = max(excess, max(0, sent['owner'] - owner_cents) + max(0, sent['streamer'] - streamer_cents))
+        over += max(0, sent['owner'] - owner_cents) + max(0, sent['streamer'] - streamer_cents)
+    excess = max(excess, over)
     return {'total_cents': payment['amount_cents'], 'refunded_cents': refunds['done'], 'owner_cents': owner_cents,
             'streamer_cents': streamer_cents, 'platform_cents': platform, 'excess_cents': excess,
             'owner_user_id': owner_rows[0]['owner_user_id'] if owner_rows else None,
@@ -105,7 +108,18 @@ def _alert(conn, payment_id, message: str, dedupe: str) -> None:
     """Problema com dinheiro já enviado: os superadministradores são avisados."""
     code = one(conn, '''select r.code from payments p join reservations r on r.id=p.reservation_id
                          where p.id=%s''', (payment_id,))['code']
-    alert_superadmins(conn, message, code, dedupe)
+    alert_superadmins(conn, message, f'venda {code}', dedupe)
+
+
+def settle_items(conn, payment_id=None, batch_id=None) -> None:
+    """Item de lote dado como pendente ou falho cujo dinheiro já saiu (conferência ou botão) passa a enviado."""
+    conn.execute("""update stripe_batch_items i set status='sent', reason=null
+        from stripe_splits s where s.payment_id=i.payment_id and i.status in ('retry', 'failed')
+          and (i.payment_id=%s or i.batch_id=%s)
+          and exists (select 1 from stripe_transfers t where t.payment_id=i.payment_id and t.status='created')
+          and least(s.owner_cents + s.streamer_cents, s.total_cents - s.refunded_cents) <=
+              (select coalesce(sum(t.owner_cents + t.streamer_cents), 0) from stripe_transfers t
+                where t.payment_id=i.payment_id and t.status='created')""", (payment_id, batch_id))
 
 
 def alert_superadmins(conn, message: str, code: str, dedupe: str) -> None:
@@ -226,6 +240,8 @@ def _reconcile(payment_id, actor_id, reason: str) -> set[str]:
             rows = all_(conn, '''select * from stripe_transfers where payment_id=%s and status<>'created'
                                   and ((owner_cents>0 and %s) or (streamer_cents>0 and %s)) for update''',
                         (payment_id, 'owner' in roles, 'streamer' in roles))
+            if one(conn, 'select 1 from stripe_transfers where stripe_transfer_id=%s', (found['id'],)):
+                continue   # o envio gravou enquanto esperávamos a linha
             source = rows or ([split] if split else [])
             expected = {role: sum(r[f'{role}_cents'] for r in source) if role in roles else 0
                         for role in ('owner', 'streamer')}
@@ -233,7 +249,8 @@ def _reconcile(payment_id, actor_id, reason: str) -> set[str]:
             account = rows[0]['account_id'] if rows else None
             # Papel que já saiu e aparece de novo no Stripe é pagamento em dobro: avisa, não registra por cima.
             doubled = any(one(conn, f"""select 1 from stripe_transfers where payment_id=%s and status='created'
-                                        and {role}_cents>0""", (payment_id,)) for role in roles)
+                                        and {role}_cents>0 and stripe_transfer_id<>%s""", (payment_id, found['id']))
+                          for role in roles)
             details = {'payment_id': str(payment_id), 'transfer_id': found['id'], 'amount_cents': amount}
             if (doubled or not roles or found.get('currency') != 'brl' or found.get('source_transaction') != charge
                     or amount != sum(expected.values()) or (account and found.get('destination') != account)):
@@ -255,6 +272,7 @@ def _reconcile(payment_id, actor_id, reason: str) -> set[str]:
                        found.get('destination'), found['id'], next((r['batch_id'] for r in rows), None)))
             audit_event(conn, 'payment.stripe_transfer_adopted', 'stripe_transfers', row['id'], reason=reason,
                         details=details)
+            settle_items(conn, payment_id=payment_id)
     return blocked
 
 
@@ -356,15 +374,17 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
                 results.append({'roles': [], 'status': 'held', 'reason': HOLDS['sem_saldo']})
                 continue
             attempts = max((r['attempts'] for r in rows), default=0)
-            if any(r['status'] == 'sending' and r['claimed_at'] <= now - NEW_KEY_AFTER for r in rows):
-                attempts += 1
+            since = min((r['sent_since'] for r in rows if r['status'] == 'sending' and r['sent_since']), default=now)
+            if since <= now - NEW_KEY_AFTER:
+                attempts, since = attempts + 1, now
             conn.execute('delete from stripe_transfers where id = any(%s)', ([r['id'] for r in rows],))
             status = 'held' if user_id in blocked else 'sending'
             row = one(conn, '''insert into stripe_transfers(payment_id, recipient_user_id, owner_cents, streamer_cents,
-                    status, hold_reason, attempts, claimed_at, account_id, batch_id)
-                    values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id''',
+                    status, hold_reason, attempts, claimed_at, account_id, batch_id, sent_since)
+                    values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id''',
                       (payment_id, user_id, part['owner_cents'], part['streamer_cents'], status,
-                       blocked.get(user_id), attempts, now, accounts.get(user_id), batch_id))
+                       blocked.get(user_id), attempts, now, accounts.get(user_id), batch_id,
+                       since if status == 'sending' else None))
             if status == 'held':
                 room += part['owner_cents'] + part['streamer_cents']   # nada saiu
                 audit_event(conn, 'payment.stripe_transfer_held', 'stripe_transfers', row['id'], reason=reason,
@@ -400,10 +420,12 @@ def _send(payment_id, charge: str, account_id: str, item: dict, actor_id: str, r
                         details={'payment_id': str(payment_id)})
         return {'roles': item['roles'], 'status': 'failed', 'reason': 'O Stripe recusou a transferência.'}
     with tx(actor_id) as conn:
+        _payment(conn, payment_id, lock=True)   # mesma trava da conferência: nunca se cruzam
         conn.execute('''update stripe_transfers set status='created', stripe_transfer_id=%s, updated_at=%s
                          where id=%s''', (created['id'], timeutil.now(), item['id']))
         audit_event(conn, 'payment.stripe_transfer_created', 'stripe_transfers', item['id'], reason=reason,
                     details={'payment_id': str(payment_id), 'transfer_id': created['id'], 'amount_cents': item['amount']})
+        settle_items(conn, payment_id=payment_id)
     return {'roles': item['roles'], 'status': 'created'}
 
 
