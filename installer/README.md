@@ -60,6 +60,8 @@ As capturas em `screenshots/` são da interface real com dados fictícios, sem i
    da raiz escolhida e fora do perfil do usuário.
 3. Abrir o EXE como administrador usando a conta que executará o Time de Fora. Não usar
    credenciais de outro usuário: o DPAPI e a tarefa ficam vinculados à conta que abre o aplicativo.
+   Os serviços iniciados diretamente ao final da restauração, incluindo API, agente e túnel,
+   herdam essa elevação. Execute essa etapa somente em ambiente isolado ou na janela autorizada.
 4. No painel **Restaurar backup**: escolher modo, arquivo, pasta do Time de Fora, senha do backup e,
    para registrar o início automático, senha da conta Windows (não PIN); conferir
    a confirmação com o número de arquivos novos, substituídos e preservados.

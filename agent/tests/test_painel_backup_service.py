@@ -128,6 +128,7 @@ def test_engine_hooks_block_elevation_service_start_and_api_probe(tmp_path, monk
 
 def test_restauracao_painel_ignora_registro_e_prossegue(tmp_path, monkeypatch):
     s = Settings(tmp_path / 'backup', tmp_path / 'root', 'senha-de-backup-teste',
+                 user=tmp_path / 'user', local=tmp_path / 'local', roaming=tmp_path / 'roaming',
                  allow_elevation=False, start_services=False, check_api=False)
     install = Installer(s)
     called = []
