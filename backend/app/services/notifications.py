@@ -46,7 +46,7 @@ def render(template: str, variables: dict, escape: bool) -> str:
 def _template(conn, code: str, channel: str) -> dict | None:
     if code == 'multiplayer_resolution' and channel in ('email', 'in_app'):
         body = ('A conta do segundo jogador da reserva {codigo} está indisponível. '
-                'Solicite o estorno integral da reserva ou procure a equipe de suporte.')
+                'Se houver pagamento, solicite o estorno integral ou procure a equipe de suporte.')
         return {'subject': 'Reserva multiplayer indisponível', 'body_text': body, 'body_html': '<p>' + body + '</p>'}
     if code == 'refund_resolution' and channel in ('email', 'in_app'):
         body = ('O reembolso da reserva {codigo} está em análise. '

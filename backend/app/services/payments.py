@@ -351,7 +351,13 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
                 'modo': 'Início estimado (fila)' if r['mode'] == 'queue' else 'Horário reservado'},
                 dedupe=f"payment_approved:{p['id']}", link=f"/sessoes/{r['id']}")
         else:
-            _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
+            marked = conn.execute('select multiplayer_resolution_required from reservations where id=%s', (r['id'],)).fetchone()
+            if marked and marked['multiplayer_resolution_required']:
+                notifications.notify(conn, uid, 'multiplayer_resolution', {'codigo': r['code']},
+                                     dedupe=f"multiplayer-late-payment:{p['id']}", link='/sessoes')
+                audit_event(conn, 'payment.multiplayer_resolution_required', 'payments', p['id'])
+            else:
+                _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
     elif new_status in ('rejected', 'cancelled') and r['status'] == 'pending_payment':
         notifications.notify(conn, uid, 'payment_rejected', {'jogo': r['title'], 'codigo': r['code']},
                              dedupe=f"payment_rejected:{p['id']}:{new_status}", link=f"/checkout/{r['id']}")

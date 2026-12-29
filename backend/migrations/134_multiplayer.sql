@@ -1,4 +1,64 @@
 set local lock_timeout = '2s';
+
+-- Essas ações são novas: não existem entradas anteriores no índice de retenção.
+create or replace function public.audit_retention_days(p_table text, p_action text, p_changed text[])
+returns integer language sql immutable set search_path = pg_catalog as $$
+  -- 0 é estado funcional: a rotina não seleciona esses registros para exclusão.
+  select case
+    when p_action = any (array['agent.prepare.discarded','agent.prepare.failed','agent.prepare.ready','agent.prepare.requested',
+        'agent.stop.failed','agent.stop.finished','agent.stop.requested','game.title_catalog_sync',
+        'psn.ps5_queried','spectator.preference']) then 0
+    when p_table = any (array['payments','payment_events','webhook_events','refunds',
+      'owner_settlements','owner_payouts','owner_payout_destinations','payment_simulations',
+      'coupon_redemptions','payment_provider_config',
+      'streamers','streamer_commissions','streamer_commission_decisions','streamer_payouts'])
+      or p_action like 'payment.%' or p_action like 'payment_lab.%'
+      or p_action like 'refund.%' or p_action like 'webhook.%'
+      or p_action like 'owner.payout_%' or p_action like 'owner.settlement_%'
+      or p_action like 'lgpd.%' or p_action like 'streamer.%'
+      or p_action = any (array['lgpd.deletion_accepted','lgpd.deletion_blocked','lgpd.deletion_completed','lgpd.export',
+        'owner.payout_adjusted','owner.payout_cancelled','owner.payout_destination_changed','owner.payout_destinations_viewed',
+        'owner.payout_paid','owner.settlement_changed','owner.settlement_paid_refund_after','payment.amount_mismatch',
+        'payment.duplicate_approved','payment.profile_resolution_required','payment.reversed_active_session','payment_lab.created',
+        'refund.completed','refund.payment_reversed','refund.reconciliation_required']) then 90
+    when p_table = any (array['reservations','users','global_settings','consoles'])
+      or (p_table = 'game_sessions' and (p_changed @> array['status']::text[]
+           or p_action like 'session.%'))
+      or p_action like 'admin.%' or p_action like '%.admin_%' or p_action like '%_by_admin'
+      or p_action like 'ai.%' or p_action like 'profile.%'
+      or p_action like 'owner.game_edit_%' or p_action like 'psn.account_%'
+      or p_action = any (array['agent.cloud_orphan_removed','agent.credentials_rotated','agent.deleted','ai.chat',
+        'ai.config_updated','ai.conversation_viewed','ai.history_viewed','ai.suspicious_input',
+        'assignment.cancelled','assignment.changed','blackout.cancelled','capture_device.deleted',
+        'channel.deleted','channel.updated','console.cloud_binding_removed','console.cloud_binding_set',
+        'console.cloud_orphan_removed','console.cloud_suspension_released','console.deleted','console.detection_approved',
+        'console.detection_rejected','console.diagnostics_cancelled','console.diagnostics_finished','console.diagnostics_queued',
+        'console.game_title_saved','console.launch_script_deleted','console.launch_script_saved','console.published',
+        'console.recognition_failed','console.recognition_released','console.released','console.secondscreen_pair',
+        'console.status_changed','console.tests_cleared','control_adapter.deleted','coupon.deleted',
+        'db.connections_released','feedback.hidden','feedback.unhidden','game.deleted',
+        'game.license_changed','game.title_catalog_sync_requested','incident.opened','incident.resolved',
+        'incident_solution.approved','incident_solution.created','incident_solution.retired','maintenance.cancelled',
+        'maintenance.changed','maintenance.created','maintenance.ended','owner.agent_assigned',
+        'owner.agent_auto_assigned','owner.cloud_binding_approved','owner.cloud_binding_proposed','owner.connection_proposed',
+        'owner.console_approved','owner.console_availability_deleted','owner.console_availability_paused','owner.console_availability_resumed',
+        'owner.console_awaiting_capacity','owner.console_deleted','owner.console_edited','owner.console_hours_changed',
+        'owner.console_psn_requested','owner.console_rate_change_requested','owner.console_rate_changed','owner.console_rejected',
+        'owner.console_submitted','owner.console_unpublished','owner.detection_submitted','owner.diagnostics_queued',
+        'owner.game_deleted','owner.game_draft_created','owner.game_edited','owner.game_window_deleted',
+        'owner.interest','owner.network_tested','owner.psn_account_deleted','owner.terms_accepted',
+        'owner.terms_reaccepted','package.deleted','permission_profile.changed','permission_profile.deleted',
+        'profile.account_revoked','profile.deadline_activated','profile.deadline_expired','profile.deadline_failed',
+        'profile.proposed','profile.requirement_disabled','profile.session_interrupted','psn.account_changed',
+        'psn.account_created','psn.account_deleted','report.exported','reservation.admin_cancel',
+        'reservation.cancellation_requested','reservation.cancelled_by_admin','reservation.hold_created','reservation.late_payment_reconfirmed',
+        'reservation.needs_resolution','reservation.rescheduled','session.admin_terminated','settings.changed',
+        'owner.multiplayer_changed','owner.multiplayer_game_requested',
+        'reservation.multiplayer_late_payment','reservation.multiplayer_resolution',
+        'user.booking_blocked','user.booking_unblocked','user.deleted','user.permissions_changed',
+        'user.reactivated','user.suspended','user.viewed_by_admin']) then 7
+    else 3 end
+$$;
 alter table public.psn_accounts add column if not exists multiplayer_guest boolean not null default false;
 alter table public.consoles add column if not exists multiplayer_sale_enabled boolean not null default false;
 alter table public.consoles add column if not exists multiplayer_primary_suspended boolean not null default false;
@@ -137,7 +197,7 @@ begin
   end if;
   insert into public.notifications(user_id,event_code,title,body,link,dedupe_key)
    values (r.user_id,'multiplayer_resolution','Reserva multiplayer indisponível',
-    'A conta do segundo jogador está indisponível. Acesse sua reserva ou fale com o suporte para solicitar o estorno integral.',
+    'A conta do segundo jogador está indisponível. Se houver pagamento, solicite o estorno integral ou fale com o suporte.',
     '/sessoes','multiplayer-resolution:' || r.id::text) on conflict (dedupe_key) do nothing;
   insert into public.notification_deliveries(user_id,channel,event_code,template_code,dedupe_key,to_address,payload)
    select u.id,'email','multiplayer_resolution','multiplayer_resolution',
@@ -189,8 +249,16 @@ begin
    elsif new.status = 'linked' and old.status <> 'linked' then
     update public.consoles c set multiplayer_sale_enabled=true, multiplayer_primary_suspended=false
      where c.multiplayer_primary_suspended and c.guest_psn_account_id is not null
-      and not c.multiplayer_primary_needs_review and
-      (c.owner_requested_psn_account_id=old.id or exists(select 1 from public.console_connection_configs cfg
+      and not c.multiplayer_primary_needs_review
+      and exists(select 1 from public.console_connection_configs cfg join public.psn_accounts b on b.id=c.guest_psn_account_id
+        where cfg.console_id=c.id and cfg.agent_id is not null and b.agent_id=cfg.agent_id
+        and (c.owner_onboarding_agent_id is null or b.agent_id=c.owner_onboarding_agent_id)
+        and b.multiplayer_guest and b.owner_user_id is not distinct from c.owner_user_id
+        and b.status='linked' and b.credentials_enc is null and public.mel0049_account(b.account_id) is not null
+        and public.mel0049_account(b.account_id) is distinct from public.mel0049_account(new.account_id)
+        and not exists(select 1 from public.psapp_links l where l.psn_account_id=b.id and (l.state='active' or l.cleanup_pending))
+        and cfg.psn_account_id=old.id)
+      and (c.owner_requested_psn_account_id=old.id or exists(select 1 from public.console_connection_configs cfg
         where cfg.console_id=c.id and cfg.psn_account_id=old.id));
    end if;
    return new;

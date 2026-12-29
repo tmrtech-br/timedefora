@@ -345,6 +345,7 @@ def test_primary_expiry_is_reversible_and_does_not_change_reservation(world):
     cid = world['console']['id']
     with tx() as conn:
         before = conn.execute('select guest_psn_account_id,owner_requested_psn_account_id from consoles where id=%s', (cid,)).fetchone()
+        conn.execute('update console_connection_configs set psn_account_id=%s where console_id=%s', (before['owner_requested_psn_account_id'],cid))
         conn.execute("update psn_accounts set status='expired' where id=%s", (before['owner_requested_psn_account_id'],))
         current = conn.execute('select multiplayer_sale_enabled,multiplayer_primary_suspended,guest_psn_account_id from consoles where id=%s', (cid,)).fetchone()
         assert not current['multiplayer_sale_enabled'] and current['multiplayer_primary_suspended']
@@ -485,6 +486,7 @@ def test_primary_expiry_during_other_review_restores_same_account(world):
     cid = world['console']['id']
     with tx() as conn:
         primary = conn.execute('select owner_requested_psn_account_id from consoles where id=%s', (cid,)).fetchone()['owner_requested_psn_account_id']
+        conn.execute('update console_connection_configs set psn_account_id=%s where console_id=%s', (primary,cid))
         conn.execute("update consoles set owner_review_status='changes_pending' where id=%s", (cid,))
         conn.execute("update psn_accounts set status='expired' where id=%s", (primary,))
         conn.execute("update psn_accounts set status='linked' where id=%s", (primary,))
@@ -598,7 +600,7 @@ def test_logical_rollback_clears_flags_without_erasing_data(world):
     from conftest import TEST_DB
     with tx() as conn:
         conn.execute("insert into global_settings(key,value) values ('multiplayer_enabled','true'::jsonb),('multiplayer_test_users','[\"00000000-0000-0000-0000-000000000001\"]'::jsonb)")
-    script = Path('scripts/rollback-mel0049-p3.sql').read_text(encoding='utf-8-sig')
+    script = (Path(__file__).resolve().parents[2] / 'scripts/rollback-mel0049-p3.sql').read_text(encoding='utf-8-sig')
     with psycopg.connect(TEST_DB, autocommit=True) as conn:
         conn.execute(script)
     with tx() as conn:
@@ -691,3 +693,62 @@ def test_guest_login_retries_database_without_repeating_oauth(monkeypatch):
     monkeypatch.setattr(psn_accounts, 'update', lambda conn, table, account, data: {'id':str(account),'status':data['status'],'multiplayer_guest':True})
     result = psn_accounts.finish_account_login(uuid4(), psn_accounts.FinishLogin(redirect_url='https://example.invalid/callback'), 'owner')
     assert result['status'] == 'linked' and len(oauth_calls) == 1 and len(transaction_calls) == 2
+
+
+def test_late_payment_after_sale_disabled_requires_resolution(world):
+    from app.services import payments
+    from conftest import admin_api
+    rid, pid, _ = _future_two_player(world, status='pending_payment', deactivate=False)
+    cid = world['console']['id']
+    with tx() as conn:
+        conn.execute("update reservations set status='expired' where id=%s", (rid,))
+        conn.execute("update reservation_holds set released_at=now(),release_reason='expired' where reservation_id=%s", (rid,))
+    admin, _ = admin_api('mel0049_disable_payment')
+    response = admin.put(f'/admin/consoles/{cid}/multiplayer', json={'enabled':False,'reason':'Desativação solicitada'})
+    assert response.status_code == 200, response.text
+    with tx() as conn:
+        payments.apply_status(conn, pid, 'approved', 'webhook', amount_cents=100)
+        row = conn.execute('select status,multiplayer_resolution_required from reservations where id=%s', (rid,)).fetchone()
+        assert row == {'status':'needs_resolution','multiplayer_resolution_required':True}
+        assert not conn.execute('select 1 from refunds where payment_id=%s', (pid,)).fetchone()
+
+
+def test_non_test_owner_cannot_mutate_never_enabled_console(world):
+    from conftest import login, enrollment_payload
+    owner, cid, _ = _setup(world)
+    api = login(owner)
+    policy = api.get('/owner/terms').json()
+    assert api.post('/owner/enrollment', json=enrollment_payload(policy)).status_code == 200
+    with tx() as conn:
+        conn.execute("update consoles set owner_review_status='approved',owner_approved_at=now() where id=%s", (cid,))
+    response = api.put(f'/owner/consoles/{cid}/multiplayer', json={'enabled':False})
+    assert response.status_code == 404
+    with tx() as conn:
+        assert conn.execute('select owner_review_status from consoles where id=%s', (cid,)).fetchone()['owner_review_status'] == 'approved'
+        assert not conn.execute("select 1 from audit_logs where action='owner.multiplayer_changed' and record_id=%s", (str(cid),)).fetchone()
+
+
+def test_primary_relogin_after_connection_removed_stays_suspended(world):
+    _, cid, guest = _setup(world)
+    with tx() as conn:
+        primary = conn.execute('select owner_requested_psn_account_id from consoles where id=%s', (cid,)).fetchone()['owner_requested_psn_account_id']
+        conn.execute('update console_connection_configs set psn_account_id=%s where console_id=%s', (primary,cid))
+        conn.execute('update consoles set guest_psn_account_id=%s,multiplayer_sale_enabled=true where id=%s', (guest,cid))
+        conn.execute("update psn_accounts set status='expired' where id=%s", (primary,))
+        conn.execute('update console_connection_configs set psn_account_id=null,agent_id=null where console_id=%s', (cid,))
+        conn.execute("update psn_accounts set status='linked' where id=%s", (primary,))
+        c = conn.execute('select multiplayer_sale_enabled,multiplayer_primary_suspended,guest_psn_account_id from consoles where id=%s', (cid,)).fetchone()
+        assert not c['multiplayer_sale_enabled'] and c['multiplayer_primary_suspended'] and c['guest_psn_account_id'] == guest
+
+
+def test_expired_unpaid_notification_does_not_claim_payment(world):
+    from app.services import notifications
+    rid, _, player = _future_two_player(world, status='pending_payment', deactivate=False)
+    with tx() as conn:
+        guest = conn.execute('select guest_psn_account_id from consoles where id=%s', (world['console']['id'],)).fetchone()['guest_psn_account_id']
+        conn.execute("update reservations set status='expired' where id=%s", (rid,))
+        conn.execute("update psn_accounts set status='disabled' where id=%s", (guest,))
+        template = notifications._template(conn, 'multiplayer_resolution', 'email')
+        row = conn.execute("select payload from notification_deliveries where user_id=%s and event_code='multiplayer_resolution'", (player['id'],)).fetchone()
+        body = notifications.render(template['body_text'], row['payload'], False).lower()
+        assert 'se houver pagamento' in body and 'automático' not in body

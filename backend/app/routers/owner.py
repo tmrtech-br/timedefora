@@ -1885,6 +1885,10 @@ def configure_multiplayer(console_id: UUID, body: MultiplayerConsoleIn, p: Princ
         if body.enabled:
             multiplayer.require_access(conn, p.user_id)
         owned_console(conn, console_id, p.user_id)
+        if not body.enabled and not multiplayer.allowed(conn, p.user_id):
+            existing = one(conn, 'select multiplayer_sale_enabled,guest_psn_account_id,multiplayer_primary_suspended from consoles where id=%s', (console_id,))
+            if not existing['multiplayer_sale_enabled'] and not existing['guest_psn_account_id'] and not existing['multiplayer_primary_suspended']:
+                raise not_found()
         guest_to_lock = body.guest_psn_account_id if body.enabled else one(conn, 'select guest_psn_account_id from consoles where id=%s', (console_id,))['guest_psn_account_id']
         if guest_to_lock:
             one(conn, 'select id from psn_accounts where id=%s for update', (guest_to_lock,))
