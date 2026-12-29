@@ -1,6 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { Alert, Field, Modal } from '@/components/ui';
+import { Alert, Field, Modal, Skeleton } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import PaymentAccountSection, { type PaymentAccountData } from './PaymentAccountSection';
 import SpectatorSettings, { SPECTATOR_FIELDS, type SpectatorConsole } from './SpectatorSettings';
@@ -142,6 +142,37 @@ const linkWarning = (n: number, reservations: number) => (n
   + (reservations
     ? ` Atenção: ${reservations === 1 ? '1 reserva já feita em console sem vínculo vai falhar' : `${reservations} reservas já feitas em consoles sem vínculo vão falhar`} no horário se o vínculo não for concluído antes. Nada é cancelado agora.`
     : ' Nenhuma reserva já feita é afetada.');
+
+function GatewayBlock({ title, active, children }: { title: string; active: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  if (active) return <>{children}</>;
+  return <div className="stack">
+    <button type="button" className="btn" style={{ minHeight: 44, alignSelf: 'flex-start' }} aria-expanded={open} onClick={() => setOpen(!open)}>
+      {open ? '▾' : '▸'} {title} (inativo)
+    </button>
+    {open && children}
+  </div>;
+}
+
+type Stripe = { secret_key: boolean; webhook_secret: boolean; test_users: string[]; webhook_lookup: 'found' | 'missing' | 'unavailable'; webhook_id: string | null };
+
+/** Card 597: só o estado da configuração; nenhum valor de chave ou segredo chega à tela. */
+function StripeStatus() {
+  const { data, error } = useApi<Stripe>('/admin/settings/stripe-status');
+  if (error) return <Alert inline kind="error">{error.message}</Alert>;
+  if (!data) return <Skeleton h={90} />;
+  const rows: [string, string][] = [
+    ['Chave de teste no servidor', data.secret_key ? 'Configurada' : 'Não configurada'],
+    ['Segredo do webhook no servidor', data.webhook_secret ? 'Configurado' : 'Não configurado'],
+    ['Webhook no Stripe', data.webhook_lookup === 'found' ? data.webhook_id! : data.webhook_lookup === 'missing' ? 'Nenhum ativo para /webhooks/stripe' : 'Não foi possível consultar'],
+    ['Usuários na lista de teste', data.test_users.length ? data.test_users.join(', ') : 'Nenhum'],
+  ];
+  return <div className="param param-advanced" aria-label="Configuração do Stripe">
+    <div><h3>Stripe (somente teste)</h3>
+      {rows.map(([label, value]) => <p key={label} style={{ overflowWrap: 'anywhere' }}><span className="dim">{label}:</span> <b>{value}</b></p>)}
+    </div>
+  </div>;
+}
 
 export default function Params() {
   const s = useApi<S>('/admin/settings');
@@ -301,8 +332,7 @@ export default function Params() {
         {!isClosed('paymentAccount') && (<>
           <fieldset className="param param-advanced" disabled={busy || !isSuper}>
             <div><h3>Provedor de pagamento<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
-              <p>Gateway do Pix. Ativar um desativa o outro. O Stripe só funciona em teste, para os usuários da lista de teste do servidor, com os pagamentos reais desligados.</p>
-              <p className="small dim">Stripe: {s.data!.stripe?.configured ? `configurado em teste · ${s.data!.stripe.test_users} usuário(s) na lista` : 'não configurado no servidor'}</p></div>
+              <p>Gateway do Pix. Ativar um desativa o outro. O Stripe só funciona em teste, para os usuários da lista de teste do servidor, com os pagamentos reais desligados.</p></div>
             <div className="param-ctrl">
               {GATEWAYS.map(([id, label]) => {
                 const on = String(v.payment_gateway ?? 'mercadopago') === id;
@@ -314,12 +344,18 @@ export default function Params() {
               })}
             </div>
           </fieldset>
-          <PaymentAccountSection
-            data={paymentAccount.data}
-            error={paymentAccount.error}
-            me={me}
-            onRefresh={paymentAccount.refresh}
-          />
+          {/* Card 597: o provedor em uso fica aberto; o outro, recolhido. */}
+          <GatewayBlock title="Mercado Pago" active={v.payment_gateway !== 'stripe'}>
+            <PaymentAccountSection
+              data={paymentAccount.data}
+              error={paymentAccount.error}
+              me={me}
+              onRefresh={paymentAccount.refresh}
+            />
+          </GatewayBlock>
+          <GatewayBlock title="Stripe (teste)" active={v.payment_gateway === 'stripe'}>
+            <StripeStatus />
+          </GatewayBlock>
         </>)}
       </section>}
 
