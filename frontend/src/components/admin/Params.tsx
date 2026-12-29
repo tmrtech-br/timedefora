@@ -347,21 +347,22 @@ export default function Params() {
               })}
             </div>
           </fieldset>
-          <fieldset className="param param-advanced" disabled={busy || !isSuper}>
+          <fieldset className={`param ${v.stripe_required_to_publish === true ? '' : 'off'}`} style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
             <div><h3>Exigir Stripe para publicar console</h3>
               <p>Em teste, exige conta Stripe ativa para usuários da lista. A chave Pix continua obrigatória. Conta restrita bloqueia novas reservas.</p></div>
-            <label><input type="checkbox" checked={v.stripe_required_to_publish === true}
-              onChange={(e) => ask('stripe_required_to_publish', e.target.checked, 'Exigir Stripe para publicar console')} /> Exigir cadastro Stripe</label>
+            <button type="button" className="switch" role="switch" aria-checked={v.stripe_required_to_publish === true}
+              aria-label={`Exigir cadastro Stripe: ${v.stripe_required_to_publish === true ? 'ligado' : 'desligado'}`}
+              onClick={() => ask('stripe_required_to_publish', v.stripe_required_to_publish !== true, 'Exigir Stripe para publicar console')} />
           </fieldset>
-          {v.payment_gateway === 'stripe' && <fieldset className="param param-advanced" disabled={busy || !isSuper}>
+          {v.payment_gateway === 'stripe' && <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
             <div><h3>Repasse semanal no Stripe<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
               <p>Dia e hora (horário de Brasília) em que o lote sai. Só vendas com mais de 7 dias; só o superadministrador altera.</p></div>
             <div className="param-ctrl">
-              <label className="row">Dia <select className="input" style={{ minHeight: 44 }} value={Number(v.stripe_payout_weekday ?? 0)}
+              <label className="field" style={{ flex: 1, minWidth: 0 }}>Dia<select value={Number(v.stripe_payout_weekday ?? 0)}
                 onChange={(e) => ask('stripe_payout_weekday', Number(e.target.value), `Dia do repasse: ${WEEKDAYS[Number(e.target.value)]}`)}>
                 {WEEKDAYS.map((day, i) => <option key={day} value={i}>{day}</option>)}
               </select></label>
-              <label className="row">Hora <select className="input" style={{ minHeight: 44 }} value={Number(v.stripe_payout_hour ?? 10)}
+              <label className="field" style={{ flex: 1, minWidth: 0 }}>Hora<select value={Number(v.stripe_payout_hour ?? 10)}
                 onChange={(e) => ask('stripe_payout_hour', Number(e.target.value), `Hora do repasse: ${e.target.value}h`)}>
                 {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{h}h</option>)}
               </select></label>
