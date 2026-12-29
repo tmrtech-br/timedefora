@@ -24,7 +24,7 @@ from ..core.money import scrub_money, scrub_support_money
 from ..core.db import all_, audit_event, get_pool, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import agent_incidents, agent_metrics, console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, support, support_attachments, video_diag_store
+from ..services import agent_incidents, agent_metrics, console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, stripe_gateway, stripe_provider, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
 from ..services.payment_config import PaymentConfigError, get_effective_mp_config
 from ..services.settings_store import get_settings, require_enabled
@@ -503,6 +503,28 @@ async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_
         await run_in_threadpool(_mark_webhook_event, ev['id'], 'failed', e.message)
         raise AppError(503, 'retry_later', 'Falha temporária; o Mercado Pago reenviará a notificação.')
     return {'status': status}
+
+
+@router.post('/webhooks/stripe')
+async def stripe_webhook(request: Request, stripe_signature: str = Header(default='')):
+    if not stripe_provider.configured():
+        raise AppError(503, 'stripe_unavailable', 'Stripe não configurado.')
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 64 * 1024:
+            raise AppError(413, 'payload_too_large', 'Payload excede o limite de 64 KiB.')
+        raw.extend(chunk)
+    valid, ts = stripe_provider.verify_signature(stripe_signature, bytes(raw), settings.stripe_webhook_secret)
+    if not valid:
+        await run_in_threadpool(security.rate_limit, f'stripe-webhook:{client_ip(request)}', 60, 60)
+        raise AppError(401, 'invalid_signature', 'Assinatura inválida.')
+    try:
+        payload = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise bad_request('invalid_json', 'Payload inválido.')
+    if not isinstance(payload, dict) or not isinstance(payload.get('data'), dict):
+        raise bad_request('invalid_json', 'Payload inválido.')
+    return {'status': await run_in_threadpool(stripe_gateway.handle_event, payload, ts)}
 
 
 # ----------------------------------------------------------------- sessões

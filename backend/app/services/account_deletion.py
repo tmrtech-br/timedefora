@@ -94,11 +94,11 @@ def impediments(conn, user_id: str) -> list[dict]:
         ('payments', 'Há cobrança em andamento ou contestação pendente.', '''select 1 from payments p
             join reservations r on r.id=p.reservation_id where (p.user_id=%s or r.owner_user_id=%s)
               and p.status in ('created','pending','charged_back')
-              and not (p.provider='simulated' or (p.provider='mercadopago' and coalesce(p.provider_environment='test',false)))'''),
+              and not (p.provider in ('simulated','stripe') or (p.provider='mercadopago' and coalesce(p.provider_environment='test',false)))'''),
         ('refunds', 'Há estorno solicitado, em processamento ou com falha.', '''select 1 from refunds f
             join reservations r on r.id=f.reservation_id join payments p on p.id=f.payment_id
             where (r.user_id=%s or r.owner_user_id=%s) and f.status in ('requested','processing','failed')
-              and not (p.provider='simulated' or (p.provider='mercadopago' and coalesce(p.provider_environment='test',false)))'''),
+              and not (p.provider in ('simulated','stripe') or (p.provider='mercadopago' and coalesce(p.provider_environment='test',false)))'''),
         ('holds', 'Há ocupação de reserva pendente.', f'''select 1 from reservation_holds h
             join reservations r on r.id=h.reservation_id where {RESERVATION_OF_USER}
               and h.released_at is null and h.expires_at>clock_timestamp()'''),

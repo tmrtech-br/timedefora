@@ -37,7 +37,7 @@ LIVE_ORIGIN_SETTLEMENT = REAL_SETTLEMENT.replace("      and pm.status in ('appro
 # Ausência de pagamento ou ambiente desconhecido continua conservadora.
 TEST_ONLY_SETTLEMENT = """(exists (select 1 from payments pt where pt.reservation_id=st.reservation_id)
     and not exists (select 1 from payments pt where pt.reservation_id=st.reservation_id
-        and not (pt.provider='simulated' or
+        and not (pt.provider in ('simulated','stripe') or
                  (pt.provider='mercadopago' and coalesce(pt.provider_environment='test', false)))))"""
 # Cupom integral não tem pagamento no provedor: a plataforma custeia o repasse. Não é "pagamento real";
 # só vira obrigação por liberação humana auditada (card 467), que já recusou teste e simulação.

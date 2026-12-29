@@ -25,7 +25,7 @@ from ..config import settings
 from ..core import security, timeutil
 from ..core.db import after_commit, audit_event, insert, tx
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
-from . import forced_end, legal, maintenance, notifications, owner_settlements, preparation, scheduling
+from . import forced_end, legal, maintenance, notifications, owner_settlements, preparation, scheduling, stripe_provider
 from .payment_providers import get_provider
 from .payment_config import PaymentConfigError, get_effective_mp_config
 from .settings_store import get_settings, without_settings_snapshot
@@ -149,8 +149,17 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
         target_provider = active_provider(conn)
         is_live = target_provider == 'mercadopago'
         allow_account_money = get_settings(conn).get('mp_account_money_enabled') is True
+        # Card 597: Stripe (só teste) vale apenas para a lista de teste e com os pagamentos reais desligados.
+        is_stripe = not is_live and stripe_provider.selected_for(conn, user.user_id)
+        if is_stripe:
+            if method != 'pix':
+                raise bad_request('card_disabled', 'No momento aceitamos apenas Pix.')
+            if not stripe_provider.configured():
+                raise AppError(503, 'stripe_unavailable', 'Pagamentos indisponíveis no momento. Tente novamente mais tarde.')
+            target_provider = 'stripe'
         if not is_live:
-            _require_simulated_access(user)
+            if not is_stripe:
+                _require_simulated_access(user)
             # Cobrança real ainda pagável: liberar por simulação permitiria cobrar o cliente depois.
             if conn.execute("""select 1 from payments where reservation_id=%s and provider='mercadopago'
                                and coalesce(provider_environment,'live')='live' and status in ('pending','rejected') limit 1""",
@@ -200,7 +209,8 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
         maintenance.lock(conn, shared=True)
         with without_settings_snapshot():
             still_live = get_settings(conn).get('payments_live') is True
-        if still_live != is_live or (mp_config is not None and _effective_mp_config(conn) != mp_config):
+        if (still_live != is_live or (mp_config is not None and _effective_mp_config(conn) != mp_config)
+                or (is_stripe and not stripe_provider.selected_for(conn, user.user_id))):
             raise conflict('checkout_changed', 'O ambiente de pagamentos mudou durante o checkout.')
         current = conn.execute('select * from reservations where id=%s for update', (reservation_id,)).fetchone()
         if (current['status'] != 'pending_payment' or current['hold_expires_at'] <= timeutil.now()
@@ -208,7 +218,7 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
             raise conflict('checkout_changed', 'A disponibilidade mudou durante a preparação do checkout.')
         completed = conn.execute("""update payments set status='pending', provider_preference_id=%s, checkout_url=%s, provider_environment=%s,
                                     checkout_attempt_until=null where id=%s and checkout_attempt_until=%s and status='created'""",
-                                 (res['preference_id'], res['checkout_url'], mp_config.environment if mp_config is not None else None, p['id'], lease)).rowcount
+                                 (res['preference_id'], res['checkout_url'], mp_config.environment if mp_config is not None else 'test' if is_stripe else None, p['id'], lease)).rowcount
         if not completed:
             raise conflict('checkout_changed', 'O pagamento mudou durante a preparação do checkout.')
         insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': 'created', 'to_status': 'pending', 'source': 'api',
@@ -299,7 +309,7 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
             preparation.notify_staff(conn, 'staff_incident',
                 {'incidente': 'Pagamento requer conciliação manual', 'detalhe': 'Há mais de uma aprovação para o mesmo pagamento.'},
                 dedupe=f"payment-multiple-approvals:{p['id']}", link='/admin/financeiro')
-        if provider_payment_id and not p['provider_payment_id'] and p['provider'] == 'mercadopago':
+        if provider_payment_id and not p['provider_payment_id'] and p['provider'] in ('mercadopago', 'stripe'):
             conn.execute('update payments set provider_payment_id=%s where id=%s', (provider_payment_id, p['id']))
         insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': p['status'], 'to_status': new_status,
                                         'source': source, 'details': Jsonb({**(details or {}), 'ignored': True})})
@@ -335,6 +345,10 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
         notifications.notify(conn, uid, 'profile_adequacy_expired', {'codigo': r['code']},
                              dedupe=f"profile-payment-resolution:{p['id']}", link='/sessoes')
         audit_event(conn, 'payment.profile_resolution_required', 'payments', p['id'])
+    elif (new_status == 'approved' and p.get('provider') == 'stripe' and p.get('expires_at')
+            and upd['approved_at'] > p['expires_at']):
+        # Card 597: o QR do Stripe pode passar do prazo da reserva. Pago depois, devolve sem confirmar.
+        _request_refund(conn, p['id'], p['amount_cents'], 'Pix pago após o prazo da reserva.', None)
     elif new_status == 'approved':
         outcome = scheduling.confirm_reservation(conn, r['id'], source, approved_at=upd['approved_at'])
         if outcome == 'confirmed':

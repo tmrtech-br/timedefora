@@ -18,7 +18,7 @@ from .core.db import close_pool, get_pool, insert, tx
 from .core.db_egress import observed
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
-from .services import agent_incidents, console_power, console_profiles, forced_end, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
+from .services import agent_incidents, console_power, console_profiles, forced_end, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, scheduling, sessions, stripe_gateway, support_attachments
 from .services.consoles import console_ref
 from .services.settings_store import get_settings, use_worker_settings_cache
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
@@ -549,6 +549,8 @@ def tick() -> dict:
     reconciled = _step(out, 'reconcile_pending', payments.reconcile_pending)
     if 'reconcile_pending_error' not in out:
         out['reconciled'] = reconciled
+    # Card 597: em thread própria; sem chave de teste do Stripe nada é iniciado.
+    _step(out, 'stripe_reconcile', lambda: stripe_gateway.reconcile_in_background() and None)
     def _reconcile_psn_operations():
         from .routers import psn_accounts
         with tx() as conn:

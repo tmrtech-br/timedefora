@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, DecimalException
+from typing import Protocol
 
 import httpx
 
@@ -34,6 +35,17 @@ class ProviderPayment:
     amount_cents: int
     method: str
     approved_at: datetime | None = None     # horário de aprovação informado pelo provedor (não o da chegada do aviso)
+
+
+class PaymentProvider(Protocol):
+    """Interface única dos gateways: simulado, Mercado Pago (abaixo) e Stripe (`stripe_provider`)."""
+    name: str
+
+    def create_checkout(self, payment: dict, reservation: dict, game_title: str, method: str) -> dict: ...
+
+    def get_payment(self, provider_payment_id: str) -> ProviderPayment | None: ...
+
+    def refund(self, provider_payment_id: str, amount_cents: int, idempotency_key: str) -> str: ...
 
 
 class SimulatedProvider:
@@ -288,7 +300,7 @@ def verify_mp_signature(x_signature: str, x_request_id: str, data_id: str, secre
     return hmac.compare_digest(expected, v1) and fresh, ts_i
 
 
-def get_provider(name: str | None = None, config=None):
+def get_provider(name: str | None = None, config=None) -> PaymentProvider:
     name = name or settings.payment_provider
     if name == 'mercadopago':
         if config is None:
@@ -302,4 +314,7 @@ def get_provider(name: str | None = None, config=None):
         return MercadoPagoProvider(config)
     if name == 'simulated':
         return SimulatedProvider()
+    if name == 'stripe':
+        from .stripe_provider import StripeProvider
+        return StripeProvider()
     raise AppError(500, 'invalid_provider', 'Provedor de pagamento inválido.')

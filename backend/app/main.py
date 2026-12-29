@@ -52,7 +52,7 @@ MAINTENANCE_OPEN = {
     ('POST', '/auth/login'), ('POST', '/auth/logout'), ('POST', '/auth/mfa/verify'),
     ('GET', '/auth/google/status'), ('GET', '/auth/google/start'), ('GET', '/auth/google/callback'),
     ('GET', '/maintenance'), ('GET', '/health'), ('GET', '/net/ping'),
-    ('POST', '/webhooks/mercadopago'), ('POST', '/agents/heartbeat'), ('POST', '/agents/operational-leases/renew'),
+    ('POST', '/webhooks/mercadopago'), ('POST', '/webhooks/stripe'), ('POST', '/agents/heartbeat'), ('POST', '/agents/operational-leases/renew'),
 }
 
 
