@@ -186,7 +186,7 @@ class ControlarServicoApiIsolationTest(unittest.TestCase):
         self._clean_home_state()
 
     def _clean_home_state(self):
-        for rel in ('supervisor-state', 'uvicorn_egress.py', 'Iniciar-Api.ps1'):
+        for rel in ('supervisor-state', 'uvicorn_egress.py', 'Iniciar-Api.ps1', 'db-password.dpapi', 'logs'):
             target = self.home / rel
             if target.is_dir():
                 shutil.rmtree(target, ignore_errors=True)
@@ -220,14 +220,34 @@ class ControlarServicoApiIsolationTest(unittest.TestCase):
 
     def _run_control(self, action: str, port: int, *, home: Path | None = None) -> subprocess.CompletedProcess:
         assert port not in FORBIDDEN_PORTS
-        return subprocess.run(
-            ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(SCRIPT),
-             '-Servico', 'api', '-Acao', action, '-ApiPort', str(port)],
-            env=_clean_ps_env({'PAINEL_HOME': str(home or self.home)}),
-            capture_output=True,
-            text=True,
-            timeout=45,
-        )
+        cmd = [
+            'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(SCRIPT),
+            '-Servico', 'api', '-Acao', action, '-ApiPort', str(port),
+        ]
+        # Arquivos temporarios em vez de pipes: Api-Iniciar sobe vigia em segundo plano que herda handles.
+        with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=out_f,
+                stderr=err_f,
+                env=_clean_ps_env({'PAINEL_HOME': str(home or self.home)}),
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+            )
+            try:
+                proc.wait(timeout=45)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise
+            out_f.seek(0)
+            err_f.seek(0)
+            return subprocess.CompletedProcess(
+                cmd,
+                proc.returncode,
+                out_f.read().decode('utf-8', 'replace'),
+                err_f.read().decode('utf-8', 'replace'),
+            )
 
     def test_parar_api_derruba_apenas_alvo_e_preserva_outro_uvicorn(self):
         """Com 2 uvicorn descartaveis em portas/venvs distintos, parar encerra so o alvo."""
@@ -417,7 +437,12 @@ function Get-ApiStatePid { $null }
 function Get-ApiState { $null }
 function Api-Escuta { $true }
 function Api-Vigias($knownUvicorn = $null) { @([pscustomobject]@{ ProcessId = 200 }) }
-function Test-ProcInaccessible([int]$id) { return ($id -eq 45640) }
+function Get-ProcessRow([int]$id) {
+    if ($id -eq 45640) {
+        return [pscustomobject]@{ ProcessId = 45640; Name = 'svchost.exe'; CommandLine = $null; ExecutablePath = $null }
+    }
+    return $null
+}
 function Get-PythonProcs {
     $t0 = Get-Date '2026-12-01T10:00:00Z'
     @(
@@ -431,15 +456,55 @@ if ($global:stopped.Count -ne 0) { throw "Encerrou processos indevidamente: $($g
 if ($global:failed[-1] -notlike '*Sessão 0*' -or $global:failed[-1] -notlike '*nada foi encerrado*') { throw "Mensagem inesperada: $($global:failed[-1])" }
 
 # Caso B: janela sem escuta na porta, mas owner.json aponta para processo inacessivel (Sessao 0).
+# Testa o ramo REAL de Test-ApiInaccessible (sem mockar Test-ApiInaccessible).
 function Api-Escuta { $false }
 function Get-ApiListenPids { @() }
-function Test-ApiInaccessible { $true }
-try { Api-Parar; throw 'Deveria ter falhado sem declarar parada' } catch { if ($_.Exception.Message -notlike 'FAIL:*') { throw } }
-if ($global:stopped.Count -ne 0) { throw "Encerrou processos no caso B: $($global:stopped -join ',')" }
-if ($global:failed[-1] -notlike '*Sessão 0*' -or $global:failed[-1] -notlike '*nada foi encerrado*') { throw "Mensagem inesperada no caso B: $($global:failed[-1])" }
+function Get-PythonProcs { @() }
+function Get-ProcessStartTime([int]$id) { return $null }
+
+# B1: owner.json velho cujo PID foi reusado por processo invisivel de outro nome (svchost.exe) -> ignorado (nao Sessao 0).
+function Get-ApiState { [pscustomobject]@{ api_pid = 9001; supervisor_pid = 9002; child_ticks = 12345 } }
+function Get-ProcessRow([int]$id) {
+    if ($id -eq 9001 -or $id -eq 9002) {
+        return [pscustomobject]@{ ProcessId = $id; Name = 'svchost.exe'; CommandLine = $null; ExecutablePath = $null }
+    }
+    return $null
+}
+if (Test-ApiInaccessible) { throw 'Falso positivo de Sessao 0 para svchost.exe em owner.json velho' }
+
+# B2: owner.json aponta para python.exe invisivel (Sessao 0 real) -> falha seguro sem declarar parada.
+function Get-ProcessRow([int]$id) {
+    if ($id -eq 9001) {
+        return [pscustomobject]@{ ProcessId = $id; Name = 'python.exe'; CommandLine = $null; ExecutablePath = $null }
+    }
+    return $null
+}
+try { Api-Parar; throw 'Deveria ter falhado sem declarar parada (python.exe Sessao 0)' } catch { if ($_.Exception.Message -notlike 'FAIL:*') { throw } }
+if ($global:stopped.Count -ne 0) { throw "Encerrou processos no caso B2: $($global:stopped -join ',')" }
+if ($global:failed[-1] -notlike '*Sessão 0*' -or $global:failed[-1] -notlike '*nada foi encerrado*') { throw "Mensagem inesperada no caso B2: $($global:failed[-1])" }
+
+# B3: owner.json aponta para powershell.exe invisivel (vigia Sessao 0 real) -> falha seguro.
+function Get-ProcessRow([int]$id) {
+    if ($id -eq 9002) {
+        return [pscustomobject]@{ ProcessId = $id; Name = 'powershell.exe'; CommandLine = $null; ExecutablePath = $null }
+    }
+    return $null
+}
+try { Api-Parar; throw 'Deveria ter falhado sem declarar parada (powershell.exe Sessao 0)' } catch { if ($_.Exception.Message -notlike 'FAIL:*') { throw } }
+if ($global:failed[-1] -notlike '*Sessão 0*') { throw "Mensagem inesperada no caso B3: $($global:failed[-1])" }
+
+# B4: owner.json aponta para python.exe invisivel mas StartTime legivel com child_ticks divergente (PID reusado) -> ignorado.
+function Get-ProcessRow([int]$id) {
+    if ($id -eq 9001) {
+        return [pscustomobject]@{ ProcessId = $id; Name = 'python.exe'; CommandLine = $null; ExecutablePath = $null }
+    }
+    return $null
+}
+function Get-ProcessStartTime([int]$id) { return (Get-Date '2026-12-29T10:00:00Z') }
+if (Test-ApiInaccessible) { throw 'Falso positivo quando StartTime legivel diverge de child_ticks' }
 
 # Caso C (BAIXO #3): janela de partida sem owner.json e sem escuta -> identifica alvo --port 8000 e ignora --port 3370.
-function Test-ApiInaccessible { $false }
+function Get-ApiState { $null }
 function Get-PythonProcs {
     $t0 = Get-Date '2026-12-01T10:00:00Z'
     @(
@@ -461,6 +526,70 @@ if (($startupFound -notcontains 8001) -or ($startupFound -contains 33701)) { thr
         )
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         self.assertIn('OK', res.stdout)
+
+    def test_owner_json_velho_com_pid_reusado_por_processo_invisivel_nao_bloqueia_parar_nem_reiniciar(self):
+        """owner.json velho com PID reusado por processo invisivel de outro nome + API desligada => parar e reiniciar funcionam."""
+        # Encontra um processo invisivel real do Windows com nome != python*/powershell*/pwsh* (somente leitura; nunca e encerrado).
+        probe = subprocess.run(
+            ['powershell.exe', '-NoProfile', '-Command',
+             "$r = Get-CimInstance Win32_Process -Filter \"Name='svchost.exe'\" | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.CommandLine) -and [string]::IsNullOrWhiteSpace([string]$_.ExecutablePath) } | Select-Object -First 1; if ($r) { $r.ProcessId }"],
+            env=_clean_ps_env(),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=15,
+        )
+        inaccessible_pid = int(probe.stdout.strip())
+        self.assertGreater(inaccessible_pid, 0)
+
+        target_port = _free_port()
+        state_dir = self.home / 'supervisor-state'
+        state_dir.mkdir(exist_ok=True)
+        (state_dir / 'owner.json').write_text(json.dumps({
+            'nonce': 'stale-reboot',
+            'supervisor_pid': inaccessible_pid,
+            'api_pid': inaccessible_pid,
+            'child_ticks': 123456789,
+        }), encoding='utf-8')
+
+        # 1) API desligada + owner.json velho apontando para svchost.exe invisivel -> parar funciona.
+        res_stop = self._run_control('parar', target_port)
+        self.assertEqual(res_stop.returncode, 0, res_stop.stderr + res_stop.stdout)
+        self.assertIn('API parada.', res_stop.stdout)
+
+        # 2) Reiniciar com API desligada e mesmo owner.json velho -> sobe o vigia/uvicorn descartavel normalmente.
+        (self.home / 'db-password.dpapi').write_text('dummy', encoding='utf-8')
+        watcher_script = self.home / 'Iniciar-Api.ps1'
+        watcher_script.write_text(f'''
+param([string]$BackendDirectory, [switch]$Watch)
+$ErrorActionPreference = 'Stop'
+$stateDir = Join-Path $PSScriptRoot 'supervisor-state'
+New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+$statePath = Join-Path $stateDir 'owner.json'
+$py = Join-Path $PSScriptRoot 'api-venv\\Scripts\\python.exe'
+$env:PYTHONPATH = '{os.pathsep.join([str(self.app_dir), self.site_packages])}'
+while ($true) {{
+    $child = Start-Process -FilePath $py -ArgumentList '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '{target_port}' -WorkingDirectory '{self.app_dir}' -WindowStyle Hidden -PassThru
+    $null = $child.Handle
+    $state = @{{ nonce = 'restarted'; supervisor_pid = $PID; api_pid = $child.Id; child_ticks = $child.StartTime.ToUniversalTime().Ticks }}
+    [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Compress))
+    while (-not $child.WaitForExit(150)) {{ }}
+    $child.Dispose()
+    Start-Sleep -Milliseconds 300
+}}
+''', encoding='utf-8')
+
+        res_restart = self._run_control('reiniciar', target_port)
+        self.assertEqual(res_restart.returncode, 0, res_restart.stderr + res_restart.stdout)
+        self.assertIn('API iniciada com vigia e respondendo.', res_restart.stdout)
+        started_worker = _wait_http_pid(target_port)
+        self.tracked_pids.add(started_worker)
+
+        # Encerra o vigia + worker descartaveis criados por este teste.
+        res_cleanup = self._run_control('parar', target_port)
+        self.assertEqual(res_cleanup.returncode, 0, res_cleanup.stderr + res_cleanup.stdout)
+        self.assertIsNone(_http_pid(target_port))
+        self.assertTrue(_process_alive(inaccessible_pid))
 
     def test_sintaxe_valida_em_powershell_e_pwsh(self):
         for shell in ('powershell.exe', 'pwsh.exe'):

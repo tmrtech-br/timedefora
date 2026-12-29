@@ -119,12 +119,23 @@ function Get-ApiState {
     try { return Get-Content -LiteralPath $statePath -Raw -ErrorAction Stop | ConvertFrom-Json }
     catch { return $null }
 }
-function Test-ProcInaccessible([int]$id) {
-    if ($id -le 0) { return $false }
-    $row = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
+function Get-ProcessRow([int]$id) {
+    if ($id -le 0) { return $null }
+    return (Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue)
+}
+function Get-ProcessStartTime([int]$id) {
+    if ($id -le 0) { return $null }
+    $proc = Get-Process -Id $id -ErrorAction SilentlyContinue
+    if (-not $proc) { return $null }
+    return $proc.StartTime
+}
+function Test-RowInaccessible($row) {
     if (-not $row) { return $false }
     return [string]::IsNullOrWhiteSpace([string]$row.CommandLine) -and
         [string]::IsNullOrWhiteSpace([string]$row.ExecutablePath)
+}
+function Test-ProcInaccessible([int]$id) {
+    return (Test-RowInaccessible (Get-ProcessRow $id))
 }
 function Test-ApiInaccessible {
     foreach ($listenPid in @(Get-ApiListenPids)) {
@@ -132,12 +143,27 @@ function Test-ApiInaccessible {
     }
     $state = Get-ApiState
     if ($state) {
-        foreach ($cand in @($state.api_pid, $state.supervisor_pid)) {
-            if (-not $cand -or [int]$cand -le 0) { continue }
-            $proc = Get-Process -Id ([int]$cand) -ErrorAction SilentlyContinue
-            if (-not $proc) { continue }
-            if (Test-ProcInaccessible ([int]$cand)) { return $true }
-            try { $null = $proc.StartTime } catch { return $true }
+        $checks = @(
+            @{ Id = $state.api_pid; Patterns = @('python*'); Ticks = $state.child_ticks },
+            @{ Id = $state.supervisor_pid; Patterns = @('powershell*', 'pwsh*'); Ticks = $null }
+        )
+        foreach ($item in $checks) {
+            if (-not $item.Id -or [int]$item.Id -le 0) { continue }
+            $candId = [int]$item.Id
+            $row = Get-ProcessRow $candId
+            if (-not $row) { continue }
+            $name = [string]$row.Name
+            $nameOk = $false
+            foreach ($pat in $item.Patterns) {
+                if ($name -like $pat) { $nameOk = $true; break }
+            }
+            if (-not $nameOk) { continue }
+            if (-not (Test-RowInaccessible $row)) { continue }
+            if ($item.Ticks -and [long]$item.Ticks -gt 0) {
+                $startTime = Get-ProcessStartTime $candId
+                if ($null -ne $startTime -and $startTime.ToUniversalTime().Ticks -ne [long]$item.Ticks) { continue }
+            }
+            return $true
         }
     }
     return $false
@@ -194,11 +220,8 @@ function Get-ApiStatePid {
     $state = Get-ApiState
     if (-not $state -or -not $state.api_pid -or [int]$state.api_pid -le 0) { return $null }
     if (-not $state.child_ticks -or [long]$state.child_ticks -le 0) { return $null }
-    $proc = Get-Process -Id ([int]$state.api_pid) -ErrorAction SilentlyContinue
-    if (-not $proc) { return $null }
-    try {
-        if ($proc.StartTime.ToUniversalTime().Ticks -ne [long]$state.child_ticks) { return $null }
-    } catch { return $null }
+    $startTime = Get-ProcessStartTime ([int]$state.api_pid)
+    if ($null -eq $startTime -or $startTime.ToUniversalTime().Ticks -ne [long]$state.child_ticks) { return $null }
     return [int]$state.api_pid
 }
 function Get-PythonProcs {
