@@ -177,12 +177,14 @@ export function StatusPill({ status, map, tone }: { status: string; map?: Record
   return <span className={`pill ${t}`}>{map?.[status] || LABELS[status] || status}</span>;
 }
 
-export function ModalShell({ title, onClose, children, allowEscape = false, closeLabel = 'Fechar', closeButtonClassName = 'sm', showCloseButton = true, closeOnBackdrop = false, compact = false, hideTitle = false, className = '', open }: {
+export function ModalShell({ title, onClose, children, allowEscape = false, closeLabel = 'Fechar', closeButtonClassName = 'sm', showCloseButton = true, closeOnBackdrop = false, compact = false, hideTitle = false, className = '', open, describedBy }: {
   title: string; onClose: () => void; children: React.ReactNode; allowEscape?: boolean; closeLabel?: string; closeButtonClassName?: string; showCloseButton?: boolean; closeOnBackdrop?: boolean; compact?: boolean;
   /** O conteúdo desenha o próprio título; `title` continua sendo o nome acessível da janela. */
   hideTitle?: boolean; className?: string;
   /** Controlado: o conteúdo continua montado (e o estado preservado) com a janela fechada. Sem `open`, abre ao montar. */
   open?: boolean;
+  /** Id do texto que o leitor de tela anuncia junto com o título. */
+  describedBy?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -215,7 +217,7 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
     };
   }, []);
   return (
-    <dialog ref={dialog} className={`card modal modal-shell${compact ? ' modal-compact' : ''}${className ? ` ${className}` : ''}`} aria-modal="true" aria-label={title} onCancel={(event) => {
+    <dialog ref={dialog} className={`card modal modal-shell${compact ? ' modal-compact' : ''}${className ? ` ${className}` : ''}`} aria-modal="true" aria-label={title} aria-describedby={describedBy} onCancel={(event) => {
       // O cancel de uma janela ou campo de dentro não fecha esta.
       if (event.target !== event.currentTarget) return;
       // Esc e clique fora são opt-in, para telas que não guardam alterações.

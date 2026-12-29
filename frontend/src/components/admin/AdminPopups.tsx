@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { useDialogOpen } from '@/components/Toaster';
 import { get } from '@/lib/api';
 import styles from './AdminPopups.module.css';
 
@@ -36,12 +37,12 @@ function write(key: string, store: Store) {
   try { localStorage.setItem(key, JSON.stringify(store)); } catch { /* segue só na memória */ }
 }
 
-function Popup({ item, sticky, onClose }: { item: Item; sticky: boolean; onClose: (id: string) => void }) {
+function Popup({ item, sticky, covered, onClose }: { item: Item; sticky: boolean; covered: boolean; onClose: (id: string) => void }) {
   useEffect(() => {
-    if (sticky) return undefined;
+    if (sticky || covered) return undefined;   // coberto por uma janela, o aviso não pode sumir sem ser visto
     const timer = setTimeout(() => onClose(item.id), POPUP_AUTO_CLOSE_MS);
     return () => clearTimeout(timer);
-  }, [item.id, sticky, onClose]);
+  }, [item.id, sticky, covered, onClose]);
   return (
     <div className={styles.popup} data-kind={item.kind}>
       <div className={styles.content}>
@@ -62,6 +63,7 @@ export default function AdminPopups({ userId }: { userId: string }) {
   const [store, setStore] = useState<Store>(EMPTY);
   // Em JS, e não só em CSS: o aviso que não aparece não pode começar a contar os 5 segundos.
   const [phone, setPhone] = useState(false);
+  const covered = useDialogOpen();
   useEffect(() => {
     const media = window.matchMedia(PHONE);
     const sync = () => setPhone(media.matches);
@@ -123,7 +125,7 @@ export default function AdminPopups({ userId }: { userId: string }) {
   return (
     <div className={styles.stack} role="region" aria-label="Avisos do administrador" aria-live="polite">
       <div className={styles.list}>
-        {store.queue.slice(0, visible).map((item) => <Popup key={item.id} item={item} sticky={store.sticky} onClose={close} />)}
+        {store.queue.slice(0, visible).map((item) => <Popup key={item.id} item={item} sticky={store.sticky} covered={covered} onClose={close} />)}
       </div>
       {store.queue.length > 1 && (
         <div className={styles.footer}>

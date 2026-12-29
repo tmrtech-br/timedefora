@@ -1,5 +1,6 @@
 """Card 585: o lembrete de repasse conta só o que já pode ser pago, por faixa de tempo, para quem tem Financeiro."""
 import json
+from datetime import timedelta
 
 from app.core.db import all_, one, tx
 from app.services import owner_payouts
@@ -10,6 +11,7 @@ from test_repasses import _console_do_dono, _real_sale
 
 URL = '/admin/payout-reminder'
 EMPTY = {'count': 0, 'cents': 0}
+NOTHING = {'level': None, 'minutes_left': None, 'owners': EMPTY, 'streamers': EMPTY}
 
 
 def _sale(world, freeze, *, real=True):
@@ -43,13 +45,19 @@ def test_faixas_de_24_e_36_horas_e_some_quando_pago(world, freeze):
     admin, streamer, _ = _sale(world, freeze)
     freeze(at(3, 7, 30))  # menos de 24 h do fim da sessão
     _schedule()
-    assert _summary(admin) == {'level': None, 'owners': EMPTY, 'streamers': EMPTY}
+    assert _summary(admin) == NOTHING
 
     freeze(at(3, 9))
     _schedule()
     data = _summary(admin)
     assert data['level'] == 'due'
     assert data['owners'] == {'count': 1, 'cents': 300} and data['streamers'] == {'count': 1, 'cents': 100}
+
+    with tx() as conn:
+        ended = one(conn, 'select s.ended_at from game_sessions s join owner_settlements st on st.session_id=s.id')['ended_at']
+    for hours, left in ((30, 18 * 60), (40, 8 * 60), (47.5, 30), (51, -3 * 60)):  # prazo: 48 h após o fim
+        freeze(ended + timedelta(hours=hours))
+        assert _summary(admin)['minutes_left'] == left
 
     freeze(at(3, 21))
     assert _summary(admin)['level'] == 'urgent'
@@ -62,14 +70,14 @@ def test_faixas_de_24_e_36_horas_e_some_quando_pago(world, freeze):
     r = admin.post(f"/admin/streamers/{streamer['id']}/payouts",
                    json={'expected_amount_cents': 100, 'idempotency_key': 'lembrete-0001'})
     assert r.status_code == 201, r.text
-    assert _summary(admin) == {'level': None, 'owners': EMPTY, 'streamers': EMPTY}
+    assert _summary(admin) == NOTHING
 
 
 def test_origem_de_teste_nunca_conta(world, freeze):
     admin, _, _ = _sale(world, freeze, real=False)
     freeze(at(3, 21))
     _schedule()
-    assert _summary(admin) == {'level': None, 'owners': EMPTY, 'streamers': EMPTY}
+    assert _summary(admin) == NOTHING
 
 
 def test_retida_estornada_ou_sem_destino_nao_conta(world, freeze):

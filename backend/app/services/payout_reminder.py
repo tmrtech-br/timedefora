@@ -7,6 +7,9 @@ from . import owner_payouts, streamers
 
 # A carência de 24 h (owner_payouts.PAYOUT_DELAY) abre o aviso; passado este prazo do fim da sessão, ele é urgente.
 URGENT_AFTER = timedelta(hours=36)
+# Prazo do repasse mais antigo: 48 h corridas após o fim da sessão. O texto do termo (`owner_payout_sla_text`)
+# é livre e fala em dias úteis; não há regra de dia útil no código.
+DEADLINE = timedelta(hours=48)
 
 
 def summary(conn, include_owners: bool = True) -> dict:
@@ -30,6 +33,7 @@ def summary(conn, include_owners: bool = True) -> dict:
         where sm.destination_enc is not null and {streamers._AVAILABLE}''', {'cutoff': cutoff})
     oldest = min((row['oldest'] for row in (owners, creators) if row['oldest']), default=None)
     level = None if oldest is None else 'urgent' if oldest <= now - URGENT_AFTER else 'due'
-    return {'level': level,
+    minutes_left = None if oldest is None else int((oldest + DEADLINE - now).total_seconds() // 60)
+    return {'level': level, 'minutes_left': minutes_left,
             'owners': {'count': owners['n'], 'cents': owners['cents']},
             'streamers': {'count': creators['n'], 'cents': creators['cents']}}

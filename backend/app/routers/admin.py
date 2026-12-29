@@ -4352,7 +4352,7 @@ def reject_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = Dep
 # ================================================================== repasses aos proprietários
 @router.get('/payout-reminder')
 def payout_reminder_summary(p: Principal = Depends(ADMIN)):
-    """Card 585: quantidade e valor a repassar agora, para o aviso em Sessões e em Aprovação de consoles."""
+    """Card 585: quantidade, valor e prazo do que há a repassar, para o popup do painel."""
     _require_money(p)
     with tx() as conn:
         return payout_reminder.summary(
