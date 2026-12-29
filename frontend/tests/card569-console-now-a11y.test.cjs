@@ -102,4 +102,21 @@ test('Card 569b: cartoes tem mesma altura real e area rolavel ocupa toda a altur
   const fadeBlock = css.match(/\.scrollFade\s*\{[^}]*\}/s)?.[0] ?? '';
   assert.match(fadeBlock, /margin-top:\s*-\d+px/, '.scrollFade deve compensar a própria altura com margin-top negativo');
   assert.doesNotMatch(fadeBlock, /var\(--panel\)/, '.scrollFade não pode mascarar o fim do cartão com var(--panel) opaco');
+
+  // Cabeçalho mantém linha de metadados em largura total com flex para que pílulas largas
+  // não quebrem o topo, truncando apenas código·plataforma (com title) e preservando Falha em aberto intacto.
+  assert.match(tsx, /className=\{styles\.headTop\}/);
+  assert.match(tsx, /className=\{styles\.headMeta\}/);
+  assert.match(tsx, /className=\{styles\.headCode\}\s+title=\{/);
+  const headMetaBlock = css.match(/\.headMeta\s*\{[^}]*\}/s)?.[0] ?? '';
+  assert.match(headMetaBlock, /display:\s*flex/);
+  assert.match(headMetaBlock, /gap:/);
+  assert.doesNotMatch(headMetaBlock, /text-overflow:\s*ellipsis/);
+  const headCodeBlock = css.match(/\.headCode\s*\{[^}]*\}/s)?.[0] ?? '';
+  assert.match(headCodeBlock, /min-width:\s*0/);
+  assert.match(headCodeBlock, /overflow:\s*hidden/);
+  assert.match(headCodeBlock, /text-overflow:\s*ellipsis/);
+  assert.match(headCodeBlock, /white-space:\s*nowrap/);
+  const openAlertBlock = css.match(/\.openAlert\s*\{[^}]*\}/s)?.[0] ?? '';
+  assert.match(openAlertBlock, /flex:\s*none/);
 });
