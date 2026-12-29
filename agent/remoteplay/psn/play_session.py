@@ -7,6 +7,7 @@ import ipaddress
 import secrets
 import struct
 import asyncio
+import logging
 from collections import deque
 
 from pyremoteplay.const import OS_TYPE, USER_AGENT
@@ -14,6 +15,8 @@ from pyremoteplay.crypt import SessionCipher
 from pyremoteplay.session import _gen_did, _get_aes_key, _get_rp_nonce, _get_session_headers
 from .profiles import profile_for
 from remoteplay import couch
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class RemotePlaySessionError(ConnectionError):
@@ -112,6 +115,8 @@ async def authenticate_ps4_control(channel, registration, nonce: bytes, *, platf
 
 class Ps4Control:
     couch_replies = None  # ausente ou não habilitado equivale a solo
+    seat_accepted = False
+    _join_pending = False
     platform = 'PS4'  # quem abre a conexão informa a plataforma real
 
     def __init__(self, channel, cipher, initial: bytes):
@@ -147,6 +152,8 @@ class Ps4Control:
                     self._seen.append(packet.remote_counter)
                     self.frame += decoded
         except (OSError, ValueError) as exc:
+            self.seat_accepted = False
+            self._join_pending = False
             self.error = exc
             self.switched.set()
 
@@ -161,11 +168,21 @@ class Ps4Control:
             if self.couch_replies is not None and kind in couch.INCOMING:
                 reply = couch.parse(kind, data)
                 if reply is None:
-                    raise RemotePlaySessionError("Resposta de assento malformada.")
-                try:
-                    self.couch_replies.put_nowait(reply)
-                except asyncio.QueueFull as exc:
-                    raise RemotePlaySessionError("Fila de respostas de assento cheia.") from exc
+                    _LOGGER.warning("Resposta de assento malformada: tipo=0x%04x tamanho=%d", kind, len(data))
+                else:
+                    queued = False
+                    try:
+                        self.couch_replies.put_nowait(reply)
+                        queued = True
+                    except asyncio.QueueFull:
+                        _LOGGER.warning("Fila de assento cheia: tipo=0x%04x tamanho=%d", kind, len(data))
+                    if reply.seat == 1:
+                        if reply.kind == couch.JOIN_PS5_REPLY and self._join_pending:
+                            self._join_pending = False
+                            self.seat_accepted = queued and reply.status == 0
+                        elif reply.kind in (couch.DROPPED, couch.LEAVE_REPLY, couch.NEED_PASSCODE, couch.UNRESOLVED):
+                            self.seat_accepted = False
+                            self._join_pending = False
             if kind == 0x33:
                 identifier = data[1:].strip(b'\0')
                 if 24 <= len(identifier) <= 79 and identifier.isalnum():
@@ -189,6 +206,13 @@ class Ps4Control:
             raise RemotePlaySessionError("Multiplayer não habilitado.")
         if kind not in (couch.JOIN_PS5, couch.LEAVE):
             raise ValueError("Mensagem de assento não suportada")
+        if kind == couch.JOIN_PS5:
+            if len(payload) != 16 or payload[8] != 1:
+                raise ValueError("Pedido deve ser para o assento 1")
+            if self._join_pending or self.seat_accepted:
+                raise RemotePlaySessionError("Assento já solicitado ou aceito.")
+        elif payload != b"\x01":
+            raise ValueError("Saída deve ser para o assento 1")
         channel = self.channel
         if channel.closed or channel.transport is None:
             raise ConnectionError("Canal de controle fechado.")
@@ -197,6 +221,11 @@ class Ps4Control:
         # Não há suspensão entre a verificação, a cifragem e a inserção na fila.
         try:
             await channel.send_ctrl(couch.frame(kind, self.cipher.encrypt(payload)))
+            if kind == couch.JOIN_PS5:
+                self._join_pending = True
+            else:
+                self.seat_accepted = False
+                self._join_pending = False
         except Exception:
             # Depois de cifrar não se pode reutilizar o canal com contador incerto.
             await self.channel.close()
@@ -228,5 +257,7 @@ class Ps4Control:
             raise RemotePlaySessionError(str(self.error)) from self.error
 
     async def close(self):
+        self.seat_accepted = False
+        self._join_pending = False
         self._reader.cancel()
         await asyncio.gather(self._reader, return_exceptions=True)

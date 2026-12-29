@@ -149,6 +149,8 @@ const TRANSFER_STATUS: Record<string, string> = { created: 'Transferido', held: 
 /** Card 597 (pacote 3): divisão por venda do Stripe de teste. Só aparece quando há venda. */
 function StripeSplitsSection() {
   const list = useApi<StripeSplit[]>('/admin/stripe-splits');
+  const batches = useApi<{ slot: string; finished_at: string | null; sent: number; held: number; failed: number }[]>('/admin/stripe-batches');
+  const last = batches.data?.[0];
   const { me } = useAuth();
   const { run, msg, busy } = useAction();
   const [sending, setSending] = useState<StripeSplit | null>(null);
@@ -170,6 +172,7 @@ function StripeSplitsSection() {
   return <section className="card stack">
     <h2 style={{ margin: 0 }}>Divisão por venda no Stripe (teste)</h2>
     <p className="small muted">Só teste. A transferência vale para venda com mais de 7 dias e conta ativa; repetir não paga duas vezes.</p>
+    {last && <p className="small">Último lote semanal: {dateTime(last.slot)} · {last.sent} enviada(s), {last.held} retida(s), {last.failed} com falha{last.finished_at ? '' : ' (em andamento)'}</p>}
     {msg}
     <DataTable mobileCards="tablet" limit={10} rows={list.data} empty="Nenhuma venda." cols={[
       ['Venda', (s) => s.reservation_code],
