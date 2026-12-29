@@ -96,8 +96,15 @@ As capturas em `screenshots/` são da interface real com dados fictícios, sem i
 - O ajuste de caminhos preserva BOM (ou sua ausência), UTF-16 LE/BE e quebras de linha
   originais por gravação em bytes; em JSON modifica somente os tokens de texto afetados,
   preservando a formatação e as linhas restantes.
-- A tarefa equivale ao registro de Configurar-Inicio-Automatico.ps1, com identidade atual
-  e nível limitado, sem invocar os prompts de substituição de segredos do script legado.
+- A tarefa nova usa a conta Windows atual, senha fornecida na restauração (não o PIN),
+  gatilhos de boot e logon e prioridade 4. A senha segue pelo canal de entrada do processo,
+  sem argumentos, logs ou arquivo; o Windows mantém a credencial da tarefa. Uma tarefa
+  existente com o mesmo nome não é substituída automaticamente, inclusive quando o registro
+  falha: sua substituição exige procedimento manual autorizado. O registro pode exigir
+  privilégios administrativos e o direito de executar tarefas em lote. A execução antes do
+  logon e a disponibilidade de recursos interativos precisam de validação em máquina isolada.
+  O fluxo do painel não solicita essa senha e interrompe a restauração antes de gravar;
+  use o aplicativo de backup para restaurar.
 - O código é clonado do bundle quando presente, com origin corrigido para GitHub. Não faz
   pull/reset em repositório existente. Requirements ausentes ou painel ausente interrompem
   a preparação. Pip reexecuta instalações idempotentes; ferramentas já disponíveis são

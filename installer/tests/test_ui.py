@@ -51,6 +51,7 @@ def test_create_validates_password_before_starting(window, tmp_path, password, r
 def test_restore_is_only_started_after_confirmation(window, tmp_path, monkeypatch):
     window.source.setText(str(tmp_path))      # pasta no formato antigo
     window.restore_password.setText(PASSWORD)
+    window.windows_password.setText('senha-Windows-de-teste')
     asked = Mock(return_value=False)
     monkeypatch.setattr(window, 'ask', asked)
     window.restore()
@@ -58,6 +59,15 @@ def test_restore_is_only_started_after_confirmation(window, tmp_path, monkeypatc
     QApplication.processEvents()
     assert 'Orca não serão alterados' in asked.call_args.args[1]
     assert window.runner is None
+
+
+def test_restore_requires_masked_windows_password_before_preview(window, tmp_path):
+    window.source.setText(str(tmp_path))
+    window.restore_password.setText(PASSWORD)
+    assert window.windows_password.echoMode() == ui.QLineEdit.Password
+    window.restore()
+    assert window.task is None
+    assert 'senha da conta Windows' in window.status.text()
 
 
 def test_system_file_disables_full_restore(window, tmp_path, monkeypatch):

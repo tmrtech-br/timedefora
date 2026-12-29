@@ -172,7 +172,7 @@ def settings(tmp_path, mode='restore'):
 def test_order_and_save_mode(tmp_path):
     install = Installer(settings(tmp_path))
     assert [action.__name__ for _, action in install.steps()] == [
-        'preflight', 'restore', 'secrets', 'paths', 'tools', 'clone', 'repo_files', 'psn_logins', 'environments',
+        'require_startup_credential', 'preflight', 'restore', 'secrets', 'paths', 'tools', 'clone', 'repo_files', 'psn_logins', 'environments',
         'system_settings', 'power', 'startup', 'firewall', 'start', 'health', 'check_system']
     assert [action.__name__ for _, action in Installer(settings(tmp_path, 'save')).steps()] == ['preflight', 'save']
 
@@ -217,6 +217,7 @@ def test_secrets_reject_incomplete_before_writing(tmp_path):
 
 def test_preflight_rejects_wrong_password_before_restore(tmp_path, monkeypatch):
     install = Installer(settings(tmp_path))
+    install.s.windows_password = 'senha-Windows-de-teste'
     install.s.backup.mkdir()
     (install.s.backup / 'segredos.tdfvault').write_bytes(seal(DATA, PASSWORD + '!'))
     write_manifest(install.s.backup)

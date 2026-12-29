@@ -132,6 +132,7 @@ class Settings:
     allow_elevation: bool = True    # False no painel: não faz auto-elevação (UAC)
     start_services: bool = True     # False no painel sem confirmação explícita
     check_api: bool = True          # False no painel sem confirmação explícita ou em testes
+    windows_password: str = field(default='', repr=False)
 
     @property
     def tdf(self):
@@ -826,10 +827,25 @@ class Installer:
             command(['powercfg', '/change', option, '0'])
 
     def startup(self):
-        # Equivalente ao Configurar-Inicio-Automatico.ps1, sem Read-Host e sem substituir segredos.
+        if not self.s.windows_password:
+            raise StageError('Informe a senha da conta Windows para registrar o início automático.')
         script = Path(__file__).with_name('register-startup.ps1')
-        command(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                 '-File', script, '-TdfDirectory', self.s.tdf])
+        payload = base64.b64encode(self.s.windows_password.encode('utf-8')) + b'\n'
+        try:
+            result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy',
+                                     'Bypass', '-File', str(script), '-TdfDirectory', str(self.s.tdf)],
+                                    input=payload, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            raise StageError('Não foi possível registrar a tarefa. Confira permissões e tente novamente.') from None
+        finally:
+            self.s.windows_password = ''
+        if result.returncode:
+            raise StageError('Não foi possível registrar a tarefa. Confira a senha, permissões e se já existe uma tarefa com esse nome.')
+
+    def require_startup_credential(self):
+        if not self.s.windows_password:
+            raise StageError('Restaure pelo aplicativo de backup e informe a senha da conta Windows para o início automático.')
 
     def start(self):
         if not self.s.start_services:
@@ -1006,7 +1022,8 @@ class Installer:
     def steps(self):
         if self.s.mode == 'save':
             return [('Conferir pastas e modo', self.preflight), ('Salvar e conferir integridade', self.save)]
-        plan_steps = [('Conferir backup e senha', self.preflight), ('Restaurar arquivos', self.restore),
+        plan_steps = [('Conferir credencial de início', self.require_startup_credential),
+                      ('Conferir backup e senha', self.preflight), ('Restaurar arquivos', self.restore),
                       ('Recriar segredos para este usuário', self.secrets), ('Ajustar caminhos', self.paths),
                       ('Instalar ferramentas', self.tools), ('Preparar código do Time de Fora', self.clone),
                       ('Restaurar configuração do agente', self.repo_files),
