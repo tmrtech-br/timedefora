@@ -45,9 +45,17 @@ def enabled_for(conn, user_id) -> bool:
 
 def view(conn, user_id) -> dict:
     if not enabled_for(conn, user_id):
-        return {'enabled': False, 'status': None}
+        from . import stripe_readiness
+        result = {'enabled': False, 'status': None}
+        if stripe_readiness.required(conn, user_id):
+            result['required'] = True
+        return result
     row = one(conn, 'select status from stripe_accounts where user_id=%s', (user_id,))
-    return {'enabled': True, 'status': row['status'] if row else 'pending'}
+    result = {'enabled': True, 'status': row['status'] if row else 'pending'}
+    from . import stripe_readiness
+    if stripe_readiness.required(conn, user_id):
+        result['required'] = True
+    return result
 
 
 def account_ready(conn, user_id) -> bool:
@@ -217,14 +225,36 @@ def _changed(conn, user_id, before: str, after: str) -> None:
     if before == 'active':   # voltou a pedir informação: os lembretes recomeçam
         conn.execute('update stripe_accounts set reminder_count=0, last_reminder_at=null where user_id=%s', (user_id,))
     _tell(conn, user_id, f'A situação do seu cadastro de recebimento agora é: {_LABEL[after]}.')
+    if after == 'restricted':
+        admins = all_(conn, """select distinct u.id from users u
+            join role_assignments ra on ra.user_id=u.id and ra.revoked_at is null
+            join roles r on r.id=ra.role_id and r.code='superadmin'
+            where u.status='active' and u.deleted_at is null""")
+        for admin in admins:
+            notifications.notify(conn, str(admin['id']), 'staff_incident',
+                {'incidente': 'Conta de recebimento Stripe restrita',
+                 'detalhe': f'Verifique o cadastro de recebimento do usuário {user_id} em Repasses.'},
+                dedupe=f'stripe-restricted:{user_id}:{admin["id"]}:{uuid4().hex}', link='/admin/repasses')
 
 
 def unlink(user_id, actor_id: str, reason: str) -> None:
     """Desfaz o vínculo de um cadastro feito errado. A conta continua no Stripe de teste (id fica na auditoria)."""
     with tx(actor_id) as conn:
-        row = one(conn, 'delete from stripe_accounts where user_id=%s returning account_id, status', (user_id,))
+        from . import owner_terms, stripe_readiness
+        owner_terms.lock(conn)
+        row = one(conn, 'select account_id, status from stripe_accounts where user_id=%s for update', (user_id,))
         if not row:
             raise AppError(404, 'not_found', 'Não há cadastro no Stripe para esta pessoa.')
+        if row['status'] in ('active', 'restricted') and stripe_readiness.required(conn, user_id):
+            # A desvinculação não deve reabrir reservas de uma conta já restrita.
+            now = timeutil.now()
+            conn.execute("""update stripe_accounts set account_id=null, status='restricted', returned_at=null,
+                            last_synced_at=null, created_at=greatest(%s, created_at + interval '1 second'),
+                            updated_at=%s where user_id=%s""", (now, now, user_id))
+            if row['status'] == 'active':
+                _changed(conn, user_id, 'active', 'restricted')
+        else:
+            conn.execute('delete from stripe_accounts where user_id=%s', (user_id,))
         audit_event(conn, 'payment.stripe_account_unlinked', 'stripe_accounts', user_id, reason=reason,
                     details={'account_id': row['account_id'], 'status': row['status']})
         _tell(conn, user_id, 'A equipe desvinculou o seu cadastro de recebimento.')

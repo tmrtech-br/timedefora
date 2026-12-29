@@ -146,8 +146,10 @@ def activate_deadline(conn, console_id):
     return current(conn, console_id)
 
 
-def deactivate_requirement(conn, console_id):
+def deactivate_requirement(conn, console_id, stripe_tokens=None):
     from ..routers.owner import NETWORK_MIN_DOWNLOAD_MBPS, NETWORK_MIN_UPLOAD_MBPS, OWNER_NETWORK_TEST_MAX_AGE_DAYS
+    from . import owner_terms
+    owner_terms.lock(conn)
 
     device = device_for_console(conn, console_id)
     conn.execute('update physical_console_devices set revision=revision+1 where id=%s', (device['id'],))
@@ -159,10 +161,17 @@ def deactivate_requirement(conn, console_id):
                              profile_required_since=null,profile_deadline=null,profile_expired_at=null
                              where id=%s and profile_requirement_enabled returning id''', (device['id'],)).fetchone()
     if changed:
+        from . import stripe_readiness, owner_payouts
+        candidates = conn.execute('select id, owner_user_id from consoles where physical_device_id=%s order by id for update',
+                                  (device['id'],)).fetchall()
+        tokens = stripe_tokens or {}
+        allowed = [row['id'] for row in candidates if (not row['owner_user_id'] or
+                   owner_payouts.has_pix_key(conn, row['owner_user_id'])) and stripe_readiness.ready(
+                   conn, row['owner_user_id'], tokens.get(str(row['owner_user_id'])))]
         from .catalog import invalidate_after_commit  # import tardio: evita ciclo
         invalidate_after_commit(conn)  # cache do catálogo (card 340 C)
         conn.execute('''update consoles c set is_published=true from console_connection_configs cfg
-                        where c.physical_device_id=%s and not c.is_published
+                        where c.physical_device_id=%s and c.id=any(%s::uuid[]) and not c.is_published
                         and c.profile_unpublished_revision=c.publication_revision and c.deleted_at is null
                         and c.status<>'disabled' and cfg.console_id=c.id and cfg.method<>'unconfigured'
                         and cfg.validated_at is not null and cfg.video_validated_at is not null
@@ -177,7 +186,7 @@ def deactivate_requirement(conn, console_id):
                             and exists(select 1 from console_game_assignments a join games g on g.id=a.game_id
                                        where a.console_id=c.id and a.status='active' and a.ends_at>%s
                                        and g.deleted_at is null and g.status='published')))''',
-                     (device['id'], timeutil.now() - timedelta(days=OWNER_NETWORK_TEST_MAX_AGE_DAYS),
+                     (device['id'], allowed, timeutil.now() - timedelta(days=OWNER_NETWORK_TEST_MAX_AGE_DAYS),
                       NETWORK_MIN_DOWNLOAD_MBPS, NETWORK_MIN_UPLOAD_MBPS, timeutil.now()))
         conn.execute('update consoles set profile_unpublished_revision=null where physical_device_id=%s', (device['id'],))
         audit_event(conn, 'profile.requirement_disabled', 'physical_console_devices', device['id'])

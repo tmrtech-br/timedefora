@@ -176,7 +176,11 @@ def _save_title(console_id: UUID, game_id: UUID, body: TitleIn, p: Principal, ow
 
 def _submit_detections(console_id: UUID, p: Principal):
     """Proprietário envia os jogos reconhecidos (código + print) para a equipe conferir antes de publicar."""
+    from ..services import stripe_readiness
+    stripe_token = stripe_readiness.prepare(p.user_id)
     with tx(p.user_id) as conn:
+        from ..services import owner_terms
+        owner_terms.lock(conn)
         console = _console(conn, console_id, p.user_id)
         require_connection_tested(conn, console_id)
         # Card 504 (QA 23/12): basta um jogo vinculado reconhecido; só os reconhecidos vão para a equipe.
@@ -189,6 +193,7 @@ def _submit_detections(console_id: UUID, p: Principal):
         if not owner_payouts.has_pix_key(conn, p.user_id):
             raise conflict('pix_required', 'Cadastre sua chave Pix em Configurações bancárias antes de enviar o reconhecimento: '
                                            'os repasses são feitos por Pix.')
+        stripe_readiness.require(conn, p.user_id, stripe_token)
         sent = conn.execute(f'''update game_launch_scripts set detection_submitted_at=coalesce(detection_submitted_at, %s), detection_notes=null
                                 where console_id=%s and title_id is not null and detected_at is not null and detection_approved_at is null
                                   and game_id in ({linked})''', (now, console_id, console_id, now)).rowcount

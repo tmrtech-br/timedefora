@@ -115,6 +115,18 @@ def _reservation_view(conn, r: dict) -> dict:
 def create_reservation(body: ReservationIn, request: Request, background: BackgroundTasks,
                        p: Principal = Depends(verified_user)):
     security.rate_limit(f'reserve:{p.user_id}', 20, 600)
+    from ..services import stripe_readiness
+    with tx() as read_conn:
+        blocked = one(read_conn, 'select booking_blocked_at from users where id=%s', (p.user_id,))
+        if blocked and blocked['booking_blocked_at']:
+            raise AppError(403, 'booking_blocked', 'Novas reservas estão pausadas na sua conta. Fale com o suporte.')
+        if legal.terms_pending(read_conn, p.user_id):
+            raise AppError(403, 'terms_required', 'Aceite os Termos de Uso e a Política de Privacidade para continuar.')
+        if not legal.adult_confirmed(read_conn, p.user_id):
+            raise AppError(403, 'adult_confirmation_required', 'A contratação é exclusiva para maiores de 18 anos. Confirme sua maioridade na conta antes de reservar.')
+        candidates = scheduling.eligible_consoles(read_conn, body.game_id, body.console_id)
+    stripe_tokens = {str(uid): stripe_readiness.prepare(uid) for uid in
+                     {row['owner_user_id'] for row in candidates if row['owner_user_id']}}
     with tx() as conn:
         blocked = one(conn, 'select booking_blocked_at from users where id=%s', (p.user_id,))
         if blocked and blocked['booking_blocked_at']:   # AUD-0007: chargeback aguardando análise da equipe
@@ -124,7 +136,8 @@ def create_reservation(body: ReservationIn, request: Request, background: Backgr
         if not legal.adult_confirmed(conn, p.user_id):
             raise AppError(403, 'adult_confirmation_required', 'A contratação é exclusiva para maiores de 18 anos. Confirme sua maioridade na conta antes de reservar.')
         r = scheduling.create_reservation(p, body.game_id, body.minutes, body.mode, body.start_at, body.coupon_code,
-                                          body.accept_policy, body.console_id, client_ip(request), conn, target_date=body.date)
+                                          body.accept_policy, body.console_id, client_ip(request), conn, target_date=body.date,
+                                          stripe_tokens=stripe_tokens)
         out = _reservation_view(conn, r)
     return out
 

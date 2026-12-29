@@ -259,10 +259,11 @@ def _check_active_coupons(conn, streamer_id, commission_bps: int) -> None:
         _check_coupon(conn, coupon, commission_bps)
 
 
-def check_coupon_reactivation(conn, coupon: dict) -> None:
-    streamer = one(conn, 'select status, commission_bps from streamers where id=%s for share', (coupon['streamer_id'],))
+def check_coupon_reactivation(conn, coupon: dict, stripe_token=None) -> None:
+    streamer = one(conn, 'select status, commission_bps, destination_enc from streamers where id=%s for share', (coupon['streamer_id'],))
     if streamer['status'] == 'archived':
         raise conflict('streamer_archived', 'Streamer arquivado: reative o cadastro antes de ativar o cupom.')
+    _require_receiving(conn, coupon['streamer_id'], streamer, stripe_token)
     _check_coupon(conn, coupon, streamer['commission_bps'])
 
 
@@ -509,7 +510,17 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: st
     return {'ok': True, 'idempotent': False, 'payout': payout}
 
 
-def prepare_coupon(conn, streamer_id, active: bool) -> int:
+def _require_receiving(conn, streamer_id, streamer, stripe_token):
+    if not streamer['commission_bps']:
+        return
+    from ..routers.owner import _pix_key_ok
+    if not _pix_key_ok(_safe_pix_of(streamer['destination_enc'], context='coupon')):
+        raise conflict('pix_required', 'Cadastre uma chave Pix válida para o streamer antes de ativar o cupom.')
+    from . import stripe_readiness
+    stripe_readiness.require(conn, stripe_readiness.streamer_user(conn, streamer_id), stripe_token)
+
+
+def prepare_coupon(conn, streamer_id, active: bool, stripe_token=None) -> int:
     """Valida o vínculo de um cupom novo e devolve a comissão. Cupom ativo já vencido ou esgotado é desativado."""
     mine = all_(conn, 'select * from coupons where streamer_id=%s order by id for update', (streamer_id,))
     streamer = one(conn, 'select * from streamers where id=%s for no key update', (streamer_id,))
@@ -518,6 +529,7 @@ def prepare_coupon(conn, streamer_id, active: bool) -> int:
     if streamer['status'] == 'archived':
         raise conflict('streamer_archived', 'Streamer arquivado: reative o cadastro antes de criar cupom.')
     if active:
+        _require_receiving(conn, streamer_id, streamer, stripe_token)
         for c in (c for c in mine if c['active']):
             taken = one(conn, "select count(*) n from coupon_redemptions where coupon_id=%s and status<>'released'",
                         (c['id'],))['n']

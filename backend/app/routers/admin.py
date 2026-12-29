@@ -1776,18 +1776,25 @@ def set_owner_agent(cid: uuid.UUID, body: OwnerAgentIn, p: Principal = Depends(S
     return {'ok': True}
 
 
-def _publish_console(cid: uuid.UUID, require_assignment: bool = False, *, conn=None, owner_view: bool = False):
+def _publish_console(cid: uuid.UUID, require_assignment: bool = False, *, conn=None, owner_view: bool = False, stripe_token=None):
     # O proprietário já validou os requisitos na transação que mantém a trava.
+    from app.services import stripe_readiness
+    if conn is None:
+        with tx() as read_conn:
+            row = one(read_conn, 'select owner_user_id from consoles where id=%s and deleted_at is null', (cid,))
+        stripe_token = stripe_readiness.prepare(row['owner_user_id']) if row else None
     try:
         if conn is not None:
-            return _publish_console_in_transaction(conn, cid, require_assignment, owner_view)
+            return _publish_console_in_transaction(conn, cid, require_assignment, owner_view, stripe_token)
         with tx() as conn:
-            return _publish_console_in_transaction(conn, cid, require_assignment, owner_view)
+            return _publish_console_in_transaction(conn, cid, require_assignment, owner_view, stripe_token)
     except psycopg.errors.CheckViolation:
         raise conflict('not_validated', 'Publicação bloqueada: valide vídeo, áudio, controle, heartbeat e conexão primeiro.')
 
 
-def _publish_console_in_transaction(conn, cid, require_assignment=False, owner_view=False):
+def _publish_console_in_transaction(conn, cid, require_assignment=False, owner_view=False, stripe_token=None):
+    from app.services import owner_terms
+    owner_terms.lock(conn)
     console = one(conn, '''select owner_user_id, network_download_mbps, network_upload_mbps, network_tested_at
                            from consoles where id=%s and deleted_at is null for update''', (cid,))
     if not console:
@@ -1822,6 +1829,8 @@ def _publish_console_in_transaction(conn, cid, require_assignment=False, owner_v
                        'Cadastre sua chave Pix em Configurações bancárias antes de publicar o console: os repasses são feitos por Pix.'
                        if owner_view else
                        'O proprietário ainda não cadastrou uma chave Pix. Sem ela o console não pode ser publicado: os repasses são feitos por Pix.')
+    from app.services import stripe_readiness
+    stripe_readiness.require(conn, console['owner_user_id'], stripe_token)
     current_agent = agent_capacity.for_console(conn, cid)
     cfg = one(conn, 'select agent_id from console_connection_configs where console_id=%s', (cid,))
     target = (cfg and cfg['agent_id']) or current_agent
@@ -2323,9 +2332,14 @@ def _require_finance(p: Principal, streamer_id) -> None:
 @router.post('/coupons', status_code=201)
 def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
     _require_finance(p, body.streamer_id)
+    from ..services import stripe_readiness, owner_terms
+    with tx() as read_conn:
+        receiver = stripe_readiness.streamer_user(read_conn, body.streamer_id) if body.streamer_id and body.active else None
+    token = stripe_readiness.prepare(receiver)
     try:
         with tx() as conn:
-            commission = streamers.prepare_coupon(conn, body.streamer_id, body.active) if body.streamer_id else 0
+            owner_terms.lock(conn)
+            commission = streamers.prepare_coupon(conn, body.streamer_id, body.active, token) if body.streamer_id else 0
             with settings_snapshot():   # o snapshot cobre só a validação, que lê parâmetros e não os grava
                 try:
                     scheduling.check_new_coupon(conn, body.discount_type, body.discount_value, body.game_id, body.min_minutes,
@@ -2349,15 +2363,24 @@ def create_coupon(body: CouponIn, p: Principal = Depends(ADMIN)):
 @router.patch('/coupons/{cid}')
 def patch_coupon(cid: uuid.UUID, body: CouponPatch, p: Principal = Depends(ADMIN)):
     data = body.model_dump(exclude_unset=True)
+    from ..services import stripe_readiness, owner_terms
+    with tx() as read_conn:
+        prior = one(read_conn, 'select streamer_id from coupons where id=%s', (cid,))
+        _require_finance(p, prior and prior['streamer_id'])
+        receiver = stripe_readiness.streamer_user(read_conn, prior['streamer_id']) if prior and prior['streamer_id'] else None
+    token = stripe_readiness.prepare(receiver)
     try:
         with tx() as conn:
+            owner_terms.lock(conn)
             before = one(conn, 'select * from coupons where id=%s for update', (cid,))
             if not before:
                 raise not_found('Cupom não encontrado.')
             _require_finance(p, before['streamer_id'])
             changed = {k: v for k, v in data.items() if before[k] != v}
-            if changed.get('active') and before['streamer_id']:
-                streamers.check_coupon_reactivation(conn, before)
+            renewal = (before['active'] and 'valid_until' in changed and before['valid_until'] is not None and
+                       (changed['valid_until'] is None or changed['valid_until'] > before['valid_until']))
+            if before['streamer_id'] and (changed.get('active') or renewal):
+                streamers.check_coupon_reactivation(conn, before, token)
             if changed:
                 update(conn, 'coupons', cid, changed)
                 audit_event(conn, 'coupon.updated_by_admin', 'coupons', cid, details=jsonable(
@@ -3641,7 +3664,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
                      'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
-                     'psapp_link_enabled', 'payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
+                     'psapp_link_enabled', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
                      'spectator_requires_screen_guard', 'checkout_connection_consent_enabled', 'checkout_connection_policy_version'}
 
 
@@ -3852,9 +3875,9 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
                 raise unprocessable('validation_error', 'Informe usuários diferentes.')
     if key == 'payments_real_since':
         raise forbidden('A data de corte é definida automaticamente.')
-    if key == 'payments_live':
+    if key in ('payments_live', 'stripe_required_to_publish'):
         if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin') or not p.mfa_enabled or not p.mfa_verified:
-            raise forbidden('Somente superadministrador com MFA confirmado pode alterar pagamentos reais.')
+            raise forbidden('Somente superadministrador com MFA confirmado pode alterar esta configuração.')
         if len(body.reason.strip()) < 5:
             raise unprocessable('validation_error', 'Informe um motivo com pelo menos 5 caracteres.')
     if key in CRITICAL_SETTINGS - {'sales_paused'} and not p.has('superadmin'):

@@ -429,6 +429,8 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   // Repasses são por Pix: conta bancária não libera a publicação (o servidor recusa com `pix_required`).
   const payout = useApi<{ kind: 'pix' | 'bank' }>(phase === 'publish' ? '/owner/payout-destination' : null, 15000);
   const hasPix = payout.data?.kind === 'pix';
+  const stripe = useApi<{ enabled: boolean; status: string | null; required?: boolean }>(phase === 'publish' ? '/me/stripe-account' : null, 15000);
+  const stripeOk = !stripe.data?.required || stripe.data.status === 'active';
   // A janela fica no painel: uma falha na atualização periódica não a fecha com o formulário preenchido.
   const [pixOpen, setPixOpen] = useState(false);
   const conn = useApi<{ current: ConnectionSettings | null; pending: ConnectionSettings | null }>(
@@ -530,7 +532,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       }
     }), 'Reconhecimento enviado e console fora do ar. Quando a equipe aprovar, publique de novo.');
   };
-  const canPublish = validated && !pendingWindows && detectionsApproved && !!r?.network?.passed && !cloudRequiredPending && hasPix;
+  const canPublish = validated && !pendingWindows && detectionsApproved && !!r?.network?.passed && !cloudRequiredPending && hasPix && stripeOk;
   const title = phase === 'review' ? 'Envio para aprovação' : phase === 'test' ? 'Testes do console' : 'Publicação';
   const Icon = phase === 'review' ? Send : phase === 'test' ? ShieldCheck : Rocket;
   return <section className={`card stack owner-review-card phase-${phase}`} id="validacao">
@@ -605,6 +607,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
           : []),
         { label: 'Períodos dos jogos aprovados', ok: !pendingWindows, hint: 'Aguarde a equipe aprovar o período do jogo.' },
         { label: 'Chave Pix cadastrada', ok: hasPix, hint: 'Os repasses são feitos por Pix.' },
+        ...(stripe.data?.required ? [{ label: 'Conta Stripe ativa', ok: stripeOk, hint: 'Conclua ou regularize seu cadastro em Recebimentos.' }] : []),
         { label: 'Internet aprovada', ok: !!r.network?.passed,
           hint: r.network?.expired ? 'Teste vencido: faça um novo na aba Teste de internet.' : 'Faça o teste na aba Teste de internet.' },
         { label: 'Testes do console aprovados', ok: validated, hint: 'Rode os testes na aba Teste de conexão com o console.' },
