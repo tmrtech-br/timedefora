@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import STAFF_ROLES
 from ..core.errors import AppError, bad_request, conflict, not_found
-from . import auth, consoles, deletion_email, support_attachments, stripe_accounts
+from . import auth, consoles, deletion_email, streamer_link, support_attachments, stripe_accounts
 from .owner_payouts import TEST_ONLY_SETTLEMENT
 
 
@@ -257,6 +257,8 @@ def _minimize(conn, u: dict, did):
         conn.execute(f'delete from {table} where user_id=%s', (uid,))
     conn.execute('delete from ps_app_link_authorizations where actor_user_id=%s', (uid,))
     stripe_accounts.forget(conn, uid)   # card 597
+    for row in all_(conn, 'select id, name, user_id from streamers where user_id=%s for no key update', (uid,)):
+        streamer_link.unlink(conn, row, 'Conta excluída')
     conn.execute('update role_assignments set revoked_at=%s,revoked_by=%s where user_id=%s and revoked_at is null', (now, uid, uid))
     conn.execute("update user_permissions set overrides='{}'::jsonb,profile_id=null,version=version+1 where user_id=%s", (uid,))
     conn.execute('delete from dev_mailbox where lower(btrim(to_address))=%s', (deletion_email.normalize(u['email']),))

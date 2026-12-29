@@ -173,7 +173,7 @@ def test_lote_sem_venda_nao_gera_relatorio(world, freeze, connect, monkeypatch):
 def test_streamer_sem_conta_entra_no_retido_do_relatorio(world, freeze, connect, monkeypatch):
     sale = _ready(world, freeze, connect, monkeypatch)
     api, _ = admin_api('chefe_sem_conta')
-    _sql("update streamers set email='ninguem@exemplo.invalid'")
+    _sql("update streamers set email='ninguem@exemplo.invalid', user_id=null, linked_at=null, linked_via=null")
     _schedule(LATER)
     stripe_payouts.run_due()
     with tx() as conn:

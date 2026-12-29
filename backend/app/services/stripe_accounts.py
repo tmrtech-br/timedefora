@@ -26,9 +26,9 @@ SYNC_ACTIVE_EVERY = timedelta(days=1)
 CODE_TTL = timedelta(minutes=5)
 _CODE_PREFIX = 'stripe-onboarding:'   # nenhum código de outra ação (senha, Pix) serve aqui, nem o contrário
 
-# Streamer → usuário que recebe: a conta de proprietário ligada a ele; sem ela, o e-mail confirmado.
-_STREAMER_USER = """coalesce(s.owner_user_id, (select u.id from users u
-    where lower(u.email)=lower(s.email) and u.email_verified_at is not null and u.status<>'deleted' limit 1))"""
+# Streamer → usuário que recebe (alias `s` = streamers). Regra ÚNICA: a conta que aceitou o convite
+# (`streamers.user_id`). E-mail e conta de proprietário do cadastro não definem quem recebe.
+_STREAMER_USER = """(select u.id from users u where u.id=s.user_id and u.status<>'deleted')"""
 
 
 def is_payee(conn, user_id) -> bool:
@@ -52,6 +52,9 @@ def view(conn, user_id) -> dict:
         return result
     row = one(conn, 'select status from stripe_accounts where user_id=%s', (user_id,))
     result = {'enabled': True, 'status': row['status'] if row else 'pending'}
+    from . import streamer_link
+    if streamer_link.terms_pending(conn, user_id):
+        result['streamer_terms_required'] = True
     from . import stripe_readiness
     if stripe_readiness.required(conn, user_id):
         result['required'] = True
@@ -67,6 +70,10 @@ def account_ready(conn, user_id) -> bool:
 def _require(conn, user_id) -> None:
     if not enabled_for(conn, user_id):
         raise AppError(404, 'stripe_onboarding_unavailable', 'Cadastro no Stripe indisponível para esta conta.')
+    from . import streamer_link
+    if streamer_link.terms_pending(conn, user_id):
+        raise AppError(409, 'streamer_terms_required',
+                       'Aceite os termos do streamer antes de cadastrar o recebimento.')
 
 
 def _code_hash(user_id, email: str, code: str) -> str:

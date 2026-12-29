@@ -9,7 +9,7 @@ from app.core import timeutil
 from app.core.errors import AppError
 from app.core.db import insert, one, tx
 from app.services import stripe_accounts, stripe_readiness, console_profiles, scheduling
-from conftest import add_pix, admin_api, at, login, make_user, pay, reserve
+from conftest import add_pix, admin_api, at, login, make_user, pay, reserve, link_streamers
 from test_card473_publicar_exige_pix import _owner_console
 from test_card499_streamers import _coupon, _streamer
 from test_card597_cadastro import connect  # noqa: F401
@@ -182,6 +182,7 @@ def test_cupom_de_comissao_exige_conta_ativa(world, connect, monkeypatch):  # no
         conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
     admin, _ = admin_api('admin_streamer_p8')
     streamer = _streamer(admin, owner_user_id=str(payee['id']))
+    link_streamers()
     refused = _coupon(admin, streamer)
     assert refused.status_code == 409 and refused.json()['code'] == 'stripe_account_required'
     connect.set_capability('active')
@@ -197,6 +198,7 @@ def test_restricao_impede_renovacao_mas_nao_antecipacao_do_fim(world, connect, m
         conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
     admin, _ = admin_api('admin_renovacao_p8')
     streamer = _streamer(admin, owner_user_id=str(payee['id']))
+    link_streamers()
     end = timeutil.now() + timedelta(days=5)
     coupon = _coupon(admin, streamer, valid_until=end.isoformat())
     assert coupon.status_code == 201
@@ -217,6 +219,7 @@ def test_edicao_nao_ativa_comissao_com_conta_restrita(world, connect, monkeypatc
         conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
     admin, _ = admin_api('admin_edicao_p8')
     streamer = _streamer(admin, bps=0 if mode == 'commission' else 1000, owner_user_id=str(payee['id']))
+    link_streamers()
     coupon = _coupon(admin, streamer, max_redemptions=2)
     assert coupon.status_code == 201
     if mode == 'resume':
@@ -229,7 +232,7 @@ def test_edicao_nao_ativa_comissao_com_conta_restrita(world, connect, monkeypatc
     assert result.status_code == 409 and result.json()['code'] == 'stripe_account_required'
 
 
-def test_troca_de_recebedor_exige_stripe_do_novo_titular(world, connect, monkeypatch):  # noqa: F811
+def test_trocar_o_proprietario_do_cadastro_nao_troca_o_recebedor(world, connect, monkeypatch):  # noqa: F811
     first = make_user('streamer_titular_a_p8')
     second = make_user('streamer_titular_b_p8')
     use_stripe(first, second, monkeypatch=monkeypatch)
@@ -241,9 +244,13 @@ def test_troca_de_recebedor_exige_stripe_do_novo_titular(world, connect, monkeyp
             conn.execute("insert into stripe_accounts(user_id, account_id, status) values (%s,%s,'active')", (user['id'], account))
     admin, _ = admin_api('admin_troca_p8')
     streamer = _streamer(admin, owner_user_id=str(first['id']))
+    link_streamers()
     assert _coupon(admin, streamer).status_code == 201
     result = admin.patch(f"/admin/streamers/{streamer['id']}", json={'owner_user_id': str(second['id'])})
-    assert result.status_code == 409 and result.json()['code'] == 'stripe_account_required'
+    # Card 597 S1: `owner_user_id` é só antifraude; o recebedor continua sendo a conta vinculada.
+    assert result.status_code == 200, result.text
+    with tx() as conn:
+        assert stripe_readiness.streamer_user(conn, streamer['id']) == first['id']
 
 
 def test_reducao_de_comissao_com_conta_restrita_e_permitida(world, connect, monkeypatch):  # noqa: F811
@@ -255,6 +262,7 @@ def test_reducao_de_comissao_com_conta_restrita_e_permitida(world, connect, monk
         conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
     admin, _ = admin_api('admin_red_p8')
     streamer = _streamer(admin, owner_user_id=str(payee['id']))
+    link_streamers()
     assert _coupon(admin, streamer).status_code == 201
     connect.set_capability('restricted')
     result = admin.patch(f"/admin/streamers/{streamer['id']}", json={'commission_bps': 500})

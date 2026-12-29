@@ -4122,7 +4122,7 @@ class PolicyPublishIn(BaseModel):
 
 @router.post('/policies', status_code=201)
 def publish_policy(body: PolicyIn, p: Principal = Depends(SUPER)):
-    if body.kind not in ('terms', 'privacy', 'cancellation', 'owner_terms'):
+    if body.kind not in ('terms', 'privacy', 'cancellation', 'owner_terms', 'streamer_terms'):
         raise unprocessable('validation_error', 'Tipo inválido.')
     version = body.version.strip()
     title = body.title.strip()

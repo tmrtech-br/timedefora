@@ -110,12 +110,6 @@ def streamer_user(conn, streamer_id):
     return row['user_id'] if row else None
 
 
-def resolve_streamer_user(conn, owner_id, email):
-    row = one(conn, """select coalesce(%s::uuid, (select u.id from users u where lower(u.email)=lower(%s)
-                     and u.email_verified_at is not null and u.status<>'deleted' limit 1)) as user_id""", (owner_id, email))
-    return row['user_id'] if row else None
-
-
 def prepare_game(game_id, console_id=None):
     from . import scheduling
     with tx() as conn:

@@ -1,5 +1,6 @@
 'use client';
 import { Check, ChevronDown, ExternalLink, Info, Loader2 } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { BusyButton } from '@/components/busy/Busy';
 import DigitCodeField from '@/components/DigitCodeField';
@@ -23,7 +24,7 @@ import {
 } from '@/lib/stripeOnboarding.mjs';
 import styles from './PayoutSetup.module.css';
 
-export type StripeView = { enabled: boolean; status: 'pending' | 'restricted' | 'active' | null };
+export type StripeView = { enabled: boolean; status: 'pending' | 'restricted' | 'active' | null; streamer_terms_required?: boolean };
 type Destination = { kind: 'pix' | 'bank'; masked: string; updated_at: string };
 
 const STRIPE_PILL: Record<'pending' | 'restricted' | 'active', { tone: string; label: string }> = {
@@ -417,7 +418,8 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
   const hasPix = destination?.kind === 'pix';
   const pixError = Boolean(showPix && destinationApi.error);
   const stripeError = Boolean(!readOnly && stripeApi.error);
-  const stripeEnabled = !readOnly && !stripeError && Boolean(stripeApi.data?.enabled && stripeApi.data?.status);
+  const termsRequired = !readOnly && Boolean(stripeApi.data?.streamer_terms_required);
+  const stripeEnabled = !readOnly && !stripeError && !termsRequired && Boolean(stripeApi.data?.enabled && stripeApi.data?.status);
   const stripeStatus = stripeEnabled ? stripeApi.data!.status! : null;
 
   useEffect(() => {
@@ -510,6 +512,7 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
   return (
     <div className={styles.layout}>
       <Alert inline kind={summary.kind}>{summary.text}</Alert>
+      {termsRequired && <Alert inline kind="warn"><span>Aceite os termos do streamer para cadastrar o recebimento. <Link className="link-purple" href="/streamer">Ler e aceitar os termos</Link></span></Alert>}
       {stripeEnabled && <p>Para publicar, mantenha uma chave Pix válida. Quando a exigência Stripe estiver ativa, conclua também o cadastro Stripe; contas restritas impedem novas reservas.</p>}
       {syncing && stripeEnabled && (
         <p className={styles.returnNotice} role="status">

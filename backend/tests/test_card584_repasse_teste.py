@@ -4,7 +4,7 @@ import pytest
 from app.core.db import all_, one, tx
 from app.services import owner_payouts
 
-from conftest import admin_api, at, login, make_user, pay, reserve
+from conftest import admin_api, at, login, make_user, pay, reserve, link_streamers
 from test_card499_streamers import _buy, _play, _setup
 from test_repasses import _console_do_dono, _real_sale, enrollment_payload
 
@@ -145,6 +145,7 @@ def _streamer_sale(world, freeze):
     account_api = login(account)
     account_api.post('/owner/enrollment', json=enrollment_payload(account_api.get('/owner/terms').json()))
     assert admin.patch(f"/admin/streamers/{streamer['id']}", json={'owner_user_id': str(account['id'])}).status_code == 200
+    link_streamers()
     player, rid, _ = _buy(world, freeze)
     _play(freeze, player, rid)
     freeze(at(4, 9))
