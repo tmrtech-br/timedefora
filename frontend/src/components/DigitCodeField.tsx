@@ -1,6 +1,6 @@
 'use client';
 import { ClipboardPaste } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { applyBackspace, applyInputChange, applyPaste, fromSlots, onlyDigits, toSlots } from '@/lib/digitCode.mjs';
 import styles from './DigitCodeField.module.css';
 
@@ -16,6 +16,7 @@ export type DigitCodeFieldProps = {
   describedBy?: string;
   disabled?: boolean;
   autoComplete?: 'one-time-code' | 'off';
+  autoFocus?: boolean;
   centered?: boolean;
   className?: string;
 };
@@ -33,14 +34,26 @@ export default function DigitCodeField({
   describedBy,
   disabled = false,
   autoComplete = 'off',
+  autoFocus = false,
   centered = false,
   className = '',
 }: DigitCodeFieldProps) {
   const id = useId();
   const labelId = `${id}-label`;
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
+  const autoFocused = useRef(false);
   const normalizedValue = onlyDigits(value).slice(0, length);
   const [slots, setSlots] = useState<string[]>(() => toSlots(normalizedValue, length));
+
+  useEffect(() => {
+    if (autoFocus && !disabled && !autoFocused.current) {
+      autoFocused.current = true;
+      inputs.current[0]?.focus();
+    }
+    if (!autoFocus) {
+      autoFocused.current = false;
+    }
+  }, [autoFocus, disabled]);
 
   if (slots.length !== length || fromSlots(slots) !== normalizedValue) {
     setSlots(toSlots(normalizedValue, length));
