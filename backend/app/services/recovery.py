@@ -215,7 +215,7 @@ def resolve_unleased_preparation(conn, r: dict, reason: str, actor_user_id: str)
                                             'attempt': item['attempt']})
 
 
-def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_starts_at=None) -> dict:
+def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_starts_at=None, stripe_tokens=None) -> dict:
     from . import maintenance
     from . import owner_terms
 
@@ -240,6 +240,11 @@ def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_star
     st = get_settings(conn)
     scheduling.expire_stale_holds(conn)
     slots = scheduling.find_slots(conn, game['id'], el['minutes'], 'queue', console_id=console_id, lock=True)
+    from . import stripe_readiness
+    tokens = stripe_tokens or {}
+    slots = [slot for slot in slots if stripe_readiness.booking_ready(conn,
+             (owner := conn.execute('select owner_user_id from consoles where id=%s', (slot.console_id,)).fetchone())['owner_user_id'],
+             tokens.get(str(owner['owner_user_id'])))]
     if expected_starts_at is not None:
         slots = [slot for slot in slots if slot.start <= expected_starts_at]
     s = next((slot for slot in slots if scheduling.runtime_slot_available(

@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from ..core.db import tx
+from ..core.db import tx, one
 from ..core.deps import Principal, require_role
 from ..services import console_profiles as profiles
 from .common import jsonable
@@ -67,5 +67,11 @@ def admin_activate(console_id: UUID, p: Principal = Depends(ADMIN)):
 
 @admin_router.delete('/adequacy')
 def admin_deactivate(console_id: UUID, p: Principal = Depends(ADMIN)):
+    from ..services import stripe_readiness
+    with tx() as read_conn:
+        device = profiles.device_for_console(read_conn, console_id)
+        rows = read_conn.execute('select distinct owner_user_id from consoles where physical_device_id=%s and owner_user_id is not null',
+                                 (device['id'],)).fetchall()
+    tokens = {str(row['owner_user_id']): stripe_readiness.prepare(row['owner_user_id']) for row in rows}
     with tx(p.user_id) as conn:
-        return jsonable(profiles.deactivate_requirement(conn, console_id))
+        return jsonable(profiles.deactivate_requirement(conn, console_id, stripe_tokens=tokens))

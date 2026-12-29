@@ -233,7 +233,7 @@ export default function Params() {
   const consoleCount = (code: string) => (consoles || []).filter((c) => c.platform_code === code).length;
 
   function ask(key: string, value: unknown, label: string) {
-    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled' || key === 'payment_gateway' || key.startsWith('stripe_payout_') || key === 'payments_live' || key === 'checkout_connection_consent_enabled' || key === 'checkout_connection_policy_version') && !isSuper) return;
+    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled' || key === 'payment_gateway' || key === 'stripe_required_to_publish' || key.startsWith('stripe_payout_') || key === 'payments_live' || key === 'checkout_connection_consent_enabled' || key === 'checkout_connection_policy_version') && !isSuper) return;
     setConfirmError(null);
     setReason('');
     setPending({ key, value, label });
@@ -346,6 +346,12 @@ export default function Params() {
                   </label>);
               })}
             </div>
+          </fieldset>
+          <fieldset className="param param-advanced" disabled={busy || !isSuper}>
+            <div><h3>Exigir Stripe para publicar console</h3>
+              <p>Em teste, exige conta Stripe ativa para usuários da lista. A chave Pix continua obrigatória. Conta restrita bloqueia novas reservas.</p></div>
+            <label><input type="checkbox" checked={v.stripe_required_to_publish === true}
+              onChange={(e) => ask('stripe_required_to_publish', e.target.checked, 'Exigir Stripe para publicar console')} /> Exigir cadastro Stripe</label>
           </fieldset>
           {v.payment_gateway === 'stripe' && <fieldset className="param param-advanced" disabled={busy || !isSuper}>
             <div><h3>Repasse semanal no Stripe<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>

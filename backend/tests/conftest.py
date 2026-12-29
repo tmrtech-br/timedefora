@@ -207,8 +207,9 @@ def add_pix(conn, user_id, kind='pix') -> None:
     from app.core import security
 
     conn.execute('''insert into owner_payout_destinations(user_id, kind, destination_enc, masked)
-                    values (%s,%s,%s,'••••99') on conflict (user_id) do update set kind=excluded.kind''',
-                 (user_id, kind, security.encrypt('{}')))
+                    values (%s,%s,%s,'••••99') on conflict (user_id) do update set kind=excluded.kind,
+                    destination_enc=excluded.destination_enc''',
+                 (user_id, kind, security.encrypt('{"pix_key":"teste@example.com"}')))
 
 
 def admin_api(username='chefe', role='superadmin') -> tuple[Api, dict]:

@@ -12,7 +12,8 @@ from test_recognized_offerings import Database, NOW, ROOT, functions
 class ProfileDatabase(Database):
     def execute(self, sql, params=()):
         # SQLite exige AS para o alias do alvo de UPDATE; PostgreSQL aceita ambos.
-        return super().execute(sql.replace('update consoles c set', 'update consoles as c set'), params)
+        sql = sql.replace('update consoles c set', 'update consoles as c set').replace('::uuid[]', '')
+        return super().execute(sql, params)
 
 
 @pytest.mark.parametrize('owner', [None, 'owner'])

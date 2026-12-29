@@ -510,6 +510,7 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
   return (
     <div className={styles.layout}>
       <Alert inline kind={summary.kind}>{summary.text}</Alert>
+      {stripeEnabled && <p>Para publicar, mantenha uma chave Pix válida. Quando a exigência Stripe estiver ativa, conclua também o cadastro Stripe; contas restritas impedem novas reservas.</p>}
       {syncing && stripeEnabled && (
         <p className={styles.returnNotice} role="status">
           <Loader2 className="spin" size={16} aria-hidden="true" />

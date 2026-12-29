@@ -80,6 +80,7 @@ DEFAULTS = {
     'stripe_payout_weekday': 0,                # card 597: dia do repasse semanal (0 = segunda)
     'stripe_payout_hour': 10,                  # hora, America/Sao_Paulo
     'payment_gateway': 'mercadopago',          # card 597: gateway Pix ('mercadopago' | 'stripe' só teste); um por vez
+    'stripe_required_to_publish': False,       # P8: só lista de teste; revisar ao sair do modo teste
     'payments_live': False,
     'payments_real_since': '',
     'payout_provider': 'manual',              # envio do repasse ao proprietário ('manual' = equipe paga e marca como pago)

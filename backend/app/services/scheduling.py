@@ -130,6 +130,9 @@ def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> lis
         params.append(console_id)
     q += ' order by c.id' + (' for update of c' if lock else '')
     rows = conn.execute(q, params).fetchall()
+    from app.services import stripe_readiness
+    rows = [row for row in rows if not stripe_readiness.required(conn, row['owner_user_id']) or not conn.execute(
+        "select 1 from stripe_accounts where user_id=%s and status='restricted'", (row['owner_user_id'],)).fetchone()]
     # BUG-0105: PS5 sem o vínculo do PlayStation App completo não recebe reservas (o preparo nunca rodaria).
     rows = [row for row in rows if psapp_flow.console_link_ready(conn, row['id'])]
     if lock and rows:
@@ -691,7 +694,7 @@ def _code() -> str:
 
 def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetime | None, coupon_code: str | None,
                        accept_policy: bool, console_id=None, ip: str | None = None, conn=None,
-                       target_date: date | None = None) -> dict:
+                       target_date: date | None = None, stripe_tokens=None) -> dict:
     validate_booking_minutes(minutes)
     owner_terms.lock(conn)
     if mode not in ('queue', 'scheduled'):
@@ -733,6 +736,10 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     lock_consoles_for_capacity(conn, console_ids)
     game_offerings.lock_recognition(conn, console_ids)
     candidates = [row for row in eligible_consoles(conn, game_id, console_id) if row['id'] in console_ids]
+    from app.services import stripe_readiness
+    tokens = stripe_tokens or {}
+    candidates = [row for row in candidates if stripe_readiness.booking_ready(
+        conn, row['owner_user_id'], tokens.get(str(row['owner_user_id'])))]
     for old in abandoned:
         release_reservation(conn, old, 'cancelled', 'Substituída por uma nova reserva do mesmo jogo.', user.user_id)
     pend = conn.execute("select count(*) n from reservations where user_id=%s and status='pending_payment' and hold_expires_at > %s",

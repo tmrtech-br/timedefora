@@ -222,9 +222,17 @@ def patch_streamer(sid: uuid.UUID, body: StreamerPatch, p: Principal = Depends(A
     pix = body.pix()
     data = body.model_dump(exclude_unset=True, exclude={'pix_key', 'pix_key_type'})
     clear_pix = 'pix_key' in body.model_fields_set and not body.pix_key
+    from ..services import stripe_readiness, owner_terms
+    from ..core.db import one
+    with tx() as conn:
+        before = one(conn, 'select owner_user_id, email from streamers where id=%s', (sid,))
+        receiver = (stripe_readiness.resolve_streamer_user(conn, data.get('owner_user_id', before['owner_user_id']),
+                    data.get('email', before['email'])) if before else None)
+    token = stripe_readiness.prepare(receiver)
     try:
         with tx(p.user_id) as conn:
-            return jsonable(streamers.edit(conn, sid, data, pix, clear_pix, include_owner_match=owner_match_visible(p)))
+            owner_terms.lock(conn)
+            return jsonable(streamers.edit(conn, sid, data, pix, clear_pix, include_owner_match=owner_match_visible(p), stripe_token=token))
     except psycopg.errors.UniqueViolation:
         raise conflict('name_taken', 'Já existe um streamer com este nome.')
 

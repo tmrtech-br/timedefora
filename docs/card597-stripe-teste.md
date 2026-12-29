@@ -73,6 +73,24 @@ Sem ele, o worker consulta as pendentes de hora em hora e as ativas uma vez por 
 
 O repasse atual por Pix **não muda** neste pacote; a retenção até a conta ficar ativa entra no pacote 4.
 
+## Pacote 8: exigência para publicação
+
+O parâmetro `stripe_required_to_publish` começa desligado. Só o superadministrador com MFA confirmado pode alterá-lo,
+mediante motivo auditado. Quando ligado, o gateway for Stripe e o recebedor estiver na lista de teste, publicar ou
+reativar exige Pix válido e conta Stripe ativa, consultada novamente no Stripe; falhas na consulta bloqueiam a operação.
+Ativar ou renovar cupom com comissão também verifica o cadastro do recebedor. A chave Pix continua obrigatória.
+
+Indisponibilidade do Stripe ou de sua configuração registra aviso e alerta aos superadministradores. A publicação e a
+ativação de comissão aguardam nova consulta; para reservas e remarcações de consoles já publicados, vale o estado
+local: `restricted` continua bloqueado e contas ativas, pendentes ou ainda sem vínculo não são bloqueadas pela falha.
+Contas desvinculadas após restrição mantêm a restrição até um novo cadastro ser ativado.
+
+A ativação não despublica consoles. Uma conta que se torne restrita impede novas reservas e mantém as reservas e
+sessões existentes; proprietário e superadministradores recebem aviso e repasses permanecem retidos. Contas ainda
+pendentes ou sem vínculo em consoles publicados antes da ativação não bloqueiam reservas apenas pela ativação.
+Durante os testes a lista `STRIPE_TEST_USER_IDS` limita a exigência; **revisar e retirar essa limitação somente quando
+o dono decidir sair do teste**. Não ligar o parâmetro como substituto de uma decisão de ativação em produção.
+
 ## Pacote 3: divisão por venda e transferência
 
 Toda venda paga no Stripe com proprietário ou streamer ganha um registro da divisão: total (menos estornos),

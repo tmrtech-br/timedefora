@@ -1103,7 +1103,10 @@ def withdraw_review(console_id: UUID, p: Principal = Depends(enrolled_owner)):
 
 @router.post('/consoles/{console_id}/publish')
 def owner_publish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
+    from app.services import stripe_readiness, owner_terms
+    stripe_token = stripe_readiness.prepare(p.user_id)
     with tx() as conn:
+        owner_terms.lock(conn)
         row = owned_console(conn, console_id, p.user_id, edit=True, allow_published=True)
         if row['owner_approved_at'] is None:
             raise conflict('not_approved', 'A equipe precisa validar o console e vincular o agente antes da publicação.')
@@ -1115,7 +1118,7 @@ def owner_publish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
         require_connection_tested(conn, console_id)
         net = one(conn, 'select network_download_mbps, network_upload_mbps, network_tested_at from consoles where id=%s', (console_id,))
         require_network_test(net)
-        return admin._publish_console(console_id, conn=conn, owner_view=True)
+        return admin._publish_console(console_id, conn=conn, owner_view=True, stripe_token=stripe_token)
 
 
 # Internet mínima do local do console. O vídeo do Remote Play sai do console (upload); o download pedido pela operação
