@@ -18,7 +18,7 @@ log = logging.getLogger('locaplay.notifications')
 SENDING_LEASE = timedelta(minutes=5)   # prazo da reserva 'sending' antes de a entrega voltar à fila
 
 # Eventos cujo e-mail é transacional essencial (não depende de preferência opcional).
-ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved', 'stripe_onboarding_code', 'stripe_account_status',
+ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved', 'stripe_onboarding_code', 'stripe_account_status', 'stripe_money_alert',
                    'payment_rejected', 'hold_expired', 'turn_soon_5', 'turn_ready', 'reservation_cancelled',
                    'refund_completed', 'needs_resolution', 'multiplayer_resolution', 'console_failure', 'schedule_changed', 'new_login',
                    'console_not_ready', 'staff_incident', 'owner_sale_completed', 'owner_interest', 'owner_enrolled', 'profile_adequacy_expired',
@@ -94,6 +94,11 @@ def _template(conn, code: str, channel: str) -> dict | None:
         return {'subject': 'Aviso sobre o seu cadastro de recebimento', 'body_text': 'Olá, {nome_usuario}! ' + body,
                 'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
                              '</p><p><a href="{link}">Ver o cadastro</a></p><p>Equipe Time de Fora</p></body></html>'}
+    if code == 'stripe_money_alert' and channel in ('email', 'in_app'):
+        body = 'Venda {codigo} (Stripe, ambiente de teste): {aviso}'
+        return {'subject': 'Atenção: transferência no Stripe', 'body_text': body,
+                'body_html': '<!doctype html><html lang="pt-BR"><body><p>' + body +
+                             '</p><p><a href="{link}">Ver repasses</a></p></body></html>'}
     if code in payout_templates and channel in ('email', 'in_app'):
         subject, body = payout_templates[code]
         return {'subject': subject, 'body_text': body, 'body_html': (

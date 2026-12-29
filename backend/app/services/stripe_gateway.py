@@ -270,7 +270,7 @@ def reconcile_in_background() -> threading.Thread | None:
     def run():
         try:
             for step in (reconcile_pending, reconcile_daily, stripe_accounts.sync_due, stripe_accounts.send_reminders,
-                         stripe_splits.record_due):
+                         stripe_splits.reconcile_sending, stripe_splits.record_due):
                 try:
                     step()
                 except Exception as exc:

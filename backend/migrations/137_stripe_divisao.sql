@@ -8,6 +8,7 @@ create table if not exists public.stripe_splits (
     owner_cents integer not null check (owner_cents >= 0),
     streamer_cents integer not null check (streamer_cents >= 0),
     platform_cents integer not null,   -- negativo = a venda não cobre as partes; fica retida
+    excess_cents integer not null default 0 check (excess_cents >= 0),   -- transferido a mais (estorno/revisão)
     owner_user_id uuid references public.users(id) on delete restrict,
     streamer_user_id uuid references public.users(id) on delete restrict,
     hold_reason text,
@@ -35,6 +36,9 @@ create table if not exists public.stripe_transfers (
 );
 create unique index if not exists stripe_transfers_owner_share_uq on public.stripe_transfers(payment_id) where owner_cents > 0;
 create unique index if not exists stripe_transfers_streamer_share_uq on public.stripe_transfers(payment_id) where streamer_cents > 0;
+
+create index if not exists stripe_transfers_payment_idx on public.stripe_transfers(payment_id);
+create index if not exists stripe_transfers_recipient_idx on public.stripe_transfers(recipient_user_id);
 
 alter table public.stripe_splits enable row level security;
 alter table public.stripe_transfers enable row level security;

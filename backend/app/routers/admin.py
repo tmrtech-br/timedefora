@@ -4424,11 +4424,18 @@ def stripe_splits_list(p: Principal = Depends(ADMIN)):
         return jsonable(stripe_splits.admin_listing(conn))
 
 
+class StripeTransferIn(BaseModel):
+    reason: str = Field(max_length=500)
+
+
 @router.post('/stripe-splits/{payment_id}/transfer')
-def stripe_splits_transfer(payment_id: uuid.UUID, p: Principal = Depends(SUPER)):
+def stripe_splits_transfer(payment_id: uuid.UUID, body: StripeTransferIn, p: Principal = Depends(SUPER)):
     """Cria as transferências de teste desta venda. Repetir nunca paga duas vezes."""
     security.rate_limit(f'stripe-transfer:{p.user_id}', 30, 600)
-    return {'results': stripe_splits.transfer(payment_id, p.user_id)}
+    reason = body.reason.strip()
+    if len(reason) < 5:
+        raise unprocessable('validation_error', 'Informe o motivo (ao menos 5 caracteres).')
+    return {'results': stripe_splits.transfer(payment_id, p.user_id, reason)}
 
 
 class StripeUnlinkIn(BaseModel):

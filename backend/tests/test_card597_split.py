@@ -44,6 +44,7 @@ class FakeConnect(FakeStripe):
             if key not in self.keys:
                 meta = {k[9:-1]: v for k, v in data.items() if k.startswith('metadata[')}
                 self.keys[key] = {'id': f'tr_{len(self.transfers) + 1}', 'amount': data['amount'], 'metadata': meta,
+                                  'currency': data['currency'], 'source_transaction': data['source_transaction'],
                                   'destination': data['destination'], 'transfer_group': data['transfer_group']}
                 self.transfers.append(self.keys[key])
             if self.fail == 'lost':   # o Stripe criou, a resposta se perdeu
@@ -109,8 +110,28 @@ def _sale(world, freeze, monkeypatch, fake, *, streamer_has_account=True):
     return SimpleNamespace(owner=owner, person=person, buyer=buyer, pid=row['id'], rid=rid, boss=boss)
 
 
-def _transfer(sale, boss=None):
-    return (boss or sale.boss).post(f'/admin/stripe-splits/{sale.pid}/transfer')
+def _transfer(sale, boss=None, reason='Repasse conferido pelo dono'):
+    return (boss or sale.boss).post(f'/admin/stripe-splits/{sale.pid}/transfer', json={'reason': reason})
+
+
+def _audit(action):
+    with tx() as conn:
+        return all_(conn, 'select reason, details from audit_logs where action=%s order by id', (action,))
+
+
+def _split(sale):
+    with tx() as conn:
+        return one(conn, 'select * from stripe_splits where payment_id=%s', (sale.pid,))
+
+
+def _refund(sale, fake, cents):
+    """Estorno concluído: registro, apurações recalculadas e a cobrança no Stripe falso."""
+    from app.services import owner_settlements
+    _sql('''insert into refunds(payment_id, reservation_id, amount_cents, status, reason)
+            values (%s,%s,%s,'completed','teste')''', sale.pid, sale.rid, cents)
+    with tx() as conn:
+        owner_settlements.refresh(conn, sale.rid)
+    fake.intents['pi_1']['latest_charge']['amount_refunded'] = cents
 
 
 def _rows(sale):
@@ -138,7 +159,9 @@ def test_divide_e_transfere_uma_vez_por_pessoa_ligado_a_cobranca(world, freeze, 
     assert len(connect.posts()) == 2
     listed = sale.boss.get('/admin/stripe-splits').json()
     assert listed[0]['platform_cents'] == 500 and {t['status'] for t in listed[0]['transfers']} == {'created'}
+    from app.services import owner_payouts
     with tx() as conn:   # venda do Stripe nunca vira repasse por Pix
+        owner_payouts.schedule_due(conn)
         assert not one(conn, '''select 1 from owner_payouts p join owner_settlements st on st.id=p.settlement_id''')
 
 
@@ -245,3 +268,72 @@ def test_worker_registra_a_divisao_antes_dos_7_dias(world, freeze, connect, monk
         listed = stripe_splits.admin_listing(conn)
     assert listed[0]['owner_cents'] == 300 and listed[0]['eligible'] is False and listed[0]['transfers'] == []
     assert connect.posts() == []
+
+
+def test_espera_24_horas_depois_do_fim_da_sessao(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    ended = LATER - timedelta(hours=1)          # venda com mais de 7 dias, sessão encerrada há pouco
+    _sql('update game_sessions set ended_at=%s where reservation_id=%s', ended, sale.rid)
+    freeze(ended + timedelta(hours=23, minutes=59))
+    r = _transfer(sale, admin_api('chefe_24a')[0])
+    assert r.status_code == 409 and '24 horas' in r.text and connect.posts() == []
+    freeze(ended + timedelta(hours=24))
+    assert _transfer(sale, admin_api('chefe_24b')[0]).status_code == 200 and len(connect.posts()) == 2
+
+
+def test_motivo_obrigatorio_e_auditado(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    assert _transfer(sale, reason='     ').status_code == 422 and connect.posts() == []
+    assert _transfer(sale, reason='Semana 1').status_code == 200
+    assert [a['reason'] for a in _audit('payment.stripe_transfer_created')] == ['Semana 1', 'Semana 1']
+
+
+def test_estorno_depois_de_transferir_marca_avisa_e_audita(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    _transfer(sale)
+    assert _split(sale)['excess_cents'] == 0
+    _refund(sale, connect, 900)
+    assert stripe_splits.record_due() == 1 and stripe_splits.record_due() == 1
+    assert _split(sale)['excess_cents'] == 400
+    assert [a['details']['excess_cents'] for a in _audit('payment.stripe_refund_after_transfer')] == [400]
+    with tx() as conn:
+        assert one(conn, "select 1 from notification_deliveries where event_code='stripe_money_alert'")
+
+
+def test_estorno_parcial_nunca_envia_mais_que_o_retido(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    streamer = _account(sale.person, connect, 'restricted')
+    _transfer(sale)                                     # dono recebe 300; streamer retido
+    _refund(sale, connect, 700)                         # a venda retém 200
+    connect.capability[streamer] = 'active'
+    r = _transfer(sale)
+    assert [c.data['amount'] for c in connect.posts()] == [300], r.text
+    assert _split(sale)['excess_cents'] >= 100
+
+
+def test_adocao_grava_o_valor_real_e_divergencia_nao_e_adotada(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    connect.fail = 'lost'
+    _transfer(sale)
+    assert len(_audit('payment.stripe_transfer_unknown')) == 2
+    connect.fail = None
+    next(t for t in connect.transfers if t['amount'] == 100)['amount'] = 90      # diferente do que mandamos
+    _refund(sale, connect, 450)
+    freeze(LATER + timedelta(minutes=6))
+    assert stripe_splits.reconcile_sending() == 1        # sem ninguém tocar no botão
+    assert stripe_splits.reconcile_sending() == 1
+    rows = {(r['owner_cents'], r['streamer_cents'], r['status']) for r in _rows(sale)}
+    assert rows == {(300, 0, 'created'), (0, 100, 'sending')}       # valor real, não o recalculado
+    assert len(_audit('payment.stripe_transfer_mismatch')) == 1 and len(_audit('payment.stripe_transfer_adopted')) == 1
+    assert _split(sale)['excess_cents'] > 0
+    r = _transfer(sale)
+    assert len(connect.posts()) == 2, r.text             # divergente nunca é reenviado

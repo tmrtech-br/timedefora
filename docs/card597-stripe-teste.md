@@ -81,8 +81,20 @@ recebe as duas partes numa transferência só. **Venda do Stripe nunca entra no 
 
 Neste pacote a transferência é **manual** (superadministrador, em Repasses a proprietários); o envio semanal é o
 pacote 4. Só transfere: venda aprovada há mais de 7 dias, apuração liberada, sem estorno ou contestação, pessoa na
-lista de teste e conta **Ativa** (relida na hora). Sem isso fica **retida** e pode ser enviada depois. Repetir não
+lista de teste, **24 horas depois do fim da sessão** e conta **Ativa** (relida na hora). O superadministrador
+informa o **motivo**, que vai para a auditoria. Sem isso fica **retida** e pode ser enviada depois. Repetir não
 paga duas vezes: há chave única por venda e parte, chave de idempotência e conferência no Stripe pelo grupo da venda.
+
+Proteções do dinheiro já enviado:
+
+- Estorno ou revisão depois da transferência: a venda mostra **"Estorno após transferência: R$ X a recuperar"**,
+  fica na auditoria e os superadministradores são avisados. A reversão é o pacote 5.
+- Parte pendente nunca ultrapassa o que a venda ainda retém (total menos estornos menos o já enviado).
+- Envio sem resposta: o worker confere no Stripe pelo grupo da venda e registra o valor real; se moeda, cobrança,
+  valor ou conta não baterem, não registra, não reenvia e avisa.
+- A tarifa do Stripe sai da parte da plataforma (o valor mostrado é antes da tarifa).
+- Exceção de teste: com o "repasse de teste" (card 584) ligado, fora de produção, a apuração ainda aparece no fluxo
+  manual de teste, sem dinheiro.
 
 Preparação: migração `137_stripe_divisao.sql`.
 
@@ -90,7 +102,7 @@ Preparação: migração `137_stripe_divisao.sql`.
 |---|---|---|
 | 1 | Com comprador, dono e streamer na lista, pagar pelo Stripe e jogar a sessão | Em até alguns minutos a venda aparece na tabela "Divisão por venda", como "Aguardando 7 dias" |
 | 2 | Conferir os valores | Proprietário e streamer iguais aos das apurações; plataforma = o resto |
-| 3 | Depois de 7 dias, com as contas ativas, tocar em **Transferir** | "Transferido"; no painel de teste do Stripe há uma transferência por pessoa |
+| 3 | Depois de 7 dias, com as contas ativas, tocar em **Transferir** e informar o motivo | "Transferido"; no painel de teste do Stripe há uma transferência por pessoa |
 | 4 | Tocar de novo (ou duas pessoas ao mesmo tempo) | Nada novo no Stripe |
 | 5 | Com conta não ativa | "Retido (conta ainda não está ativa)"; transferir depois de ativar |
 
@@ -108,6 +120,7 @@ Falta (próximos pacotes): envio semanal automático (4) e reversão quando há 
 
 ## Antes de qualquer chave live
 
+- Antes do pacote 4: webhook reconhecido pelo sufixo da URL e as 4 BAIXAS do parecer 856 A.
 - Tela de Parâmetros: o webhook é reconhecido pelo fim do endereço; comparar com o endereço público da API
   (`api_public_url`) para não aceitar o de outro ambiente.
 - Pacote 4: reler a conta no Stripe antes de transferir (conta encerrada ou com erro pode constar ativa).
