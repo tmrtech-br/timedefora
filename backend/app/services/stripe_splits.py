@@ -85,7 +85,7 @@ def _compute(conn, payment: dict) -> dict:
             'streamer_cents': streamer_cents, 'platform_cents': platform, 'excess_cents': excess,
             'owner_user_id': owner_rows[0]['owner_user_id'] if owner_rows else None,
             'streamer_user_id': streamer['user_id'] if streamer else None,
-            'hold_reason': holds[0] if holds else None}
+            'hold_reason': holds[0] if holds else None, 'holds': holds}
 
 
 def owner_parts(conn, reservation_id, include_paid: bool = True) -> list[dict]:
@@ -197,13 +197,21 @@ def alert_superadmins(conn, message: str, code: str, dedupe: str) -> None:
                              dedupe=f"stripe-alert:{dedupe}:{user['id']}", link='/admin/repasses')
 
 
+# Com estas retenções o valor devido ainda não é certo: nada é revertido sozinho.
+NO_REVERSAL = ('apuracao_retida', 'sem_apuracao', 'estorno_pendente', 'donos_diferentes')
+
+
 def _record(conn, payment: dict) -> dict:
     split = _compute(conn, payment)
+    holds = split.pop('holds')
     before = one(conn, 'select excess_cents from stripe_splits where payment_id=%s', (payment['id'],))
     if split['excess_cents'] > (before['excess_cents'] if before else 0):
         audit_event(conn, 'payment.stripe_refund_after_transfer', 'stripe_splits', payment['id'],
                     details={'excess_cents': split['excess_cents']})
-        _alert(conn, payment['id'], 'Há valor já transferido a mais, por estorno ou revisão. A reversão é automática.',
+        blocked = reversal_blocker(holds, _divergences(conn, payment['id']))
+        _alert(conn, payment['id'], 'Há valor já transferido a mais, por estorno ou revisão. ' +
+               (f'A reversão automática está bloqueada, confira em Repasses: {blocked}' if blocked
+                else 'A reversão é automática.'),
                f"excess:{payment['id']}:{split['excess_cents']}")
     columns = list(split)
     conn.execute(f'''insert into stripe_splits(payment_id, {', '.join(columns)}, updated_at)
@@ -211,6 +219,13 @@ def _record(conn, payment: dict) -> dict:
         on conflict (payment_id) do update set {', '.join(f'{c}=excluded.{c}' for c in columns)},
             updated_at=excluded.updated_at''', (payment['id'], *split.values(), timeutil.now()))
     return split
+
+
+def reversal_blocker(holds: list, divergences: list) -> str | None:
+    """Por que o excesso desta venda não é revertido sozinho (olha TODAS as retenções, não só a primeira)."""
+    if divergences:
+        return 'há transferência divergente no Stripe.'
+    return next((HOLDS[h] for h in holds if h in NO_REVERSAL), None)
 
 
 def _payment(conn, payment_id, lock: bool = False) -> dict:
@@ -411,6 +426,7 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
             blocked[user_id] = 'conta_nao_ativa'
     charge = _checked_charge(payment, split['refunded_cents']) if accounts else None
 
+    stripe_recovery.settle_debts([u for u in accounts if u])   # dívida já revertida no painel não é cobrada
     results, claimed = [], []
     now = timeutil.now()
     with tx(actor_id) as conn:

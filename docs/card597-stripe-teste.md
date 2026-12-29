@@ -142,10 +142,11 @@ Falta: reversão quando há estorno depois de transferido (pacote 5).
 ## Pacote 5: reversão, dívida e compensação
 
 Quando um estorno (ou revisão) deixa alguém com mais do que a venda permite, o sistema **reverte** o excesso no
-Stripe sozinho. Se o Stripe recusar (conta sem saldo), vira **dívida** de quem recebeu, abatida das próximas
-transferências; o resumo do lote informa o desconto. Parte que já tinha sido abatida de outra dívida também volta a
-ser dívida. Não há reversão automática com apuração em dúvida, donos diferentes, estorno em andamento ou divergência:
-essas seguem para revisão. Os superadministradores são avisados do excesso e de cada dívida.
+Stripe sozinho. Se o Stripe recusar o pedido (conta sem saldo), o que faltar vira **dívida** de quem recebeu, abatida
+das próximas transferências; o resumo do lote informa o desconto. Dívida revertida depois no painel do Stripe é
+baixada sozinha. Recusa por chave ou permissão não vira dívida: avisa e tenta de novo. Não há reversão automática com
+apuração em dúvida, donos diferentes, estorno em andamento ou divergência: o aviso aos superadministradores diz que a
+venda ficou para revisão.
 
 Preparação: migrações `137` a `140`, nesta ordem.
 

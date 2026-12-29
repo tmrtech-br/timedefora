@@ -13,8 +13,6 @@ from .stripe_provider import StripeProvider
 
 log = logging.getLogger(__name__)
 ROLES = ('owner', 'streamer')
-# Com estas retenções o valor devido ainda não é certo: nada é revertido sozinho.
-_UNSURE = {'apuracao_retida', 'sem_apuracao', 'estorno_pendente', 'donos_diferentes'}
 
 
 def _over(conn, payment: dict, split: dict) -> dict:
@@ -28,12 +26,68 @@ def _over(conn, payment: dict, split: dict) -> dict:
     return {role: max(0, sent[role] - due[role]) for role in ROLES}
 
 
+def _blocked(conn, payment: dict) -> bool:
+    holds = stripe_splits._compute(conn, payment)['holds']
+    return stripe_splits.reversal_blocker(holds, stripe_splits._divergences(conn, payment['id'])) is not None
+
+
+def _returned(conn, item: dict, cents: int) -> None:
+    """Marca `cents` desta recuperação como devolvidos à plataforma (o resto continua como está)."""
+    if cents >= item['owner_cents'] + item['streamer_cents']:
+        conn.execute("update stripe_recoveries set status='reversed', updated_at=%s where id=%s",
+                     (timeutil.now(), item['id']))
+        return
+    owner = min(item['owner_cents'], cents)
+    conn.execute('''update stripe_recoveries set owner_cents=owner_cents-%s, streamer_cents=streamer_cents-%s,
+            updated_at=%s where id=%s''', (owner, cents - owner, timeutil.now(), item['id']))
+    conn.execute('''insert into stripe_recoveries(payment_id, transfer_id, recipient_user_id, owner_cents,
+            streamer_cents, status) values (%s,%s,%s,%s,%s,'reversed')''',
+                 (item['payment_id'], item['transfer_id'], item['recipient_user_id'], owner, cents - owner))
+
+
+def _outside(client, item: dict) -> int:
+    """Quanto já voltou desta transferência sem estar registrado aqui (revertido no painel do Stripe)."""
+    total = int(client.request('GET', f"/transfers/{item['stripe_transfer_id']}").get('amount_reversed') or 0)
+    with tx() as conn:
+        known = one(conn, '''select coalesce(sum(owner_cents + streamer_cents), 0)::int c from stripe_recoveries
+                             where transfer_id=%s and status='reversed' ''', (item['transfer_id'],))['c']
+    return max(0, total - known)
+
+
+def settle_debts(user_ids: list) -> None:
+    """Baixa a dívida (ainda não abatida) que foi revertida depois no painel do Stripe."""
+    if not user_ids:
+        return
+    with tx() as conn:
+        debts = all_(conn, '''select r.id, r.transfer_id, t.stripe_transfer_id from stripe_recoveries r
+            join stripe_transfers t on t.id=r.transfer_id
+            where r.status='debt' and r.recipient_user_id = any(%s::uuid[]) and t.stripe_transfer_id is not null
+            order by r.updated_at limit 20''', ([str(u) for u in user_ids],))
+    for debt in debts:
+        outside = _outside(StripeProvider(), debt)
+        with tx() as conn:
+            conn.execute('update stripe_recoveries set updated_at=%s where id=%s', (timeutil.now(), debt['id']))
+            if not outside:
+                continue
+            item = one(conn, "select * from stripe_recoveries where id=%s and status='debt' for update", (debt['id'],))
+            if not item:
+                continue
+            taken = one(conn, '''select coalesce(sum(o.cents), 0)::int c from stripe_debt_offsets o
+                join stripe_transfers t on t.id=o.transfer_id
+                where o.recovery_id=%s and t.status in ('sending', 'created', 'offset')''', (item['id'],))['c']
+            back = min(outside, item['owner_cents'] + item['streamer_cents'] - taken)
+            if back > 0:
+                _returned(conn, item, back)
+                audit_event(conn, 'payment.stripe_debt_returned', 'stripe_recoveries', item['id'],
+                            details={'payment_id': str(item['payment_id']), 'amount_cents': back})
+
+
 def _plan(payment_id) -> list:
     """Sob a trava da venda, registra o que reverter (e o que já nasce dívida). Devolve as reversões a enviar."""
     with tx() as conn:
         payment = stripe_splits._payment(conn, payment_id, lock=True)
         split = stripe_splits._record(conn, payment)
-        if split['hold_reason'] in _UNSURE or stripe_splits._divergences(conn, payment_id):
+        if _blocked(conn, payment):
             return []
         if one(conn, "select 1 from stripe_recoveries where payment_id=%s and status='sending'", (payment_id,)):
             return []   # primeiro termina o que está em andamento
@@ -58,9 +112,10 @@ def _plan(payment_id) -> list:
                 if not sum(part.values()):
                     continue
                 item = one(conn, '''insert into stripe_recoveries(payment_id, transfer_id, recipient_user_id,
-                        owner_cents, streamer_cents, status, claimed_at) values (%s,%s,%s,%s,%s,%s,%s) returning id''',
+                        owner_cents, streamer_cents, status, claimed_at, created_at)
+                        values (%s,%s,%s,%s,%s,%s,%s,%s) returning id''',
                            (payment_id, row['id'], row['recipient_user_id'], part['owner'], part['streamer'], status,
-                            timeutil.now()))
+                            timeutil.now(), timeutil.now()))
                 if status == 'sending':
                     planned.append(item['id'])
                 else:
@@ -76,17 +131,21 @@ def _debt_notice(conn, payment_id, recovery_id, cents: int) -> None:
                                            'abatido das próximas transferências.', f'debt:{recovery_id}')
 
 
-def _finish(recovery_id, payment_id, status: str, reversal_id: str | None, cents: int) -> None:
+def _finish(recovery_id, payment_id, reversal_id: str | None, cents: int, returned: int) -> None:
+    """Encerra um pedido: `returned` voltou à plataforma; o que faltar de `cents` vira dívida."""
     with tx() as conn:
         payment = stripe_splits._payment(conn, payment_id, lock=True)
-        if not one(conn, '''update stripe_recoveries set status=%s, updated_at=%s
-                            where id=%s and status='sending' returning id''', (status, timeutil.now(), recovery_id)):
+        item = one(conn, "select * from stripe_recoveries where id=%s and status='sending' for update", (recovery_id,))
+        if not item:
             return
-        if status == 'debt':
-            _debt_notice(conn, payment_id, recovery_id, cents)
-        else:
+        if returned > 0:
+            _returned(conn, item, returned)
             audit_event(conn, 'payment.stripe_reversal_created', 'stripe_recoveries', recovery_id,
-                        details={'payment_id': str(payment_id), 'reversal_id': reversal_id, 'amount_cents': cents})
+                        details={'payment_id': str(payment_id), 'reversal_id': reversal_id, 'amount_cents': returned})
+        if returned < cents:
+            conn.execute("update stripe_recoveries set status='debt', updated_at=%s where id=%s",
+                         (timeutil.now(), recovery_id))
+            _debt_notice(conn, payment_id, recovery_id, cents - returned)
         stripe_splits._record(conn, payment)
 
 
@@ -98,29 +157,42 @@ def _reverse(recovery_id) -> None:
                    (recovery_id,))
         if not item:
             return
-        done = one(conn, '''select coalesce(sum(owner_cents + streamer_cents), 0)::int c from stripe_recoveries
-                            where transfer_id=%s and status='reversed' ''', (item['transfer_id'],))['c']
         conn.execute('update stripe_recoveries set claimed_at=%s where id=%s', (timeutil.now(), recovery_id))
     client, path = StripeProvider(), f"/transfers/{item['stripe_transfer_id']}"
     cents = item['owner_cents'] + item['streamer_cents']
     listed = client.request('GET', f'{path}/reversals', params={'limit': 100}).get('data') or []
     mine = next((r for r in listed if (r.get('metadata') or {}).get('recovery_id') == str(recovery_id)), None)
     if mine:   # o pedido anterior chegou; a resposta é que se perdeu
-        return _finish(recovery_id, item['payment_id'], 'reversed', mine['id'], cents)
+        return _finish(recovery_id, item['payment_id'], mine['id'], cents, cents)
+    with tx() as conn:   # a situação da venda pode ter mudado desde o planejamento
+        payment = stripe_splits._payment(conn, item['payment_id'], lock=True)
+        if _blocked(conn, payment):   # nada chegou ao Stripe: o excesso volta a aparecer para revisão
+            conn.execute("delete from stripe_recoveries where id=%s and status='sending'", (recovery_id,))
+            stripe_splits._record(conn, payment)
+            return
     # Revertido por fora (painel do Stripe) conta: pede só o que falta.
-    outside = max(0, int(client.request('GET', path).get('amount_reversed') or 0) - done)
-    ask = cents - min(cents, outside)
-    if not ask:
-        return _finish(recovery_id, item['payment_id'], 'reversed', None, cents)
+    before = min(cents, _outside(client, item))
+    if before == cents:
+        return _finish(recovery_id, item['payment_id'], None, cents, cents)
+    # O Stripe guarda também o erro 500 sob a chave: depois de uma hora sem nada lá, usa outra.
+    attempt = int((timeutil.now() - item['created_at']) / stripe_splits.NEW_KEY_AFTER)
     try:
         created = client.request('POST', f'{path}/reversals', data={
-            'amount': ask, 'metadata[recovery_id]': str(recovery_id), 'metadata[payment_id]': str(item['payment_id'])},
-            idempotency_key=f"tdf-reversal:{recovery_id}:{item['attempts']}:{ask}")
+            'amount': cents - before, 'metadata[recovery_id]': str(recovery_id),
+            'metadata[payment_id]': str(item['payment_id'])},
+            idempotency_key=f"tdf-reversal:{recovery_id}:{max(0, attempt)}:{cents - before}")
     except AppError as exc:
-        if exc.code != 'stripe_error':
-            return None   # sem resposta: fica "revertendo" e é conferida depois
-        return _finish(recovery_id, item['payment_id'], 'debt', None, cents)
-    _finish(recovery_id, item['payment_id'], 'reversed', created['id'], cents)
+        status = (exc.extra or {}).get('http')
+        if exc.code == 'stripe_error' and status == 400:   # recusa do pedido (sem saldo): o que faltar é dívida
+            return _finish(recovery_id, item['payment_id'], None, cents, min(cents, _outside(client, item)))
+        with tx() as conn:   # sem resposta, ou chave/permissão: não vira dívida; é conferida depois
+            audit_event(conn, 'payment.stripe_reversal_unknown', 'stripe_recoveries', recovery_id,
+                        details={'payment_id': str(item['payment_id']), 'amount_cents': cents, 'http': status})
+            if exc.code == 'stripe_error':
+                stripe_splits._alert(conn, item['payment_id'], f'O Stripe recusou a reversão (HTTP {status}). '
+                                     'Confira a chave e as permissões.', f'reversal:{recovery_id}')
+        return None
+    _finish(recovery_id, item['payment_id'], created['id'], cents, cents)
 
 
 def recover(payment_id) -> None:
@@ -137,6 +209,13 @@ def run_due(limit: int = 20) -> int:
     """Worker: recupera o excesso das vendas marcadas e retoma reversões sem resposta."""
     if not stripe_provider.configured():
         return 0
+    with tx() as conn:
+        debtors = [r['recipient_user_id'] for r in all_(conn, '''select distinct recipient_user_id
+                from stripe_recoveries where status='debt' and recipient_user_id is not null''')]
+    try:
+        settle_debts(debtors)
+    except Exception as exc:
+        log.warning('Conferência de dívida Stripe falhou: %s', getattr(exc, 'code', type(exc).__name__))
     with tx() as conn:
         rows = all_(conn, '''select s.payment_id from stripe_splits s where s.excess_cents > 0
                 or exists (select 1 from stripe_recoveries r where r.payment_id=s.payment_id and r.status='sending')

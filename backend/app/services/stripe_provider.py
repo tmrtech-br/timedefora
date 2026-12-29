@@ -93,7 +93,8 @@ class StripeProvider:
             return None
         if response.status_code >= 300:
             code = 'stripe_unreachable' if response.status_code >= 500 or response.status_code in (408, 409, 429) else 'stripe_error'
-            raise AppError(502, code, f'O Stripe recusou a operação (HTTP {response.status_code}).')
+            raise AppError(502, code, f'O Stripe recusou a operação (HTTP {response.status_code}).',
+                           {'http': response.status_code})
         try:
             body = response.json()
         except ValueError:

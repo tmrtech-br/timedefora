@@ -143,7 +143,7 @@ function StripeAccountsSection() {
   </section>;
 }
 
-type StripeSplit = { payment_id: string; reservation_code: string; total_cents: number; refunded_cents: number; owner_cents: number; streamer_cents: number; platform_cents: number; excess_cents: number; divergences: { transfer_id: string; amount_cents: number }[]; recoveries?: { status: string; amount_cents: number; open_cents: number }[]; owners?: { username: string; cents: number }[]; owner_username: string | null; streamer_username: string | null; hold: string | null; eligible: boolean; transfers: { status: string; amount_cents: number; reason: string | null }[] };
+type StripeSplit = { payment_id: string; reservation_code: string; total_cents: number; refunded_cents: number; owner_cents: number; streamer_cents: number; platform_cents: number; excess_cents: number; divergences: { transfer_id: string; amount_cents: number }[]; recoveries?: { status: string; amount_cents: number; open_cents: number }[]; owners?: { username: string; cents: number }[]; owner_username: string | null; streamer_username: string | null; hold: string | null; eligible: boolean; transfers: { offset_cents?: number;  status: string; amount_cents: number; reason: string | null }[] };
 const TRANSFER_STATUS: Record<string, string> = { offset: 'Abatido de dívida', created: 'Transferido', held: 'Retido', sending: 'Enviando', failed: 'Recusado' };
 
 /** Card 597 (pacote 3): divisão por venda do Stripe de teste. Só aparece quando há venda. */
@@ -175,7 +175,7 @@ function StripeSplitsSection() {
     ...(s.recoveries ?? []).map((r) => r.status === 'debt' ? `Dívida ${money(r.amount_cents)} (falta abater ${money(r.open_cents)})` : `${r.status === 'reversed' ? 'Revertido' : 'Revertendo'} ${money(r.amount_cents)}`),
     ...(s.divergences ?? []).map((d) => `Divergência no Stripe: ${money(d.amount_cents)} (${d.transfer_id})`),
     s.excess_cents ? `Estorno após transferência: ${money(s.excess_cents)} a recuperar` : null,
-    ...s.transfers.map((t) => `${TRANSFER_STATUS[t.status] ?? t.status} ${money(t.amount_cents)}${t.reason ? ` (${t.reason})` : ''}`),
+    ...s.transfers.map((t) => `${TRANSFER_STATUS[t.status] ?? t.status} ${money(t.status === 'offset' ? t.offset_cents ?? 0 : t.amount_cents)}${t.status !== 'offset' && t.offset_cents ? ` (mais ${money(t.offset_cents)} abatido de dívida)` : ''}${t.reason ? ` (${t.reason})` : ''}`),
     s.hold,
   ].filter(Boolean).join(' · ') || (s.eligible ? 'Pronta para transferir' : 'Aguardando 7 dias');
   return <section className="card stack">

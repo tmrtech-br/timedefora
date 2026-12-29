@@ -31,8 +31,9 @@ class FakeReversals(FakeConnect):
             if method == 'GET':
                 return self._ok({'data': list(done)})
             self.calls.append(SimpleNamespace(method=method, path=path, data=data, params={}, headers=headers))
-            if self.reverse_fail == 'refused':
-                return SimpleNamespace(status_code=400, json=lambda: {})
+            if self.reverse_fail in ('refused', 'forbidden'):
+                status = 400 if self.reverse_fail == 'refused' else 403
+                return SimpleNamespace(status_code=status, json=lambda: {})
             if self.reverse_fail == 'down':
                 return SimpleNamespace(status_code=500, json=lambda: {})
             done.append({'id': f'trr_{len(done) + 1}', 'amount': data['amount'],
@@ -185,3 +186,110 @@ def test_nao_reverte_sozinho(world, freeze, connect, monkeypatch, caso):
                 values ('tr_x', %s, 'owner', 1)""", sale.pid)
     stripe_recovery.recover(sale.pid)
     assert connect.reversed_posts() == [] and _recoveries() == []
+
+
+def _panel(connect, transfer_id, amount):
+    connect.reversals.setdefault(transfer_id, []).append({'id': f'trr_painel_{amount}', 'amount': amount,
+                                                          'metadata': {}})
+
+
+def _owner_transfer(connect):
+    return next(t for t in connect.transfers if t['amount'] == 300)['id']
+
+
+def _sum(status):
+    return sum(r['owner_cents'] + r['streamer_cents'] for r in _recoveries() if r['status'] == status)
+
+
+def test_recusa_apos_reversao_parcial_no_painel_so_deve_o_que_falta(world, freeze, connect, monkeypatch):
+    sale = _paid(world, freeze, connect, monkeypatch)
+    _panel(connect, _owner_transfer(connect), 200)
+    _refund(sale, connect, 900)
+    connect.reverse_fail = 'refused'
+    stripe_recovery.recover(sale.pid)
+    assert sorted(connect.reversed_posts()) == [100, 100]        # só o que faltava do proprietário, e o streamer
+    assert _sum('reversed') == 200 and _sum('debt') == 200       # 100 do proprietário + 100 do streamer
+
+
+def test_divida_revertida_depois_no_painel_e_baixada(world, freeze, connect, monkeypatch):
+    sale = _paid(world, freeze, connect, monkeypatch)
+    _refund(sale, connect, 900)
+    connect.reverse_fail = 'refused'
+    stripe_recovery.recover(sale.pid)
+    assert _sum('debt') == 400
+    _panel(connect, _owner_transfer(connect), 300)
+    stripe_recovery.run_due()
+    assert _sum('debt') == 100 and _sum('reversed') == 300 and _split(sale)['excess_cents'] == 0
+    assert len(_audit('payment.stripe_debt_returned')) == 1
+    stripe_recovery.run_due()
+    assert _sum('debt') == 100                                   # não baixa duas vezes
+
+
+@pytest.mark.parametrize('falha', ['down', 'forbidden'])
+def test_falha_que_nao_e_saldo_nao_vira_divida(world, freeze, connect, monkeypatch, falha):
+    sale = _paid(world, freeze, connect, monkeypatch)
+    _refund(sale, connect, 900)
+    connect.reverse_fail = falha
+    stripe_recovery.recover(sale.pid)
+    assert {r['status'] for r in _recoveries()} == {'sending'}
+    assert len(_audit('payment.stripe_reversal_unknown')) == 2
+    first = [c.headers['Idempotency-Key'] for c in connect.calls if c.path.endswith('/reversals')]
+    connect.reverse_fail = None
+    freeze(LATER + timedelta(minutes=70))
+    stripe_recovery.recover(sale.pid)
+    keys = [c.headers['Idempotency-Key'] for c in connect.calls if c.path.endswith('/reversals')]
+    assert {r['status'] for r in _recoveries()} == {'reversed'} and not set(keys[2:]) & set(first)
+
+
+def _hold(caso, sale):
+    if caso == 'estorno_pendente':
+        _sql("""insert into refunds(payment_id, reservation_id, amount_cents, status, reason)
+                values (%s,%s,1,'processing','teste')""", sale.pid, sale.rid)
+    if caso == 'ja_pago_com_estorno_pendente':
+        _sql("update owner_settlements set status='paid' where reservation_id=%s", sale.rid)
+        _hold('estorno_pendente', sale)
+    if caso == 'apuracao_retida':
+        _sql("update owner_settlements set status='held' where reservation_id=%s", sale.rid)
+    if caso == 'sem_apuracao':
+        _sql('delete from streamer_commissions where reservation_id=%s', sale.rid)
+    if caso == 'divergencia':
+        _sql("""insert into stripe_divergences(transfer_id, payment_id, roles, amount_cents)
+                values ('tr_x', %s, 'owner', 1)""", sale.pid)
+
+
+CASOS = ['estorno_pendente', 'ja_pago_com_estorno_pendente', 'sem_apuracao']
+
+
+@pytest.mark.parametrize('caso', CASOS)
+def test_estados_em_duvida_nao_revertem(world, freeze, connect, monkeypatch, caso):
+    sale = _paid(world, freeze, connect, monkeypatch)
+    _refund(sale, connect, 900)
+    _hold(caso, sale)
+    stripe_recovery.recover(sale.pid)
+    assert connect.reversed_posts() == [] and _recoveries() == []
+
+
+@pytest.mark.parametrize('caso', ['apuracao_retida', 'estorno_pendente', 'divergencia'])
+def test_reversao_pendente_nao_e_reenviada_se_a_venda_entrou_em_duvida(world, freeze, connect, monkeypatch, caso):
+    sale = _paid(world, freeze, connect, monkeypatch)
+    _refund(sale, connect, 900)
+    connect.reverse_fail = 'down'
+    stripe_recovery.recover(sale.pid)
+    _hold(caso, sale)
+    connect.reverse_fail = None
+    before = len(connect.reversed_posts())
+    freeze(LATER + timedelta(minutes=6))
+    stripe_recovery.recover(sale.pid)
+    assert len(connect.reversed_posts()) == before and _recoveries() == []
+    assert _split(sale)['excess_cents'] > 0                      # volta a aparecer para revisão
+
+
+def test_aviso_diz_quando_a_reversao_esta_bloqueada(world, freeze, connect, monkeypatch):
+    sale = _paid(world, freeze, connect, monkeypatch)
+    _refund(sale, connect, 900)
+    _hold('divergencia', sale)
+    stripe_splits.record_due()
+    with tx() as conn:
+        body = one(conn, """select payload->>'aviso' a from notification_deliveries
+                             where event_code='stripe_money_alert' and channel='email' """)['a']
+    assert 'bloqueada' in body and 'divergente' in body and 'automática.' not in body.split('bloqueada')[1]
