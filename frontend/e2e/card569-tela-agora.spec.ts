@@ -89,15 +89,12 @@ for (const vp of VIEWPORTS) {
     await laranjaScroll.focus();
     await expect(laranjaScroll).toBeFocused();
     await page.keyboard.press('PageDown');
-    const kbScrollTop = await laranjaScroll.evaluate((el) => {
-      const top = el.scrollTop;
-      el.scrollTop = 0;
-      return top;
-    });
-    expect(kbScrollTop).toBeGreaterThan(0);
+    await expect.poll(() => laranjaScroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await laranjaScroll.evaluate((el) => { el.scrollTo({ top: 0, behavior: 'instant' }); });
 
     const scrollInfo = await laranja.getByTestId('card-scroll').evaluate((el) => {
       const style = getComputedStyle(el);
+      el.scrollTo({ top: 0, behavior: 'instant' });
       const before = el.scrollTop;
       el.scrollTop = 120;
       const after = el.scrollTop;
@@ -164,6 +161,9 @@ for (const vp of VIEWPORTS) {
     for (const text of ['Falha em aberto', 'Como resolver', 'TDF-DEMO1', 'ainda não confirmada pelo agente', 'O que o sistema já tentou', 'em aberto']) {
       await expect(laranja).toContainText(text);
     }
+    const openAlert = laranja.getByText(/Falha em aberto/);
+    await expect(openAlert).toBeVisible();
+    expect(await openAlert.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe('nowrap');
     await expect(azul).not.toContainText('Falha em aberto');
 
     expect(await noSideScroll(page)).toBeLessThanOrEqual(0);

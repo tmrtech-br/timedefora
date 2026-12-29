@@ -27,6 +27,7 @@ test('PR 854 residual (BAIXAS seguras): sinal de falha em aberto no topo e esmae
 
   assert.match(tsx, /card\.failure\?\.open\s*&&\s*<span[^>]*styles\.openAlert[^>]*>.*Falha em aberto<\/span>/);
   assert.match(css, /\.openAlert\s*\{[^}]*color:\s*var\(--red\)/);
+  assert.match(css, /\.openAlert\s*\{[^}]*white-space:\s*nowrap/);
 
   assert.match(tsx, /<span[^>]*styles\.scrollFade[^>]*aria-hidden="true"/);
   assert.match(css, /\.scrollFade\s*\{[^}]*position:\s*sticky[^}]*pointer-events:\s*none/s);
