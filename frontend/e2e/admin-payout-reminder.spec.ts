@@ -66,20 +66,30 @@ test('cabe e tem alvos de 44 px em 390, 844x390, 820 e 1440', async ({ page }) =
   }
 });
 
-test('verde: Fechar vale para a sessão; vermelho aparece e o painel segue usável', async ({ page }) => {
-  const state = { level: 'due' as 'due' | 'urgent', calls: 0 };
-  await open(page, state);
-  await popup(page).getByRole('button', { name: 'Fechar' }).click();
-  await expect(popup(page)).toHaveCount(0);
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflow)).not.toBe('hidden');
-  const before = state.calls;
-  await page.reload();
-  await expect.poll(() => state.calls).toBeGreaterThan(before);
-  await expect(popup(page)).toHaveCount(0);
-  state.level = 'urgent';
-  await page.goto('/admin/aprovacoes');
-  await expect(popup(page)).toContainText('Repasse próximo do limite');
-});
+// Sair do painel e voltar pelos links do site (sem recarregar a página).
+async function leaveAndReturn(page: Page) {
+  await page.getByRole('link', { name: 'Perfil', exact: true }).first().click();
+  await expect(page).toHaveURL(/\/perfil$/);
+  await page.getByRole('link', { name: 'Painel administrativo' }).first().click();
+  await expect(page).toHaveURL(/\/admin$/);
+}
+
+for (const [level, name] of [['due', 'verde'], ['urgent', 'vermelho']] as const) {
+  test(`${name}: fechado fica fechado no painel e reaparece ao sair e voltar ou recarregar`, async ({ page }) => {
+    await open(page, { level, calls: 0 }, '/admin');
+    await popup(page).getByRole('button', { name: 'Fechar' }).click();
+    await expect(popup(page)).toHaveCount(0);
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflow)).not.toBe('hidden');
+    await page.getByRole('navigation', { name: 'Seções do painel' }).getByRole('link', { name: 'Agora' }).click();
+    await expect(page).toHaveURL(/\/admin\/agora$/);
+    await expect(popup(page)).toHaveCount(0);
+    await leaveAndReturn(page);
+    await expect(popup(page)).toBeVisible();
+    await popup(page).getByRole('button', { name: 'Fechar' }).click();
+    await page.reload();
+    await expect(popup(page)).toBeVisible();
+  });
+}
 
 test('vermelho: sem checkbox; fechado não volta ao navegar no painel, mas volta a cada entrada', async ({ page }) => {
   const state = { level: 'urgent' as const, calls: 0 };
@@ -125,6 +135,8 @@ test('"Não mostrar mais hoje" (verde): some no dia; o vermelho aparece; amanhã
   await expect(popup(page)).toHaveCount(0);
   await expect(page.getByText('Aviso verde de repasse silenciado até amanhã. O vermelho continua aparecendo.')).toBeVisible();
   await reloadQuiet();
+  await leaveAndReturn(page);
+  await expect(popup(page)).toHaveCount(0);
 
   state.level = 'urgent';   // no mesmo dia: o vermelho não é silenciado
   await page.reload();
@@ -184,7 +196,7 @@ test('aviso de incidente coberto pelo popup não some: conta os 5 s só depois d
   await expect(alert).toHaveCount(0, { timeout: 8000 });
 });
 
-test('o Fechar do verde vale só para quem fechou, mesmo na mesma aba', async ({ page }) => {
+test('o Fechar do verde de um usuário não esconde o popup de outro', async ({ page }) => {
   const state = { level: 'due' as const, calls: 0 };
   const user = session(['superadmin']);
   await open(page, state, '/admin', user);
