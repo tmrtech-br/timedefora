@@ -115,6 +115,9 @@ def _second_owner(world, freeze, sale, monkeypatch):
     _sql("""insert into owner_settlements(session_id, reservation_id, owner_user_id, base_cents, owner_share_bps,
               owner_cents, status) select id, reservation_id, %s, 900, 3000, 270, 'eligible'
               from game_sessions where reservation_id=%s""", other['id'], rid)
+    _sql('''insert into consoles select (jsonb_populate_record(null::consoles, to_jsonb(c) || jsonb_build_object(
+              'id', gen_random_uuid(), 'code', 'C-DONO2', 'is_published', false, 'owner_user_id', %s::text))).*
+              from consoles c where c.owner_user_id=%s''', other['id'], sale.owner['id'])
     freeze(LATER)
     return other
 
