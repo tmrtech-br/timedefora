@@ -115,6 +115,7 @@ function renderSidebar({ me = null, loading = false, collapsed = false } = {}) {
     '@/lib/auth': { useAuth: () => ({ me, loading, logout: async () => {} }), isStaff: () => false },
     '@/lib/features': { useFeatures: () => ({ controls_menu_enabled: true }) },
     '@/lib/touch-prefs': { useTouchDevice: () => false },
+    '@/lib/useStreamerAccess': { useStreamerAccess: () => ({ linked: null, data: null, error: null, loading: false, reload: async () => {} }) },
     '@/components/Toaster': { __esModule: true, default: ({ children }) => children },
     '@/components/LogoIcon': { __esModule: true, default: () => null },
     '@/components/TestModeNotice': { __esModule: true, default: () => null },
