@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installMockApi } from './fixtures/mockApi';
 
 const CAPTURES_DIR = process.env.CARD597_CAPTURES_DIR || 'test-results';
@@ -115,6 +115,17 @@ async function open(page: Page, state: State, targetPath = '/recebimentos', sess
   await page.goto(targetPath);
 }
 
+/** A ação fica a no máximo um espaço do último bloco e encosta no fim do cartão (só o respiro interno). */
+async function expectActionFollowsContent(card: Locator, action: Locator, lastBlockText: string) {
+  const [outer, button, block] = [
+    (await card.boundingBox())!,
+    (await action.boundingBox())!,
+    (await card.getByText(lastBlockText).locator('xpath=ancestor-or-self::div[1]').boundingBox())!,
+  ];
+  expect(button.y - (block.y + block.height)).toBeLessThan(16);
+  expect(outer.y + outer.height - (button.y + button.height)).toBeLessThan(32);
+}
+
 test('Portal do proprietário > Configurações bancárias: duas colunas no desktop e empilhado no celular', async ({ page }) => {
   const state: State = { enabled: true, status: 'pending', links: 0, synced: [] };
   await open(page, state, '/proprietario#recebimento');
@@ -127,21 +138,18 @@ test('Portal do proprietário > Configurações bancárias: duas colunas no desk
   await expect(stripeCard.getByText('Requisitos do cadastro no Stripe')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Meus repasses' })).toContainText('Nenhum repasse ainda.');
 
-  // Desktop largo, Pix fechado: duas colunas de mesma altura, com as ações na mesma linha.
+  // Desktop largo, Pix fechado: duas colunas; cada ação vem logo após o conteúdo, sem vazio no cartão.
   await page.setViewportSize({ width: 1440, height: 900 });
   const box = async (l: typeof pixCard) => (await l.boundingBox())!;
   const [pix, stripe] = [await box(pixCard), await box(stripeCard)];
   expect(stripe.x).toBeGreaterThan(pix.x + pix.width);
   expect(Math.abs(pix.y - stripe.y)).toBeLessThan(1);
-  expect(Math.abs(pix.height - stripe.height)).toBeLessThan(1);
-  const toggle = await box(page.getByRole('button', { name: 'Alterar chave Pix' }));
-  const start = await box(page.getByRole('button', { name: 'Completar cadastro no Stripe' }));
-  expect(Math.abs(toggle.y - start.y)).toBeLessThan(2);
+  const toggle = page.getByRole('button', { name: 'Alterar chave Pix' });
+  const start = page.getByRole('button', { name: 'Completar cadastro no Stripe' });
+  await expectActionFollowsContent(pixCard, toggle, 'nunca substitui o Pix');
+  await expectActionFollowsContent(stripeCard, start, 'Requisitos do cadastro no Stripe');
 
-  // Regras lado a lado, começando na mesma linha; o Stripe deixa claro que o Pix segue obrigatório.
-  const pixRules = await box(pixCard.getByRole('list', { name: 'Regra de repasse' }));
-  const stripeRules = await box(stripeCard.getByRole('list', { name: 'Regra de repasse pelo Stripe' }));
-  expect(Math.abs(pixRules.y - stripeRules.y)).toBeLessThan(1);
+  // O Stripe deixa claro que o Pix segue obrigatório.
   await expect(stripeCard).toContainText('a chave Pix continua obrigatória');
   await expect(stripeCard).toContainText('nenhuma transferência de dinheiro real');
   await expect(pixCard).toContainText('nunca substitui o Pix');
@@ -151,6 +159,10 @@ test('Portal do proprietário > Configurações bancárias: duas colunas no desk
   const [openPix, below] = [await box(pixCard), await box(stripeCard)];
   expect(below.y).toBeGreaterThan(openPix.y + openPix.height - 1);
   expect(Math.abs(openPix.width - below.width)).toBeLessThan(1);
+  // Aberto, "Fechar edição" fica logo abaixo do formulário, não no fundo do cartão.
+  const save = await box(page.getByRole('button', { name: 'Salvar chave Pix' }));
+  const close = await box(page.getByRole('button', { name: 'Fechar edição' }));
+  expect(close.y - (save.y + save.height)).toBeLessThan(24);
   await page.getByRole('button', { name: 'Fechar edição' }).click();
 
   // Tablet e celular empilham: Pix, depois Stripe.

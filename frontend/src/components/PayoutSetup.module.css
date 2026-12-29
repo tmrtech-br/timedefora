@@ -53,7 +53,6 @@
 }
 
 .footer {
-  margin-top: auto;
   display: grid;
   gap: 12px;
   min-width: 0;
@@ -65,49 +64,48 @@
   display: none;
 }
 
-/* Lado a lado só em tela larga: os dois cartões dividem as mesmas cinco linhas
-   (cabeçalho, introdução, regras, requisitos, ações), então tudo começa e termina junto. */
+/* Só o cartão Pix aberto em tela larga usa estes dois grupos como colunas. */
+.info,
+.side {
+  display: contents;
+}
+
+/* Lado a lado só em tela larga. Cada cartão tem a altura do próprio conteúdo: esticar o mais
+   curto deixaria um vazio dentro dele e afastaria o botão do texto. */
 @media (min-width: 1280px) {
   .columns[data-two] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: repeat(5, auto);
-    row-gap: 12px;
+    align-items: start;
   }
 
   .columns[data-two] > .card {
-    display: grid;
-    grid-row: span 5;
-    grid-template-rows: subgrid;
     margin: 0;
   }
 
-  .columns[data-two] .footer {
-    align-self: end;
-  }
-
-  /* Pix aberto ocupa a linha: regras à esquerda, formulário à direita. */
-  .columns:not([data-two]) .card[data-open] {
+  /* Pix aberto ocupa a linha: regras à esquerda, formulário e ação à direita. */
+  .card[data-open] {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-flow: row dense;
     column-gap: 16px;
     align-content: start;
   }
 
   .card[data-open] > .cardHeader,
-  .card[data-open] > .intro,
-  .card[data-open] > .footer {
+  .card[data-open] > .intro {
     grid-column: 1 / -1;
   }
 
-  .card[data-open] > .rules,
-  .card[data-open] > .extra {
-    grid-column: 1;
+  .card[data-open] > .info,
+  .card[data-open] > .side {
+    display: grid;
+    gap: 12px;
+    align-content: start;
+    min-width: 0;
   }
 
-  .card[data-open] > .pixForm {
-    grid-column: 2;
-    grid-row: 3 / span 2;
+  /* Na coluna do formulário, a ação alinha com o botão de salvar. */
+  .card[data-open] .actionsCentered {
+    justify-content: flex-start;
   }
 }
 

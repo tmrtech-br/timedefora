@@ -504,6 +504,7 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
                   : <span className="muted">Os repasses são feitos para a chave Pix cadastrada em seu nome.</span>}
               </p>
 
+              <div className={styles.info}>
               <div className={styles.rules}>
                 {destinationApi.error && (
                   <BlockError what="a chave Pix" error={destinationApi.error} onRetry={() => void destinationApi.reload()} />
@@ -528,7 +529,9 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
                   </div>
                 )}
               </div>
+              </div>
 
+              <div className={styles.side}>
               {showPixForm && !pixError && (
                 <fieldset disabled={readOnly} className={`owner-readonly-fieldset ${styles.pixForm}`}>
                   <PayoutForm
@@ -550,6 +553,7 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
                     </button>
                   </div>
                 )}
+              </div>
               </div>
             </section>
           )}
