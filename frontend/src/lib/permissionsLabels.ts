@@ -72,6 +72,8 @@ const LABELS: Record<string, string> = {
   'GET /admin/coupons/{cid}/console-check': 'Testar cupom em console',
   'GET /admin/streamers/{sid}/console-check': 'Testar streamer em console',
   'GET /admin/payout-reminder': 'Ver aviso de repasse a efetuar',
+  'GET /admin/stripe-accounts': 'Ver cadastro Stripe de quem recebe',
+  'POST /admin/stripe-accounts/{user_id}/unlink': 'Desvincular cadastro Stripe',
   'GET /admin/settings/stripe-status': 'Ver configuração do Stripe de teste',
   'GET /admin/ai/config': 'Consultar configuração do assistente de IA',
   'PUT /admin/ai/config': 'Alterar configuração do assistente de IA',

@@ -13,6 +13,7 @@ import OwnerDashboard from '@/components/owner/OwnerDashboard';
 import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
 import { PayoutForm } from '@/components/owner/PayoutForm';
+import StripeOnboarding from '@/components/StripeOnboarding';
 import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
 
@@ -103,6 +104,7 @@ function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
   const sla = features?.owner_payout_sla_text || 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe';
   const formatShare = (bps?: number) => bps == null ? '—' : `${(bps / 100).toLocaleString('pt-BR')}%`;
   return <section className="stack" id="recebimento">
+    {!readOnly && <StripeOnboarding compact />}
     <div className="card stack">
       <h2 style={{ margin: 0 }}>Onde receber</h2>
       <ul className="small muted owner-payout-rules" aria-label="Regra de repasse">

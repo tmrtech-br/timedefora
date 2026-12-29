@@ -36,7 +36,7 @@ from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog, diagnostics
 from ..services import catalog as catalog_service
-from ..services import payment_config, stripe_provider, auth as auth_service
+from ..services import payment_config, stripe_accounts, stripe_provider, auth as auth_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -4408,6 +4408,28 @@ def reject_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = Dep
 
 
 # ================================================================== repasses aos proprietários
+@router.get('/stripe-accounts')
+def stripe_accounts_status(p: Principal = Depends(ADMIN)):
+    """Card 597 (pacote 2): situação do cadastro de quem recebe (modo teste). Sem e-mail nem documento."""
+    _require_money(p)
+    with tx() as conn:
+        return jsonable(stripe_accounts.admin_listing(conn))
+
+
+class StripeUnlinkIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.post('/stripe-accounts/{user_id}/unlink')
+def stripe_account_unlink(user_id: uuid.UUID, body: StripeUnlinkIn, p: Principal = Depends(SUPER)):
+    """Card 597: desfaz um cadastro feito errado (superadministrador, com motivo)."""
+    reason = body.reason.strip()
+    if len(reason) < 5:   # só espaços não é motivo
+        raise unprocessable('validation_error', 'Informe o motivo (ao menos 5 caracteres).')
+    stripe_accounts.unlink(user_id, p.user_id, reason)
+    return {'ok': True}
+
+
 @router.get('/payout-reminder')
 def payout_reminder_summary(p: Principal = Depends(ADMIN)):
     """Card 585: quantidade, valor e prazo do que há a repassar, para o popup do painel."""

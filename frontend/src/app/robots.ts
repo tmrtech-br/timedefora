@@ -22,6 +22,7 @@ export default function robots(): MetadataRoute.Robots {
         '/pagamentos',
         '/perfil',
         '/proprietario',
+        '/recebimentos',
         '/recuperar-senha',
         '/redefinir-senha',
         '/sessoes',

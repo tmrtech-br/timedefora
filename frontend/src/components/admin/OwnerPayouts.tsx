@@ -6,6 +6,7 @@ import AdminHeader from './AdminHeader';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
+import { useAuth } from '@/lib/auth';
 import { DataTable, DropdownActions, useAction } from './common';
 import styles from './OwnerPayouts.module.css';
 import { BusyButton } from '@/components/busy/Busy';
@@ -105,6 +106,43 @@ function DestinationText({ d, kind }: { d: Record<string, string> | null | undef
 }
 
 /** Repasses aos proprietários: com o provedor "manual", a equipe paga pelo banco e marca como pago aqui. */
+type StripeAccounts = { configured: boolean; items: { user_id: string | null; username: string; status: string; has_account: boolean; last_reminder_at: string | null }[] };
+const STRIPE_STATUS: Record<string, string> = { pending: 'Pendente', restricted: 'Restrito', active: 'Ativo', no_site_account: 'Sem conta no site' };
+
+/** Card 597 (pacote 2): só aparece com o Stripe de teste configurado e alguém na lista. */
+function StripeAccountsSection() {
+  const list = useApi<StripeAccounts>('/admin/stripe-accounts');
+  const { me } = useAuth();
+  const { run, msg, busy } = useAction();
+  const [unlinking, setUnlinking] = useState<{ user_id: string; username: string } | null>(null);
+  const [reason, setReason] = useState('');
+  const isSuper = !!me?.roles.includes('superadmin');
+  if (!list.data?.configured || !list.data.items?.length) return null;
+  return <section className="card stack">
+    <h2 style={{ margin: 0 }}>Cadastro no Stripe (teste)</h2>
+    <p className="small muted">Só teste: o repasse continua pelo Pix para todos. “Sem conta no site”: peça ao streamer para se cadastrar com o mesmo e-mail e confirmá-lo.</p>
+    {msg}
+    <DataTable limit={10} rows={list.data.items} empty="Ninguém na lista de teste." cols={[
+      ['Quem recebe', (r) => r.username],
+      ['Situação', (r) => STRIPE_STATUS[r.status] ?? r.status],
+      ['Último lembrete', (r) => r.last_reminder_at ? dateTime(r.last_reminder_at) : '—'],
+      ['', (r) => isSuper && r.has_account && r.user_id
+        ? <button type="button" className="btn sm" style={{ minHeight: 44 }} onClick={() => { setReason(''); setUnlinking({ user_id: r.user_id!, username: r.username }); }}>Desvincular</button> : null],
+    ]} />
+    {unlinking && <Modal title={`Desvincular cadastro de ${unlinking.username}`} onClose={() => setUnlinking(null)}>
+      <div className="stack">
+        <p className="small muted">A pessoa poderá fazer o cadastro de novo. A conta antiga continua no Stripe de teste.</p>
+        <label className="stack">Motivo<textarea className="input" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+        <BusyButton className="btn danger" busy={busy} busyLabel="Desvinculando…" disabled={busy || reason.trim().length < 5} onClick={() => run(async () => {
+          await post(`/admin/stripe-accounts/${unlinking.user_id}/unlink`, { reason: reason.trim() });
+          setUnlinking(null);
+          await list.reload();
+        }, 'Cadastro desvinculado.')}>Desvincular</BusyButton>
+      </div>
+    </Modal>}
+  </section>;
+}
+
 export default function OwnerPayouts() {
   const [draft, setDraft] = useState(DEFAULT_FILTERS);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
@@ -266,6 +304,7 @@ export default function OwnerPayouts() {
       </Modal>}
     </section>
 
+    <StripeAccountsSection />
     <section className="card stack" aria-labelledby="review-settlements-heading">
       <div className={styles.sectionHead}>
         <div>

@@ -18,7 +18,7 @@ log = logging.getLogger('locaplay.notifications')
 SENDING_LEASE = timedelta(minutes=5)   # prazo da reserva 'sending' antes de a entrega voltar à fila
 
 # Eventos cujo e-mail é transacional essencial (não depende de preferência opcional).
-ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved',
+ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved', 'stripe_onboarding_code', 'stripe_account_status',
                    'payment_rejected', 'hold_expired', 'turn_soon_5', 'turn_ready', 'reservation_cancelled',
                    'refund_completed', 'needs_resolution', 'multiplayer_resolution', 'console_failure', 'schedule_changed', 'new_login',
                    'console_not_ready', 'staff_incident', 'owner_sale_completed', 'owner_interest', 'owner_enrolled', 'profile_adequacy_expired',
@@ -56,6 +56,11 @@ def _template(conn, code: str, channel: str) -> dict | None:
     # Templates em código para disponibilizar a proteção sem migration/seed em produção.
     # Usam a mesma fila, renderização com escape e identidade dos e-mails transacionais.
     payout_templates = {
+        'stripe_onboarding_code': (
+            'Código para o cadastro de recebimento',
+            'Olá, {nome_usuario}! Seu código para abrir o cadastro de recebimento (Stripe, teste) é {codigo}. '
+            'Expira em {validade} e só pode ser usado uma vez. Não compartilhe este código. '
+            'Se não foi você, ignore este e-mail e revise as sessões no seu perfil.'),
         'payout_destination_confirmation': (
             'Confirme a alteração do destino de repasse',
             'Olá, {nome_usuario}! Seu código para alterar o destino de repasse é {codigo}. '
@@ -77,6 +82,18 @@ def _template(conn, code: str, channel: str) -> dict | None:
         return {'subject': 'Sessão encerrada: não conseguimos abrir o seu jogo', 'body_text': 'Olá, {nome_usuario}! ' + body,
                 'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
                              '</p><p><a href="{link}">Ver a reserva</a></p><p>Equipe Time de Fora</p></body></html>'}
+    if code == 'stripe_onboarding_reminder' and channel in ('email', 'in_app'):
+        body = ('Falta concluir o seu cadastro no Stripe (ambiente de teste). Entre no site e toque em '
+                '"Completar cadastro". O repasse atual por Pix não muda.')
+        return {'subject': 'Conclua seu cadastro para receber repasses', 'body_text': 'Olá, {nome_usuario}! ' + body,
+                'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
+                             '</p><p><a href="{link}">Completar cadastro</a></p><p>Equipe Time de Fora</p></body></html>'}
+    if code == 'stripe_account_status' and channel in ('email', 'in_app'):
+        body = ('{aviso} (Stripe, ambiente de teste.) O repasse atual por Pix não muda. '
+                'Se não foi você, fale com o suporte imediatamente.')
+        return {'subject': 'Aviso sobre o seu cadastro de recebimento', 'body_text': 'Olá, {nome_usuario}! ' + body,
+                'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
+                             '</p><p><a href="{link}">Ver o cadastro</a></p><p>Equipe Time de Fora</p></body></html>'}
     if code in payout_templates and channel in ('email', 'in_app'):
         subject, body = payout_templates[code]
         return {'subject': subject, 'body_text': body, 'body_html': (
