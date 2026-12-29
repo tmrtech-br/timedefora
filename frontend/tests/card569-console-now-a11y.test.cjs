@@ -32,3 +32,74 @@ test('PR 854 residual (BAIXAS seguras): sinal de falha em aberto no topo e esmae
   assert.match(tsx, /<span[^>]*styles\.scrollFade[^>]*aria-hidden="true"/);
   assert.match(css, /\.scrollFade\s*\{[^}]*position:\s*sticky[^}]*pointer-events:\s*none/s);
 });
+
+test('Card 569b: filtro Falha em aberto (n) conta e filtra corretamente e combina com busca', async () => {
+  const mod = await import('../src/lib/consoleNow.mjs');
+  const { CONSOLE_NOW_FILTERS, countConsoleNowFilters, filterConsoleNow, hasOpenFailure } = mod;
+
+  const openFailure = { open: true, code: 'tela_inicial', what: 'Tela inicial', stage: 'Etapa', reason: 'Motivo' };
+  const closedFailure = { open: false, code: 'tela_inicial', what: 'Resolvida', stage: 'Etapa', reason: 'Motivo' };
+  const demoConsoles = [
+    { id: 'c1', code: 'DEMO-01', name: 'Console Laranja', state: 'livre', agent_name: 'PC Sala A', owner_name: 'dona_marina', failure: openFailure },
+    { id: 'c2', code: 'DEMO-02', name: 'Console Azul', state: 'sessao', agent_name: 'PC Sala B', owner_name: 'dono_rafael', failure: null },
+    { id: 'c3', code: 'DEMO-03', name: 'Console Verde', state: 'livre', agent_name: 'PC Sala C', owner_name: 'dona_beatriz', failure: closedFailure },
+    { id: 'c4', code: 'DEMO-04', name: 'Console Roxo', state: 'livre', agent_name: 'PC Escritorio', owner_name: 'proprietaria_longa_01', failure: openFailure },
+  ];
+
+  // Botão "Falha em aberto" presente na barra de filtros.
+  const openBtn = CONSOLE_NOW_FILTERS.find((item) => item.key === 'falha_aberta');
+  assert.ok(openBtn, 'barra de filtros deve incluir Falha em aberto');
+  assert.equal(openBtn.label, 'Falha em aberto');
+
+  // Contagem correta nos dados de demo: 2 de 4 com falha em aberto (ignora failure.open === false e failure === null).
+  assert.equal(hasOpenFailure(demoConsoles[0]), true);
+  assert.equal(hasOpenFailure(demoConsoles[1]), false);
+  assert.equal(hasOpenFailure(demoConsoles[2]), false);
+  assert.equal(hasOpenFailure(demoConsoles[3]), true);
+
+  const counts = countConsoleNowFilters(demoConsoles);
+  assert.equal(counts.todos, 4);
+  assert.equal(counts.livre, 3);
+  assert.equal(counts.sessao, 1);
+  assert.equal(counts.falha_aberta, 2);
+
+  // Filtrar por falha_aberta retorna somente os 2 consoles com falha em aberto.
+  const onlyOpen = filterConsoleNow(demoConsoles, 'falha_aberta');
+  assert.deepEqual(onlyOpen.map((c) => c.id), ['c1', 'c4']);
+
+  // Combina com busca textual (por nome, código, agente ou proprietário).
+  const searchOpen = filterConsoleNow(demoConsoles, 'falha_aberta', 'roxo');
+  assert.deepEqual(searchOpen.map((c) => c.id), ['c4']);
+  const countsWithSearch = countConsoleNowFilters(demoConsoles, 'roxo');
+  assert.equal(countsWithSearch.todos, 1);
+  assert.equal(countsWithSearch.falha_aberta, 1);
+  assert.equal(countsWithSearch.sessao, 0);
+
+  // Componente renderiza o filtro na barra usando o mesmo estilo dos demais botões.
+  const tsx = readFrontend('src', 'components', 'admin', 'ConsoleNow.tsx');
+  assert.match(tsx, /CONSOLE_NOW_FILTERS/);
+  assert.match(tsx, /filterConsoleNow/);
+  assert.match(tsx, /countConsoleNowFilters/);
+});
+
+test('Card 569b: cartoes tem mesma altura real e area rolavel ocupa toda a altura restante sem faixa vazia', () => {
+  const tsx = readFrontend('src', 'components', 'admin', 'ConsoleNow.tsx');
+  const css = readFrontend('src', 'components', 'admin', 'ConsoleNow.module.css');
+
+  // Grade com altura uniforme por linha e cartões com mesma altura.
+  assert.match(css, /\.grid\s*\{[^}]*grid-auto-rows:\s*440px/s, '.grid deve fixar grid-auto-rows uniforme');
+  assert.match(css, /\.card\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*height:\s*440px/s);
+
+  // Área rolável ocupa todo o espaço restante (flex: 1; min-height: 0; overflow-y: auto).
+  const bodyBlock = css.match(/\.body\s*\{[^}]*\}/s)?.[0] ?? '';
+  assert.match(bodyBlock, /\bflex:\s*1\s*;/, '.body deve usar flex: 1;');
+  assert.match(bodyBlock, /\bmin-height:\s*0\s*;/, '.body deve usar min-height: 0;');
+  assert.match(bodyBlock, /\boverflow-y:\s*auto\s*;/, '.body deve usar overflow-y: auto;');
+
+  // Conteúdo interno não encolhe e o esmaecimento não cria faixa vazia nem mascara com var(--panel) opaco.
+  assert.match(tsx, /className=\{styles\.bodyContent\}/, 'Details deve ficar dentro de .bodyContent para evitar gap extra no rodapé');
+  assert.match(css, /\.bodyContent\s*\{[^}]*flex:\s*1\s+0\s+auto/s, '.bodyContent não pode encolher');
+  const fadeBlock = css.match(/\.scrollFade\s*\{[^}]*\}/s)?.[0] ?? '';
+  assert.match(fadeBlock, /margin-top:\s*-\d+px/, '.scrollFade deve compensar a própria altura com margin-top negativo');
+  assert.doesNotMatch(fadeBlock, /var\(--panel\)/, '.scrollFade não pode mascarar o fim do cartão com var(--panel) opaco');
+});
