@@ -7,7 +7,7 @@ import { MyPayouts } from '@/components/owner/MyPayouts';
 import { PayoutForm } from '@/components/owner/PayoutForm';
 import { toast } from '@/components/Toaster';
 import { Alert, BlockError, ModalShell, Skeleton } from '@/components/ui';
-import { ApiError, post } from '@/lib/api';
+import { api as request, ApiError, post } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
@@ -37,9 +37,40 @@ const STRIPE_PILL: Record<'pending' | 'restricted' | 'active', { tone: string; l
  * São 8 consultas, abaixo do limite do servidor (12 a cada 10 min), e sobram algumas para o botão manual.
  */
 const VERIFY_DELAYS_MS = [3000, 3000, 4000, 5000, 7000, 10000, 13000];
+/** Prazo total da confirmação, contado do início, mesmo que o Stripe ou a rede não respondam. */
+const VERIFY_LIMIT_MS = 50_000;
+const SYNC_TIMEOUT_MS = 12_000;
 
-/** checking: consultando o Stripe; waiting: parou sem ativar; failed: parou sem conseguir consultar. */
-type Verification = 'checking' | 'waiting' | 'failed' | null;
+/** checking: consultando o Stripe; waiting: parou sem ativar; failed: parou sem conseguir consultar;
+ *  limited: o servidor pediu para esperar. */
+type Verification = 'checking' | 'waiting' | 'failed' | 'limited' | null;
+
+/** Uma consulta da situação, com tempo limite próprio. */
+function syncStripe(controller: AbortController, returned = false) {
+  const timer = window.setTimeout(() => controller.abort(), SYNC_TIMEOUT_MS);
+  return request<StripeView>(`/me/stripe-account/sync${returned ? '?returned=true' : ''}`,
+    { method: 'POST', json: {}, signal: controller.signal }).finally(() => window.clearTimeout(timer));
+}
+
+/** Tira `?retorno=1` do endereço: recarregar a página não repete a confirmação. */
+function clearReturnParam() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('retorno')) return;
+  url.searchParams.delete('retorno');
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+}
+
+function verificationText(verification: Verification, status: StripeView['status']) {
+  if (verification === 'checking') return 'Confirmando seu cadastro no Stripe...';
+  if (!verification || status === 'active') return '';
+  if (verification === 'limited') {
+    return 'Muitas consultas seguidas ao Stripe. Aguarde alguns minutos antes de atualizar a situação.';
+  }
+  if (verification === 'failed') {
+    return 'Não foi possível confirmar agora. Pode levar alguns minutos; você pode sair desta tela ou atualizar a situação.';
+  }
+  return `Cadastro ainda ${status === 'restricted' ? 'em análise' : 'pendente'} no Stripe. Pode levar alguns minutos; você pode sair desta tela.`;
+}
 
 type StripeStepProps = {
   status: 'pending' | 'restricted' | 'active';
@@ -246,27 +277,6 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
           : 'Você informa CPF, conta bancária, aceite dos termos e a selfie direto no Stripe. A Time de Fora não guarda esses dados. A conta Stripe é adicional: a chave Pix continua obrigatória.'}
       </p>
 
-      {/* A região fica sempre montada para o leitor de tela anunciar a mudança. */}
-      <div role="status" aria-live="polite">
-        {checking && (
-          <p className={styles.returnNotice}>
-            <Loader2 className="spin" size={16} aria-hidden="true" />
-            Confirmando seu cadastro no Stripe...
-          </p>
-        )}
-        {!done && verification === 'waiting' && (
-          <p className={styles.returnNotice}>
-            {status === 'restricted' ? 'Cadastro ainda em análise no Stripe.' : 'Cadastro ainda pendente no Stripe.'}
-            {' '}Pode levar alguns minutos; você pode sair desta tela.
-          </p>
-        )}
-        {!done && verification === 'failed' && (
-          <p className={styles.returnNotice}>
-            Não foi possível confirmar agora. Pode levar alguns minutos; você pode sair desta tela ou atualizar a situação.
-          </p>
-        )}
-      </div>
-
       {open && !checking && <AccountDetails key={status} />}
 
       <div className={styles.rules}>
@@ -456,6 +466,8 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
   const [refreshing, setRefreshing] = useState(false);
   const alive = useRef(true);
   const recheckTimer = useRef<number | null>(null);
+  const deadlineTimer = useRef<number | null>(null);
+  const inflight = useRef<AbortController | null>(null);
 
   const rawDest = destinationApi.data;
   const destination: Destination | null = rawDest && !Array.isArray(rawDest) && typeof rawDest === 'object' && 'kind' in rawDest
@@ -472,6 +484,8 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
     return () => {
       alive.current = false;
       if (recheckTimer.current !== null) window.clearTimeout(recheckTimer.current);
+      if (deadlineTimer.current !== null) window.clearTimeout(deadlineTimer.current);
+      inflight.current?.abort();
     };
   }, []);
 
@@ -484,29 +498,47 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
     syncHandled.current = true;
 
     let marked = false;   // o servidor já registrou que a pessoa voltou do Stripe
+    let finished = false;
+    let answered: StripeView['status'] = null;   // última situação que o Stripe devolveu
+    // Sem aviso repetido: fala ao ativar ou uma única vez, quando para de consultar.
+    const finish = (result: Verification, notice: { kind: 'ok' | 'error' | 'warn' | 'info'; text: string } | null) => {
+      if (finished || !alive.current) return;
+      finished = true;
+      if (recheckTimer.current !== null) window.clearTimeout(recheckTimer.current);
+      if (deadlineTimer.current !== null) window.clearTimeout(deadlineTimer.current);
+      inflight.current?.abort();
+      setVerification(result);
+      if (notice) toast(notice.kind, notice.text, 'stripe-sync');
+      clearReturnParam();
+    };
+    deadlineTimer.current = window.setTimeout(() => finish(answered ? 'waiting' : 'failed', answered
+      ? stripeToastForSync(answered)
+      : { kind: 'warn', text: 'O Stripe está demorando para responder. Atualize a situação em alguns minutos.' }), VERIFY_LIMIT_MS);
+
     const check = (attempt: number) => {
-      // Sem aviso repetido: fala ao ativar ou uma única vez, quando para de consultar.
-      const next = (status: StripeView['status'], failure?: unknown) => {
-        if (!alive.current) return;
-        if (attempt < VERIFY_DELAYS_MS.length && (failure as ApiError | undefined)?.status !== 429) {
+      if (finished || !alive.current) return;
+      const next = (failure?: unknown) => {
+        if (finished || !alive.current) return;
+        const limited = (failure as ApiError | undefined)?.status === 429;
+        if (attempt < VERIFY_DELAYS_MS.length && !limited) {
           recheckTimer.current = window.setTimeout(() => check(attempt + 1), VERIFY_DELAYS_MS[attempt]);
           return;
         }
-        setVerification(failure ? 'failed' : 'waiting');
-        const notice = failure ? stripeToastForError(failure, 'sync') : stripeToastForSync(status);
-        if (notice) toast(notice.kind, notice.text, 'stripe-sync');
+        finish(limited ? 'limited' : failure ? 'failed' : 'waiting',
+          failure ? stripeToastForError(failure, 'sync') : stripeToastForSync(answered));
       };
-      void post<StripeView>(marked ? '/me/stripe-account/sync' : '/me/stripe-account/sync?returned=true').then(
+      const controller = new AbortController();
+      inflight.current = controller;
+      void syncStripe(controller, !marked).then(
         async (synced) => {
+          if (finished) return;
           marked = true;
+          answered = synced?.status ?? null;
           await stripeApi.reload();
-          if (synced?.status !== 'active') return next(synced?.status ?? null);
-          if (!alive.current) return;
-          setVerification(null);
-          const notice = stripeToastForSync('active');
-          if (notice) toast(notice.kind, notice.text, 'stripe-sync');
+          if (answered !== 'active') return next();
+          finish(null, stripeToastForSync('active'));
         },
-        (err) => next(null, err),
+        (err) => next(err),
       );
     };
     check(0);
@@ -515,12 +547,13 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
   async function refreshStripe() {
     setRefreshing(true);
     try {
-      const synced = await post<StripeView>('/me/stripe-account/sync');
+      const synced = await syncStripe(new AbortController());
       await stripeApi.reload();
       setVerification(synced?.status === 'active' ? null : 'waiting');
       const notice = stripeToastForSync(synced?.status);
       if (notice) toast(notice.kind, notice.text, 'stripe-sync');
     } catch (err) {
+      if ((err as ApiError | undefined)?.status === 429) setVerification('limited');
       const mapped = stripeToastForError(err, 'sync');
       toast(mapped.kind, mapped.text, 'stripe-sync');
     } finally {
@@ -541,9 +574,18 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
     stripeData: stripeApi.data,
     stripeError: stripeApi.error,
   });
+  // Região sempre montada no mesmo lugar, vazia até haver o que dizer: assim o leitor de tela anuncia o texto.
+  const notice = !loading && stripeEnabled ? verificationText(verification, stripeStatus) : '';
+  const announcer = (
+    <div role="status" aria-live="polite" className={notice ? styles.returnNotice : 'sr-only'}>
+      {notice && verification === 'checking' && <Loader2 className="spin" size={16} aria-hidden="true" />}
+      {notice}
+    </div>
+  );
   if (loading) {
     return (
       <div className={styles.layout}>
+        {announcer}
         <div role="status" aria-label="Carregando o cadastro de recebimento"><Skeleton h={showPix ? 260 : 160} /></div>
         {showPix && <MyPayouts />}
       </div>
@@ -568,6 +610,7 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
 
   return (
     <div className={styles.layout}>
+      {announcer}
       {/* Durante a confirmação o resumo ainda traria a situação antiga. */}
       {!(stripeEnabled && verification === 'checking') && <Alert inline kind={summary.kind}>{summary.text}</Alert>}
       {stripeEnabled && <p>Para publicar, mantenha uma chave Pix válida. Quando a exigência Stripe estiver ativa, conclua também o cadastro Stripe; contas restritas impedem novas reservas.</p>}
@@ -681,6 +724,7 @@ type AccountData = {
   email: string | null;
   created_at: string | null;
   bank: { name: string | null; last4: string } | null;
+  activated_at: string | null;
   next_payout_at: string;
   stripe_failed: boolean;
 };
@@ -692,12 +736,14 @@ function AccountDetails() {
   if (api.error && (api.error.status === 403 || api.error.status === 404)) return null;
   if (api.error) return <BlockError what="os dados do cadastro" error={api.error} onRetry={() => void api.reload()} />;
   const data = api.data;
-  if (!data?.has_account) return null;
+  if (!data) return <p role="status">Carregando dados do cadastro...</p>;
+  if (!data.has_account) return null;
   const rows: [string, string | null][] = [
     ['Nome', data.name],
     ['E-mail', data.email],
     ['Situação', STRIPE_PILL[data.status].label],
     ['Conta criada em', data.created_at && dateTime(data.created_at)],
+    ['Conta ativa desde', data.activated_at && dateTime(data.activated_at)],
     ['Banco', data.bank && `${data.bank.name ?? 'Banco'}, final ****${data.bank.last4}`],
     ['Próximo repasse previsto', data.status === 'active' ? dateTime(data.next_payout_at) : 'Depois que a conta ficar ativa'],
   ];
@@ -720,8 +766,12 @@ type Statement = {
     sales_count: number; reasons: string[];
   }[];
   last_batch_slot: string | null;
-  transfers: { created_at: string; sold_at: string | null; slot: string | null; amount_cents: number; offset_cents: number }[];
+  transfers: {
+    created_at: string; sold_at: string | null; slot: string | null; batch_open: boolean;
+    amount_cents: number; offset_cents: number;
+  }[];
   recoveries: { created_at: string; status: 'debt' | 'sending' | 'reversed'; amount_cents: number; open_cents: number }[];
+  truncated: { batches: boolean; transfers: boolean; recoveries: boolean };
 };
 
 const statementMoney = (cents: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
@@ -737,9 +787,14 @@ const recoveryText = (r: Statement['recoveries'][number]) => {
 
 function StripeStatement() {
   const api = useApi<Statement>('/me/stripe-statement');
+  // Recusa definitiva: "tentar de novo" nunca funcionaria.
+  if (api.error?.status === 403) return <p>Disponível só para o Financeiro.</p>;
+  if (api.error?.status === 404) return <p>O extrato não está disponível para esta conta.</p>;
   if (api.error) return <BlockError what="o extrato" error={api.error} onRetry={() => void api.reload()} />;
   if (!api.data) return <p role="status">Carregando extrato...</p>;
-  const { batches, last_batch_slot: lastSlot, transfers, recoveries } = api.data;
+  const { batches, last_batch_slot: lastSlot, transfers, recoveries, truncated } = api.data;
+  const cut = (on: boolean | undefined, count: number, what: string) =>
+    on && <p className="small muted">Mostrando {what}: {count} registros mais recentes.</p>;
   const lastIsEmpty = lastSlot && batches[0]?.slot !== lastSlot;
   return (
     <div className={styles.statement}>
@@ -761,19 +816,24 @@ function StripeStatement() {
         </ul>
       )}
 
+      {cut(truncated?.batches, batches.length, 'os repasses')}
+
       <h3>Suas vendas enviadas</h3>
-      <p className="small muted">Detalham os repasses acima; não some de novo.</p>
+      <p className="small muted">Detalham os repasses acima; não some de novo. As marcadas como fora do repasse semanal não entram neles.</p>
       {transfers.length === 0 ? <p>Nenhuma transferência registrada.</p> : (
         <ul className={styles.statementList}>
           {transfers.map((t, i) => (
             <li key={i}>
               {t.sold_at ? `Venda de ${dateTime(t.sold_at)}` : 'Venda'}: enviado {statementMoney(t.amount_cents)}
               {t.offset_cents > 0 && `, abatido de dívida ${statementMoney(t.offset_cents)}`}
-              {t.slot ? ` (repasse de ${dateTime(t.slot)})` : ' (fora do repasse semanal)'}
+              {!t.slot ? ' (fora do repasse semanal)'
+                : t.batch_open ? ' (repasse em andamento)' : ` (repasse de ${dateTime(t.slot)})`}
             </li>
           ))}
         </ul>
       )}
+
+      {cut(truncated?.transfers, transfers.length, 'as vendas enviadas')}
 
       <h3>Devoluções e dívidas</h3>
       {recoveries.length === 0 ? <p>Nenhuma devolução ou dívida.</p> : (
@@ -781,6 +841,7 @@ function StripeStatement() {
           {recoveries.map((r, i) => <li key={i}>{dateTime(r.created_at)}: {recoveryText(r)}.</li>)}
         </ul>
       )}
+      {cut(truncated?.recoveries, recoveries.length, 'as devoluções e dívidas')}
     </div>
   );
 }

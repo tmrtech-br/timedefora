@@ -77,7 +77,8 @@ class StripeProvider:
 
     def request(self, method: str, path: str, *, data: dict | None = None, params: dict | None = None,
                 idempotency_key: str | None = None, missing_ok: bool = False,
-                json: dict | None = None, base: str = API, account: str | None = None) -> dict | None:
+                json: dict | None = None, base: str = API, account: str | None = None,
+                timeout: float = 15) -> dict | None:
         key = secret_key()
         if not key:
             raise AppError(503, 'stripe_unavailable', 'Stripe de teste não configurado.')
@@ -88,9 +89,10 @@ class StripeProvider:
             headers['Stripe-Account'] = account
         try:
             body_kwargs = {'json': json} if json is not None else {'data': data}
-            response = httpx.request(method, base + path, headers=headers, params=params, timeout=15, **body_kwargs)
-        except httpx.HTTPError:
-            raise AppError(502, 'stripe_unreachable', 'Não foi possível contatar o Stripe.') from None
+            response = httpx.request(method, base + path, headers=headers, params=params, timeout=timeout, **body_kwargs)
+        except httpx.HTTPError as exc:
+            raise AppError(502, 'stripe_unreachable', 'Não foi possível contatar o Stripe.',
+                           {'timeout': True} if isinstance(exc, httpx.TimeoutException) else None) from None
         if missing_ok and response.status_code == 404:
             return None
         if response.status_code >= 300:
@@ -108,9 +110,10 @@ class StripeProvider:
         return body
 
     def request_v2(self, method: str, path: str, *, body: dict | None = None, params: dict | None = None,
-                   idempotency_key: str | None = None) -> dict:
+                   idempotency_key: str | None = None, timeout: float = 15) -> dict:
         """API v2 (contas conectadas): corpo em JSON. Mesmas recusas do v1."""
-        return self.request(method, path, json=body, params=params, idempotency_key=idempotency_key, base=API_V2)
+        return self.request(method, path, json=body, params=params, idempotency_key=idempotency_key, base=API_V2,
+                            timeout=timeout)
 
     def create_checkout(self, payment: dict, reservation: dict, game_title: str, method: str) -> dict:
         if method != 'pix':

@@ -1,13 +1,14 @@
 """Extrato e dados do cadastro: isolamento, fotografia, cálculo e controles do Stripe de teste."""
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from psycopg.types.json import Jsonb
 
 from app.config import settings
-from app.core.db import insert, one, tx
+from app.core.db import all_, audit_event, insert, one, tx
 from app.services import stripe_accounts, stripe_payouts, stripe_provider
 from conftest import admin_api, login, make_user
 from test_card597_lote import _schedule
@@ -92,7 +93,8 @@ def test_financeiro_e_vazio(world, monkeypatch):
     assert operator.get('/me/stripe-statement').status_code == 403
     admin, user = admin_api('financeiro_extrato', role='admin')
     assert admin.get('/me/stripe-statement').json() == {
-        'batches': [], 'last_batch_slot': None, 'transfers': [], 'recoveries': []}
+        'batches': [], 'last_batch_slot': None, 'transfers': [], 'recoveries': [],
+        'truncated': {'batches': False, 'transfers': False, 'recoveries': False}}
     _sql('insert into user_permissions(user_id, overrides) values (%s,%s)', user['id'], Jsonb({'menu:financeiro': False}))
     assert admin.get('/me/stripe-statement').status_code == 403
 
@@ -122,11 +124,17 @@ class FakeDetails:
 
     def __init__(self):
         self.paths, self.down, self.bank = [], set(), True
+        self.slow, self.refused, self.timeouts = set(), set(), []
 
-    def __call__(self, method, url, *, headers, params=None, **_):
+    def __call__(self, method, url, *, headers, params=None, timeout=None, **_):
         assert method == 'GET'
         kind = 'banco' if url.endswith('/external_accounts') else 'conta'
         self.paths.append(url)
+        self.timeouts.append(timeout)
+        if kind in self.slow:
+            raise httpx.ReadTimeout('lento')
+        if kind in self.refused:
+            return SimpleNamespace(status_code=403, json=lambda: {})
         if kind in self.down:
             return SimpleNamespace(status_code=500, json=lambda: {})
         account = url.split('/accounts/')[1].split('/')[0]
@@ -178,6 +186,103 @@ def test_dados_do_cadastro_mascarados_isolados_e_com_falha_do_stripe(world, monk
     body = down.json()
     assert body['stripe_failed'] is True and body['name'] is None and body['bank'] is None
     assert body['status'] == 'active' and body['next_payout_at']
+
+    # Duas leituras cabem nos 15 s que a tela espera; se a primeira estoura o tempo, a segunda é pulada.
+    assert set(fake.timeouts) == {6}
+    fake.down, fake.slow, fake.paths = set(), {'conta'}, []
+    slow = client.get('/me/stripe-account/details').json()
+    assert slow['stripe_failed'] is True and slow['status'] == 'active' and len(fake.paths) == 1
+    # Recusa definitiva na leitura do banco é dado indisponível, não falha passageira.
+    fake.slow, fake.refused = set(), {'banco'}
+    refused = client.get('/me/stripe-account/details').json()
+    assert refused['bank'] is None and refused['stripe_failed'] is False and refused['name']
+
+    # A ativação vem da nossa trilha; sem registro, não aparece.
+    assert refused['activated_at'] is None
+    with tx() as conn:
+        audit_event(conn, 'payment.stripe_status_changed', 'stripe_accounts', first['id'],
+                    details={'from': 'pending', 'to': 'active'})
+    assert client.get('/me/stripe-account/details').json()['activated_at']
+
+
+def test_venda_recusada_tres_vezes_aparece_no_extrato_com_o_motivo(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    _schedule(LATER)
+    connect.fail = 'refused'
+    stripe_payouts.run_due()
+    for minutes in (11, 22):
+        freeze(LATER + timedelta(minutes=minutes))
+        stripe_payouts.run_due()
+    with tx() as conn:
+        assert one(conn, 'select status from stripe_batch_items')['status'] == 'failed'
+    for user, cents in ((sale.owner, 300), (sale.person, 100)):
+        data = login(user).get('/me/stripe-statement').json()
+        assert data['batches'][0]['held_cents'] == cents and data['batches'][0]['sent_cents'] == 0
+        assert data['batches'][0]['reasons'] == [stripe_payouts.FAILED_REASON]
+        assert data['last_batch_slot'] == data['batches'][0]['slot'] and data['transfers'] == []
+    with tx() as conn:
+        assert len(all_(conn, "select 1 from notification_deliveries "
+                              "where event_code='stripe_payout_summary' and channel='email'")) == 2
+    _sql('update stripe_batches set report=null')
+    old = login(sale.person).get('/me/stripe-statement').json()['batches'][0]
+    assert old['calculated'] and old['held_cents'] == 100 and old['reasons'] == [stripe_payouts.FAILED_REASON]
+
+
+def test_lotes_sem_fotografia_so_calcula_os_da_pessoa_e_no_maximo_oito(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect, 'restricted')
+    _schedule(LATER)
+    assert stripe_payouts.run_due() == 1
+    _sql('update stripe_batches set report=null')
+    for week in range(1, 31):   # semanas antigas sem nada de ninguém
+        slot = LATER - timedelta(days=7 * week)
+        _sql('insert into stripe_batches(slot, finished_at) values (%s,%s)', slot, slot)
+    calls, real = [], stripe_payouts._summary
+
+    def counted(conn, batch_id, only=None):
+        calls.append(only)
+        return real(conn, batch_id, only=only)
+
+    monkeypatch.setattr(stripe_payouts, '_summary', counted)
+    client = login(sale.person)
+    data = client.get('/me/stripe-statement').json()
+    assert len(calls) == 1 and calls[0] and len(data['batches']) == 1 and data['truncated']['batches'] is False
+
+    _sql('''insert into stripe_batch_items(batch_id, payment_id, status, attempts)
+            select id, %s, 'held', 1 from stripe_batches where slot < %s order by slot desc limit 9''', sale.pid, LATER)
+    calls.clear()
+    data = client.get('/me/stripe-statement').json()
+    assert len(calls) == 8 and len(data['batches']) == 8 and data['truncated']['batches'] is True
+
+
+def test_venda_de_lote_aberto_e_marcada_e_o_pedido_tem_limite(world, freeze, connect, monkeypatch):
+    sale = _sale(world, freeze, monkeypatch, connect)
+    _account(sale.owner, connect)
+    _account(sale.person, connect)
+    _schedule(LATER)
+    stripe_payouts.run_due()
+    client = login(sale.owner)
+    assert client.get('/me/stripe-statement').json()['transfers'][0]['batch_open'] is False
+    _sql('update stripe_batches set finished_at=null, report=null')
+    data = client.get('/me/stripe-statement').json()
+    assert data['transfers'][0]['batch_open'] is True and data['batches'] == []
+    codes = [client.get('/me/stripe-statement').status_code for _ in range(29)]
+    assert codes[-1] == 429 and set(codes[:-1]) == {200}
+
+
+def test_proximo_repasse_segue_a_regra_do_envio(world):
+    monday = datetime(2026, 12, 28, 10, tzinfo=stripe_payouts.TZ)
+    now = monday + timedelta(days=1)
+    _sql('insert into stripe_batches(slot, finished_at) values (%s,%s)', monday, monday)
+    with tx() as conn:
+        assert stripe_payouts.next_slot(conn, now, 0, 10) == monday + timedelta(days=7)
+    _sql('''insert into global_settings(key,value) values (%s,%s)
+            on conflict (key) do update set value=excluded.value''', stripe_payouts.CHANGED_KEY, Jsonb(now.isoformat()))
+    with tx() as conn:   # trocou para sexta: a sexta a 4 dias do último lote não roda
+        assert stripe_payouts.next_slot(conn, now, 4, 10) == datetime(2027, 1, 8, 10, tzinfo=stripe_payouts.TZ)
 
 
 def test_dados_do_cadastro_exigem_financeiro_para_equipe(world, monkeypatch):

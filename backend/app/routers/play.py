@@ -562,6 +562,7 @@ def _own_money(p: Principal) -> None:
 @router.get('/me/stripe-statement')
 def my_stripe_statement(p: Principal = Depends(authenticated_user)):
     _own_money(p)
+    security.rate_limit(f'stripe-statement:{p.user_id}', 30, 600)
     with tx() as conn:
         return stripe_statement.statement(conn, p.user_id)
 
