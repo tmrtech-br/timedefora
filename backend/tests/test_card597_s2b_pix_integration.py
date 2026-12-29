@@ -13,6 +13,7 @@ def _mfa(api):
     code = pyotp.TOTP(response.json()['secret']).at(timeutil.now())
     response = api.post('/me/mfa/confirm', json={'code': code})
     assert response.status_code == 200, response.text
+    return response.json()['recovery_codes'][0]
 
 
 def _body(key):
@@ -33,8 +34,13 @@ def test_pix_two_users_and_owner_streamer(world):
     for api in (a, b, c):
         assert _accept(api).status_code == 200
     assert a.put('/streamer/pix', json=_body('novaa@example.test')).json()['code'] == 'mfa_required'
-    for api in (a, b, c):
+    recovery_a = _mfa(a)
+    for api in (b, c):
         _mfa(api)
+    a = login(first_user)
+    assert a.put('/streamer/pix', json=_body('novaa@example.test')).json()['code'] == 'mfa_required'
+    verified = a.post('/auth/mfa/verify', json={'code': recovery_a})
+    assert verified.status_code == 200, verified.text
     bad = a.put('/streamer/pix', json=_body('invalido'))
     assert (bad.status_code, bad.json()['code']) == (422, 'invalid_pix_key')
     wrong = a.put('/streamer/pix', json={**_body('novaa@example.test'), 'current_password': 'incorreta'})
