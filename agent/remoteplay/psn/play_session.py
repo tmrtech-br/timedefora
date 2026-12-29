@@ -13,6 +13,7 @@ from pyremoteplay.const import OS_TYPE, USER_AGENT
 from pyremoteplay.crypt import SessionCipher
 from pyremoteplay.session import _gen_did, _get_aes_key, _get_rp_nonce, _get_session_headers
 from .profiles import profile_for
+from remoteplay import couch
 
 
 class RemotePlaySessionError(ConnectionError):
@@ -120,6 +121,7 @@ class Ps4Control:
         self.switched = asyncio.Event()
         self.error = None
         self._seen = deque(maxlen=128)
+        self.couch_replies = None  # habilitado explicitamente apenas para PS5
         self._reader = asyncio.create_task(self._read())
 
     async def _read(self):
@@ -155,6 +157,14 @@ class Ps4Control:
             data, self.frame = self.frame[8:8 + size], self.frame[8 + size:]
             if data:
                 data = self.cipher.decrypt(data)
+            if self.couch_replies is not None and kind in couch.INCOMING:
+                reply = couch.parse(kind, data)
+                if reply is None:
+                    raise RemotePlaySessionError("Resposta de assento malformada.")
+                try:
+                    self.couch_replies.put_nowait(reply)
+                except asyncio.QueueFull as exc:
+                    raise RemotePlaySessionError("Fila de respostas de assento cheia.") from exc
             if kind == 0x33:
                 identifier = data[1:].strip(b'\0')
                 if 24 <= len(identifier) <= 79 and identifier.isalnum():
@@ -165,6 +175,32 @@ class Ps4Control:
                 self.switched.set()
             if kind == 0x4:
                 raise RemotePlaySessionError(f'O {self.platform} solicitou um PIN de login para o canal de controle.')
+
+    def enable_couch(self):
+        if self.platform != "PS5":
+            raise RemotePlaySessionError("Multiplayer disponível somente no PS5.")
+        if self.couch_replies is None:
+            self.couch_replies = asyncio.Queue(maxsize=128)
+        return self.couch_replies
+
+    async def send_couch(self, kind, payload):
+        if self.platform != "PS5" or self.couch_replies is None:
+            raise RemotePlaySessionError("Multiplayer não habilitado.")
+        if kind not in (couch.JOIN_PS5, couch.LEAVE):
+            raise ValueError("Mensagem de assento não suportada")
+        channel = self.channel
+        if channel.closed or channel.transport is None:
+            raise ConnectionError("Canal de controle fechado.")
+        if len(channel._pending) >= 16:
+            raise BufferError("Fila RUDP cheia; nada foi cifrado.")
+        # Não há suspensão entre a verificação, a cifragem e a inserção na fila.
+        try:
+            await channel.send_ctrl(couch.frame(kind, self.cipher.encrypt(payload)))
+        except Exception:
+            # Depois de cifrar não se pode reutilizar o canal com contador incerto.
+            await self.channel.close()
+            await self.close()
+            raise
 
     async def _send_quiet(self, payload: bytes):
         """Heartbeat e respostas automáticas: fila RUDP cheia (console sem confirmar) não pode matar o leitor."""

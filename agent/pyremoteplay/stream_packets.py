@@ -897,6 +897,9 @@ class FeedbackState(PacketSection):
         super().__init__(state_type)
         self.state: ControllerState = kwargs.get("state") or ControllerState()
         self.host_type = kwargs.get("host_type") or TYPE_PS4
+        self.seat = kwargs.get("seat", 0)
+        if self.seat not in (0, 1):
+            raise ValueError("Assento inválido")
 
     def _get_quaternion(self) -> int:
         values = self.state.motion.orient.values()
@@ -939,7 +942,7 @@ class FeedbackState(PacketSection):
             buf,
             FeedbackHeader.LENGTH,
             # self._pack_motion_state(), # TODO: implement
-            self._MOTION_IDLE,
+            bytes([0xA0 | self.seat]) + self._MOTION_IDLE[1:],
             self.state.left.x,
             self.state.left.y,
             self.state.right.x,
@@ -994,6 +997,9 @@ class FeedbackEvent(PacketSection):
         super().__init__(button_type)
         self._is_active = kwargs.get("is_active")
         self._button_id = 0
+        self.seat = kwargs.get("seat", 0)
+        if self.seat not in (0, 1):
+            raise ValueError("Assento inválido")
 
     @property
     def length(self) -> int:
@@ -1009,9 +1015,9 @@ class FeedbackEvent(PacketSection):
     def pack(self, buf: bytearray):
         """Pack compiled bytes."""
         if self.length == 2:
-            pack_into("!BB", buf, 0, self.PREFIX, self.button_id)
+            pack_into("!BB", buf, 0, self.PREFIX | self.seat, self.button_id)
         else:
-            pack_into("!BBB", buf, 0, self.PREFIX, self.button_id, self.state)
+            pack_into("!BBB", buf, 0, self.PREFIX | self.seat, self.button_id, self.state)
 
     @property
     def state(self) -> int:

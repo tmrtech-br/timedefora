@@ -323,13 +323,13 @@ class RPStream:
         _LOGGER.debug("Sent Data ACK: %s", ack_tsn)
         self.send(msg.bytes(self._cipher, False, DATA_ACK_LENGTH))
 
-    def send_feedback(self, feedback_type: int, sequence: int, data=b"", state=None):
+    def send_feedback(self, feedback_type: int, sequence: int, data=b"", state=None, seat=0):
         """Send feedback packet."""
         if isinstance(self._protocol, RPStream.Protocol):
-            return self._protocol.on_loop(self._send_feedback, feedback_type, sequence, data, state)
-        return self._send_feedback(feedback_type, sequence, data, state)
+            return self._protocol.on_loop(self._send_feedback, feedback_type, sequence, data, state, seat) if seat else self._protocol.on_loop(self._send_feedback, feedback_type, sequence, data, state)
+        return self._send_feedback(feedback_type, sequence, data, state, seat) if seat else self._send_feedback(feedback_type, sequence, data, state)
 
-    def _send_feedback(self, feedback_type, sequence, data, state):
+    def _send_feedback(self, feedback_type, sequence, data, state, seat=0):
         if self.stop_event.is_set():
             raise ConnectionError('Queda de conexão Remote Play: sessão encerrada.')
         msg = FeedbackPacket(
@@ -338,12 +338,26 @@ class RPStream:
             data=data,
             state=state,
             host_type=self._session.type,
+            seat=seat,
         )
         trace = getattr(self, "control_trace", None)
         if trace is None:
             self.send(msg.bytes(self._cipher, True))
         else:
             self.send(msg.bytes(self._cipher, True, control_trace=trace))
+
+    def send_controller_connection(self, seat, connected):
+        """Anúncio explícito para sessões multiplayer PS5."""
+        if self._session.type != "PS5" or seat not in (0, 1):
+            raise ValueError("Anúncio disponível apenas para PS5 e assentos 0/1")
+        from remoteplay.couch import DS4, controller_connection, titular_connection
+        if seat == 0:
+            if not connected:
+                raise ValueError("Não é permitido desconectar o titular")
+            payload = titular_connection(DS4)
+        else:
+            payload = controller_connection(seat, connected, DS4 if connected else 0)
+        self.send_data(payload, 1, 1, proto=True)
 
     def send_congestion(self, received: int, lost: int):
         """Send congestion packet."""
