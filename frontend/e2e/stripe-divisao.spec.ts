@@ -13,6 +13,7 @@ test('mostra a divisão, confirma e transfere uma vez; cabe no celular', async (
       return true;
     }
     if (path === '/api/admin/stripe-splits/p1/transfer') { posts += 1; await route.fulfill({ json: { results: [{ status: 'created' }] } }); return true; }
+    if (path === '/api/admin/stripe-batches') { await route.fulfill({ json: [] }); return true; }
     if (path === '/api/admin/stripe-accounts') { await route.fulfill({ json: { configured: false, items: [] } }); return true; }
     if (path.startsWith('/api/admin/owner-payouts')) { await route.fulfill({ json: [] }); return true; }
     return false;

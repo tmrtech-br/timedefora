@@ -77,6 +77,8 @@ DEFAULTS = {
     'share_button_enabled': False,            # botão Share do controle (compartilhar/transmitir pela conta do console)
     'card_payments_enabled': False,            # pagamento com cartão (desligado: só Pix, estorno sem custo)
     'mp_account_money_enabled': False,        # saldo do Mercado Pago no checkout Pix
+    'stripe_payout_weekday': 0,                # card 597: dia do repasse semanal (0 = segunda)
+    'stripe_payout_hour': 10,                  # hora, America/Sao_Paulo
     'payment_gateway': 'mercadopago',          # card 597: gateway Pix ('mercadopago' | 'stripe' só teste); um por vez
     'payments_live': False,
     'payments_real_since': '',
