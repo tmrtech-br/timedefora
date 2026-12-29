@@ -41,7 +41,7 @@ function Grid<T extends Record<string, unknown>>({ rows, cols, empty, resetKey =
   rows: T[]; cols: [string, (r: T) => React.ReactNode][]; empty?: string; resetKey?: string;
 }) {
   const list = useClientPage(rows, resetKey);
-  return <div><DataTable mobileCards="tablet" limit={10} rows={list.rows} empty={empty} cols={cols} /><Pager list={list} /></div>;
+  return <div><DataTable key={list.page} mobileCards="tablet" limit={10} rows={list.rows} empty={empty} cols={cols} /><Pager list={list} /></div>;
 }
 
 /** Cada grupo de pendência traz campos diferentes: só entram as colunas que têm valor. */
@@ -55,7 +55,7 @@ function PayoutGrid({ rows, resetKey }: { rows: Payout[]; resetKey: string }) {
     ...(rows.some((p) => p.username) ? [['Recebedor', (p: Payout) => p.username ?? '—'] as [string, (p: Payout) => React.ReactNode]] : []),
     ['Valor', (p) => money(p.amount_cents)],
     ['Situação', (p) => [STATUS[p.status] ?? p.status, p.failure].filter(Boolean).join(' · ')],
-    ['Data prevista', (p) => p.arrival_date ? dateTime(new Date(p.arrival_date * 1000).toISOString()) : '—'],
+    ['Chegada', (p) => p.arrival_date ? dateTime(new Date(p.arrival_date * 1000).toISOString()) : '—'],
   ]} />;
 }
 

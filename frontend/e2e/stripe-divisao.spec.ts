@@ -90,10 +90,15 @@ test('conciliação: divergências e depósitos em grade, com rolagem e páginas
   await expect(grid.locator('tbody tr')).toHaveCount(20);
   await expect(card.getByRole('listitem')).toHaveCount(0);
   // a altura para na 10ª linha; o resto da página rola dentro da grade
-  expect(await grid.locator('..').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  const box = grid.locator('..');
+  await expect.poll(() => box.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await expect(card.getByText('Mostrando 1–20 de 23')).toBeVisible();
   await card.getByRole('button', { name: 'Próxima' }).first().click();
   await expect(grid.locator('tbody tr')).toHaveCount(3);
   await expect(grid.getByRole('cell', { name: 'tr_23' })).toBeVisible();
-  await expect(card.getByRole('table').nth(1).getByRole('cell', { name: /R\$\s*12,00/ })).toBeVisible();
+  expect(await box.evaluate((el) => el.scrollTop)).toBe(0);      // página nova começa no topo
+  await expect(card.getByRole('table').filter({ hasText: 'Chegada' }).getByRole('cell', { name: /R\$\s*12,00/ })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
