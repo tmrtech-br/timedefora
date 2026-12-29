@@ -1,10 +1,12 @@
 """Conciliação do Stripe de teste, só leitura. Card 597, pacote 6 (superadmin).
 
 `pending` usa só o banco; `check` consulta o Stripe quando alguém pede. Nada aqui move dinheiro nem corrige registro."""
+import threading
 from datetime import timedelta
 
 from ..core import timeutil
 from ..core.db import all_, one, tx
+from ..core.errors import AppError
 from . import stripe_splits
 from .stripe_provider import StripeProvider
 
@@ -12,19 +14,24 @@ DAYS = 30            # janela da comparação
 PAGES = 10           # de 100 transferências cada
 CONFIRMS = 20        # registradas que não vieram na lista e são conferidas uma a uma
 ACCOUNTS = 25        # contas conectadas olhadas por conferência
+CACHE = timedelta(seconds=60)   # cliques repetidos e abas paralelas reaproveitam a última conferência
+_lock = threading.Lock()
+_last: dict = {}
 
 
 def pending(conn) -> dict:
     """O que o sistema ainda deve resolver."""
-    held = all_(conn, '''select reason, count(*)::int sales, coalesce(sum(cents), 0)::bigint cents from (
-            select s.hold_reason reason, greatest(0, least(s.owner_cents + s.streamer_cents, s.total_cents - s.refunded_cents)
-                    - coalesce((select sum(t.owner_cents + t.streamer_cents) from stripe_transfers t
-                                 where t.payment_id=s.payment_id and t.status in ('created', 'offset')), 0)) cents
-              from stripe_splits s where s.hold_reason is not null and s.hold_reason <> 'ja_pago'
+    held = all_(conn, '''with owed as (   -- o que ainda falta sair de cada venda aprovada
+            select s.payment_id, s.hold_reason, greatest(0, least(s.owner_cents + s.streamer_cents,
+                    s.total_cents - s.refunded_cents) - coalesce((select sum(t.owner_cents + t.streamer_cents)
+                        from stripe_transfers t where t.payment_id=s.payment_id and t.status in ('created', 'offset')), 0)) cents
+              from stripe_splits s join payments p on p.id=s.payment_id and p.status='approved')
+        select reason, count(*)::int sales, coalesce(sum(cents), 0)::bigint cents from (
+            select hold_reason reason, cents from owed where hold_reason is not null and hold_reason <> 'ja_pago'
             union all
-            select t.hold_reason, t.owner_cents + t.streamer_cents from stripe_transfers t
-              join stripe_splits s on s.payment_id=t.payment_id
-             where t.status='held' and s.hold_reason is null) h
+            select t.hold_reason, least(sum(t.owner_cents + t.streamer_cents), o.cents) from stripe_transfers t
+              join owed o on o.payment_id=t.payment_id
+             where t.status='held' and o.hold_reason is null group by t.payment_id, t.hold_reason, o.cents) h
          where cents > 0 group by reason order by cents desc''')
     return {
         'held': [{'reason': stripe_splits.HOLDS.get(r['reason'], 'Aguardando liberação.'), 'sales': r['sales'],
@@ -90,6 +97,7 @@ def _compare(client) -> tuple[list, bool, int]:
     """Diferenças entre as transferências do Stripe e as registradas. Devolve (diferenças, parcial, aguardando)."""
     listed, partial = _listed_transfers(client)
     select = '''select t.stripe_transfer_id id, t.owner_cents + t.streamer_cents - t.offset_cents cents, r.code,
+            t.account_id, exists (select 1 from stripe_recoveries v where v.transfer_id=t.id and v.status='sending') reversing,
             coalesce((select sum(v.owner_cents + v.streamer_cents) from stripe_recoveries v
                        where v.transfer_id=t.id and v.status='reversed'), 0)::int reversed_cents
           from stripe_transfers t join payments p on p.id=t.payment_id join reservations r on r.id=p.reservation_id
@@ -102,7 +110,11 @@ def _compare(client) -> tuple[list, bool, int]:
         divergent = {r['transfer_id'] for r in all_(conn, 'select transfer_id from stripe_divergences')}
         sending = {f"payment:{r['payment_id']}" for r in all_(conn,
                    "select distinct payment_id from stripe_transfers where status='sending'")}
-    differences, waiting = [], 0
+        # A conta de teste é usada por outros ambientes: transferência de venda que não existe aqui não é nossa.
+        named = [(t.get('metadata') or {}).get('payment_id') for t in listed.values()]
+        ours = {str(r['id']) for r in all_(conn, 'select id from payments where id::text = any(%s)',
+                                           ([n for n in named if n],))}
+    differences, waiting, foreign = [], 0, 0
 
     def differ(kind, transfer_id, code, system, stripe):
         differences.append({'kind': kind, 'transfer_id': transfer_id, 'reservation_code': code,
@@ -121,39 +133,71 @@ def _compare(client) -> tuple[list, bool, int]:
         if not row:
             if transfer_id in divergent:
                 continue   # já aparece nas pendências
-            if found.get('transfer_group') in sending:
+            payment_id = (found.get('metadata') or {}).get('payment_id')
+            if payment_id and payment_id not in ours:
+                foreign += 1
+            elif found.get('transfer_group') in sending:
                 waiting += 1
             elif amount > reversed_cents:
                 differ('sem_registro', transfer_id, None, None, amount - reversed_cents)
             continue
         if amount != row['cents']:
             differ('valor', transfer_id, row['code'], row['cents'], amount)
-        if reversed_cents != row['reversed_cents']:
+        if found.get('destination') and row['account_id'] and found['destination'] != row['account_id']:
+            differ('destino', transfer_id, row['code'], row['cents'], amount)
+        if reversed_cents != row['reversed_cents'] and row['reversing']:
+            waiting += 1   # reversão pedida e ainda sem resposta: já aparece nas pendências
+        elif reversed_cents != row['reversed_cents']:
             differ('revertido', transfer_id, row['code'], row['reversed_cents'], reversed_cents)
-    return differences, partial, waiting
+    return differences, partial, waiting, foreign
 
 
 def check() -> dict:
+    """Uma conferência por vez; a última vale por um minuto."""
+    with _lock:
+        if not _last or timeutil.now() - _last['checked_at'] >= CACHE:
+            result = _check()
+            _last.clear()
+            _last.update(result)
+        return dict(_last)
+
+
+def _check() -> dict:
     """Consulta o Stripe agora. Qualquer falha sobe como erro: nunca vira zero nem "tudo certo"."""
     client = StripeProvider()
     balance = client.request('GET', '/balance')
-    payouts = client.request('GET', '/payouts', params={'limit': 20}).get('data') or []
+    platform = client.request('GET', '/payouts', params={'limit': 20})
+    payouts = platform.get('data') or []
     with tx() as conn:
         accounts = all_(conn, '''select a.account_id, u.username from stripe_accounts a join users u on u.id=a.user_id
                 where a.account_id is not null order by a.last_synced_at nulls first, u.username limit %s''',
                         (ACCOUNTS + 1,))
-    failed, partial = [], len(accounts) > ACCOUNTS
+    failed, unread, partial = [], [], len(accounts) > ACCOUNTS or bool(platform.get('has_more'))
     for account in accounts[:ACCOUNTS]:
-        page = client.request('GET', '/payouts', params={'limit': 20, 'status': 'failed'},
-                              account=account['account_id'])
+        try:
+            page = client.request('GET', '/payouts', params={'limit': 20, 'status': 'failed'},
+                                  account=account['account_id'])
+        except AppError:   # uma conta recusada não derruba o resto: aparece como não conferida
+            unread.append(account['username'])
+            partial = True
+            continue
         partial = partial or bool(page.get('has_more'))
         failed += [{'username': account['username'], **_payout(p)} for p in page.get('data') or []]
-    differences, cut, waiting = _compare(client)
+    differences, cut, waiting, foreign = _compare(client)
     return {'checked_at': timeutil.now(), 'days': DAYS, 'available_cents': _brl(balance.get('available')),
             'pending_cents': _brl(balance.get('pending')), 'payouts': [_payout(p) for p in payouts],
-            'account_failures': failed, 'differences': differences, 'waiting': waiting, 'partial': partial or cut}
+            'account_failures': failed, 'unread_accounts': unread, 'differences': differences, 'waiting': waiting,
+            'foreign': foreign, 'partial': partial or cut}
 
 
 def batch_report(conn, batch_id) -> dict | None:
     row = one(conn, 'select report from stripe_batches where id=%s', (batch_id,))
-    return row['report'] if row else None
+    report = row['report'] if row else None
+    if not report:
+        return None
+    ids = [person['user_id'] for person in report['people']]
+    names = {str(u['id']): u['username'] for u in all_(conn, 'select id, username from users where id = any(%s::uuid[])', (ids,))}
+    report['people'] = sorted(({**{k: v for k, v in person.items() if k != 'user_id'},
+                                'username': names.get(person['user_id'], '—')} for person in report['people']),
+                              key=lambda person: person['username'])
+    return report

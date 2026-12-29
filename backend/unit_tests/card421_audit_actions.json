@@ -122,6 +122,8 @@
     "payment.stripe_debt_returned": 90,
     "payment.stripe_reversal_unknown": 90,
     "payment.stripe_reversal_cancelled": 90,
+    "payment.stripe_reconciliation_checked": 90,
+    "payment.stripe_report_viewed": 90,
     "payment.stripe_reversal_created": 90,
     "payment.stripe_divergence_reduced": 90,
     "payment.stripe_divergence_resolved": 90,

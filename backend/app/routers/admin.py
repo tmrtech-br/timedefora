@@ -4460,7 +4460,12 @@ def stripe_reconciliation_pending(p: Principal = Depends(ADMIN)):
 def stripe_reconciliation_check(p: Principal = Depends(ADMIN)):
     """Card 597 (pacote 6): conferência no Stripe de teste, só leitura, quando pedida."""
     _require_superadmin_only(p)
-    return jsonable(stripe_reconciliation.check())
+    security.rate_limit(f'stripe-reconciliation:{p.user_id}', 6, 600)
+    result = stripe_reconciliation.check()
+    with tx() as conn:
+        audit_event(conn, 'payment.stripe_reconciliation_checked', 'stripe_reconciliation', None,
+                    details={'differences': len(result['differences']), 'partial': result['partial']})
+    return jsonable(result)
 
 
 @router.get('/stripe-batches/{batch_id}/report')
@@ -4469,6 +4474,8 @@ def stripe_batch_report(batch_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     _require_superadmin_only(p)
     with tx() as conn:
         report = stripe_reconciliation.batch_report(conn, batch_id)
+        if report:
+            audit_event(conn, 'payment.stripe_report_viewed', 'stripe_batches', batch_id)
     if not report:
         raise not_found('Este lote não tem relatório.')
     return report

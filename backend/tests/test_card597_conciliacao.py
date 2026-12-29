@@ -44,6 +44,7 @@ def connect(monkeypatch):
     monkeypatch.setattr(stripe_provider.httpx, 'request', fake)
     monkeypatch.setattr(settings, 'stripe_secret_key', 'sk_test_card597')
     monkeypatch.setattr(settings, 'stripe_webhook_secret', WHSEC)
+    stripe_reconciliation._last.clear()
     return fake
 
 
@@ -118,6 +119,7 @@ def test_lista_cortada_e_parcial_e_stripe_fora_e_erro(world, freeze, connect, mo
     connect.more = True
     assert api.get('/admin/stripe-reconciliation/stripe').json()['partial'] is True
     connect.more, connect.down = False, True
+    stripe_reconciliation._last.clear()
     r = api.get('/admin/stripe-reconciliation/stripe')
     assert r.status_code == 502 and 'differences' not in r.json()
 
@@ -166,3 +168,79 @@ def test_lote_sem_venda_nao_gera_relatorio(world, freeze, connect, monkeypatch):
     with tx() as conn:
         assert all(r['report'] is None for r in all_(conn, 'select report from stripe_batches'))
         assert stripe_reconciliation.batch_report(conn, '00000000-0000-0000-0000-000000000000') is None
+
+
+def test_streamer_sem_conta_entra_no_retido_do_relatorio(world, freeze, connect, monkeypatch):
+    sale = _ready(world, freeze, connect, monkeypatch)
+    api, _ = admin_api('chefe_sem_conta')
+    _sql("update streamers set email='ninguem@exemplo.invalid'")
+    _schedule(LATER)
+    stripe_payouts.run_due()
+    with tx() as conn:
+        batch = one(conn, 'select id from stripe_batches where report is not null')
+    report = api.get(f"/admin/stripe-batches/{batch['id']}/report").json()
+    assert report['unlinked_held_cents'] == 100 and report['totals']['held_cents'] == 100, report
+    assert report['totals']['sent_cents'] == 300 and api.get('/admin/stripe-reconciliation').json()['held'][0]['cents'] == 100
+
+
+def test_envio_pelo_botao_com_lote_aberto_entra_na_lista_de_vendas(world, freeze, connect, monkeypatch):
+    sale = _ready(world, freeze, connect, monkeypatch)
+    api, _ = admin_api('chefe_botao')
+    freeze(LATER)
+    with tx() as conn:
+        batch = one(conn, 'insert into stripe_batches(slot, created_at) values (%s,%s) returning id, slot, created_at',
+                    (LATER, LATER))
+    assert _transfer(sale).status_code == 200
+    stripe_payouts._finish(batch)
+    report = api.get(f"/admin/stripe-batches/{batch['id']}/report").json()
+    assert report['totals']['sent_cents'] == 400 and report['totals']['sales_sent'] == 1, report
+    assert [s['status'] for s in report['sales']] == ['sent']
+
+
+def test_venda_estornada_sai_do_retido(world, freeze, connect, monkeypatch):
+    sale = _ready(world, freeze, connect, monkeypatch)
+    api, _ = admin_api('chefe_estorno')
+    _sql("update stripe_accounts set status='restricted'")
+    connect.capability = {}
+    assert _transfer(sale).status_code == 200
+    assert api.get('/admin/stripe-reconciliation').json()['held']
+    _refund(sale, connect, 900)
+    stripe_splits.record_due()
+    assert api.get('/admin/stripe-reconciliation').json()['held'] == []
+
+
+def test_conta_recusada_nao_derruba_e_outro_ambiente_nao_e_diferenca(world, freeze, connect, monkeypatch):
+    _, api = _paid(world, freeze, connect, monkeypatch)
+    connect.transfers.append({'id': 'tr_outro', 'amount': 5, 'destination': 'acct_x',
+                              'transfer_group': 'payment:x', 'metadata': {'payment_id': 'de-outro-lugar'}})
+    connect.transfers[0]['destination'] = 'acct_errada'
+    original = connect.__class__.__call__
+
+    def refuse(self, method, url, **kwargs):
+        if url.endswith('/payouts') and kwargs['headers'].get('Stripe-Account'):
+            return self._status(403)
+        return original(self, method, url, **kwargs)
+
+    monkeypatch.setattr(connect.__class__, '__call__', refuse)
+    body = api.get('/admin/stripe-reconciliation/stripe').json()
+    assert body['partial'] is True and len(body['unread_accounts']) == 2 and body['foreign'] == 1
+    assert [d['kind'] for d in body['differences']] == ['destino']
+
+
+def test_limite_cache_e_auditoria(world, freeze, connect, monkeypatch):
+    _, api = _paid(world, freeze, connect, monkeypatch)
+    before = len(connect.calls)
+    for _ in range(6):
+        assert api.get('/admin/stripe-reconciliation/stripe').status_code == 200
+    used = len(connect.calls) - before
+    assert api.get('/admin/stripe-reconciliation/stripe').status_code == 429
+    assert len(connect.calls) - before == used
+    with tx() as conn:
+        assert one(conn, "select count(*) n from audit_logs where action='payment.stripe_reconciliation_checked'")['n'] == 6
+
+
+def test_nome_no_relatorio_segue_a_conta(world, freeze, connect, monkeypatch):
+    sale, api, batch = _batch(world, freeze, connect, monkeypatch)
+    _sql("update users set username='removido_um' where id=%s", sale.owner['id'])
+    report = api.get(f"/admin/stripe-batches/{batch['id']}/report").json()
+    assert 'removido_um' in [p['username'] for p in report['people']]

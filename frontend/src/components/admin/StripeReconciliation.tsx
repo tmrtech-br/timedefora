@@ -12,7 +12,7 @@ type Payout = { amount_cents: number; status: string; arrival_date: number | nul
 type Check = {
   checked_at: string; days: number; available_cents: number; pending_cents: number; payouts: Payout[]; account_failures: Payout[];
   differences: { kind: string; transfer_id: string; reservation_code: string | null; system_cents: number | null; stripe_cents: number | null }[];
-  waiting: number; partial: boolean;
+  waiting: number; partial: boolean; unread_accounts?: string[]; foreign?: number;
 };
 
 const GROUPS: [keyof Pending, string][] = [
@@ -23,7 +23,7 @@ const GROUPS: [keyof Pending, string][] = [
 const STATUS: Record<string, string> = { failed: 'falhou', sending: 'sem resposta', pending: 'pendente', restricted: 'restrita', disabled: 'desativada', paid: 'pago', in_transit: 'a caminho', canceled: 'cancelado' };
 const DIFFERENCE: Record<string, string> = {
   sem_registro: 'No Stripe, sem registro no sistema', nao_encontrada: 'Registrada, não encontrada no Stripe',
-  valor: 'Valor diferente', revertido: 'Valor revertido diferente',
+  valor: 'Valor diferente', revertido: 'Valor revertido diferente', destino: 'Enviada para conta diferente da registrada',
 };
 
 const describe = (r: Row) => [r.reservation_code, r.username, r.reason, r.status && (STATUS[r.status] ?? r.status),
@@ -59,11 +59,13 @@ export default function StripeReconciliation() {
       <p>Conferido em {dateTime(check.checked_at)}. Saldo disponível {money(check.available_cents)}; a liberar {money(check.pending_cents)}.</p>
       {check.partial && <p role="alert">Conferência parcial: há mais dados do que o limite desta consulta.</p>}
       {check.waiting > 0 && <p>{check.waiting} transferência(s) aguardando confirmação.</p>}
+      {!!check.foreign && <p>{check.foreign} transferência(s) de outro ambiente que usa a mesma conta de teste, fora da comparação.</p>}
+      {!!check.unread_accounts?.length && <p role="alert">Contas não conferidas (o Stripe recusou): {check.unread_accounts.join(', ')}.</p>}
       {check.differences.length
         ? <ul>{check.differences.map((d) => <li key={`${d.kind}-${d.transfer_id}`}>{DIFFERENCE[d.kind] ?? d.kind}: {[d.reservation_code, d.transfer_id,
           d.system_cents != null ? `sistema ${money(d.system_cents)}` : null, d.stripe_cents != null ? `Stripe ${money(d.stripe_cents)}` : null].filter(Boolean).join(' · ')}</li>)}</ul>
         : <p>{check.partial ? 'Nenhuma diferença na parte conferida.' : `Nenhuma diferença nas transferências dos últimos ${check.days} dias.`}</p>}
-      <p>Depósitos da plataforma: {check.payouts.length ? '' : 'nenhum.'}</p>
+      <p>Depósitos da plataforma (últimos 20): {check.payouts.length ? '' : 'nenhum.'}</p>
       {!!check.payouts.length && <ul>{check.payouts.map((p, i) => <li key={i}>{payout(p)}</li>)}</ul>}
       {!!check.account_failures.length && <><p>Depósitos com falha em contas de recebedores:</p>
         <ul>{check.account_failures.map((p, i) => <li key={i}>{payout(p)}</li>)}</ul></>}
@@ -74,6 +76,7 @@ export default function StripeReconciliation() {
 type Report = {
   slot: string; finished_at: string;
   sales: { reservation_code: string; status: string; reason: string | null }[];
+  unlinked_held_cents?: number;
   people: { username: string; sent_cents: number; sales: number; offset_cents: number; held_cents: number; reasons: string[] }[];
   totals: { sales_sent: number; sales_held: number; sales_failed: number; sent_cents: number; offset_cents: number; held_cents: number };
 };
@@ -96,7 +99,8 @@ export function BatchReportButton({ id, slot }: { id: string; slot: string }) {
       <div className="stack small">
         <p>Fechado em {dateTime(report.finished_at)}: {report.totals.sales_sent} enviada(s), {report.totals.sales_held} retida(s), {report.totals.sales_failed} com falha. Enviado {money(report.totals.sent_cents)}, retido {money(report.totals.held_cents)}, dívidas abatidas {money(report.totals.offset_cents)}.</p>
         <p><strong>Por pessoa</strong></p>
-        <ul>{report.people.map((p) => <li key={p.username}>{p.username}: enviado {money(p.sent_cents)} em {p.sales} venda(s)
+        {!!report.unlinked_held_cents && <p>Retido de streamer sem conta no site: {money(report.unlinked_held_cents)}.</p>}
+        <ul>{report.people.map((p, i) => <li key={i}>{p.username}: enviado {money(p.sent_cents)} em {p.sales} venda(s)
           {p.offset_cents ? `, abatido ${money(p.offset_cents)}` : ''}{p.held_cents ? `, retido ${money(p.held_cents)}` : ''}{p.reasons.length ? `. ${p.reasons.join(' ')}` : ''}</li>)}</ul>
         <p><strong>Vendas</strong></p>
         <ul>{report.sales.map((s) => <li key={s.reservation_code}>{s.reservation_code}: {SALE[s.status] ?? s.status}{s.reason ? ` · ${s.reason}` : ''}</li>)}</ul>
