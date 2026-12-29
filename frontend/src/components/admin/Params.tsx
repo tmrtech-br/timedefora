@@ -330,16 +330,17 @@ export default function Params() {
       {showPaymentAccount && <section className="card stack" aria-label="Pagamentos e recebimentos" style={{ minWidth: 0 }}>
         {head('paymentAccount', 'Pagamentos e recebimentos', 9)}
         {!isClosed('paymentAccount') && (<>
-          <fieldset className="param param-advanced" disabled={busy || !isSuper}>
-            <div><h3>Provedor de pagamento<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
+          <fieldset className="param param-advanced param-gateway" disabled={busy || !isSuper}>
+            <div className="param-gateway-copy"><h3>Provedor de pagamento<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
               <p>Gateway do Pix. Ativar um desativa o outro. O Stripe só funciona em teste, para os usuários da lista de teste do servidor, com os pagamentos reais desligados.</p></div>
-            <div className="param-ctrl">
+            <div className="param-gateway-options" role="radiogroup" aria-label="Provedor de pagamento">
               {GATEWAYS.map(([id, label]) => {
                 const on = String(v.payment_gateway ?? 'mercadopago') === id;
                 return (
-                  <label key={id} className="row">
+                  <label key={id} className="param-gateway-option">
                     <input type="radio" name="payment_gateway" checked={on}
-                      onChange={() => ask('payment_gateway', id, `Provedor de pagamento: ${label}`)} /> {label}
+                      onChange={() => ask('payment_gateway', id, `Provedor de pagamento: ${label}`)} />
+                    <span>{label}</span>
                   </label>);
               })}
             </div>
