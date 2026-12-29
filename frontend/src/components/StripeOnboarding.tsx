@@ -200,15 +200,16 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
   const done = status === 'active';
 
   return (
-    <section className={`card stack ${styles.card}`} aria-labelledby="stripe-titulo">
+    <section className={`card ${styles.card}`} aria-labelledby="stripe-titulo">
       <CardHeader id="stripe-titulo" mark={done ? <Check size={16} /> : stepNumber} done={done} title="Conta Stripe de teste" pill={STRIPE_PILL[status]} />
 
-      <p className="small muted" style={{ margin: 0 }}>
+      <p className={`small muted ${styles.intro}`}>
         {done
           ? 'Cadastro concluído no ambiente de teste do Stripe. O repasse atual por Pix não muda.'
           : 'Você informa CPF, conta bancária, aceite dos termos e a selfie direto no Stripe. A Time de Fora não guarda esses dados. O repasse atual por Pix não muda.'}
       </p>
 
+      <div className={styles.body}>
       {!done && asking && (
         <form
           id="stripe-codigo-form"
@@ -252,7 +253,9 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
           </ul>
         </div>
       )}
+      </div>
 
+      <div className={styles.footer}>
       {!done && !asking && (
         <div className={`${styles.actions} ${styles.actionsCentered}`}>
           <BusyButton
@@ -311,6 +314,8 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
           </a>
         </div>
       )}
+
+      </div>
 
       {confirming && (
         <ModalShell
@@ -460,6 +465,9 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
   const showPixForm = !pixError && (!hasPix || editingPix || !stripeEnabled || stripeStatus === 'active');
   const willCollapsePixForm = shouldToastPixSaved({ stripeEnabled, stripeStatus });
   const stripeCard = stripeError || stripeEnabled;
+  // Com o formulário aberto o Pix ocupa a linha inteira e o Stripe vai para baixo (sem vazio ao lado).
+  const sideBySide = showPix && stripeCard && !showPixForm;
+  const canToggle = stripeEnabled && stripeStatus !== 'active';
   const pixPill = pixError ? { tone: 'red', label: 'Indisponível' } : hasPix ? { tone: 'green', label: 'Cadastrada' } : { tone: 'amber', label: 'Obrigatória' };
 
   return (
@@ -473,35 +481,32 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
       )}
 
       {(showPix || stripeCard) && (
-        <div className={styles.columns} data-two={(showPix && stripeCard) || undefined}>
+        <div className={styles.columns} data-two={sideBySide || undefined}>
           {showPix && (
-            <section className={`card stack ${styles.card} ${styles.pixCard}`} aria-labelledby="pix-titulo">
+            <section className={`card ${styles.card}`} aria-labelledby="pix-titulo">
               <CardHeader id="pix-titulo" mark={hasPix ? <Check size={16} /> : '1'} done={hasPix} title="Chave Pix atual" pill={pixPill} />
 
-              {destinationApi.error && (
-                <BlockError what="a chave Pix" error={destinationApi.error} onRetry={() => void destinationApi.reload()} />
-              )}
+              <p className={`small ${styles.intro}`}>
+                {!pixError && hasPix && destination
+                  ? <span className={styles.pixMasked}>Atual: <b>Pix · {destination.masked}</b> (desde {dateTime(destination.updated_at)})</span>
+                  : <span className="muted">Os repasses são feitos para a chave Pix cadastrada em seu nome.</span>}
+              </p>
 
-              {!pixError && hasPix && destination && (
-                <div className={styles.pixSummaryRow}>
-                  <p className={styles.pixMasked}>
-                    Atual: <b>Pix · {destination.masked}</b> (desde {dateTime(destination.updated_at)})
-                  </p>
-                  {stripeEnabled && stripeStatus !== 'active' && (
-                    <button type="button" className={`btn sm ${styles.toggle}`} aria-expanded={editingPix} onClick={() => setEditingPix((v) => !v)}>
-                      {editingPix ? 'Fechar edição' : 'Alterar chave Pix'}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {showPixForm && (
-                <>
-                  <ul className="small muted owner-payout-rules" aria-label="Regra de repasse">
-                    <li><b>Quando:</b> o repasse é realizado {sla}.</li>
-                    <li><b>Como:</b> apenas por Pix. Sua parte de cada sessão é apurada conforme o percentual vigente registrado na data da venda.</li>
-                    <li><b>O que trava:</b> só conta sessão concluída sem problemas. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização, e o console não pode ser publicado (a chave é obrigatória).</li>
-                  </ul>
+              <div className={styles.body} data-open={showPixForm || undefined}>
+                {destinationApi.error && (
+                  <BlockError what="a chave Pix" error={destinationApi.error} onRetry={() => void destinationApi.reload()} />
+                )}
+                {!pixError && (
+                  <div className={styles.requirements}>
+                    <h3><Info size={16} aria-hidden="true" />Regras do repasse</h3>
+                    <ul className="owner-payout-rules" aria-label="Regra de repasse">
+                      <li><b>Quando:</b> o repasse é realizado {sla}.</li>
+                      <li><b>Como:</b> apenas por Pix. Sua parte de cada sessão é apurada conforme o percentual vigente registrado na data da venda.</li>
+                      <li><b>O que trava:</b> só conta sessão concluída sem problemas. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização, e o console não pode ser publicado (a chave é obrigatória).</li>
+                    </ul>
+                  </div>
+                )}
+                {showPixForm && (
                   <fieldset disabled={readOnly} className="owner-readonly-fieldset">
                     <PayoutForm
                       suppressSuccessNotice={willCollapsePixForm}
@@ -512,13 +517,23 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
                       }}
                     />
                   </fieldset>
-                </>
-              )}
+                )}
+              </div>
+
+              <div className={styles.footer}>
+                {!pixError && hasPix && canToggle && (
+                  <div className={`${styles.actions} ${styles.actionsCentered}`}>
+                    <button type="button" className="btn" aria-expanded={editingPix} onClick={() => setEditingPix((v) => !v)}>
+                      {editingPix ? 'Fechar edição' : 'Alterar chave Pix'}
+                    </button>
+                  </div>
+                )}
+              </div>
             </section>
           )}
 
           {stripeError && (
-            <section className={`card stack ${styles.card}`} aria-labelledby="stripe-titulo">
+            <section className={`card ${styles.card}`} aria-labelledby="stripe-titulo">
               <CardHeader id="stripe-titulo" mark={showPix ? 2 : 1} done={false}
                 title={showPix ? 'Cadastro adicional de recebimento' : 'Conta Stripe de teste'} pill={{ tone: 'red', label: 'Indisponível' }} />
               <BlockError

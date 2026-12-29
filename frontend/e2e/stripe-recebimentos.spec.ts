@@ -127,13 +127,30 @@ test('Portal do proprietário > Configurações bancárias: duas colunas no desk
   await expect(stripeCard.getByText('Requisitos do cadastro no Stripe')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Meus repasses' })).toContainText('Nenhum repasse ainda.');
 
-  // Desktop largo: duas colunas; abaixo disso empilha Pix, Stripe, repasses.
+  // Desktop largo, Pix fechado: duas colunas de mesma altura, com as ações na mesma linha.
   await page.setViewportSize({ width: 1440, height: 900 });
-  const wide = [(await pixCard.boundingBox())!, (await stripeCard.boundingBox())!];
-  expect(wide[1].x).toBeGreaterThan(wide[0].x + wide[0].width);
-  await page.setViewportSize({ width: 390, height: 844 });
-  const narrow = [(await pixCard.boundingBox())!, (await stripeCard.boundingBox())!];
-  expect(narrow[1].y).toBeGreaterThan(narrow[0].y + narrow[0].height - 1);
+  const box = async (l: typeof pixCard) => (await l.boundingBox())!;
+  const [pix, stripe] = [await box(pixCard), await box(stripeCard)];
+  expect(stripe.x).toBeGreaterThan(pix.x + pix.width);
+  expect(Math.abs(pix.y - stripe.y)).toBeLessThan(1);
+  expect(Math.abs(pix.height - stripe.height)).toBeLessThan(1);
+  const toggle = await box(page.getByRole('button', { name: 'Alterar chave Pix' }));
+  const start = await box(page.getByRole('button', { name: 'Completar cadastro no Stripe' }));
+  expect(Math.abs(toggle.y - start.y)).toBeLessThan(2);
+
+  // Pix aberto ocupa a linha inteira e o Stripe desce.
+  await page.getByRole('button', { name: 'Alterar chave Pix' }).click();
+  const [openPix, below] = [await box(pixCard), await box(stripeCard)];
+  expect(below.y).toBeGreaterThan(openPix.y + openPix.height - 1);
+  expect(Math.abs(openPix.width - below.width)).toBeLessThan(1);
+  await page.getByRole('button', { name: 'Fechar edição' }).click();
+
+  // Tablet e celular empilham: Pix, depois Stripe.
+  for (const [width, height] of [[1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    const [top, bottom] = [await box(pixCard), await box(stripeCard)];
+    expect(bottom.y).toBeGreaterThan(top.y + top.height - 1);
+  }
 
   for (const [width, height] of [[1440, 900], [1024, 768], [820, 1180], [844, 390], [390, 844]]) {
     await page.setViewportSize({ width, height });
