@@ -87,7 +87,7 @@ def test_external_failure_fails_closed(env, status):
 
 
 def test_outage_allows_only_nonrestricted_existing_console(env, monkeypatch):
-    monkeypatch.setattr(readiness, '_unavailable', lambda user_id: (str(user_id), None, None, 'unavailable', None))
+    monkeypatch.setattr(readiness, '_unavailable', lambda user_id, cause='provider': (str(user_id), None, None, 'unavailable', None))
     env['sync'] = RuntimeError('indisponível')
     token = readiness.prepare('owner')
     assert not readiness.ready(object(), 'owner', token)

@@ -100,10 +100,10 @@ def _use_code(conn, user_id, code: str) -> None:
         raise AppError(403, 'invalid_confirmation', 'Código inválido ou vencido. Peça um novo código.')
 
 
-def _tell(conn, user_id, message: str) -> None:
+def _tell(conn, user_id, message: str, *, dedupe=None) -> None:
     """Aviso imediato ao titular (e-mail e no site)."""
     notifications.notify(conn, str(user_id), 'stripe_account_status', {'aviso': message},
-                         dedupe=f'stripe-notice:{user_id}:{uuid4().hex}', link=PAGE)
+                         dedupe=dedupe or f'stripe-notice:{user_id}:{uuid4().hex}', link=PAGE)
 
 
 def _create_account(user: dict, key: str) -> str:
@@ -224,7 +224,11 @@ def _changed(conn, user_id, before: str, after: str) -> None:
     audit_event(conn, 'payment.stripe_status_changed', 'stripe_accounts', user_id, details={'from': before, 'to': after})
     if before == 'active':   # voltou a pedir informação: os lembretes recomeçam
         conn.execute('update stripe_accounts set reminder_count=0, last_reminder_at=null where user_id=%s', (user_id,))
-    _tell(conn, user_id, f'A situação do seu cadastro de recebimento agora é: {_LABEL[after]}.')
+    window = int(timeutil.now().timestamp()) // 3600
+    account = one(conn, 'select account_id from stripe_accounts where user_id=%s', (user_id,))
+    identity = account['account_id'] if account and account['account_id'] else 'unlinked'
+    _tell(conn, user_id, f'A situação do seu cadastro de recebimento agora é: {_LABEL[after]}.',
+          dedupe=f'stripe-status:{user_id}:{identity}:{after}:{window}')
     if after == 'restricted':
         admins = all_(conn, """select distinct u.id from users u
             join role_assignments ra on ra.user_id=u.id and ra.revoked_at is null
@@ -234,7 +238,7 @@ def _changed(conn, user_id, before: str, after: str) -> None:
             notifications.notify(conn, str(admin['id']), 'staff_incident',
                 {'incidente': 'Conta de recebimento Stripe restrita',
                  'detalhe': f'Verifique o cadastro de recebimento do usuário {user_id} em Repasses.'},
-                dedupe=f'stripe-restricted:{user_id}:{admin["id"]}:{uuid4().hex}', link='/admin/repasses')
+                dedupe=f'stripe-restricted:{user_id}:{identity}:{after}:{admin["id"]}:{window}', link='/admin/repasses')
 
 
 def unlink(user_id, actor_id: str, reason: str) -> None:

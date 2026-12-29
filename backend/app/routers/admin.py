@@ -2630,10 +2630,10 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
     """Remarcação (ex.: pagamento tardio ou falha operacional). Valida a nova janela com o mesmo motor."""
     from ..services import stripe_readiness
     with tx() as read_conn:
-        original = one(read_conn, 'select game_id from reservations where id=%s', (rid,))
+        original = one(read_conn, 'select game_id, console_id from reservations where id=%s', (rid,))
     if not original:
         raise not_found('Reserva não encontrada.')
-    tokens = stripe_readiness.prepare_game(original['game_id'])
+    tokens = stripe_readiness.prepare_game(original['game_id'], original['console_id'])
     with tx() as conn:
         from ..services import owner_terms
         owner_terms.lock(conn)
@@ -2654,13 +2654,16 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
         if payment and one(conn, """select 1 from refunds where payment_id=%s
                                    and status in ('requested','processing','completed') limit 1""", (payment['id'],)):
             raise conflict('refund_in_progress', 'Um estorno já comprometeu o crédito desta reserva.')
-        slots = scheduling.find_slots(conn, r['game_id'], r['minutes'], 'scheduled', body.start_at, lock=True, exclude_reservation=rid, today_only=False)
+        slots = scheduling.find_slots(conn, r['game_id'], r['minutes'], 'scheduled', body.start_at,
+                                      console_id=r['console_id'], lock=True, exclude_reservation=rid, today_only=False)
         slots = [slot for slot in slots if stripe_readiness.booking_ready(conn,
                  (owner := one(conn, 'select owner_user_id from consoles where id=%s', (slot.console_id,)))['owner_user_id'],
                  tokens.get(str(owner['owner_user_id'])))]
         if not slots:
-            raise conflict('slot_unavailable', 'Horário indisponível para remarcação.')
+            raise conflict('slot_unavailable', 'Horário indisponível no console original. Escolha outra data no mesmo console ou solicite o estorno.')
         sl = slots[0]
+        if str(sl.console_id) != str(r['console_id']):
+            raise conflict('slot_unavailable', 'A reserva deve permanecer no console original. Escolha outra data ou solicite o estorno.')
         agent_capacity.require_runtime_slot(conn, sl.console_id, sl.start, sl.blocked_until, exclude=rid)
         if one(conn, '''select 1 from console_preparations where reservation_id=%s
                         and attempt_until > clock_timestamp()''', (rid,)):

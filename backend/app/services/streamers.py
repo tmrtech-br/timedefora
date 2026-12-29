@@ -309,8 +309,9 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
     if pix or clear_pix:
         changed.update(_pix_columns(*(pix or (None, None))))
     prospective = {**before, **changed}
-    if prospective['commission_bps'] and prospective['status'] == 'active' and any(
-            k in changed for k in ('commission_bps', 'status', 'owner_user_id', 'email', 'destination_enc')):
+    activates_commission = ('commission_bps' in changed and changed['commission_bps'] > before['commission_bps'])
+    changes_recipient = any(k in changed for k in ('status', 'owner_user_id', 'email', 'destination_enc'))
+    if prospective['commission_bps'] and prospective['status'] == 'active' and (activates_commission or changes_recipient):
         if one(conn, 'select 1 from coupons where streamer_id=%s and active limit 1', (streamer_id,)):
             from . import stripe_readiness
             receiver = stripe_readiness.resolve_streamer_user(conn, prospective.get('owner_user_id'), prospective.get('email'))

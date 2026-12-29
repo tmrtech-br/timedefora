@@ -1,13 +1,14 @@
 """P8 exercitado em banco descartável com transporte Stripe substituído."""
 from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from psycopg.types.json import Jsonb
 
 from app.core import timeutil
 from app.core.errors import AppError
-from app.core.db import one, tx
-from app.services import stripe_accounts, stripe_readiness, console_profiles
+from app.core.db import insert, one, tx
+from app.services import stripe_accounts, stripe_readiness, console_profiles, scheduling
 from conftest import add_pix, admin_api, at, login, make_user, pay, reserve
 from test_card473_publicar_exige_pix import _owner_console
 from test_card499_streamers import _coupon, _streamer
@@ -67,9 +68,20 @@ def test_republicacao_restrita_preserva_marca_e_avisa(world, connect, monkeypatc
 def test_remarcacao_da_equipe_nao_move_para_console_restrito(world, freeze, connect, monkeypatch):  # noqa: F811
     owner = make_user('dono_remarcacao_admin_p8', roles=('client', 'owner'))
     _console_do_dono(world, owner)
+    other_owner = make_user('outro_dono_p8', roles=('client', 'owner'))
+    with tx() as conn:
+        other = insert(conn, 'consoles', {'code': 'AAA-ALT', 'name': 'Outro console',
+            'platform_id': world['platform']['id'], 'status': 'online', 'owner_user_id': other_owner['id']})
+        insert(conn, 'console_connection_configs', {'console_id': other['id'], 'method': 'simulated', 'validated_at': at(2, 7),
+            'video_validated_at': at(2, 7), 'audio_validated_at': at(2, 7), 'control_validated_at': at(2, 7), 'heartbeat_validated_at': at(2, 7)})
+        insert(conn, 'owner_console_rates', {'console_id': other['id'], 'min_minutes': 10, 'max_minutes': 120,
+                                             'rate_unit': 'minute', 'rate_cents': 100})
+        insert(conn, 'console_game_assignments', {'console_id': other['id'], 'game_id': world['game']['id'],
+                                                   'starts_at': at(2, 8), 'ends_at': at(2, 10)})
+        conn.execute('update consoles set is_published=true where id=%s', (other['id'],))
     freeze(at(2, 8))
     player = login(make_user('jogador_remarc_p8'))
-    reservation = reserve(player, world, 10, 'scheduled', at(2, 9))
+    reservation = reserve(player, world, 10, 'scheduled', at(2, 9), console_id=str(world['console']['id']))
     assert reservation.status_code == 201
     rid = reservation.json()['id']
     assert pay(player, rid).status_code == 200
@@ -77,9 +89,43 @@ def test_remarcacao_da_equipe_nao_move_para_console_restrito(world, freeze, conn
     with tx() as conn:
         conn.execute("insert into stripe_accounts(user_id, account_id, status) values (%s,'acct_admin_resched_p8','restricted')", (owner['id'],))
         conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
+        before = one(conn, 'select console_id, owner_user_id, owner_share_bps from reservations where id=%s', (rid,))
+        slots = scheduling.find_slots(conn, world['game']['id'], 10, 'scheduled', at(2, 9, 30), today_only=False)
+        assert any(str(slot.console_id) == str(other['id']) for slot in slots)
     admin, _ = admin_api('admin_remarcacao_p8')
     result = admin.post(f'/admin/reservations/{rid}/reschedule', json={'start_at': at(2, 9, 30).isoformat(), 'reason': 'Teste de remarcação'})
     assert result.status_code == 409 and result.json()['code'] == 'slot_unavailable'
+    assert 'estorno' in result.json()['detail']
+    with tx() as conn:
+        after = one(conn, 'select console_id, owner_user_id, owner_share_bps from reservations where id=%s', (rid,))
+    assert before == after
+
+
+def test_alerta_deduplica_concorrencia_preservando_conta_causa_e_estado(world, freeze, caplog):
+    _, supervisor = admin_api('super_alerta_p8')
+    first = make_user('alerta_dono_a')
+    second = make_user('alerta_dono_b')
+    freeze(at(2, 8))
+    with tx() as conn:
+        conn.execute("insert into stripe_accounts(user_id, account_id, status) values (%s,'acct_alerta_a','active')", (first['id'],))
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        list(executor.map(lambda _: stripe_readiness._unavailable(first['id'], 'provider'), range(8)))
+    stripe_readiness._unavailable(first['id'], 'configuration')
+    stripe_readiness._unavailable(second['id'], 'provider')
+    with tx() as conn:
+        conn.execute("update stripe_accounts set account_id='acct_alerta_b' where user_id=%s", (first['id'],))
+    stripe_readiness._unavailable(first['id'], 'provider')
+    freeze(at(2, 9))
+    stripe_readiness._unavailable(first['id'], 'provider')
+    with tx() as conn:
+        notices = conn.execute("select dedupe_key from notification_deliveries where user_id=%s and event_code='staff_incident'", (supervisor['id'],)).fetchall()
+        stripe_accounts._changed(conn, first['id'], 'pending', 'restricted')
+        stripe_accounts._changed(conn, first['id'], 'pending', 'restricted')
+        stripe_accounts._changed(conn, first['id'], 'restricted', 'active')
+        states = conn.execute("select dedupe_key from notification_deliveries where user_id=%s and event_code='stripe_account_status'", (first['id'],)).fetchall()
+    assert len(notices) == 5
+    assert len(states) == 2
+    assert caplog.text.count('Verificação Stripe indisponível') == 12
 
 
 def test_indisponibilidade_avisa_e_preserva_reserva_de_conta_ativa(world, connect, monkeypatch, caplog):  # noqa: F811
@@ -198,6 +244,21 @@ def test_troca_de_recebedor_exige_stripe_do_novo_titular(world, connect, monkeyp
     assert _coupon(admin, streamer).status_code == 201
     result = admin.patch(f"/admin/streamers/{streamer['id']}", json={'owner_user_id': str(second['id'])})
     assert result.status_code == 409 and result.json()['code'] == 'stripe_account_required'
+
+
+def test_reducao_de_comissao_com_conta_restrita_e_permitida(world, connect, monkeypatch):  # noqa: F811
+    payee = make_user('streamer_red_p8')
+    use_stripe(payee, monkeypatch=monkeypatch)
+    connect.accounts['fixture'] = {'id': 'acct_reduce_p8', 'capability': 'active'}
+    with tx() as conn:
+        conn.execute("insert into stripe_accounts(user_id, account_id, status) values (%s,'acct_reduce_p8','active')", (payee['id'],))
+        conn.execute("insert into global_settings(key,value) values ('stripe_required_to_publish',%s)", (Jsonb(True),))
+    admin, _ = admin_api('admin_red_p8')
+    streamer = _streamer(admin, owner_user_id=str(payee['id']))
+    assert _coupon(admin, streamer).status_code == 201
+    connect.set_capability('restricted')
+    result = admin.patch(f"/admin/streamers/{streamer['id']}", json={'commission_bps': 500})
+    assert result.status_code == 200 and result.json()['commission_bps'] == 500
 
 
 def test_restricao_bloqueia_nova_reserva_sem_alterar_existente(world, freeze, connect, monkeypatch):  # noqa: F811

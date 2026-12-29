@@ -175,12 +175,13 @@ def deactivate_requirement(conn, console_id, stripe_tokens=None):
             from . import notifications
             from .preparation import notify_staff
             for row in skipped:
+                steps = 'Pix e Stripe' if stripe_readiness.required(conn, row['owner_user_id']) else 'Pix'
                 if row['owner_user_id']:
                     notifications.notify(conn, str(row['owner_user_id']), 'stripe_account_status',
-                                         {'aviso': 'Seu console não foi republicado. Confira Pix e Stripe em Recebimentos.'},
+                                         {'aviso': f'Seu console não foi republicado. Confira {steps} em Recebimentos e publique o console manualmente.'},
                                          dedupe=f"profile-republish:{row['id']}:{device['revision']}", link='/recebimentos')
                 notify_staff(conn, 'staff_incident', {'incidente': 'Republicação pendente',
-                             'detalhe': f"Confira Pix e Stripe do console {row['id']}."},
+                             'detalhe': f"Confira {steps} do console {row['id']}; a publicação será manual."},
                              dedupe=f"profile-republish:{row['id']}:{device['revision']}", link='/admin/repasses')
         from .catalog import invalidate_after_commit  # import tardio: evita ciclo
         invalidate_after_commit(conn)  # cache do catálogo (card 340 C)
