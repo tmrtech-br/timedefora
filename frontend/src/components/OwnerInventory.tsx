@@ -179,6 +179,7 @@ export default function OwnerInventory({
           readOnly={readOnly}
           profile={isDual ? 'dual' : 'owner'}
           streamerPix={streamerPix}
+          streamerTermsPending={streamerTermsPending}
           onGoSupport={() => go('suporte')}
           onGoSummary={() => go('dashboard')}
         />
@@ -201,18 +202,20 @@ function Payments({
   readOnly = false,
   profile = 'owner',
   streamerPix = null,
+  streamerTermsPending = false,
   onGoSupport,
   onGoSummary,
 }: {
   readOnly?: boolean;
   profile?: 'owner' | 'dual';
   streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null } | null;
+  streamerTermsPending?: boolean;
   onGoSupport?: () => void;
   onGoSummary?: () => void;
 } = {}) {
   return (
     <section id="recebimento">
-      <PayoutSetup showPix readOnly={readOnly} profile={profile} streamerPix={streamerPix} onGoSupport={onGoSupport} onGoSummary={onGoSummary} />
+      <PayoutSetup showPix readOnly={readOnly} profile={profile} streamerPix={streamerPix} streamerTermsPending={streamerTermsPending} onGoSupport={onGoSupport} onGoSummary={onGoSummary} />
     </section>
   );
 }

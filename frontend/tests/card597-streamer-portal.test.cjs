@@ -226,8 +226,8 @@ test('S3/S4: isolamento do portal, saldos sem filtro (M1), tabela acessível (M3
   assert.match(ownerDashSrc, /<MyPayouts title="Meus repasses do aluguel"/);
   assert.doesNotMatch(stripeSrc, /<MyPayouts/);
   assert.match(stripeSrc, /Seus repasses ficam no fim do/);
-  // M4: texto neutro sem afirmar "Cadastrada" quando o backend não informa Pix.
-  assert.match(stripeSrc, /A chave não é exibida aqui\. Confirme com o Suporte\./);
+  // S2b: Configurações bancárias consulta /streamer/pix (sem texto antigo "Cadastrada pela equipe Time de Fora").
+  assert.match(stripeSrc, /'\/streamer\/pix'/);
   assert.doesNotMatch(stripeSrc, /Cadastrada pela equipe Time de Fora/);
   // M1: busca /streamer/summary sem de/ate para saldos.
   assert.match(streamerDashSrc, /useApi<StreamerSummary>\('\/streamer\/summary'/);

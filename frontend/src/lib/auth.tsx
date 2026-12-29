@@ -177,5 +177,6 @@ export function safeNextPath(next: string | null | undefined, fallback = '/'): s
   return target.startsWith('/') && !target.startsWith('//') && !target.includes('\\') && !/[\u0000-\u001f]/.test(target) ? target : '/';
 }
 
-/** Papéis que podem configurar e confirmar o TOTP da própria conta. */
-export const canManageMfa = (me: Me | null) => isStaff(me) || !!me?.roles.includes('owner');
+/** Papéis ou vínculo de streamer que podem configurar, confirmar ou gerenciar o TOTP da própria conta. */
+export const canManageMfa = (me: Me | null, linkedStreamer = false) =>
+  Boolean(me) && (isStaff(me) || !!me?.roles.includes('owner') || me?.is_streamer === true || linkedStreamer || Boolean(me?.mfa_enabled));

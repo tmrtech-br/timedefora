@@ -5,12 +5,19 @@ import { useEffect, useRef, useState } from 'react';
 import { BusyButton } from '@/components/busy/Busy';
 import DigitCodeField from '@/components/DigitCodeField';
 import { PayoutForm } from '@/components/owner/PayoutForm';
+import StreamerPixPanel from '@/components/streamer/StreamerPixCard';
 import { toast } from '@/components/Toaster';
 import { Alert, BlockError, ModalShell, Skeleton } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
+import {
+  computeStreamerOnlySummary,
+  resolveStreamerPixState,
+  type StreamerPixResponse,
+} from '@/lib/streamerPix.mjs';
 import {
   computePayoutSummary,
   formatCountdown,
@@ -359,7 +366,7 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
 
 /** Cartão em acordeão. O conteúdo fica montado quando retraído, então nada digitado se perde. */
 function AccordionCard({ id, mark, done, title, pill, open, onToggle, overlay, children }: {
-  id: 'pix' | 'stripe';
+  id: 'pix' | 'streamer-pix' | 'stripe';
   mark: React.ReactNode;
   done: boolean;
   title: string;
@@ -396,17 +403,9 @@ type PayoutSetupProps = {
   renew?: boolean;
   profile?: 'owner' | 'streamer' | 'dual';
   streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null } | null;
+  streamerTermsPending?: boolean;
   onGoSupport?: () => void;
   onGoSummary?: () => void;
-};
-
-const STREAMER_PIX_TYPE: Record<string, string> = {
-  cpf: 'CPF',
-  cnpj: 'CNPJ',
-  email: 'E-mail',
-  phone: 'Telefone',
-  evp: 'Chave aleatória',
-  random: 'Chave aleatória',
 };
 
 /** Card 597: tela de recebimento usada nas Configurações bancárias (proprietário e streamer) e em /recebimentos. */
@@ -417,16 +416,23 @@ export function PayoutSetup({
   renew = false,
   profile,
   streamerPix = null,
+  streamerTermsPending = false,
   onGoSupport,
   onGoSummary,
 }: PayoutSetupProps) {
+  const { me } = useAuth();
+  const isStreamerOnly = profile === 'streamer' && !showPix;
+  const isDual = profile === 'dual' && !readOnly;
+  const showStreamerPix = isStreamerOnly || isDual;
+  const shouldFetchStreamerPix = showStreamerPix && !readOnly && !streamerTermsPending && me?.email_verified !== false;
   const destinationApi = useApi<Destination | null>(showPix ? '/owner/payout-destination' : null);
+  const streamerPixApi = useApi<StreamerPixResponse>(shouldFetchStreamerPix ? '/streamer/pix' : null);
   const stripeApi = useApi<StripeView>(readOnly ? null : '/me/stripe-account');
   const features = useFeatures();
   const [editingPix, setEditingPix] = useState(false);
   // Um cartão aberto por vez; começam retraídos, salvo na volta do Stripe.
-  const [openCard, setOpenCard] = useState<'pix' | 'stripe' | null>(returned || renew ? 'stripe' : null);
-  const toggleCard = (card: 'pix' | 'stripe') => setOpenCard((current) => (current === card ? null : card));
+  const [openCard, setOpenCard] = useState<'pix' | 'streamer-pix' | 'stripe' | null>(returned || renew ? 'stripe' : null);
+  const toggleCard = (card: 'pix' | 'streamer-pix' | 'stripe') => setOpenCard((current) => (current === card ? null : card));
   const syncHandled = useRef(false);
   const [syncing, setSyncing] = useState(returned);
   const alive = useRef(true);
@@ -435,6 +441,18 @@ export function PayoutSetup({
   const rawDest = destinationApi.data;
   const destination: Destination | null = rawDest && !Array.isArray(rawDest) && typeof rawDest === 'object' && 'kind' in rawDest
     ? rawDest
+    : null;
+  const rawStreamerPix = streamerPixApi.data;
+  const fetchedStreamerPix: StreamerPixResponse | null = rawStreamerPix && !Array.isArray(rawStreamerPix) && typeof rawStreamerPix === 'object' && 'has_pix' in rawStreamerPix
+    ? rawStreamerPix
+    : null;
+  const fallbackStreamerPix: StreamerPixResponse | null = !fetchedStreamerPix && streamerPix && streamerPix.hasPix != null
+    ? {
+        has_pix: Boolean(streamerPix.hasPix),
+        pix_masked: streamerPix.masked ?? null,
+        pix_key_type: streamerPix.keyType ?? null,
+        updated_at: null,
+      }
     : null;
   const hasPix = destination?.kind === 'pix';
   const pixError = Boolean(showPix && destinationApi.error);
@@ -492,12 +510,13 @@ export function PayoutSetup({
     );
   }, [returned, readOnly, stripeApi.data?.enabled, stripeApi.reload]);
 
-  if (!showPix && stripeApi.error) {
+  if (!showPix && !isStreamerOnly && stripeApi.error) {
     return <BlockError what="o cadastro de recebimento" error={stripeApi.error} onRetry={() => void stripeApi.reload()} />;
   }
   // Espera também o Stripe: sem isso o formulário do Pix aparece aberto e fecha em seguida.
   const stripePending = !readOnly && !stripeApi.data && !stripeApi.error;
-  const loading = stripePending || shouldShowPayoutSkeleton({
+  const streamerPixPending = isStreamerOnly && shouldFetchStreamerPix && streamerPixApi.loading && !fetchedStreamerPix && !streamerPixApi.error;
+  const loading = stripePending || streamerPixPending || shouldShowPayoutSkeleton({
     showPix,
     destinationLoading: destinationApi.loading,
     destinationData: destinationApi.data,
@@ -508,26 +527,25 @@ export function PayoutSetup({
   if (loading) {
     return (
       <div className={styles.layout}>
-        <div role="status" aria-label="Carregando o cadastro de recebimento"><Skeleton h={showPix ? 260 : 160} /></div>
+        <div role="status" aria-label="Carregando o cadastro de recebimento"><Skeleton h={showPix || isStreamerOnly ? 260 : 160} /></div>
       </div>
     );
   }
 
-  const isStreamerOnly = profile === 'streamer' && !showPix;
-  const isDual = profile === 'dual';
-  const showReadOnlyStreamerPix = isStreamerOnly;
-  const streamerPixType = streamerPix?.keyType ? STREAMER_PIX_TYPE[streamerPix.keyType.toLowerCase()] ?? streamerPix.keyType : '';
-  const streamerPixMasked = streamerPix?.masked
-    ? `${streamerPix.masked}${streamerPixType ? ` (${streamerPixType})` : ''}`
+  const streamerPixState = showStreamerPix
+    ? resolveStreamerPixState({
+        loading: shouldFetchStreamerPix && streamerPixApi.loading,
+        data: fetchedStreamerPix ?? (shouldFetchStreamerPix ? null : fallbackStreamerPix),
+        error: shouldFetchStreamerPix ? streamerPixApi.error : null,
+        termsPending: streamerTermsPending || termsRequired,
+        emailVerified: me?.email_verified ?? true,
+        mfaEnabled: Boolean(me?.mfa_enabled),
+        mfaVerified: Boolean(me?.mfa_verified),
+      })
     : null;
-  const streamerHasPix = streamerPix?.hasPix === true || Boolean(streamerPixMasked);
-  const streamerMissingPix = streamerPix?.hasPix === false && !streamerPixMasked;
-  const streamerPixPill = streamerHasPix
-    ? { tone: 'green', label: 'Cadastrada' }
-    : streamerMissingPix
-      ? { tone: 'amber', label: 'Pendente' }
-      : { tone: 'cyan', label: 'Via Suporte' };
-  const hasPixCard = showPix || showReadOnlyStreamerPix;
+
+  const hasPixCard = showPix || isStreamerOnly;
+  const stripeStepNumber = showPix && isDual ? 3 : hasPixCard ? 2 : 1;
 
   const summary = computePayoutSummary({
     showPix,
@@ -538,17 +556,13 @@ export function PayoutSetup({
     stripeError,
   });
 
-  const streamerFallbackSummary = isStreamerOnly && !stripeEnabled && !stripeError
-    ? {
-        kind: (streamerMissingPix ? 'warn' : 'info') as 'warn' | 'info',
-        text: streamerPixMasked
-          ? `Atual: Pix · ${streamerPixMasked}. Para trocar a chave, fale com o Suporte.`
-          : streamerHasPix
-            ? 'Sua chave Pix de streamer está cadastrada. Para trocar a chave, fale com o Suporte.'
-            : streamerMissingPix
-              ? 'Nenhuma chave Pix cadastrada para seus cupons. Fale com o Suporte para cadastrar.'
-              : 'A chave Pix de cupons não é exibida aqui. Confirme ou solicite alteração pelo Suporte.',
-      }
+  const streamerSummary = isStreamerOnly && streamerPixState
+    ? computeStreamerOnlySummary({
+        pixState: streamerPixState,
+        stripeEnabled,
+        stripeStatus,
+        stripeError,
+      })
     : null;
 
   const sla = features?.owner_payout_sla_text || 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe';
@@ -557,13 +571,21 @@ export function PayoutSetup({
   const stripeCard = stripeError || stripeEnabled;
   const canToggle = stripeEnabled && stripeStatus !== 'active';
   const pixPill = pixError ? { tone: 'red', label: 'Indisponível' } : hasPix ? { tone: 'green', label: 'Cadastrada' } : { tone: 'amber', label: 'Não cadastrada' };
-  const activeSummary = streamerFallbackSummary ?? summary;
+  const activeSummary = streamerSummary ?? summary;
   const showPayoutsMovedNotice = Boolean(showPix || profile);
+  const showTermsBanner = termsRequired && (!isStreamerOnly || streamerPixState?.status !== 'terms_required');
 
   return (
     <div className={styles.layout}>
-      <Alert inline kind={activeSummary.kind}>{activeSummary.text}</Alert>
-      {termsRequired && <Alert inline kind="warn"><span>Aceite os termos do streamer para cadastrar o recebimento. <Link className="link-purple" href="/streamer">Ler e aceitar os termos</Link></span></Alert>}
+      <Alert inline kind={activeSummary.kind}>
+        <span>
+          {activeSummary.text}
+          {isStreamerOnly && streamerPixState?.status === 'terms_required' && (
+            <> <Link className="link-purple" href="/streamer">Ler e aceitar os termos</Link></>
+          )}
+        </span>
+      </Alert>
+      {showTermsBanner && <Alert inline kind="warn"><span>Aceite os termos do streamer para cadastrar o recebimento. <Link className="link-purple" href="/streamer">Ler e aceitar os termos</Link></span></Alert>}
       {stripeEnabled && showPix && <p>Para publicar, mantenha uma chave Pix válida. Quando a exigência Stripe estiver ativa, conclua também o cadastro Stripe; contas restritas impedem novas reservas.</p>}
       {stripeEnabled && isStreamerOnly && <p>Mantenha sua chave Pix em dia e conclua o cadastro Stripe quando disponível para receber seus repasses de cupons sem retenção.</p>}
       {syncing && stripeEnabled && (
@@ -575,41 +597,26 @@ export function PayoutSetup({
 
       {(hasPixCard || stripeCard) && (
         <div className={styles.cards}>
-          {showReadOnlyStreamerPix && (
+          {isStreamerOnly && streamerPixState && (
             <AccordionCard
               id="pix"
-              mark={streamerHasPix ? <Check size={16} /> : '1'}
-              done={streamerHasPix}
+              mark={streamerPixState.hasPix ? <Check size={16} /> : '1'}
+              done={streamerPixState.hasPix}
               title="Chave Pix"
-              pill={streamerPixPill}
+              pill={streamerPixState.pill}
               open={openCard === 'pix'}
               onToggle={() => toggleCard('pix')}
             >
-              <dl className={styles.pixMeta}>
-                <dt>Chave</dt>
-                <dd>
-                  {streamerPixMasked
-                    ?? (streamerHasPix
-                      ? 'Informada à equipe Time de Fora'
-                      : streamerMissingPix
-                        ? 'Ainda não cadastrada'
-                        : 'A chave não é exibida aqui. Confirme com o Suporte.')}
-                </dd>
-                <dt>Situação</dt>
-                <dd>Obrigatória para receber</dd>
-              </dl>
-              <p className="small dim" style={{ margin: 0 }}>
-                {streamerMissingPix
-                  ? 'Fale com o Suporte para cadastrar sua chave Pix.'
-                  : streamerHasPix
-                    ? 'Para trocar a chave, fale com o Suporte.'
-                    : 'Para conferir ou trocar sua chave Pix, fale com o Suporte.'}{' '}
-                {onGoSupport ? (
-                  <button type="button" className={styles.inlineAction} onClick={onGoSupport}>Abrir Suporte</button>
-                ) : (
-                  <Link className="link-purple" href="/suporte">Ir para o Suporte</Link>
-                )}
-              </p>
+              <StreamerPixPanel
+                pixState={streamerPixState}
+                pixError={streamerPixApi.error}
+                readOnly={readOnly}
+                isDual={false}
+                onAttention={() => setOpenCard('pix')}
+                onReloadPix={streamerPixApi.reload}
+                onPixUpdated={(next) => streamerPixApi.setData(next)}
+                onGoSupport={onGoSupport}
+              />
             </AccordionCard>
           )}
 
@@ -621,20 +628,8 @@ export function PayoutSetup({
                 {!pixError && hasPix && destination
                   ? <span className={styles.pixMasked}>Atual: <b>Pix · {destination.masked}</b> (desde {dateTime(destination.updated_at)})</span>
                   : <span className="muted">Os repasses são feitos para a chave Pix cadastrada em seu nome.</span>}
+                {isDual && <span className="muted"> Vale para o aluguel dos seus consoles.</span>}
               </p>
-
-              {isDual && (
-                <div className={styles.box}>
-                  <h3><Info size={16} aria-hidden="true" />Chave Pix de streamer (separada)</h3>
-                  <p>
-                    {streamerPixMasked
-                      ? <>Chave Pix cadastrada para cupons: <b>{streamerPixMasked}</b>. Para trocar a chave de streamer, fale com o Suporte.</>
-                      : streamerMissingPix
-                        ? 'A chave Pix acima vale para o aluguel dos seus consoles. A chave Pix do seu cadastro de streamer ainda não está cadastrada — fale com o Suporte.'
-                        : 'A chave Pix acima vale para o aluguel dos seus consoles. A chave Pix do seu cadastro de streamer não é exibida aqui; confirme ou solicite alteração pelo Suporte.'}
-                  </p>
-                </div>
-              )}
 
               <div className={styles.rules}>
                 {destinationApi.error && (
@@ -687,8 +682,31 @@ export function PayoutSetup({
             </AccordionCard>
           )}
 
+          {showPix && isDual && streamerPixState && (
+            <AccordionCard
+              id="streamer-pix"
+              mark={streamerPixState.hasPix ? <Check size={16} /> : '2'}
+              done={streamerPixState.hasPix}
+              title="Chave Pix de streamer"
+              pill={streamerPixState.pill}
+              open={openCard === 'streamer-pix'}
+              onToggle={() => toggleCard('streamer-pix')}
+            >
+              <StreamerPixPanel
+                pixState={streamerPixState}
+                pixError={streamerPixApi.error}
+                readOnly={readOnly}
+                isDual
+                onAttention={() => setOpenCard('streamer-pix')}
+                onReloadPix={streamerPixApi.reload}
+                onPixUpdated={(next) => streamerPixApi.setData(next)}
+                onGoSupport={onGoSupport}
+              />
+            </AccordionCard>
+          )}
+
           {stripeError && (
-            <AccordionCard id="stripe" mark={hasPixCard ? 2 : 1} done={false} open={openCard === 'stripe'} onToggle={() => toggleCard('stripe')}
+            <AccordionCard id="stripe" mark={stripeStepNumber} done={false} open={openCard === 'stripe'} onToggle={() => toggleCard('stripe')}
               title={showPix ? 'Cadastro adicional de recebimento' : 'Conta Stripe de teste'} pill={{ tone: 'red', label: 'Indisponível' }}>
               <BlockError
                 what={showPix ? 'o cadastro adicional de recebimento' : 'o cadastro no Stripe'}
@@ -701,7 +719,7 @@ export function PayoutSetup({
           {stripeEnabled && stripeStatus && (
             <StripeOnboardingStep
               status={stripeStatus}
-              stepNumber={hasPixCard ? 2 : 1}
+              stepNumber={stripeStepNumber}
               onReload={stripeApi.reload}
               renew={renew}
               open={openCard === 'stripe'}

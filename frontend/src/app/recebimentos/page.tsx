@@ -30,6 +30,7 @@ function Recebimentos() {
         keyType: streamer.linked.pix_key_type ?? null,
       }
     : null;
+  const streamerTermsPending = Boolean(streamer.linked && !streamer.linked.terms?.accepted_at);
   return (
     <div className="stack">
       <PageHeader title={isOwner || isStreamer ? 'Configurações bancárias' : 'Recebimentos'} subtitle="Situação do seu cadastro para receber repasses.">
@@ -43,6 +44,7 @@ function Recebimentos() {
         showPix={isOwner}
         profile={profile}
         streamerPix={streamerPix}
+        streamerTermsPending={streamerTermsPending}
         returned={params.get('retorno') === '1'}
         renew={params.get('renovar') === '1'}
       />

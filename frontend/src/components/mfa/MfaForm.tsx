@@ -8,10 +8,12 @@ import { canManageMfa, useAuth } from '@/lib/auth';
 import { BusyButton } from '@/components/busy/Busy';
 
 /** Ativação (QR e códigos de recuperação) ou confirmação do segundo fator; usado na página /mfa e na janela. */
-export default function MfaForm({ onDone, onLockChange }: {
+export default function MfaForm({ onDone, onLockChange, linkedStreamer = false }: {
   onDone: () => void;
   /** `true` enquanto há pedido em andamento ou códigos de recuperação na tela: fechar agora perderia o retorno. */
   onLockChange?: (locked: boolean) => void;
+  /** `true` quando a sessão tem vínculo ativo/pausado de streamer (reconhecido via /streamer/access). */
+  linkedStreamer?: boolean;
 }) {
   const { me, refresh } = useAuth();
   const [code, setCode] = useState('');
@@ -20,7 +22,7 @@ export default function MfaForm({ onDone, onLockChange }: {
   const [sending, setSending] = useState(false);
   const [enrollment, setEnrollment] = useState<{ secret: string; otpauth_uri: string }>();
   const [recovery, setRecovery] = useState<string[]>([]);
-  const setupRequired = canManageMfa(me) && !me?.mfa_enabled;
+  const setupRequired = canManageMfa(me, linkedStreamer) && !me?.mfa_enabled;
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     e.stopPropagation();   // dentro de uma janela, o envio não pode chegar ao formulário de baixo
