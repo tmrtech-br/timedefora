@@ -46,50 +46,68 @@
   margin: 0;
 }
 
-/* A caixa de regras/requisitos estica: nos dois cartões ela termina na mesma linha. */
-.body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.rules,
+.extra {
+  display: grid;
   min-width: 0;
-}
-
-.body > .requirements {
-  flex: 1 0 auto;
 }
 
 .footer {
   margin-top: auto;
   display: grid;
-  gap: 10px;
+  gap: 12px;
+  min-width: 0;
 }
 
+.rules:empty,
+.extra:empty,
 .footer:empty {
   display: none;
 }
 
-/* Lado a lado só em tela larga; cabeçalho, introdução, corpo e rodapé compartilham as linhas. */
+/* Lado a lado só em tela larga: os dois cartões dividem as mesmas cinco linhas
+   (cabeçalho, introdução, regras, requisitos, ações), então tudo começa e termina junto. */
 @media (min-width: 1280px) {
   .columns[data-two] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: auto auto 1fr auto;
+    grid-template-rows: repeat(5, auto);
     row-gap: 12px;
   }
 
   .columns[data-two] > .card {
     display: grid;
-    grid-row: span 4;
+    grid-row: span 5;
     grid-template-rows: subgrid;
     margin: 0;
   }
 
+  .columns[data-two] .footer {
+    align-self: end;
+  }
+
   /* Pix aberto ocupa a linha: regras à esquerda, formulário à direita. */
-  .columns:not([data-two]) .body[data-open] {
+  .columns:not([data-two]) .card[data-open] {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-    gap: 16px;
+    grid-auto-flow: row dense;
+    column-gap: 16px;
+    align-content: start;
+  }
+
+  .card[data-open] > .cardHeader,
+  .card[data-open] > .intro,
+  .card[data-open] > .footer {
+    grid-column: 1 / -1;
+  }
+
+  .card[data-open] > .rules,
+  .card[data-open] > .extra {
+    grid-column: 1;
+  }
+
+  .card[data-open] > .pixForm {
+    grid-column: 2;
+    grid-row: 3 / span 2;
   }
 }
 
@@ -125,7 +143,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.body :global(.owner-payout-fields) {
+.pixForm :global(.owner-payout-fields) {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -133,34 +151,43 @@
   min-width: 0;
 }
 
-.requirements {
+.box {
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--panel2);
+  font-size: 13px;
+  color: var(--muted);
 }
 
-.requirements h3 {
+.box h3 {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 0 0 8px;
   font-size: 14px;
+  color: var(--text);
 }
 
-.requirements h3 svg {
+.box h3 svg {
   flex: none;
   color: var(--purple);
 }
 
-.requirements ul {
+.box ul {
   list-style: disc;
   margin: 0;
   padding-left: 20px;
   display: grid;
   gap: 6px;
-  font-size: 13px;
-  color: var(--muted);
+}
+
+.box p {
+  margin: 0;
+}
+
+.box ul + p {
+  margin-top: 10px;
 }
 
 .actions {

@@ -205,11 +205,36 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
 
       <p className={`small muted ${styles.intro}`}>
         {done
-          ? 'Cadastro concluído no ambiente de teste do Stripe. O repasse atual por Pix não muda.'
-          : 'Você informa CPF, conta bancária, aceite dos termos e a selfie direto no Stripe. A Time de Fora não guarda esses dados. O repasse atual por Pix não muda.'}
+          ? 'Cadastro concluído no ambiente de teste do Stripe. A conta Stripe é adicional: a chave Pix continua obrigatória.'
+          : 'Você informa CPF, conta bancária, aceite dos termos e a selfie direto no Stripe. A Time de Fora não guarda esses dados. A conta Stripe é adicional: a chave Pix continua obrigatória.'}
       </p>
 
-      <div className={styles.body}>
+      <div className={styles.rules}>
+        <div className={styles.box}>
+          <h3><Info size={16} aria-hidden="true" />Repasse pelo Stripe (modo teste)</h3>
+          <ul aria-label="Regra de repasse pelo Stripe">
+            <li><b>Quando:</b> automático, uma vez por semana, no dia e horário definidos pela Time de Fora. Entram só vendas com mais de 7 dias e de sessões encerradas há pelo menos 24 horas.</li>
+            <li><b>Como:</b> transferência para a sua conta Stripe. Sua parte de cada sessão segue o percentual vigente na data da venda; se a mesma pessoa for proprietário e streamer da venda, as duas partes vão juntas.</li>
+            <li><b>O que trava:</b> com a conta Stripe incompleta ou restrita, os valores ficam retidos e identificados até regularizar. Venda estornada não é repassada.</li>
+          </ul>
+          <p>Modo de teste: nenhuma transferência de dinheiro real. Vale só para vendas pagas pelo Stripe de teste, que não entram no repasse por Pix.</p>
+        </div>
+      </div>
+
+      <div className={styles.extra}>
+        {!done && (
+          <div className={styles.box}>
+            <h3><Info size={16} aria-hidden="true" />Requisitos do cadastro no Stripe</h3>
+            <ul>
+              <li>CPF, dados bancários e selfie, informados diretamente no Stripe</li>
+              <li>Validação em tempo real no ambiente de testes</li>
+              <li>Seus dados estão seguros e não são salvos pela Time de Fora</li>
+            </ul>
+          </div>
+        )}
+      </div>
+
+      <div className={styles.footer}>
       {!done && asking && (
         <form
           id="stripe-codigo-form"
@@ -243,19 +268,6 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
         </form>
       )}
 
-      {!done && (
-        <div className={styles.requirements}>
-          <h3><Info size={16} aria-hidden="true" />Requisitos do cadastro no Stripe</h3>
-          <ul>
-            <li>CPF, dados bancários e selfie, informados diretamente no Stripe</li>
-            <li>Validação em tempo real no ambiente de testes</li>
-            <li>Seus dados estão seguros e não são salvos pela Time de Fora</li>
-          </ul>
-        </div>
-      )}
-      </div>
-
-      <div className={styles.footer}>
       {!done && !asking && (
         <div className={`${styles.actions} ${styles.actionsCentered}`}>
           <BusyButton
@@ -483,7 +495,7 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
       {(showPix || stripeCard) && (
         <div className={styles.columns} data-two={sideBySide || undefined}>
           {showPix && (
-            <section className={`card ${styles.card}`} aria-labelledby="pix-titulo">
+            <section className={`card ${styles.card}`} aria-labelledby="pix-titulo" data-open={showPixForm || undefined}>
               <CardHeader id="pix-titulo" mark={hasPix ? <Check size={16} /> : '1'} done={hasPix} title="Chave Pix atual" pill={pixPill} />
 
               <p className={`small ${styles.intro}`}>
@@ -492,13 +504,13 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
                   : <span className="muted">Os repasses são feitos para a chave Pix cadastrada em seu nome.</span>}
               </p>
 
-              <div className={styles.body} data-open={showPixForm || undefined}>
+              <div className={styles.rules}>
                 {destinationApi.error && (
                   <BlockError what="a chave Pix" error={destinationApi.error} onRetry={() => void destinationApi.reload()} />
                 )}
                 {!pixError && (
-                  <div className={styles.requirements}>
-                    <h3><Info size={16} aria-hidden="true" />Regras do repasse</h3>
+                  <div className={styles.box}>
+                    <h3><Info size={16} aria-hidden="true" />Repasse por Pix</h3>
                     <ul className="owner-payout-rules" aria-label="Regra de repasse">
                       <li><b>Quando:</b> o repasse é realizado {sla}.</li>
                       <li><b>Como:</b> apenas por Pix. Sua parte de cada sessão é apurada conforme o percentual vigente registrado na data da venda.</li>
@@ -506,19 +518,29 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
                     </ul>
                   </div>
                 )}
-                {showPixForm && (
-                  <fieldset disabled={readOnly} className="owner-readonly-fieldset">
-                    <PayoutForm
-                      suppressSuccessNotice={willCollapsePixForm}
-                      onSaved={() => {
-                        setEditingPix(false);
-                        if (willCollapsePixForm) toast('ok', 'Chave Pix salva.', 'pix-saved');
-                        void destinationApi.reload();
-                      }}
-                    />
-                  </fieldset>
+              </div>
+
+              <div className={styles.extra}>
+                {stripeEnabled && (
+                  <div className={styles.box}>
+                    <h3><Info size={16} aria-hidden="true" />Chave Pix sempre obrigatória</h3>
+                    <p>A conta Stripe é adicional e nunca substitui o Pix, mesmo depois de ativa. Sem chave Pix em seu nome, o console não pode ser publicado.</p>
+                  </div>
                 )}
               </div>
+
+              {showPixForm && !pixError && (
+                <fieldset disabled={readOnly} className={`owner-readonly-fieldset ${styles.pixForm}`}>
+                  <PayoutForm
+                    suppressSuccessNotice={willCollapsePixForm}
+                    onSaved={() => {
+                      setEditingPix(false);
+                      if (willCollapsePixForm) toast('ok', 'Chave Pix salva.', 'pix-saved');
+                      void destinationApi.reload();
+                    }}
+                  />
+                </fieldset>
+              )}
 
               <div className={styles.footer}>
                 {!pixError && hasPix && canToggle && (

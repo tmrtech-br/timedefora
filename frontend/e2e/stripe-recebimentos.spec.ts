@@ -138,6 +138,14 @@ test('Portal do proprietário > Configurações bancárias: duas colunas no desk
   const start = await box(page.getByRole('button', { name: 'Completar cadastro no Stripe' }));
   expect(Math.abs(toggle.y - start.y)).toBeLessThan(2);
 
+  // Regras lado a lado, começando na mesma linha; o Stripe deixa claro que o Pix segue obrigatório.
+  const pixRules = await box(pixCard.getByRole('list', { name: 'Regra de repasse' }));
+  const stripeRules = await box(stripeCard.getByRole('list', { name: 'Regra de repasse pelo Stripe' }));
+  expect(Math.abs(pixRules.y - stripeRules.y)).toBeLessThan(1);
+  await expect(stripeCard).toContainText('a chave Pix continua obrigatória');
+  await expect(stripeCard).toContainText('nenhuma transferência de dinheiro real');
+  await expect(pixCard).toContainText('nunca substitui o Pix');
+
   // Pix aberto ocupa a linha inteira e o Stripe desce.
   await page.getByRole('button', { name: 'Alterar chave Pix' }).click();
   const [openPix, below] = [await box(pixCard), await box(stripeCard)];
@@ -297,6 +305,8 @@ test('streamer fora da lista de teste não oferece cadastro nem quebra Pix', asy
   await open(page, { enabled: false, status: 'pending', links: 0, synced: [] }, '/recebimentos', streamerSession);
   await expect(page.getByText('Não há cadastro de recebimento pendente')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toHaveCount(0);
+  // Regras do Stripe só para quem está na lista de teste.
+  await expect(page.getByText('Repasse pelo Stripe (modo teste)')).toHaveCount(0);
 });
 
 test('owner + superadmin em /recebimentos não consulta destino Pix e mantém passo Stripe acessível', async ({ page }) => {
