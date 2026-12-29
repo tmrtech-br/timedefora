@@ -17,6 +17,7 @@ from .payment_providers import ProviderPayment
 from .settings_store import get_settings, without_settings_snapshot
 
 API = 'https://api.stripe.com/v1'
+API_V2 = 'https://api.stripe.com/v2'
 API_VERSION = '2026-12-16.endive'
 BRAND_NAME = 'Time de Fora'
 # O Checkout não aceita sessão com menos de 30 min.
@@ -62,7 +63,8 @@ class StripeProvider:
     name = 'stripe'
 
     def request(self, method: str, path: str, *, data: dict | None = None, params: dict | None = None,
-                idempotency_key: str | None = None, missing_ok: bool = False) -> dict | None:
+                idempotency_key: str | None = None, missing_ok: bool = False,
+                json: dict | None = None, base: str = API) -> dict | None:
         key = secret_key()
         if not key:
             raise AppError(503, 'stripe_unavailable', 'Stripe de teste não configurado.')
@@ -70,7 +72,8 @@ class StripeProvider:
         if idempotency_key:
             headers['Idempotency-Key'] = idempotency_key
         try:
-            response = httpx.request(method, API + path, headers=headers, data=data, params=params, timeout=15)
+            body_kwargs = {'json': json} if json is not None else {'data': data}
+            response = httpx.request(method, base + path, headers=headers, params=params, timeout=15, **body_kwargs)
         except httpx.HTTPError:
             raise AppError(502, 'stripe_unreachable', 'Não foi possível contatar o Stripe.') from None
         if missing_ok and response.status_code == 404:
@@ -87,6 +90,11 @@ class StripeProvider:
         if body.get('livemode') is True:
             raise AppError(502, 'stripe_live_refused', 'Objeto do modo real recusado: somente teste.')
         return body
+
+    def request_v2(self, method: str, path: str, *, body: dict | None = None, params: dict | None = None,
+                   idempotency_key: str | None = None) -> dict:
+        """API v2 (contas conectadas): corpo em JSON. Mesmas recusas do v1."""
+        return self.request(method, path, json=body, params=params, idempotency_key=idempotency_key, base=API_V2)
 
     def create_checkout(self, payment: dict, reservation: dict, game_title: str, method: str) -> dict:
         if method != 'pix':

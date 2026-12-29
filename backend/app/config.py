@@ -150,6 +150,8 @@ class Settings:
     # Card 597: Stripe SOMENTE em modo teste (sk_test_). Vazio = desligado. A lista de teste nunca vem do banco.
     stripe_secret_key: str = field(default_factory=lambda: os.getenv('STRIPE_SECRET_KEY', ''), repr=False)
     stripe_webhook_secret: str = field(default_factory=lambda: os.getenv('STRIPE_WEBHOOK_SECRET', ''), repr=False)
+    # Card 597 (pacote 2): segredo do endpoint de avisos das contas conectadas. Opcional: sem ele, o worker consulta.
+    stripe_connect_webhook_secret: str = field(default_factory=lambda: os.getenv('STRIPE_CONNECT_WEBHOOK_SECRET', ''), repr=False)
     stripe_test_user_ids: tuple[str, ...] = field(default_factory=lambda: _uuid_list('STRIPE_TEST_USER_IDS'))
     # Google OAuth
     google_client_id: str = field(default_factory=lambda: os.getenv('GOOGLE_CLIENT_ID', ''))

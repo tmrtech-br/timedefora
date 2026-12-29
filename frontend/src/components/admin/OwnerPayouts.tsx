@@ -105,6 +105,24 @@ function DestinationText({ d, kind }: { d: Record<string, string> | null | undef
 }
 
 /** Repasses aos proprietários: com o provedor "manual", a equipe paga pelo banco e marca como pago aqui. */
+type StripeAccounts = { configured: boolean; items: { user_id: string | null; username: string; status: string; last_reminder_at: string | null }[] };
+const STRIPE_STATUS: Record<string, string> = { pending: 'Pendente', restricted: 'Restrito', active: 'Ativo', no_site_account: 'Sem conta no site' };
+
+/** Card 597 (pacote 2): só aparece com o Stripe de teste configurado e alguém na lista. */
+function StripeAccountsSection() {
+  const list = useApi<StripeAccounts>('/admin/stripe-accounts');
+  if (!list.data?.configured || !list.data.items?.length) return null;
+  return <section className="card stack">
+    <h2 style={{ margin: 0 }}>Cadastro no Stripe (teste)</h2>
+    <p className="small muted">Quem ainda não está ativo não recebe pelo Stripe: os valores acumulam. “Sem conta no site”: peça ao streamer para se cadastrar com o mesmo e-mail e confirmá-lo.</p>
+    <DataTable limit={10} rows={list.data.items} empty="Ninguém na lista de teste." cols={[
+      ['Quem recebe', (r) => r.username],
+      ['Situação', (r) => STRIPE_STATUS[r.status] ?? r.status],
+      ['Último lembrete', (r) => r.last_reminder_at ? dateTime(r.last_reminder_at) : '—'],
+    ]} />
+  </section>;
+}
+
 export default function OwnerPayouts() {
   const [draft, setDraft] = useState(DEFAULT_FILTERS);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
@@ -266,6 +284,7 @@ export default function OwnerPayouts() {
       </Modal>}
     </section>
 
+    <StripeAccountsSection />
     <section className="card stack" aria-labelledby="review-settlements-heading">
       <div className={styles.sectionHead}>
         <div>

@@ -77,6 +77,12 @@ def _template(conn, code: str, channel: str) -> dict | None:
         return {'subject': 'Sessão encerrada: não conseguimos abrir o seu jogo', 'body_text': 'Olá, {nome_usuario}! ' + body,
                 'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
                              '</p><p><a href="{link}">Ver a reserva</a></p><p>Equipe Time de Fora</p></body></html>'}
+    if code == 'stripe_onboarding_reminder' and channel in ('email', 'in_app'):
+        body = ('Falta concluir o seu cadastro para receber os repasses. Entre no site e toque em '
+                '"Completar cadastro". Enquanto isso, os valores ficam acumulados. (Ambiente de teste.)')
+        return {'subject': 'Conclua seu cadastro para receber repasses', 'body_text': 'Olá, {nome_usuario}! ' + body,
+                'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
+                             '</p><p><a href="{link}">Completar cadastro</a></p><p>Equipe Time de Fora</p></body></html>'}
     if code in payout_templates and channel in ('email', 'in_app'):
         subject, body = payout_templates[code]
         return {'subject': subject, 'body_text': body, 'body_html': (

@@ -36,7 +36,7 @@ from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog, diagnostics
 from ..services import catalog as catalog_service
-from ..services import payment_config, stripe_provider, auth as auth_service
+from ..services import payment_config, stripe_accounts, stripe_provider, auth as auth_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -4396,6 +4396,14 @@ def reject_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = Dep
 
 
 # ================================================================== repasses aos proprietários
+@router.get('/stripe-accounts')
+def stripe_accounts_status(p: Principal = Depends(ADMIN)):
+    """Card 597 (pacote 2): situação do cadastro de quem recebe (modo teste). Sem e-mail nem documento."""
+    _require_money(p)
+    with tx() as conn:
+        return jsonable(stripe_accounts.admin_listing(conn))
+
+
 @router.get('/payout-reminder')
 def payout_reminder_summary(p: Principal = Depends(ADMIN)):
     """Card 585: quantidade, valor e prazo do que há a repassar, para o popup do painel."""

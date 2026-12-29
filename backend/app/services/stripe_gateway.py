@@ -15,13 +15,14 @@ from ..config import settings
 from ..core import timeutil
 from ..core.db import audit_event, one, tx
 from ..core.errors import AppError
-from . import maintenance, payments, preparation, stripe_provider
+from . import maintenance, payments, preparation, stripe_accounts, stripe_provider
 from .stripe_provider import StripeProvider
 
 log = logging.getLogger(__name__)
 SESSION_EVENTS = ('checkout.session.completed', 'checkout.session.async_payment_succeeded',
                   'checkout.session.async_payment_failed', 'checkout.session.expired')
 INTENT_EVENTS = ('payment_intent.succeeded', 'payment_intent.payment_failed')
+ACCOUNT_EVENTS = ('account.updated',)
 RECONCILE_KEY = '_stripe_reconciled_at'
 _OBJECT_ID = re.compile(r'^[A-Za-z0-9_]{1,200}$')
 _background = threading.Lock()
@@ -111,6 +112,8 @@ def handle_event(event: dict, timestamp: int) -> str:
                 status = _sync_session(StripeProvider().get_session(object_id))
             elif kind in INTENT_EVENTS:
                 status = apply_intent(object_id, 'webhook')
+            elif kind in ACCOUNT_EVENTS:
+                status = stripe_accounts.sync_account(object_id)
     except Exception as exc:   # qualquer falha precisa liberar o evento para a reentrega
         error = exc.message if isinstance(exc, AppError) else f'falha inesperada ({type(exc).__name__})'
         log.warning('Webhook do Stripe não concluído: %s', error)
@@ -266,7 +269,7 @@ def reconcile_in_background() -> threading.Thread | None:
 
     def run():
         try:
-            for step in (reconcile_pending, reconcile_daily):
+            for step in (reconcile_pending, reconcile_daily, stripe_accounts.sync_due, stripe_accounts.send_reminders):
                 try:
                     step()
                 except Exception as exc:
