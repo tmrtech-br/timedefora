@@ -61,25 +61,37 @@ class InicializacaoEgressTest(unittest.TestCase):
                 ps = r'''
 $ErrorActionPreference = 'Stop'
 $path = $args[0]
+$here = 'C:\Timedefora'
+$ApiPort = 8000
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Sintaxe invalida' }
-$names = @('Api-Uvicorn', 'Api-Reiniciar')
+$names = @('Normalize-FullPath', 'Get-CommandExecutable', 'Test-PathInside', 'Test-ApiCommand', 'Test-ApiVenv', 'Test-ApiUvicornRow', 'Test-ApiStartupMatch', 'Test-TreeListensOtherPort', 'Api-Uvicorn', 'Api-Reiniciar')
 foreach ($name in $names) {
  $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | Where-Object Name -eq $name
  Invoke-Expression $fn.Extent.Text
 }
 $global:events = @()
-function Get-Proc($name, $pattern) { if ($pattern -eq '*uvicorn*app.main*') { [pscustomobject]@{ProcessId=10} }; if ($pattern -eq '*uvicorn_egress.py*') { [pscustomobject]@{ProcessId=11} } }
+$t0 = Get-Date '2026-12-01T10:00:00Z'
+function Get-ApiListenPids { @(10) }
+function Get-ListenPortsByPid { @{} }
+function Get-ApiStatePid { 11 }
+function Get-PythonProcs {
+ @(
+  [pscustomobject]@{ProcessId=10; ParentProcessId=1; Name='python.exe'; ExecutablePath='C:\Timedefora\api-venv\Scripts\python.exe'; CommandLine='"C:\Timedefora\api-venv\Scripts\python.exe" -m uvicorn app.main:app --port 8000'; CreationDate=$t0},
+  [pscustomobject]@{ProcessId=11; ParentProcessId=20; Name='python.exe'; ExecutablePath='C:\Timedefora\api-venv\Scripts\python.exe'; CommandLine='"C:\Timedefora\api-venv\Scripts\python.exe" "C:\Timedefora\uvicorn_egress.py"'; CreationDate=$t0},
+  [pscustomobject]@{ProcessId=12; ParentProcessId=2; Name='python.exe'; ExecutablePath='C:\OutroVenv\Scripts\python.exe'; CommandLine='"C:\OutroVenv\Scripts\python.exe" -m uvicorn app.main:app --port 3370'; CreationDate=$t0}
+ )
+}
 function Api-Vigias { [pscustomobject]@{ProcessId=20} }
 function Stop-All($procs) { $global:events += @($procs | ForEach-Object ProcessId) }
 function Api-Esperar($seconds) { return $true }
 function Api-Parar { throw 'Nao deve parar vigia' }
 function Api-Iniciar { throw 'Nao deve iniciar vigia' }
 $found = @(Api-Uvicorn | ForEach-Object ProcessId)
-if (($found -notcontains 10) -or ($found -notcontains 11)) { throw 'Processos nao detectados' }
+if (($found -notcontains 10) -or ($found -notcontains 11) -or ($found -contains 12)) { throw 'Processos nao detectados ou demo incluida' }
 Api-Reiniciar | Out-Null
-if (($global:events -contains 20) -or ($global:events -notcontains 11)) { throw 'Vigia alterado ou egress nao parado' }
+if (($global:events -contains 20) -or ($global:events -contains 12) -or ($global:events -notcontains 11)) { throw 'Vigia/demo alterado ou egress nao parado' }
 '''
                 harness = Path(temp) / 'verifica.ps1'
                 harness.write_text(ps, encoding='utf-8')

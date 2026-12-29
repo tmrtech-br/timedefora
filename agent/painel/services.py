@@ -76,9 +76,17 @@ def _invalidate_scan_cache() -> None:
         _scan_cache['at'] = 0.0
 
 
+_PORT_ARG_RE = re.compile(r'(?:^|\s)--port(?:=|\s+)["\']?(\d+)["\']?(?:\s|$)')
+
+
 def _is_api_cmdline(cmd: str) -> bool:
     low = cmd.lower()
-    return ('uvicorn' in low and 'app.main' in low) or 'uvicorn_egress.py' in low
+    if 'uvicorn_egress.py' in low:
+        return True
+    if not ('uvicorn' in low and 'app.main' in low):
+        return False
+    m = _PORT_ARG_RE.search(low)
+    return m is None or int(m.group(1)) == API_PORT
 
 
 def _listening_python(ports: dict[int, str]) -> dict[str, list[psutil.Process]]:
