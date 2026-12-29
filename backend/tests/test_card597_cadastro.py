@@ -172,6 +172,7 @@ def test_mudanca_de_situacao_avisa_e_fica_na_auditoria_e_desvinculo_so_superadmi
     assert admin.post(url, json={'reason': 'CPF de outra pessoa'}).status_code == 403
     boss, _ = admin_api('chefe_597u')
     assert boss.post(url, json={'reason': ''}).status_code == 422
+    assert boss.post(url, json={'reason': '       '}).status_code == 422
     assert boss.post(url, json={'reason': 'CPF de outra pessoa'}).status_code == 200
     assert _row(owner) is None and boss.post(url, json={'reason': 'de novo'}).status_code == 404
     monkeypatch.setattr(timeutil, 'now', lambda: NOW() + timedelta(seconds=5))

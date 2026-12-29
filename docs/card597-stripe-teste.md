@@ -85,6 +85,8 @@ O repasse atual por Pix **não muda** neste pacote; a retenção até a conta fi
 
 ## Antes de qualquer chave live
 
+- Tela de Parâmetros: o webhook é reconhecido pelo fim do endereço; comparar com o endereço público da API
+  (`api_public_url`) para não aceitar o de outro ambiente.
 - Pacote 4: reler a conta no Stripe antes de transferir (conta encerrada ou com erro pode constar ativa).
 
 ## Decisões

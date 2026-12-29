@@ -51,6 +51,7 @@ def test_create_validates_password_before_starting(window, tmp_path, password, r
 def test_restore_is_only_started_after_confirmation(window, tmp_path, monkeypatch):
     window.source.setText(str(tmp_path))      # pasta no formato antigo
     window.restore_password.setText(PASSWORD)
+    window.windows_password.setText('senha-Windows-de-teste')
     asked = Mock(return_value=False)
     monkeypatch.setattr(window, 'ask', asked)
     window.restore()
@@ -58,6 +59,39 @@ def test_restore_is_only_started_after_confirmation(window, tmp_path, monkeypatc
     QApplication.processEvents()
     assert 'Orca não serão alterados' in asked.call_args.args[1]
     assert window.runner is None
+
+
+def test_restore_allows_empty_masked_windows_password(window, tmp_path, monkeypatch):
+    window.source.setText(str(tmp_path))
+    window.restore_password.setText(PASSWORD)
+    assert window.windows_password.echoMode() == ui.QLineEdit.Password
+    asked = Mock(return_value=False)
+    monkeypatch.setattr(window, 'ask', asked)
+    window.restore()
+    window.task.wait()
+    QApplication.processEvents()
+    asked.assert_called_once()
+    assert window.runner is None
+
+
+def test_retry_startup_requires_new_password_and_resumes(window, tmp_path, monkeypatch):
+    settings = engine.Settings(tmp_path / 'backup', tmp_path / 'root', PASSWORD)
+    installer = engine.Installer(settings)
+    window.installer = installer
+    window.runner = engine.Runner([('Início', installer.startup)])
+    window.startup_retry_required = True
+    window.start()
+    assert 'Informe novamente' in window.status.text()
+    assert settings.windows_password == ''
+    operation = Mock()
+    monkeypatch.setattr(ui, 'Operation', Mock(return_value=operation))
+    window.windows_password.setText('senha-Windows-de-teste')
+    window.start()
+    assert settings.windows_password == 'senha-Windows-de-teste'
+    assert window.windows_password.text() == ''
+    operation.start.assert_called_once()
+    window.operation = None
+    window.set_busy(False)
 
 
 def test_system_file_disables_full_restore(window, tmp_path, monkeypatch):

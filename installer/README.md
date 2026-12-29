@@ -58,14 +58,17 @@ As capturas em `screenshots/` são da interface real com dados fictícios, sem i
    Instalador de Aplicativo da Microsoft Store se `winget` não estiver disponível.
 2. Levar o `TimeDeFora-Backup.exe` e o `.tdfbackup` num disco externo. O backup deve ficar fora
    da raiz escolhida e fora do perfil do usuário.
-3. Abrir o EXE como o usuário que executará o Time de Fora. Não usar credenciais de outro
-   administrador: o DPAPI e a tarefa ficam vinculados ao usuário que abre o aplicativo.
-4. No painel **Restaurar backup**: escolher modo, arquivo, pasta do Time de Fora e senha; conferir
+3. Abrir o EXE como administrador usando a conta que executará o Time de Fora. Não usar
+   credenciais de outro usuário: o DPAPI e a tarefa ficam vinculados à conta que abre o aplicativo.
+   Os serviços iniciados diretamente ao final da restauração, incluindo API, agente e túnel,
+   herdam essa elevação. Execute essa etapa somente em ambiente isolado ou na janela autorizada.
+4. No painel **Restaurar backup**: escolher modo, arquivo, pasta do Time de Fora, senha do backup e,
+   para registrar o início automático, senha da conta Windows (não PIN); conferir
    a confirmação com o número de arquivos novos, substituídos e preservados.
 5. Acompanhar as etapas. Winget, powercfg e o firewall podem pedir elevação; erros ficam na etapa e
    permitem repetir. O aplicativo não reinicia nem mata serviços.
-6. Ler a conferência final, abrir o painel em `http://127.0.0.1:8770/`, sair e entrar no Windows
-   para validar a tarefa **Time de Fora - Iniciar**.
+6. Em VM ou PC limpo, com autorização, reiniciar sem fazer logon e conferir a tarefa
+   **Time de Fora - Iniciar**; testar também o logon e os recursos interativos.
 7. Refazer logins, conectores e drivers indicados no resumo. Validar hardware somente
    com autorização do owner. Um teste em VM não comprova funcionamento em console real.
 
@@ -96,8 +99,20 @@ As capturas em `screenshots/` são da interface real com dados fictícios, sem i
 - O ajuste de caminhos preserva BOM (ou sua ausência), UTF-16 LE/BE e quebras de linha
   originais por gravação em bytes; em JSON modifica somente os tokens de texto afetados,
   preservando a formatação e as linhas restantes.
-- A tarefa equivale ao registro de Configurar-Inicio-Automatico.ps1, com identidade atual
-  e nível limitado, sem invocar os prompts de substituição de segredos do script legado.
+- A tarefa nova usa a conta Windows atual, senha fornecida na restauração (não o PIN),
+  gatilhos de boot e logon e prioridade 4. A senha segue pelo canal de entrada do processo,
+  sem argumentos, logs ou arquivo; o Windows mantém a credencial da tarefa. Uma tarefa
+  existente com o mesmo nome não é substituída automaticamente, inclusive quando o registro
+  falha: sua substituição exige procedimento manual autorizado. O registro pode exigir
+  privilégios administrativos e o direito de executar tarefas em lote. O aplicativo verifica
+  ambos antes de gravar. Sem senha utilizável, é possível restaurar sem registrar a tarefa;
+  o relatório de avisos solicita configuração manual. A execução antes do
+  logon e a disponibilidade de recursos interativos precisam de validação em máquina isolada.
+  O fluxo do painel não solicita essa senha: restaura sem registrar a tarefa e mostra aviso.
+- O Module Logging do PowerShell pode registrar o parâmetro `-Password` do cmdlet no log
+  de eventos. Não use o registro automático enquanto essa política estiver ativa sem uma
+  avaliação de segurança; não desative políticas de auditoria automaticamente. Os logs
+  existentes devem ser tratados como dados sensíveis. Não foi validado em ambiente real.
 - O código é clonado do bundle quando presente, com origin corrigido para GitHub. Não faz
   pull/reset em repositório existente. Requirements ausentes ou painel ausente interrompem
   a preparação. Pip reexecuta instalações idempotentes; ferramentas já disponíveis são

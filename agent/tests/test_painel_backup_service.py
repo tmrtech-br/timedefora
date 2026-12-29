@@ -14,7 +14,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from installer import pack
-from installer.engine import Hooks, Installer, Settings, StageError
+from installer.engine import Hooks, Installer, Settings, StageError, Runner
 from painel.backup_service import BackupService
 
 
@@ -80,7 +80,7 @@ def test_exe_standalone_steps_unchanged_by_default(tmp_path):
     assert s.check_api is True
     inst = Installer(s)
     names = [name for name, _ in inst.steps()]
-    assert len(names) == 16
+    assert len(names) == 17
     assert 'Iniciar sistema' in names
     assert 'Aguardar API responder' in names
 
@@ -124,6 +124,20 @@ def test_engine_hooks_block_elevation_service_start_and_api_probe(tmp_path, monk
 
     assert called == []
     assert any('não eleva permissões' in w for w in s.warnings)
+
+
+def test_restauracao_painel_ignora_registro_e_prossegue(tmp_path, monkeypatch):
+    s = Settings(tmp_path / 'backup', tmp_path / 'root', 'senha-de-backup-teste',
+                 user=tmp_path / 'user', local=tmp_path / 'local', roaming=tmp_path / 'roaming',
+                 allow_elevation=False, start_services=False, check_api=False)
+    install = Installer(s)
+    called = []
+    monkeypatch.setattr('installer.engine.subprocess.run', lambda *a, **kw: pytest.fail('Não registrar tarefa real'))
+    runner = Runner([('Conferir credencial', install.require_startup_credential),
+                     ('Tarefa', install.startup), ('Concluir', lambda: called.append('concluiu'))])
+    assert runner.run(lambda *args: None)
+    assert called == ['concluiu']
+    assert any('início automático' in warning.lower() for warning in s.warnings)
 
 
 def test_engine_can_start_services_hook_blocks_even_when_confirmed(tmp_path):

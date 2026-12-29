@@ -280,3 +280,30 @@ def test_gemeos_cada_cartao_mostra_o_que_e_seu(world, freeze):
     assert first['session']['game'] == 'GTA VI' and first['preparation'] is None and 'PS5-02' in first['note']
     assert pair['preparation']['game'] == 'GTA VI' and pair['session'] is None and 'PS5-01' in pair['note']
     assert first['failure']['steps'] == pair['failure']['steps'] == list(console_now.BUSY_STEPS)
+
+
+def test_agente_e_proprietario_no_cartao_sem_dados_pessoais(world, freeze):
+    freeze(at(2, 8))
+    owner = make_user('dono_agora', email='dono.segredo@teste.com', roles=('client', 'owner'))
+    deleted_owner = make_user('dono_apagado', roles=('client', 'owner'))
+    with tx() as conn:
+        insert(conn, 'consoles', {'code': 'PS5-02', 'name': 'Console do Dono', 'platform_id': world['platform']['id'],
+                                  'status': 'online', 'agent_id': world['agent']['id'], 'owner_user_id': owner['id']})
+        insert(conn, 'consoles', {'code': 'PS5-03', 'name': 'Console sem Agente', 'platform_id': world['platform']['id'],
+                                  'status': 'online', 'owner_user_id': deleted_owner['id']})
+        conn.execute('update users set deleted_at=now() where id=%s', (deleted_owner['id'],))
+
+    # Operador com Consoles liberado (sem Sessões) vê agente e proprietário público, igual /admin/consoles.
+    api = _staff('operador_agora', 'operator', **{'menu:sessoes': False})
+    body = _card(api)[0]
+    by_code = {c['code']: c for c in body['consoles']}
+    assert by_code['PS5-01']['agent_name'] == world['agent']['name']
+    assert by_code['PS5-01']['owner_name'] == 'Time de Fora'
+    assert by_code['PS5-02']['agent_name'] == world['agent']['name']
+    assert by_code['PS5-02']['owner_name'] == 'dono_agora'
+    assert by_code['PS5-03']['agent_name'] is None
+    assert by_code['PS5-03']['owner_name'] is None
+    text = json.dumps(body, ensure_ascii=False)
+    assert 'dono.segredo@teste.com' not in text and 'Pessoa dono_agora' not in text
+    assert 'owner_user_id' not in text and str(owner['id']) not in text
+

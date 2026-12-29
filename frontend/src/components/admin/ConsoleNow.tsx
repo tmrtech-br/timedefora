@@ -1,6 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useState } from 'react';
 import AdminHeader from '@/components/admin/AdminHeader';
 import { Alert, Loading } from '@/components/ui';
 import { duration, timeWithDay } from '@/lib/format';
@@ -14,7 +13,8 @@ type Failure = {
   attempts: number; receipts: Receipt[]; tried: string[]; reservation_code: string | null; game: string | null;
 };
 type ConsoleCard = {
-  id: string; code: string; name: string; platform: string; state: State; status: string; agent_name: string | null;
+  id: string; code: string; name: string; platform: string; state: State; status: string;
+  agent_name: string | null; owner_name?: string | null;
   note: string | null; last_signal_at: string | null; next_reservation_at: string | null;
   session: { client: string; game: string; reservation_code: string; ends_at: string } | null;
   preparation: { ready: boolean; attempts: number; client: string; game: string; reservation_code: string; starts_at: string; receipts: Receipt[] } | null;
@@ -28,40 +28,37 @@ const STATUS_NOTE: Record<string, string> = { unconfigured: 'Ainda não configur
   maintenance: 'Marcado como em manutenção.', degraded: 'Funcionando com instabilidade.' };
 const RECEIPT: Record<Receipt['status'], string> = { confirmada: 'confirmada', sem_envio: 'o comando nem chegou ao agente, nada a limpar',
   liberada_manualmente: 'liberada manualmente', aguardando: 'ainda não confirmada pelo agente' };
-const COMPACT = '(max-width: 900px)';
 
 const receiptText = (r: Receipt) =>
   `Tentativa ${r.attempt}: limpeza ${RECEIPT[r.status]} (${r.status === 'aguardando' ? 'pedida ' : ''}${timeWithDay(r.at)})`;
 
-function useCompact() {
-  const [compact, setCompact] = useState(false);
-  useEffect(() => {
-    const media = window.matchMedia(COMPACT);
-    const sync = () => setCompact(media.matches);
-    sync();
-    media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
-  }, []);
-  return compact;
-}
-
 function FailureBox({ failure, consoleCode }: { failure: Failure; consoleCode: string }) {
   const last = failure.receipts[failure.receipts.length - 1];
-  return <section className={`${styles.box} ${failure.open ? styles.open : styles.closed}`}>
-    <h3>Última falha · {timeWithDay(failure.at)} · {failure.open ? 'em aberto' : 'resolvida'}</h3>
-    <p><b>{failure.what}</b></p>
+  const hasExtra = Boolean(failure.reservation_code || failure.attempts > 0 || last);
+  return <section className={`${styles.box} ${styles.failureBox} ${failure.open ? styles.open : styles.closed}`}>
+    <div className={styles.failureHead}>
+      <h3>Última falha - {timeWithDay(failure.at)} - {failure.open ? 'em aberto' : 'resolvida'}</h3>
+      <p className={styles.failureWhat}>{failure.what}</p>
+    </div>
     <dl className={styles.facts}>
-      <dt>Etapa</dt><dd>{failure.stage}</dd>
-      <dt>Motivo</dt><dd>{failure.reason}</dd>
-      <dt>Código</dt><dd>{failure.code} · console {consoleCode}</dd>
-      {failure.reservation_code && <><dt>Reserva</dt><dd>{failure.reservation_code}{failure.game ? ` · ${failure.game}` : ''}</dd></>}
-      {failure.attempts > 0 && <><dt>Tentativas</dt><dd>{failure.attempts}</dd></>}
-      {last && <><dt>Recibo de limpeza</dt><dd>{receiptText(last)}</dd></>}
+      <div className={styles.factRow}><dt>Etapa</dt><dd>{failure.stage}</dd></div>
+      <div className={styles.factRow}><dt>Motivo</dt><dd>{failure.reason}</dd></div>
+      <div className={styles.factRow}><dt>Código</dt><dd>{failure.code} · console {consoleCode}</dd></div>
     </dl>
-    {failure.tried.length > 0 && <><h4>O que o sistema já tentou</h4><ul>{failure.tried.map((t) => <li key={t}>{t}</li>)}</ul></>}
-    {failure.open
-      ? <><h4>Como resolver</h4><ol>{failure.steps.map((s) => <li key={s}>{s}</li>)}</ol></>
-      : <details><summary>Como resolver, se voltar a acontecer</summary><ol>{failure.steps.map((s) => <li key={s}>{s}</li>)}</ol></details>}
+    <div className={styles.failureSection}>
+      {failure.open
+        ? <><h4>Como resolver</h4><ol>{failure.steps.map((s) => <li key={s}>{s}</li>)}</ol></>
+        : <details><summary>Como resolver, se voltar a acontecer</summary><ol>{failure.steps.map((s) => <li key={s}>{s}</li>)}</ol></details>}
+    </div>
+    {hasExtra && <dl className={styles.facts}>
+      {failure.reservation_code && <div className={styles.factRow}><dt>Reserva</dt><dd>{failure.reservation_code}{failure.game ? ` · ${failure.game}` : ''}</dd></div>}
+      {failure.attempts > 0 && <div className={styles.factRow}><dt>Tentativas</dt><dd>{failure.attempts}</dd></div>}
+      {last && <div className={styles.factRow}><dt>Recibo de limpeza</dt><dd>{receiptText(last)}</dd></div>}
+    </dl>}
+    {failure.tried.length > 0 && <div className={styles.failureSection}>
+      <h4>O que o sistema já tentou</h4>
+      <ul>{failure.tried.map((t) => <li key={t}>{t}</li>)}</ul>
+    </div>}
   </section>;
 }
 
@@ -91,21 +88,11 @@ function Details({ card, visible, now }: { card: ConsoleCard; visible: boolean; 
   </>;
 }
 
-function summary(card: ConsoleCard, now: number) {
-  const failed = card.failure?.open ? ' · falha em aberto' : '';
-  if (card.session) return `${card.session.game} · restam ${duration((Date.parse(card.session.ends_at) - now) / 1000)}${failed}`;
-  if (card.preparation) return `${card.preparation.game} · ${card.preparation.attempts ? `tentativa ${card.preparation.attempts}` : 'ainda não iniciada'}${failed}`;
-  if (card.failure?.open) return card.failure.what;
-  return card.note ?? STATES[card.state];
-}
-
-/** Card 569, pacote 1: só consulta, sem botões de ação. */
+/** Card 569: só consulta, sem botões de ação; grade uniforme com rolagem interna por cartão. */
 export default function ConsoleNow() {
   const { data, error } = useApi<Snapshot>('/admin/console-now', 5000);
   const serverNow = useServerClock(data?.now);
-  const compact = useCompact();
   const [filter, setFilter] = useState<State | 'todos'>('todos');
-  const [open, setOpen] = useState<Record<string, boolean>>({});
   const all = data?.consoles ?? [];
   const rows = all.filter((c) => filter === 'todos' || c.state === filter);
   const now = serverNow();
@@ -120,24 +107,35 @@ export default function ConsoleNow() {
           {k === 'todos' ? 'Todos' : STATES[k]} ({k === 'todos' ? all.length : all.filter((c) => c.state === k).length})</button>)}
       </div>
       {rows.length === 0 && <div className="empty">Nenhum console neste estado agora.</div>}
-      <div className={compact ? styles.list : styles.grid}>
+      <div className={styles.grid}>
         {rows.map((card) => {
-          const head = <>
-            <span className={styles.name}><b>{card.name}</b><span className={styles.meta}>{card.code} · {card.agent_name || 'sem agente'}</span></span>
-            <span className={`${styles.pill} ${styles[card.state]}`}>{STATES[card.state]}</span>
-          </>;
-          if (!compact) return <article key={card.id} className={styles.card} aria-label={card.name}>
-            <div className={styles.head}>{head}</div>
-            <Details card={card} visible={data.sessions_visible} now={now} />
-          </article>;
-          const expanded = Boolean(open[card.id]);
-          return <article key={card.id} className={styles.row} aria-label={card.name}>
-            <button type="button" className={styles.toggle} aria-expanded={expanded} onClick={() => setOpen((o) => ({ ...o, [card.id]: !expanded }))}>
-              {head}
-              {expanded ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
-              <span className={`${styles.line} ${card.failure?.open ? styles.warn : ''}`}>{summary(card, now)}</span>
-            </button>
-            {expanded && <div className={styles.details}><Details card={card} visible={data.sessions_visible} now={now} /></div>}
+          const agentLabel = card.agent_name || 'Sem agente';
+          const ownerLabel = card.owner_name || 'Não informado';
+          return <article key={card.id} className={styles.card} aria-label={card.name}>
+            <div className={styles.head}>
+              <span className={styles.name}>
+                <b title={card.name}>{card.name}</b>
+                <span className={styles.meta}>
+                  {card.code} · {card.platform}
+                  {card.failure?.open && <span className={styles.openAlert}> · Falha em aberto</span>}
+                </span>
+              </span>
+              <span className={`${styles.pill} ${styles[card.state]}`}>{STATES[card.state]}</span>
+            </div>
+            <dl className={styles.identity}>
+              <div className={styles.idRow}>
+                <dt>Agente</dt>
+                <dd title={agentLabel}>{agentLabel}</dd>
+              </div>
+              <div className={styles.idRow}>
+                <dt>Proprietário</dt>
+                <dd title={ownerLabel}>{ownerLabel}</dd>
+              </div>
+            </dl>
+            <div className={styles.body} data-testid="card-scroll" tabIndex={0} role="region" aria-label={`Detalhes de ${card.name}`}>
+              <Details card={card} visible={data.sessions_visible} now={now} />
+              <span className={styles.scrollFade} aria-hidden="true" />
+            </div>
           </article>;
         })}
       </div>

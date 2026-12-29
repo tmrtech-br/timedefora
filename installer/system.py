@@ -4,6 +4,8 @@ import os
 import re
 import subprocess
 import urllib.request
+import ctypes
+from ctypes import wintypes
 
 TASK_PREFIX = 'Time de Fora'
 MAIN_TASK = 'Time de Fora - Iniciar'
@@ -11,6 +13,34 @@ FIREWALL_RULE = 'Time de Fora - Python'
 CHIAKI_REG_KEY = r'Software\Chiaki'
 ALLOWED_REG_TYPES = frozenset({0, 1, 2, 3, 4, 7, 11})
 MAX_REG_DEPTH = 16
+
+
+def is_elevated():
+    return os.name == 'nt' and bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+def validate_windows_password(password):
+    """Valida conta atual e direito de logon em lote, sem criar tarefa ou iniciar processo."""
+    security = ctypes.WinDLL('secur32', use_last_error=True)
+    advapi = ctypes.WinDLL('advapi32', use_last_error=True)
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    size = wintypes.ULONG(1024)
+    identity = ctypes.create_unicode_buffer(size.value)
+    if not security.GetUserNameExW(2, identity, ctypes.byref(size)):
+        return ctypes.get_last_error() or -1
+    domain, separator, user = identity.value.partition('\\')
+    if not separator or not user:
+        return -1
+    logon = advapi.LogonUserW
+    logon.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                      wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    logon.restype = wintypes.BOOL
+    token = wintypes.HANDLE()
+    if not logon(user, domain, password, 4, 0, ctypes.byref(token)):
+        return ctypes.get_last_error() or -1
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle(token)
+    return 0
 # Variáveis que o Windows recria sozinho: restaurar o valor antigo quebraria o perfil novo.
 SKIP_ENV = {'path', 'temp', 'tmp', 'onedrive', 'onedriveconsumer'}
 

@@ -9,7 +9,7 @@ manifesto estrito, remapeamento de caminhos, backup/restauração e preparação
   DPAPI nos dois sentidos, valores públicos sintéticos.
 - Cinco capturas da interface real em `screenshots/`, sem instalação executada.
 - Build: `powershell -NoProfile -ExecutionPolicy Bypass -File installer/build.ps1`.
-- EXE local em `installer/dist/TimeDeFora-Instalar.exe` (ignorado pelo Git).
+- EXE local em `installer/dist/TimeDeFora-Backup.exe` (ignorado pelo Git).
 - Smoke: EXE com `--self-test`; verifica Qt, recursos, cofre e DPAPI sem serviços.
 - Ambiente de build validado: Python 3.11.9, PySide6 6.12.1, cryptography 46.0.7,
   PyInstaller 6.22.3 e pytest 9.2.0.
