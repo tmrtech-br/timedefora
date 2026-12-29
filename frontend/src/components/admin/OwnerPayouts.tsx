@@ -7,7 +7,7 @@ import { ApiError, post, safeErrorMessage } from '@/lib/api';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
-import { DataTable, DropdownActions, useAction } from './common';
+import { DataTable, DropdownActions, useAction, useConfirm } from './common';
 import styles from './OwnerPayouts.module.css';
 import { BusyButton } from '@/components/busy/Busy';
 
@@ -140,6 +140,42 @@ function StripeAccountsSection() {
         }, 'Cadastro desvinculado.')}>Desvincular</BusyButton>
       </div>
     </Modal>}
+  </section>;
+}
+
+type StripeSplit = { payment_id: string; reservation_code: string; total_cents: number; refunded_cents: number; owner_cents: number; streamer_cents: number; platform_cents: number; owner_username: string | null; streamer_username: string | null; hold: string | null; eligible: boolean; transfers: { status: string; amount_cents: number; reason: string | null }[] };
+const TRANSFER_STATUS: Record<string, string> = { created: 'Transferido', held: 'Retido', sending: 'Enviando', failed: 'Recusado' };
+
+/** Card 597 (pacote 3): divisão por venda do Stripe de teste. Só aparece quando há venda. */
+function StripeSplitsSection() {
+  const list = useApi<StripeSplit[]>('/admin/stripe-splits');
+  const { me } = useAuth();
+  const { run, msg, busy } = useAction();
+  const [confirm, dialog] = useConfirm();
+  const isSuper = !!me?.roles.includes('superadmin');
+  if (!list.data?.length) return null;
+  const send = (s: StripeSplit) => run(async () => {
+    if (!(await confirm({ title: 'Transferir no Stripe (teste)?', message: `Venda ${s.reservation_code}: proprietário ${money(s.owner_cents)}, streamer ${money(s.streamer_cents)}.`, confirm: 'Transferir' }))) return;
+    const { results } = await post<{ results: { status: string; reason?: string }[] }>(`/admin/stripe-splits/${s.payment_id}/transfer`);
+    await list.reload();
+    const problem = results.find((r) => r.reason);
+    if (problem) throw new Error(problem.reason);
+  });
+  return <section className="card stack">
+    <h2 style={{ margin: 0 }}>Divisão por venda no Stripe (teste)</h2>
+    <p className="small muted">Só teste. A transferência vale para venda com mais de 7 dias e conta ativa; repetir não paga duas vezes.</p>
+    {msg}
+    <DataTable mobileCards="tablet" limit={10} rows={list.data} empty="Nenhuma venda." cols={[
+      ['Venda', (s) => s.reservation_code],
+      ['Total', (s) => money(s.total_cents - s.refunded_cents)],
+      ['Proprietário', (s) => s.owner_cents ? `${money(s.owner_cents)} · ${s.owner_username ?? '—'}` : '—'],
+      ['Streamer', (s) => s.streamer_cents ? `${money(s.streamer_cents)} · ${s.streamer_username ?? 'sem conta no site'}` : '—'],
+      ['Plataforma', (s) => money(s.platform_cents)],
+      ['Situação', (s) => s.hold ?? (s.transfers.length ? s.transfers.map((t) => `${TRANSFER_STATUS[t.status] ?? t.status} ${money(t.amount_cents)}${t.reason ? ` (${t.reason})` : ''}`).join(' · ') : s.eligible ? 'Pronta para transferir' : 'Aguardando 7 dias')],
+      ['', (s) => isSuper && s.eligible && !s.hold && (!s.transfers.length || s.transfers.some((t) => t.status !== 'created'))
+        ? <BusyButton shared className="btn sm" style={{ minHeight: 44 }} busy={busy} busyLabel="Transferindo…" disabled={busy} onClick={() => void send(s)}>Transferir</BusyButton> : null],
+    ]} />
+    {dialog}
   </section>;
 }
 
@@ -305,6 +341,7 @@ export default function OwnerPayouts() {
     </section>
 
     <StripeAccountsSection />
+    <StripeSplitsSection />
     <section className="card stack" aria-labelledby="review-settlements-heading">
       <div className={styles.sectionHead}>
         <div>

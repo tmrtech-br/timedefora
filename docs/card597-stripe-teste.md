@@ -73,6 +73,29 @@ Sem ele, o worker consulta as pendentes de hora em hora e as ativas uma vez por 
 
 O repasse atual por Pix **não muda** neste pacote; a retenção até a conta ficar ativa entra no pacote 4.
 
+## Pacote 3: divisão por venda e transferência
+
+Toda venda paga no Stripe com proprietário ou streamer ganha um registro da divisão: total (menos estornos),
+proprietário, streamer e plataforma. Os valores são os das apurações que já existem. Quem é proprietário e streamer
+recebe as duas partes numa transferência só. **Venda do Stripe nunca entra no repasse por Pix.**
+
+Neste pacote a transferência é **manual** (superadministrador, em Repasses a proprietários); o envio semanal é o
+pacote 4. Só transfere: venda aprovada há mais de 7 dias, apuração liberada, sem estorno ou contestação, pessoa na
+lista de teste e conta **Ativa** (relida na hora). Sem isso fica **retida** e pode ser enviada depois. Repetir não
+paga duas vezes: há chave única por venda e parte, chave de idempotência e conferência no Stripe pelo grupo da venda.
+
+Preparação: migração `137_stripe_divisao.sql`.
+
+| # | Fazer | Esperado |
+|---|---|---|
+| 1 | Com comprador, dono e streamer na lista, pagar pelo Stripe e jogar a sessão | Em até alguns minutos a venda aparece na tabela "Divisão por venda", como "Aguardando 7 dias" |
+| 2 | Conferir os valores | Proprietário e streamer iguais aos das apurações; plataforma = o resto |
+| 3 | Depois de 7 dias, com as contas ativas, tocar em **Transferir** | "Transferido"; no painel de teste do Stripe há uma transferência por pessoa |
+| 4 | Tocar de novo (ou duas pessoas ao mesmo tempo) | Nada novo no Stripe |
+| 5 | Com conta não ativa | "Retido (conta ainda não está ativa)"; transferir depois de ativar |
+
+Falta (próximos pacotes): envio semanal automático (4) e reversão quando há estorno depois de transferido (5).
+
 ## Segurança de quem recebe (decisão do dono: opção mais segura)
 
 - **Todo** link de cadastro (primeiro, refazer, conta nova, completar ou trocar banco) exige código de 8 dígitos

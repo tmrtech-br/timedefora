@@ -36,7 +36,7 @@ from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog, diagnostics
 from ..services import catalog as catalog_service
-from ..services import payment_config, stripe_accounts, stripe_provider, auth as auth_service
+from ..services import payment_config, stripe_accounts, stripe_provider, stripe_splits, auth as auth_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -4414,6 +4414,21 @@ def stripe_accounts_status(p: Principal = Depends(ADMIN)):
     _require_money(p)
     with tx() as conn:
         return jsonable(stripe_accounts.admin_listing(conn))
+
+
+@router.get('/stripe-splits')
+def stripe_splits_list(p: Principal = Depends(ADMIN)):
+    """Card 597 (pacote 3): divisão por venda paga no Stripe de teste."""
+    _require_money(p)
+    with tx() as conn:
+        return jsonable(stripe_splits.admin_listing(conn))
+
+
+@router.post('/stripe-splits/{payment_id}/transfer')
+def stripe_splits_transfer(payment_id: uuid.UUID, p: Principal = Depends(SUPER)):
+    """Cria as transferências de teste desta venda. Repetir nunca paga duas vezes."""
+    security.rate_limit(f'stripe-transfer:{p.user_id}', 30, 600)
+    return {'results': stripe_splits.transfer(payment_id, p.user_id)}
 
 
 class StripeUnlinkIn(BaseModel):
