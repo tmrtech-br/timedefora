@@ -139,6 +139,22 @@ baixa** em Repasses e informa o motivo. O sistema confere no Stripe e libera o e
 
 Falta: reversão quando há estorno depois de transferido (pacote 5).
 
+## Pacote 5: reversão, dívida e compensação
+
+Quando um estorno (ou revisão) deixa alguém com mais do que a venda permite, o sistema **reverte** o excesso no
+Stripe sozinho. Se o Stripe recusar (conta sem saldo), vira **dívida** de quem recebeu, abatida das próximas
+transferências; o resumo do lote informa o desconto. Parte que já tinha sido abatida de outra dívida também volta a
+ser dívida. Não há reversão automática com apuração em dúvida, donos diferentes, estorno em andamento ou divergência:
+essas seguem para revisão. Os superadministradores são avisados do excesso e de cada dívida.
+
+Preparação: migrações `137` a `140`, nesta ordem.
+
+| # | Fazer | Esperado |
+|---|---|---|
+| 1 | Depois de transferir, estornar a venda em parte | Em poucos minutos: "Revertido R$ X" na venda; no Stripe, a reversão aparece na transferência |
+| 2 | Estornar com a conta do recebedor sem saldo | "Dívida R$ X (falta abater R$ X)" e aviso aos superadministradores |
+| 3 | Transferir outra venda dessa pessoa | Sai o valor menos a dívida; a dívida zera |
+
 ## Segurança de quem recebe (decisão do dono: opção mais segura)
 
 - **Todo** link de cadastro (primeiro, refazer, conta nova, completar ou trocar banco) exige código de 8 dígitos

@@ -15,7 +15,7 @@ from ..config import settings
 from ..core import timeutil
 from ..core.db import audit_event, one, tx
 from ..core.errors import AppError
-from . import maintenance, payments, preparation, stripe_accounts, stripe_payouts, stripe_provider, stripe_splits
+from . import maintenance, payments, preparation, stripe_accounts, stripe_payouts, stripe_provider, stripe_recovery, stripe_splits
 from .stripe_provider import StripeProvider
 
 log = logging.getLogger(__name__)
@@ -271,6 +271,7 @@ def reconcile_in_background() -> threading.Thread | None:
         try:
             for step in (reconcile_pending, reconcile_daily, stripe_accounts.sync_due, stripe_accounts.send_reminders,
                          stripe_splits.reconcile_sending, stripe_splits.record_due,
+                         stripe_recovery.run_due,
                          stripe_payouts.run_due):
                 try:
                     step()
