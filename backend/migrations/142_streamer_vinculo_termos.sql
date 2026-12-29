@@ -67,11 +67,11 @@ alter table public.policy_acceptances add constraint policy_acceptances_context_
 create unique index policy_acceptances_streamer_uq
   on public.policy_acceptances (user_id, policy_id) where context = 'streamer_enrollment';
 
--- RASCUNHO para o dono aprovar e passar ao jurídico. Para trocar o texto, publique uma versão nova em
+-- Texto aprovado pelo dono em 29/12/2026. Para trocar o texto, publique uma versão nova em
 -- Parâmetros > Documentos legais (tipo "Termos do streamer"); quem aceitou a anterior aceita de novo.
 insert into public.policy_documents (kind, version, title, body, is_current, requires_legal_review, published_at)
-values ('streamer_terms', '1.0-rascunho', 'Termos do Streamer (rascunho)', $streamer$
-RASCUNHO sujeito a revisão jurídica. Este termo regula a parceria de divulgação por cupom entre você ("Streamer") e a plataforma Time de Fora, operada por {empresa}{empresa_documento}{empresa_endereco} ("Plataforma"). O aceite é registrado com a sua conta, a versão deste texto, data, hora e IP. Dúvidas: {email_suporte}.
+values ('streamer_terms', '1.0', 'Termos do Streamer', $streamer$
+Este termo regula a parceria de divulgação por cupom entre você ("Streamer") e a plataforma Time de Fora, operada por {empresa}{empresa_documento}{empresa_endereco} ("Plataforma"). O aceite é registrado com a sua conta, a versão deste texto, data, hora e IP. Dúvidas: {email_suporte}.
 
 ## 1. Quando a comissão é devida
 A comissão é calculada sobre o preço cheio da venda feita com o seu cupom, antes do desconto, e só é devida sobre sessão realizada sem pendência. Enquanto houver incidente aberto ou sem responsabilidade definida, cancelamento ou estorno em andamento, contestação do pagamento, estorno recusado ou sessão encerrada fora do normal, o valor fica retido até a análise da equipe, que pode liberá-lo ou rejeitá-lo.
@@ -100,5 +100,5 @@ Usamos seu nome, e-mail, canais informados, chave Pix (guardada cifrada), cupons
 
 ## 8. Vigência e encerramento
 A parceria pode ser encerrada por qualquer das partes. O cupom é desativado no encerramento e o vínculo da conta pode ser desfeito pela equipe, com motivo registrado e aviso a você. Comissões já devidas continuam sujeitas a estas regras.
-$streamer$, true, true, now())
+$streamer$, true, false, now())
 on conflict (kind, version) do nothing;

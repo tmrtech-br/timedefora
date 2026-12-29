@@ -195,7 +195,7 @@ def payouts(conn, user_id, streamer_id, pagina, is_owner):
           and cr.streamer_id=%(streamer)s and t.recipient_user_id=%(user)s
           and t.streamer_cents>0 and t.status in ('created','offset') group by t.batch_id
     ), rows as (
-        select p.paid_on::timestamptz data, 'pix'::text tipo, null::timestamptz lote,
+        select (p.paid_on::timestamp at time zone 'America/Fortaleza') data, 'pix'::text tipo, null::timestamptz lote,
                p.amount_cents::bigint enviado_centavos, 0::bigint abatido_centavos,
                0::bigint retido_centavos, null::bigint liquido_transferencia_centavos,
                false abatimento_compartilhado, 'enviado'::text situacao,

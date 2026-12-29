@@ -1,4 +1,6 @@
 """S2: isolamento, aceite e contrato das consultas pessoais do streamer."""
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from app.config import settings
 from app.core.db import one, tx
 from app.services import streamer_dashboard, stripe_accounts
@@ -6,6 +8,22 @@ from conftest import admin_api, at, login, make_user
 from test_card499_streamers import _buy, _coupon, _play
 from test_card597_streamer_s1 import _accept, _linked
 from test_repasses import _real_sale
+
+
+def test_repasse_pix_preserva_data_em_sessao_utc(world, monkeypatch):
+    admin, actor = admin_api('s2_admin_fuso')
+    streamer, user, _ = _linked(admin, 's2_fuso')
+    monkeypatch.setattr(stripe_accounts, 'enabled_for', lambda conn, uid: False)
+    with tx() as conn:
+        conn.execute("set local time zone 'UTC'")
+        for paid_on in (date(2026, 12, 31), date(2027, 1, 1)):
+            conn.execute('''insert into streamer_payouts(streamer_id,amount_cents,destination_masked,paid_on,
+                           paid_by,idempotency_key) values (%s,100,'***',%s,%s,%s)''',
+                         (streamer['id'], paid_on, actor['id'], f'fuso-{paid_on}'))
+        rows = streamer_dashboard.payouts(conn, str(user['id']), streamer['id'], 1, False)['itens']
+    assert [row['data'].astimezone(ZoneInfo('America/Fortaleza')).date() for row in rows] == [
+        date(2027, 1, 1), date(2026, 12, 31)]
+    assert rows[0]['data'] == datetime(2027, 1, 1, 3, tzinfo=timezone.utc)
 
 
 def test_acesso_termos_e_isolamento(world, freeze, monkeypatch):
