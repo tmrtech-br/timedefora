@@ -24,7 +24,7 @@
 .name { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta { margin: 0; color: var(--dim); font-size: 12px; }
-.openAlert { color: var(--red); font-weight: 600; }
+.openAlert { color: var(--red); font-weight: 600; white-space: nowrap; }
 .pill { flex: none; padding: 3px 10px; border: 1px solid currentColor; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .livre { color: var(--green); }
 .sessao { color: var(--blue); }
