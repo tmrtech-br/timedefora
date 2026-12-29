@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
-import { BarChart3, CircleHelp, Headphones, Landmark, LifeBuoy, MonitorSmartphone } from 'lucide-react';
-import { Alert } from '@/components/ui';
+import { BarChart3, Check, CircleHelp, Headphones, Landmark, LifeBuoy, MonitorSmartphone } from 'lucide-react';
+import { Alert, BlockError } from '@/components/ui';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
@@ -13,7 +13,8 @@ import OwnerDashboard from '@/components/owner/OwnerDashboard';
 import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
 import { PayoutForm } from '@/components/owner/PayoutForm';
-import StripeOnboarding from '@/components/StripeOnboarding';
+import { StripeOnboardingStep, type StripeView } from '@/components/StripeOnboarding';
+import payoutStyles from '@/components/PayoutSetup.module.css';
 import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
 
@@ -98,37 +99,119 @@ export default function OwnerInventory({ readOnly = false }: { readOnly?: boolea
 }
 
 function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
-  const destination = useApi<Destination>('/owner/payout-destination');
+  const destinationApi = useApi<Destination>('/owner/payout-destination');
+  const stripeApi = useApi<StripeView>(readOnly ? null : '/me/stripe-account');
   const payouts = useApi<Payout[]>('/owner/payouts', 60000);
   const features = useFeatures();
+  const [editingPix, setEditingPix] = useState(false);
   const sla = features?.owner_payout_sla_text || 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe';
   const formatShare = (bps?: number) => bps == null ? '—' : `${(bps / 100).toLocaleString('pt-BR')}%`;
+
+  const rawDest = destinationApi.data;
+  const destination: Destination | null = rawDest && !Array.isArray(rawDest) && typeof rawDest === 'object' && 'kind' in rawDest ? rawDest : null;
+  const hasPix = destination?.kind === 'pix';
+  const pixError = Boolean(destinationApi.error);
+  const stripeError = Boolean(!readOnly && stripeApi.error);
+  const rawStripe = stripeApi.data;
+  const stripeEnabled = !readOnly && !stripeError && Boolean(rawStripe && !Array.isArray(rawStripe) && rawStripe.enabled && rawStripe.status);
+  const stripeStatus = stripeEnabled ? rawStripe!.status! : null;
+
+  // Um só cabeçalho de situação unificando Pix (obrigatório) e Stripe de teste (adicional).
+  let statusKind: 'ok' | 'warn' = 'warn';
+  let statusNode: React.ReactNode = null;
+  if (pixError) {
+    statusKind = 'warn';
+    statusNode = <>Não foi possível verificar sua chave Pix agora. Use &ldquo;Tentar novamente&rdquo; abaixo.</>;
+  } else if (stripeError) {
+    statusKind = 'warn';
+    statusNode = <>Não foi possível verificar o cadastro no Stripe agora. Use &ldquo;Tentar novamente&rdquo; abaixo.</>;
+  } else if (!destinationApi.loading) {
+    if (!stripeEnabled) {
+      if (hasPix && destination) {
+        statusKind = 'ok';
+        statusNode = <>Atual: Pix · {destination.masked} (desde {dateTime(destination.updated_at)})</>;
+      } else if (destination?.kind === 'bank') {
+        statusKind = 'warn';
+        statusNode = <><b>Cadastre sua chave Pix.</b> Sua conta bancária anterior ({destination.masked}, desde {dateTime(destination.updated_at)}) foi mantida apenas para regularização, mas os repasses agora são feitos somente por Pix e publicar um console exige uma chave Pix cadastrada.</>;
+      } else {
+        statusKind = 'warn';
+        statusNode = <><b>Nenhuma chave Pix cadastrada.</b> Cadastre sua chave Pix abaixo para receber repasses e liberar a publicação do seu console.</>;
+      }
+    } else if (!hasPix) {
+      statusKind = 'warn';
+      statusNode = <><b>Passo 1 pendente:</b> cadastre sua chave Pix (obrigatória) e depois conclua o passo 2 (conta Stripe de teste).</>;
+    } else if (stripeStatus === 'active') {
+      statusKind = 'ok';
+      statusNode = <>Tudo pronto: chave Pix ativa ({destination!.masked}) e cadastro concluído no Stripe de teste.</>;
+    } else if (stripeStatus === 'restricted') {
+      statusKind = 'warn';
+      statusNode = <>Passo 1 concluído (Pix {destination!.masked}). Passo 2 restrito: o Stripe ainda pede informações ou está conferindo. O repasse atual por Pix não muda.</>;
+    } else {
+      statusKind = 'warn';
+      statusNode = <>Passo 1 concluído (Pix {destination!.masked}). Falta concluir o passo 2: cadastro no Stripe de teste. O repasse atual por Pix não muda.</>;
+    }
+  }
+
+  const showPixForm = !pixError && (!hasPix || editingPix || !stripeEnabled || stripeStatus === 'active');
+  const stripeIsPrimary = Boolean(stripeEnabled && hasPix && stripeStatus !== 'active' && !editingPix);
+  const ps = payoutStyles ?? {};
+
   return <section className="stack" id="recebimento">
-    {!readOnly && <StripeOnboarding compact />}
-    <div className="card stack">
-      <h2 style={{ margin: 0 }}>Onde receber</h2>
-      <ul className="small muted owner-payout-rules" aria-label="Regra de repasse">
-        <li><b>Quando:</b> o repasse é realizado {sla}.</li>
-        <li><b>Como:</b> apenas por Pix. Sua parte de cada sessão é apurada conforme o percentual vigente registrado na data da venda.</li>
-        <li><b>O que trava:</b> só conta sessão concluída sem problemas. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização, e o console não pode ser publicado (a chave é obrigatória).</li>
-      </ul>
-      {destination.data?.kind === 'pix' && (
-        <Alert inline kind="ok">Atual: Pix · {destination.data.masked} (desde {dateTime(destination.data.updated_at)})</Alert>
-      )}
-      {destination.data?.kind === 'bank' && (
-        <Alert inline kind="warn">
-          <b>Cadastre sua chave Pix.</b> Sua conta bancária anterior ({destination.data.masked}, desde {dateTime(destination.data.updated_at)}) foi mantida apenas para regularização, mas os repasses agora são feitos somente por Pix e publicar um console exige uma chave Pix cadastrada.
-        </Alert>
-      )}
-      {!destination.loading && !destination.error && !destination.data && (
-        <Alert inline kind="warn">
-          <b>Nenhuma chave Pix cadastrada.</b> Cadastre sua chave Pix abaixo para receber repasses e liberar a publicação do seu console.
-        </Alert>
-      )}
-      <fieldset disabled={readOnly} className="owner-readonly-fieldset">
-        <PayoutForm onSaved={destination.reload} />
-      </fieldset>
-    </div>
+    <section className="card stack" aria-labelledby="como-voce-recebe-titulo">
+      <h2 id="como-voce-recebe-titulo" style={{ margin: 0 }}>Como você recebe</h2>
+      {statusNode && <Alert inline kind={statusKind}>{statusNode}</Alert>}
+      <ol className={ps.steps}>
+        <li className={`${ps.step ?? ''} ${!stripeIsPrimary && (!hasPix || editingPix) ? (ps.stepActive ?? '') : ''}`.trim()}>
+          <div className={ps.stepHeader}>
+            <div className={ps.stepTitleRow}>
+              <span className={`${ps.stepNumber ?? ''} ${hasPix ? (ps.stepNumberDone ?? '') : ''}`.trim()} aria-hidden="true">
+                {hasPix ? <Check size={15} /> : '1'}
+              </span>
+              <h3 className={ps.stepHeading}>Chave Pix atual</h3>
+            </div>
+            <span className={`pill ${pixError ? 'red' : hasPix ? 'green' : 'amber'}`}>{pixError ? 'Indisponível' : hasPix ? 'Cadastrada' : 'Obrigatória'}</span>
+          </div>
+          {destinationApi.error && (
+            <BlockError what="a chave Pix" error={destinationApi.error} onRetry={() => void destinationApi.reload()} />
+          )}
+          {!pixError && hasPix && destination && (
+            <div className={ps.pixSummaryRow}>
+              <p className={ps.pixMasked}>Atual: <b>Pix · {destination.masked}</b> (desde {dateTime(destination.updated_at)})</p>
+              {stripeEnabled && stripeStatus !== 'active' && !readOnly && (
+                <button type="button" className="btn sm" style={{ minHeight: 44 }} onClick={() => setEditingPix((v) => !v)}>
+                  {editingPix ? 'Fechar edição' : 'Alterar chave Pix'}
+                </button>
+              )}
+            </div>
+          )}
+          {showPixForm && <>
+            <ul className="small muted owner-payout-rules" aria-label="Regra de repasse">
+              <li><b>Quando:</b> o repasse é realizado {sla}.</li>
+              <li><b>Como:</b> apenas por Pix. Sua parte de cada sessão é apurada conforme o percentual vigente registrado na data da venda.</li>
+              <li><b>O que trava:</b> só conta sessão concluída sem problemas. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização, e o console não pode ser publicado (a chave é obrigatória).</li>
+            </ul>
+            <fieldset disabled={readOnly} className="owner-readonly-fieldset">
+              <PayoutForm onSaved={() => { setEditingPix(false); void destinationApi.reload(); }} />
+            </fieldset>
+          </>}
+        </li>
+        {stripeError && (
+          <li className={ps.step}>
+            <div className={ps.stepHeader}>
+              <div className={ps.stepTitleRow}>
+                <span className={ps.stepNumber} aria-hidden="true">2</span>
+                <h3 className={ps.stepHeading}>Conta Stripe de teste</h3>
+              </div>
+              <span className="pill red">Indisponível</span>
+            </div>
+            <BlockError what="o cadastro no Stripe" error={stripeApi.error} onRetry={() => void stripeApi.reload()} />
+          </li>
+        )}
+        {stripeEnabled && stripeStatus && (
+          <StripeOnboardingStep status={stripeStatus} stepNumber={2} primary={stripeIsPrimary} onReload={stripeApi.reload} />
+        )}
+      </ol>
+    </section>
     <div className="card stack"><h2 style={{ margin: 0 }}>Meus repasses</h2>
       <DataTable limit={10} rows={payouts.data} error={payouts.error?.message} empty="Nenhum repasse ainda."
         cols={[['Valor', (r) => <>{money(r.amount_cents)}{r.is_test && <> <span className="pill amber">TESTE</span></>}</>], ['Percentual', (r) => formatShare(r.owner_share_bps)], ['Sessão', (r) => r.game], ['Destino', (r) => r.destination_masked ?? '—'],

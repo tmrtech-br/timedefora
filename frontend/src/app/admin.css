@@ -235,6 +235,22 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .param-example { display: inline-block; margin-top: 4px; font-size: 12px; color: #c9a6ff; }
 @media (max-width: 700px) { .param-advanced { grid-template-columns: 1fr; } }
 
+/* Card 597 (2b): radios Mercado Pago / Stripe (somente teste) alinhados sem quebra de linha */
+.param-gateway { margin: 0; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.param-gateway-copy { min-width: 0; }
+.param-gateway-options { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 16px; flex-shrink: 0; }
+.param-gateway-option { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 0; font-size: 13.5px; line-height: 1.2; white-space: nowrap; cursor: pointer; flex-shrink: 0; }
+.param-gateway-option input[type="radio"] { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--purple); }
+@media (max-width: 900px) {
+  .param-gateway { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .param-gateway-options { justify-content: flex-start; gap: 12px; }
+}
+@media (max-width: 430px) {
+  .param-gateway { padding: 12px; }
+  .param-gateway-options { gap: 10px; }
+  .param-gateway-option { font-size: 12.5px; gap: 5px; }
+}
+
 /* ---------- Botão recolher/expandir menus na parte de baixo ---------- */
 .sidebar .sidebar-toggle.sidebar-toggle-bottom { position: relative; z-index: 2; margin: auto 12px 14px; }
 .sidebar:has(.sidebar-toggle-bottom) .side-links { padding-block-start: 16px; }
