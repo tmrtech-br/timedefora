@@ -20,6 +20,7 @@ WINDOW = timedelta(hours=24)        # prazo para um lote terminar; rodar depois 
 RETRY_AFTER = timedelta(minutes=10)
 MAX_ATTEMPTS = 3
 PER_CYCLE = 20
+CHANGED_KEY = 'stripe_payout_since'   # última mudança de provedor, dia ou hora
 # Recusas que são regra, não falha: não adianta repetir neste lote.
 _RULES = {'split_held', 'sale_too_recent', 'nothing_to_transfer', 'payment_not_approved', 'not_found',
           'stripe_charge_mismatch'}
@@ -82,6 +83,27 @@ def _confirm(batch: dict) -> bool:
     return answered
 
 
+def _summary(conn, batch_id) -> list[dict]:
+    """Por pessoa: o que saiu neste lote e o que ficou retido, inclusive venda retida antes de haver transferência."""
+    return all_(conn, '''
+        with sent as (
+            select recipient_user_id user_id, sum(owner_cents + streamer_cents) sent, count(*) sales, 0 held
+              from stripe_transfers where batch_id=%s and status='created' and recipient_user_id is not null
+             group by recipient_user_id),
+        waiting as (
+            select part.user_id, 0 sent, 0 sales, sum(part.cents) held
+              from stripe_batch_items i join stripe_splits s on s.payment_id=i.payment_id
+             cross join lateral (values (s.owner_user_id, s.owner_cents, 'owner'),
+                                        (s.streamer_user_id, s.streamer_cents, 'streamer')) part(user_id, cents, role)
+             where i.batch_id=%s and i.status='held' and coalesce(s.hold_reason, '') <> 'ja_pago'
+               and part.user_id is not null and part.cents > 0
+               and not exists (select 1 from stripe_transfers t where t.payment_id=i.payment_id and t.status='created'
+                               and case part.role when 'owner' then t.owner_cents else t.streamer_cents end > 0)
+             group by part.user_id)
+        select user_id, sum(sent) sent, sum(sales) sales, sum(held) held
+          from (select * from sent union all select * from waiting) both_sides group by user_id''', (batch_id, batch_id))
+
+
 def _finish(batch: dict) -> None:
     """Um resumo por pessoa e, se algo ficou sem sair, alerta aos superadministradores."""
     if not _confirm(batch) and timeutil.now() - batch['created_at'] <= WINDOW:
@@ -93,18 +115,12 @@ def _finish(batch: dict) -> None:
         stripe_splits.settle_items(conn, batch_id=batch['id'])
         conn.execute("update stripe_batch_items set status='failed' where batch_id=%s and status='retry'",
                      (batch['id'],))
-        # Prazo encerrado sem nem tentar: conta como falha, para não sumir sem aviso.
-        for row in _candidates(conn, batch['id'], batch['slot'], timeutil.now(), limit=None):
-            conn.execute('''insert into stripe_batch_items(batch_id, payment_id, status, reason, updated_at)
-                values (%s,%s,'failed','O prazo do lote acabou.',%s) on conflict (batch_id, payment_id) do nothing''',
-                         (batch['id'], row['id'], timeutil.now()))
         day = batch['slot'].astimezone(TZ).strftime('%d/%m/%Y')
-        for row in all_(conn, '''select recipient_user_id user_id,
-                    coalesce(sum(owner_cents + streamer_cents) filter (where status='created'), 0) sent,
-                    count(*) filter (where status='created') sales,
-                    coalesce(sum(owner_cents + streamer_cents) filter (where status='held'), 0) held
-                from stripe_transfers where batch_id=%s and recipient_user_id is not null
-                group by recipient_user_id''', (batch['id'],)):
+        # Envio pelo botão (ou adotado) enquanto o lote estava aberto entra no resumo deste lote.
+        conn.execute('''update stripe_transfers set batch_id=%s
+                         where batch_id is null and status='created' and updated_at >= %s''',
+                     (batch['id'], batch['created_at']))
+        for row in _summary(conn, batch['id']):
             # Só quem está na lista de teste vê o repasse; sem valor, sem resumo.
             if not (row['sent'] or row['held']) or not stripe_accounts.enabled_for(conn, str(row['user_id'])):
                 continue
@@ -134,16 +150,20 @@ def run_due() -> int:
         if current.get('payment_gateway') != 'stripe' or current.get('payments_live') is True:
             return 0
         due = slot(now, int(current['stripe_payout_weekday']), int(current['stripe_payout_hour']))
-        stale = all_(conn, '''select id, slot, created_at from stripe_batches
-                               where finished_at is null and (slot < %s or created_at <= %s)''', (due, now - WINDOW))
-    for batch in stale:   # o prazo acabou ou já chegou o horário seguinte: fecha e avisa
+        since = one(conn, "select value #>> '{}' at from global_settings where key=%s", (CHANGED_KEY,))
+        # Só abre lote para horário posterior à última mudança e no máximo um por semana. Sem mudança, o horário
+        # perdido (API fora) roda uma vez ao voltar.
+        new = not (since and due < datetime.fromisoformat(since['at']).astimezone(TZ).replace(minute=0, second=0, microsecond=0))
+        new = new and not one(conn, 'select 1 from stripe_batches where slot > %s', (due - timedelta(days=6),))
+        stale = all_(conn, 'select id, slot, created_at from stripe_batches where finished_at is null') if new else []
+    for batch in stale:   # chegou o horário seguinte: fecha; o que faltou entra no lote novo
         _finish(batch)
     with tx() as conn:
         batch = one(conn, '''select id, slot, created_at from stripe_batches where finished_at is null
                                order by slot desc limit 1''')
-        if not batch:
-            if one(conn, 'select 1 from stripe_batches where slot >= %s', (due,)):
-                return 0   # este horário (ou um posterior) já foi cumprido
+        if not batch:   # lote interrompido (mesmo há dias) é retomado; sem lote aberto, abre o do horário
+            if not new:
+                return 0
             earlier = one(conn, 'select 1 from stripe_batches limit 1')   # na primeira vez não há atraso a avisar
             batch = one(conn, '''insert into stripe_batches(slot, created_at) values (%s,%s)
                                    on conflict (slot) do nothing returning id, slot, created_at''', (due, now))

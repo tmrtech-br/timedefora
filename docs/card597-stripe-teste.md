@@ -113,8 +113,9 @@ Falta (próximos pacotes): envio semanal automático (4) e reversão quando há 
 Toda **segunda às 10h (America/Sao_Paulo)** o sistema envia o que já pode sair, com as mesmas regras do botão do
 pacote 3. Dia e hora ficam em Parâmetros > Pagamentos e recebimentos, só para o superadministrador, e só valem com o
 Stripe selecionado. Se o servidor estiver fora na hora marcada, o lote roda **uma vez ao voltar** e os
-superadministradores são avisados quando o atraso passa de 24 h. Ao ligar o Stripe pela primeira vez, o último
-horário já passado também roda uma vez.
+superadministradores são avisados quando o atraso passa de 24 h; lote interrompido é retomado. Ao ligar o Stripe
+ou mudar dia e hora, horário que já passou **não** dispara lote (a hora atual dispara). Há no máximo um lote por
+semana.
 
 - Quem não está apto fica **retido** e entra no lote da semana seguinte.
 - Falha é repetida até 3 vezes, de 10 em 10 minutos. Antes de avisar, o sistema pergunta ao Stripe: só conta como
@@ -123,7 +124,10 @@ horário já passado também roda uma vez.
 - Transferência no Stripe que não bate com a nossa (ou repetida) é registrada como divergente: conta no teto da
   venda, nunca é refeita e gera alerta.
 
-Preparação: migrações `137` e `138`, nesta ordem.
+Preparação: migrações `137`, `138` e `139`, nesta ordem.
+
+Divergência: depois de reverter por inteiro a transferência no painel do Stripe, o superadministrador toca em **Dar
+baixa** em Repasses e informa o motivo. O sistema confere no Stripe e libera o envio correto.
 
 | # | Fazer | Esperado |
 |---|---|---|

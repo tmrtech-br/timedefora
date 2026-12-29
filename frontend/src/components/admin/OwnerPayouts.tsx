@@ -143,7 +143,7 @@ function StripeAccountsSection() {
   </section>;
 }
 
-type StripeSplit = { payment_id: string; reservation_code: string; total_cents: number; refunded_cents: number; owner_cents: number; streamer_cents: number; platform_cents: number; excess_cents: number; owner_username: string | null; streamer_username: string | null; hold: string | null; eligible: boolean; transfers: { status: string; amount_cents: number; reason: string | null }[] };
+type StripeSplit = { payment_id: string; reservation_code: string; total_cents: number; refunded_cents: number; owner_cents: number; streamer_cents: number; platform_cents: number; excess_cents: number; divergences: { transfer_id: string; amount_cents: number }[]; owner_username: string | null; streamer_username: string | null; hold: string | null; eligible: boolean; transfers: { status: string; amount_cents: number; reason: string | null }[] };
 const TRANSFER_STATUS: Record<string, string> = { created: 'Transferido', held: 'Retido', sending: 'Enviando', failed: 'Recusado' };
 
 /** Card 597 (pacote 3): divisão por venda do Stripe de teste. Só aparece quando há venda. */
@@ -154,6 +154,7 @@ function StripeSplitsSection() {
   const { me } = useAuth();
   const { run, msg, busy } = useAction();
   const [sending, setSending] = useState<StripeSplit | null>(null);
+  const [resolving, setResolving] = useState<{ sale: StripeSplit; transferId: string } | null>(null);
   const [reason, setReason] = useState('');
   const isSuper = !!me?.roles.includes('superadmin');
   if (!list.data?.length) return null;
@@ -164,7 +165,14 @@ function StripeSplitsSection() {
     const problem = results.find((r) => r.reason);
     if (problem) throw new Error(problem.reason);
   });
+  const resolve = () => run(async () => {
+    if (!resolving) return;
+    await post(`/admin/stripe-splits/${resolving.sale.payment_id}/divergences/${resolving.transferId}/resolve`, { reason: reason.trim() });
+    setResolving(null);
+    await list.reload();
+  });
   const situation = (s: StripeSplit) => [
+    ...(s.divergences ?? []).map((d) => `Divergência no Stripe: ${money(d.amount_cents)} (${d.transfer_id})`),
     s.excess_cents ? `Estorno após transferência: ${money(s.excess_cents)} a recuperar` : null,
     ...s.transfers.map((t) => `${TRANSFER_STATUS[t.status] ?? t.status} ${money(t.amount_cents)}${t.reason ? ` (${t.reason})` : ''}`),
     s.hold,
@@ -181,6 +189,8 @@ function StripeSplitsSection() {
       ['Streamer', (s) => s.streamer_cents ? `${money(s.streamer_cents)} · ${s.streamer_username ?? 'sem conta no site'}` : '—'],
       ['Plataforma', (s) => money(s.platform_cents)],
       ['Situação', situation],
+      ['Divergência', (s) => isSuper && s.divergences?.length
+        ? <BusyButton shared className="btn sm" style={{ minHeight: 44 }} busy={busy} busyLabel="Conferindo…" disabled={busy} onClick={() => { setReason(''); setResolving({ sale: s, transferId: s.divergences[0].transfer_id }); }}>Dar baixa</BusyButton> : '—'],
       ['', (s) => isSuper && s.eligible && !s.hold && s.owner_cents + s.streamer_cents > 0 && (!s.transfers.length || s.transfers.some((t) => t.status !== 'created'))
         ? <BusyButton shared className="btn sm" style={{ minHeight: 44 }} busy={busy} busyLabel="Transferindo…" disabled={busy} onClick={() => { setReason(''); setSending(s); }}>Transferir</BusyButton> : null],
     ]} />
@@ -189,6 +199,13 @@ function StripeSplitsSection() {
         <p className="small muted">Venda {sending.reservation_code}: proprietário {money(sending.owner_cents)}, streamer {money(sending.streamer_cents)}.</p>
         <label className="stack">Motivo<textarea className="input" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
         <BusyButton className="btn primary" style={{ minHeight: 44 }} busy={busy} busyLabel="Transferindo…" disabled={busy || reason.trim().length < 5} onClick={() => void send(sending)}>Confirmar transferência</BusyButton>
+      </div>
+    </Modal>}
+    {resolving && <Modal title="Dar baixa na divergência?" onClose={() => setResolving(null)}>
+      <div className="stack">
+        <p className="small muted">Venda {resolving.sale.reservation_code}. Reverta antes a transferência {resolving.transferId} no painel do Stripe; o sistema confere na hora.</p>
+        <label className="stack">Motivo<textarea className="input" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+        <BusyButton className="btn primary" style={{ minHeight: 44 }} busy={busy} busyLabel="Conferindo…" disabled={busy || reason.trim().length < 5} onClick={() => void resolve()}>Confirmar baixa</BusyButton>
       </div>
     </Modal>}
   </section>;
