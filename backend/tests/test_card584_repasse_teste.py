@@ -148,7 +148,7 @@ def _streamer_sale(world, freeze):
     link_streamers()
     player, rid, _ = _buy(world, freeze)
     _play(freeze, player, rid)
-    freeze(at(4, 9))
+    freeze(at(9, 9))                                  # comissão de streamer: 7 dias desde a aprovação
     return admin, streamer, account, account_api
 
 
@@ -265,7 +265,7 @@ def test_comissao_real_e_de_teste_juntas_nao_sao_pagas(world, freeze, monkeypatc
         _play(freeze, player, rid)
         rids.append(rid)
     _real_sale(rids[0])
-    freeze(at(4, 9))
+    freeze(at(9, 9))
     _enable(monkeypatch, streamer['id'])
     detail = admin.get(f"/admin/streamers/{streamer['id']}").json()
     assert detail['test_mixed'] and not detail['test_payout']

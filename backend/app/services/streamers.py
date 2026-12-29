@@ -19,9 +19,18 @@ _REFUND_IN_FLIGHT = '''exists (select 1 from refunds rf join payments p on p.id=
     where p.reservation_id=st.reservation_id and not p.is_duplicate and rf.status in ('requested','processing'))'''
 
 
+# Prazo único do streamer, no Pix e no Stripe: 24 h desde o fim da sessão E 7 dias desde a aprovação do pagamento.
+_RECENT_PAYMENT = """exists (select 1 from payments p where p.reservation_id=st.reservation_id and not p.is_duplicate
+    and p.status in ('approved','refunded','charged_back') and coalesce(p.approved_at, p.created_at) > %(approved)s)"""
+# Momento da aprovação mais recente da venda (nulo sem pagamento: cupom integral).
+_PAID_AT = """(select max(coalesce(p.approved_at, p.created_at)) from payments p where p.reservation_id=st.reservation_id
+    and not p.is_duplicate and p.status in ('approved','refunded','charged_back'))"""
+_MATURE = f's.ended_at <= %(cutoff)s and not {_RECENT_PAYMENT}'
+
+
 def _available_sql(payable: str) -> str:
-    """Comissão que já pode ser paga: mesmo prazo de 24 h do repasse do proprietário. Parâmetro: agora - prazo."""
-    return f"""st.status='eligible' and st.amount_cents>0 and s.ended_at <= %(cutoff)s
+    """Comissão que já pode ser paga. Parâmetros: os de `_deadlines`."""
+    return f"""st.status='eligible' and st.amount_cents>0 and {_MATURE}
         and {payable} and not {_REFUND_IN_FLIGHT}"""
 
 
@@ -37,8 +46,10 @@ def _available() -> str:
     return _available_sql(_payable())
 
 
-def _cutoff():
-    return timeutil.now() - owner_payouts.PAYOUT_DELAY
+def _deadlines() -> dict:
+    from .stripe_splits import MIN_AGE      # importação tardia: o módulo do Stripe é carregado depois
+    now = timeutil.now()
+    return {'cutoff': now - owner_payouts.PAYOUT_DELAY, 'approved': now - MIN_AGE}
 
 
 def _check_commission(conn, bps: int) -> None:
@@ -409,21 +420,21 @@ def _money(conn, streamer_ids: list) -> dict:
     for row in all_(conn, f'''
             select st.streamer_id,
               coalesce(sum(st.amount_cents) filter (where {_AVAILABLE} and {real}), 0) available_cents,
-              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and s.ended_at > %(cutoff)s
+              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and not ({_MATURE})
                   and {real}), 0) pending_cents,
-              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and s.ended_at <= %(cutoff)s
+              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and {_MATURE}
                   and {real} and not ({PAYABLE} and not {_REFUND_IN_FLIGHT})), 0) blocked_cents,
               coalesce(sum(st.amount_cents) filter (where st.status='held' and {real}), 0) held_cents,
               coalesce(sum(st.amount_cents) filter (where st.status='paid' and {real}), 0) paid_cents,
               coalesce(sum(st.amount_cents) filter (where {_available()} and {test}), 0) test_available_cents,
-              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and s.ended_at > %(cutoff)s
+              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and not ({_MATURE})
                   and {test}), 0) test_pending_cents,
               coalesce(sum(st.amount_cents) filter (where st.status='held' and {test}), 0) test_held_cents,
               coalesce(sum(st.amount_cents) filter (where st.status='paid'
                   and {owner_payouts.TEST_ONLY_SETTLEMENT}), 0) test_paid_cents
             from streamer_commissions st join game_sessions s on s.id=st.session_id
             where st.streamer_id = any(%(ids)s) group by st.streamer_id''',
-            {'cutoff': _cutoff(), 'ids': streamer_ids}):
+            {**_deadlines(), 'ids': streamer_ids}):
         out[row.pop('streamer_id')] = row
     return out
 
@@ -522,7 +533,7 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: st
     rows = all_(conn, f'''select st.id, st.amount_cents, {test_column} is_test from streamer_commissions st
         join game_sessions s on s.id=st.session_id
         where st.streamer_id=%(id)s and {_available()} order by st.id for update of st''',
-        {'id': streamer['id'], 'cutoff': _cutoff()})
+        {'id': streamer['id'], **_deadlines()})
     total = sum(r['amount_cents'] for r in rows)
     if not total:
         raise conflict('nothing_to_pay', 'Não há comissão liberada para repasse.')
