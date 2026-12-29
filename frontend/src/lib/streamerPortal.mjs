@@ -27,6 +27,8 @@ const PIX_KEY_LABELS = {
   random: 'Chave aleatória',
 };
 
+const MAX_DAILY_POINTS = 400;
+
 /**
  * Resolves the portal profile for the current session.
  * @param {{ roles?: string[], isStreamer?: boolean, staff?: boolean, superadmin?: boolean }} input
@@ -66,10 +68,17 @@ export function portalMenuItems(profile) {
 
 /**
  * Returns the single sidebar entry for the user's portal (or "Alugue seu console" for regular players).
- * @param {{ roles?: string[], isStreamer?: boolean, staff?: boolean, superadmin?: boolean }} input
+ * When `streamerPending` is true for a non-owner client, returns null so "Alugue seu console" does not flicker.
+ * @param {{ roles?: string[], isStreamer?: boolean, staff?: boolean, superadmin?: boolean, streamerPending?: boolean }} input
  * @returns {{ href: string, label: string, kind: 'owner' | 'streamer' | 'dual' | 'cta', also?: string[] } | null}
  */
-export function sidebarPortalEntry({ roles = [], isStreamer = false, staff = false, superadmin = false }) {
+export function sidebarPortalEntry({
+  roles = [],
+  isStreamer = false,
+  staff = false,
+  superadmin = false,
+  streamerPending = false,
+}) {
   if (superadmin) return { href: '/proprietario', label: 'Portal do proprietário', kind: 'owner' };
   if (staff) return null;
   const isOwner = roles.includes('owner');
@@ -78,6 +87,7 @@ export function sidebarPortalEntry({ roles = [], isStreamer = false, staff = fal
   }
   if (isOwner) return { href: '/proprietario', label: 'Portal do proprietário', kind: 'owner' };
   if (isStreamer) return { href: '/streamer', label: 'Portal do streamer', kind: 'streamer' };
+  if (streamerPending) return null;
   return { href: '/alugue-seu-console', label: 'Alugue seu console', kind: 'cta' };
 }
 
@@ -107,6 +117,20 @@ export function shiftIsoDate(iso, days) {
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days, 12, 0, 0));
   return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Returns the inclusive number of calendar days between two YYYY-MM-DD dates.
+ * @param {string} de
+ * @param {string} ate
+ * @returns {number}
+ */
+function daysSpanInclusive(de, ate) {
+  if (!de || !ate || de > ate) return 0;
+  const start = Date.parse(`${de}T12:00:00Z`);
+  const end = Date.parse(`${ate}T12:00:00Z`);
+  if (Number.isNaN(start) || Number.isNaN(end)) return 0;
+  return Math.floor((end - start) / 86_400_000) + 1;
 }
 
 /**
@@ -159,7 +183,7 @@ export function originHasData(summary, origin) {
     if (vals.some((v) => Number(v) > 0)) return true;
   }
   if (Number(summary.cupom?.usos?.[origin] ?? 0) > 0) return true;
-  for (const list of [summary.por_dia, summary.por_jogo, summary.por_situacao]) {
+  for (const list of [summary.por_dia, summary.por_mes, summary.por_jogo, summary.por_situacao]) {
     if (Array.isArray(list) && list.some((item) => item.origem === origin && (Number(item.quantidade) > 0 || Number(item.centavos) > 0))) {
       return true;
     }
@@ -168,22 +192,25 @@ export function originHasData(summary, origin) {
 }
 
 /**
- * Lists origins that carry non-zero data, preserving canonical order (real, teste, indefinida).
+ * Lists origins that carry non-zero data across one or more summary payloads, preserving canonical order.
+ * Never sums values across origins.
  * @param {any} summary
+ * @param {any} [extraSummary]
  * @returns {('real' | 'teste' | 'indefinida')[]}
  */
-export function availableOrigins(summary) {
-  return ORIGINS.filter((origin) => originHasData(summary, origin));
+export function availableOrigins(summary, extraSummary = null) {
+  return ORIGINS.filter((origin) => originHasData(summary, origin) || originHasData(extraSummary, origin));
 }
 
 /**
  * Picks the active origin to display without ever merging origins together.
  * @param {any} summary
  * @param {'real' | 'teste' | 'indefinida' | null} [current]
+ * @param {any} [extraSummary]
  * @returns {'real' | 'teste' | 'indefinida'}
  */
-export function pickDefaultOrigin(summary, current = null) {
-  const active = availableOrigins(summary);
+export function pickDefaultOrigin(summary, current = null, extraSummary = null) {
+  const active = availableOrigins(summary, extraSummary);
   if (current && active.includes(current)) return current;
   if (active.length > 0) return active[0];
   return 'real';
@@ -191,6 +218,7 @@ export function pickDefaultOrigin(summary, current = null) {
 
 /**
  * Builds the daily earnings series for a single origin.
+ * When `de..ate` exceeds 400 days, slices from the start so the most recent 400 days are always preserved.
  * @param {{ origem: string, dia: string, quantidade: number, centavos: number }[]} porDia
  * @param {'real' | 'teste' | 'indefinida'} origin
  * @param {string} de
@@ -208,18 +236,74 @@ export function buildDailySeries(porDia, origin, de = '', ate = '') {
     });
   }
   if (de && ate && de <= ate) {
+    const span = daysSpanInclusive(de, ate);
+    const start = span > MAX_DAILY_POINTS ? shiftIsoDate(ate, -(MAX_DAILY_POINTS - 1)) : de;
     const out = [];
-    let cursor = de;
-    for (let i = 0; i < 400 && cursor <= ate; i += 1) {
+    let cursor = start;
+    for (let i = 0; i < MAX_DAILY_POINTS && cursor <= ate; i += 1) {
       const hit = byDay.get(cursor) ?? { quantidade: 0, centavos: 0 };
       out.push({ day: cursor, ...hit });
       cursor = shiftIsoDate(cursor, 1);
     }
     return out;
   }
-  return [...byDay.entries()]
+  const sorted = [...byDay.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([day, val]) => ({ day, ...val }));
+  return sorted.length > MAX_DAILY_POINTS ? sorted.slice(-MAX_DAILY_POINTS) : sorted;
+}
+
+/**
+ * Builds earnings series for a single origin, automatically switching to monthly (`por_mes`)
+ * when the selected range exceeds 400 days so recent data is never truncated.
+ * @param {any} summary
+ * @param {'real' | 'teste' | 'indefinida'} origin
+ * @param {string} [de]
+ * @param {string} [ate]
+ * @returns {{ mode: 'daily' | 'monthly', points: { key: string, label: string, fullLabel: string, quantidade: number, centavos: number }[] }}
+ */
+export function buildEarningsSeries(summary, origin, de = '', ate = '') {
+  const porDia = Array.isArray(summary?.por_dia) ? summary.por_dia.filter((r) => r.origem === origin) : [];
+  const porMes = Array.isArray(summary?.por_mes) ? summary.por_mes.filter((r) => r.origem === origin) : [];
+  const explicitSpan = daysSpanInclusive(de, ate);
+  let implicitSpan = 0;
+  if (!explicitSpan && porDia.length > 1) {
+    const days = porDia.map((r) => r.dia).sort();
+    implicitSpan = daysSpanInclusive(days[0], days[days.length - 1]);
+  }
+  const useMonthly = (explicitSpan > MAX_DAILY_POINTS || implicitSpan > MAX_DAILY_POINTS) && porMes.length > 0;
+  if (useMonthly) {
+    const byMonth = new Map();
+    for (const row of porMes) {
+      const prev = byMonth.get(row.mes) ?? { quantidade: 0, centavos: 0 };
+      byMonth.set(row.mes, {
+        quantidade: prev.quantidade + Number(row.quantidade || 0),
+        centavos: prev.centavos + Number(row.centavos || 0),
+      });
+    }
+    const points = [...byMonth.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([mes, val]) => {
+        const [y, m] = mes.split('-');
+        const label = y && m ? `${m}/${y}` : mes;
+        return { key: mes, label, fullLabel: label, ...val };
+      });
+    return { mode: 'monthly', points };
+  }
+  const daily = buildDailySeries(porDia, origin, de, ate);
+  return {
+    mode: 'daily',
+    points: daily.map((d) => {
+      const [y, m, day] = d.day.split('-');
+      return {
+        key: d.day,
+        label: day && m ? `${day}/${m}` : d.day,
+        fullLabel: day && m && y ? `${day}/${m}/${y}` : d.day,
+        quantidade: d.quantidade,
+        centavos: d.centavos,
+      };
+    }),
+  };
 }
 
 /**
@@ -270,15 +354,15 @@ export function groupByGame(porJogo, origin) {
 }
 
 /**
- * True when there is held value and the user's Stripe test account is enabled but not active.
+ * True only when there is held value in `teste` (Stripe test environment) and the user's Stripe account
+ * is enabled but not active. Real (Pix) held balances never trigger a Stripe warning.
  * @param {any} summary
  * @param {{ enabled?: boolean, status?: string | null } | null | undefined} stripe
  * @returns {boolean}
  */
 export function hasAnyHeldForStripeWarning(summary, stripe) {
   if (!stripe || !stripe.enabled || stripe.status === 'active') return false;
-  if (!summary?.totais) return false;
-  return ORIGINS.some((origin) => Number(summary.totais[origin]?.retido_centavos ?? 0) > 0);
+  return Number(summary?.totais?.teste?.retido_centavos ?? 0) > 0;
 }
 
 /**
@@ -309,6 +393,23 @@ export function pixKeyTypeLabel(keyType) {
 export function formatBrl(cents) {
   if (cents == null || !Number.isFinite(Number(cents))) return '—';
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(cents) / 100);
+}
+
+/**
+ * Formats payout date: Pix payouts come from a calendar date (`paid_on`) and must display DD/MM/AAAA
+ * without time or UTC-3 day shift; Stripe payouts show full date and time.
+ * @param {string | null | undefined} iso
+ * @param {'pix' | 'stripe'} tipo
+ * @param {(iso?: string | null) => string} formatDateTime
+ * @returns {string}
+ */
+export function formatPayoutDate(iso, tipo, formatDateTime) {
+  if (!iso) return '—';
+  if (tipo === 'pix') {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
+    if (match) return `${match[3]}/${match[2]}/${match[1]}`;
+  }
+  return formatDateTime(iso);
 }
 
 /**
@@ -345,18 +446,33 @@ export function payoutOffsetDisplay(row) {
 
 /**
  * Builds PDF report tables strictly keeping real, teste and indefinida separate (never summed).
- * @param {any} summary
- * @param {any[]} salesItems
- * @param {any[]} payoutItems
- * @param {(iso?: string | null) => string} formatDateTime
+ * Accepts balanceSummary (unfiltered totals) and periodSummary (filtered charts/uses), plus explicit
+ * sales/payouts total counts for transparent completeness labels.
+ * @param {{
+ *   balanceSummary: any,
+ *   periodSummary?: any,
+ *   salesItems: any[],
+ *   salesTotal?: number,
+ *   payoutItems: any[],
+ *   payoutsTotal?: number,
+ *   formatDateTime: (iso?: string | null) => string,
+ * }} input
  */
-export function buildStreamerPdfTables(summary, salesItems, payoutItems, formatDateTime) {
-  const active = availableOrigins(summary);
+export function buildStreamerPdfTables({
+  balanceSummary,
+  periodSummary = null,
+  salesItems,
+  salesTotal,
+  payoutItems,
+  payoutsTotal,
+  formatDateTime,
+}) {
+  const active = availableOrigins(balanceSummary, periodSummary);
   const originsToExport = active.length > 0 ? active : ['real'];
   const tables = [];
 
   for (const origin of originsToExport) {
-    const t = summary?.totais?.[origin] ?? {
+    const t = balanceSummary?.totais?.[origin] ?? {
       disponivel_centavos: 0,
       aguardando_7_dias_centavos: 0,
       aguardando_24_horas_centavos: 0,
@@ -364,25 +480,29 @@ export function buildStreamerPdfTables(summary, salesItems, payoutItems, formatD
       enviado_centavos: 0,
     };
     const label = ORIGIN_LABEL[origin];
-    const uses = summary?.cupom?.usos?.[origin] ?? 0;
+    const uses = (periodSummary ?? balanceSummary)?.cupom?.usos?.[origin] ?? 0;
     tables.push({
-      title: `Resumo (${label})`,
+      title: `Resumo (${label} — saldos atuais)`,
       headers: ['Indicador', 'Valor'],
       rows: [
         ['Disponível para o próximo repasse', formatBrl(t.disponivel_centavos)],
         ['Aguardando 7 dias', formatBrl(t.aguardando_7_dias_centavos)],
         ['Aguardando 24 horas', formatBrl(t.aguardando_24_horas_centavos)],
         ['Retido', formatBrl(t.retido_centavos)],
-        ['Já enviado', formatBrl(t.enviado_centavos)],
-        ['Vendas com cupom', uses],
+        ['Já enviado (desde o início)', formatBrl(t.enviado_centavos)],
+        ['Vendas com cupom (no período)', uses],
       ],
     });
   }
 
+  const safeSales = Array.isArray(salesItems) ? salesItems : [];
+  const salesSuffix = salesTotal != null && salesTotal > safeSales.length
+    ? ` (${safeSales.length} de ${salesTotal})`
+    : '';
   tables.push({
-    title: 'Vendas com cupom',
+    title: `Vendas com cupom${salesSuffix}`,
     headers: ['Data', 'Jogo', 'Cupom', 'Origem', 'Comissão', 'Situação', 'Motivo'],
-    rows: (Array.isArray(salesItems) ? salesItems : []).map((s) => [
+    rows: safeSales.map((s) => [
       formatDateTime(s.data),
       s.jogo,
       s.cupom,
@@ -393,19 +513,26 @@ export function buildStreamerPdfTables(summary, salesItems, payoutItems, formatD
     ]),
   });
 
+  const safePayouts = Array.isArray(payoutItems) ? payoutItems : [];
+  const payoutsSuffix = payoutsTotal != null && payoutsTotal > safePayouts.length
+    ? `, ${safePayouts.length} de ${payoutsTotal}`
+    : '';
   tables.push({
-    title: 'Meus repasses dos cupons',
+    title: `Meus repasses dos cupons (sem filtro de período${payoutsSuffix})`,
     headers: ['Data', 'Situação', 'Tipo / Lote', 'Origem', 'Enviado', 'Abatido', 'Retido'],
-    rows: (Array.isArray(payoutItems) ? payoutItems : []).map((p) => {
+    rows: safePayouts.map((p) => {
       const off = payoutOffsetDisplay(p);
       const batch = p.tipo === 'pix' ? 'Pix manual' : p.lote ? `Lote ${formatDateTime(p.lote)}` : 'Stripe';
+      const offsetParts = [off.offsetLabel];
+      if (off.sharedLabel) offsetParts.push(off.sharedLabel);
+      if (off.netLabel) offsetParts.push(off.netLabel);
       return [
-        formatDateTime(p.data),
+        formatPayoutDate(p.data, p.tipo, formatDateTime),
         p.situacao === 'retido' ? 'Retido' : 'Enviado',
         batch,
         ORIGIN_LABEL[/** @type {keyof typeof ORIGIN_LABEL} */ (p.origem)] ?? p.origem,
         off.sentNote ? `${off.sentLabel} (${off.sentNote})` : off.sentLabel,
-        off.sharedLabel ? `${off.offsetLabel} — ${off.sharedLabel}` : off.offsetLabel,
+        offsetParts.join(' — '),
         formatBrl(p.retido_centavos),
       ];
     }),

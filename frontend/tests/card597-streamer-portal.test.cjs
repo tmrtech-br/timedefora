@@ -7,7 +7,7 @@ async function loadHelper() {
   return import('../src/lib/streamerPortal.mjs');
 }
 
-test('S3: perfis, menus do portal e entrada única na barra lateral seguem decisão do dono', async () => {
+test('S3: perfis, menus do portal, entrada única na barra lateral e sem piscar durante carregamento (B3/B10)', async () => {
   const { resolvePortalProfile, portalMenuItems, sidebarPortalEntry } = await loadHelper();
 
   assert.equal(resolvePortalProfile({ roles: ['client'], isStreamer: true }), 'streamer');
@@ -46,16 +46,20 @@ test('S3: perfis, menus do portal e entrada única na barra lateral seguem decis
     sidebarPortalEntry({ roles: ['client'], isStreamer: false }),
     { href: '/alugue-seu-console', label: 'Alugue seu console', kind: 'cta' },
   );
+  // B10: enquanto /streamer/access carrega para cliente sem owner, não pisca "Alugue seu console".
+  assert.equal(sidebarPortalEntry({ roles: ['client'], isStreamer: false, streamerPending: true }), null);
   assert.equal(sidebarPortalEntry({ roles: ['admin'], isStreamer: true, staff: true }), null);
 });
 
-test('S4: real, teste e indefinida nunca são somados em séries, gráficos ou PDF', async () => {
+test('S4: real, teste e indefinida nunca são somados e PDF inclui saldos atuais, totais, sem filtro de período e líquido combinado (M2/M5/B8)', async () => {
   const {
     availableOrigins,
     pickDefaultOrigin,
     buildDailySeries,
+    buildEarningsSeries,
     groupByStatus,
     groupByGame,
+    formatPayoutDate,
     buildStreamerPdfTables,
   } = await loadHelper();
 
@@ -70,7 +74,10 @@ test('S4: real, teste e indefinida nunca são somados em séries, gráficos ou P
       { origem: 'real', dia: '2026-12-28', quantidade: 2, centavos: 600 },
       { origem: 'teste', dia: '2026-12-28', quantidade: 4, centavos: 1900 },
     ],
-    por_mes: [],
+    por_mes: [
+      { origem: 'real', mes: '2025-01', quantidade: 1, centavos: 300 },
+      { origem: 'real', mes: '2026-12', quantidade: 2, centavos: 600 },
+    ],
     por_jogo: [
       { origem: 'real', jogo: 'GTA V', quantidade: 2, centavos: 600 },
       { origem: 'teste', jogo: 'GTA V', quantidade: 4, centavos: 1900 },
@@ -90,19 +97,70 @@ test('S4: real, teste e indefinida nunca são somados em séries, gráficos ou P
     { day: '2026-12-28', quantidade: 2, centavos: 600 },
     { day: '2026-12-29', quantidade: 0, centavos: 0 },
   ]);
+
+  // B7: período > 400 dias preserva os dias mais recentes no diário e agrupa por mês em buildEarningsSeries.
+  const longDaily = buildDailySeries(summary.por_dia, 'real', '2025-01-01', '2026-12-29');
+  assert.equal(longDaily.length, 400);
+  assert.equal(longDaily[longDaily.length - 1].day, '2026-12-29');
+  const monthly = buildEarningsSeries(summary, 'real', '2025-01-01', '2026-12-29');
+  assert.equal(monthly.mode, 'monthly');
+  assert.deepEqual(monthly.points.map((p) => p.label), ['01/2025', '12/2026']);
+
   const testGames = groupByGame(summary.por_jogo, 'teste');
   assert.deepEqual(testGames, [{ label: 'GTA V', value: 1900, quantidade: 4 }]);
   assert.deepEqual(groupByStatus(summary.por_situacao, 'real').map((x) => [x.key, x.value]), [['liberada', 2]]);
 
-  const pdfTables = buildStreamerPdfTables(summary, [], [], (v) => String(v ?? ''));
-  assert.equal(pdfTables[0].title, 'Resumo (Real)');
-  assert.equal(pdfTables[1].title, 'Resumo (Teste)');
-  // Real disponível é R$ 15,00; Teste disponível é R$ 99,00; nunca R$ 114,00.
+  // M5: Pix usa data pura sem hora e sem voltar 1 dia por UTC-3.
+  assert.equal(formatPayoutDate('2026-12-21T00:00:00+00:00', 'pix', () => '20/12/2026 21:00'), '21/12/2026');
+  assert.equal(formatPayoutDate('2026-12-21T13:00:00+00:00', 'stripe', () => '21/12/2026 10:00'), '21/12/2026 10:00');
+
+  const dualPayout = {
+    data: '2026-12-28T13:00:00+00:00',
+    tipo: 'stripe',
+    lote: '2026-12-28T13:00:00+00:00',
+    enviado_centavos: 3000,
+    abatido_centavos: 1200,
+    retido_centavos: 0,
+    liquido_transferencia_centavos: 5800,
+    abatimento_compartilhado: true,
+    situacao: 'enviado',
+    origem: 'teste',
+  };
+  const pixPayout = {
+    data: '2026-12-21T00:00:00+00:00',
+    tipo: 'pix',
+    lote: null,
+    enviado_centavos: 1500,
+    abatido_centavos: 0,
+    retido_centavos: 0,
+    liquido_transferencia_centavos: null,
+    abatimento_compartilhado: false,
+    situacao: 'enviado',
+    origem: 'real',
+  };
+
+  const pdfTables = buildStreamerPdfTables({
+    balanceSummary: summary,
+    periodSummary: summary,
+    salesItems: [],
+    salesTotal: 84,
+    payoutItems: [dualPayout, pixPayout],
+    payoutsTotal: 2,
+    formatDateTime: (v) => `DT:${v}`,
+  });
+  assert.equal(pdfTables[0].title, 'Resumo (Real — saldos atuais)');
+  assert.equal(pdfTables[1].title, 'Resumo (Teste — saldos atuais)');
   assert.match(String(pdfTables[0].rows[0][1]), /15,00/);
   assert.match(String(pdfTables[1].rows[0][1]), /99,00/);
+  assert.equal(pdfTables[2].title, 'Vendas com cupom (0 de 84)');
+  assert.match(pdfTables[3].title, /sem filtro de período/);
+  // B8: PDF inclui Líquido da transferência combinada.
+  assert.match(String(pdfTables[3].rows[0][5]), /Líquido da transferência combinada.*58,00/);
+  // M5: data Pix no PDF sem hora.
+  assert.equal(pdfTables[3].rows[1][0], '21/12/2026');
 });
 
-test('S4: aviso de Stripe retido, filtros de período e abatimento compartilhado no perfil duplo', async () => {
+test('S4: aviso de Stripe retido só para origem teste (B6), filtros de período e abatimento compartilhado', async () => {
   const {
     hasAnyHeldForStripeWarning,
     resolvePeriodDates,
@@ -110,17 +168,16 @@ test('S4: aviso de Stripe retido, filtros de período e abatimento compartilhado
     formatCommissionPercent,
   } = await loadHelper();
 
-  const summaryHeld = {
-    totais: {
-      real: { disponivel_centavos: 0, aguardando_7_dias_centavos: 0, aguardando_24_horas_centavos: 0, retido_centavos: 0, enviado_centavos: 0 },
-      teste: { disponivel_centavos: 0, aguardando_7_dias_centavos: 0, aguardando_24_horas_centavos: 0, retido_centavos: 750, enviado_centavos: 0 },
-      indefinida: { disponivel_centavos: 0, aguardando_7_dias_centavos: 0, aguardando_24_horas_centavos: 0, retido_centavos: 0, enviado_centavos: 0 },
-    },
-  };
-  assert.equal(hasAnyHeldForStripeWarning(summaryHeld, { enabled: true, status: 'pending' }), true);
-  assert.equal(hasAnyHeldForStripeWarning(summaryHeld, { enabled: true, status: 'restricted' }), true);
-  assert.equal(hasAnyHeldForStripeWarning(summaryHeld, { enabled: true, status: 'active' }), false);
-  assert.equal(hasAnyHeldForStripeWarning(summaryHeld, { enabled: false, status: null }), false);
+  const empty = { disponivel_centavos: 0, aguardando_7_dias_centavos: 0, aguardando_24_horas_centavos: 0, retido_centavos: 0, enviado_centavos: 0 };
+  const heldTest = { totais: { real: empty, teste: { ...empty, retido_centavos: 750 }, indefinida: empty } };
+  const heldRealOnly = { totais: { real: { ...empty, retido_centavos: 750 }, teste: empty, indefinida: empty } };
+
+  assert.equal(hasAnyHeldForStripeWarning(heldTest, { enabled: true, status: 'pending' }), true);
+  assert.equal(hasAnyHeldForStripeWarning(heldTest, { enabled: true, status: 'restricted' }), true);
+  assert.equal(hasAnyHeldForStripeWarning(heldTest, { enabled: true, status: 'active' }), false);
+  assert.equal(hasAnyHeldForStripeWarning(heldTest, { enabled: false, status: null }), false);
+  // B6: retido em real (Pix) não dispara aviso de conta Stripe.
+  assert.equal(hasAnyHeldForStripeWarning(heldRealOnly, { enabled: true, status: 'pending' }), false);
 
   const ref = new Date('2026-12-29T15:00:00Z');
   assert.deepEqual(resolvePeriodDates('30d', ref), { de: '2026-11-30', ate: '2026-12-29' });
@@ -129,7 +186,6 @@ test('S4: aviso de Stripe retido, filtros de período e abatimento compartilhado
   assert.deepEqual(resolvePeriodDates('all', ref), { de: '', ate: '' });
   assert.deepEqual(resolvePeriodDates('custom', ref, '2026-12-10', '2026-12-20'), { de: '2026-12-10', ate: '2026-12-20' });
 
-  // Perfil duplo: enviado mantém bruto de cupons (R$ 30,00), abatimento é rotulado como compartilhado.
   const dualRow = payoutOffsetDisplay({
     enviado_centavos: 3000,
     abatido_centavos: 1200,
@@ -156,15 +212,28 @@ test('S4: aviso de Stripe retido, filtros de período e abatimento compartilhado
   assert.equal(formatCommissionPercent(1250), '12,5%');
 });
 
-test('S3: isolamento do portal do streamer puro e movimentação de Meus repasses', () => {
+test('S3/S4: isolamento do portal, saldos sem filtro (M1), tabela acessível (M3), Pix neutro (M4) e helpers em uso (B3)', () => {
   const root = path.resolve(__dirname, '..');
   const streamerPortalSrc = fs.readFileSync(path.join(root, 'src/components/streamer/StreamerPortal.tsx'), 'utf8');
+  const streamerDashSrc = fs.readFileSync(path.join(root, 'src/components/streamer/StreamerDashboard.tsx'), 'utf8');
   const ownerDashSrc = fs.readFileSync(path.join(root, 'src/components/owner/OwnerDashboard.tsx'), 'utf8');
   const stripeSrc = fs.readFileSync(path.join(root, 'src/components/StripeOnboarding.tsx'), 'utf8');
+  const appShellSrc = fs.readFileSync(path.join(root, 'src/components/AppShell.tsx'), 'utf8');
+  const recebimentosSrc = fs.readFileSync(path.join(root, 'src/app/recebimentos/page.tsx'), 'utf8');
 
   assert.doesNotMatch(streamerPortalSrc, /\/owner\/consoles|\/owner\/psn-accounts|OwnerConsoles|OwnerHelp/);
   assert.match(streamerPortalSrc, /defaultSubject="Portal do streamer"/);
   assert.match(ownerDashSrc, /<MyPayouts title="Meus repasses do aluguel"/);
   assert.doesNotMatch(stripeSrc, /<MyPayouts/);
   assert.match(stripeSrc, /Seus repasses ficam no fim do/);
+  // M4: texto neutro sem afirmar "Cadastrada" quando o backend não informa Pix.
+  assert.match(stripeSrc, /A chave não é exibida aqui\. Confirme com o Suporte\./);
+  assert.doesNotMatch(stripeSrc, /Cadastrada pela equipe Time de Fora/);
+  // M1: busca /streamer/summary sem de/ate para saldos.
+  assert.match(streamerDashSrc, /useApi<StreamerSummary>\('\/streamer\/summary'/);
+  // M3: alternativa em tabela para o gráfico de linha.
+  assert.match(streamerDashSrc, /Ver em tabela/);
+  // B3: AppShell e recebimentos usam os helpers reais.
+  assert.match(appShellSrc, /sidebarPortalEntry\(/);
+  assert.match(recebimentosSrc, /resolvePortalProfile\(/);
 });

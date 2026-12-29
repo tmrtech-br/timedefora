@@ -70,6 +70,7 @@ export default function StreamerPortal({
 
   const title = STREAMER_MENU.find((item) => item.id === tab)?.label;
   const streamerPix = {
+    hasPix: access.has_pix ?? null,
     masked: access.pix_masked ?? access.destination_masked ?? null,
     keyType: access.pix_key_type ?? null,
   };

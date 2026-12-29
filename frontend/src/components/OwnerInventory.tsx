@@ -36,10 +36,14 @@ export default function OwnerInventory({
   readOnly = false,
   isStreamer = false,
   streamerAccess = null,
+  streamerError = null,
+  onRetryStreamer,
 }: {
   readOnly?: boolean;
   isStreamer?: boolean;
   streamerAccess?: LinkedStreamerAccess | null;
+  streamerError?: { message: string; code?: string } | null;
+  onRetryStreamer?: () => void;
 }) {
   const consoles = useApi<OwnerConsole[]>('/owner/consoles');
   const accounts = useApi<PsnAccount[]>('/owner/psn-accounts', 8000);   // a equipe pode desativar a conta
@@ -96,11 +100,15 @@ export default function OwnerInventory({
 
   const streamerPix = streamerAccess
     ? {
+        hasPix: streamerAccess.has_pix ?? null,
         masked: streamerAccess.pix_masked ?? streamerAccess.destination_masked ?? null,
         keyType: streamerAccess.pix_key_type ?? null,
       }
     : null;
   const streamerTermsPending = Boolean(streamerAccess && !streamerAccess.terms?.accepted_at);
+  const showStreamerCheckError = Boolean(!readOnly && streamerError && streamerError.code !== 'email_not_verified');
+  const supportSubject = isDual ? (summaryView === 'cupons' ? 'Portal do streamer' : 'Meu portal') : 'Portal do proprietário';
+  const supportLabel = isDual ? (summaryView === 'cupons' ? 'Suporte do streamer' : 'Suporte do portal') : 'Suporte do proprietário';
 
   return <div className="admin-grid owner-portal">
     <nav ref={menu} className="admin-nav" aria-label={isDual ? 'Menu do portal' : 'Menu do proprietário'}>
@@ -110,6 +118,14 @@ export default function OwnerInventory({
     <div className="stack">
       {tab !== 'dashboard' && <h2 className="owner-title">{title}</h2>}
       {consoles.error && <Alert inline kind="error">{consoles.error.message}</Alert>}
+      {showStreamerCheckError && (
+        <Alert inline kind="warn">
+          <span>
+            Não foi possível verificar seu acesso de streamer agora.{' '}
+            {onRetryStreamer && <button type="button" className="btn sm" onClick={onRetryStreamer}>Tentar novamente</button>}
+          </span>
+        </Alert>
+      )}
       {readOnly && ['cadastro', 'recebimento', 'suporte'].includes(tab) && <ReadOnlyNotice />}
       {tab === 'dashboard' && (
         isDual ? (
@@ -170,7 +186,14 @@ export default function OwnerInventory({
       {tab === 'suporte' && <Support onSupport={openSupport} readOnly={readOnly} isDual={isDual} />}
       {tab === 'ajuda' && <OwnerHelp onSupport={readOnly ? undefined : openSupport} />}
     </div>
-    {!readOnly && <SupportPanel open={supportOpen} onClose={() => setSupportOpen(false)} />}
+    {!readOnly && (
+      <SupportPanel
+        open={supportOpen}
+        onClose={() => setSupportOpen(false)}
+        defaultSubject={supportSubject}
+        dialogLabel={supportLabel}
+      />
+    )}
   </div>;
 }
 
@@ -183,7 +206,7 @@ function Payments({
 }: {
   readOnly?: boolean;
   profile?: 'owner' | 'dual';
-  streamerPix?: { masked?: string | null; keyType?: string | null } | null;
+  streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null } | null;
   onGoSupport?: () => void;
   onGoSummary?: () => void;
 } = {}) {

@@ -42,6 +42,7 @@ export declare function sidebarPortalEntry(input: {
   isStreamer?: boolean;
   staff?: boolean;
   superadmin?: boolean;
+  streamerPending?: boolean;
 }): { href: string; label: string; kind: 'owner' | 'streamer' | 'dual' | 'cta'; also?: string[] } | null;
 
 export declare function fortalezaIsoDate(date?: Date): string;
@@ -54,8 +55,15 @@ export declare function resolvePeriodDates(
 ): { de: string; ate: string };
 
 export declare function originHasData(summary: StreamerSummary | null | undefined, origin: OriginKey): boolean;
-export declare function availableOrigins(summary: StreamerSummary | null | undefined): OriginKey[];
-export declare function pickDefaultOrigin(summary: StreamerSummary | null | undefined, current?: OriginKey | null): OriginKey;
+export declare function availableOrigins(
+  summary: StreamerSummary | null | undefined,
+  extraSummary?: StreamerSummary | null | undefined,
+): OriginKey[];
+export declare function pickDefaultOrigin(
+  summary: StreamerSummary | null | undefined,
+  current?: OriginKey | null,
+  extraSummary?: StreamerSummary | null | undefined,
+): OriginKey;
 
 export declare function buildDailySeries(
   porDia: StreamerSummary['por_dia'] | undefined,
@@ -63,6 +71,16 @@ export declare function buildDailySeries(
   de?: string,
   ate?: string,
 ): { day: string; quantidade: number; centavos: number }[];
+
+export declare function buildEarningsSeries(
+  summary: StreamerSummary | null | undefined,
+  origin: OriginKey,
+  de?: string,
+  ate?: string,
+): {
+  mode: 'daily' | 'monthly';
+  points: { key: string; label: string; fullLabel: string; quantidade: number; centavos: number }[];
+};
 
 export declare function groupByStatus(
   porSituacao: StreamerSummary['por_situacao'] | undefined,
@@ -82,6 +100,11 @@ export declare function hasAnyHeldForStripeWarning(
 export declare function formatCommissionPercent(bps: number | null | undefined): string;
 export declare function pixKeyTypeLabel(keyType: string | null | undefined): string;
 export declare function formatBrl(cents: number | null | undefined): string;
+export declare function formatPayoutDate(
+  iso: string | null | undefined,
+  tipo: 'pix' | 'stripe',
+  formatDateTime: (iso?: string | null) => string,
+): string;
 
 export declare function payoutOffsetDisplay(row: Pick<StreamerPayoutItem, 'enviado_centavos' | 'abatido_centavos' | 'liquido_transferencia_centavos' | 'abatimento_compartilhado'>): {
   sentLabel: string;
@@ -91,9 +114,12 @@ export declare function payoutOffsetDisplay(row: Pick<StreamerPayoutItem, 'envia
   netLabel: string | null;
 };
 
-export declare function buildStreamerPdfTables(
-  summary: StreamerSummary | null | undefined,
-  salesItems: StreamerSaleItem[],
-  payoutItems: StreamerPayoutItem[],
-  formatDateTime: (iso?: string | null) => string,
-): PdfTable[];
+export declare function buildStreamerPdfTables(input: {
+  balanceSummary: StreamerSummary | null | undefined;
+  periodSummary?: StreamerSummary | null | undefined;
+  salesItems: StreamerSaleItem[];
+  salesTotal?: number;
+  payoutItems: StreamerPayoutItem[];
+  payoutsTotal?: number;
+  formatDateTime: (iso?: string | null) => string;
+}): PdfTable[];

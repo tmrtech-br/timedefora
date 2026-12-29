@@ -17,15 +17,18 @@ import { BarList, Donut, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, Vi
 import { DataTable, Pager } from '@/components/admin/common';
 import DateFilter from '@/components/DateFilter';
 import type { StripeView } from '@/components/StripeOnboarding';
+import { toast } from '@/components/Toaster';
 import { Alert, BlockError, Skeleton } from '@/components/ui';
+import { get } from '@/lib/api';
 import { dateTime, moneyWithCents } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import {
   availableOrigins,
-  buildDailySeries,
+  buildEarningsSeries,
   buildStreamerPdfTables,
   formatCommissionPercent,
+  formatPayoutDate,
   groupByGame,
   groupByStatus,
   hasAnyHeldForStripeWarning,
@@ -39,7 +42,9 @@ import type {
   OriginKey,
   PeriodPreset,
   SaleSituation,
+  StreamerPayoutItem,
   StreamerPayoutsPage,
+  StreamerSaleItem,
   StreamerSalesPage,
   StreamerSummary,
 } from '@/lib/streamerPortalTypes';
@@ -52,6 +57,8 @@ const PERIOD_LABELS: Record<PeriodPreset, string> = {
   all: 'Todo o período',
   custom: 'Personalizado',
 };
+
+const MAX_PDF_PAGES = 40;
 
 const shortBrDate = (iso: string) => (iso ? iso.split('-').reverse().slice(0, 2).join('/') : '');
 
@@ -70,8 +77,10 @@ function OriginPill({ origin }: { origin: OriginKey }) {
 }
 
 /**
- * Card 597 (S4): Dashboard de cupons do streamer (herói, filtros, 4 KPIs, 4 gráficos, vendas paginadas e repasses).
- * Real, teste e origem indefinida nunca são somados.
+ * Card 597 (S4): Dashboard de cupons do streamer.
+ * - Saldos atuais (Disponível, Aguardando, Retido, Já enviado), chips e aviso Stripe usam /streamer/summary sem filtro de período.
+ * - Gráficos, uso do cupom e tabela de vendas respeitam o filtro de período selecionado.
+ * - Real, teste e origem indefinida nunca são somados.
  */
 export default function StreamerDashboard({
   streamerName,
@@ -91,6 +100,7 @@ export default function StreamerDashboard({
   const [salesPage, setSalesPage] = useState(1);
   const [payoutsPage, setPayoutsPage] = useState(1);
   const [originChoice, setOriginChoice] = useState<OriginKey | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const { de, ate } = useMemo(
     () => resolvePeriodDates(period, new Date(), customDe, customAte),
@@ -114,77 +124,155 @@ export default function StreamerDashboard({
     return `?${qs.toString()}`;
   }, [de, ate, salesPage, situacao]);
 
-  const summaryApi = useApi<StreamerSummary>(`/streamer/summary${summaryQs}`, 60000);
+  // Saldos atuais (sem de/ate) + séries do período filtrado (quando há filtro).
+  const balanceApi = useApi<StreamerSummary>('/streamer/summary', 60000);
+  const periodApi = useApi<StreamerSummary>(summaryQs ? `/streamer/summary${summaryQs}` : null, 60000);
   const salesApi = useApi<StreamerSalesPage>(`/streamer/sales${salesQs}`, 60000);
   const payoutsApi = useApi<StreamerPayoutsPage>(`/streamer/payouts?pagina=${payoutsPage}`, 60000);
   const stripeApi = useApi<StripeView>('/me/stripe-account');
 
-  const termsBlocked = [summaryApi.error, salesApi.error, payoutsApi.error].some(
+  const balanceData = balanceApi.data;
+  const periodData = summaryQs ? periodApi.data : balanceApi.data;
+  const periodError = summaryQs ? periodApi.error : balanceApi.error;
+
+  const termsBlocked = [balanceApi.error, periodApi.error, salesApi.error, payoutsApi.error].some(
     (err) => err?.code === 'streamer_terms_required',
   );
-  const noHistoryBlocked = [summaryApi.error, salesApi.error, payoutsApi.error].some(
+  const noHistoryBlocked = [balanceApi.error, periodApi.error, salesApi.error, payoutsApi.error].some(
     (err) => err?.code === 'streamer_no_history',
   );
 
-  const origins = useMemo(() => availableOrigins(summaryApi.data), [summaryApi.data]);
+  const origins = useMemo(() => availableOrigins(balanceData, periodData), [balanceData, periodData]);
   const activeOrigin = useMemo(
-    () => pickDefaultOrigin(summaryApi.data, originChoice),
-    [summaryApi.data, originChoice],
+    () => pickDefaultOrigin(balanceData, originChoice, periodData),
+    [balanceData, originChoice, periodData],
   );
 
-  const totals = summaryApi.data?.totais?.[activeOrigin] ?? EMPTY_TOTALS;
-  const dailySeries = useMemo(
-    () => buildDailySeries(summaryApi.data?.por_dia, activeOrigin, de, ate),
-    [summaryApi.data?.por_dia, activeOrigin, de, ate],
+  const balanceTotals = balanceData?.totais?.[activeOrigin] ?? EMPTY_TOTALS;
+  const periodTotals = periodData?.totais?.[activeOrigin] ?? EMPTY_TOTALS;
+
+  const earningsSeries = useMemo(
+    () => buildEarningsSeries(periodData, activeOrigin, de, ate),
+    [periodData, activeOrigin, de, ate],
   );
   const statusParts = useMemo(
-    () => groupByStatus(summaryApi.data?.por_situacao, activeOrigin),
-    [summaryApi.data?.por_situacao, activeOrigin],
+    () => groupByStatus(periodData?.por_situacao, activeOrigin),
+    [periodData?.por_situacao, activeOrigin],
   );
   const gameBars = useMemo(
-    () => groupByGame(summaryApi.data?.por_jogo, activeOrigin),
-    [summaryApi.data?.por_jogo, activeOrigin],
+    () => groupByGame(periodData?.por_jogo, activeOrigin),
+    [periodData?.por_jogo, activeOrigin],
   );
 
   const totalSalesInOrigin = useMemo(
     () => statusParts.reduce((acc, item) => acc + item.value, 0),
     [statusParts],
   );
-  const heldCount = statusParts.find((item) => item.key === 'retida')?.value ?? 0;
-  const couponUses = summaryApi.data?.cupom
-    ? summaryApi.data.cupom.usos[activeOrigin] ?? 0
+  const balanceHeldCount = useMemo(
+    () => groupByStatus(balanceData?.por_situacao, activeOrigin).find((item) => item.key === 'retida')?.value ?? 0,
+    [balanceData?.por_situacao, activeOrigin],
+  );
+  const couponMeta = periodData?.cupom ?? balanceData?.cupom ?? null;
+  const couponUses = periodData?.cupom
+    ? periodData.cupom.usos[activeOrigin] ?? 0
     : totalSalesInOrigin;
 
-  const showStripeHeldWarn = hasAnyHeldForStripeWarning(summaryApi.data, stripeApi.data);
+  const showStripeHeldWarn = hasAnyHeldForStripeWarning(balanceData, stripeApi.data);
   const hasSharedOffset = Boolean(payoutsApi.data?.itens?.some((row) => row.abatimento_compartilhado));
 
   const periodSubtitle = de && ate
     ? `${shortBrDate(de)} a ${shortBrDate(ate)} · ${PERIOD_LABELS[period].toLowerCase()}`
     : PERIOD_LABELS[period];
 
-  const waitingOnly24h = totals.aguardando_7_dias_centavos === 0 && totals.aguardando_24_horas_centavos > 0;
+  const waitingOnly24h = balanceTotals.aguardando_7_dias_centavos === 0 && balanceTotals.aguardando_24_horas_centavos > 0;
   const waitingLabel = waitingOnly24h ? 'Aguardando 24 horas' : 'Aguardando 7 dias';
   const waitingValue = waitingOnly24h
-    ? moneyWithCents(totals.aguardando_24_horas_centavos)
-    : moneyWithCents(totals.aguardando_7_dias_centavos);
+    ? moneyWithCents(balanceTotals.aguardando_24_horas_centavos)
+    : moneyWithCents(balanceTotals.aguardando_7_dias_centavos);
   const waitingHint = waitingOnly24h
-    ? 'Libera 24 h após a sessão'
-    : totals.aguardando_24_horas_centavos > 0
-      ? `+ ${moneyWithCents(totals.aguardando_24_horas_centavos)} aguardando 24 h`
-      : 'Libera dia a dia';
+    ? 'Saldo atual · libera 24 h após a sessão'
+    : balanceTotals.aguardando_24_horas_centavos > 0
+      ? `+ ${moneyWithCents(balanceTotals.aguardando_24_horas_centavos)} aguardando 24 h`
+      : 'Saldo atual · libera dia a dia';
 
-  function handleExportPdf() {
-    if (!summaryApi.data) return;
-    const couponCode = summaryApi.data.cupom?.code ? ` · Cupom ${summaryApi.data.cupom.code}` : '';
-    const subtitle = `Período: ${periodSubtitle}${couponCode}`;
-    const tables = buildStreamerPdfTables(
-      summaryApi.data,
-      salesApi.data?.itens ?? [],
-      payoutsApi.data?.itens ?? [],
-      dateTime,
-    );
-    const suffix = de && ate ? `${de}-${ate}` : 'historico';
-    downloadReportPdf('Relatório de cupons do streamer', subtitle, tables, `relatorio-cupons-${suffix}.pdf`);
+  const sentHint = summaryQs
+    ? `Desde o início · vendas do período: ${moneyWithCents(periodTotals.enviado_centavos)}`
+    : 'Desde o início';
+
+  const pdfReady = Boolean(
+    balanceData
+      && periodData
+      && salesApi.data
+      && payoutsApi.data
+      && !balanceApi.error
+      && !periodError
+      && !salesApi.error
+      && !payoutsApi.error
+      && !exportingPdf,
+  );
+
+  async function fetchAllSales(): Promise<{ itens: StreamerSaleItem[]; total: number }> {
+    const current = salesApi.data;
+    if (current && current.total <= current.limite && salesPage === 1) {
+      return { itens: current.itens, total: current.total };
+    }
+    const items: StreamerSaleItem[] = [];
+    let total = current?.total ?? 0;
+    const baseQs = new URLSearchParams();
+    if (de) baseQs.set('de', de);
+    if (ate) baseQs.set('ate', ate);
+    if (situacao) baseQs.set('situacao', situacao);
+    for (let p = 1; p <= MAX_PDF_PAGES; p += 1) {
+      const qs = new URLSearchParams(baseQs);
+      qs.set('pagina', String(p));
+      const pageData = p === salesPage && current ? current : await get<StreamerSalesPage>(`/streamer/sales?${qs.toString()}`);
+      total = pageData.total;
+      items.push(...pageData.itens);
+      if (items.length >= total || pageData.itens.length === 0) break;
+    }
+    return { itens: items, total };
+  }
+
+  async function fetchAllPayouts(): Promise<{ itens: StreamerPayoutItem[]; total: number }> {
+    const current = payoutsApi.data;
+    if (current && current.total <= current.limite && payoutsPage === 1) {
+      return { itens: current.itens, total: current.total };
+    }
+    const items: StreamerPayoutItem[] = [];
+    let total = current?.total ?? 0;
+    for (let p = 1; p <= MAX_PDF_PAGES; p += 1) {
+      const pageData = p === payoutsPage && current ? current : await get<StreamerPayoutsPage>(`/streamer/payouts?pagina=${p}`);
+      total = pageData.total;
+      items.push(...pageData.itens);
+      if (items.length >= total || pageData.itens.length === 0) break;
+    }
+    return { itens: items, total };
+  }
+
+  async function handleExportPdf() {
+    if (!pdfReady || !balanceData || !periodData) return;
+    setExportingPdf(true);
+    try {
+      const [allSales, allPayouts] = await Promise.all([fetchAllSales(), fetchAllPayouts()]);
+      const situacaoLabel = situacao ? SALE_STATUS_META[situacao].label : 'Todas';
+      const couponCode = couponMeta?.code ? ` · Cupom ${couponMeta.code}` : '';
+      const subtitle = `Período dos gráficos e vendas: ${periodSubtitle} · Situação: ${situacaoLabel}${couponCode}`;
+      const tables = buildStreamerPdfTables({
+        balanceSummary: balanceData,
+        periodSummary: periodData,
+        salesItems: allSales.itens,
+        salesTotal: allSales.total,
+        payoutItems: allPayouts.itens,
+        payoutsTotal: allPayouts.total,
+        formatDateTime: dateTime,
+      });
+      const suffix = de && ate ? `${de}-${ate}` : 'historico';
+      downloadReportPdf('Relatório de cupons do streamer', subtitle, tables, `relatorio-cupons-${suffix}.pdf`);
+    } catch {
+      toast('error', 'Não foi possível gerar o PDF agora. Tente novamente.', 'streamer-pdf-error');
+    } finally {
+      setExportingPdf(false);
+    }
   }
 
   if (termsBlocked) {
@@ -213,7 +301,14 @@ export default function StreamerDashboard({
     );
   }
 
-  const loadingSummary = !summaryApi.data && !summaryApi.error;
+  const loadingSummary = !balanceData && !balanceApi.error;
+  const chartTitle = earningsSeries.mode === 'monthly' ? 'Meu ganho por mês' : 'Meu ganho por dia';
+  const chartSubtitle = earningsSeries.mode === 'monthly'
+    ? `${PERIOD_LABELS[period]} · agrupado por mês · toque ou passe o mouse para ver cada mês`
+    : `${PERIOD_LABELS[period]} · toque ou passe o mouse para ver cada dia`;
+  const multiOriginNote = origins.length > 1
+    ? ' Esta tabela mostra todas as origens (identificadas por etiqueta), sem somar valores reais e de teste.'
+    : '';
 
   return (
     <section className="stack" id="resumo-cupons" aria-label="Resumo de cupons">
@@ -229,8 +324,8 @@ export default function StreamerDashboard({
           <div>
             <span className="viz-hero-eyebrow">
               <i aria-hidden />
-              {summaryApi.data?.cupom?.code
-                ? `Meu cupom ${summaryApi.data.cupom.code}`
+              {couponMeta?.code
+                ? `Meu cupom ${couponMeta.code}`
                 : streamerName
                   ? `Streamer · ${streamerName}`
                   : 'Meus cupons'}
@@ -238,17 +333,19 @@ export default function StreamerDashboard({
             <h1>Resumo de cupons</h1>
             <p>Ganhos das sessões em que o seu cupom foi usado · {periodSubtitle}</p>
           </div>
-          <div className="viz-hero-actions">
-            {activeOrigin !== 'real' && <OriginPill origin={activeOrigin} />}
-            <span className="viz-chip">
-              <i style={{ background: STATUS_TONE.good }} />
-              Disponível <b>{moneyWithCents(totals.disponivel_centavos)}</b>
-            </span>
-            <span className="viz-chip">
-              <i style={{ background: STATUS_TONE.warning }} />
-              Retido <b>{moneyWithCents(totals.retido_centavos)}</b>
-            </span>
-          </div>
+          {balanceData && (
+            <div className="viz-hero-actions">
+              {activeOrigin !== 'real' && <OriginPill origin={activeOrigin} />}
+              <span className="viz-chip">
+                <i style={{ background: STATUS_TONE.good }} />
+                Disponível <b>{moneyWithCents(balanceTotals.disponivel_centavos)}</b>
+              </span>
+              <span className="viz-chip">
+                <i style={{ background: STATUS_TONE.warning }} />
+                Retido <b>{moneyWithCents(balanceTotals.retido_centavos)}</b>
+              </span>
+            </div>
+          )}
         </header>
       )}
 
@@ -336,11 +433,12 @@ export default function StreamerDashboard({
           <button
             type="button"
             className={`btn ${styles.exportBtn}`}
-            disabled={!summaryApi.data}
-            onClick={handleExportPdf}
+            disabled={!pdfReady}
+            aria-busy={exportingPdf || undefined}
+            onClick={() => void handleExportPdf()}
           >
             <FileDown size={16} aria-hidden />
-            Exportar PDF
+            {exportingPdf ? 'Exportando PDF...' : 'Exportar PDF'}
           </button>
         </div>
       </div>
@@ -361,60 +459,70 @@ export default function StreamerDashboard({
         </Alert>
       )}
 
-      {summaryApi.error && (
-        <BlockError what="o resumo de cupons" error={summaryApi.error} onRetry={() => void summaryApi.reload()} />
+      {balanceApi.error && (
+        <BlockError what="o resumo de cupons" error={balanceApi.error} onRetry={() => void balanceApi.reload()} />
       )}
 
-      {summaryApi.data && (
-        <>
-          <div className="viz-kpis">
-            <KpiCard
-              index={0}
-              icon={Wallet}
-              tone={STATUS_TONE.good}
-              label="Disponível para o próximo repasse"
-              value={moneyWithCents(totals.disponivel_centavos)}
-              spark={dailySeries.map((d) => d.centavos)}
-              hint="Entra no próximo repasse semanal"
-            />
-            <KpiCard
-              index={1}
-              icon={Hourglass}
-              tone="#2f8dff"
-              label={waitingLabel}
-              value={waitingValue}
-              hint={waitingHint}
-            />
-            <KpiCard
-              index={2}
-              icon={AlertTriangle}
-              tone={STATUS_TONE.warning}
-              label="Retido"
-              value={moneyWithCents(totals.retido_centavos)}
-              hint={heldCount > 0 ? `${heldCount} ${heldCount === 1 ? 'venda' : 'vendas'}, veja o motivo abaixo` : 'Nenhum valor retido'}
-            />
-            <KpiCard
-              index={3}
-              icon={CircleDollarSign}
-              tone="#c13eff"
-              label="Já enviado"
-              value={moneyWithCents(totals.enviado_centavos)}
-              hint={period === 'all' ? 'Desde o início' : PERIOD_LABELS[period]}
-            />
-          </div>
+      {balanceData && (
+        <div className="viz-kpis">
+          <KpiCard
+            index={0}
+            icon={Wallet}
+            tone={STATUS_TONE.good}
+            label="Disponível para o próximo repasse"
+            value={moneyWithCents(balanceTotals.disponivel_centavos)}
+            spark={earningsSeries.points.map((d) => d.centavos)}
+            hint="Saldo atual · entra no próximo repasse semanal"
+          />
+          <KpiCard
+            index={1}
+            icon={Hourglass}
+            tone="#2f8dff"
+            label={waitingLabel}
+            value={waitingValue}
+            hint={waitingHint}
+          />
+          <KpiCard
+            index={2}
+            icon={AlertTriangle}
+            tone={STATUS_TONE.warning}
+            label="Retido"
+            value={moneyWithCents(balanceTotals.retido_centavos)}
+            hint={
+              balanceHeldCount > 0
+                ? `Saldo atual · ${balanceHeldCount} ${balanceHeldCount === 1 ? 'venda' : 'vendas'} (${ORIGIN_LABEL[activeOrigin]})`
+                : 'Nenhum valor retido'
+            }
+          />
+          <KpiCard
+            index={3}
+            icon={CircleDollarSign}
+            tone="#c13eff"
+            label="Já enviado"
+            value={moneyWithCents(balanceTotals.enviado_centavos)}
+            hint={sentHint}
+          />
+        </div>
+      )}
 
-          <div className="viz-grid">
-            <VizCard
-              index={1}
-              className="viz-span-8"
-              title="Meu ganho por dia"
-              subtitle={`${PERIOD_LABELS[period]} · toque ou passe o mouse para ver cada dia`}
-              icon={TrendingUp}
-            >
-              {dailySeries.some((d) => d.centavos > 0) ? (
+      {summaryQs && periodApi.error && !balanceApi.error && (
+        <BlockError what="os gráficos do período" error={periodApi.error} onRetry={() => void periodApi.reload()} />
+      )}
+
+      {periodData && (
+        <div className="viz-grid">
+          <VizCard
+            index={1}
+            className="viz-span-8"
+            title={chartTitle}
+            subtitle={chartSubtitle}
+            icon={TrendingUp}
+          >
+            {earningsSeries.points.some((d) => d.centavos > 0) ? (
+              <>
                 <TrendChart
-                  title="Meu ganho por dia"
-                  labels={dailySeries.map((d) => shortBrDate(d.day))}
+                  title={chartTitle}
+                  labels={earningsSeries.points.map((d) => d.label)}
                   format={moneyWithCents}
                   axis={moneyAxis}
                   series={[
@@ -422,65 +530,92 @@ export default function StreamerDashboard({
                       key: 'ganho',
                       label: `Ganho (${ORIGIN_LABEL[activeOrigin]})`,
                       color: '#c13eff',
-                      values: dailySeries.map((d) => d.centavos),
+                      values: earningsSeries.points.map((d) => d.centavos),
                     },
                   ]}
                 />
-              ) : (
-                <p className="small muted viz-empty">Nenhum ganho registrado no período.</p>
-              )}
-            </VizCard>
+                <details className={styles.chartTableDetails}>
+                  <summary>Ver em tabela</summary>
+                  <div className={styles.chartTableWrap}>
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>{earningsSeries.mode === 'monthly' ? 'Mês' : 'Dia'}</th>
+                          <th>Vendas</th>
+                          <th>Ganho ({ORIGIN_LABEL[activeOrigin]})</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {earningsSeries.points
+                          .filter((pt) => pt.quantidade > 0 || pt.centavos > 0)
+                          .map((pt) => (
+                            <tr key={pt.key}>
+                              <td>{pt.fullLabel}</td>
+                              <td className={styles.numCell}>{pt.quantidade}</td>
+                              <td className={styles.numCell}>{moneyWithCents(pt.centavos)}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              </>
+            ) : (
+              <p className="small muted viz-empty">Nenhum ganho registrado no período.</p>
+            )}
+          </VizCard>
 
-            <VizCard index={2} className="viz-span-4" title="Vendas por situação" icon={PieChart}>
-              {statusParts.length > 0 ? (
-                <Donut
-                  center={String(totalSalesInOrigin)}
-                  sub={totalSalesInOrigin === 1 ? 'venda' : 'vendas'}
-                  parts={statusParts.map((part) => ({ label: part.label, value: part.value, color: part.color }))}
-                />
-              ) : (
-                <p className="small muted viz-empty">Nenhuma venda com cupom no período.</p>
-              )}
-            </VizCard>
-
-            <VizCard index={3} className="viz-span-6" title="Ganho por jogo" icon={Gamepad2}>
-              <BarList
-                rows={gameBars.map((g) => ({ label: g.label, value: g.value }))}
-                format={moneyWithCents}
-                color={SERIES[0]}
-                empty="Nenhum ganho por jogo no período."
+          <VizCard index={2} className="viz-span-4" title="Vendas por situação" icon={PieChart}>
+            {statusParts.length > 0 ? (
+              <Donut
+                center={String(totalSalesInOrigin)}
+                sub={totalSalesInOrigin === 1 ? 'venda' : 'vendas'}
+                parts={statusParts.map((part) => ({ label: part.label, value: part.value, color: part.color }))}
               />
-            </VizCard>
+            ) : (
+              <p className="small muted viz-empty">Nenhuma venda com cupom no período.</p>
+            )}
+          </VizCard>
 
-            <VizCard index={4} className="viz-span-6" title="Uso do cupom" icon={Tag}>
-              <div className={styles.couponKpis}>
-                <KpiCard
-                  index={0}
-                  tone="#9ee3ee"
-                  label="Vendas com cupom"
-                  value={couponUses.toLocaleString('pt-BR')}
-                  hint={summaryApi.data.cupom?.code ? `Cupom ${summaryApi.data.cupom.code}` : 'Sem cupom ativo'}
-                />
-                <KpiCard
-                  index={1}
-                  tone="#9ee3ee"
-                  label="Sua comissão"
-                  value={formatCommissionPercent(summaryApi.data.cupom?.commission_bps)}
-                  hint="do valor da sessão"
-                />
-              </div>
-              <p className="small dim" style={{ margin: 0 }}>
-                Nenhum dado de quem jogou aparece aqui, só as vendas do seu cupom.
-              </p>
-            </VizCard>
-          </div>
-        </>
+          <VizCard index={3} className="viz-span-6" title="Ganho por jogo" icon={Gamepad2}>
+            <BarList
+              rows={gameBars.map((g) => ({ label: g.label, value: g.value }))}
+              format={moneyWithCents}
+              color={SERIES[0]}
+              empty="Nenhum ganho por jogo no período."
+            />
+          </VizCard>
+
+          <VizCard index={4} className="viz-span-6" title="Uso do cupom" icon={Tag}>
+            <div className={styles.couponKpis}>
+              <KpiCard
+                index={0}
+                tone="#9ee3ee"
+                label="Vendas com cupom"
+                value={couponUses.toLocaleString('pt-BR')}
+                hint={couponMeta?.code ? `Cupom ${couponMeta.code}` : 'Sem cupom ativo'}
+              />
+              <KpiCard
+                index={1}
+                tone="#9ee3ee"
+                label="Sua comissão"
+                value={formatCommissionPercent(couponMeta?.commission_bps)}
+                hint="do valor da sessão"
+              />
+            </div>
+            <p className="small dim" style={{ margin: 0 }}>
+              Nenhum dado de quem jogou aparece aqui, só as vendas do seu cupom.
+            </p>
+          </VizCard>
+        </div>
       )}
 
       <section className="card stack" aria-labelledby="vendas-cupom-titulo">
         <div className={styles.sectionHead}>
           <h2 id="vendas-cupom-titulo">Vendas com cupom</h2>
-          <p className="small muted">Cada linha mostra se a comissão foi liberada, retida ou cancelada, e por quê.</p>
+          <p className="small muted">
+            Cada linha mostra se a comissão foi liberada, retida ou cancelada, e por quê.{multiOriginNote}
+          </p>
         </div>
 
         {salesApi.error ? (
@@ -533,7 +668,7 @@ export default function StreamerDashboard({
         <div className={styles.sectionHead}>
           <h2 id="repasses-cupons-titulo">Meus repasses dos cupons</h2>
           <p className="small muted">
-            O repasse semanal sai no dia e horário definidos pela plataforma, com vendas liberadas após o prazo.
+            Histórico completo (sem filtro de período). O repasse semanal sai no dia e horário definidos pela plataforma, com vendas liberadas após o prazo.{multiOriginNote}
           </p>
         </div>
 
@@ -546,7 +681,7 @@ export default function StreamerDashboard({
               rows={payoutsApi.data?.itens ?? null}
               empty="Nenhum repasse de cupons ainda."
               cols={[
-                ['Data', (r) => <span className={styles.numCell}>{dateTime(r.data)}</span>],
+                ['Data', (r) => <span className={styles.numCell}>{formatPayoutDate(r.data, r.tipo, dateTime)}</span>],
                 [
                   'Situação',
                   (r) => {

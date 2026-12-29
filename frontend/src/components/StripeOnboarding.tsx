@@ -395,7 +395,7 @@ type PayoutSetupProps = {
   returned?: boolean;
   renew?: boolean;
   profile?: 'owner' | 'streamer' | 'dual';
-  streamerPix?: { masked?: string | null; keyType?: string | null } | null;
+  streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null } | null;
   onGoSupport?: () => void;
   onGoSummary?: () => void;
 };
@@ -520,6 +520,13 @@ export function PayoutSetup({
   const streamerPixMasked = streamerPix?.masked
     ? `${streamerPix.masked}${streamerPixType ? ` (${streamerPixType})` : ''}`
     : null;
+  const streamerHasPix = streamerPix?.hasPix === true || Boolean(streamerPixMasked);
+  const streamerMissingPix = streamerPix?.hasPix === false && !streamerPixMasked;
+  const streamerPixPill = streamerHasPix
+    ? { tone: 'green', label: 'Cadastrada' }
+    : streamerMissingPix
+      ? { tone: 'amber', label: 'Pendente' }
+      : { tone: 'cyan', label: 'Via Suporte' };
   const hasPixCard = showPix || showReadOnlyStreamerPix;
 
   const summary = computePayoutSummary({
@@ -533,10 +540,14 @@ export function PayoutSetup({
 
   const streamerFallbackSummary = isStreamerOnly && !stripeEnabled && !stripeError
     ? {
-        kind: 'info' as const,
+        kind: (streamerMissingPix ? 'warn' : 'info') as 'warn' | 'info',
         text: streamerPixMasked
           ? `Atual: Pix · ${streamerPixMasked}. Para trocar a chave, fale com o Suporte.`
-          : 'Seus repasses de cupons são feitos na chave Pix cadastrada pela equipe. Para consultar ou trocar a chave, fale com o Suporte.',
+          : streamerHasPix
+            ? 'Sua chave Pix de streamer está cadastrada. Para trocar a chave, fale com o Suporte.'
+            : streamerMissingPix
+              ? 'Nenhuma chave Pix cadastrada para seus cupons. Fale com o Suporte para cadastrar.'
+              : 'A chave Pix de cupons não é exibida aqui. Confirme ou solicite alteração pelo Suporte.',
       }
     : null;
 
@@ -567,21 +578,32 @@ export function PayoutSetup({
           {showReadOnlyStreamerPix && (
             <AccordionCard
               id="pix"
-              mark={streamerPixMasked ? <Check size={16} /> : '1'}
-              done={Boolean(streamerPixMasked)}
+              mark={streamerHasPix ? <Check size={16} /> : '1'}
+              done={streamerHasPix}
               title="Chave Pix"
-              pill={streamerPixMasked ? { tone: 'green', label: 'Cadastrada' } : { tone: 'cyan', label: 'Via Suporte' }}
+              pill={streamerPixPill}
               open={openCard === 'pix'}
               onToggle={() => toggleCard('pix')}
             >
               <dl className={styles.pixMeta}>
                 <dt>Chave</dt>
-                <dd>{streamerPixMasked ?? 'Cadastrada pela equipe Time de Fora'}</dd>
+                <dd>
+                  {streamerPixMasked
+                    ?? (streamerHasPix
+                      ? 'Informada à equipe Time de Fora'
+                      : streamerMissingPix
+                        ? 'Ainda não cadastrada'
+                        : 'A chave não é exibida aqui. Confirme com o Suporte.')}
+                </dd>
                 <dt>Situação</dt>
                 <dd>Obrigatória para receber</dd>
               </dl>
               <p className="small dim" style={{ margin: 0 }}>
-                Para trocar a chave, fale com o Suporte.{' '}
+                {streamerMissingPix
+                  ? 'Fale com o Suporte para cadastrar sua chave Pix.'
+                  : streamerHasPix
+                    ? 'Para trocar a chave, fale com o Suporte.'
+                    : 'Para conferir ou trocar sua chave Pix, fale com o Suporte.'}{' '}
                 {onGoSupport ? (
                   <button type="button" className={styles.inlineAction} onClick={onGoSupport}>Abrir Suporte</button>
                 ) : (
@@ -607,7 +629,9 @@ export function PayoutSetup({
                   <p>
                     {streamerPixMasked
                       ? <>Chave Pix cadastrada para cupons: <b>{streamerPixMasked}</b>. Para trocar a chave de streamer, fale com o Suporte.</>
-                      : 'A chave Pix acima vale para o aluguel dos seus consoles. A chave Pix do seu cadastro de streamer é separada e gerenciada pelo Suporte.'}
+                      : streamerMissingPix
+                        ? 'A chave Pix acima vale para o aluguel dos seus consoles. A chave Pix do seu cadastro de streamer ainda não está cadastrada — fale com o Suporte.'
+                        : 'A chave Pix acima vale para o aluguel dos seus consoles. A chave Pix do seu cadastro de streamer não é exibida aqui; confirme ou solicite alteração pelo Suporte.'}
                   </p>
                 </div>
               )}

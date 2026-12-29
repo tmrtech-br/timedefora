@@ -9,6 +9,7 @@ import {
 import { useAuth, isStaff } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { useTouchDevice } from '@/lib/touch-prefs';
+import { sidebarPortalEntry } from '@/lib/streamerPortal.mjs';
 import { useStreamerAccess } from '@/lib/useStreamerAccess';
 import Toaster from '@/components/Toaster';
 import LogoIcon from '@/components/LogoIcon';
@@ -86,6 +87,13 @@ function SideMenuFromAddress(props: SidebarProps) {
   return <SideMenu {...props} available={useSearchParams().get('disponibilidade') === 'available'} />;
 }
 
+const PORTAL_ICON = {
+  owner: Monitor,
+  dual: Monitor,
+  streamer: Tag,
+  cta: BadgeDollarSign,
+} as const;
+
 function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarProps & { available: boolean }) {
   const path = usePathname();
   const router = useRouter();
@@ -94,11 +102,18 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
   const touchDevice = useTouchDevice();
   const staff = isStaff(me);
   const superadmin = me?.roles.includes('superadmin') === true;
-  const isOwner = me?.roles.includes('owner') === true;
   const shouldProbeStreamer = Boolean(me && typeof me.is_streamer !== 'boolean' && !staff && me.email_verified);
   const streamerAccess = useStreamerAccess(shouldProbeStreamer);
   const isStreamer = typeof me?.is_streamer === 'boolean' ? me.is_streamer : Boolean(streamerAccess.linked);
-  const isDual = !staff && isOwner && isStreamer;
+  const portalEntry = me
+    ? sidebarPortalEntry({
+        roles: me.roles,
+        isStreamer,
+        staff,
+        superadmin,
+        streamerPending: shouldProbeStreamer && streamerAccess.loading,
+      })
+    : null;
   // No catálogo filtrado por disponibilidade, quem fica marcado é "Disponíveis", não "Catálogo".
   const onAvailable = available && path === '/jogos';
   const link = (i: { href: string; label: string; icon: typeof Home; also?: string[]; auth?: boolean }) => {
@@ -126,13 +141,7 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
           <>
             {link({ href: '/pagamentos', label: 'Pagamentos', icon: Receipt })}
             {staff && link({ href: '/admin', label: 'Painel administrativo', icon: ShieldHalf })}
-            {isDual
-              ? link({ href: '/proprietario', label: 'Meu portal', icon: Monitor, also: ['/streamer'] })
-              : (isOwner || superadmin)
-                ? link({ href: '/proprietario', label: 'Portal do proprietário', icon: Monitor })
-                : (!staff && isStreamer)
-                  ? link({ href: '/streamer', label: 'Portal do streamer', icon: Tag })
-                  : !staff && link({ href: '/alugue-seu-console', label: 'Alugue seu console', icon: BadgeDollarSign })}
+            {portalEntry && link({ ...portalEntry, icon: PORTAL_ICON[portalEntry.kind] })}
           </>
         )}
         <div className="side-bottom">

@@ -66,7 +66,12 @@ function OwnerPortal() {
         {t.is_owner && !t.accepted_at && <OwnerTermsBanner first={t.previously_accepted === false} />}
         {!t.accepted_at && !t.is_owner && <OwnerEnrollment terms={t} onDone={() => { void terms.reload(); }} />}
         {t.is_owner && (t.accepted_at || t.notice?.active) && (
-          <OwnerInventory isStreamer={isStreamer} streamerAccess={streamer.linked} />
+          <OwnerInventory
+            isStreamer={isStreamer}
+            streamerAccess={streamer.linked}
+            streamerError={shouldProbeStreamer ? streamer.error : null}
+            onRetryStreamer={() => { void streamer.reload(); }}
+          />
         )}
       </>}</ProgramTermsState>
     </section>

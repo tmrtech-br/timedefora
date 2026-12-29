@@ -6,6 +6,7 @@ import RequireAuth from '@/components/RequireAuth';
 import { PayoutSetup } from '@/components/StripeOnboarding';
 import { PageHeader, Skeleton } from '@/components/ui';
 import { isStaff, useAuth } from '@/lib/auth';
+import { resolvePortalProfile } from '@/lib/streamerPortal.mjs';
 import { useStreamerAccess } from '@/lib/useStreamerAccess';
 
 function Recebimentos() {
@@ -15,9 +16,16 @@ function Recebimentos() {
   const shouldProbeStreamer = Boolean(me && !isStaff(me) && me.email_verified && me.is_streamer !== false);
   const streamer = useStreamerAccess(shouldProbeStreamer);
   const isStreamer = typeof me?.is_streamer === 'boolean' ? me.is_streamer : Boolean(streamer.linked);
-  const profile = isOwner ? (isStreamer ? 'dual' : 'owner') : isStreamer ? 'streamer' : undefined;
+  const resolved = resolvePortalProfile({
+    roles: me?.roles,
+    isStreamer,
+    staff: isStaff(me),
+    superadmin: false,
+  });
+  const profile = resolved === 'owner' || resolved === 'streamer' || resolved === 'dual' ? resolved : undefined;
   const streamerPix = streamer.linked
     ? {
+        hasPix: streamer.linked.has_pix ?? null,
         masked: streamer.linked.pix_masked ?? streamer.linked.destination_masked ?? null,
         keyType: streamer.linked.pix_key_type ?? null,
       }

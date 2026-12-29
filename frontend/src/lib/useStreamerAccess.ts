@@ -18,6 +18,7 @@ export type LinkedStreamerAccess = {
   status?: string;
   owner_authorized: boolean;
   is_owner: boolean;
+  has_pix?: boolean | null;
   pix_masked?: string | null;
   destination_masked?: string | null;
   pix_key_type?: string | null;

@@ -96,7 +96,7 @@ const PAYOUTS_SOLO = {
       origem: 'teste',
     },
     {
-      data: '2026-12-21T13:00:00Z',
+      data: '2026-12-21T00:00:00+00:00',
       tipo: 'pix',
       lote: null,
       enviado_centavos: 4890,
@@ -177,8 +177,6 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
             status: 'active',
             owner_authorized: false,
             is_owner: false,
-            pix_masked: '•••.•••.123-45',
-            pix_key_type: 'cpf',
             terms: TERMS_ACCEPTED,
           },
         });
@@ -248,9 +246,13 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
   await expect(page.getByText('R$ 40,80')).toHaveCount(0);
   await originGroup.getByRole('button', { name: 'Real' }).click();
 
-  // Tabelas e paginação.
+  // Tabelas, alternativa acessível do gráfico (M3), data Pix sem hora (M5) e paginação.
+  await page.getByText('Ver em tabela').click();
+  await expect(page.getByRole('cell', { name: '28/12/2026' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Vendas com cupom' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Meus repasses dos cupons' })).toBeVisible();
+  const payoutsSoloRegion = page.getByRole('region', { name: 'Meus repasses dos cupons' });
+  await expect(payoutsSoloRegion.getByText('21/12/2026', { exact: true })).toBeVisible();
   const salesRegion = page.getByRole('region', { name: 'Vendas com cupom' });
   await salesRegion.getByRole('button', { name: 'Próxima' }).click();
   await expect(salesRegion.getByText('Hogwarts Legacy')).toBeVisible();
@@ -259,29 +261,38 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
   await page.getByLabel('Situação').selectOption('retida');
   await expect(salesRegion.getByText('Comissão em análise.')).toBeVisible();
   expect(calls.some((c) => c.startsWith('/api/streamer/sales') && c.includes('situacao=retida') && c.includes('pagina=1'))).toBe(true);
+  // M1: saldos atuais consultam /streamer/summary sem de/ate.
+  expect(calls.includes('/api/streamer/summary')).toBe(true);
 
-  await maybeShot(page, 'streamer-resumo-1280.png');
+  await maybeShot(page, 'streamer-cupons-1280.png');
 
-  // Conferir 1024 e 390 sem rolagem lateral.
+  // Conferir 1024 e 390 sem rolagem lateral e capturar prints nos 3 tamanhos.
   for (const [width, height] of [[1024, 768], [390, 844]]) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    if (width === 390) await maybeShot(page, 'streamer-resumo-390.png');
+    await maybeShot(page, `streamer-cupons-${width}.png`);
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // Configurações bancárias via link do aviso amarelo: Pix somente leitura, sem Meus repasses, com aviso.
+  // Configurações bancárias via link do aviso amarelo: Pix neutro quando backend não envia has_pix/pix_masked (M4).
   await page.getByRole('button', { name: 'Configurações bancárias' }).click();
   await expect(page.getByRole('heading', { name: 'Configurações bancárias' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Meus repasses dos cupons' })).toHaveCount(0);
   await expect(page.getByText(/Seus repasses ficam no fim do Resumo, na grade Meus repasses dos cupons/)).toBeVisible();
   const pixTrigger = page.getByRole('button', { name: /^Chave Pix/ });
+  await expect(pixTrigger).toContainText('Via Suporte');
+  await expect(pixTrigger).not.toContainText('Cadastrada');
   await pixTrigger.focus();
   await page.keyboard.press('Enter');
   await expect(pixTrigger).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByText('•••.•••.123-45 (CPF)')).toBeVisible();
-  await expect(page.getByText(/Para trocar a chave, fale com o Suporte/)).toBeVisible();
-  await maybeShot(page, 'streamer-banco-1280.png');
+  await expect(page.getByText('A chave não é exibida aqui. Confirme com o Suporte.')).toBeVisible();
+  await expect(page.getByText(/Para conferir ou trocar sua chave Pix, fale com o Suporte/)).toBeVisible();
+  for (const [width, height] of [[1280, 900], [1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await maybeShot(page, `streamer-banco-${width}.png`);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   // Suporte: sem falar de console nem Ajuda.
   await nav.getByRole('link', { name: 'Suporte' }).click();
@@ -329,13 +340,20 @@ test('Proprietário puro: Resumo aluguel com Meus repasses do aluguel no fim e C
   const nav = page.getByRole('navigation', { name: 'Menu do proprietário' });
   await expect(nav.getByRole('link')).toHaveText(['Resumo aluguel', 'Cadastro', 'Configurações bancárias', 'Suporte', 'Ajuda']);
 
-  // Meus repasses do aluguel no fim do Resumo aluguel.
+  // Meus repasses do aluguel no fim do Resumo aluguel + prints 1280/1024/390.
   await expect(page.getByRole('heading', { name: 'Meus repasses do aluguel' })).toBeVisible();
+  for (const [width, height] of [[1280, 900], [1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await maybeShot(page, `proprietario-resumo-${width}.png`);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   // Configurações bancárias sem Meus repasses e com aviso.
   await nav.getByRole('link', { name: 'Configurações bancárias' }).click();
   await expect(page.getByRole('heading', { name: 'Meus repasses do aluguel' })).toHaveCount(0);
   await expect(page.getByText(/Seus repasses ficam no fim do Resumo, na grade Meus repasses do aluguel/)).toBeVisible();
+  await maybeShot(page, 'proprietario-banco-1280.png');
 });
 
 test('Proprietário + streamer: Meu portal, UM Resumo com alternador Console/Cupons e abatimento compartilhado', async ({ page }) => {
@@ -406,18 +424,24 @@ test('Proprietário + streamer: Meu portal, UM Resumo com alternador Console/Cup
   await expect(switcher.getByRole('button', { name: 'Cupons' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('heading', { name: 'Resumo de cupons' })).toBeVisible();
 
-  // Abatimento compartilhado sem subtrair do bruto de cupons (R$ 30,00).
+  // Abatimento compartilhado sem subtrair do bruto de cupons (R$ 30,00) + prints 1280/1024/390.
   const payoutsSection = page.getByRole('region', { name: 'Meus repasses dos cupons' });
   await expect(payoutsSection.getByText('R$ 30,00')).toBeVisible();
-  await expect(payoutsSection.getByText('Bruto de cupons')).toBeVisible();
+  await expect(payoutsSection.getByText('Bruto de cupons', { exact: true })).toBeVisible();
   await expect(payoutsSection.getByText('Abatido no lote (aluguel e cupons juntos)')).toBeVisible();
   await expect(payoutsSection.getByText(/Líquido da transferência combinada: R\$\s*58,00/)).toBeVisible();
-  await maybeShot(page, 'dual-cupons-1280.png');
+  for (const [width, height] of [[1280, 900], [1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await maybeShot(page, `dual-cupons-${width}.png`);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   // Configurações bancárias no perfil duplo sem grade e com aviso das duas grades.
   await nav.getByRole('link', { name: 'Configurações bancárias' }).click();
   await expect(page.getByText(/uma grade para o aluguel e outra para os cupons/)).toBeVisible();
   await expect(page.getByRole('heading', { name: /^Meus repasses/ })).toHaveCount(0);
+  await maybeShot(page, 'dual-banco-1280.png');
 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -470,6 +494,8 @@ test('Estados: vazio, erro com retry, 403 termos não aceitos e bloqueio para eq
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/streamer');
   await expect(page.getByText(/Não foi possível carregar o resumo de cupons/)).toBeVisible();
+  // B4: chips do herói não exibem R$ 0,00 falso quando o resumo falha.
+  await expect(page.locator('.viz-hero-actions .viz-chip')).toHaveCount(0);
   await page.getByRole('button', { name: 'Tentar novamente' }).click();
   await expect(page.getByText('Nenhuma venda com cupom encontrada.')).toBeVisible();
   await expect(page.getByText('Nenhum repasse de cupons ainda.')).toBeVisible();
