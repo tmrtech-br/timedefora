@@ -230,25 +230,31 @@ def revoke_others(p: Principal = Depends(current_user)):
     return {'ok': True}
 
 
+def _require_mfa_eligible(p: Principal, *, allow_existing: bool = False):
+    if p.is_staff or 'owner' in p.roles or (allow_existing and p.mfa_enabled):
+        return
+    with tx() as conn:
+        linked = one(conn, "select 1 from streamers where user_id=%s and status<>'archived'", (p.user_id,))
+    if not linked:
+        raise forbidden('Autenticação em duas etapas disponível para streamers vinculados, proprietários e equipe administrativa.')
+
+
 @router.post('/mfa/setup')
 def mfa_setup(p: Principal = Depends(current_user)):
-    if not p.is_staff and 'owner' not in p.roles:
-        raise forbidden('Autenticação em duas etapas disponível para proprietários e equipe administrativa.')
+    _require_mfa_eligible(p)
     return auth.mfa_setup(p.user_id, p.username)
 
 
 @router.post('/mfa/confirm')
 def mfa_confirm(body: CodeIn, p: Principal = Depends(current_user)):
-    if not p.is_staff and 'owner' not in p.roles:
-        raise forbidden('Autenticação em duas etapas disponível para proprietários e equipe administrativa.')
+    _require_mfa_eligible(p)
     return {'recovery_codes': auth.mfa_confirm(p.user_id, p.session_id, body.code),
             'message': 'Guarde os códigos de recuperação em local seguro. Eles não serão exibidos novamente.'}
 
 
 @router.post('/mfa/disable')
 def mfa_disable(body: CodeIn, p: Principal = Depends(current_user)):
-    if not p.is_staff and 'owner' not in p.roles:
-        raise forbidden('Autenticação em duas etapas disponível para proprietários e equipe administrativa.')
+    _require_mfa_eligible(p, allow_existing=True)
     auth.mfa_disable(p.user_id, p.session_id, body.code)
     return {'ok': True}
 

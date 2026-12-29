@@ -220,6 +220,7 @@
     "streamer.payout_paid": 90,
     "streamer.pix_viewed": 90,
     "streamer.resumed": 90,
+    "streamer.pix_changed": 90,
     "streamer.updated": 90,
     "support.owner_terms_read": 3,
     "support.ticket_hidden_by_user": 3,

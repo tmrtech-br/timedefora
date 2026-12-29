@@ -245,9 +245,9 @@ def check_streamer_console(conn, streamer_id, console_id, *, include_reasons: bo
 
 def _pix_columns(key_type: str | None, key: str | None) -> dict:
     if not key:
-        return {'pix_key_type': None, 'destination_enc': None, 'destination_masked': None}
+        return {'pix_key_type': None, 'destination_enc': None, 'destination_masked': None, 'pix_updated_at': None}
     return {'pix_key_type': key_type, 'destination_enc': security.encrypt(json.dumps({'pix_key': key})),
-            'destination_masked': f'••••{key[-2:]}'}
+            'destination_masked': f'••••{key[-2:]}', 'pix_updated_at': timeutil.now()}
 
 
 def _check_coupon(conn, coupon: dict, commission_bps: int) -> None:

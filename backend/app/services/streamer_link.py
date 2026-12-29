@@ -142,7 +142,7 @@ def _require_personal(principal) -> None:
 
 
 def linked(conn, user_id) -> dict | None:
-    return one(conn, '''select id, name, status, owner_authorized from streamers where user_id=%s
+    return one(conn, '''select id, name, status, owner_authorized, destination_enc, destination_masked, pix_key_type, pix_updated_at from streamers where user_id=%s
                         order by (status='archived'), linked_at desc limit 1''', (user_id,))
 
 
@@ -237,6 +237,8 @@ def access(conn, principal) -> dict:
     is_owner = 'owner' in principal.roles
     return {'linked': True, 'name': mine['name'], 'status': mine['status'],
             'owner_authorized': mine['owner_authorized'], 'is_owner': is_owner,
+            'has_pix': bool(mine['destination_enc']), 'pix_masked': mine['destination_masked'],
+            'pix_key_type': mine['pix_key_type'],
             'terms': {**terms, 'accepted_at': accepted_at(conn, principal.user_id, terms['id'])}}
 
 
