@@ -161,6 +161,7 @@ def test_checkout_rechecks_after_provider_call():
         'settings': SimpleNamespace(payment_provider='simulated', mp_env='test'),
         'without_settings_snapshot': nullcontext,
         'active_provider': lambda conn: 'simulated', '_require_simulated_access': lambda user: None,
+            'stripe_provider': SimpleNamespace(selected_for=lambda conn, user_id: False),
     })
     with pytest.raises(RuntimeError, match='checkout_changed'):
         ns['start_checkout'](SimpleNamespace(user_id='u'), 'r', 'pix')
