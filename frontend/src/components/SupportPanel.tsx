@@ -25,7 +25,7 @@ const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
  * fala com a equipe. Reaproveita o chamado aberto desta reserva; sem chamado, faz diagnóstico real e abre chamado
  * marcado como "Sessão" com contexto técnico obrigatório e até 3 imagens.
  */
-export default function SupportPanel({ open, onClose, reservationId, game, consoleName, onStaffReply, sessionDiagnostic, streamMetrics }: {
+export default function SupportPanel({ open, onClose, reservationId, game, consoleName, onStaffReply, sessionDiagnostic, streamMetrics, defaultSubject = 'Portal do proprietário', dialogLabel = 'Suporte do proprietário' }: {
   open: boolean;
   onClose: () => void;
   reservationId?: string;
@@ -34,8 +34,10 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
   onStaffReply?: (count: number) => void;
   sessionDiagnostic?: SessionDiagnosticInput;
   streamMetrics?: Partial<VideoStats>;
+  defaultSubject?: string;
+  dialogLabel?: string;
 }) {
-  const subject = reservationId ? `Sessão: ${game} em ${consoleName}`.slice(0, 140) : 'Portal do proprietário';
+  const subject = reservationId ? `Sessão: ${game} em ${consoleName}`.slice(0, 140) : defaultSubject;
   const features = useFeatures();
   const attachmentsEnabled = features?.support_attachments_enabled !== false;
   const [ticket, setTicket] = useState<Ticket | null>(null);
@@ -190,7 +192,7 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
   const formVisible = Boolean(ticket) || !reservationId || showForm;
 
   return (
-    <aside className={`support-panel${reservationId ? '' : ' owner-support-panel'}`} role="dialog" aria-label={reservationId ? 'Suporte durante a partida' : 'Suporte do proprietário'}>
+    <aside className={`support-panel${reservationId ? '' : ' owner-support-panel'}`} role="dialog" aria-label={reservationId ? 'Suporte durante a partida' : dialogLabel}>
       <header>
         <div><b><Headphones size={16} aria-hidden /> Suporte</b>
           <small>{ticket ? `${TICKET_STATUS[ticket.status] || ticket.status} · resposta aqui mesmo` : reservationId ? 'Seu jogo continua rodando enquanto fala com a gente' : subject}</small></div>
@@ -283,7 +285,9 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
               <>
                 <p className="small muted" style={{ margin: 0 }}>{reservationId
                   ? 'Descreva o que está acontecendo. Sua sessão continua ativa enquanto conversamos.'
-                  : 'Conte para a equipe como podemos ajudar com o seu cadastro.'}</p>
+                  : defaultSubject === 'Portal do streamer'
+                    ? 'Conte para a equipe como podemos ajudar com seus cupons, comissões ou recebimentos.'
+                    : 'Conte para a equipe como podemos ajudar com o seu cadastro.'}</p>
                 {reservationId && (
                   <div className="support-quick">
                     {QUICK.map((q) => <button key={q} type="button" className="btn sm" onClick={() => setText(q === 'Outro problema' ? '' : q)}>{q}</button>)}

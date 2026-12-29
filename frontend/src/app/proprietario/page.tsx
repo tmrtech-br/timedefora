@@ -10,6 +10,7 @@ import OwnerEnrollment, { ProgramTermsState, useProgramTerms } from '@/component
 import OwnerTermsBanner from '@/components/owner/OwnerTermsBanner';
 import { Field } from '@/components/ui';
 import { isStaff, useAuth } from '@/lib/auth';
+import { useStreamerAccess } from '@/lib/useStreamerAccess';
 
 
 type OwnerRow = { id: string; username: string; full_name: string; email: string };
@@ -48,19 +49,25 @@ function OwnerPortal() {
   const superadmin = me?.roles.includes('superadmin') === true;
   const staff = isStaff(me);
   const terms = useProgramTerms(!staff);
+  const shouldProbeStreamer = Boolean(me && !staff && me.email_verified && me.is_streamer !== false);
+  const streamer = useStreamerAccess(shouldProbeStreamer);
+  const isStreamer = typeof me?.is_streamer === 'boolean' ? me.is_streamer : Boolean(streamer.linked);
   if (superadmin && (!me.mfa_enabled || !me.mfa_verified)) return <Alert inline kind="warn"><span>
     {me.mfa_enabled ? 'Confirme o segundo fator para visualizar o portal do proprietário. ' : 'Ative a autenticação em dois fatores para visualizar o portal do proprietário. '}
     <Link href="/mfa?proximo=/proprietario">{me.mfa_enabled ? 'Confirmar segundo fator' : 'Ativar autenticação em dois fatores'}</Link>
   </span></Alert>;
   if (superadmin) return <SuperadminOwnerView />;
   if (staff) return <Alert inline kind="error">Contas da equipe não participam do programa de aluguel. Use uma conta pessoal.</Alert>;
+  const isDual = Boolean(terms.data?.is_owner && isStreamer);
   return (
     <section aria-labelledby="owner-title">
-      <h1 id="owner-title">Portal do proprietário</h1>
+      <h1 id="owner-title">{isDual ? 'Meu portal' : 'Portal do proprietário'}</h1>
       <ProgramTermsState state={terms}>{(t) => <>
         {t.is_owner && !t.accepted_at && <OwnerTermsBanner first={t.previously_accepted === false} />}
         {!t.accepted_at && !t.is_owner && <OwnerEnrollment terms={t} onDone={() => { void terms.reload(); }} />}
-        {t.is_owner && (t.accepted_at || t.notice?.active) && <OwnerInventory />}
+        {t.is_owner && (t.accepted_at || t.notice?.active) && (
+          <OwnerInventory isStreamer={isStreamer} streamerAccess={streamer.linked} />
+        )}
       </>}</ProgramTermsState>
     </section>
   );

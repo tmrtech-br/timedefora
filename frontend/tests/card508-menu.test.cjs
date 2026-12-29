@@ -12,7 +12,7 @@ test('Card 508: barra lateral nos três grupos aprovados pelo dono', () => {
   const labels = groups.map((group) => [...group.matchAll(/label: '([^']+)'|>(Sair)</g)].map((m) => m[1] || m[2]));
   assert.deepEqual(labels, [
     ['Disponíveis'],
-    ['Perfil', 'Pagamentos', 'Painel administrativo', 'Portal do proprietário', 'Alugue seu console'],
+    ['Perfil', 'Pagamentos', 'Painel administrativo', 'Meu portal', 'Portal do proprietário', 'Portal do streamer', 'Alugue seu console'],
     ['Configurações', 'Teclado e mouse', 'Sair'],
   ]);
 });
