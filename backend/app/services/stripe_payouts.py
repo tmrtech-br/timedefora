@@ -113,7 +113,8 @@ def _finish(batch: dict) -> None:
                 dedupe=f"stripe-batch:{batch['id']}:{row['user_id']}", link='/recebimentos')
         totals = {r['status']: r['n'] for r in all_(conn, '''select status, count(*) n from stripe_batch_items
                                                             where batch_id=%s group by status''', (batch['id'],))}
-        audit_event(conn, 'payment.stripe_batch_finished', 'stripe_batches', batch['id'], details=totals)
+        if totals:   # lote sem nenhuma venda não é evento
+            audit_event(conn, 'payment.stripe_batch_finished', 'stripe_batches', batch['id'], details=totals)
         if totals.get('failed'):
             stripe_splits.alert_superadmins(conn, f"Repasse de {day}: {totals['failed']} venda(s) sem envio confirmado. "
                                             'Confira em Repasses.', 'repasse semanal', f"batch:{batch['id']}")
@@ -143,11 +144,12 @@ def run_due() -> int:
         if not batch:
             if one(conn, 'select 1 from stripe_batches where slot >= %s', (due,)):
                 return 0   # este horário (ou um posterior) já foi cumprido
+            earlier = one(conn, 'select 1 from stripe_batches limit 1')   # na primeira vez não há atraso a avisar
             batch = one(conn, '''insert into stripe_batches(slot, created_at) values (%s,%s)
                                    on conflict (slot) do nothing returning id, slot, created_at''', (due, now))
             if not batch:
                 return 0
-            if now - due > WINDOW:
+            if earlier and now - due > WINDOW:
                 stripe_splits.alert_superadmins(
                     conn, f"O repasse de {due.strftime('%d/%m/%Y %H:%M')} não rodou no horário e está rodando agora.",
                     'repasse semanal', f"late:{batch['id']}")
