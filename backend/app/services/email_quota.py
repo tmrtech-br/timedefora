@@ -33,7 +33,7 @@ RETRY_AFTER = timedelta(hours=1)
 DEFER_FOR = timedelta(hours=24)
 DEFERRED_PREFIX = 'Limite diário da Brevo ou falha temporária'   # início do last_error de quem foi adiado
 # Perdem o sentido (ou o código expira) em minutos: seguem o backoff normal em vez de gastar cota no dia seguinte.
-URGENT_EVENTS = {'verify_email', 'email_change', 'password_reset', 'payout_destination_confirmation',
+URGENT_EVENTS = {'verify_email', 'email_change', 'password_reset', 'payout_destination_confirmation', 'stripe_onboarding_code',
                  'turn_ready', 'turn_soon_1', 'turn_soon_5', 'turn_soon_10', 'turn_soon_15'}
 
 

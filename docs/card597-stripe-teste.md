@@ -54,6 +54,9 @@ minutos e o Stripe pede para não enviá-lo por e-mail). CPF, banco, termos e se
 
 Situação: **Pendente** (não concluiu), **Restrito** (voltou do cadastro, ou já foi ativo, e o Stripe ainda barra) e
 **Ativo** (pode receber transferências). A equipe com Financeiro vê a lista em Repasses a proprietários.
+Cada mudança de situação avisa a pessoa e fica na auditoria. Cadastro feito errado: o superadministrador usa
+**Desvincular** (com motivo); a conta antiga continua no Stripe de teste. A exclusão de conta também desvincula
+(o id fica na auditoria para encerrar a conta no Stripe).
 Lembrete automático a cada 3 dias, no máximo 5, apontando para `/recebimentos`.
 
 Preparação: migração `136_stripe_contas.sql`. Opcional: no Stripe de teste, um segundo webhook para eventos das
@@ -63,12 +66,26 @@ Sem ele, o worker consulta as pendentes de hora em hora e as ativas uma vez por 
 | # | Fazer | Esperado |
 |---|---|---|
 | 1 | Com um dono da lista, abrir Área do proprietário > Onde receber | Cartão do Stripe "Pendente"; o Pix continua igual |
-| 2 | Tocar em **Completar cadastro no Stripe** | Abre o cadastro do Stripe em modo de teste |
+| 2 | Tocar em **Completar cadastro no Stripe**, digitar o código recebido por e-mail e abrir | Abre o cadastro do Stripe em modo de teste; chegam os avisos de conta criada e link gerado |
 | 3 | Preencher com dados de teste e voltar ao site | "Ativo", ou "Restrito" enquanto o Stripe confere |
 | 4 | Financeiro: Repasses a proprietários | Tabela "Cadastro no Stripe (teste)" com a mesma situação |
 | 5 | Usuário fora da lista, ou provedor em Mercado Pago | Nada aparece |
 
 O repasse atual por Pix **não muda** neste pacote; a retenção até a conta ficar ativa entra no pacote 4.
+
+## Segurança de quem recebe (decisão do dono: opção mais segura)
+
+- **Todo** link de cadastro (primeiro, refazer, conta nova, completar ou trocar banco) exige código de 8 dígitos
+  enviado ao e-mail: 5 minutos, uso único, preso à pessoa, ao e-mail e a esta finalidade; 3 envios e 5 tentativas
+  a cada 15 minutos. Sessão tomada sem acesso ao e-mail não gera link. Conta ativa não reabre.
+- A conta não tem painel próprio no Stripe (`dashboard: none`): a mudança de banco só passa por esses links.
+- Aviso imediato por e-mail e no site em: conta criada, link gerado, mudança de situação e desvínculo.
+- Auditoria: `payment.stripe_account_created`, `_link_issued`, `_status_changed`, `_account_unlinked` (90 dias).
+- Desvincular: só superadministrador, com motivo.
+
+## Antes de qualquer chave live
+
+- Pacote 4: reler a conta no Stripe antes de transferir (conta encerrada ou com erro pode constar ativa).
 
 ## Decisões
 

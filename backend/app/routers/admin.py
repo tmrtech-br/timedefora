@@ -4404,6 +4404,17 @@ def stripe_accounts_status(p: Principal = Depends(ADMIN)):
         return jsonable(stripe_accounts.admin_listing(conn))
 
 
+class StripeUnlinkIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.post('/stripe-accounts/{user_id}/unlink')
+def stripe_account_unlink(user_id: uuid.UUID, body: StripeUnlinkIn, p: Principal = Depends(SUPER)):
+    """Card 597: desfaz um cadastro feito errado (superadministrador, com motivo)."""
+    stripe_accounts.unlink(user_id, p.user_id, body.reason.strip())
+    return {'ok': True}
+
+
 @router.get('/payout-reminder')
 def payout_reminder_summary(p: Principal = Depends(ADMIN)):
     """Card 585: quantidade, valor e prazo do que há a repassar, para o popup do painel."""

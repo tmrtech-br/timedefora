@@ -537,10 +537,21 @@ def my_stripe_account(p: Principal = Depends(authenticated_user)):
         return stripe_accounts.view(conn, p.user_id)
 
 
+class StripeLinkIn(BaseModel):
+    code: str = Field(default='', max_length=16)
+
+
+@router.post('/me/stripe-account/code')
+def my_stripe_account_code(p: Principal = Depends(verified_account)):
+    security.rate_limit(f'stripe-code-send:{p.user_id}', 3, 900)
+    stripe_accounts.send_code(p.user_id)
+    return {'message': 'Enviamos um código de confirmação para seu e-mail.'}
+
+
 @router.post('/me/stripe-account/link')
-def my_stripe_account_link(p: Principal = Depends(verified_account)):
-    security.rate_limit(f'stripe-onboarding:{p.user_id}', 6, 600)
-    return {'url': stripe_accounts.create_link(p.user_id)}
+def my_stripe_account_link(body: StripeLinkIn, p: Principal = Depends(verified_account)):
+    security.rate_limit(f'stripe-code-try:{p.user_id}', 5, 900)
+    return {'url': stripe_accounts.create_link(p.user_id, body.code.strip())}
 
 
 @router.post('/me/stripe-account/sync')

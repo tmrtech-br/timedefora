@@ -7,10 +7,11 @@ para nunca enviar esse link por e-mail. O lembrete por e-mail leva à página do
 Vale só para quem está na lista de teste e com o Stripe escolhido no painel. Nada aqui move dinheiro."""
 import logging
 from datetime import timedelta
+from uuid import uuid4
 
 from ..config import settings
-from ..core import timeutil
-from ..core.db import all_, one, tx
+from ..core import security, timeutil
+from ..core.db import all_, audit_event, insert, one, tx
 from ..core.errors import AppError
 from . import notifications, stripe_provider
 from .stripe_provider import StripeProvider
@@ -21,6 +22,9 @@ REMINDER_EVERY = timedelta(days=3)
 MAX_REMINDERS = 5
 SYNC_PENDING_EVERY = timedelta(hours=1)
 SYNC_ACTIVE_EVERY = timedelta(days=1)
+
+CODE_TTL = timedelta(minutes=5)
+_CODE_PREFIX = 'stripe-onboarding:'   # nenhum código de outra ação (senha, Pix) serve aqui, nem o contrário
 
 # Streamer → usuário que recebe: a conta de proprietário ligada a ele; sem ela, o e-mail confirmado.
 _STREAMER_USER = """coalesce(s.owner_user_id, (select u.id from users u
@@ -57,7 +61,44 @@ def _require(conn, user_id) -> None:
         raise AppError(404, 'stripe_onboarding_unavailable', 'Cadastro no Stripe indisponível para esta conta.')
 
 
-def _create_account(user: dict) -> str:
+def _code_hash(user_id, email: str, code: str) -> str:
+    return _CODE_PREFIX + security.hmac_hex('stripe-onboarding', str(user_id), email, code)
+
+
+def send_code(user_id) -> None:
+    """Código por e-mail exigido antes de cada link: só a sessão não basta para definir quem recebe."""
+    with tx(user_id) as conn:
+        _require(conn, user_id)
+        user = one(conn, 'select email from users where id=%s for update', (user_id,))
+        now = timeutil.now()
+        conn.execute('''update password_reset_tokens set invalidated_at=%s where user_id=%s
+                        and token_hash like %s and used_at is null and invalidated_at is null''',
+                     (now, user_id, _CODE_PREFIX + '%'))
+        code = security.new_numeric_code(8)
+        token = insert(conn, 'password_reset_tokens', {
+            'user_id': user_id, 'token_hash': _code_hash(user_id, user['email'], code), 'expires_at': now + CODE_TTL})
+        notifications.notify(conn, str(user_id), 'stripe_onboarding_code', {'codigo': code, 'validade': '5 minutos'},
+                             dedupe=f"stripe-code:{token['id']}", in_app=False)
+    notifications.process_deliveries(limit=5)
+
+
+def _use_code(conn, user_id, code: str) -> None:
+    email = one(conn, 'select email from users where id=%s', (user_id,))['email']
+    now = timeutil.now()
+    used = one(conn, '''update password_reset_tokens set used_at=%s where user_id=%s and token_hash=%s
+                        and used_at is null and invalidated_at is null and expires_at > %s returning id''',
+               (now, user_id, _code_hash(user_id, email, code), now))
+    if not used:
+        raise AppError(403, 'invalid_confirmation', 'Código inválido ou vencido. Peça um novo código.')
+
+
+def _tell(conn, user_id, message: str) -> None:
+    """Aviso imediato ao titular (e-mail e no site)."""
+    notifications.notify(conn, str(user_id), 'stripe_account_status', {'aviso': message},
+                         dedupe=f'stripe-notice:{user_id}:{uuid4().hex}', link=PAGE)
+
+
+def _create_account(user: dict, key: str) -> str:
     """Pré-preenche o que já temos; o resto (CPF, banco, termos, selfie) a própria pessoa informa no Stripe."""
     given, _, surname = (user['full_name'] or user['username']).strip().partition(' ')
     individual = {'given_name': given[:100], 'email': user['email']}
@@ -77,29 +118,40 @@ def _create_account(user: dict) -> str:
             'merchant': {'mcc': '7994', 'capabilities': {'card_payments': {'requested': True}}}},
         'identity': {'country': 'br', 'entity_type': 'individual', 'individual': individual},
         'metadata': {'user_id': str(user['id'])},
-    }, idempotency_key=f"tdf-account:{user['id']}")
+    }, idempotency_key=key)
     account_id = str(account.get('id') or '')
     if not account_id.startswith('acct_'):
         raise AppError(502, 'stripe_error', 'O Stripe não devolveu a conta.')
     return account_id
 
 
-def create_link(user_id) -> str:
+def create_link(user_id, code: str) -> str:
     """Link novo do cadastro hospedado (vale poucos minutos); cria a conta na primeira vez."""
-    with tx() as conn:
+    with tx(user_id) as conn:
         _require(conn, user_id)
-        conn.execute('insert into stripe_accounts(user_id) values (%s) on conflict (user_id) do nothing', (user_id,))
-        row = one(conn, 'select account_id, status from stripe_accounts where user_id=%s', (user_id,))
-        if row['status'] == 'active':   # conta pronta: uma sessão tomada não pode reabrir o cadastro
-            raise AppError(409, 'stripe_onboarding_done', 'Seu cadastro no Stripe já está concluído.')
+        conn.execute('insert into stripe_accounts(user_id, created_at) values (%s, %s) on conflict (user_id) do nothing',
+                     (user_id, timeutil.now()))
+        row = one(conn, 'select account_id, status, created_at from stripe_accounts where user_id=%s', (user_id,))
         user = one(conn, 'select id, email, full_name, username from users where id=%s', (user_id,))
-    account_id = row['account_id']
+    account_id, status = row['account_id'], row['status']
+    if account_id:
+        status = sync(user_id) or status   # decide pelo Stripe de agora, não pelo valor guardado
+    if status == 'active':   # conta pronta: uma sessão tomada não pode reabrir o cadastro
+        raise AppError(409, 'stripe_onboarding_done', 'Seu cadastro no Stripe já está concluído.')
+    with tx(user_id) as conn:
+        _use_code(conn, user_id, code)
     if not account_id:
-        created = _create_account(user)
-        with tx() as conn:
-            account_id = one(conn, """update stripe_accounts set account_id=coalesce(account_id, %s), updated_at=%s
-                                      where user_id=%s returning account_id""",
-                             (created, timeutil.now(), user_id))['account_id']
+        # A chave inclui o registro: depois de um desvínculo, o Stripe cria uma conta nova em vez de repetir a antiga.
+        created = _create_account(user, f"tdf-account:{user['id']}:{int(row['created_at'].timestamp())}")
+        with tx(user_id) as conn:
+            saved = one(conn, """update stripe_accounts set account_id=coalesce(account_id, %s), updated_at=%s
+                                 where user_id=%s returning account_id""", (created, timeutil.now(), user_id))
+            if not saved:
+                raise AppError(409, 'stripe_onboarding_changed', 'O cadastro mudou. Tente de novo.')
+            account_id = saved['account_id']
+            if account_id == created:
+                audit_event(conn, 'payment.stripe_account_created', 'stripe_accounts', user_id, details={'account_id': created})
+                _tell(conn, user_id, 'Uma conta para receber foi criada no seu nome.')
     base = settings.frontend_url.rstrip('/') + PAGE
     link = StripeProvider().request_v2('POST', '/core/account_links', body={
         'account': account_id,
@@ -108,18 +160,23 @@ def create_link(user_id) -> str:
     url = str(link.get('url') or '')
     if not url.startswith('https://'):
         raise AppError(502, 'stripe_error', 'O Stripe não devolveu o endereço do cadastro.')
+    with tx(user_id) as conn:
+        audit_event(conn, 'payment.stripe_link_issued', 'stripe_accounts', user_id, details={'account_id': account_id})
+        _tell(conn, user_id, 'Um link para preencher o seu cadastro de recebimento foi gerado.')
     return url
 
 
 def _status(account: dict, previous: str, returned: bool) -> str:
     """Ativo = pode receber transferências. Restrito = já preencheu (ou já esteve ativo) e o Stripe ainda barra."""
+    if account.get('closed') is True:
+        return 'restricted'
     node = account
     for name in ('configuration', 'recipient', 'capabilities', 'stripe_balance', 'stripe_transfers'):
         node = (node or {}).get(name)
     capability = (node or {}).get('status')
     if capability == 'active':
         return 'active'
-    if previous == 'active' or (returned and capability in ('restricted', 'unsupported')):
+    if previous in ('active', 'restricted') or (returned and capability in ('pending', 'restricted', 'unsupported')):
         return 'restricted'
     return 'pending'
 
@@ -130,17 +187,55 @@ def sync(user_id, returned: bool = False) -> str | None:
         row = one(conn, 'select account_id, status, returned_at from stripe_accounts where user_id=%s', (user_id,))
     if not row or not row['account_id']:
         return None
-    account = StripeProvider().request_v2('GET', f"/core/accounts/{row['account_id']}",
-                                          params={'include': ['configuration.recipient', 'requirements']})
-    now = timeutil.now()
+    started = timeutil.now()
+    account = StripeProvider().request_v2('GET', f"/core/accounts/{row['account_id']}", params={
+        'include[0]': 'configuration.recipient', 'include[1]': 'requirements'})   # a API v2 exige o índice
     with tx() as conn:
-        current = one(conn, 'select status, returned_at from stripe_accounts where user_id=%s for update', (user_id,))
-        came_back = returned or current['returned_at'] is not None
-        status = _status(account, current['status'], came_back)
+        current = one(conn, """select account_id, status, returned_at, last_synced_at from stripe_accounts
+                               where user_id=%s for update""", (user_id,))
+        if not current or current['account_id'] != row['account_id']:
+            return None   # desvinculada durante a leitura
+        returned_at = current['returned_at'] or (started if returned else None)
+        if current['last_synced_at'] and current['last_synced_at'] > started:
+            # Outra leitura, iniciada depois desta, já gravou: a resposta daqui está velha.
+            conn.execute('update stripe_accounts set returned_at=%s where user_id=%s', (returned_at, user_id))
+            return current['status']
+        status = _status(account, current['status'], returned_at is not None)
         conn.execute("""update stripe_accounts set status=%s, returned_at=%s, last_synced_at=%s, updated_at=%s
-                        where user_id=%s""",
-                     (status, current['returned_at'] or (now if returned else None), now, now, user_id))
+                        where user_id=%s""", (status, returned_at, started, started, user_id))
+        if status != current['status']:
+            _changed(conn, user_id, current['status'], status)
     return status
+
+
+_LABEL = {'pending': 'pendente', 'restricted': 'restrito', 'active': 'ativo'}
+
+
+def _changed(conn, user_id, before: str, after: str) -> None:
+    """Trilha e aviso ao titular a cada mudança de situação."""
+    audit_event(conn, 'payment.stripe_status_changed', 'stripe_accounts', user_id, details={'from': before, 'to': after})
+    if before == 'active':   # voltou a pedir informação: os lembretes recomeçam
+        conn.execute('update stripe_accounts set reminder_count=0, last_reminder_at=null where user_id=%s', (user_id,))
+    _tell(conn, user_id, f'A situação do seu cadastro de recebimento agora é: {_LABEL[after]}.')
+
+
+def unlink(user_id, actor_id: str, reason: str) -> None:
+    """Desfaz o vínculo de um cadastro feito errado. A conta continua no Stripe de teste (id fica na auditoria)."""
+    with tx(actor_id) as conn:
+        row = one(conn, 'delete from stripe_accounts where user_id=%s returning account_id, status', (user_id,))
+        if not row:
+            raise AppError(404, 'not_found', 'Não há cadastro no Stripe para esta pessoa.')
+        audit_event(conn, 'payment.stripe_account_unlinked', 'stripe_accounts', user_id, reason=reason,
+                    details={'account_id': row['account_id'], 'status': row['status']})
+        _tell(conn, user_id, 'A equipe desvinculou o seu cadastro de recebimento.')
+
+
+def forget(conn, user_id) -> None:
+    """Exclusão de conta (LGPD): o vínculo sai; o id fica na auditoria para a equipe encerrar no Stripe."""
+    row = one(conn, 'delete from stripe_accounts where user_id=%s returning account_id', (user_id,))
+    if row:
+        audit_event(conn, 'payment.stripe_account_unlinked', 'stripe_accounts', user_id, reason='account_deleted',
+                    details={'account_id': row['account_id']})
 
 
 def sync_account(account_id: str) -> str:
@@ -159,9 +254,11 @@ def sync_due(limit: int = 10) -> int:
         return 0
     now = timeutil.now()
     with tx() as conn:
-        rows = all_(conn, """select user_id from stripe_accounts where account_id is not null
-                              and (last_synced_at is null or last_synced_at < case when status='active' then %s else %s end)
-                              order by last_synced_at nulls first limit %s""",
+        rows = all_(conn, """select a.user_id from stripe_accounts a join users u on u.id=a.user_id
+                              where a.account_id is not null and u.status<>'deleted'
+                                and (a.last_synced_at is null
+                                     or a.last_synced_at < case when a.status='active' then %s else %s end)
+                              order by a.last_synced_at nulls first limit %s""",
                     (now - SYNC_ACTIVE_EVERY, now - SYNC_PENDING_EVERY, limit))
     done = 0
     for row in rows:
@@ -182,7 +279,8 @@ def send_reminders() -> int:
     now, sent = timeutil.now(), 0
     for user_id in settings.stripe_test_user_ids:
         with tx() as conn:
-            if not enabled_for(conn, user_id):
+            if not enabled_for(conn, user_id) or not one(
+                    conn, "select 1 from users where id=%s and status='active'", (user_id,)):
                 continue
             conn.execute('insert into stripe_accounts(user_id) values (%s) on conflict (user_id) do nothing', (user_id,))
             row = one(conn, """update stripe_accounts set last_reminder_at=%s, reminder_count=reminder_count+1
@@ -203,13 +301,13 @@ def admin_listing(conn) -> dict:
     listed = list(settings.stripe_test_user_ids)
     if listed:
         for row in all_(conn, """select u.id user_id, u.username, a.status, a.last_synced_at, a.last_reminder_at,
-                                        a.reminder_count
+                                        a.reminder_count, a.account_id is not null has_account
                                    from users u left join stripe_accounts a on a.user_id=u.id
                                   where u.id = any(%s::uuid[]) order by u.username""", (listed,)):
             if is_payee(conn, row['user_id']):
                 items.append({**row, 'status': row['status'] or 'pending'})
     for row in all_(conn, f"""select s.name from streamers s where s.status<>'archived' and {_STREAMER_USER} is null
                               order by s.name"""):
-        items.append({'user_id': None, 'username': row['name'], 'status': 'no_site_account',
+        items.append({'user_id': None, 'username': row['name'], 'status': 'no_site_account', 'has_account': False,
                       'last_synced_at': None, 'last_reminder_at': None, 'reminder_count': 0})
     return {'configured': stripe_provider.configured(), 'items': items}
