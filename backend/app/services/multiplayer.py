@@ -62,7 +62,13 @@ def translate_conflicts(fn):
     def guarded(*args, **kwargs):
         try:
             return fn(*args, **kwargs)
-        except (psycopg.errors.UniqueViolation, psycopg.errors.CheckViolation,
-                psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
+        except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
+            raise conflict('multiplayer_conflict', 'Os dados multiplayer mudaram. Atualize e tente novamente.') from None
+        except (psycopg.errors.UniqueViolation, psycopg.errors.CheckViolation) as error:
+            message = error.diag.message_primary or ''
+            constraint = error.diag.constraint_name or ''
+            if not (message.startswith(('Conta B ', 'Contas A e B ', 'Agente da conta B ', 'Finalidade da conta '))
+                    or constraint in ('consoles_multiplayer_guest_required', 'consoles_multiplayer_guest_uk')):
+                raise
             raise conflict('multiplayer_conflict', 'Os dados multiplayer mudaram. Atualize e tente novamente.') from None
     return guarded

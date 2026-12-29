@@ -1064,10 +1064,15 @@ def review_state(console_id: UUID, p: Principal = Depends(enrolled_owner)):
 @multiplayer.translate_conflicts
 def submit_review(console_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx(p.user_id) as conn:
+        owned_console(conn, console_id, p.user_id)
+        before = one(conn, 'select guest_psn_account_id from consoles where id=%s', (console_id,))
+        if before['guest_psn_account_id']:
+            one(conn, 'select id from psn_accounts where id=%s for update', (before['guest_psn_account_id'],))
         row = owned_console(conn, console_id, p.user_id, edit=True)
         state = one(conn, 'select multiplayer_sale_enabled, guest_psn_account_id from consoles where id=%s', (console_id,))
+        if state['guest_psn_account_id'] != before['guest_psn_account_id']:
+            raise conflict('multiplayer_conflict', 'O vínculo mudou. Atualize e tente novamente.')
         if state['multiplayer_sale_enabled']:
-            multiplayer.require_access(conn, p.user_id)
             multiplayer.validate_guest(conn, console_id, state['guest_psn_account_id'])
         missing = _checklist(conn, console_id)
         if missing:
@@ -1877,7 +1882,12 @@ class MultiplayerConsoleIn(BaseModel):
 @multiplayer.translate_conflicts
 def configure_multiplayer(console_id: UUID, body: MultiplayerConsoleIn, p: Principal = Depends(enrolled_owner)):
     with tx(p.user_id) as conn:
-        multiplayer.require_access(conn, p.user_id)
+        if body.enabled:
+            multiplayer.require_access(conn, p.user_id)
+        owned_console(conn, console_id, p.user_id)
+        guest_to_lock = body.guest_psn_account_id if body.enabled else one(conn, 'select guest_psn_account_id from consoles where id=%s', (console_id,))['guest_psn_account_id']
+        if guest_to_lock:
+            one(conn, 'select id from psn_accounts where id=%s for update', (guest_to_lock,))
         conn.execute("select pg_advisory_xact_lock(hashtext('mel0049-multiplayer'))")
         console = owned_console(conn, console_id, p.user_id, edit=True)
         if console['platform_code'] != 'PS5':
@@ -1889,7 +1899,7 @@ def configure_multiplayer(console_id: UUID, body: MultiplayerConsoleIn, p: Princ
         elif one(conn, """select 1 from reservations where console_id=%s and player_count=2
                       and status in ('pending_payment','confirmed','active') and ends_at>now()""", (console_id,)):
             raise conflict('multiplayer_future_reservations', 'Há reservas multiplayer futuras ou em andamento.')
-        conn.execute('update consoles set multiplayer_sale_enabled=%s, guest_psn_account_id=%s where id=%s',
+        conn.execute('update consoles set multiplayer_sale_enabled=%s, guest_psn_account_id=%s, multiplayer_primary_suspended=false, multiplayer_primary_needs_review=false where id=%s',
                      (body.enabled, body.guest_psn_account_id if body.enabled else None, console_id))
         _changed(conn, console)
         audit_event(conn, 'owner.multiplayer_changed', 'consoles', console_id)

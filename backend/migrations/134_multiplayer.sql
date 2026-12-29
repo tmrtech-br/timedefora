@@ -1,5 +1,8 @@
+set local lock_timeout = '2s';
 alter table public.psn_accounts add column if not exists multiplayer_guest boolean not null default false;
 alter table public.consoles add column if not exists multiplayer_sale_enabled boolean not null default false;
+alter table public.consoles add column if not exists multiplayer_primary_suspended boolean not null default false;
+alter table public.consoles add column if not exists multiplayer_primary_needs_review boolean not null default false;
 alter table public.consoles add column if not exists guest_psn_account_id uuid references public.psn_accounts(id);
 alter table public.consoles add constraint consoles_multiplayer_guest_required check (not multiplayer_sale_enabled or guest_psn_account_id is not null);
 create unique index consoles_multiplayer_guest_uk on public.consoles(guest_psn_account_id) where guest_psn_account_id is not null;
@@ -26,7 +29,7 @@ end $$;
 
 -- Todas as gravações relevantes serializam as verificações da identidade Sony.
 create or replace function public.mel0049_account(value text) returns numeric
-language plpgsql immutable as $$
+language plpgsql immutable set search_path = pg_catalog, public as $$
 declare b bytea; n numeric := 0; i integer;
 begin
  if value is null or value='' then return null; end if;
@@ -41,9 +44,14 @@ begin
 exception when others then return null;
 end $$;
 
-create or replace function public.mel0049_guard_console() returns trigger language plpgsql as $$
+create or replace function public.mel0049_guard_console() returns trigger language plpgsql set search_path = pg_catalog, public as $$
 declare g record; cfg_row record; guest_id numeric;
 begin
+ if tg_op='UPDATE' and (new.guest_psn_account_id,new.multiplayer_sale_enabled,new.owner_requested_psn_account_id,
+    new.owner_onboarding_agent_id,new.platform_id,new.owner_user_id) is not distinct from
+   (old.guest_psn_account_id,old.multiplayer_sale_enabled,old.owner_requested_psn_account_id,
+    old.owner_onboarding_agent_id,old.platform_id,old.owner_user_id) then return new; end if;
+ if new.guest_psn_account_id is null and new.owner_requested_psn_account_id is null then return new; end if;
  perform pg_advisory_xact_lock(hashtext('mel0049-multiplayer'));
  if new.owner_requested_psn_account_id is not null and exists (
    select 1 from public.psn_accounts a where a.id=new.owner_requested_psn_account_id and
@@ -55,6 +63,11 @@ begin
  select * into g from public.psn_accounts where id=new.guest_psn_account_id for update;
  select cfg.psn_account_id, coalesce(new.owner_onboarding_agent_id,cfg.agent_id) agent_id
    into cfg_row from public.console_connection_configs cfg where cfg.console_id=new.id;
+ -- A primeira associação de B aguarda eventual alteração concorrente da identidade A.
+ if tg_op='INSERT' or new.guest_psn_account_id is distinct from old.guest_psn_account_id then
+  perform p.id from public.psn_accounts p where p.id in (new.owner_requested_psn_account_id,cfg_row.psn_account_id)
+   order by p.id for share;
+ end if;
  guest_id := public.mel0049_account(g.account_id);
  if not coalesce(g.multiplayer_guest,false) or g.status <> 'linked' or guest_id is null
    or g.credentials_enc is not null or g.owner_user_id is distinct from new.owner_user_id
@@ -83,9 +96,11 @@ end $$;
 create trigger mel0049_console_guard before insert or update of guest_psn_account_id, multiplayer_sale_enabled, owner_requested_psn_account_id, owner_onboarding_agent_id, platform_id, owner_user_id
  on public.consoles for each row execute function public.mel0049_guard_console();
 
-create or replace function public.mel0049_guard_primary() returns trigger language plpgsql as $$
+create or replace function public.mel0049_guard_primary() returns trigger language plpgsql set search_path = pg_catalog, public as $$
 declare identity numeric;
 begin
+ if tg_op='UPDATE' and (new.psn_account_id,new.agent_id) is not distinct from (old.psn_account_id,old.agent_id) then return new; end if;
+ if new.psn_account_id is null and not exists(select 1 from public.consoles where id=new.console_id and guest_psn_account_id is not null) then return new; end if;
  perform pg_advisory_xact_lock(hashtext('mel0049-multiplayer'));
  if exists(select 1 from public.consoles c join public.psn_accounts b on b.id=c.guest_psn_account_id
    where c.id=new.console_id and ((new.agent_id is not null and b.agent_id is distinct from new.agent_id) or (c.owner_onboarding_agent_id is not null and b.agent_id is distinct from c.owner_onboarding_agent_id))) then
@@ -104,17 +119,17 @@ create trigger mel0049_primary_guard before insert or update of psn_account_id,a
  for each row execute function public.mel0049_guard_primary();
 
 create or replace function public.mel0049_resolve_future_console(target_console uuid) returns void
-language plpgsql as $$
+language plpgsql set search_path = pg_catalog, public as $$
 declare r record;
 begin
  for r in select * from public.reservations where console_id=target_console and player_count=2
-   and status in ('pending_payment','confirmed') and ends_at>now()
+   and status in ('pending_payment','expired','confirmed','needs_resolution') and not multiplayer_resolution_required and ends_at>now()
    and not exists(select 1 from public.game_sessions s where s.reservation_id=reservations.id and s.status in ('ready','active'))
    order by id for update
  loop
   update public.reservations set multiplayer_resolution_required=true,
-   status=case when r.status='pending_payment' then 'expired' else 'needs_resolution' end,
-   resolution_notes='Conta multiplayer indisponível. Reserva encaminhada para estorno integral mediante solicitação.'
+   status=case when r.status in ('pending_payment','expired') then 'expired' else 'needs_resolution' end,
+   resolution_notes=concat_ws(' ', nullif(r.resolution_notes,''), 'Conta multiplayer indisponível. Reserva encaminhada para estorno integral mediante solicitação.')
    where id=r.id;
   if r.status='pending_payment' then
    update public.reservation_holds set released_at=now(),release_reason='expired' where reservation_id=r.id and released_at is null;
@@ -124,17 +139,88 @@ begin
    values (r.user_id,'multiplayer_resolution','Reserva multiplayer indisponível',
     'A conta do segundo jogador está indisponível. Acesse sua reserva ou fale com o suporte para solicitar o estorno integral.',
     '/sessoes','multiplayer-resolution:' || r.id::text) on conflict (dedupe_key) do nothing;
+  insert into public.notification_deliveries(user_id,channel,event_code,template_code,dedupe_key,to_address,payload)
+   select u.id,'email','multiplayer_resolution','multiplayer_resolution',
+    'multiplayer-resolution:' || r.id::text || ':email',u.email,
+    jsonb_build_object('codigo',r.code,'nome_usuario',u.username)
+   from public.users u where u.id=r.user_id and u.status<>'deleted' and u.email is not null
+   on conflict (dedupe_key) do nothing;
   insert into public.audit_logs(source,action,table_name,record_id,details)
    values ('app','reservation.multiplayer_resolution','reservations',r.id::text,jsonb_build_object('previous_status',r.status));
  end loop;
 end $$;
 
-create or replace function public.mel0049_account_change() returns trigger language plpgsql as $$
+create or replace function public.mel0049_account_change() returns trigger language plpgsql set search_path = pg_catalog, public as $$
 declare target record;
 begin
+ if tg_op='UPDATE' and new.multiplayer_guest is distinct from old.multiplayer_guest then
+  raise exception 'Finalidade da conta não pode mudar' using errcode='23514'; end if;
+ if tg_op='UPDATE' and new.multiplayer_guest and (new.credentials_enc is not null or new.online_id is not null) then
+  raise exception 'Conta B não deve guardar credenciais' using errcode='23514'; end if;
+ if not exists(select 1 from public.consoles c left join public.console_connection_configs cfg on cfg.console_id=c.id
+   where c.guest_psn_account_id=old.id or (c.guest_psn_account_id is not null and
+    (c.owner_requested_psn_account_id=old.id or cfg.psn_account_id=old.id))) and not (
+   tg_op='UPDATE' and public.mel0049_account(new.account_id) is distinct from public.mel0049_account(old.account_id)
+   and exists(select 1 from public.consoles c left join public.console_connection_configs cfg on cfg.console_id=c.id
+      where c.owner_requested_psn_account_id=old.id or cfg.psn_account_id=old.id)
+   and exists(select 1 from public.consoles c join public.psn_accounts g on g.id=c.guest_psn_account_id
+      where public.mel0049_account(g.account_id)=public.mel0049_account(new.account_id))) then
+  if tg_op='DELETE' then return old; end if; return new;
+ end if;
  perform pg_advisory_xact_lock(hashtext('mel0049-multiplayer'));
  if tg_op='UPDATE' and new.multiplayer_guest is distinct from old.multiplayer_guest then
   raise exception 'Finalidade da conta não pode mudar' using errcode='23514';
+ end if;
+ if not old.multiplayer_guest then
+  if tg_op='DELETE' then
+   update public.consoles c set multiplayer_sale_enabled=false, multiplayer_primary_suspended=true
+    where c.multiplayer_sale_enabled and c.guest_psn_account_id is not null and
+     (c.owner_requested_psn_account_id=old.id or exists(select 1 from public.console_connection_configs cfg
+       where cfg.console_id=c.id and cfg.psn_account_id=old.id));
+   return old;
+  end if;
+  if public.mel0049_account(new.account_id) is not distinct from public.mel0049_account(old.account_id)
+     and new.owner_user_id is not distinct from old.owner_user_id and new.agent_id is not distinct from old.agent_id then
+   if new.status <> 'linked' and old.status = 'linked' then
+    update public.consoles c set multiplayer_sale_enabled=false, multiplayer_primary_suspended=true
+     where c.multiplayer_sale_enabled and c.guest_psn_account_id is not null and
+      (c.owner_requested_psn_account_id=old.id or exists(select 1 from public.console_connection_configs cfg
+        where cfg.console_id=c.id and cfg.psn_account_id=old.id));
+   elsif new.status = 'linked' and old.status <> 'linked' then
+    update public.consoles c set multiplayer_sale_enabled=true, multiplayer_primary_suspended=false
+     where c.multiplayer_primary_suspended and c.guest_psn_account_id is not null
+      and not c.multiplayer_primary_needs_review and
+      (c.owner_requested_psn_account_id=old.id or exists(select 1 from public.console_connection_configs cfg
+        where cfg.console_id=c.id and cfg.psn_account_id=old.id));
+   end if;
+   return new;
+  end if;
+  update public.consoles c set multiplayer_sale_enabled=false, multiplayer_primary_suspended=true, multiplayer_primary_needs_review=true,
+   owner_review_status=case when c.owner_approved_at is not null then 'changes_pending' else c.owner_review_status end
+   where c.guest_psn_account_id is not null and
+    (c.owner_requested_psn_account_id=old.id or exists(select 1 from public.console_connection_configs cfg
+      where cfg.console_id=c.id and cfg.psn_account_id=old.id));
+  if public.mel0049_account(new.account_id) is not null and exists (
+    select 1 from public.consoles c left join public.console_connection_configs cfg on cfg.console_id=c.id
+     where c.owner_requested_psn_account_id=old.id or cfg.psn_account_id=old.id) then
+   insert into public.notifications(user_id,event_code,title,body,link,dedupe_key)
+    select c.owner_user_id,'multiplayer_account_changed','Venda multiplayer desativada',
+      'As contas PlayStation associadas não são distintas. Revise o cadastro antes de voltar a vender para dois jogadores.',
+      '/proprietario','multiplayer-collision:' || c.id::text || ':' || txid_current()::text
+    from public.consoles c join public.psn_accounts g on g.id=c.guest_psn_account_id
+    where c.owner_user_id is not null and public.mel0049_account(g.account_id)=public.mel0049_account(new.account_id)
+    on conflict (dedupe_key) do nothing;
+   for target in select c.id from public.consoles c join public.psn_accounts g on g.id=c.guest_psn_account_id
+    where public.mel0049_account(g.account_id)=public.mel0049_account(new.account_id) order by c.id loop
+    perform public.mel0049_resolve_future_console(target.id);
+   end loop;
+   update public.consoles c set multiplayer_sale_enabled=false, guest_psn_account_id=null,
+    multiplayer_primary_suspended=false,
+    owner_review_status=case when c.owner_approved_at is not null then 'changes_pending' else c.owner_review_status end
+    from public.psn_accounts g where c.guest_psn_account_id=g.id and
+     public.mel0049_account(g.account_id)=public.mel0049_account(new.account_id);
+  end if;
+  return new;
  end if;
  if tg_op='DELETE' or public.mel0049_account(new.account_id) is distinct from public.mel0049_account(old.account_id) or (new.status<>'linked' and old.status='linked') or new.owner_user_id is distinct from old.owner_user_id or new.agent_id is distinct from old.agent_id then
   insert into public.notifications(user_id,event_code,title,body,link,dedupe_key)
@@ -188,8 +274,11 @@ end $$;
 create trigger mel0049_account_guard before update of account_id,status,credentials_enc,online_id,multiplayer_guest,owner_user_id,agent_id or delete on public.psn_accounts
  for each row execute function public.mel0049_account_change();
 
-create or replace function public.mel0049_app_guard() returns trigger language plpgsql as $$
+create or replace function public.mel0049_app_guard() returns trigger language plpgsql set search_path = pg_catalog, public as $$
 begin
+ if new.state<>'active' and not new.cleanup_pending then return new; end if;
+ if tg_op='UPDATE' and (new.psn_account_id,new.state,new.cleanup_pending) is not distinct from
+    (old.psn_account_id,old.state,old.cleanup_pending) then return new; end if;
  perform pg_advisory_xact_lock(hashtext('mel0049-multiplayer'));
  if (new.state='active' or new.cleanup_pending) and exists(select 1 from public.psn_accounts p left join public.consoles c on c.guest_psn_account_id=p.id join public.psn_accounts x on x.id=new.psn_account_id where p.multiplayer_guest and (p.id=x.id or (c.id is not null and public.mel0049_account(p.account_id)=public.mel0049_account(x.account_id)))) then
   raise exception 'Conta B não pode usar aplicativo' using errcode='23514';
@@ -199,7 +288,7 @@ end $$;
 create trigger mel0049_app_guard before insert or update on public.psapp_links
  for each row execute function public.mel0049_app_guard();
 
-create or replace function public.mel0049_guest_insert_guard() returns trigger language plpgsql as $$
+create or replace function public.mel0049_guest_insert_guard() returns trigger language plpgsql set search_path = pg_catalog, public as $$
 begin
  if new.multiplayer_guest and (new.credentials_enc is not null or new.online_id is not null) then
   raise exception 'Conta B não deve guardar credenciais' using errcode='23514';

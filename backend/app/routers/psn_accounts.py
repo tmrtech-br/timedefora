@@ -12,6 +12,7 @@ from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 
 import httpx
+import psycopg
 from ..core import endpoint_http
 from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field, StrictBool
@@ -68,11 +69,11 @@ class FinishLogin(BaseModel):
     redirect_url: str = Field(min_length=10, max_length=8192)
 
 
-def _account(conn, account_id, lock=False, owner_user_id: str | None = None, *, allow_operation=False):
+def _account(conn, account_id, lock=False, owner_user_id: str | None = None, *, allow_operation=False, allow_guest_cleanup=False):
     row = one(conn, 'select * from psn_accounts where id=%s' + (' for update' if lock else ''), (account_id,))
     if not row or (owner_user_id is not None and str(row['owner_user_id']) != owner_user_id):
         raise not_found('Conta PSN não encontrada.')
-    if owner_user_id is not None and row.get('multiplayer_guest'):
+    if owner_user_id is not None and row.get('multiplayer_guest') and not allow_guest_cleanup:
         multiplayer.require_access(conn, owner_user_id)
     if row['agent_action'] and not allow_operation:
         raise conflict('psn_operation_pending', 'Existe uma operação pendente para a conta PSN.')
@@ -565,27 +566,42 @@ def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = De
         values['label'] = values['label'].strip()
         if len(values['label']) < 2:
             raise unprocessable('invalid_label', 'Informe um rótulo com pelo menos dois caracteres.')
-    target = lease = None
-    with tx(getattr(p, 'user_id', None)) as conn:
-        row = _account(conn, account_id, lock=True, allow_operation='status' in values)
-        _moderate_owner_account(conn, account_id, row.get('owner_user_id'), p,
-                                values['status'] if set(values) == {'status'} else None)
-        if 'label' in values and values['label'] != row['label']:
-            if one(conn, 'select 1 from psn_accounts where agent_id=%s and lower(label)=lower(%s) and id<>%s',
-                   (row['agent_id'], values['label'], account_id)):
-                raise conflict('label_taken', 'Já existe uma conta PSN com esse rótulo neste agente.')
-        if values.get('status') == 'disabled' and row.get('owner_user_id'):
-            by_owner = str(row['owner_user_id']) == str(getattr(p, 'user_id', None))
-            audit_event(conn, 'psn.account_disable_requested', 'psn_accounts', account_id, details={'by': 'owner' if by_owner else 'team'})
-        if row['agent_id'] is not None and 'status' in values and not row.get('multiplayer_guest'):
-            target = _agent_target(conn, row)
-            lease = _claim_agent_action(conn, row, values['status'])
-        else:
-            return _save_account_change(conn, account_id, values)
+    def prepare_change():
+        with tx(getattr(p, 'user_id', None)) as conn:
+            row = _account(conn, account_id, lock=True, allow_operation='status' in values)
+            _moderate_owner_account(conn, account_id, row.get('owner_user_id'), p,
+                                    values['status'] if set(values) == {'status'} else None)
+            if 'label' in values and values['label'] != row['label']:
+                if one(conn, 'select 1 from psn_accounts where agent_id=%s and lower(label)=lower(%s) and id<>%s',
+                       (row['agent_id'], values['label'], account_id)):
+                    raise conflict('label_taken', 'Já existe uma conta PSN com esse rótulo neste agente.')
+            if values.get('status') == 'disabled' and row.get('owner_user_id'):
+                by_owner = str(row['owner_user_id']) == str(getattr(p, 'user_id', None))
+                audit_event(conn, 'psn.account_disable_requested', 'psn_accounts', account_id, details={'by': 'owner' if by_owner else 'team'})
+            if row['agent_id'] is not None and 'status' in values and not row.get('multiplayer_guest'):
+                target = _agent_target(conn, row)
+                lease = _claim_agent_action(conn, row, values['status'])
+                return target, lease, None
+            return None, None, _save_account_change(conn, account_id, values)
+
+    for attempt in range(3):
+        try:
+            target, lease, saved = prepare_change()
+            break
+        except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
+            if attempt == 2:
+                raise conflict('psn_operation_busy', 'A conta está em alteração. Tente novamente.') from None
+            time.sleep(0.05)
+    if target is None:
+        return saved
     _execute_agent_action(account_id, target, '/disable' if values['status'] == 'disabled' else '/enable', lease)
-    with tx() as conn:
-        _check_action(conn, account_id, lease)
-        return _save_account_change(conn, account_id, values)
+    try:
+        with tx() as conn:
+            _check_action(conn, account_id, lease)
+            return _save_account_change(conn, account_id, values)
+    except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
+        # O agente pode já ter executado: não repetir a chamada; a operação fica recuperável pela concessão.
+        raise conflict('psn_operation_pending', 'Operação em recuperação. Aguarde e tente novamente.') from None
 
 
 # Card 511: quem desativou fica na auditoria. Sem registro (contas antigas ou histórico expirado) vale como equipe.
@@ -650,7 +666,7 @@ def remove_account(account_id: uuid.UUID, body: DeleteIn, p: Principal = Depends
 def remove_account_record(account_id, reason, *, owner_id=None):
     target = lease = None
     with tx() as conn:
-        row = _account(conn, account_id, lock=True, owner_user_id=owner_id, allow_operation=True)
+        row = _account(conn, account_id, lock=True, owner_user_id=owner_id, allow_operation=True, allow_guest_cleanup=True)
         used = all_(conn, '''select c.code, c.name from console_connection_configs cfg
                              join consoles c on c.id=cfg.console_id
                              where cfg.psn_account_id=%s and c.deleted_at is null order by c.code''', (account_id,))
@@ -695,7 +711,7 @@ def clear_deleted_console_bindings(conn, account_id):
 
 @router.post('/{account_id}/login/start', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def start_login(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
-    return start_account_login(account_id, actor_user_id=p.user_id if p.has('superadmin') and p.mfa_enabled and p.mfa_verified else None)
+    return start_account_login(account_id, actor_user_id=p.user_id if isinstance(p, Principal) and p.has('superadmin') and p.mfa_enabled and p.mfa_verified else None)
 
 
 def _ready_account(account_id, owner_user_id, disabled_message):
@@ -778,7 +794,7 @@ def push_server_credentials(account_id) -> bool:
 
 @router.post('/{account_id}/login/finish', dependencies=OWNER_ACCOUNT_READ_ONLY)
 def finish_login(account_id: uuid.UUID, body: FinishLogin, p: Principal = Depends(ADMIN)):
-    return finish_account_login(account_id, body, actor_user_id=p.user_id if p.has('superadmin') and p.mfa_enabled and p.mfa_verified else None)
+    return finish_account_login(account_id, body, actor_user_id=p.user_id if isinstance(p, Principal) and p.has('superadmin') and p.mfa_enabled and p.mfa_verified else None)
 
 
 def finish_account_login(account_id: uuid.UUID, body: FinishLogin, owner_user_id: str | None = None, *, actor_user_id=None):
@@ -788,21 +804,27 @@ def finish_account_login(account_id: uuid.UUID, body: FinishLogin, owner_user_id
         if started is None or (datetime.now(timezone.utc) - started).total_seconds() > 600:
             raise conflict('login_expired', 'Clique em "Fazer login Sony" de novo (prazo: 10 minutos).')
         credentials, profile = psn_oauth.login(body.redirect_url)
-        with tx() as conn:
-            locked = _locked_account(conn, account_id, owner_user_id, message)
-            if locked.get('multiplayer_guest'):
-                multiplayer.require_access(conn, owner_user_id or actor_user_id)
-                if locked['login_started_at'] != started:
-                    raise conflict('login_expired', 'Inicie o login novamente.')
-                normalized = profile_policy.normalize_account(profile.get('account_id'))
-                updated = update(conn, 'psn_accounts', account_id, {
-                    'credentials_enc': None, 'online_id': None, 'account_id': normalized,
-                    'status': 'linked', 'last_error': '', 'last_check_at': datetime.now(timezone.utc),
-                    'login_started_at': None, 'sony_tested_at': datetime.now(timezone.utc)})
-            else:
-                updated = _store_server_credentials(conn, account_id, credentials, profile)
-            audit_event(conn, 'psn.login_linked', 'psn_accounts', account_id, details={'via': 'server'})
-        return _public_account(updated)
+        for attempt in range(3):
+            try:
+                with tx() as conn:
+                    locked = _locked_account(conn, account_id, owner_user_id, message)
+                    if locked.get('multiplayer_guest'):
+                        multiplayer.require_access(conn, owner_user_id or actor_user_id)
+                        if locked['login_started_at'] != started:
+                            raise conflict('login_expired', 'Inicie o login novamente.')
+                        normalized = profile_policy.normalize_account(profile.get('account_id'))
+                        updated = update(conn, 'psn_accounts', account_id, {
+                            'credentials_enc': None, 'online_id': None, 'account_id': normalized,
+                            'status': 'linked', 'last_error': '', 'last_check_at': datetime.now(timezone.utc),
+                            'login_started_at': None, 'sony_tested_at': datetime.now(timezone.utc)})
+                    else:
+                        updated = _store_server_credentials(conn, account_id, credentials, profile)
+                    audit_event(conn, 'psn.login_linked', 'psn_accounts', account_id, details={'via': 'server'})
+                return _public_account(updated)
+            except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
+                if attempt == 2:
+                    raise conflict('psn_operation_busy', 'A conta está em alteração. Tente novamente.') from None
+                time.sleep(0.05)
     row, target = _ready_account(account_id, owner_user_id, message)
     if row.get('multiplayer_guest'):
         raise conflict('multiplayer_guest_owner_login', 'O proprietário deve concluir o login da conta B.')

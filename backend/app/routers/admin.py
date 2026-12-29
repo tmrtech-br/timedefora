@@ -4245,12 +4245,19 @@ def approve_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = De
 
     try:
         with tx(p.user_id) as conn:
+            before = one(conn, 'select guest_psn_account_id from consoles where id=%s and owner_user_id is not null and deleted_at is null', (cid,))
+            if not before:
+                raise not_found()
+            if before['guest_psn_account_id']:
+                one(conn, 'select id from psn_accounts where id=%s for update', (before['guest_psn_account_id'],))
             c = one(conn, '''select c.*, cfg.agent_id cfg_agent, cfg.psn_account_id cfg_psn, pf.code platform_code
                              from consoles c join platforms pf on pf.id=c.platform_id
                              left join console_connection_configs cfg on cfg.console_id=c.id
                              where c.id=%s and c.owner_user_id is not null and c.deleted_at is null for update of c''', (cid,))
             if not c:
                 raise not_found()
+            if c['guest_psn_account_id'] != before['guest_psn_account_id']:
+                raise conflict('multiplayer_conflict', 'O vínculo mudou. Atualize e tente novamente.')
             if c['owner_review_status'] != 'submitted':
                 raise conflict('not_submitted', 'O proprietário ainda não enviou este console para análise.')
             if c['multiplayer_sale_enabled']:
@@ -4572,14 +4579,21 @@ class AdminMultiplayerIn(BaseModel):
 @multiplayer.translate_conflicts
 def admin_configure_multiplayer(cid: uuid.UUID, body: AdminMultiplayerIn, p: Principal = Depends(SUPER)):
     with tx(p.user_id) as conn:
+        preliminary = one(conn, 'select guest_psn_account_id from consoles where id=%s and deleted_at is null', (cid,))
+        if not preliminary:
+            raise not_found()
+        guest_to_lock = body.guest_psn_account_id if body.enabled else preliminary['guest_psn_account_id']
+        if guest_to_lock:
+            one(conn, 'select id from psn_accounts where id=%s for update', (guest_to_lock,))
         conn.execute("select pg_advisory_xact_lock(hashtext('mel0049-multiplayer'))")
         c = one(conn, 'select * from consoles where id=%s and deleted_at is null for update', (cid,))
         if not c:
             raise not_found()
-        if c['owner_user_id'] is not None:
-            multiplayer.require_access(conn, c['owner_user_id'])
-        elif not multiplayer.allowed(conn, p.user_id):
-            raise not_found()
+        if body.enabled:
+            if c['owner_user_id'] is not None:
+                multiplayer.require_access(conn, c['owner_user_id'])
+            elif not multiplayer.allowed(conn, p.user_id):
+                raise not_found()
         if body.enabled:
             if not body.guest_psn_account_id:
                 raise unprocessable('multiplayer_guest_required', 'Selecione a conta B.')
@@ -4587,7 +4601,7 @@ def admin_configure_multiplayer(cid: uuid.UUID, body: AdminMultiplayerIn, p: Pri
         elif one(conn, """select 1 from reservations where console_id=%s and player_count=2
                           and status in ('pending_payment','confirmed','active') and ends_at>now()""", (cid,)):
             raise conflict('multiplayer_future_reservations', 'Há reservas multiplayer futuras ou em andamento.')
-        conn.execute('update consoles set multiplayer_sale_enabled=%s, guest_psn_account_id=%s where id=%s',
+        conn.execute('update consoles set multiplayer_sale_enabled=%s, guest_psn_account_id=%s, multiplayer_primary_suspended=false, multiplayer_primary_needs_review=false where id=%s',
                      (body.enabled, body.guest_psn_account_id if body.enabled else None, cid))
         if c['owner_approved_at']:
             conn.execute("update consoles set owner_review_status='changes_pending' where id=%s", (cid,))

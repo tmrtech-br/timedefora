@@ -111,8 +111,10 @@ def _locked_context(conn, p, account_id, owner_scope, action, version):
         prefix = '/admin/psn-accounts/{account_id}/app-link/'
         authorize_staff(fresh, 'admin', 'POST', prefix + 'start', require_mfa=True)
         authorize_staff(fresh, 'admin', 'POST', prefix + ('confirm' if action == 'link' else 'revoke'), require_mfa=True)
-    account = one(conn, 'select id, owner_user_id, status, updated_at, agent_action from psn_accounts where id=%s for update nowait', (account_id,))
+    account = one(conn, 'select id, owner_user_id, status, updated_at, agent_action, multiplayer_guest from psn_accounts where id=%s for update nowait', (account_id,))
     if not account or (owner_scope and str(account['owner_user_id']) != p.user_id):
+        raise not_found()
+    if account.get('multiplayer_guest') and action == 'link':
         raise not_found()
     if account['agent_action']:
         raise conflict('psn_operation_pending', 'Existe uma operação pendente para a conta PSN.')

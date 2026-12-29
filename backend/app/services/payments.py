@@ -18,7 +18,7 @@ from datetime import timedelta
 from functools import wraps
 
 from psycopg import Error as DatabaseError
-from psycopg.errors import LockNotAvailable
+from psycopg.errors import LockNotAvailable, DeadlockDetected, SerializationFailure
 from psycopg.types.json import Jsonb
 
 from ..config import settings
@@ -117,7 +117,7 @@ def _retry_schedule_contention(fn):
         while True:
             try:
                 return fn(*args, **kwargs)
-            except LockNotAvailable:
+            except (LockNotAvailable, DeadlockDetected, SerializationFailure):
                 if time.monotonic() >= deadline:
                     raise AppError(503, 'schedule_busy', 'A agenda está sendo atualizada. Tente novamente em instantes.')
                 time.sleep(0.05)
@@ -331,7 +331,7 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
         audit_event(conn, 'payment.duplicate_approved', 'payments', p['id'])
     elif new_status == 'approved' and r.get('multiplayer_resolution_required'):
         conn.execute("update reservations set status='needs_resolution' where id=%s and status in ('pending_payment','expired','needs_resolution')", (r['id'],))
-        notifications.notify(conn, uid, 'needs_resolution', {'codigo': r['code']},
+        notifications.notify(conn, uid, 'multiplayer_resolution', {'codigo': r['code']},
                              dedupe=f"multiplayer-late-payment:{p['id']}", link='/sessoes')
         audit_event(conn, 'payment.multiplayer_resolution_required', 'payments', p['id'])
     elif new_status == 'approved' and r.get('profile_resolution_required'):

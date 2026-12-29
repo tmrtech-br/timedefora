@@ -105,8 +105,6 @@ def _grant(conn, p, account_id, token, action, owner_scope):
 
 
 def _scope_consoles(conn, p, account_id, owner_scope):
-    if one(conn, 'select 1 from psn_accounts where id=%s and multiplayer_guest', (account_id,)):
-        raise not_found()
     if owner_scope and one(conn, '''select 1 from consoles c where
         c.owner_user_id is distinct from %s and (
         c.owner_requested_psn_account_id=%s
