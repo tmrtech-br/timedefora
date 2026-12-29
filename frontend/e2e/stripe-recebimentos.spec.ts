@@ -49,6 +49,10 @@ type State = {
   failLinkStatus?: number;
   failLinkBody?: Record<string, unknown>;
   networkFailLink?: boolean;
+  statement?: object;
+  details?: object;
+  detailsStatus?: number;
+  syncFails?: number;
 };
 
 async function open(page: Page, state: State, targetPath = '/recebimentos', session = ownerSession) {
@@ -70,7 +74,21 @@ async function open(page: Page, state: State, targetPath = '/recebimentos', sess
       await route.fulfill({ json: view });
       return true;
     }
+    if (api === '/api/me/stripe-statement') {
+      await route.fulfill({ json: state.statement ?? { batches: [], last_batch_slot: null, transfers: [], recoveries: [] } });
+      return true;
+    }
+    if (api === '/api/me/stripe-account/details') {
+      await route.fulfill({ status: state.detailsStatus ?? 200, json: state.details ?? { has_account: false } });
+      return true;
+    }
     if (api === '/api/me/stripe-account/sync') {
+      if (state.syncFails) {
+        state.syncFails -= 1;
+        state.synced.push('falha');
+        await route.fulfill({ status: 502, json: { code: 'stripe_unreachable', detail: 'Não foi possível contatar o Stripe.' } });
+        return true;
+      }
       state.synced.push(route.request().url().split('?')[1] ?? '');
       if (state.syncDelayMs) await new Promise((r) => setTimeout(r, state.syncDelayMs));
       state.status = state.syncResults?.shift() ?? 'active';
@@ -117,6 +135,93 @@ async function open(page: Page, state: State, targetPath = '/recebimentos', sess
 
 const pixHeader = (page: Page) => page.getByRole('button', { name: /^Chave Pix atual/ });
 const stripeHeader = (page: Page) => page.getByRole('button', { name: /^Conta Stripe de teste/ });
+
+const extrato = (page: Page) => page.getByRole('button', { name: /^Extrato Stripe de teste/ });
+const batch = { slot: '2026-12-28T13:00:00Z', calculated: false, sent_cents: 300, offset_cents: 50, held_cents: 100, sales_count: 1,
+  reasons: ['Conta no Stripe ainda não está ativa.'] };
+
+test('extrato acessível: retido com motivo, dívida e venda, em 1280, 1024 e 390', async ({ page }) => {
+  const state: State = { enabled: true, status: 'active', links: 0, synced: [], statement: {
+    batches: [batch, { ...batch, slot: '2026-12-21T13:00:00Z', calculated: true, reasons: [] }],
+    last_batch_slot: batch.slot,
+    transfers: [{ created_at: batch.slot, sold_at: '2026-12-15T18:00:00Z', slot: batch.slot, amount_cents: 300, offset_cents: 50 }],
+    recoveries: [
+      { created_at: batch.slot, status: 'debt', amount_cents: 200, open_cents: 150 },
+      { created_at: batch.slot, status: 'debt', amount_cents: 70, open_cents: 0 },
+    ],
+  } };
+  await open(page, state, '/recebimentos', streamerSession);
+  const trigger = extrato(page);
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const panel = page.locator('#extrato-painel');
+  await expect(panel).toContainText('Retido: R$ 1,00');
+  await expect(panel).toContainText('Conta no Stripe ainda não está ativa.');
+  await expect(panel).toContainText('valores calculados agora');
+  await expect(panel).toContainText('Venda de');
+  await expect(panel).toContainText('falta abater R$ 1,50');
+  await expect(panel).toContainText('já quitada');
+  await expect(panel).not.toContainText('No último repasse semanal');
+  for (const [width, height] of [[1280, 800], [1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: capturePath(`extrato-${width}.png`), fullPage: true });
+  }
+  await trigger.focus();
+  await page.keyboard.press('Space');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('extrato: sem repasse ainda e último repasse sem valores', async ({ page }) => {
+  const state: State = { enabled: true, status: 'active', links: 0, synced: [] };
+  await open(page, state, '/recebimentos', streamerSession);
+  await extrato(page).click();
+  const panel = page.locator('#extrato-painel');
+  await expect(panel).toContainText('Ainda não houve repasse semanal.');
+  await expect(panel).toContainText('Nenhuma transferência registrada.');
+  await expect(panel).toContainText('Nenhuma devolução ou dívida.');
+
+  state.statement = { batches: [], last_batch_slot: batch.slot, transfers: [], recoveries: [] };
+  await extrato(page).click();
+  await extrato(page).click();
+  await expect(panel).toContainText('não houve valores seus');
+});
+
+const details = { has_account: true, status: 'active', name: 'Pessoa de Teste', email: 'pe***@exemplo.com',
+  created_at: '2026-12-20T12:00:00Z', bank: { name: 'Banco de Teste', last4: '6789' }, next_payout_at: '2027-01-04T13:00:00Z',
+  stripe_failed: false };
+
+test('dados do cadastro: mascarados, com dado indisponível e falha do Stripe', async ({ page }) => {
+  const state: State = { enabled: true, status: 'active', links: 0, synced: [], details };
+  await open(page, state, '/recebimentos', streamerSession);
+  await stripeHeader(page).click();
+  const list = page.getByLabel('Dados do cadastro no Stripe');
+  await expect(list).toContainText('Pessoa de Teste');
+  await expect(list).toContainText('pe***@exemplo.com');
+  await expect(list).toContainText('Banco de Teste, final ****6789');
+  await expect(list).toContainText('Próximo repasse previsto');
+  for (const [width, height] of [[1280, 800], [1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: capturePath(`dados-cadastro-${width}.png`), fullPage: true });
+  }
+
+  state.details = { ...details, name: null, email: null, created_at: null, bank: null, stripe_failed: true };
+  await stripeHeader(page).click();
+  await stripeHeader(page).click();
+  await expect(page.locator('#stripe-painel')).toContainText('O Stripe não respondeu agora');
+  await expect(list).not.toContainText('Banco');
+  await expect(list).toContainText('Situação');
+});
+
+test('dados do cadastro: equipe sem Financeiro não vê nada', async ({ page }) => {
+  const state: State = { enabled: true, status: 'active', links: 0, synced: [], detailsStatus: 403, details: { code: 'forbidden' } };
+  await open(page, state, '/recebimentos', streamerSession);
+  await stripeHeader(page).click();
+  await expect(page.locator('#stripe-painel')).toContainText('Cadastro concluído');
+  await expect(page.getByText('Dados do cadastro no Stripe')).toHaveCount(0);
+});
 
 /** A ação fica a no máximo um espaço do último bloco e encosta no fim do cartão (só o respiro interno). */
 async function expectActionFollowsContent(card: Locator, action: Locator, lastBlockText: string) {
@@ -312,12 +417,14 @@ test('/recebimentos: campo 8 dígitos MFA, toasts padrão, erro/limite/rede e bo
 test('volta do Stripe relê a conta uma vez; link vencido exibe toast padrão (sem texto solto)', async ({ page }) => {
   const state: State = { enabled: true, status: 'pending', links: 0, synced: [], syncDelayMs: 1500 };
   await open(page, state, '/recebimentos?retorno=1');
-  await expect(page.getByText('Cadastro enviado. Atualizando a situação...')).toBeVisible();
+  await expect(page.getByText('Confirmando seu cadastro no Stripe...')).toBeVisible();
+  await expect(stripeHeader(page)).toContainText('Confirmando');
+  await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toHaveCount(0);
   await expect(stripeHeader(page)).toHaveAttribute('aria-expanded', 'true');
   await expect(pixHeader(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByText(/Tudo pronto: chave Pix ativa/)).toBeVisible();
   await expect(page.locator('.toaster .toast.ok')).toContainText('Cadastro concluído no Stripe de teste');
-  await expect(page.getByText('Cadastro enviado. Atualizando a situação...')).toHaveCount(0);
+  await expect(page.getByText('Confirmando seu cadastro no Stripe...')).toHaveCount(0);
   expect(state.synced).toEqual(['returned=true']);
   await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toHaveCount(0);
 
@@ -332,10 +439,45 @@ test('volta do Stripe ainda em conferência: relê sozinho até ativar', async (
   await page.clock.install();
   const state: State = { enabled: true, status: 'pending', links: 0, synced: [], syncResults: ['restricted', 'active'] };
   await open(page, state, '/recebimentos?retorno=1');
-  await expect(page.getByText(/Passo 2 restrito/)).toBeVisible();
-  await page.clock.fastForward(6000);
+  await expect.poll(() => state.synced.length).toBe(1);
+  await expect(stripeHeader(page)).toContainText('Confirmando');
+  await expect(page.getByText(/Passo 2 restrito/)).toHaveCount(0);
+  await page.clock.runFor(4000);
   await expect(page.getByText(/Tudo pronto: chave Pix ativa/)).toBeVisible();
   expect(state.synced).toEqual(['returned=true', '']);
+});
+
+test('volta do Stripe que demora: para de consultar, avisa e permite atualizar à mão', async ({ page }) => {
+  await page.clock.install();
+  const state: State = { enabled: true, status: 'pending', links: 0, synced: [], syncResults: Array(8).fill('restricted') };
+  await open(page, state, '/recebimentos?retorno=1');
+  for (let calls = 1; calls < 8; calls++) {
+    await expect.poll(() => state.synced.length).toBe(calls);
+    await page.clock.runFor(14_000);
+  }
+  await expect(page.getByText(/Cadastro ainda em análise no Stripe\. Pode levar alguns minutos/)).toBeVisible();
+  await expect(stripeHeader(page)).toContainText('Restrita');
+  await expect(stripeHeader(page)).toHaveAttribute('aria-expanded', 'true');
+  await page.clock.runFor(120_000);
+  expect(state.synced).toHaveLength(8);
+  await page.screenshot({ path: capturePath('retorno-em-analise.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Atualizar situação' }).click();
+  await expect(stripeHeader(page)).toContainText('Ativa');
+  await expect(page.getByRole('button', { name: 'Atualizar situação' })).toHaveCount(0);
+});
+
+test('volta do Stripe com o Stripe fora: termina com aviso, sem loop', async ({ page }) => {
+  await page.clock.install();
+  const state: State = { enabled: true, status: 'pending', links: 0, synced: [], syncFails: 8 };
+  await open(page, state, '/recebimentos?retorno=1');
+  for (let calls = 1; calls < 8; calls++) {
+    await expect.poll(() => state.synced.length).toBe(calls);
+    await page.clock.runFor(14_000);
+  }
+  await expect(page.getByText(/Não foi possível confirmar agora/)).toBeVisible();
+  await page.clock.runFor(120_000);
+  expect(state.synced).toHaveLength(8);
+  await expect(page.getByRole('button', { name: 'Atualizar situação' })).toBeVisible();
 });
 
 test('streamer fora da lista de teste não oferece cadastro nem quebra Pix', async ({ page }) => {
