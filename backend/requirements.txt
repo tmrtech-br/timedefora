@@ -1,4 +1,6 @@
 fastapi>=0.115,<1
+# anyio 4.17 passou a esperar a thread no cancelamento: test_tx_idle_leak_postgres falha. Rever antes de liberar.
+anyio<4.17
 opentelemetry-api<1.46
 uvicorn[standard]>=0.34,<1
 pydantic>=2.10,<3
