@@ -84,16 +84,37 @@ for (const vp of VIEWPORTS) {
     }
 
     // Rolagem interna quando o conteúdo excede a altura do cartão, sem expandir o cartão.
+    const laranjaScroll = laranja.getByRole('region', { name: 'Detalhes de Console Laranja' });
+    await expect(laranjaScroll).toHaveAttribute('tabindex', '0');
+    await laranjaScroll.focus();
+    await expect(laranjaScroll).toBeFocused();
+    await page.keyboard.press('PageDown');
+    const kbScrollTop = await laranjaScroll.evaluate((el) => {
+      const top = el.scrollTop;
+      el.scrollTop = 0;
+      return top;
+    });
+    expect(kbScrollTop).toBeGreaterThan(0);
+
     const scrollInfo = await laranja.getByTestId('card-scroll').evaluate((el) => {
       const style = getComputedStyle(el);
       const before = el.scrollTop;
       el.scrollTop = 120;
       const after = el.scrollTop;
       el.scrollTop = 0;
-      return { overflowY: style.overflowY, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, before, after };
+      return {
+        overflowY: style.overflowY,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        before,
+        after,
+      };
     });
     expect(['auto', 'scroll']).toContain(scrollInfo.overflowY);
     expect(scrollInfo.scrollHeight).toBeGreaterThan(scrollInfo.clientHeight);
+    expect(scrollInfo.scrollWidth).toBeLessThanOrEqual(scrollInfo.clientWidth);
     expect(scrollInfo.after).toBeGreaterThan(scrollInfo.before);
 
     // 2) Ordem dos campos da falha + linha divisória entre eles.
@@ -140,9 +161,10 @@ for (const vp of VIEWPORTS) {
     await expect(cinza).toContainText('Sem agente');
     await expect(cinza).toContainText('Time de Fora');
 
-    for (const text of ['Como resolver', 'TDF-DEMO1', 'ainda não confirmada pelo agente', 'O que o sistema já tentou', 'em aberto']) {
+    for (const text of ['Falha em aberto', 'Como resolver', 'TDF-DEMO1', 'ainda não confirmada pelo agente', 'O que o sistema já tentou', 'em aberto']) {
       await expect(laranja).toContainText(text);
     }
+    await expect(azul).not.toContainText('Falha em aberto');
 
     expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
     // Só consulta: sem botões de ação.
@@ -157,3 +179,52 @@ for (const vp of VIEWPORTS) {
     await expect(azul).toBeVisible();
   });
 }
+
+test('tela Agora: falha em aberto no topo com sessao, falha resolvida e estado vazio', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const resolvedFailure = { ...failure, open: false };
+  const mixedConsoles = [
+    {
+      ...base, id: 'm1', code: 'DEMO-10', name: 'Console Sessao Com Falha', state: 'sessao',
+      session: { client: 'jo••••a', game: 'Corrida das Dunas', reservation_code: 'TDF-DEMO9', ends_at: '2026-12-28T22:27:00Z' },
+      failure,
+    },
+    { ...base, id: 'm2', code: 'DEMO-11', name: 'Console Resolvido', state: 'livre', failure: resolvedFailure },
+  ];
+  await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path }) => {
+    if (path !== '/api/admin/console-now') return false;
+    await route.fulfill({ json: { now: NOW, sessions_visible: true, consoles: mixedConsoles } });
+    return true;
+  });
+  await page.goto('/admin/agora');
+  await expect(page.getByRole('heading', { name: 'Agora', exact: true })).toBeVisible();
+
+  const comFalha = card(page, 'Console Sessao Com Falha');
+  await expect(comFalha).toContainText('Falha em aberto');
+  await expect(comFalha).toContainText('Sessão atual');
+
+  const resolvido = card(page, 'Console Resolvido');
+  await expect(resolvido).not.toContainText('Falha em aberto');
+  await expect(resolvido.locator('details summary')).toHaveText('Como resolver, se voltar a acontecer');
+
+  await page.getByRole('button', { name: 'Offline (0)' }).click();
+  await expect(page.getByText('Nenhum console neste estado agora.')).toBeVisible();
+});
+
+test('tela Agora: sessions_visible=false oculta detalhes da sessao', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockApi(page, makeUserSession(['superadmin']), async ({ route, path }) => {
+    if (path !== '/api/admin/console-now') return false;
+    await route.fulfill({
+      json: {
+        now: NOW,
+        sessions_visible: false,
+        consoles: [{ ...base, id: 'm3', code: 'DEMO-12', name: 'Console Sem Visao Sessao', state: 'sessao' }],
+      },
+    });
+    return true;
+  });
+  await page.goto('/admin/agora');
+  await expect(page.getByRole('heading', { name: 'Agora', exact: true })).toBeVisible();
+  await expect(card(page, 'Console Sem Visao Sessao')).toContainText('Detalhes da sessão exigem acesso');
+});
