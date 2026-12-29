@@ -447,14 +447,19 @@ test('volta do Stripe ainda em conferência: relê sozinho até ativar', async (
   expect(state.synced).toEqual(['returned=true', '']);
 });
 
+/** Avança o relógio aos poucos: o próximo timer só existe depois que a resposta anterior chega. */
+async function runUntilCalls(page: Page, state: State, calls: number) {
+  await expect.poll(async () => {
+    await page.clock.runFor(2000);
+    return state.synced.length;
+  }, { timeout: 30_000, intervals: [100] }).toBe(calls);
+}
+
 test('volta do Stripe que demora: para de consultar, avisa e permite atualizar à mão', async ({ page }) => {
   await page.clock.install();
   const state: State = { enabled: true, status: 'pending', links: 0, synced: [], syncResults: Array(8).fill('restricted') };
   await open(page, state, '/recebimentos?retorno=1');
-  for (let calls = 1; calls < 8; calls++) {
-    await expect.poll(() => state.synced.length).toBe(calls);
-    await page.clock.runFor(14_000);
-  }
+  await runUntilCalls(page, state, 8);
   await expect(page.getByText(/Cadastro ainda em análise no Stripe\. Pode levar alguns minutos/)).toBeVisible();
   await expect(stripeHeader(page)).toContainText('Restrita');
   await expect(stripeHeader(page)).toHaveAttribute('aria-expanded', 'true');
@@ -470,10 +475,7 @@ test('volta do Stripe com o Stripe fora: termina com aviso, sem loop', async ({ 
   await page.clock.install();
   const state: State = { enabled: true, status: 'pending', links: 0, synced: [], syncFails: 8 };
   await open(page, state, '/recebimentos?retorno=1');
-  for (let calls = 1; calls < 8; calls++) {
-    await expect.poll(() => state.synced.length).toBe(calls);
-    await page.clock.runFor(14_000);
-  }
+  await runUntilCalls(page, state, 8);
   await expect(page.getByText(/Não foi possível confirmar agora/)).toBeVisible();
   await page.clock.runFor(120_000);
   expect(state.synced).toHaveLength(8);
