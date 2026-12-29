@@ -332,6 +332,11 @@ class RPStream:
     def _send_feedback(self, feedback_type, sequence, data, state, seat=0):
         if self.stop_event.is_set():
             raise ConnectionError('Queda de conexão Remote Play: sessão encerrada.')
+        if seat:
+            control = getattr(self._session, "ps4_control", None)
+            if (seat != 1 or self._session.type != "PS5" or control is None
+                    or not getattr(control, "seat_accepted", False)):
+                raise ValueError("Segundo assento ainda não foi aceito")
         msg = FeedbackPacket(
             feedback_type,
             sequence=sequence,
@@ -348,8 +353,17 @@ class RPStream:
 
     def send_controller_connection(self, seat, connected):
         """Anúncio explícito para sessões multiplayer PS5."""
+        if isinstance(self._protocol, RPStream.Protocol):
+            return self._protocol.on_loop(self._send_controller_connection, seat, connected)
+        return self._send_controller_connection(seat, connected)
+
+    def _send_controller_connection(self, seat, connected):
         if self._session.type != "PS5" or seat not in (0, 1):
             raise ValueError("Anúncio disponível apenas para PS5 e assentos 0/1")
+        if seat == 1 and connected:
+            control = getattr(self._session, "ps4_control", None)
+            if control is None or not getattr(control, "seat_accepted", False):
+                raise ValueError("Segundo assento ainda não foi aceito")
         from remoteplay.couch import DS4, controller_connection, titular_connection
         if seat == 0:
             if not connected:
