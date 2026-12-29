@@ -7,7 +7,7 @@ Não aplicada em nenhum banco real. Precisa do OK do dono.
 - `streamers`: `user_id`, `linked_at`, `linked_via`, `owner_authorized`; um usuário tem no máximo um cadastro não arquivado.
 - `streamer_invites`: convites (só o HMAC da parte secreta do código).
 - Preenche os vínculos atuais com a regra antiga de recebedor.
-- Termos do streamer (`streamer_terms`, versão `1.0`) no mesmo mecanismo dos termos do proprietário.
+- Termos do streamer (`streamer_terms`, versão `1.1`) no mesmo mecanismo dos termos do proprietário.
 
 ## Antes de aplicar
 
@@ -17,5 +17,4 @@ Não aplicada em nenhum banco real. Precisa do OK do dono.
 
 ## Voltar atrás
 
-Publicar o código anterior basta: as colunas e a tabela novas são ignoradas por ele. Não apague `policy_acceptances`
-já registradas.
+Publicar o código anterior não desfaz a migração. Ele ignora as colunas e a tabela novas, e o gatilho continua desfazendo o vínculo quando o e-mail muda, mas ele não exige vínculo, termos nem bloqueia o Pix de cadastro desvinculado. Cadastros criados pelo código anterior nesse intervalo ficam sem vínculo: ao publicar o novo de novo, rode a conferência outra vez. Não apague `policy_acceptances` já registradas.

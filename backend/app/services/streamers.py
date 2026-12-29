@@ -275,7 +275,8 @@ def check_coupon_reactivation(conn, coupon: dict, stripe_token=None) -> None:
 
 
 def public(row: dict) -> dict:
-    return {k: v for k, v in row.items() if k != 'destination_enc'}
+    out = {k: v for k, v in row.items() if k not in ('destination_enc', 'payout_blocked_at')}
+    return {**out, 'payout_blocked': row.get('payout_blocked_at') is not None}
 
 
 def create(conn, data: dict, pix: tuple[str, str] | None, by_user, *, include_owner_match: bool = True) -> dict:
@@ -316,6 +317,8 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
         changed.update(email_sent_at=None, email_sent_by=None)
     if pix or clear_pix:
         changed.update(_pix_columns(*(pix or (None, None))))
+    if pix:
+        changed['payout_blocked_at'] = None      # chave cadastrada de novo: o Pix manual volta a sair
     prospective = {**before, **changed}
     activates_commission = ('commission_bps' in changed and changed['commission_bps'] > before['commission_bps'])
     changes_recipient = any(k in changed for k in ('status', 'email', 'destination_enc'))
@@ -341,6 +344,8 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
                                          'Desvincule um deles antes de reativar.')
     if email_changed:
         streamer_link.unlink(conn, before, 'E-mail do cadastro alterado')
+        if pix:
+            conn.execute('update streamers set payout_blocked_at=null where id=%s', (before['id'],))
     status = changed.get('status')
     action = ('streamer.paused' if status == 'paused' else 'streamer.resumed' if status == 'active'
               else 'streamer.updated')
@@ -510,6 +515,9 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: st
         return {'ok': True, 'idempotent': True, 'payout': existing}
     if not streamer['destination_enc']:
         raise conflict('no_destination', 'Cadastre a chave Pix do streamer antes de registrar o repasse.')
+    if streamer['payout_blocked_at']:
+        raise conflict('unlinked_blocked', 'O vínculo deste cadastro foi desfeito. Vincule uma conta ou cadastre a '
+                                           'chave Pix de novo antes de registrar o repasse.')
     test_column = owner_payouts.TEST_ONLY_SETTLEMENT if owner_payouts.test_allowed(streamer['id']) else 'false'
     rows = all_(conn, f'''select st.id, st.amount_cents, {test_column} is_test from streamer_commissions st
         join game_sessions s on s.id=st.session_id

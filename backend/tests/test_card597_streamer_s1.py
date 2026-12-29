@@ -1,5 +1,6 @@
 """Card 597 (S1): vínculo do streamer por convite, recebedor único, termos e autorização de proprietário."""
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -205,7 +206,7 @@ def test_termos_obrigatorios_antes_do_cadastro_de_recebimento(admin):
     with tx() as conn:
         assert streamer_link.terms_pending(conn, user['id'])
     access = api.get('/streamer/access').json()
-    assert access['terms']['version'] == '1.0' and not access['terms']['accepted_at']
+    assert access['terms']['version'] == '1.1' and not access['terms']['accepted_at']
     body = access['terms']['body']
     assert '24 horas' in body and '{' not in body          # gateway padrão: repasse por Pix
     partial = api.post('/streamer/terms/accept', json={'policy_version_id': access['terms']['id'], 'accepted_sections': [0],
@@ -215,7 +216,7 @@ def test_termos_obrigatorios_antes_do_cadastro_de_recebimento(admin):
     assert _accept(api).status_code == 200               # repetir não duplica
     with tx() as conn:
         rows = all_(conn, "select * from policy_acceptances where context='streamer_enrollment' and user_id=%s", (user['id'],))
-        assert len(rows) == 1 and rows[0]['ip'] and rows[0]['details']['version'] == '1.0'
+        assert len(rows) == 1 and rows[0]['ip'] and rows[0]['details']['version'] == '1.1'
         assert not streamer_link.terms_pending(conn, user['id'])
     assert api.get('/streamer/access').json()['terms']['accepted_at']
 
@@ -326,3 +327,52 @@ def test_relatorio_de_conferencia_e_somente_leitura(world):
         conn.execute('set transaction read only')
         row = conn.execute(query).fetchone()
     assert row[0] == 'Relatorio' and row[6] == 'VINCULA'
+
+
+# ------------------------------------------------------------------ correções da revisão (pareceres A e B)
+def test_email_trocado_por_fora_desfaz_o_vinculo(admin):
+    """A API anterior não conhece o vínculo: o gatilho da migração o desfaz mesmo assim."""
+    streamer, _, _ = _linked(admin, 'gatilho')
+    with tx() as conn:
+        conn.execute('update streamers set email=%s where id=%s', ('GATILHO@canal.com', streamer['id']))
+    assert _row(streamer)['user_id'] is not None                       # só mudou a caixa
+    with tx() as conn:
+        conn.execute('update streamers set email=%s where id=%s', ('novo@canal.com', streamer['id']))
+    row = _row(streamer)
+    assert row['user_id'] is None and row['linked_at'] is None and row['payout_blocked_at']
+
+
+def test_desvinculado_nao_recebe_pix_ate_novo_vinculo_ou_nova_chave(admin):
+    streamer, _, _ = _linked(admin, 'pixbloq')
+    url = f"/admin/streamers/{streamer['id']}"
+    assert admin.post(f'{url}/unlink', json={'reason': 'Conta errada'}).status_code == 200
+    assert admin.get(url).json()['payout_blocked'] is True
+    body = {'expected_amount_cents': 100, 'paid_on': '2026-12-02', 'idempotency_key': 'desvinculado-1'}
+    assert admin.post(f'{url}/payouts', json=body).json()['code'] == 'unlinked_blocked'
+    assert admin.patch(url, json=PIX).status_code == 200
+    assert admin.get(url).json()['payout_blocked'] is False
+    assert admin.post(f'{url}/payouts', json=body).json()['code'] == 'nothing_to_pay'
+
+
+def test_proprietario_de_console_tambem_aceita_os_termos_de_streamer(admin, world):
+    _, user, _ = _linked(admin, 'donoduplo')
+    with tx() as conn:
+        conn.execute('update consoles set owner_user_id=%s where id=%s', (user['id'], world['console']['id']))
+        assert streamer_link.terms_pending(conn, user['id'])
+
+
+def test_quem_ja_e_proprietario_nao_recebe_convite_para_alugar(admin):
+    owner = make_user('ja_dono', roles=('client', 'owner'))
+    streamer = _streamer(admin, 'Ja Dono', 'jadono@canal.com', owner_user_id=str(owner['id']), owner_authorized=True)
+    assert admin.post('/admin/coupons', json={'code': 'DONO10', 'discount_type': 'percent', 'discount_value': 10,
+                                              'streamer_id': streamer['id'], 'per_user_limit': 5}).status_code == 201
+    assert admin.post(f"/admin/streamers/{streamer['id']}/email").status_code == 200
+    text = _mail('jadono@canal.com')
+    assert 'Tenho vontade de alugar' not in text and 'termos serão pedidos' not in text
+
+
+def test_conta_sem_senha_e_avisada_para_criar_uma(admin):
+    _, user, api = _linked(admin, 'soGoogle')
+    with tx() as conn:
+        conn.execute('update users set password_hash=null where id=%s', (user['id'],))
+    assert _accept(api).json()['code'] == 'password_not_set'

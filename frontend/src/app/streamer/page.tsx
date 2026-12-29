@@ -12,7 +12,7 @@ import { useApi } from '@/lib/hooks';
 import { isStaff, useAuth } from '@/lib/auth';
 
 type Terms = { id: string; version: string; title: string; body: string; text_hash: string; accepted_at: string | null };
-type Access = { linked: false } | { linked: true; name: string; owner_authorized: boolean; is_owner: boolean; terms: Terms };
+type Access = { linked: false } | { linked: true; status: string; name: string; owner_authorized: boolean; is_owner: boolean; terms: Terms };
 
 const failure = (error: unknown) => (error instanceof ApiError ? error.message : 'Não foi possível concluir. Tente de novo.');
 
@@ -78,6 +78,7 @@ function TermsForm({ terms, onDone }: { terms: Terms; onDone: () => void }) {
           onChange={(v) => setAccepted((current) => current.map((x, k) => (k === i ? v : x)))} />
       </li>)}
     </ol>
+    {me?.has_password === false && <Alert inline kind="warn"><span>Sua conta entra com o Google e ainda não tem senha. <Link className="link-purple" href="/perfil">Crie uma senha no perfil</Link> e volte para aceitar.</span></Alert>}
     {needsAdult && <Switch checked={adult} onChange={setAdult} label="Declaro ter 18 anos ou mais." />}
     <PasswordField label="Senha da conta" value={password} onChange={setPassword} autoComplete="current-password" />
     {error && <Alert inline kind="error">{error}</Alert>}
@@ -99,10 +100,19 @@ function StreamerAccess() {
   const data = state.data;
   const reload = () => { void state.reload(); };
   if (!data.linked) return <RedeemForm onDone={reload} />;
+  // Parceria arquivada: a pessoa pode ter recebido um código de um cadastro novo.
+  if (data.status === 'archived') {
+    return <>
+      <Alert inline kind="warn">A parceria do cadastro {data.name} foi encerrada. Se você recebeu um código novo, digite abaixo.</Alert>
+      <RedeemForm onDone={reload} />
+      {!data.terms.accepted_at && <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} />}
+    </>;
+  }
   if (!data.terms.accepted_at) return <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} />;
   return <section className="card stack">
     <h2>Conta vinculada</h2>
     <p>Sua conta está vinculada ao cadastro de streamer <strong>{data.name}</strong> e os termos foram aceitos.</p>
+    <p className="small muted">Para receber por Pix, informe a sua chave ao suporte: ela é registrada no seu cadastro.</p>
     <div className="row">
       <Link className="btn primary" href="/recebimentos">Configurações de recebimento</Link>
       {data.owner_authorized && <Link className="btn" href="/proprietario">{data.is_owner ? 'Portal do proprietário' : 'Cadastro de proprietário'}</Link>}

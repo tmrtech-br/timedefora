@@ -259,6 +259,8 @@ def _minimize(conn, u: dict, did):
     stripe_accounts.forget(conn, uid)   # card 597
     for row in all_(conn, 'select id, name, user_id from streamers where user_id=%s for no key update', (uid,)):
         streamer_link.unlink(conn, row, 'Conta excluída')
+    # O convite guarda o e-mail de quem o recebeu.
+    conn.execute('delete from streamer_invites where used_by=%s or lower(email)=lower(%s)', (uid, u['email']))
     conn.execute('update role_assignments set revoked_at=%s,revoked_by=%s where user_id=%s and revoked_at is null', (now, uid, uid))
     conn.execute("update user_permissions set overrides='{}'::jsonb,profile_id=null,version=version+1 where user_id=%s", (uid,))
     conn.execute('delete from dev_mailbox where lower(btrim(to_address))=%s', (deletion_email.normalize(u['email']),))

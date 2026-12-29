@@ -30,7 +30,7 @@ def summary(conn, include_owners: bool = True) -> dict:
         select count(distinct st.streamer_id) n, coalesce(sum(st.amount_cents), 0) cents, min(s.ended_at) oldest
         from streamer_commissions st join game_sessions s on s.id=st.session_id
         join streamers sm on sm.id=st.streamer_id
-        where sm.destination_enc is not null and {streamers._AVAILABLE}''', {'cutoff': cutoff})
+        where sm.destination_enc is not null and sm.payout_blocked_at is null and {streamers._AVAILABLE}''', {'cutoff': cutoff})
     oldest = min((row['oldest'] for row in (owners, creators) if row['oldest']), default=None)
     level = None if oldest is None else 'urgent' if oldest <= now - URGENT_AFTER else 'due'
     minutes_left = None if oldest is None else int((oldest + DEADLINE - now).total_seconds() // 60)
