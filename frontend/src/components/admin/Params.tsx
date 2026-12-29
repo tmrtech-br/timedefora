@@ -12,7 +12,7 @@ import { useSeesMoney } from '@/lib/useSeesMoney';
 import { useAction } from './common';
 import { BusyButton } from '@/components/busy/Busy';
 
-type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[]; psapp_unlinked_ps5?: number; psapp_unlinked_reservations?: number; supplier_readiness?: { ready: boolean; missing: string[] } };
+type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[]; psapp_unlinked_ps5?: number; psapp_unlinked_reservations?: number; supplier_readiness?: { ready: boolean; missing: string[] }; stripe?: { configured: boolean; test_users: number } };
 type Platform = { code: string; name: string; family: string };
 
 /** Parâmetros liga/desliga: cada um é aplicado no servidor (a interface apenas esconde o que estiver desligado). */
@@ -126,6 +126,9 @@ const NUMBERS: { key: string; title: string; unit: string; min: number; max: num
   { key: 'owner_share_bps', title: 'Parcela do proprietário (3000 = 30%)', unit: 'pontos-base', min: 0, max: 10000 },
 ];
 
+// Card 597: escolha única no servidor; marcar um desmarca o outro.
+const GATEWAYS: [string, string][] = [['mercadopago', 'Mercado Pago'], ['stripe', 'Stripe (somente teste)']];
+
 // Card 503 (A2): sem o Financeiro a API não envia estes valores e a tela não os mostra.
 const MONEY_KEYS = ['booking_rate_cents_per_minute', 'owner_share_bps'];
 
@@ -197,7 +200,7 @@ export default function Params() {
   const consoleCount = (code: string) => (consoles || []).filter((c) => c.platform_code === code).length;
 
   function ask(key: string, value: unknown, label: string) {
-    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled' || key === 'payments_live' || key === 'checkout_connection_consent_enabled' || key === 'checkout_connection_policy_version') && !isSuper) return;
+    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled' || key === 'payment_gateway' || key === 'payments_live' || key === 'checkout_connection_consent_enabled' || key === 'checkout_connection_policy_version') && !isSuper) return;
     setConfirmError(null);
     setReason('');
     setPending({ key, value, label });
@@ -289,20 +292,35 @@ export default function Params() {
           </button>);
         const spectatorCount = textOk('Modo Espectador', ...SPECTATOR_FIELDS.flatMap((field) => [field.title, field.desc]), ...(consoles ?? []).filter((c) => c.platform_code === 'PS5').map((c) => c.name || c.code))
           && (state === 'all' || SPECTATOR_FIELDS.some((field) => typeof v[field.key] === 'boolean' && stateOk(v[field.key] === true))) ? SPECTATOR_FIELDS.length : 0;
-        const showPaymentAccount = isAdmin && kind === 'all' && state === 'all' && textOk('Conta de pagamentos e recebimentos', 'Mercado Pago', 'Pix', 'webhook');
+        const showPaymentAccount = isAdmin && kind === 'all' && state === 'all' && textOk('Pagamentos e recebimentos', 'Provedor de pagamento', 'Mercado Pago', 'Stripe', 'Pix', 'webhook');
         const nothing = !showPaymentAccount && !show('spectator', spectatorCount) && !show('platforms', families.length) && !show('features', toggles.length) && !show('power', power.length) && !show('rules', numbers.length)
           && !show('games', gameToggles.length) && !show('advanced', advanced.length);
         return <div className="parameter-cards">
-      {showPaymentAccount && <section className="card stack" aria-label="Conta de pagamentos e recebimentos" style={{ minWidth: 0 }}>
-        {head('paymentAccount', 'Conta de pagamentos e recebimentos', 8)}
-        {!isClosed('paymentAccount') && (
+      {showPaymentAccount && <section className="card stack" aria-label="Pagamentos e recebimentos" style={{ minWidth: 0 }}>
+        {head('paymentAccount', 'Pagamentos e recebimentos', 9)}
+        {!isClosed('paymentAccount') && (<>
+          <fieldset className="param param-advanced" disabled={busy || !isSuper}>
+            <div><h3>Provedor de pagamento<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
+              <p>Gateway do Pix. Ativar um desativa o outro. O Stripe só funciona em teste, para os usuários da lista de teste do servidor, com os pagamentos reais desligados.</p>
+              <p className="small dim">Stripe: {s.data!.stripe?.configured ? `configurado em teste · ${s.data!.stripe.test_users} usuário(s) na lista` : 'não configurado no servidor'}</p></div>
+            <div className="param-ctrl">
+              {GATEWAYS.map(([id, label]) => {
+                const on = String(v.payment_gateway ?? 'mercadopago') === id;
+                return (
+                  <label key={id} className="row">
+                    <input type="radio" name="payment_gateway" checked={on}
+                      onChange={() => ask('payment_gateway', id, `Provedor de pagamento: ${label}`)} /> {label}
+                  </label>);
+              })}
+            </div>
+          </fieldset>
           <PaymentAccountSection
             data={paymentAccount.data}
             error={paymentAccount.error}
             me={me}
             onRefresh={paymentAccount.refresh}
           />
-        )}
+        </>)}
       </section>}
 
           {nothing && <section className="card"><p className="muted" style={{ margin: 0 }}>Nenhum parâmetro encontrado com esses filtros.</p></section>}

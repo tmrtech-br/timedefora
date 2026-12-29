@@ -36,7 +36,7 @@ from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog, diagnostics
 from ..services import catalog as catalog_service
-from ..services import payment_config, auth as auth_service
+from ..services import payment_config, stripe_provider, auth as auth_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -3639,7 +3639,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
                      'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
-                     'psapp_link_enabled', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
+                     'psapp_link_enabled', 'payment_gateway', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
                      'spectator_requires_screen_guard', 'checkout_connection_consent_enabled', 'checkout_connection_policy_version'}
 
 
@@ -3803,7 +3803,9 @@ def get_all_settings(p: Principal = Depends(ADMIN)):
             'defaults': {k: v for k, v in DEFAULTS.items() if k not in hidden}, 'critical': sorted(CRITICAL_SETTINGS),
             'spectator': spectator, 'psapp_unlinked_ps5': unlinked,
             'psapp_unlinked_reservations': doomed,
-            'supplier_readiness': legal.supplier_readiness(current)}
+            'supplier_readiness': legal.supplier_readiness(current),
+            # Card 597: só o estado; a chave e os segredos nunca saem do servidor.
+            'stripe': {'configured': stripe_provider.configured(), 'test_users': len(settings.stripe_test_user_ids)}}
 
 
 class SettingIn(BaseModel):
@@ -3851,6 +3853,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             raise unprocessable('validation_error', f'Informe um número inteiro de 1 a {maximum}.')
     if key == 'booking_rate_cents_per_minute' and (type(body.value) is not int or not 0 <= body.value <= 49000):
         raise unprocessable('validation_error', 'Informe de 0 a 49000 centavos por minuto.')
+    if key == 'payment_gateway' and body.value not in ('mercadopago', 'stripe'):
+        raise unprocessable('validation_error', 'Provedor de pagamento: mercadopago ou stripe.')
     if key == 'payout_provider':
         from ..services.owner_payouts import PROVIDERS
         if body.value not in PROVIDERS:
@@ -3915,8 +3919,18 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         from ..services import owner_terms
         owner_terms.lock(conn, exclusive=True)
+        if key == 'payment_gateway':
+            maintenance.lock(conn)   # serializa com o checkout e com a ativação dos pagamentos reais
+            if body.value == 'stripe':
+                if get_settings(conn).get('payments_live') is True:
+                    raise conflict('payments_live_enabled', 'Desligue os pagamentos reais: o Stripe funciona só em teste.')
+                if not stripe_provider.configured():
+                    raise conflict('stripe_not_configured',
+                                   'Configure no servidor a chave de teste e o segredo do webhook do Stripe.')
         if key == 'payments_live':
             maintenance.lock(conn)
+            if body.value is True and get_settings(conn).get('payment_gateway') == 'stripe':
+                raise conflict('gateway_stripe_test_only', 'Selecione o Mercado Pago: o Stripe funciona só em teste.')
             if body.value is True:
                 try:
                     mp_config = payment_config.get_effective_mp_config(conn)

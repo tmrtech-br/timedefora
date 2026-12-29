@@ -78,6 +78,8 @@ BODY_LIMIT_EXCEPTIONS: tuple[BodyLimitRule, ...] = (
     # contando a cota de rejeição do webhook. Mantido fora do middleware para não mudar esse contrato.
     _rule('POST', r'^/webhooks/mercadopago$', None,
           'Webhook do Mercado Pago: a própria rota aplica o teto de 64 KiB em streaming.'),
+    _rule('POST', r'^/webhooks/stripe$', None,
+          'Webhook do Stripe: a própria rota aplica o teto de 64 KiB em streaming.'),
 )
 
 

@@ -32,7 +32,7 @@ const AUDIT_ACTIONS: Record<string, string> = {
   'owner.payout_destinations_viewed': 'Dados de recebimento consultados', 'owner.payout_paid': 'Repasse pago', 'owner.psn_account_deleted': 'Conta PSN do proprietário excluída',
   'owner.settlement_changed': 'Apuração alterada', 'owner.settlement_paid_refund_after': 'Reembolso após repasse pago', 'owner.settlement_rejected': 'Apuração rejeitada',
   'owner.settlement_released': 'Apuração liberada', 'owner.terms_reaccepted': 'Termos do proprietário aceitos de novo', 'package.deleted': 'Pacote de preço excluído',
-  'payment.amount_mismatch': 'Valor do pagamento divergente', 'payment.credentials_updated': 'Credenciais de pagamento trocadas', 'payment.duplicate_approved': 'Pagamento aprovado em duplicidade',
+  'payment.amount_mismatch': 'Valor do pagamento divergente', 'payment.credentials_updated': 'Credenciais de pagamento trocadas', 'payment.duplicate_approved': 'Pagamento aprovado em duplicidade', 'payment.stripe_divergence': 'Divergência na conciliação do Stripe',
   'payment.multiple_provider_approvals': 'Várias aprovações no provedor', 'payment.profile_resolution_required': 'Pagamento aguardando ajuste de perfil',
   'payment.reconciliation_review': 'Pagamento em conferência', 'payment.reversed_active_session': 'Pagamento estornado com sessão ativa', 'payment.test_approval_blocked': 'Aprovação de teste bloqueada',
   'payment_lab.created': 'Simulação de pagamento criada', 'permission_profile.changed': 'Perfil de permissão alterado', 'permission_profile.deleted': 'Perfil de permissão excluído',
