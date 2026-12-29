@@ -256,6 +256,8 @@ class Window(QMainWindow):
         self.source_info = label('Escolha um arquivo .tdfbackup.', 'muted')
         box.addWidget(self.source_info)
         self.restore_password = self.password_field(box, 'Senha usada ao criar o backup')
+        self.windows_password = self.password_field(box, 'Senha da conta Windows atual (opcional para início automático)')
+        box.addWidget(label('Use a senha da conta, não o PIN. Deixe em branco para restaurar sem registrar a tarefa.', 'muted'))
         box.addWidget(label('O arquivo é conferido antes de qualquer gravação, e você confirma '
                             'antes de substituir algo.', 'muted'))
         box.addWidget(label(f'Atenção: {NOT_INCLUDED}', 'error'))
@@ -430,6 +432,7 @@ class Window(QMainWindow):
         if len(password) < 12:
             return self.fail('Informe a senha do backup.')
         settings = Settings(Path(source), Path(root), password, 'restore', scope=self.restore_scope.value)
+        settings.windows_password = self.windows_password.text()
         installer = Installer(settings)
         self.status.setText('Conferindo o backup…')
         self.set_busy(True)
@@ -474,6 +477,7 @@ class Window(QMainWindow):
             installer.s.overwrite_newer_secrets = self.ask('Sobrescrever segredos existentes?', overwrite_msg)
         installer.s.confirmed = True
         self.restore_password.clear()
+        self.windows_password.clear()
         self.begin('Restauração', installer)
 
     def ask(self, title, text):
@@ -482,6 +486,7 @@ class Window(QMainWindow):
 
     def begin(self, kind, installer):
         self.kind, self.installer = kind, installer
+        self.startup_retry_required = False
         self.runner = Runner(installer.steps())
         self.stages.clear()
         self.log.clear()
@@ -493,6 +498,15 @@ class Window(QMainWindow):
     def start(self):
         if self.busy() or self.runner is None:
             return
+        if (self.startup_retry_required and self.runner.completed < len(self.runner.steps)
+                and self.runner.steps[self.runner.completed][1].__name__ in ('startup', 'require_startup_credential')
+                and not self.installer.s.windows_password):
+            if not self.windows_password.text():
+                self.status.setText('Informe novamente a senha Windows em Restaurar backup e tente a etapa de novo.')
+                return
+            self.installer.s.windows_password = self.windows_password.text()
+            self.windows_password.clear()
+        self.startup_retry_required = False
         self.status.setText('')
         self.retry.setVisible(False)
         self.panel_link.setVisible(False)
@@ -526,6 +540,7 @@ class Window(QMainWindow):
     def finished(self, success):
         self.operation.wait()
         self.set_busy(False)
+        self.startup_retry_required = not success
         settings = self.installer.s
         self.bar.setRange(0, len(self.runner.steps))
         self.bar.setValue(self.runner.completed)
@@ -557,6 +572,7 @@ class Window(QMainWindow):
             self.measure_task.wait()
         if self.installer:
             self.installer.s.password = ''
+            self.installer.s.windows_password = ''
         event.accept()
 
 

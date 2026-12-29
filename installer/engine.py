@@ -132,6 +132,7 @@ class Settings:
     allow_elevation: bool = True    # False no painel: não faz auto-elevação (UAC)
     start_services: bool = True     # False no painel sem confirmação explícita
     check_api: bool = True          # False no painel sem confirmação explícita ou em testes
+    windows_password: str = field(default='', repr=False)
 
     @property
     def tdf(self):
@@ -184,6 +185,7 @@ class Installer:
         self.newer_files = []
         self.newer_secrets = []
         self.chiaki_status = None
+        self.skip_startup = False
 
     def _no_orca(self):
         fn = self.hooks.no_orca if self.hooks.no_orca is not None else no_orca
@@ -826,10 +828,54 @@ class Installer:
             command(['powercfg', '/change', option, '0'])
 
     def startup(self):
-        # Equivalente ao Configurar-Inicio-Automatico.ps1, sem Read-Host e sem substituir segredos.
+        if self.skip_startup or not self.s.allow_elevation:
+            self.warn('Início automático não registrado; configure a tarefa manualmente com autorização.')
+            return
+        if not self.s.windows_password:
+            raise StageError('Informe a senha da conta Windows para registrar o início automático.')
+        self.require_startup_credential()
         script = Path(__file__).with_name('register-startup.ps1')
-        command(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                 '-File', script, '-TdfDirectory', self.s.tdf])
+        payload = base64.b64encode(self.s.windows_password.encode('utf-8')) + b'\n'
+        try:
+            result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy',
+                                     'Bypass', '-File', str(script), '-TdfDirectory', str(self.s.tdf)],
+                                    input=payload, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            raise StageError('Não foi possível registrar a tarefa. Confira permissões e tente novamente.') from None
+        finally:
+            self.s.windows_password = ''
+        if result.returncode == 10:
+            self.warn('Tarefa de início já existente preservada; confira seus gatilhos, usuário e ação.')
+        elif result.returncode:
+            raise StageError('Não foi possível registrar a tarefa. Confira permissões e o direito de logon em lote.')
+
+    def require_startup_credential(self):
+        if not self.s.allow_elevation:
+            self.skip_startup = True
+            self.warn('Início automático não será registrado: informe uma senha Windows utilizável no aplicativo ou configure a tarefa manualmente.')
+            return
+        self.skip_startup = False
+        if not system.is_elevated():
+            self.s.windows_password = ''
+            raise StageError('Abra o aplicativo como administrador antes de restaurar para registrar a tarefa de boot.')
+        if not self.s.windows_password:
+            self.skip_startup = True
+            self.warn('Conta sem senha Windows informada: início automático não registrado; configure-o manualmente.')
+            return
+        try:
+            code = system.validate_windows_password(self.s.windows_password)
+        except OSError:
+            code = -1
+        if code:
+            self.s.windows_password = ''
+            if code == 1326:
+                raise StageError('Senha da conta Windows incorreta. Informe a senha da conta, não o PIN.')
+            if code == 1385:
+                raise StageError('A conta Windows não tem direito de logon em lote; ajuste a política antes de restaurar.')
+            if code in (1327, 1331):
+                raise StageError('Conta Windows indisponível ou sem senha utilizável para logon em lote.')
+            raise StageError('Não foi possível validar a conta Windows e o direito de logon em lote.')
 
     def start(self):
         if not self.s.start_services:
@@ -1006,7 +1052,8 @@ class Installer:
     def steps(self):
         if self.s.mode == 'save':
             return [('Conferir pastas e modo', self.preflight), ('Salvar e conferir integridade', self.save)]
-        plan_steps = [('Conferir backup e senha', self.preflight), ('Restaurar arquivos', self.restore),
+        plan_steps = [('Conferir credencial de início', self.require_startup_credential),
+                      ('Conferir backup e senha', self.preflight), ('Restaurar arquivos', self.restore),
                       ('Recriar segredos para este usuário', self.secrets), ('Ajustar caminhos', self.paths),
                       ('Instalar ferramentas', self.tools), ('Preparar código do Time de Fora', self.clone),
                       ('Restaurar configuração do agente', self.repo_files),
