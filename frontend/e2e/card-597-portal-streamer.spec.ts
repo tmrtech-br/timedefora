@@ -158,7 +158,9 @@ const OWNER_REPORT = {
 
 async function maybeShot(page: Page, name: string) {
   const target = capturePath(name);
-  if (target) await page.screenshot({ path: target, fullPage: true });
+  if (!target) return;
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: target, fullPage: true, animations: 'disabled' });
 }
 
 test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, paginação, bancário, suporte e 390px', async ({ page }) => {
@@ -470,7 +472,6 @@ test('Estados: vazio, erro com retry, 403 termos não aceitos e bloqueio para eq
     }
     if (api === '/api/streamer/summary') {
       if (failSummary) {
-        failSummary = false;
         await route.fulfill({ status: 500, json: { detail: 'Erro temporário' } });
         return true;
       }
@@ -500,6 +501,7 @@ test('Estados: vazio, erro com retry, 403 termos não aceitos e bloqueio para eq
   await expect(page.getByText(/Não foi possível carregar o resumo de cupons/)).toBeVisible();
   // B4: chips do herói não exibem R$ 0,00 falso quando o resumo falha.
   await expect(page.locator('.viz-hero-actions .viz-chip')).toHaveCount(0);
+  failSummary = false;
   await page.getByRole('button', { name: 'Tentar novamente' }).click();
   await expect(page.getByText('Nenhuma venda com cupom encontrada.')).toBeVisible();
   await expect(page.getByText('Nenhum repasse de cupons ainda.')).toBeVisible();
