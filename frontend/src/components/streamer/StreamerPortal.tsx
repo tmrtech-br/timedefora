@@ -6,7 +6,8 @@ import { Headphones, Landmark, LifeBuoy, Tag } from 'lucide-react';
 import StreamerDashboard from '@/components/streamer/StreamerDashboard';
 import { PayoutSetup } from '@/components/StripeOnboarding';
 import SupportPanel from '@/components/SupportPanel';
-import { portalMenuItems, type PortalTabId } from '@/lib/streamerPortal.mjs';
+import { portalMenuItems } from '@/lib/streamerPortal.mjs';
+import type { PortalTabId } from '@/lib/streamerPortalTypes';
 import type { LinkedStreamerAccess } from '@/lib/useStreamerAccess';
 import styles from './StreamerDashboard.module.css';
 

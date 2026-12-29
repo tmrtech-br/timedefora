@@ -34,13 +34,15 @@ import {
   pickDefaultOrigin,
   resolvePeriodDates,
   SALE_STATUS_META,
-  type OriginKey,
-  type PeriodPreset,
-  type SaleSituation,
-  type StreamerPayoutsPage,
-  type StreamerSalesPage,
-  type StreamerSummary,
 } from '@/lib/streamerPortal.mjs';
+import type {
+  OriginKey,
+  PeriodPreset,
+  SaleSituation,
+  StreamerPayoutsPage,
+  StreamerSalesPage,
+  StreamerSummary,
+} from '@/lib/streamerPortalTypes';
 import styles from './StreamerDashboard.module.css';
 
 const PERIOD_LABELS: Record<PeriodPreset, string> = {

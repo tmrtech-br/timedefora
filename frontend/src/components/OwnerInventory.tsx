@@ -14,7 +14,8 @@ import streamerStyles from '@/components/streamer/StreamerDashboard.module.css';
 import { PayoutSetup } from '@/components/StripeOnboarding';
 import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
-import { portalMenuItems, type PortalTabId } from '@/lib/streamerPortal.mjs';
+import { portalMenuItems } from '@/lib/streamerPortal.mjs';
+import type { PortalTabId } from '@/lib/streamerPortalTypes';
 import { type LinkedStreamerAccess } from '@/lib/useStreamerAccess';
 
 const MENU_ICONS: Record<PortalTabId, typeof BarChart3> = {
