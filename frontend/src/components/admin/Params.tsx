@@ -129,6 +129,8 @@ const NUMBERS: { key: string; title: string; unit: string; min: number; max: num
 // Card 597: escolha única no servidor; marcar um desmarca o outro.
 const GATEWAYS: [string, string][] = [['mercadopago', 'Mercado Pago'], ['stripe', 'Stripe (somente teste)']];
 
+const WEEKDAYS = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'];
+
 // Card 503 (A2): sem o Financeiro a API não envia estes valores e a tela não os mostra.
 const MONEY_KEYS = ['booking_rate_cents_per_minute', 'owner_share_bps'];
 
@@ -231,7 +233,7 @@ export default function Params() {
   const consoleCount = (code: string) => (consoles || []).filter((c) => c.platform_code === code).length;
 
   function ask(key: string, value: unknown, label: string) {
-    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled' || key === 'payment_gateway' || key === 'payments_live' || key === 'checkout_connection_consent_enabled' || key === 'checkout_connection_policy_version') && !isSuper) return;
+    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled' || key === 'payment_gateway' || key.startsWith('stripe_payout_') || key === 'payments_live' || key === 'checkout_connection_consent_enabled' || key === 'checkout_connection_policy_version') && !isSuper) return;
     setConfirmError(null);
     setReason('');
     setPending({ key, value, label });
@@ -345,6 +347,20 @@ export default function Params() {
               })}
             </div>
           </fieldset>
+          {v.payment_gateway === 'stripe' && <fieldset className="param param-advanced" disabled={busy || !isSuper}>
+            <div><h3>Repasse semanal no Stripe<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
+              <p>Dia e hora (horário de Brasília) em que o lote sai. Só vendas com mais de 7 dias; só o superadministrador altera.</p></div>
+            <div className="param-ctrl">
+              <label className="row">Dia <select className="input" style={{ minHeight: 44 }} value={Number(v.stripe_payout_weekday ?? 0)}
+                onChange={(e) => ask('stripe_payout_weekday', Number(e.target.value), `Dia do repasse: ${WEEKDAYS[Number(e.target.value)]}`)}>
+                {WEEKDAYS.map((day, i) => <option key={day} value={i}>{day}</option>)}
+              </select></label>
+              <label className="row">Hora <select className="input" style={{ minHeight: 44 }} value={Number(v.stripe_payout_hour ?? 10)}
+                onChange={(e) => ask('stripe_payout_hour', Number(e.target.value), `Hora do repasse: ${e.target.value}h`)}>
+                {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{h}h</option>)}
+              </select></label>
+            </div>
+          </fieldset>}
           {/* Card 597: o provedor em uso fica aberto; o outro, recolhido. */}
           <GatewayBlock title="Mercado Pago" active={v.payment_gateway !== 'stripe'}>
             <PaymentAccountSection

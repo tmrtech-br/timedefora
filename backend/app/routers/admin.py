@@ -36,7 +36,7 @@ from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog, diagnostics
 from ..services import catalog as catalog_service
-from ..services import payment_config, stripe_accounts, stripe_provider, stripe_splits, auth as auth_service
+from ..services import payment_config, stripe_accounts, stripe_payouts, stripe_provider, stripe_splits, auth as auth_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -3641,7 +3641,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
                      'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
-                     'psapp_link_enabled', 'payment_gateway', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
+                     'psapp_link_enabled', 'payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
                      'spectator_requires_screen_guard', 'checkout_connection_consent_enabled', 'checkout_connection_policy_version'}
 
 
@@ -3883,6 +3883,10 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             raise unprocessable('validation_error', f'Informe um número inteiro de 1 a {maximum}.')
     if key == 'booking_rate_cents_per_minute' and (type(body.value) is not int or not 0 <= body.value <= 49000):
         raise unprocessable('validation_error', 'Informe de 0 a 49000 centavos por minuto.')
+    if key in ('stripe_payout_weekday', 'stripe_payout_hour'):
+        maximum = 6 if key == 'stripe_payout_weekday' else 23
+        if type(body.value) is not int or not 0 <= body.value <= maximum:
+            raise unprocessable('validation_error', f'Informe um número inteiro de 0 a {maximum}.')
     if key == 'payment_gateway' and body.value not in ('mercadopago', 'stripe'):
         raise unprocessable('validation_error', 'Provedor de pagamento: mercadopago ou stripe.')
     if key == 'payout_provider':
@@ -4422,6 +4426,14 @@ def stripe_splits_list(p: Principal = Depends(ADMIN)):
     _require_money(p)
     with tx() as conn:
         return jsonable(stripe_splits.admin_listing(conn))
+
+
+@router.get('/stripe-batches')
+def stripe_batches_list(p: Principal = Depends(ADMIN)):
+    """Card 597 (pacote 4): últimos lotes semanais."""
+    _require_money(p)
+    with tx() as conn:
+        return jsonable(stripe_payouts.admin_listing(conn))
 
 
 class StripeTransferIn(BaseModel):

@@ -108,6 +108,32 @@ Preparação: migração `137_stripe_divisao.sql`.
 
 Falta (próximos pacotes): envio semanal automático (4) e reversão quando há estorno depois de transferido (5).
 
+## Pacote 4: repasse semanal automático
+
+Toda **segunda às 10h (America/Sao_Paulo)** o sistema envia o que já pode sair, com as mesmas regras do botão do
+pacote 3. Dia e hora ficam em Parâmetros > Pagamentos e recebimentos, só para o superadministrador, e só valem com o
+Stripe selecionado. Se o servidor estiver fora na hora marcada, o lote roda **uma vez ao voltar** e os
+superadministradores são avisados quando o atraso passa de 24 h. Ao ligar o Stripe pela primeira vez, o último
+horário já passado também roda uma vez.
+
+- Quem não está apto fica **retido** e entra no lote da semana seguinte.
+- Falha é repetida até 3 vezes, de 10 em 10 minutos. Antes de avisar, o sistema pergunta ao Stripe: só conta como
+  falha o que não saiu de fato.
+- No fim do lote cada pessoa recebe um resumo: quanto saiu, em quantas vendas e quanto ficou retido.
+- Transferência no Stripe que não bate com a nossa (ou repetida) é registrada como divergente: conta no teto da
+  venda, nunca é refeita e gera alerta.
+
+Preparação: migrações `137` e `138`, nesta ordem.
+
+| # | Fazer | Esperado |
+|---|---|---|
+| 1 | Parâmetros com Stripe: conferir "Repasse semanal no Stripe" | segunda, 10h; admin comum não altera |
+| 2 | Com venda de mais de 7 dias, marcar o dia de hoje e a hora atual | Em poucos minutos sai o lote; a tela de Repasses mostra "Último lote semanal" |
+| 3 | Conferir o e-mail de quem recebe | Resumo com o total enviado |
+| 4 | Voltar para segunda, 10h | Nada é reenviado |
+
+Falta: reversão quando há estorno depois de transferido (pacote 5).
+
 ## Segurança de quem recebe (decisão do dono: opção mais segura)
 
 - **Todo** link de cadastro (primeiro, refazer, conta nova, completar ou trocar banco) exige código de 8 dígitos
