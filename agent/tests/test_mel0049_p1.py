@@ -32,7 +32,7 @@ def test_packets_solo_and_guest_vectors():
 def test_shared_event_and_state_sequences():
     sent = []
     stream = SimpleNamespace(send_feedback=lambda *a, **kw: sent.append((a, kw)), control_trace=None)
-    session = SimpleNamespace(stream=stream, is_stopped=False, is_ready=True, type='PS5')
+    session = SimpleNamespace(stream=stream, is_stopped=False, is_ready=True, type='PS5', ps4_control=SimpleNamespace(seat_accepted=True))
     c = Controller(session)
     assert c._button(FeedbackEvent.Type.CROSS, 'press')
     assert c.send_seat_event(1, FeedbackEvent.Type.CIRCLE, True)
@@ -159,4 +159,126 @@ def test_full_seat_reply_queue_does_not_stop_parser():
         await control._consume()
         assert control.identifier == b'A' * 24
         assert control.couch_replies.get_nowait() == 'existing'
+    asyncio.run(run())
+
+
+def test_stream_guest_forwarding_and_connection():
+    from pyremoteplay.stream import RPStream
+    sent = []
+    stream = object.__new__(RPStream)
+    stream._session = SimpleNamespace(type='PS5', ps4_control=SimpleNamespace(seat_accepted=True))
+    stream._protocol = None
+    stream._cipher = None
+    stream._stop_event = __import__('threading').Event()
+    stream.send = sent.append
+    stream.send_feedback(FeedbackHeader.Type.STATE, 3, state=ControllerState(), seat=1)
+    assert sent[0][12] == 0xa1
+    messages = []
+    stream.send_data = lambda *args, **kwargs: messages.append((args, kwargs))
+    stream.send_controller_connection(1, True)
+    assert messages == [((bytes.fromhex('0815b20106080110011802'), 1, 1), {'proto': True})]
+    with pytest.raises(ValueError):
+        stream.send_controller_connection(0, False)
+    stream._session.type = 'PS4'
+    with pytest.raises(ValueError):
+        stream.send_controller_connection(1, True)
+
+
+def test_guest_failed_press_not_replayed_by_primary():
+    sent = []
+    fail = [True]
+    def send(*args, **kwargs):
+        if fail[0]:
+            fail[0] = False
+            raise OSError('transport failed')
+        sent.append((args, kwargs))
+    stream = SimpleNamespace(send_feedback=send, control_trace=None)
+    session = SimpleNamespace(stream=stream, is_stopped=False, is_ready=True, type='PS5', ps4_control=SimpleNamespace(seat_accepted=True))
+    c = Controller(session)
+    with pytest.raises(OSError):
+        c.send_seat_event(1, FeedbackEvent.Type.SQUARE, True)
+    c._button(FeedbackEvent.Type.CROSS, 'release')
+    assert b'\x81\x8a\xff' not in sent[-1][1]['data']
+    c.disconnect()
+
+
+def test_seat_acceptance_requires_pending_join_and_success():
+    class Channel:
+        closed = False
+        transport = object()
+        _pending = {}
+        async def send_ctrl(self, data):
+            pass
+    async def run():
+        control = object.__new__(Ps4Control)
+        control.platform = 'PS5'
+        control.channel = Channel()
+        control.cipher = SimpleNamespace(encrypt=lambda value: value, decrypt=lambda value: value)
+        control.enable_couch()
+        control.frame = couch.frame(couch.JOIN_PS5_REPLY, b'\x01\x00')
+        await control._consume()
+        assert not control.seat_accepted
+        await control.send_couch(*couch.user_join(1, bytes(8)))
+        control.frame = couch.frame(couch.JOIN_PS5_REPLY, b'\x01\x04')
+        await control._consume()
+        assert not control.seat_accepted
+        await control.send_couch(*couch.user_join(1, bytes(8)))
+        control.frame = couch.frame(couch.JOIN_PS5_REPLY, b'\x01\x00')
+        await control._consume()
+        assert control.seat_accepted
+        control.frame = couch.frame(couch.DROPPED, b'\x01')
+        await control._consume()
+        assert not control.seat_accepted
+    asyncio.run(run())
+
+
+def test_guest_controls_and_connection_reject_without_acceptance():
+    from pyremoteplay.stream import RPStream
+    from pyremoteplay.errors import RemotePlayError
+    session = SimpleNamespace(stream=SimpleNamespace(), is_stopped=False, is_ready=True, type='PS5')
+    controller = Controller(session)
+    with pytest.raises(RemotePlayError):
+        controller.send_seat_state(1, ControllerState())
+    with pytest.raises(RemotePlayError):
+        controller.send_seat_event(1, FeedbackEvent.Type.CROSS, True)
+    stream = object.__new__(RPStream)
+    stream._session = session
+    stream._protocol = None
+    with pytest.raises(ValueError):
+        stream.send_controller_connection(1, True)
+    controller.disconnect()
+
+
+def test_stream_rechecks_seat_at_send_and_clears_stale_history():
+    from pyremoteplay.stream import RPStream
+    stream = object.__new__(RPStream)
+    seat = SimpleNamespace(seat_accepted=False)
+    stream._session = SimpleNamespace(type='PS5', ps4_control=seat)
+    stream._stop_event = __import__('threading').Event()
+    with pytest.raises(ValueError):
+        stream._send_feedback(FeedbackHeader.Type.STATE, 0, b'', ControllerState(), seat=1)
+    sent = []
+    fake = SimpleNamespace(send_feedback=lambda *a, **kw: sent.append((a, kw)), control_trace=None)
+    session = SimpleNamespace(stream=fake, is_stopped=False, is_ready=True, type='PS5', ps4_control=seat)
+    c = Controller(session)
+    seat.seat_accepted = True
+    c.send_seat_event(1, FeedbackEvent.Type.SQUARE, True)
+    seat.seat_accepted = False
+    c._button(FeedbackEvent.Type.CROSS, 'release')
+    assert sent[-1][1]['data'] == b'\x80\x88\x00'
+    c.disconnect()
+
+
+def test_full_queue_does_not_authorize_join():
+    async def run():
+        control = object.__new__(Ps4Control)
+        control.platform = 'PS5'
+        control.couch_replies = asyncio.Queue(maxsize=1)
+        control.couch_replies.put_nowait('occupied')
+        control._join_pending = True
+        control.cipher = SimpleNamespace(decrypt=lambda value: value)
+        control.frame = couch.frame(couch.JOIN_PS5_REPLY, b'\x01\x00')
+        await control._consume()
+        assert not control.seat_accepted
+        assert not control._join_pending
     asyncio.run(run())

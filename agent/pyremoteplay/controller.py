@@ -195,6 +195,11 @@ class Controller:
                 self.last_state_was_keepalive = keepalive
                 self.on_state_sent(time.monotonic())
 
+    def _require_guest_accepted(self):
+        control = getattr(self._session, "ps4_control", None)
+        if control is None or not getattr(control, "seat_accepted", False):
+            raise RemotePlayError("Segundo assento ainda não foi aceito.")
+
     def send_seat_state(self, seat, state):
         """Envia um estado adicional usando a sequência comum dos analógicos."""
         if seat != 1 or not isinstance(state, ControllerState):
@@ -203,7 +208,9 @@ class Controller:
             return False
         if self._session.type != "PS5":
             raise ValueError("Segundo jogador disponível somente no PS5")
+        self._require_guest_accepted()
         with self._send_lock:
+            self._require_guest_accepted()
             self._session.stream.send_feedback(
                 FeedbackHeader.Type.STATE, self._sequence_state, state=state, seat=seat
             )
@@ -220,13 +227,27 @@ class Controller:
             return False
         if self._session.type != "PS5":
             raise ValueError("Segundo jogador disponível somente no PS5")
+        self._require_guest_accepted()
         with self._event_lock:
+            self._require_guest_accepted()
             self._add_event_buffer(FeedbackEvent(button, is_active=pressed, seat=seat))
             if self.robust_controls:
                 now = time.monotonic()
                 self._event_retries = [now + delay for delay in (.05, .1, .2)]
                 self._should_send.release()
-            self._send_event_locked()
+            try:
+                self._send_event_locked()
+            except Exception:
+                if pressed:
+                    # O envio pode ter chegado: não repetir o press e deixar uma
+                    # soltura no histórico para a próxima transmissão confiável.
+                    pressed_event = FeedbackEvent(button, is_active=True, seat=seat)
+                    pressed_bytes = bytearray(pressed_event.length)
+                    pressed_event.pack(pressed_bytes)
+                    self._event_buf = deque((record for record in self._event_buf if record != pressed_bytes),
+                                            Controller.MAX_EVENTS)
+                    self._add_event_buffer(FeedbackEvent(button, is_active=False, seat=seat))
+                raise
         return True
 
     def _send_event(self):
@@ -235,12 +256,24 @@ class Controller:
             self._send_event_locked()
 
     def _send_event_locked(self):
+        control = getattr(self._session, "ps4_control", None)
+        accepted = bool(control and getattr(control, "seat_accepted", False))
+        if not accepted:
+            # Um evento antigo do convidado não pode acompanhar o titular após a queda.
+            self._event_buf = deque((record for record in self._event_buf if record[0] != 0x81),
+                                    Controller.MAX_EVENTS)
         data = b"".join(self._event_buf)
         if not data:
             return
-        self._session.stream.send_feedback(
-            FeedbackHeader.Type.EVENT, self._sequence_event, data=data
-        )
+        has_guest = any(record[0] == 0x81 for record in self._event_buf)
+        if has_guest:
+            self._session.stream.send_feedback(
+                FeedbackHeader.Type.EVENT, self._sequence_event, data=data, seat=1
+            )
+        else:
+            self._session.stream.send_feedback(
+                FeedbackHeader.Type.EVENT, self._sequence_event, data=data
+            )
         self._sequence_event = (self._sequence_event + 1) & 0xFFFF
 
     def _retry_events(self):
