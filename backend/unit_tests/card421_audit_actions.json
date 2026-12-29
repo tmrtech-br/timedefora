@@ -203,6 +203,13 @@
     "user.permissions_changed": 7,
     "user.reactivated": 7,
     "user.suspended": 7,
-    "user.viewed_by_admin": 7
+    "user.viewed_by_admin": 7,
+    "admin.multiplayer_changed": 7,
+    "admin.multiplayer_game_decided": 7,
+    "owner.multiplayer_changed": 7,
+    "owner.multiplayer_game_requested": 7,
+    "payment.multiplayer_resolution_required": 90,
+    "reservation.multiplayer_late_payment": 7,
+    "reservation.multiplayer_resolution": 7
   }
 }

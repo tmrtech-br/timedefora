@@ -101,10 +101,17 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
         raise unprocessable('validation_error', 'Método de conexão inválido.')
     errors = {}
     with tx(p.user_id) as conn:
+        if snapshot and snapshot[-1]:
+            one(conn, 'select id from psn_accounts where id=%s for update', (snapshot[-1],))
         c = one(conn, 'select c.*, p.code platform_code from consoles c join platforms p on p.id=c.platform_id where c.id=%s for update of c', (cid,))
         if not c:
             raise not_found()
         cfg = one(conn, 'select * from console_connection_configs where console_id=%s for update', (cid,))
+        if c.get('multiplayer_sale_enabled'):
+            from . import multiplayer
+            if not body.psn_account_id or not body.agent_id:
+                raise conflict('multiplayer_connection_required', 'Desative o multiplayer antes de remover a conexão PSN.')
+            multiplayer.validate_guest(conn, cid, c['guest_psn_account_id'], agent_id=body.agent_id, primary_id=body.psn_account_id)
         _check_application_context(c, cfg, body, owner_user_id, approved_proposal, snapshot)
         info = method_info(body.method)
         if body.method != 'unconfigured' and info['platforms'] and c['platform_code'] not in info['platforms']:
@@ -321,7 +328,7 @@ def _signature(c, cfg):
     return (cfg['version'], str(c.get('owner_user_id')), str(c.get('physical_device_id')),
             str(c.get('owner_onboarding_agent_id')), str(c.get('owner_requested_psn_account_id')),
             str(c.get('owner_approved_at')), c.get('owner_review_status'), c.get('owner_pending'),
-            c.get('platform_code'), c.get('deleted_at'))
+            c.get('platform_code'), c.get('deleted_at'), c.get('guest_psn_account_id'))
 
 
 def _check_application_context(c, cfg, body, owner_user_id, approved_proposal, snapshot):

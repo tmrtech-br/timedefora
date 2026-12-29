@@ -901,9 +901,24 @@ def confirm_reservation(conn, reservation_id, source: str, approved_at=None) -> 
     vai para needs_resolution (remarcação/reembolso)."""
     n = timeutil.now()
     r = conn.execute('select * from reservations where id=%s for update', (reservation_id,)).fetchone()
+    if r.get('multiplayer_resolution_required'):
+        conn.execute("update reservations set status='needs_resolution' where id=%s and status in ('pending_payment','expired','needs_resolution')", (r['id'],))
+        audit_event(conn, 'reservation.multiplayer_late_payment', 'reservations', r['id'], details={'source': source})
+        return 'needs_resolution'
     if r['status'] in ('confirmed', 'active', 'completed'):
         return r['status']
     conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
+    if r.get('player_count', 1) == 2:
+        capable = conn.execute("""select 1 from consoles c join psn_accounts b on b.id=c.guest_psn_account_id
+            where c.id=%s and (c.multiplayer_sale_enabled or c.multiplayer_primary_suspended)
+              and b.multiplayer_guest and b.status='linked' and b.account_id is not null
+              and b.credentials_enc is null and b.owner_user_id is not distinct from c.owner_user_id
+              and not exists(select 1 from psapp_links l where l.psn_account_id=b.id and (l.state='active' or l.cleanup_pending))""", (r['console_id'],)).fetchone()
+        if not capable:
+            conn.execute("""update reservations set status='needs_resolution',multiplayer_resolution_required=true,
+                resolution_notes='Conta multiplayer indisponível. Solicite o estorno integral.' where id=%s""", (r['id'],))
+            audit_event(conn, 'reservation.multiplayer_late_payment', 'reservations', r['id'], details={'source': source})
+            return 'needs_resolution'
     physically_available = physical_slot_available(conn, r['id'])
     paid_at = min(approved_at, n) if approved_at else n     # aprovação no provedor (aviso pode atrasar)
     overlaps_maintenance = maintenance.intersects(

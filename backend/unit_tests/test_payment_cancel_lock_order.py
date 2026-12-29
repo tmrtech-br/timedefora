@@ -36,6 +36,9 @@ def test_approval_waits_for_cancellation_before_locking_payment(monkeypatch):
             row = reservation
         elif sql.startswith('select 1 from payments'):
             row = None
+        elif sql == 'select multiplayer_resolution_required from reservations where id=%s':
+            assert args == (reservation['id'],)
+            row = {'multiplayer_resolution_required': False}
         else:
             raise AssertionError(sql)
         return SimpleNamespace(fetchone=lambda: row)

@@ -18,7 +18,7 @@ from datetime import timedelta
 from functools import wraps
 
 from psycopg import Error as DatabaseError
-from psycopg.errors import LockNotAvailable
+from psycopg.errors import LockNotAvailable, DeadlockDetected, SerializationFailure
 from psycopg.types.json import Jsonb
 
 from ..config import settings
@@ -117,7 +117,7 @@ def _retry_schedule_contention(fn):
         while True:
             try:
                 return fn(*args, **kwargs)
-            except LockNotAvailable:
+            except (LockNotAvailable, DeadlockDetected, SerializationFailure):
                 if time.monotonic() >= deadline:
                     raise AppError(503, 'schedule_busy', 'A agenda está sendo atualizada. Tente novamente em instantes.')
                 time.sleep(0.05)
@@ -339,6 +339,11 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
         conn.execute('update payments set is_duplicate=true where id=%s', (p['id'],))
         _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento duplicado para a mesma reserva.', None)
         audit_event(conn, 'payment.duplicate_approved', 'payments', p['id'])
+    elif new_status == 'approved' and r.get('multiplayer_resolution_required'):
+        conn.execute("update reservations set status='needs_resolution' where id=%s and status in ('pending_payment','expired','needs_resolution')", (r['id'],))
+        notifications.notify(conn, uid, 'multiplayer_resolution', {'codigo': r['code']},
+                             dedupe=f"multiplayer-late-payment:{p['id']}", link='/sessoes')
+        audit_event(conn, 'payment.multiplayer_resolution_required', 'payments', p['id'])
     elif new_status == 'approved' and r.get('profile_resolution_required'):
         # Adequação exige decisão explícita. Não entra no estorno de pagamento tardio.
         conn.execute("update reservations set status='needs_resolution' where id=%s", (r['id'],))
@@ -360,7 +365,13 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
                 'modo': 'Início estimado (fila)' if r['mode'] == 'queue' else 'Horário reservado'},
                 dedupe=f"payment_approved:{p['id']}", link=f"/sessoes/{r['id']}")
         else:
-            _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
+            marked = conn.execute('select multiplayer_resolution_required from reservations where id=%s', (r['id'],)).fetchone()
+            if marked and marked['multiplayer_resolution_required']:
+                notifications.notify(conn, uid, 'multiplayer_resolution', {'codigo': r['code']},
+                                     dedupe=f"multiplayer-late-payment:{p['id']}", link='/sessoes')
+                audit_event(conn, 'payment.multiplayer_resolution_required', 'payments', p['id'])
+            else:
+                _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
     elif new_status in ('rejected', 'cancelled') and r['status'] == 'pending_payment':
         notifications.notify(conn, uid, 'payment_rejected', {'jogo': r['title'], 'codigo': r['code']},
                              dedupe=f"payment_rejected:{p['id']}:{new_status}", link=f"/checkout/{r['id']}")
@@ -439,6 +450,9 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
                         (payment_id,)).fetchone()['s']
     if amount_cents <= 0 or amount_cents + done > p['amount_cents']:
         raise bad_request('invalid_amount', 'Valor de reembolso inválido.')
+    reservation = conn.execute('select multiplayer_resolution_required from reservations where id=%s', (p['reservation_id'],)).fetchone()
+    if reservation and reservation['multiplayer_resolution_required'] and amount_cents != p['amount_cents'] - done:
+        raise conflict('multiplayer_full_refund_required', 'Esta reserva exige estorno integral do valor restante.')
     rf = insert(conn, 'refunds', {'payment_id': p['id'], 'reservation_id': p['reservation_id'], 'amount_cents': amount_cents,
                                   'reason': reason, 'status': 'requested', 'requested_by': by_user,
                                   'incident_id': incident_id, 'intent_id': intent_id,

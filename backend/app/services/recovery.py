@@ -80,7 +80,8 @@ def eligibility(conn, r: dict) -> dict | None:
     refunded = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status in "
                             "('requested','processing','completed')", (pay['id'],)).fetchone()['s'] if pay else 0
     root_minutes = _root(conn, r)['minutes']
-    amount = math.ceil(paid * minutes / root_minutes) - refunded if root_minutes else 0
+    amount = (paid - refunded if r.get('multiplayer_resolution_required') else
+              math.ceil(paid * minutes / root_minutes) - refunded if root_minutes else 0)
     # Estornos comprometidos abatem o direito pelos minutos não usados, inclusive os administrativos.
     if refunded:
         minutes = 0
@@ -95,7 +96,7 @@ def options(conn, r: dict) -> dict:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação ou estorno disponível.')
     minutes = el['minutes']
     blocked = preparation_cleanup_pending(conn, r)
-    slots = scheduling.recovery_queue_slots(conn, minutes) if minutes and not blocked else []
+    slots = scheduling.recovery_queue_slots(conn, minutes) if minutes and not blocked and r.get('player_count', 1) != 2 else []
     slots = [(game, slot) for game, slot in slots if str(game['game_id']) == str(r['game_id'])]
     slots.sort(key=lambda pair: (pair[1].start, pair[1].console_code, pair[0]['title']))
     selected, counts = [], {}
@@ -221,6 +222,8 @@ def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_star
     owner_terms.lock(conn)
     maintenance.require_booking_open(conn)
     r = lock_reservation(conn, r)
+    if r.get('player_count', 1) == 2:
+        raise conflict('multiplayer_reschedule_unavailable', 'Remarcação multiplayer ainda não está disponível. Solicite o estorno integral.')
     require_preparation_cleanup(conn, r)
     el = eligibility(conn, r)
     if not el or el['minutes'] <= 0:

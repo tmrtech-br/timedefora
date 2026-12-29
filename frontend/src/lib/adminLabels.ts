@@ -1,5 +1,12 @@
 /** Card 503 (A17, A18): códigos internos do painel em português. Sem tradução cadastrada, mostra o próprio código. */
 const AUDIT_ACTIONS: Record<string, string> = {
+  'admin.multiplayer_changed': 'Multiplayer do console alterado',
+  'admin.multiplayer_game_decided': 'Jogo multiplayer revisado',
+  'owner.multiplayer_changed': 'Multiplayer do proprietário alterado',
+  'owner.multiplayer_game_requested': 'Jogo multiplayer enviado para análise',
+  'payment.multiplayer_resolution_required': 'Pagamento multiplayer aguardando resolução',
+  'reservation.multiplayer_late_payment': 'Pagamento multiplayer tardio',
+  'reservation.multiplayer_resolution': 'Reserva multiplayer aguardando resolução',
   INSERT: 'Inclusão', UPDATE: 'Alteração', DELETE: 'Exclusão',
   'agent.capacity_rejected': 'Agente recusado por falta de capacidade', 'agent.cloud_orphan_removed': 'Vínculo órfão do agente removido',
   'agent.credentials_rotated': 'Credenciais do agente trocadas', 'agent.deleted': 'Agente excluído',

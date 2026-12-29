@@ -20,7 +20,7 @@ SENDING_LEASE = timedelta(minutes=5)   # prazo da reserva 'sending' antes de a e
 # Eventos cujo e-mail é transacional essencial (não depende de preferência opcional).
 ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved',
                    'payment_rejected', 'hold_expired', 'turn_soon_5', 'turn_ready', 'reservation_cancelled',
-                   'refund_completed', 'needs_resolution', 'console_failure', 'schedule_changed', 'new_login',
+                   'refund_completed', 'needs_resolution', 'multiplayer_resolution', 'console_failure', 'schedule_changed', 'new_login',
                    'console_not_ready', 'staff_incident', 'owner_sale_completed', 'owner_interest', 'owner_enrolled', 'profile_adequacy_expired',
                    'owner_profile_interrupted', 'staff_profile_interrupted',
                    'profile_rejected', 'wrong_game_ended'}
@@ -44,6 +44,10 @@ def render(template: str, variables: dict, escape: bool) -> str:
 
 
 def _template(conn, code: str, channel: str) -> dict | None:
+    if code == 'multiplayer_resolution' and channel in ('email', 'in_app'):
+        body = ('A conta do segundo jogador da reserva {codigo} está indisponível. '
+                'Se houver pagamento, solicite o estorno integral ou procure a equipe de suporte.')
+        return {'subject': 'Reserva multiplayer indisponível', 'body_text': body, 'body_html': '<p>' + body + '</p>'}
     if code == 'refund_resolution' and channel in ('email', 'in_app'):
         body = ('O reembolso da reserva {codigo} está em análise. '
                 'Entre em contato com o suporte para resolver sua reserva.')
