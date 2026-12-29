@@ -73,7 +73,7 @@ for (const width of [1280, 390]) {
     assertNotProduction('card-597-s1');
     await page.setViewportSize({ width, height: 900 });
     const calls: Call[] = [];
-    const terms = { id: 't1', version: '1.0-rascunho', title: 'Termos do Streamer (rascunho)', text_hash: 'a'.repeat(64),
+    const terms = { id: 't1', version: '1.0', title: 'Termos do Streamer', text_hash: 'a'.repeat(64),
       body: 'Introdução.\n\n## 1. Comissão\nTexto um.\n\n## 2. Prazo\nTexto dois.', accepted_at: null as string | null };
     let isLinked = false;
     await installMockApi(page, makeUserSession(['client']), ({ route, path, method }) => {

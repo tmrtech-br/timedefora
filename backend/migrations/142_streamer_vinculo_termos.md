@@ -7,7 +7,7 @@ Não aplicada em nenhum banco real. Precisa do OK do dono.
 - `streamers`: `user_id`, `linked_at`, `linked_via`, `owner_authorized`; um usuário tem no máximo um cadastro não arquivado.
 - `streamer_invites`: convites (só o HMAC da parte secreta do código).
 - Preenche os vínculos atuais com a regra antiga de recebedor.
-- Termos do streamer (`streamer_terms`, versão `1.0-rascunho`) no mesmo mecanismo dos termos do proprietário.
+- Termos do streamer (`streamer_terms`, versão `1.0`) no mesmo mecanismo dos termos do proprietário.
 
 ## Antes de aplicar
 
