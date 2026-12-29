@@ -244,3 +244,24 @@ def test_nome_no_relatorio_segue_a_conta(world, freeze, connect, monkeypatch):
     _sql("update users set username='removido_um' where id=%s", sale.owner['id'])
     report = api.get(f"/admin/stripe-batches/{batch['id']}/report").json()
     assert 'removido_um' in [p['username'] for p in report['people']]
+
+
+def test_retida_no_lote_e_enviada_pelo_botao_conta_como_enviada(world, freeze, connect, monkeypatch):
+    sale = _ready(world, freeze, connect, monkeypatch)
+    api, _ = admin_api('chefe_retida')
+    freeze(LATER)
+    with tx() as conn:
+        batch = one(conn, 'insert into stripe_batches(slot, created_at) values (%s,%s) returning id, slot, created_at',
+                    (LATER, LATER))
+    active, connect.capability = dict(connect.capability), {}
+    stripe_payouts._send(batch['id'], sale.pid, 'Repasse semanal de teste')
+    with tx() as conn:
+        assert one(conn, 'select status from stripe_batch_items')['status'] == 'held'
+    connect.capability = active
+    _sql("update stripe_accounts set status='active'")
+    assert _transfer(sale).status_code == 200
+    stripe_payouts._finish(batch)
+    report = api.get(f"/admin/stripe-batches/{batch['id']}/report").json()
+    totals = report['totals']
+    assert (totals['sales_sent'], totals['sales_held'], totals['sent_cents'], totals['held_cents']) == (1, 0, 400, 0), report
+    assert report['sales'] == [{'reservation_code': report['sales'][0]['reservation_code'], 'status': 'sent', 'reason': None}]

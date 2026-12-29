@@ -181,12 +181,15 @@ def _alert(conn, payment_id, message: str, dedupe: str) -> None:
 def settle_items(conn, payment_id=None, batch_id=None) -> None:
     """Item de lote dado como pendente ou falho cujo dinheiro já saiu (conferência ou botão) passa a enviado."""
     conn.execute("""update stripe_batch_items i set status='sent', reason=null
-        from stripe_splits s where s.payment_id=i.payment_id and i.status in ('retry', 'failed')
+        from stripe_splits s where s.payment_id=i.payment_id
+          -- retida só muda no lote ainda aberto (ou no que está fechando); lote antigo fica como foi
+          and (i.status in ('retry', 'failed') or (i.status='held' and (i.batch_id=%s
+               or exists (select 1 from stripe_batches b where b.id=i.batch_id and b.finished_at is null))))
           and (i.payment_id=%s or i.batch_id=%s)
           and exists (select 1 from stripe_transfers t where t.payment_id=i.payment_id and t.status in ('created', 'offset'))
           and least(s.owner_cents + s.streamer_cents, s.total_cents - s.refunded_cents) <=
               (select coalesce(sum(t.owner_cents + t.streamer_cents), 0) from stripe_transfers t
-                where t.payment_id=i.payment_id and t.status in ('created', 'offset'))""", (payment_id, batch_id))
+                where t.payment_id=i.payment_id and t.status in ('created', 'offset'))""", (batch_id, payment_id, batch_id))
 
 
 def superadmins(conn) -> list:
