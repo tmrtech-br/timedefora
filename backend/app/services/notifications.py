@@ -43,6 +43,87 @@ def render(template: str, variables: dict, escape: bool) -> str:
     return (f'<p><b>[{mark}] Nenhum Pix foi enviado.</b></p>' if escape else f'[{mark}] ') + text
 
 
+def _email_layout(heading: str, content_html: str, *, title: str | None = None) -> str:
+    """Layout padrão dos e-mails transacionais Time de Fora (sem <style> com chaves para vformat)."""
+    page_title = html.escape(title or f'{heading} | Time de Fora')
+    safe_heading = html.escape(heading)
+    return (
+        '<!doctype html>'
+        '<html lang="pt-BR" style="color-scheme:light only">'
+        '<head>'
+        '<meta charset="utf-8">'
+        '<meta name="color-scheme" content="light only">'
+        '<meta name="supported-color-schemes" content="light only">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<title>{page_title}</title>'
+        '</head>'
+        '<body style="margin:0;padding:0;background-color:#f1edf9;'
+        'background-image:linear-gradient(#f1edf9,#f1edf9);color:#23163c;'
+        'font-family:Arial,Helvetica,sans-serif">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" '
+        'style="background-color:#f1edf9;background-image:linear-gradient(#f1edf9,#f1edf9)">'
+        '<tr><td align="center" style="padding:24px 12px">'
+        '<!--[if mso]><table role="presentation" width="560" cellspacing="0" cellpadding="0"><tr><td><![endif]-->'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" '
+        'style="max-width:560px;background-color:#ffffff;background-image:linear-gradient(#ffffff,#ffffff);'
+        'border:1px solid #dfd5f1;border-radius:20px;border-collapse:separate">'
+        '<tr><td bgcolor="#22123d" style="padding:26px;border-radius:19px 19px 0 0;'
+        'background-color:#22123d;background-image:linear-gradient(120deg,#22123d 15%,#50248b 100%);color:#ffffff">'
+        '<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px">'
+        '<tr>'
+        '<td bgcolor="#6525ad" style="padding:5px 9px;border-radius:8px;background-color:#6525ad;'
+        'background-image:linear-gradient(135deg,#8d3cf7,#29d6f0);color:#ffffff;'
+        'font-size:12px;font-weight:bold;letter-spacing:0.8px">TDF</td>'
+        '<td style="padding-left:10px;color:#e7c7ff;font-size:14px;font-weight:bold;letter-spacing:1.2px">'
+        'TIME DE FORA</td>'
+        '</tr></table>'
+        f'<h1 style="margin:0;font-size:26px;line-height:1.2;color:#ffffff">{safe_heading}</h1>'
+        '</td></tr>'
+        '<tr><td style="padding:24px 26px;color:#23163c;font-size:16px;line-height:1.6;overflow-wrap:anywhere">'
+        f'{content_html}'
+        '</td></tr>'
+        '<tr><td style="padding:16px 26px;border-top:1px solid #efe7f9;color:#58436e;'
+        'font-size:13px;line-height:1.5">'
+        'Mensagem automática da equipe Time de Fora.'
+        '</td></tr>'
+        '</table>'
+        '<!--[if mso]></td></tr></table><![endif]-->'
+        '</td></tr></table></body></html>'
+    )
+
+
+def _email_button(href: str, label: str) -> str:
+    safe_label = html.escape(label)
+    return (
+        '<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 20px">'
+        '<tr><td bgcolor="#6525ad" style="border-radius:10px;background-color:#6525ad;'
+        'background-image:linear-gradient(#6525ad,#6525ad)">'
+        f'<a href="{href}" style="display:inline-block;padding:14px 22px;border:1px solid #6525ad;'
+        'border-radius:10px;color:#ffffff;font-size:16px;line-height:1.25;font-weight:bold;'
+        f'text-decoration:none">{safe_label}</a>'
+        '</td></tr></table>'
+    )
+
+
+def _email_callout(content_html: str) -> str:
+    return (
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px">'
+        '<tr><td bgcolor="#f5effc" style="padding:14px 16px;border-left:3px solid #ad76e7;border-radius:8px;'
+        'background-color:#f5effc;background-image:linear-gradient(#f5effc,#f5effc);'
+        f'color:#392650;font-size:14px;line-height:1.55">{content_html}</td></tr></table>'
+    )
+
+
+def _email_code_box(placeholder: str = '{codigo}') -> str:
+    return (
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:18px 0">'
+        '<tr><td align="center" bgcolor="#efe4ff" style="padding:18px 12px;border:1px solid #d9bdfa;'
+        'border-radius:12px;background-color:#efe4ff;background-image:linear-gradient(#efe4ff,#efe4ff);'
+        "color:#45147e;font-family:Consolas,'Courier New',monospace;font-size:32px;"
+        f'font-weight:bold;letter-spacing:0.22em;white-space:nowrap">{placeholder}</td></tr></table>'
+    )
+
+
 def _template(conn, code: str, channel: str) -> dict | None:
     if code == 'multiplayer_resolution' and channel in ('email', 'in_app'):
         body = ('A conta do segundo jogador da reserva {codigo} está indisponível. '
@@ -53,14 +134,81 @@ def _template(conn, code: str, channel: str) -> dict | None:
                 'Entre em contato com o suporte para resolver sua reserva.')
         return {'subject': 'Reembolso da reserva em análise', 'body_text': body,
                 'body_html': '<p>' + body + '</p><p><a href="{link}">Falar com o suporte</a></p>'}
+    if code == 'stripe_onboarding_code' and channel in ('email', 'in_app'):
+        subject = 'Código para o cadastro de recebimento'
+        body_text = (
+            'Olá, {nome_usuario}!\n\n'
+            'Use o código abaixo no site para abrir o seu cadastro de recebimento (Stripe, ambiente de teste):\n\n'
+            '{codigo}\n\n'
+            'Este código vale por {validade} e só pode ser usado uma vez.\n'
+            'Não compartilhe este código com ninguém. A equipe Time de Fora nunca pede este código.\n'
+            'Se não foi você, ignore este e-mail e revise as sessões no seu perfil.\n\n'
+            'Equipe Time de Fora'
+        )
+        body_html = _email_layout(
+            subject,
+            '<p style="margin:0 0 12px;font-size:17px;line-height:1.5"><strong>Olá, {nome_usuario}!</strong></p>'
+            '<p style="margin:0 0 16px">Digite o código abaixo no site para abrir o seu cadastro de recebimento '
+            '(Stripe, ambiente de teste):</p>'
+            + _email_code_box('{codigo}')
+            + '<p style="margin:0 0 18px">Este código vale por <strong>{validade}</strong> e só pode ser usado uma vez.</p>'
+            + _email_callout(
+                '<strong>Não compartilhe este código.</strong><br>'
+                'A equipe Time de Fora nunca pede este código por mensagem, telefone ou e-mail. '
+                'Se não foi você, ignore este e-mail e revise as sessões ativas no seu perfil.'
+            ),
+        )
+        return {'subject': subject, 'body_text': body_text, 'body_html': body_html}
+    if code == 'stripe_onboarding_reminder' and channel in ('email', 'in_app'):
+        subject = 'Conclua seu cadastro para receber repasses'
+        body_text = (
+            'Olá, {nome_usuario}!\n\n'
+            'Falta concluir o seu cadastro de recebimento no Stripe (ambiente de teste). '
+            'Entre no site e toque em "Completar cadastro no Stripe":\n{link}\n\n'
+            'O repasse atual por Pix não muda.\n\n'
+            'Equipe Time de Fora'
+        )
+        body_html = _email_layout(
+            subject,
+            '<p style="margin:0 0 12px;font-size:17px;line-height:1.5"><strong>Olá, {nome_usuario}!</strong></p>'
+            '<p style="margin:0 0 20px">Falta concluir o seu cadastro de recebimento no Stripe (ambiente de teste). '
+            'Entre na página de recebimentos pelo botão abaixo para continuar.</p>'
+            + _email_button('{link}', 'Completar cadastro')
+            + _email_callout(
+                '<strong>O repasse atual por Pix não muda.</strong><br>'
+                'Este cadastro é apenas para o ambiente de teste do Stripe e não altera a sua chave Pix cadastrada.'
+            )
+            + '<p style="margin:0;color:#58436e;font-size:13px;line-height:1.55">'
+              'Se o botão não abrir, copie este endereço e cole no navegador:<br>'
+              '<a href="{link}" style="color:#6525ad;text-decoration:underline;word-wrap:break-word;word-break:break-all">'
+              '{link}</a></p>',
+        )
+        return {'subject': subject, 'body_text': body_text, 'body_html': body_html}
+    if code == 'stripe_account_status' and channel in ('email', 'in_app'):
+        subject = 'Aviso sobre o seu cadastro de recebimento'
+        body_text = (
+            'Olá, {nome_usuario}!\n\n'
+            '{aviso} (Stripe, ambiente de teste.)\n'
+            'O repasse atual por Pix não muda.\n\n'
+            'Acompanhe em: {link}\n\n'
+            'Se não foi você, fale com o suporte imediatamente e revise as sessões no seu perfil.\n\n'
+            'Equipe Time de Fora'
+        )
+        body_html = _email_layout(
+            subject,
+            '<p style="margin:0 0 12px;font-size:17px;line-height:1.5"><strong>Olá, {nome_usuario}!</strong></p>'
+            '<p style="margin:0 0 16px">Houve uma atualização no seu cadastro de recebimento '
+            '(Stripe, ambiente de teste):</p>'
+            + _email_callout('<strong>Atualização</strong><br>{aviso}')
+            + '<p style="margin:0 0 20px">O repasse atual por Pix não muda.</p>'
+            + _email_button('{link}', 'Ver meu cadastro')
+            + '<p style="margin:0;color:#58436e;font-size:14px;line-height:1.55">'
+              '<strong>Não reconhece esta ação?</strong> Fale com o suporte imediatamente e revise as sessões ativas no seu perfil.</p>',
+        )
+        return {'subject': subject, 'body_text': body_text, 'body_html': body_html}
     # Templates em código para disponibilizar a proteção sem migration/seed em produção.
     # Usam a mesma fila, renderização com escape e identidade dos e-mails transacionais.
     payout_templates = {
-        'stripe_onboarding_code': (
-            'Código para o cadastro de recebimento',
-            'Olá, {nome_usuario}! Seu código para abrir o cadastro de recebimento (Stripe, teste) é {codigo}. '
-            'Expira em {validade} e só pode ser usado uma vez. Não compartilhe este código. '
-            'Se não foi você, ignore este e-mail e revise as sessões no seu perfil.'),
         'payout_destination_confirmation': (
             'Confirme a alteração do destino de repasse',
             'Olá, {nome_usuario}! Seu código para alterar o destino de repasse é {codigo}. '
@@ -82,18 +230,6 @@ def _template(conn, code: str, channel: str) -> dict | None:
         return {'subject': 'Sessão encerrada: não conseguimos abrir o seu jogo', 'body_text': 'Olá, {nome_usuario}! ' + body,
                 'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
                              '</p><p><a href="{link}">Ver a reserva</a></p><p>Equipe Time de Fora</p></body></html>'}
-    if code == 'stripe_onboarding_reminder' and channel in ('email', 'in_app'):
-        body = ('Falta concluir o seu cadastro no Stripe (ambiente de teste). Entre no site e toque em '
-                '"Completar cadastro". O repasse atual por Pix não muda.')
-        return {'subject': 'Conclua seu cadastro para receber repasses', 'body_text': 'Olá, {nome_usuario}! ' + body,
-                'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
-                             '</p><p><a href="{link}">Completar cadastro</a></p><p>Equipe Time de Fora</p></body></html>'}
-    if code == 'stripe_account_status' and channel in ('email', 'in_app'):
-        body = ('{aviso} (Stripe, ambiente de teste.) O repasse atual por Pix não muda. '
-                'Se não foi você, fale com o suporte imediatamente.')
-        return {'subject': 'Aviso sobre o seu cadastro de recebimento', 'body_text': 'Olá, {nome_usuario}! ' + body,
-                'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
-                             '</p><p><a href="{link}">Ver o cadastro</a></p><p>Equipe Time de Fora</p></body></html>'}
     if code in payout_templates and channel in ('email', 'in_app'):
         subject, body = payout_templates[code]
         return {'subject': subject, 'body_text': body, 'body_html': (
