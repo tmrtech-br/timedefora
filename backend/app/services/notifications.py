@@ -190,7 +190,10 @@ def _template(conn, code: str, channel: str) -> dict | None:
     if code == 'stripe_account_status' and channel in ('email', 'in_app'):
         subject = 'Aviso sobre o seu cadastro de recebimento'
         if channel == 'in_app':
-            short_text = '{aviso} (Stripe, ambiente de teste.) O repasse atual por Pix não muda.'
+            short_text = (
+                '{aviso} (Stripe, ambiente de teste.) O repasse atual por Pix não muda. '
+                'Se não foi você, fale com o suporte imediatamente.'
+            )
             return {'subject': subject, 'body_text': short_text, 'body_html': ''}
         body_text = (
             'Olá, {nome_usuario}!\n\n'

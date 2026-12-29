@@ -74,13 +74,28 @@ for (const vp of VIEWPORTS) {
     const verde = card(page, 'Console Verde');
     const cinza = card(page, 'Console Cinza');
 
-    // 1) Grade uniforme: todos os cartões com mesma largura e mesma altura nos 4 viewports.
-    const boxes = await Promise.all([azul, laranja, verde, cinza].map((c) => c.boundingBox()));
+    // 1) Grade uniforme: todos os cartões com mesma largura e mesma altura nos 4 viewports,
+    //    e a área rolável ocupa toda a altura restante do cartão (sem faixa vazia abaixo).
+    const cardLocators = [azul, laranja, verde, cinza];
+    const boxes = await Promise.all(cardLocators.map((c) => c.boundingBox()));
+    const scrollBoxes = await Promise.all(cardLocators.map((c) => c.getByTestId('card-scroll').boundingBox()));
     for (const box of boxes) expect(box).not.toBeNull();
+    for (const box of scrollBoxes) expect(box).not.toBeNull();
     const [first, ...rest] = boxes as NonNullable<(typeof boxes)[number]>[];
     for (const box of rest) {
       expect(Math.abs(box.width - first.width)).toBeLessThanOrEqual(1);
       expect(Math.abs(box.height - first.height)).toBeLessThanOrEqual(1);
+    }
+    const [firstScroll, ...restScroll] = scrollBoxes as NonNullable<(typeof scrollBoxes)[number]>[];
+    for (let i = 0; i < cardLocators.length; i += 1) {
+      const cardBox = boxes[i]!;
+      const bodyBox = scrollBoxes[i]!;
+      const bottomGap = (cardBox.y + cardBox.height) - (bodyBox.y + bodyBox.height);
+      expect(bottomGap).toBeGreaterThanOrEqual(0);
+      expect(bottomGap).toBeLessThanOrEqual(16);
+    }
+    for (const bodyBox of restScroll) {
+      expect(Math.abs(bodyBox.height - firstScroll.height)).toBeLessThanOrEqual(2);
     }
 
     // Rolagem interna quando o conteúdo excede a altura do cartão, sem expandir o cartão.
@@ -174,6 +189,16 @@ for (const vp of VIEWPORTS) {
       await page.screenshot({ path: `${process.env.SHOT_DIR}/card-569-${vp.name}.png`, fullPage: true });
     }
 
+    // Filtro "Falha em aberto (2)" mostra somente os 2 consoles com falha aberta.
+    const openFailureFilter = page.getByRole('button', { name: 'Falha em aberto (2)' });
+    await expect(openFailureFilter).toBeVisible();
+    await openFailureFilter.click();
+    await expect(openFailureFilter).toHaveAttribute('aria-pressed', 'true');
+    await expect(laranja).toBeVisible();
+    await expect(verde).toBeVisible();
+    await expect(azul).toHaveCount(0);
+    await expect(cinza).toHaveCount(0);
+
     await page.getByRole('button', { name: 'Em sessão (1)' }).click();
     await expect(laranja).toHaveCount(0);
     await expect(azul).toBeVisible();
@@ -207,6 +232,11 @@ test('tela Agora: falha em aberto no topo com sessao, falha resolvida e estado v
   await expect(resolvido).not.toContainText('Falha em aberto');
   await expect(resolvido.locator('details summary')).toHaveText('Como resolver, se voltar a acontecer');
 
+  // Filtro "Falha em aberto (1)" exclui falha resolvida (open: false).
+  await page.getByRole('button', { name: 'Falha em aberto (1)' }).click();
+  await expect(comFalha).toBeVisible();
+  await expect(resolvido).toHaveCount(0);
+
   await page.getByRole('button', { name: 'Offline (0)' }).click();
   await expect(page.getByText('Nenhum console neste estado agora.')).toBeVisible();
 });
@@ -227,4 +257,6 @@ test('tela Agora: sessions_visible=false oculta detalhes da sessao', async ({ pa
   await page.goto('/admin/agora');
   await expect(page.getByRole('heading', { name: 'Agora', exact: true })).toBeVisible();
   await expect(card(page, 'Console Sem Visao Sessao')).toContainText('Detalhes da sessão exigem acesso');
+  await page.getByRole('button', { name: 'Falha em aberto (0)' }).click();
+  await expect(page.getByText('Nenhum console com falha em aberto agora.')).toBeVisible();
 });

@@ -4,7 +4,10 @@ export declare const RESEND_COOLDOWN_SECONDS: number;
 
 export declare function formatCountdown(seconds: number): string;
 export declare function extractRetryAfter(err: unknown): number | null;
-export declare function stripeToastForError(err: unknown): {
+export declare function stripeToastForError(
+  err: unknown,
+  context?: 'code' | 'link' | 'sync',
+): {
   kind: 'error' | 'warn' | 'info';
   text: string;
   retryAfter?: number;
@@ -22,6 +25,20 @@ export declare function openStripeRedirect(
     open?: (target: string, name?: string) => unknown;
   },
 ): { started: boolean; blocked: boolean; invalid: boolean };
+
+export declare function shouldToastPixSaved(input: {
+  stripeEnabled: boolean;
+  stripeStatus?: 'pending' | 'restricted' | 'active' | null;
+}): boolean;
+
+export declare function shouldShowPayoutSkeleton(input: {
+  showPix: boolean;
+  destinationLoading: boolean;
+  destinationData: unknown;
+  destinationError: unknown;
+  stripeData: unknown;
+  stripeError: unknown;
+}): boolean;
 
 export declare function computePayoutSummary(input: {
   showPix: boolean;

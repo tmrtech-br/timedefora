@@ -15,6 +15,8 @@ import {
   formatCountdown,
   openStripeRedirect,
   RESEND_COOLDOWN_SECONDS,
+  shouldShowPayoutSkeleton,
+  shouldToastPixSaved,
   stripeToastForError,
   stripeToastForSync,
 } from '@/lib/stripeOnboarding.mjs';
@@ -119,7 +121,7 @@ export function StripeOnboardingStep({ status, stepNumber, primary, onReload, re
       startCooldown(RESEND_COOLDOWN_SECONDS);
       toast('ok', 'Código enviado para o seu e-mail. Ele vale por 5 minutos.', 'stripe-code');
     } catch (err) {
-      const mapped = stripeToastForError(err);
+      const mapped = stripeToastForError(err, 'code');
       if (mapped.retryAfter) startCooldown(mapped.retryAfter);
       toast(mapped.kind, mapped.text, 'stripe-code');
     } finally {
@@ -143,6 +145,7 @@ export function StripeOnboardingStep({ status, stepNumber, primary, onReload, re
     setBlockedUrl(null);
     try {
       const { url } = await post<{ url: string }>('/me/stripe-account/link', { code: clean });
+      setCode('');
       const nav = openStripeRedirect(url, {
         assign: (target) => window.location.assign(target),
         open: (target, name) => window.open(target, name),
@@ -168,7 +171,7 @@ export function StripeOnboardingStep({ status, stepNumber, primary, onReload, re
     } catch (err) {
       openingRef.current = false;
       setOpeningStripe(false);
-      const mapped = stripeToastForError(err);
+      const mapped = stripeToastForError(err, 'link');
       if (mapped.codeError) {
         setCodeError(mapped.codeError);
         setFocusTick((n) => n + 1);
@@ -332,17 +335,24 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
         if (notice) toast(notice.kind, notice.text, 'stripe-sync');
       },
       (err) => {
-        const mapped = stripeToastForError(err);
+        const mapped = stripeToastForError(err, 'sync');
         toast(mapped.kind, mapped.text, 'stripe-sync');
       },
     );
   }, [returned, readOnly, stripeApi.data?.enabled, stripeApi.reload]);
 
-  if (!showPix) {
-    if (stripeApi.error) return <BlockError what="o cadastro de recebimento" error={stripeApi.error} onRetry={() => void stripeApi.reload()} />;
-    if (!stripeApi.data) return <Skeleton h={120} />;
-  } else if (destinationApi.loading && destinationApi.data === null && !destinationApi.error && !stripeApi.data && !stripeApi.error) {
-    return <Skeleton h={180} />;
+  if (!showPix && stripeApi.error) {
+    return <BlockError what="o cadastro de recebimento" error={stripeApi.error} onRetry={() => void stripeApi.reload()} />;
+  }
+  if (shouldShowPayoutSkeleton({
+    showPix,
+    destinationLoading: destinationApi.loading,
+    destinationData: destinationApi.data,
+    destinationError: destinationApi.error,
+    stripeData: stripeApi.data,
+    stripeError: stripeApi.error,
+  })) {
+    return <Skeleton h={showPix ? 180 : 120} />;
   }
 
   const summary = computePayoutSummary({
@@ -356,6 +366,7 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
 
   const sla = features?.owner_payout_sla_text || 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe';
   const showPixForm = !pixError && (!hasPix || editingPix || !stripeEnabled || stripeStatus === 'active');
+  const willCollapsePixForm = shouldToastPixSaved({ stripeEnabled, stripeStatus });
   const stripeIsPrimary = summary.primaryStep === 'stripe' && !editingPix;
 
   return (
@@ -409,7 +420,14 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
                     <li><b>O que trava:</b> só conta sessão concluída sem problemas. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização, e o console não pode ser publicado (a chave é obrigatória).</li>
                   </ul>
                   <fieldset disabled={readOnly} className="owner-readonly-fieldset">
-                    <PayoutForm onSaved={() => { setEditingPix(false); void destinationApi.reload(); }} />
+                    <PayoutForm
+                      suppressSuccessNotice={willCollapsePixForm}
+                      onSaved={() => {
+                        setEditingPix(false);
+                        if (willCollapsePixForm) toast('ok', 'Chave Pix salva.', 'pix-saved');
+                        void destinationApi.reload();
+                      }}
+                    />
                   </fieldset>
                 </>
               )}
@@ -421,11 +439,15 @@ export function PayoutSetup({ showPix = false, readOnly = false, returned = fals
               <div className={styles.stepHeader}>
                 <div className={styles.stepTitleRow}>
                   <span className={styles.stepNumber} aria-hidden="true">{showPix ? 2 : 1}</span>
-                  <h3 className={styles.stepHeading}>Conta Stripe de teste</h3>
+                  <h3 className={styles.stepHeading}>{showPix ? 'Cadastro adicional de recebimento' : 'Conta Stripe de teste'}</h3>
                 </div>
                 <span className="pill red">Indisponível</span>
               </div>
-              <BlockError what="o cadastro no Stripe" error={stripeApi.error} onRetry={() => void stripeApi.reload()} />
+              <BlockError
+                what={showPix ? 'o cadastro adicional de recebimento' : 'o cadastro no Stripe'}
+                error={stripeApi.error}
+                onRetry={() => void stripeApi.reload()}
+              />
             </li>
           )}
 

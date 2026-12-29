@@ -2,11 +2,17 @@
 import { useState } from 'react';
 import AdminHeader from '@/components/admin/AdminHeader';
 import { Alert, Loading } from '@/components/ui';
+import {
+  CONSOLE_NOW_FILTERS,
+  countConsoleNowFilters,
+  filterConsoleNow,
+} from '@/lib/consoleNow.mjs';
 import { duration, timeWithDay } from '@/lib/format';
 import { useApi, useServerClock } from '@/lib/hooks';
 import styles from './ConsoleNow.module.css';
 
 type State = 'livre' | 'sessao' | 'preparando' | 'limpeza' | 'manutencao' | 'offline' | 'desativado';
+type Filter = State | 'todos' | 'falha_aberta';
 type Receipt = { attempt: number; status: 'confirmada' | 'sem_envio' | 'liberada_manualmente' | 'aguardando'; at: string };
 type Failure = {
   code: string; what: string; stage: string; reason: string; steps: string[]; at: string; open: boolean;
@@ -92,21 +98,27 @@ function Details({ card, visible, now }: { card: ConsoleCard; visible: boolean; 
 export default function ConsoleNow() {
   const { data, error } = useApi<Snapshot>('/admin/console-now', 5000);
   const serverNow = useServerClock(data?.now);
-  const [filter, setFilter] = useState<State | 'todos'>('todos');
+  const [filter, setFilter] = useState<Filter>('todos');
   const all = data?.consoles ?? [];
-  const rows = all.filter((c) => filter === 'todos' || c.state === filter);
+  const counts = countConsoleNowFilters(all);
+  const rows = filterConsoleNow(all, filter);
   const now = serverNow();
   return <div className="stack">
     <AdminHeader eyebrow="Operação" title="Agora" subtitle="Cada console neste momento. Atualiza sozinho; só consulta." />
     {error && <Alert inline kind="error">{data ? 'Não foi possível atualizar; os dados abaixo podem estar velhos.' : error.message}</Alert>}
     {!data && !error && <Loading />}
     {data && <>
-      <div className={styles.filters} role="group" aria-label="Filtrar por estado">
-        {(['todos', ...Object.keys(STATES)] as (State | 'todos')[]).map((k) => <button key={k} type="button"
-          className={`btn sm ${filter === k ? 'primary' : ''}`} aria-pressed={filter === k} onClick={() => setFilter(k)}>
-          {k === 'todos' ? 'Todos' : STATES[k]} ({k === 'todos' ? all.length : all.filter((c) => c.state === k).length})</button>)}
+      <div className={styles.filters} role="group" aria-label="Filtrar consoles">
+        {CONSOLE_NOW_FILTERS.map(({ key, label }) => {
+          const filterKey = key as Filter;
+          return <button key={filterKey} type="button"
+            className={`btn sm ${filter === filterKey ? 'primary' : ''}`} aria-pressed={filter === filterKey} onClick={() => setFilter(filterKey)}>
+            {label} ({counts[filterKey] ?? 0})</button>;
+        })}
       </div>
-      {rows.length === 0 && <div className="empty">Nenhum console neste estado agora.</div>}
+      {rows.length === 0 && <div className="empty">
+        {filter === 'falha_aberta' ? 'Nenhum console com falha em aberto agora.' : 'Nenhum console neste estado agora.'}
+      </div>}
       <div className={styles.grid}>
         {rows.map((card) => {
           const agentLabel = card.agent_name || 'Sem agente';
@@ -133,7 +145,9 @@ export default function ConsoleNow() {
               </div>
             </dl>
             <div className={styles.body} data-testid="card-scroll" tabIndex={0} role="region" aria-label={`Detalhes de ${card.name}`}>
-              <Details card={card} visible={data.sessions_visible} now={now} />
+              <div className={styles.bodyContent}>
+                <Details card={card} visible={data.sessions_visible} now={now} />
+              </div>
               <span className={styles.scrollFade} aria-hidden="true" />
             </div>
           </article>;
