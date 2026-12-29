@@ -5,6 +5,8 @@ import { BusyButton } from '@/components/busy/Busy';
 import { api, safeErrorMessage } from '@/lib/api';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
+import { useClientPage } from '@/lib/usePaged';
+import { DataTable, Pager } from './common';
 
 type Row = { reservation_code?: string; username?: string | null; status?: string; reason?: string | null; cents?: number; sales?: number; transfer_id?: string };
 type Pending = Record<'held' | 'stuck' | 'batch_failures' | 'debts' | 'reversals' | 'divergences' | 'excess' | 'accounts', Row[]>;
@@ -26,10 +28,36 @@ const DIFFERENCE: Record<string, string> = {
   valor: 'Valor diferente', revertido: 'Valor revertido diferente', destino: 'Enviada para conta diferente da registrada',
 };
 
-const describe = (r: Row) => [r.reservation_code, r.username, r.reason, r.status && (STATUS[r.status] ?? r.status),
-  r.sales != null ? `${r.sales} venda(s)` : null, r.transfer_id, r.cents != null ? money(r.cents) : null].filter(Boolean).join(' · ');
-const payout = (p: Payout) => [p.username, money(p.amount_cents), STATUS[p.status] ?? p.status, p.failure,
-  p.arrival_date ? dateTime(new Date(p.arrival_date * 1000).toISOString()) : null].filter(Boolean).join(' · ');
+const PENDING_COLS: [keyof Row, string, (r: Row) => React.ReactNode][] = [
+  ['reservation_code', 'Reserva', (r) => r.reservation_code], ['username', 'Usuário', (r) => r.username],
+  ['reason', 'Motivo', (r) => r.reason], ['status', 'Situação', (r) => r.status && (STATUS[r.status] ?? r.status)],
+  ['sales', 'Vendas', (r) => r.sales], ['transfer_id', 'Transferência', (r) => r.transfer_id],
+  ['cents', 'Valor', (r) => r.cents != null ? money(r.cents) : null],
+];
+const amount = (cents: number | null) => cents != null ? money(cents) : '—';
+
+/** Grade do cartão: a mesma tabela dos outros cartões (rolagem depois de 10 linhas), em páginas. */
+function Grid<T extends Record<string, unknown>>({ rows, cols, empty, resetKey = '' }: {
+  rows: T[]; cols: [string, (r: T) => React.ReactNode][]; empty?: string; resetKey?: string;
+}) {
+  const list = useClientPage(rows, resetKey);
+  return <div><DataTable mobileCards="tablet" limit={10} rows={list.rows} empty={empty} cols={cols} /><Pager list={list} /></div>;
+}
+
+/** Cada grupo de pendência traz campos diferentes: só entram as colunas que têm valor. */
+function PendingGrid({ rows }: { rows: Row[] }) {
+  const cols = PENDING_COLS.filter(([key]) => rows.some((r) => r[key] != null && r[key] !== ''));
+  return <Grid rows={rows} cols={cols.map(([, title, cell]) => [title, (r: Row) => cell(r) ?? '—'])} />;
+}
+
+function PayoutGrid({ rows, resetKey }: { rows: Payout[]; resetKey: string }) {
+  return <Grid rows={rows} resetKey={resetKey} cols={[
+    ...(rows.some((p) => p.username) ? [['Recebedor', (p: Payout) => p.username ?? '—'] as [string, (p: Payout) => React.ReactNode]] : []),
+    ['Valor', (p) => money(p.amount_cents)],
+    ['Situação', (p) => [STATUS[p.status] ?? p.status, p.failure].filter(Boolean).join(' · ')],
+    ['Data prevista', (p) => p.arrival_date ? dateTime(new Date(p.arrival_date * 1000).toISOString()) : '—'],
+  ]} />;
+}
 
 /** Card 597 (pacote 6): conciliação do Stripe de teste, só leitura, só superadministrador. */
 export default function StripeReconciliation() {
@@ -48,10 +76,11 @@ export default function StripeReconciliation() {
   return <section className="card stack">
     <h2 style={{ margin: 0 }}>Conciliação Stripe (teste)</h2>
     {pending.error && <p className="small" role="alert">Não foi possível carregar as pendências.</p>}
+    {!data && !pending.error && <div className="skeleton" role="status" aria-label="Carregando registros" style={{ height: 120 }} />}
     {data && !groups.length && <p className="small muted">Nenhuma pendência registrada no sistema.</p>}
     {groups.map(([key, title]) => <details key={key}>
       <summary className="small" style={{ minHeight: 44, cursor: 'pointer' }}>{title} ({data![key].length})</summary>
-      <ul className="small">{data![key].map((r, i) => <li key={i}>{describe(r)}</li>)}</ul>
+      <PendingGrid rows={data![key]} />
     </details>)}
     <div><BusyButton className="btn sm" style={{ minHeight: 44 }} busy={busy} busyLabel="Conferindo…" disabled={busy} onClick={() => void run()}>Conferir no Stripe</BusyButton></div>
     {error && <p className="small" role="alert">{error}</p>}
@@ -61,14 +90,17 @@ export default function StripeReconciliation() {
       {check.waiting > 0 && <p>{check.waiting} transferência(s) aguardando confirmação.</p>}
       {!!check.foreign && <p>{check.foreign} transferência(s) de outro ambiente que usa a mesma conta de teste, fora da comparação.</p>}
       {!!check.unread_accounts?.length && <p role="alert">Contas não conferidas (o Stripe recusou): {check.unread_accounts.join(', ')}.</p>}
-      {check.differences.length
-        ? <ul>{check.differences.map((d) => <li key={`${d.kind}-${d.transfer_id}`}>{DIFFERENCE[d.kind] ?? d.kind}: {[d.reservation_code, d.transfer_id,
-          d.system_cents != null ? `sistema ${money(d.system_cents)}` : null, d.stripe_cents != null ? `Stripe ${money(d.stripe_cents)}` : null].filter(Boolean).join(' · ')}</li>)}</ul>
-        : <p>{check.partial ? 'Nenhuma diferença na parte conferida.' : `Nenhuma diferença nas transferências dos últimos ${check.days} dias.`}</p>}
+      <Grid rows={check.differences} resetKey={check.checked_at}
+        empty={check.partial ? 'Nenhuma diferença na parte conferida.' : `Nenhuma diferença nas transferências dos últimos ${check.days} dias.`}
+        cols={[
+          ['Tipo da divergência', (d) => DIFFERENCE[d.kind] ?? d.kind], ['Transferência', (d) => d.transfer_id],
+          ['Reserva', (d) => d.reservation_code ?? '—'], ['Valor no Stripe', (d) => amount(d.stripe_cents)],
+          ['Valor no sistema', (d) => amount(d.system_cents)],
+        ]} />
       <p>Depósitos da plataforma (últimos 20): {check.payouts.length ? '' : 'nenhum.'}</p>
-      {!!check.payouts.length && <ul>{check.payouts.map((p, i) => <li key={i}>{payout(p)}</li>)}</ul>}
+      {!!check.payouts.length && <PayoutGrid rows={check.payouts} resetKey={check.checked_at} />}
       {!!check.account_failures.length && <><p>Depósitos com falha em contas de recebedores:</p>
-        <ul>{check.account_failures.map((p, i) => <li key={i}>{payout(p)}</li>)}</ul></>}
+        <PayoutGrid rows={check.account_failures} resetKey={check.checked_at} /></>}
     </div>}
   </section>;
 }
