@@ -149,11 +149,6 @@ declare
   minor int;
   clause text := 'A parceria é exclusiva para pessoas com 18 anos ou mais.';
 begin
-  -- Candidata do card 598 (copiada do texto vigente): recebe a frase para não apagá-la se for publicada depois.
-  update public.policy_documents
-    set body = regexp_replace(body, '(## 1\.)', clause || E'\n\n\\1'), updated_at = now()
-    where kind = 'streamer_terms' and version = 'card598-v1' and not is_current
-      and strpos(body, clause) = 0 and strpos(body, '## 1.') > 0;
   select * into cur from public.policy_documents where kind = 'streamer_terms' and is_current for update;
   if not found or strpos(cur.body, clause) > 0 then return; end if;
   if strpos(cur.body, '## 1.') = 0 then

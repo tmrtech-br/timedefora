@@ -687,17 +687,45 @@ def test_termos_do_streamer_pedem_18_anos_e_avisam_os_vinculados_uma_vez(world):
     assert streamer_retention.announce_adult_terms() == 0
 
 
-def test_migracao_146_poe_a_frase_tambem_na_candidata_do_card_598(world):
+def test_migracao_146_publica_a_proxima_versao_livre_e_ignora_candidatas(world):
+    sql = (migrate.MIGRATIONS_DIR / '146_streamer_candidatura.sql').read_text(encoding='utf-8')
+    block = sql[sql.rindex('do $$\ndeclare'):]
+    clause = streamer_retention.ADULT_CLAUSE
+
+    class Undo(Exception):
+        pass
+
+    with pytest.raises(Undo), tx() as conn:                          # desfaz tudo no fim
+        # Banco com a 1.3 vigente (sem a frase) e uma candidata 1.4, não vigente e sem data de publicação.
+        conn.execute("update policy_documents set is_current=false where kind='streamer_terms'")
+        conn.execute("""update policy_documents set is_current=true, body=replace(body, %s, '')
+            where kind='streamer_terms' and version='1.3'""", (clause + '\n\n',))
+        conn.execute("""insert into policy_documents(kind, version, title, body, is_current, requires_legal_review,
+                published_at)
+            values ('streamer_terms', '1.4', 'Termos', 'Abertura.\n\n## 1. Um\nTexto.', false, true, null)""")
+        before = one(conn, "select body from policy_documents where kind='streamer_terms' and is_current")['body']
+        assert clause not in before
+        conn.execute(block)
+        now = one(conn, "select * from policy_documents where kind='streamer_terms' and is_current")
+        assert now['version'] == '1.5' and now['published_at']
+        assert now['body'] == before.replace('## 1.', f'{clause}\n\n## 1.', 1)
+        candidate = one(conn, "select * from policy_documents where kind='streamer_terms' and version='1.4'")
+        assert clause not in candidate['body'] and not candidate['is_current'] and candidate['published_at'] is None
+        raise Undo
+
+
+def test_migracao_146_com_1_3_vigente_publica_a_1_4(world):
     sql = (migrate.MIGRATIONS_DIR / '146_streamer_candidatura.sql').read_text(encoding='utf-8')
     block = sql[sql.rindex('do $$\ndeclare'):]
 
     class Undo(Exception):
         pass
 
-    with pytest.raises(Undo), tx() as conn:                          # desfaz tudo no fim
-        conn.execute("""insert into policy_documents(kind, version, title, body, is_current, requires_legal_review)
-            values ('streamer_terms', 'card598-v1', 'Termos', 'Abertura.\n\n## 1. Um\nTexto.', false, true)""")
+    with pytest.raises(Undo), tx() as conn:
+        conn.execute("""update policy_documents set body=replace(body, %s, '')
+            where kind='streamer_terms' and version='1.3' and is_current""",
+                     (streamer_retention.ADULT_CLAUSE + '\n\n',))
         conn.execute(block)
-        body = one(conn, "select body from policy_documents where version='card598-v1'")['body']
-        assert body == f'Abertura.\n\n{streamer_retention.ADULT_CLAUSE}\n\n## 1. Um\nTexto.'
+        now = one(conn, "select version, body from policy_documents where kind='streamer_terms' and is_current")
+        assert now['version'] == '1.4' and streamer_retention.ADULT_CLAUSE in now['body']
         raise Undo
