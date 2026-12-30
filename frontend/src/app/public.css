@@ -78,6 +78,25 @@
 .enroll-progress meter { width: 120px; height: 8px; }
 .enroll-intro { text-align: start; padding: 14px 18px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, .02); color: #e5e0f5; line-height: 1.65; }
 .enroll-intro p { margin: 0; }
+/* Card 613: /streamer, cartão do código centralizado e termos em largura de leitura. */
+.redeem-shell, .streamer-terms { width: 100%; margin-inline: auto; }
+.redeem-shell { max-width: 520px; margin-block: 24px 12px; }
+.streamer-terms { max-width: 780px; }
+.redeem-shell .page-header { margin-bottom: 2px; }
+.redeem-card.card { padding: 24px; gap: 16px; }
+.redeem-head { display: flex; align-items: flex-start; gap: 12px; }
+.redeem-head > div { min-width: 0; }
+.redeem-head h2 { margin: 0 0 4px; }
+.redeem-head p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+.redeem-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 10px; border: 1px solid var(--line); background: var(--bg2); color: var(--purple); }
+.redeem-card .field input { width: 100%; text-align: center; font-family: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 15px; font-weight: 600; letter-spacing: .08em; }
+.redeem-card .field input::placeholder { text-align: center; font-weight: 400; }
+.redeem-card .btn.block { min-height: 44px; }
+@media (max-width: 640px) {
+  .redeem-shell { margin-block: 8px 6px; }
+  .redeem-card.card { padding: 18px; }
+  .redeem-card .field input { height: 44px; font-size: 16px; letter-spacing: .06em; }
+}
 .enroll-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .enroll-item { padding: 16px 18px; border-radius: 16px; border: 1px solid var(--line); background: linear-gradient(180deg, rgba(24, 19, 46, .92), rgba(18, 14, 36, .92));
   transition: border-color .25s, box-shadow .25s; animation: pub-rise .4s both; animation-delay: calc(var(--i, 0) * 45ms); }
