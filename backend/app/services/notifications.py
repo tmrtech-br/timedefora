@@ -215,6 +215,17 @@ def _template(conn, code: str, channel: str) -> dict | None:
               '<strong>Não reconhece esta ação?</strong> Fale com o suporte imediatamente e revise as sessões ativas no seu perfil.</p>',
         )
         return {'subject': subject, 'body_text': body_text, 'body_html': body_html}
+    if code == 'streamer_application' and channel == 'in_app':   # card 612: sino, sem dado do candidato
+        return {'subject': 'Nova candidatura de streamer',
+                'body_text': 'Há uma candidatura confirmada aguardando análise.', 'body_html': ''}
+    if code == 'streamer_applications_digest' and channel == 'email':   # card 612: resumo diário da equipe
+        subject = 'Candidaturas de streamer aguardando análise'
+        return {'subject': subject,
+                'body_text': 'Olá, {nome_usuario}!\n\n{resumo}.\n\nAbra a fila: {link}\n\nEquipe Time de Fora',
+                'body_html': _email_layout(
+                    subject,
+                    '<p style="margin:0 0 12px;font-size:17px;line-height:1.5"><strong>Olá, {nome_usuario}!</strong></p>'
+                    '<p style="margin:0 0 20px">{resumo}.</p>' + _email_button('{link}', 'Abrir a fila'))}
     # Templates em código para disponibilizar a proteção sem migration/seed em produção.
     # Usam a mesma fila, renderização com escape e identidade dos e-mails transacionais.
     payout_templates = {

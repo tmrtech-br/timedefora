@@ -559,6 +559,8 @@ def tick() -> dict:
     _step(out, 'streamer_applications', streamer_applications.purge_due)
     # Card 601: confirmações de e-mail que ficaram sem envio (cota ou falha).
     _step(out, 'streamer_confirmations', streamer_applications.send_pending)
+    # Card 612: resumo diário das candidaturas para a equipe (entra na fila de e-mails).
+    _step(out, 'streamer_digest', streamer_applications.send_digest)
     def _reconcile_psn_operations():
         from .routers import psn_accounts
         with tx() as conn:
