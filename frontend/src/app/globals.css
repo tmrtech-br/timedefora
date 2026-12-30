@@ -66,7 +66,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .icon-btn { position: relative; display: inline-grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--line2); border-radius: 8px; background: rgba(255,255,255,.03); }
 .badge-dot { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--purple); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
 .user-chip { display: flex; align-items: center; gap: 10px; padding: 3px 12px 3px 3px; border: 1px solid var(--line2); border-radius: 22px; max-width: 220px; }
-.avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, #7a2cf0, #c13eff); font-weight: 700; flex-shrink: 0; object-fit: cover; }
+.avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; line-height: 1; background: linear-gradient(135deg, #7a2cf0, #c13eff); font-weight: 700; flex-shrink: 0; object-fit: cover; }
 .user-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .mobile-toggle { display: none; }
 
@@ -1841,15 +1841,6 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
     html:not(:has(.play-area)) :is(button[aria-controls][aria-label^='Mostrar'], button[aria-controls][aria-label^='Ocultar']) { min-width: 44px; min-height: 44px; }
     html:not(:has(.play-area)) a.link-purple { padding-block: 12px; }
     html:not(:has(.play-area)) :is(.toast-close, main button[aria-expanded]:not(.date-input-toggle)) { min-width: 44px; min-height: 44px; }
-  }
-}
-/* Com alvos de 44 px o cabeçalho não cabe de 361 a 430 px: usa o modo compacto (só avatar; o nome segue no aria-label) já usado até 360 px. */
-@media (hover: none) and (pointer: coarse) and (max-width: 430px) {
-  @supports not (-webkit-touch-callout: none) {
-    html:not(:has(.play-area)) .topbar { gap: 4px; padding-inline: 8px; }
-    html:not(:has(.play-area)) .topbar .account { gap: 4px; }
-    html:not(:has(.play-area)) .topbar .account .user-chip { flex-shrink: 0; padding-right: 3px; }
-    html:not(:has(.play-area)) .topbar .account .user-chip > span:not(.avatar) { display: none; }
   }
 }
 /* Card 400 (Android/Chrome, telas ≤560 px): o texto justificado com hifenização quebrava palavras ao meio ("desenvolvi-mento") nos avisos

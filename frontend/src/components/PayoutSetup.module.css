@@ -9,10 +9,31 @@
 .statement p { margin: .5rem 0; }
 .statementList { padding-left: 1.25rem; display: grid; gap: .75rem; }
 .details { margin-bottom: 12px; overflow-wrap: anywhere; }
-.details dl { display: grid; gap: 6px; margin: 0; }
-.details dl > div { display: flex; flex-wrap: wrap; gap: 2px 8px; }
-.details dt { color: var(--muted); }
-.details dd { margin: 0; min-width: 0; }
+.details dl { display: grid; gap: 0; margin: 0; }
+.detailRow {
+  display: grid;
+  grid-template-columns: minmax(175px, 215px) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 14px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.detailRow:last-child { border-bottom: 0; padding-bottom: 0; }
+.detailTerm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.detailIcon { flex: none; color: var(--purple); }
+.detailValue {
+  margin: 0;
+  min-width: 0;
+  color: var(--text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
 
 .layout > * {
   min-width: 0;
@@ -62,13 +83,28 @@
   outline-offset: -2px;
 }
 
+.headerText {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
 .titleRow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
-  flex: 1;
   min-width: 0;
+}
+
+.closedMeta {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .titleRow :global(.pill) {
@@ -195,6 +231,16 @@
 
   .pixMeta dd {
     margin-bottom: 8px;
+  }
+
+  .detailRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding: 8px 0;
+  }
+
+  .detailValue {
+    padding-left: 23px;
   }
 }
 
