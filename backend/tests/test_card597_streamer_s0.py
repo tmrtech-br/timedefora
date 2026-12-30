@@ -88,6 +88,29 @@ def test_exclusao_da_conta_vinculada_nao_passa_o_recebimento_para_o_email(freeze
     assert r.status_code == 422 and r.json()['code'] == 'invalid_owner_account', r.text
 
 
+@pytest.mark.parametrize(('identified_by', 'played'), [('email', True), ('email', False), ('owner', True)])
+def test_cadastro_sem_vinculo_com_valor_devido_impede_a_exclusao_e_e_exportado(world, freeze, identified_by, played):
+    """Sem convite usado, o cadastro ainda é apagado junto com a conta: então também impede e é exportado."""
+    person = make_user('sem_vinculo_s0', roles=('client', 'owner'))
+    admin, streamer = _setup(world, freeze)
+    data = {'email': person['email']} if identified_by == 'email' else {'owner_user_id': str(person['id'])}
+    assert admin.patch(f"/admin/streamers/{streamer['id']}", json=data).status_code == 200
+    player, rid, _ = _buy(world, freeze)
+    if played:
+        _play(freeze, player, rid)
+    _real_sale(rid)
+    assert _record(streamer)['user_id'] is None
+    api = login(person)
+    assert [r['name'] for r in api.get('/me/export').json()['streamer_cadastros']] == ['Fulana']
+    code = 'streamer_commissions' if played else 'streamer_pending_sales'
+    assert [b['code'] for b in api.get('/me/deletion-eligibility').json()['impediments']] == [code]
+    assert _delete(api, person).status_code == 409
+    boss, _ = admin_api('chefe_sem_vinculo')
+    r = boss.delete(f"/admin/users/{person['id']}", json={'reason': 'pedido do titular'})
+    assert r.status_code == 409 and r.json()['code'] == 'user_in_use', r.text
+    assert _record(streamer)['destination_enc']
+
+
 # ---------------------------------------------------------------- 3. exportação LGPD
 def _other_streamer_with_payout(admin):
     """Segundo cadastro com comissão e repasse próprios, de valor e chave diferentes."""

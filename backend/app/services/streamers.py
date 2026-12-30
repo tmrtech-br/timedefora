@@ -9,7 +9,7 @@ import psycopg
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, update
 from ..core.errors import AppError, conflict, not_found, unprocessable
-from . import notifications, owner_payouts, scheduling, streamer_link, stripe_accounts
+from . import notifications, owner_payouts, scheduling, streamer_link
 from .settings_store import get_settings
 from .streamer_commissions import PAYABLE
 
@@ -488,6 +488,15 @@ def _summaries(conn, rows: list[dict]) -> list[dict]:
     return out
 
 
+def account_streamers(conn, user_id) -> list:
+    """Cadastros que a exclusão da conta alcança. Critério ÚNICO dos impedimentos, da limpeza e da exportação:
+    vinculado à conta ou, sem vínculo, apontando para ela (conta de proprietário; na falta dela, e-mail
+    confirmado). Não define quem recebe, que é só o vinculado. Chame antes de o e-mail da conta ser trocado."""
+    return [r['id'] for r in all_(conn, '''select s.id from streamers s join users u on u.id=%s
+        where s.user_id=u.id or (s.user_id is null and (s.owner_user_id=u.id or (s.owner_user_id is null
+            and u.email_verified_at is not null and lower(s.email)=lower(u.email))))''', (user_id,))]
+
+
 def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
     """Exclusão de conta (LGPD), pelo titular ou pelo admin. Nome e histórico financeiro ficam.
 
@@ -497,9 +506,8 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
     recebe o mesmo tratamento. E-mail não confirmado não prova titularidade.
     Cadastro vinculado a OUTRA conta perde apenas o que é da conta excluída (o e-mail e a marca de proprietário)."""
     params = {'user': user_id, 'email': email if email_verified else None}
-    params['linked'] = [r['id'] for r in all_(conn, 'select id from streamers where user_id=%(user)s', params)]
-    mine = ('(id = any(%(linked)s) or (user_id is null and (owner_user_id=%(user)s '
-            'or (owner_user_id is null and lower(email)=lower(%(email)s)))))')
+    params['mine'] = account_streamers(conn, user_id)    # antes de desfazer os vínculos
+    mine = 'id = any(%(mine)s)'
     # Cupons antes do streamer: mesma ordem de travas de `_lock`.
     conn.execute(f'''update coupons set active=false
         where active and streamer_id in (select id from streamers where {mine})''', params)
@@ -527,8 +535,7 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
 
 def export_data(conn, user_id) -> dict:
     """Portabilidade: só o que é do próprio streamer. Nada do jogador, de outro streamer ou da equipe."""
-    mine = [r['id'] for r in all_(conn, f'''select s.id from streamers s
-        where {stripe_accounts._STREAMER_USER}=%s''', (user_id,))]
+    mine = account_streamers(conn, user_id)
     return {
         # E-mail só quando é o da própria conta: com conta vinculada, o do cadastro pode ser de outra pessoa.
         'streamer_cadastros': all_(conn, '''select name, platforms, commission_bps, status,
