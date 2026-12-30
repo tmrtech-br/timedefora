@@ -27,6 +27,8 @@ ESSENTIAL_EMAIL = {'payout_delay_changed', 'verify_email', 'email_change', 'pass
 OPTIONAL_EMAIL_PREF = {'queue_changed': 'email_queue_updates', 'turn_soon_15': 'email_reminders',
                        'turn_soon_10': 'email_reminders', 'turn_soon_1': 'email_reminders'}
 NO_EMAIL = {'session_ending', 'session_started', 'session_ended'}
+# Destino do botão quando a fila não traz `link`: a função do banco (migração 134) enfileira sem ele.
+DEFAULT_EMAIL_LINK = {'multiplayer_resolution': '/sessoes'}
 
 
 class _SafeDict(dict):
@@ -424,9 +426,13 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
                         raise EmailSendError('Template ausente')
                     options = ({'idempotency_key': f"notification/{r['id']}"}
                                if settings.email_provider == 'resend' else {})
-                    pid = send_email(r['to_address'], render(t['subject'], r['payload'], False),
-                                     render(t['body_text'], r['payload'], False),
-                                     render(t['body_html'] or '', r['payload'], True), **options)
+                    variables = r['payload']
+                    default_link = DEFAULT_EMAIL_LINK.get(r['template_code'])
+                    if default_link and not variables.get('link'):
+                        variables = {**variables, 'link': settings.frontend_url.rstrip('/') + default_link}
+                    pid = send_email(r['to_address'], render(t['subject'], variables, False),
+                                     render(t['body_text'], variables, False),
+                                     render(t['body_html'] or '', variables, True), **options)
                     accepted_at = timeutil.now()
                 conn.execute("update notification_deliveries set status='sent', sent_at=%s, provider_message_id=%s, last_error=null where id=%s",
                              (accepted_at or timeutil.now(), pid, r['id']))

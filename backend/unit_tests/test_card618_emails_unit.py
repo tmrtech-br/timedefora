@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 
 import pytest
 
@@ -68,3 +69,35 @@ def test_aviso_no_site_nao_muda(code):
     subject, old_text, _ = CASES[code]
     t = notifications._template(None, code, 'in_app')
     assert (t['subject'], t['body_text']) == (subject, old_text)
+
+
+@pytest.mark.parametrize('link,expected', [(None, SITE + '/sessoes'), (SITE + '/destino', SITE + '/destino')])
+def test_envio_multiplayer_sem_link_no_payload_aponta_para_as_sessoes(monkeypatch, link, expected):
+    """A função do banco (migração 134) enfileira só `codigo` e `nome_usuario`."""
+    payload = {'codigo': 'TDF-1234', 'nome_usuario': 'fulano', **({'link': link} if link else {})}
+    row = {'id': 'e1', 'attempts': 0, 'template_code': 'multiplayer_resolution', 'payload': payload,
+           'to_address': 'fulano@example.com', 'provider_message_id': None, 'sent_at': None}
+    sent = []
+
+    class Result:
+        def __init__(self, sql):
+            self.sql = sql
+
+        def fetchall(self):
+            return [dict(row)] if self.sql.startswith('select * from notification_deliveries') else []
+
+        def fetchone(self):
+            return dict(row)
+
+    class Conn:
+        def execute(self, sql, params=None):
+            return Result(sql)
+
+    monkeypatch.setattr(notifications, 'tx', lambda: nullcontext(Conn()))
+    monkeypatch.setattr(notifications, 'get_pool', lambda: None)
+    monkeypatch.setattr(notifications, 'send_email', lambda to, subject, text, body, **k: sent.append(body) or 'id')
+    monkeypatch.setattr(notifications.email_quota, 'alert_if_needed', lambda: None)
+    monkeypatch.setattr(notifications.settings, 'frontend_url', SITE + '/')
+
+    assert notifications.process_deliveries() == {'sent': 1, 'failed': 0}
+    assert f'<a href="{expected}"' in sent[0] and '{link}' not in sent[0]
