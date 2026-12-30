@@ -4,6 +4,7 @@ from datetime import timedelta
 from ..core import timeutil
 from ..core.db import one
 from . import owner_payouts, streamers
+from .stripe_splits import MIN_AGE
 
 # A carência de 24 h (owner_payouts.PAYOUT_DELAY) abre o aviso; passado este prazo do fim da sessão, ele é urgente.
 URGENT_AFTER = timedelta(hours=36)
@@ -27,10 +28,13 @@ def summary(conn, include_owners: bool = True) -> dict:
         owners = {'n': 0, 'cents': 0, 'oldest': None}
     # Um repasse de streamer quita todas as comissões liberadas dele: conta por streamer.
     creators = one(conn, f'''
-        select count(distinct st.streamer_id) n, coalesce(sum(st.amount_cents), 0) cents, min(s.ended_at) oldest
+        select count(distinct st.streamer_id) n, coalesce(sum(st.amount_cents), 0) cents,
+               -- A comissão espera também os 7 dias do pagamento: o atraso conta de quando ela pôde ser paga.
+               min(greatest(s.ended_at, {streamers._PAID_AT} + %(shift)s)) oldest
         from streamer_commissions st join game_sessions s on s.id=st.session_id
         join streamers sm on sm.id=st.streamer_id
-        where sm.destination_enc is not null and {streamers._AVAILABLE}''', {'cutoff': cutoff})
+        where sm.destination_enc is not null and sm.payout_blocked_at is null and {streamers._AVAILABLE}''',
+        {**streamers._deadlines(), 'shift': MIN_AGE - owner_payouts.PAYOUT_DELAY})
     oldest = min((row['oldest'] for row in (owners, creators) if row['oldest']), default=None)
     level = None if oldest is None else 'urgent' if oldest <= now - URGENT_AFTER else 'due'
     minutes_left = None if oldest is None else int((oldest + DEADLINE - now).total_seconds() // 60)

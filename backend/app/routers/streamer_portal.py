@@ -8,6 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..core import security
 from ..core.context import actor_ip_var
 from ..core.db import one, tx
 from ..core.deps import Principal, verified_user
@@ -83,6 +84,7 @@ def summary(de: date | None = None, ate: date | None = None,
             access: tuple[Principal, dict] = Depends(linked_streamer)):
     _period(de, ate)
     principal, mine = access
+    security.rate_limit(f'streamer-read:{principal.user_id}', 30, 60)
     with tx() as conn:
         return jsonable(streamer_dashboard.summary(conn, principal.user_id, mine['id'], de, ate,
                                                    'owner' in principal.roles))
@@ -94,6 +96,7 @@ def sales(de: date | None = None, ate: date | None = None, pagina: int = Query(1
           access: tuple[Principal, dict] = Depends(linked_streamer)):
     _period(de, ate)
     principal, mine = access
+    security.rate_limit(f'streamer-read:{principal.user_id}', 30, 60)
     with tx() as conn:
         return jsonable(streamer_dashboard.sales(conn, principal.user_id, mine['id'], de, ate, pagina, situacao,
                                                  'owner' in principal.roles))
@@ -103,6 +106,7 @@ def sales(de: date | None = None, ate: date | None = None, pagina: int = Query(1
 def payouts(pagina: int = Query(1, ge=1, le=1000000),
             access: tuple[Principal, dict] = Depends(linked_streamer)):
     principal, mine = access
+    security.rate_limit(f'streamer-read:{principal.user_id}', 30, 60)
     with tx() as conn:
         return jsonable(streamer_dashboard.payouts(conn, principal.user_id, mine['id'], pagina,
                                                   'owner' in principal.roles))

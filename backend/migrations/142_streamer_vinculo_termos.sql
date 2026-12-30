@@ -5,11 +5,28 @@ alter table public.streamers
   add column user_id uuid references public.users(id),
   add column linked_at timestamptz,
   add column linked_via text check (linked_via in ('invite', 'migration')),
-  add column owner_authorized boolean not null default false;
+  add column owner_authorized boolean not null default false,
+  add column payout_blocked_at timestamptz;   -- vínculo desfeito: Pix manual parado até novo vínculo ou nova chave
 alter table public.streamers add constraint streamers_link_ck
   check ((user_id is null) = (linked_at is null) and (user_id is null) = (linked_via is null));
 -- Um usuário, um cadastro ativo. Arquivado guarda o vínculo (histórico e valor ainda devido) sem ocupar a vaga.
 create unique index streamers_user_uidx on public.streamers (user_id) where user_id is not null and status <> 'archived';
+
+-- E-mail novo desfaz o vínculo em QUALQUER versão da API (a antiga continua no ar entre a migração e a publicação).
+create function public.streamers_email_unlink() returns trigger language plpgsql set search_path = public as $$
+begin
+  if lower(coalesce(new.email, '')) is distinct from lower(coalesce(old.email, '')) and old.user_id is not null then
+    new.user_id := null;
+    new.linked_at := null;
+    new.linked_via := null;
+    if new.destination_enc is not distinct from old.destination_enc then
+      new.payout_blocked_at := now();
+    end if;
+  end if;
+  return new;
+end $$;
+create trigger streamers_email_unlink before update of email on public.streamers
+  for each row execute function public.streamers_email_unlink();
 
 -- Convite: o código vai só no e-mail. `selector` localiza o cadastro (para contar tentativas por cadastro) e não
 -- é segredo; a parte secreta do código é guardada apenas como HMAC.
@@ -67,11 +84,11 @@ alter table public.policy_acceptances add constraint policy_acceptances_context_
 create unique index policy_acceptances_streamer_uq
   on public.policy_acceptances (user_id, policy_id) where context = 'streamer_enrollment';
 
--- RASCUNHO para o dono aprovar e passar ao jurídico. Para trocar o texto, publique uma versão nova em
+-- Texto aprovado pelo dono em 29/12/2026. Para trocar o texto, publique uma versão nova em
 -- Parâmetros > Documentos legais (tipo "Termos do streamer"); quem aceitou a anterior aceita de novo.
 insert into public.policy_documents (kind, version, title, body, is_current, requires_legal_review, published_at)
-values ('streamer_terms', '1.0-rascunho', 'Termos do Streamer (rascunho)', $streamer$
-RASCUNHO sujeito a revisão jurídica. Este termo regula a parceria de divulgação por cupom entre você ("Streamer") e a plataforma Time de Fora, operada por {empresa}{empresa_documento}{empresa_endereco} ("Plataforma"). O aceite é registrado com a sua conta, a versão deste texto, data, hora e IP. Dúvidas: {email_suporte}.
+values ('streamer_terms', '1.1', 'Termos do Streamer', $streamer$
+Este termo regula a parceria de divulgação por cupom entre você ("Streamer") e a plataforma Time de Fora, operada por {empresa}{empresa_documento}{empresa_endereco} ("Plataforma"). O aceite é registrado com a sua conta, a versão deste texto, data, hora e IP. Dúvidas: {email_suporte}.
 
 ## 1. Quando a comissão é devida
 A comissão é calculada sobre o preço cheio da venda feita com o seu cupom, antes do desconto, e só é devida sobre sessão realizada sem pendência. Enquanto houver incidente aberto ou sem responsabilidade definida, cancelamento ou estorno em andamento, contestação do pagamento, estorno recusado ou sessão encerrada fora do normal, o valor fica retido até a análise da equipe, que pode liberá-lo ou rejeitá-lo.
@@ -90,7 +107,7 @@ O cupom não vale em console que seja seu, identificado pela conta, pelo e-mail 
 O envio é registrado pela Plataforma. Valores podem ser descontados para compensar dívidas ou reversões de repasses anteriores. A Plataforma pode alterar o dia e a hora do repasse.
 
 ## 5. Para receber
-É preciso ter uma chave Pix cadastrada no seu cadastro de streamer. Quando o repasse pelo Stripe estiver ativo para a sua conta, também é preciso ter a conta Stripe vinculada e ativa. Sem esses dados o valor fica retido, sem juros ou correção, e não é perdido; é enviado depois que o cadastro estiver completo.
+A chave Pix é exigida para o repasse por Pix: informe a chave ao suporte para registrá-la no seu cadastro de streamer. Quando o repasse pelo Stripe estiver ativo para a sua conta, é preciso ter a conta Stripe vinculada e ativa. Sem o dado exigido pela via usada, o valor fica retido, sem juros ou correção, e não é perdido; é enviado depois que o cadastro estiver completo.
 
 ## 6. Ambiente de teste do Stripe
 Tudo o que aparecer marcado como teste do Stripe não move dinheiro real e não substitui o repasse por Pix.
@@ -100,5 +117,5 @@ Usamos seu nome, e-mail, canais informados, chave Pix (guardada cifrada), cupons
 
 ## 8. Vigência e encerramento
 A parceria pode ser encerrada por qualquer das partes. O cupom é desativado no encerramento e o vínculo da conta pode ser desfeito pela equipe, com motivo registrado e aviso a você. Comissões já devidas continuam sujeitas a estas regras.
-$streamer$, true, true, now())
+$streamer$, true, false, now())
 on conflict (kind, version) do nothing;
