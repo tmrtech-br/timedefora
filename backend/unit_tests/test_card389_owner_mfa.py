@@ -97,7 +97,11 @@ def test_streamer_mfa_verification_and_unlinked_denial(monkeypatch):
     assert auth.mfa_verify(auth.CodeIn(code='123456'), p) == {'ok': True}
     assert calls == [('user', 'session', '123456')]
     state['linked'] = False
+    p.mfa_enabled = True  # fator legado não concede autorização após perda do vínculo
     with pytest.raises(AppError) as exc:
         auth.mfa_verify(auth.CodeIn(code='123456'), p)
+    assert exc.value.code == 'forbidden'
+    with pytest.raises(AppError) as exc:
+        me.mfa_disable(auth.CodeIn(code='123456'), p)
     assert exc.value.code == 'forbidden'
     assert len(calls) == 1
