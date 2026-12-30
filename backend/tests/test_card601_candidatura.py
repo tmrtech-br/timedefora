@@ -6,9 +6,11 @@ import re
 import time
 from datetime import timedelta
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from app import migrate
 from app.config import settings
 from app.core import timeutil
 from app.core.db import all_, one, tx
@@ -539,3 +541,55 @@ def test_apagar_remove_tudo_do_mesmo_email_sem_dado_pessoal_na_auditoria(admin):
     r = admin.delete(url, json={'reason': 'pedido do titular'})
     assert r.status_code == 200, r.text
     assert [x['email'] for x in _rows()] == ['fica@exemplo.com']
+
+
+def test_link_enviado_com_atraso_nao_passa_das_48_horas(world, monkeypatch, freeze):
+    sender = streamer_applications.send_email
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('smtp')
+
+    monkeypatch.setattr(streamer_applications, 'send_email', broken)
+    at = timeutil.now()
+    freeze(at)
+    _apply()
+    _apply('velha@exemplo.com')
+    monkeypatch.setattr(streamer_applications, 'send_email', sender)
+    with tx() as conn:
+        conn.execute("update streamer_applications set created_at=%s where email='velha@exemplo.com'",
+                     (at - timedelta(hours=10),))
+    freeze(at + timedelta(hours=40))
+    assert streamer_applications.send_pending() == 1                 # a de 50 h não recebe link
+    row = next(r for r in _rows() if r['email'] == 'marina@exemplo.com')
+    assert row['confirm_expires_at'] == row['created_at'] + timedelta(hours=48)
+    freeze(at + timedelta(hours=48))
+    assert Api().post('/streamer-applications/confirm',
+                      json={'token': _token('marina@exemplo.com')}).status_code == 404
+    with tx() as conn:
+        streamer_applications.purge(conn)
+    assert _rows() == []
+
+
+def test_nome_curto_so_recusa_o_motivo_como_palavra_inteira(admin):
+    _apply(name='Ed')
+    url = f"/admin/streamers/applications/{_rows()[0]['id']}"
+    assert admin.delete(url, json={'reason': 'Ed pediu'}).status_code == 422
+    r = admin.delete(url, json={'reason': 'pedido do titular'})
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize('old,new', [
+    ('pessoas que procuram o suporte', 'quem procura o suporte'),
+    ('Após o encerramento da conta', 'Depois de encerrada a conta'),
+])
+def test_migracao_146_falha_se_a_politica_vigente_mudou(world, old, new):
+    sql = (migrate.MIGRATIONS_DIR / '146_streamer_candidatura.sql').read_text(encoding='utf-8')
+    block = sql[sql.index('do $$\ndeclare'):]
+    # Tudo numa transação só: o erro desfaz a mudança na Política, que os outros testes usam.
+    with pytest.raises(psycopg.errors.RaiseException), tx() as conn:
+        base = one(conn, "select body from policy_documents where kind='privacy' and version='1.2'")['body']
+        assert old in base
+        conn.execute("update policy_documents set is_current=false where kind='privacy'")
+        conn.execute("update policy_documents set is_current=true, body=%s where kind='privacy' and version='1.2'",
+                     (base.replace(old, new),))
+        conn.execute(block)

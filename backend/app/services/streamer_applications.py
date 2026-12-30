@@ -3,7 +3,7 @@
 O envio é anônimo e a resposta é sempre a mesma. A candidatura só entra na fila (e só então conta para repetida,
 duplicada e afins) depois que a pessoa confirma o e-mail pelo link. Não há teto global de envios: contra abuso há
 limite por IP e por e-mail e um desafio de processamento que aparece conforme o volume. O IP só é guardado como HMAC.
-Sem confirmação em 24 h a candidatura é apagada; recusadas e duplicadas, depois de 90 dias (`purge_due`)."""
+Sem confirmação, a candidatura é apagada quando o link vence (24 h) ou 48 h depois do envio; recusadas e duplicadas, depois de 90 dias (`purge_due`)."""
 from __future__ import annotations
 
 import hashlib
@@ -34,11 +34,12 @@ CLOSED_LIMIT = 500               # decididas mostradas na fila; as abertas apare
 # Confirmação de e-mail.
 CONFIRM_PAGE = '/parceiro-streamer/confirmar'
 CONFIRM_TTL = timedelta(hours=24)
+UNCONFIRMED_MAX = timedelta(hours=48)   # prazo da Política: sem confirmação, nada passa disto
 # Confirmações por 24 h (parâmetro `streamer_confirmation_daily_limit`): não deixam um abuso gastar a cota dos
 # e-mails de cadastro e de sessão. Cheia, o envio é recusado dizendo para tentar amanhã. Cada IP faz no máximo
 # DAILY_LIMIT envios por dia, então um só não a monopoliza.
 # Espera depois de cada falha de envio: uma queda do SMTP, curta ou de horas, não perde o link. Só depois da
-# última espera a falha é definitiva (a soma cabe nas 48 h em que o pedido sem envio fica guardado).
+# última espera a falha é definitiva (a soma cabe em UNCONFIRMED_MAX).
 CONFIRM_BACKOFF = tuple(timedelta(minutes=m) for m in (1, 10, 60, 180, 360, 720))
 CONFIRM_ATTEMPTS = len(CONFIRM_BACKOFF) + 1
 
@@ -212,7 +213,7 @@ def confirmation_message(link: str) -> tuple[str, str, str]:
     # Nada do que foi digitado entra no e-mail: quem recebe pode não ser quem enviou o formulário.
     paragraphs = [
         'Recebemos uma candidatura de parceiro streamer com este e-mail. Para ela entrar na análise, confirme o '
-        'endereço pelo link abaixo, que vale por 24 horas.',
+        'endereço pelo link abaixo, que vale por até 24 horas.',
         'Se não foi você, ignore este e-mail: sem a confirmação nada é analisado e os dados são apagados.',
     ]
     content = ('<p style="margin:0 0 14px">Olá!</p>'
@@ -234,9 +235,11 @@ def send_confirmation(application_id) -> bool:
                 or email_quota.sent_last_24h(conn) >= email_quota.ALERT_ABOVE):
             return False
         row = one(conn, """update streamer_applications
-            set confirm_token_hash=%s, confirm_expires_at=%s, confirmation_sent_at=%s
-            where id=%s and status='unconfirmed' and confirmation_sent_at is null returning email""",
-                  (_key('confirm', token), now + CONFIRM_TTL, now, application_id))
+            set confirm_token_hash=%s, confirm_expires_at=least(%s, created_at + %s), confirmation_sent_at=%s
+            where id=%s and status='unconfirmed' and confirmation_sent_at is null and created_at > %s
+            returning email""",
+                  (_key('confirm', token), now + CONFIRM_TTL, UNCONFIRMED_MAX, now, application_id,
+                   now - UNCONFIRMED_MAX))
     if not row:
         return False
     link = f"{settings.frontend_url.rstrip('/')}{CONFIRM_PAGE}#codigo={token}"
@@ -267,9 +270,9 @@ def send_pending() -> int:
     with tx() as conn:
         # Sem tentativa ainda: 2 min de folga para o envio feito junto com o pedido. Falhou: só depois da espera.
         rows = all_(conn, """select id from streamer_applications where status='unconfirmed'
-            and confirmation_sent_at is null and confirmation_attempts < %s
+            and confirmation_sent_at is null and confirmation_attempts < %s and created_at > %s
             and coalesce(confirmation_retry_at, created_at + interval '2 minutes') <= %s
-            order by created_at, id limit 10""", (CONFIRM_ATTEMPTS, now))
+            order by created_at, id limit 10""", (CONFIRM_ATTEMPTS, now - UNCONFIRMED_MAX, now))
     return sum(send_confirmation(r['id']) for r in rows)
 
 
@@ -493,7 +496,8 @@ def remove(conn, application_id, reason: str) -> None:
     if not row:
         raise not_found('Candidatura não encontrada.')
     # O motivo fica na auditoria, que sobrevive à exclusão: sem dados da pessoa.
-    if '@' in reason or row['name'].lower() in reason.lower():
+    # Palavra inteira: um nome curto ("Ed") não pode casar com "pedido".
+    if '@' in reason or re.search(rf'(?<!\w){re.escape(row["name"])}(?!\w)', reason, re.IGNORECASE):
         raise unprocessable('personal_data_in_reason', 'O motivo fica na auditoria: não inclua nome nem e-mail.')
     delete_for_email(conn, row['email'])
     audit_event(conn, 'streamer.application_deleted', 'streamer_applications', application_id, reason=reason)
@@ -502,10 +506,9 @@ def remove(conn, application_id, reason: str) -> None:
 # ------------------------------------------------------------------ retenção
 def purge(conn) -> int:
     now = timeutil.now()
-    # Sem confirmação no prazo (link vencido ou e-mail que nunca saiu em 48 h): nada fica guardado.
+    # Sem confirmação no prazo (link vencido ou 48 h desde o envio do formulário): nada fica guardado.
     conn.execute("""delete from streamer_applications where status='unconfirmed'
-        and (confirm_expires_at <= %s or (confirm_expires_at is null and created_at <= %s))""",
-                 (now, now - 2 * CONFIRM_TTL))
+        and (confirm_expires_at <= %s or created_at <= %s)""", (now, now - UNCONFIRMED_MAX))
     # O código do IP só serve para limitar envios recentes.
     conn.execute('update streamer_applications set ip_hash=null where ip_hash is not null and created_at <= %s',
                  (now - timedelta(days=2),))

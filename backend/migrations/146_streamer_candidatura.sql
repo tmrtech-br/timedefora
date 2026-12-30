@@ -87,11 +87,18 @@ begin
   while exists (select 1 from public.policy_documents where kind = 'privacy' and version = major || '.' || minor) loop
     minor := minor + 1;
   end loop;
-  -- Abertura e tabela de retenção (seção 6) passam a citar os candidatos.
+  -- Abertura e tabela de retenção (seção 6) passam a citar os candidatos. Se o texto vigente mudou e um trecho não
+  -- for encontrado, a migração falha (e nada é aplicado) em vez de publicar a Política pela metade.
   body := replace(cur.body, 'de jogadores, proprietários e pessoas que procuram o suporte',
     'de jogadores, proprietários, parceiros streamers, candidatos à parceria e pessoas que procuram o suporte');
   body := regexp_replace(body, '(\r?\n\r?\nApós o encerramento da conta)',
     E'\n| Candidaturas de streamer | Sem confirmação: até 48 horas; código do IP: cerca de 2 dias; recusadas e duplicadas: 90 dias; em análise e aprovadas: ver seção 12 | Apagadas quando o e-mail da conta é confirmado |\\1');
+  if strpos(body, 'parceiros streamers, candidatos à parceria') = 0 then
+    raise exception 'Migração 146: a abertura da Política de Privacidade % não tem o trecho esperado', cur.version;
+  end if;
+  if strpos(body, '| Candidaturas de streamer |') = 0 then
+    raise exception 'Migração 146: a tabela de retenção da Política de Privacidade % não foi encontrada', cur.version;
+  end if;
   update public.policy_documents set is_current = false, updated_at = now() where id = cur.id;
   insert into public.policy_documents
     (kind, version, title, body, is_current, requires_legal_review, requires_reacceptance, published_at)
