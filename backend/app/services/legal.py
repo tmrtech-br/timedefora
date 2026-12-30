@@ -200,11 +200,11 @@ _WEEKDAYS = ('segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 's
 
 def streamer_payout_rule(st: dict) -> str:
     """Card 597: prazo da comissão do streamer, igual no e-mail e nos termos e igual no Pix e no Stripe. As esperas
-    são as do código (`stripe_splits.MIN_AGE` desde a aprovação do pagamento e `PAYOUT_DELAY` desde o fim da
+    são as do código (o parâmetro desde a aprovação do pagamento e `PAYOUT_DELAY` desde o fim da
     sessão); o dia e a hora do repasse semanal do Stripe vêm dos Parâmetros."""
-    from .stripe_splits import MIN_AGE
+    days = st.get('payout_delay_days', 7)
     hours = int(PAYOUT_DELAY.total_seconds() // 3600)
-    return (f'Liberada {MIN_AGE.days} dias depois da aprovação do pagamento e somente depois de a sessão terminar '
+    return (f'Liberada {days} dias depois da aprovação do pagamento e somente depois de a sessão terminar '
             f'sem incidente (mínimo de {hours} horas após a sessão). Pelo Stripe, o envio é no repasse semanal de '
             f"{_WEEKDAYS[int(st.get('stripe_payout_weekday', 0))]}, {int(st.get('stripe_payout_hour', 10))}h, horário de Brasília.")
 
@@ -243,6 +243,7 @@ def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str
         '{email_privacidade}': privacy_email or support_fallback,
         '{encarregado_lgpd}': dpo_contact or support_fallback,
         '{prazo_streamer}': streamer_payout_rule(st),
+        '{prazo_repasse_novo}': (f"{st.get('payout_delay_days', 7)} dias após a aprovação do pagamento e somente depois de a sessão terminar sem incidente, com mínimo de 24 horas após a sessão"),
         '{retencao_streamer}': streamer_retention_rule(st),
         '{parcela_proprietario}': _pct(share),
         '{parcela_plataforma}': _pct(10000 - share),

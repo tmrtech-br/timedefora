@@ -3686,7 +3686,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
                      'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
-                     'psapp_link_enabled', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'streamer_retained_expiry_days', 'streamer_retained_expiry_test', 'streamer_pix_mfa_cooldown_hours', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
+                     'psapp_link_enabled', 'payout_delay_days', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'streamer_retained_expiry_days', 'streamer_retained_expiry_test', 'streamer_pix_mfa_cooldown_hours', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
                      'spectator_requires_screen_guard', 'checkout_connection_consent_enabled', 'checkout_connection_policy_version'}
 
 
@@ -3928,6 +3928,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             raise unprocessable('validation_error', f'Informe um número inteiro de 1 a {maximum}.')
     if key == 'booking_rate_cents_per_minute' and (type(body.value) is not int or not 0 <= body.value <= 49000):
         raise unprocessable('validation_error', 'Informe de 0 a 49000 centavos por minuto.')
+    if key == 'payout_delay_days' and (type(body.value) is not int or not 1 <= body.value <= 30):
+        raise unprocessable('validation_error', 'Informe um número inteiro de 1 a 30 dias.')
     if key in ('stripe_payout_weekday', 'stripe_payout_hour'):
         maximum = 6 if key == 'stripe_payout_weekday' else 23
         if type(body.value) is not int or not 0 <= body.value <= maximum:
@@ -4074,9 +4076,12 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         if key in ('prewake_enabled', 'prep_lead_minutes', 'setup_minutes', 'join_bonus_seconds'):
             agents = all_(conn, 'select id from console_agents order by id')
             occupancy_before = {row['id']: agent_capacity.snapshot(conn, row['id']) for row in agents}
+        if key == 'payout_delay_days':
+            from ..services import payout_deadline
+            payout_deadline.lock(conn, exclusive=True)
         schedule_key = key in ('payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour')
         days_key = key == 'streamer_retained_expiry_days'
-        previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key or days_key else None
+        previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key or days_key or key == 'payout_delay_days' else None
         conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                         on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''', (key, Jsonb(body.value), p.user_id))
         if schedule_key and (not previous_value or previous_value['value'] != body.value):
@@ -4084,11 +4089,14 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                             on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''',
                          (stripe_payouts.CHANGED_KEY, Jsonb(timeutil.now().isoformat()), p.user_id))
+        if key == 'payout_delay_days' and body.value != (previous_value['value'] if previous_value else DEFAULTS[key]):
+            payout_deadline.notify_change(conn, previous_value['value'] if previous_value else DEFAULTS[key],
+                                          body.value, timeutil.now().isoformat())
         if days_key and body.value != (previous_value['value'] if previous_value else DEFAULTS[key]):
             streamer_retention.on_days_changed(conn, p.user_id)    # card 597: nada retroativo, novo aceite
         for agent_id, before in occupancy_before.items():
             agent_capacity.validate(conn, agent_id, previous=before)
-        audit_event(conn, 'settings.changed', 'global_settings', key, reason=body.reason, details={'value': body.value})
+        audit_event(conn, 'settings.changed', 'global_settings', key, reason=body.reason, details={'value': body.value, **({'previous_value': previous_value['value'] if previous_value else DEFAULTS[key]} if key == 'payout_delay_days' else {})})
     # The transaction has committed; validators above deliberately run uncached.
     invalidate_settings_snapshots()
     return {'ok': True}

@@ -18,7 +18,7 @@ log = logging.getLogger('locaplay.notifications')
 SENDING_LEASE = timedelta(minutes=5)   # prazo da reserva 'sending' antes de a entrega voltar à fila
 
 # Eventos cujo e-mail é transacional essencial (não depende de preferência opcional).
-ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved', 'stripe_onboarding_code', 'stripe_account_status', 'stripe_money_alert', 'stripe_payout_summary', 'streamer_access', 'streamer_retention',
+ESSENTIAL_EMAIL = {'payout_delay_changed', 'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved', 'stripe_onboarding_code', 'stripe_account_status', 'stripe_money_alert', 'stripe_payout_summary', 'streamer_access', 'streamer_retention',
                    'payment_rejected', 'hold_expired', 'turn_soon_5', 'turn_ready', 'reservation_cancelled',
                    'refund_completed', 'needs_resolution', 'multiplayer_resolution', 'console_failure', 'schedule_changed', 'new_login',
                    'console_not_ready', 'staff_incident', 'owner_sale_completed', 'owner_interest', 'owner_enrolled', 'profile_adequacy_expired',
@@ -218,6 +218,9 @@ def _template(conn, code: str, channel: str) -> dict | None:
     # Templates em código para disponibilizar a proteção sem migration/seed em produção.
     # Usam a mesma fila, renderização com escape e identidade dos e-mails transacionais.
     payout_templates = {
+        'payout_delay_changed': (
+            'Prazo dos repasses atualizado',
+            'Olá, {nome_usuario}! {aviso} Confira seus repasses em {link}.'),
         'streamer_access': (
             'Parceria de streamer: acesso da conta',
             'Olá, {nome_usuario}! {aviso} Se isso não era esperado, fale com o suporte.'),

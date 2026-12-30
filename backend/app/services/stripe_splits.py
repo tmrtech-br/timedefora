@@ -11,11 +11,10 @@ from datetime import timedelta
 from ..core import timeutil
 from ..core.db import all_, audit_event, one, tx
 from ..core.errors import AppError, conflict, not_found
-from . import notifications, owner_payouts, stripe_accounts, stripe_provider, streamer_commissions
+from . import payout_deadline, notifications, owner_payouts, stripe_accounts, stripe_provider, streamer_commissions
 from .stripe_provider import StripeProvider
 
 log = logging.getLogger(__name__)
-MIN_AGE = timedelta(days=7)        # decisão do dono: estorno dentro do prazo não precisa de reversão
 CLAIM_TTL = timedelta(minutes=5)   # envio sem resposta: depois disso, confere no Stripe e tenta de novo
 # O Stripe guarda também o erro 500 sob a chave: depois deste prazo, sem nada no Stripe, a tentativa usa outra.
 NEW_KEY_AFTER = timedelta(hours=1)
@@ -408,10 +407,11 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
     with tx(actor_id) as conn:
         payment = _payment(conn, payment_id, lock=True)
         split = _record(conn, payment)
+        payout_delay = payout_deadline.delay(conn)
     if payment['status'] != 'approved':
         raise conflict('payment_not_approved', 'Só venda aprovada pode ser transferida.')
-    if not payment['approved_at'] or payment['approved_at'] > timeutil.now() - MIN_AGE:
-        raise conflict('sale_too_recent', 'Só vendas com mais de 7 dias entram no repasse.')
+    if not payment['approved_at'] or payment['approved_at'] > timeutil.now() - payout_delay:
+        raise conflict('sale_too_recent', f'Só vendas aprovadas há pelo menos {payout_delay.days} dias entram no repasse.')
     if split['hold_reason']:
         raise conflict('split_held', HOLDS[split['hold_reason']])
     shares = _shares(split)
@@ -441,7 +441,11 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
     results, claimed = [], []
     now = timeutil.now()
     with tx(actor_id) as conn:
+        payout_deadline.lock(conn)
         current = _payment(conn, payment_id, lock=True)   # serializa duas execuções da mesma venda
+        delay = payout_deadline.delay(conn)
+        if not current['approved_at'] or current['approved_at'] > timeutil.now() - delay:
+            raise conflict('sale_too_recent', f'Só vendas aprovadas há pelo menos {delay.days} dias entram no repasse.')
         no_pix = _streamer_without_pix(conn, current['reservation_id'])
         if current['status'] != 'approved' or _record(conn, current) != split:
             raise conflict('split_changed', 'A venda mudou enquanto conferíamos. Tente de novo.')
@@ -590,7 +594,7 @@ def admin_listing(conn) -> list[dict]:
         row['owners'] = [{'username': o['username'], 'cents': int(o['cents'])}
                          for o in owner_parts(conn, reservation_id)] if row['hold_reason'] else []
         row['hold'] = HOLDS.get(row.pop('hold_reason'))
-        row['eligible'] = bool(row['approved_at'] and row['approved_at'] <= now - MIN_AGE)
+        row['eligible'] = bool(row['approved_at'] and row['approved_at'] <= now - payout_deadline.delay(conn))
         for item in row['transfers']:
             item['reason'] = HOLDS.get(item['reason'])
     return rows

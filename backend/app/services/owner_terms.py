@@ -85,7 +85,10 @@ def confirm_text(terms, digest):
 def sale_policy_id(conn):
     plan = rollout(get_settings(conn), timeutil.now())
     if not plan or not plan['active']:
-        return None
+        # A 2.4 só é considerada após publicação explícita da candidata revisada.
+        terms = conn.execute("select id from policy_documents where kind='owner_terms' and version='2.4' "
+                             "and is_current and not requires_legal_review").fetchone()
+        return terms['id'] if terms else None
     terms = conn.execute("select id from policy_documents where kind='owner_terms' and version=%s "
                          "and not requires_legal_review", (VERSION,)).fetchone()
     # Ausência de candidata bloqueia apenas inventário de terceiros, nunca o da Plataforma.

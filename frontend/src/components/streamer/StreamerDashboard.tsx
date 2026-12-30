@@ -200,7 +200,7 @@ export default function StreamerDashboard({
     : PERIOD_LABELS[period];
 
   const waitingOnly24h = balanceTotals.aguardando_7_dias_centavos === 0 && balanceTotals.aguardando_24_horas_centavos > 0;
-  const waitingLabel = waitingOnly24h ? 'Aguardando 24 horas' : 'Aguardando 7 dias';
+  const waitingLabel = waitingOnly24h ? 'Aguardando 24 horas' : 'Aguardando o prazo do pagamento';
   const waitingValue = waitingOnly24h
     ? moneyWithCents(balanceTotals.aguardando_24_horas_centavos)
     : moneyWithCents(balanceTotals.aguardando_7_dias_centavos);

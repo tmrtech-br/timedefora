@@ -178,10 +178,10 @@ function StripeSplitsSection() {
     s.excess_cents ? `Estorno após transferência: ${money(s.excess_cents)} a recuperar` : null,
     ...s.transfers.map((t) => `${TRANSFER_STATUS[t.status] ?? t.status} ${money(t.status === 'offset' ? t.offset_cents ?? 0 : t.amount_cents)}${t.status !== 'offset' && t.offset_cents ? ` (mais ${money(t.offset_cents)} abatido de dívida)` : ''}${t.reason ? ` (${t.reason})` : ''}`),
     s.hold,
-  ].filter(Boolean).join(' · ') || (s.eligible ? 'Pronta para transferir' : 'Aguardando 7 dias');
+  ].filter(Boolean).join(' · ') || (s.eligible ? 'Pronta para transferir' : 'Aguardando o prazo de repasse');
   return <>{isSuper && <StripeReconciliation />}<section className="card stack">
     <h2 style={{ margin: 0 }}>Divisão por venda no Stripe (teste)</h2>
-    <p className="small muted">Só teste. A transferência vale para venda com mais de 7 dias e conta ativa; repetir não paga duas vezes.</p>
+    <p className="small muted">Só teste. A transferência exige prazo de repasse cumprido e conta ativa; repetir não paga duas vezes.</p>
     {last && <p className="small">Último lote semanal: {dateTime(last.slot)} · {last.sent} enviada(s), {last.held} retida(s), {last.failed} com falha{last.finished_at ? '' : ' (em andamento)'}</p>}
     {isSuper && <div className="row wrap">{batches.data?.filter((b) => b.has_report).slice(0, 4).map((b) => <BatchReportButton key={b.id} id={b.id} slot={b.slot} />)}</div>}
     {msg}
@@ -332,7 +332,7 @@ export default function OwnerPayouts() {
     <AdminHeader eyebrow="Financeiro" title="Repasses a proprietários" subtitle="Parte do proprietário de cada sessão concluída sem problemas." />
     <section className="card stack">
       {total > 0 && <div><span className="pill amber">A pagar neste filtro: {money(total)}</span></div>}
-      <p className="small muted" style={{ margin: 0 }}>Gerados 24 horas após uma sessão concluída sem problemas. Pague pelo banco (Pix ou transferência) e marque como pago:
+      <p className="small muted" style={{ margin: 0 }}>Gerados após o prazo do pagamento e pelo menos 24 horas após uma sessão concluída sem problemas. Pague pelo banco (Pix ou transferência) e marque como pago:
         o proprietário é avisado e vê o comprovante.</p>
       {msg}
       <form className={styles.filters} onSubmit={(event) => { event.preventDefault(); setAsked(true); setFilters({ ...draft, search: draft.search.trim() }); }}>
@@ -485,7 +485,7 @@ export default function OwnerPayouts() {
               <p style={{ margin: '0 0 8px' }}><b>Cupom integral: o jogador não pagou. A plataforma custeia {money(decision.item.owner_cents)} ao proprietário, calculados sobre o preço cheio.</b></p>
             )}
             {decision.action === 'release'
-              ? 'A apuração poderá seguir para o fluxo normal de repasse após as demais verificações e o prazo de 24 horas. A liberação não envia dinheiro e o valor continua pendente no portal até o pagamento.'
+              ? 'A apuração poderá seguir para o fluxo normal de repasse após as demais verificações e os prazos do pagamento e da sessão. A liberação não envia dinheiro e o valor continua pendente no portal até o pagamento.'
               : 'Rejeição definitiva: esta apuração será encerrada sem pagamento e não poderá ser reaberta. O histórico será preservado e o valor deixará de constar como pendente no portal do proprietário.'}
           </div>
           <Field label="Motivo da decisão" required error={reasonError}>

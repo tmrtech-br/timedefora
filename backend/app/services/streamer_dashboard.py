@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..core import timeutil
 from ..core.db import all_, one
-from . import owner_payouts, stripe_accounts, stripe_provider, stripe_splits, streamers
+from . import payout_deadline, owner_payouts, stripe_accounts, stripe_provider, stripe_splits, streamers
 
 PAGE_SIZE = 25
 
@@ -63,7 +63,7 @@ def _facts_sql() -> str:
                     and not exists (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
                       where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null
                         and sp.hold_reason <> 'aguarda_24h')
-                    then 'Aguardando o prazo de 7 dias.'
+                    then 'Aguardando o prazo de ' || %(payout_days)s || ' dias.'
                   when st.status in ('cancelled','rejected') or cr.status='released' then 'Comissão cancelada.'
                   when st.status='held' then 'Comissão em análise.'
                   when st.id is null then 'Aguardando apuração.'
@@ -98,7 +98,7 @@ def _params(conn, user_id, streamer_id, de=None, ate=None, is_owner=False):
     now = timeutil.now()
     stripe_enabled = _stripe_visible(conn, user_id, streamer_id)
     return {'user': user_id, 'streamer': streamer_id, 'de': de, 'ate': ate,
-            **streamers._deadlines(), 'stripe_cutoff': now - stripe_splits.MIN_AGE,
+            **streamers._deadlines(conn), 'stripe_cutoff': now - payout_deadline.delay(conn), 'payout_days': payout_deadline.delay(conn).days,
             'stripe_enabled': stripe_enabled,
             'stripe_payable': stripe_accounts.enabled_for(conn, user_id),
             'owner': is_owner,

@@ -197,7 +197,10 @@ def _streamer_run(conn, streamer_id, reservation_ids: list, days: int, since, in
                                    legal.streamer_retention_rule({DAYS_KEY: days}))
     if not accepted:
         return 0      # quem não aceitou o texto com este prazo não perde nada
-    rows = all_(conn, f'''select st.*, gs.ended_at, {streamers._PAID_AT} paid_at from streamer_commissions st
+    rows = all_(conn, f'''select st.*, gs.ended_at, {streamers._PAID_AT} paid_at,
+            exists (select 1 from payments p where p.reservation_id=st.reservation_id and not p.is_duplicate
+                    and p.status in ('approved','refunded','charged_back') and p.approved_at is null) missing_approval
+        from streamer_commissions st
         join game_sessions gs on gs.id=st.session_id
         where st.streamer_id=%s and st.reservation_id = any(%s) and {_scope(include_test)}
         order by st.id for update of st''', (streamer_id, reservation_ids))
@@ -206,6 +209,8 @@ def _streamer_run(conn, streamer_id, reservation_ids: list, days: int, since, in
     warn: dict[int, list] = {}
     expired = []
     for row in rows:
+        if row['missing_approval']:
+            continue  # não inventa marco para pagamento sem data de aprovação
         payment = _stripe_payment(conn, row['reservation_id'])
         missing = None if _platform_hold(conn, payment) else _missing(conn, streamer, payment)
         if not missing:       # completo, ou parado em análise: o prazo não corre
@@ -213,8 +218,8 @@ def _streamer_run(conn, streamer_id, reservation_ids: list, days: int, since, in
             continue
         payable = [row['eligible_since'] or row['created_at'], row['ended_at'] + owner_payouts.PAYOUT_DELAY]
         if row['paid_at']:     # o prazo de 7 dias vale para as duas vias de repasse
-            from .stripe_splits import MIN_AGE
-            payable.append(row['paid_at'] + MIN_AGE)
+            from .payout_deadline import delay
+            payable.append(row['paid_at'] + delay(conn))
         start = max(payable + [since, accepted] + ([row['retention_reset_at']] if row['retention_reset_at'] else []))
         if start > now:
             continue

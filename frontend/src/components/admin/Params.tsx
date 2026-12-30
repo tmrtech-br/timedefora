@@ -354,9 +354,17 @@ export default function Params() {
               aria-label={`Exigir cadastro Stripe: ${v.stripe_required_to_publish === true ? 'ligado' : 'desligado'}`}
               onClick={() => ask('stripe_required_to_publish', v.stripe_required_to_publish !== true, 'Exigir Stripe para publicar console')} />
           </fieldset>
+          <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
+            <div><h3>Prazo dos repasses<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
+              <p>Aplica-se a repasses pendentes de proprietário e streamer, por Pix e Stripe. O prazo começa na aprovação do pagamento; a sessão deve ter terminado sem incidente há pelo menos 24 horas.</p></div>
+            <label className="field">Dias
+              <input key={String(v.payout_delay_days)} type="number" min={1} max={30} defaultValue={Number(v.payout_delay_days ?? 7)}
+                onBlur={(e) => { const days = Number(e.target.value); if (e.target.value !== '' && Number.isInteger(days) && days >= 1 && days <= 30 && days !== Number(v.payout_delay_days ?? 7)) ask('payout_delay_days', days, `Prazo dos repasses: ${days} dias`); }} />
+            </label>
+          </fieldset>
           {v.payment_gateway === 'stripe' && <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
             <div><h3>Repasse semanal no Stripe<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
-              <p>Dia e hora (horário de Brasília) em que o lote sai. Só vendas com mais de 7 dias; só o superadministrador altera.</p></div>
+              <p>Dia e hora (horário de Brasília) em que o lote sai. Só vendas com o prazo de repasse cumprido; só o superadministrador altera.</p></div>
             <div className="param-ctrl">
               <label className="field" style={{ flex: 1, minWidth: 0 }}>Dia<select value={Number(v.stripe_payout_weekday ?? 0)}
                 onChange={(e) => ask('stripe_payout_weekday', Number(e.target.value), `Dia do repasse: ${WEEKDAYS[Number(e.target.value)]}`)}>

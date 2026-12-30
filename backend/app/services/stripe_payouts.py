@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from ..core import timeutil
 from ..core.db import all_, audit_event, one, tx
 from ..core.errors import AppError
-from . import notifications, stripe_accounts, stripe_provider, stripe_splits
+from . import payout_deadline, notifications, stripe_accounts, stripe_provider, stripe_splits
 from .settings_store import get_settings
 
 log = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ def _candidates(conn, batch_id, due: datetime, now: datetime, limit: int | None 
           and least(s.owner_cents + s.streamer_cents, s.total_cents - s.refunded_cents) > coalesce((select sum(t.owner_cents + t.streamer_cents)
                 from stripe_transfers t where t.payment_id=p.id and t.status in ('created', 'offset')), 0)
           and (i.payment_id is null or (i.status='retry' and i.updated_at <= %s))
-        order by p.approved_at limit %s''', (batch_id, due - stripe_splits.MIN_AGE, now - RETRY_AFTER, limit))
+        order by p.approved_at limit %s''', (batch_id, due - payout_deadline.delay(conn), now - RETRY_AFTER, limit))
 
 
 def _send(batch_id, payment_id, reason: str) -> None:
