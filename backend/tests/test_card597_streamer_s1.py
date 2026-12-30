@@ -1,5 +1,6 @@
 """Card 597 (S1): vínculo do streamer por convite, recebedor único, termos e autorização de proprietário."""
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,8 @@ from app.core.db import all_, insert, one, tx
 from app.services import account_deletion, legal, streamer_email, streamer_link, stripe_accounts, stripe_readiness, streamers
 
 from conftest import Api, admin_api, at, login, make_user
+from test_card499_streamers import _buy, _play, _setup
+from test_repasses import _real_sale
 
 ROOT = Path(__file__).resolve().parents[2]
 PIX = {'pix_key_type': 'email', 'pix_key': 'pix@exemplo.com'}
@@ -205,7 +208,7 @@ def test_termos_obrigatorios_antes_do_cadastro_de_recebimento(admin):
     with tx() as conn:
         assert streamer_link.terms_pending(conn, user['id'])
     access = api.get('/streamer/access').json()
-    assert access['terms']['version'] == '1.0' and not access['terms']['accepted_at']
+    assert access['terms']['version'] == '1.1' and not access['terms']['accepted_at']
     body = access['terms']['body']
     assert '24 horas' in body and '{' not in body          # gateway padrão: repasse por Pix
     partial = api.post('/streamer/terms/accept', json={'policy_version_id': access['terms']['id'], 'accepted_sections': [0],
@@ -215,7 +218,7 @@ def test_termos_obrigatorios_antes_do_cadastro_de_recebimento(admin):
     assert _accept(api).status_code == 200               # repetir não duplica
     with tx() as conn:
         rows = all_(conn, "select * from policy_acceptances where context='streamer_enrollment' and user_id=%s", (user['id'],))
-        assert len(rows) == 1 and rows[0]['ip'] and rows[0]['details']['version'] == '1.0'
+        assert len(rows) == 1 and rows[0]['ip'] and rows[0]['details']['version'] == '1.1'
         assert not streamer_link.terms_pending(conn, user['id'])
     assert api.get('/streamer/access').json()['terms']['accepted_at']
 
@@ -236,15 +239,16 @@ def test_email_de_boas_vindas_leva_codigo_e_botao_de_aluguel(admin):
         assert 'código de convite' not in part
 
 
+_REGRA = ('Liberada 7 dias depois da aprovação do pagamento e somente depois de a sessão terminar sem incidente '
+          '(mínimo de 24 horas após a sessão). Pelo Stripe, o envio é no repasse semanal de ')
+
+
 @pytest.mark.parametrize(('settings_values', 'expected'), [
-    ({'payment_gateway': 'mercadopago'}, 'Liberada 24 horas depois'),
-    ({'payment_gateway': 'stripe', 'stripe_payout_weekday': 0, 'stripe_payout_hour': 10},
-     'Pelo Stripe: liberada 7 dias depois da aprovação do pagamento e somente depois de a sessão terminar sem '
-     'incidente (mínimo de 24 horas após a sessão), no repasse semanal de segunda-feira, 10h, horário de Brasília.'),
-    ({'payment_gateway': 'stripe', 'stripe_payout_weekday': 5, 'stripe_payout_hour': 18}, 'no repasse semanal de sábado, 18h,'),
-    ({'payment_gateway': 'stripe', 'payments_live': True}, 'Liberada 24 horas depois'),
+    ({'payment_gateway': 'mercadopago'}, _REGRA + 'segunda-feira, 10h, horário de Brasília.'),
+    ({'payment_gateway': 'stripe', 'stripe_payout_weekday': 5, 'stripe_payout_hour': 18}, _REGRA + 'sábado, 18h,'),
+    ({'payment_gateway': 'stripe', 'payments_live': True}, _REGRA + 'segunda-feira, 10h,'),
 ])
-def test_prazo_segue_o_provedor_ativo_no_email_e_nos_termos(admin, settings_values, expected):
+def test_prazo_unico_de_7_dias_no_email_e_nos_termos(admin, settings_values, expected):
     from psycopg.types.json import Jsonb
     with tx() as conn:
         for key, value in settings_values.items():
@@ -259,8 +263,7 @@ def test_prazo_segue_o_provedor_ativo_no_email_e_nos_termos(admin, settings_valu
     with tx() as conn:
         terms = streamer_link.current_terms(conn)['body']
     for text in (_mail('real@canal.com'), terms):
-        assert expected in text
-        assert ('Pelo Stripe' in text) != expected.startswith('Liberada 24')
+        assert expected in text and 'Liberada 24' not in text
 
 
 def test_falha_no_envio_mantem_o_codigo_anterior(admin, monkeypatch):
@@ -325,4 +328,83 @@ def test_relatorio_de_conferencia_e_somente_leitura(world):
     with psycopg.connect(TEST_DB) as conn:
         conn.execute('set transaction read only')
         row = conn.execute(query).fetchone()
-    assert row[0] == 'Relatorio' and row[6] == 'VINCULA'
+    assert row[0] == 'Relatorio' and row[9] == 'VINCULA'    # colunas da conta entraram antes
+
+
+# ------------------------------------------------------------------ correções da revisão (pareceres A e B)
+def test_email_trocado_por_fora_desfaz_o_vinculo(admin):
+    """A API anterior não conhece o vínculo: o gatilho da migração o desfaz mesmo assim."""
+    streamer, _, _ = _linked(admin, 'gatilho')
+    with tx() as conn:
+        conn.execute('update streamers set email=%s where id=%s', ('GATILHO@canal.com', streamer['id']))
+    assert _row(streamer)['user_id'] is not None                       # só mudou a caixa
+    with tx() as conn:
+        conn.execute('update streamers set email=%s where id=%s', ('novo@canal.com', streamer['id']))
+    row = _row(streamer)
+    assert row['user_id'] is None and row['linked_at'] is None and row['payout_blocked_at']
+
+
+def test_desvinculado_nao_recebe_pix_ate_novo_vinculo_ou_nova_chave(admin):
+    streamer, _, _ = _linked(admin, 'pixbloq')
+    url = f"/admin/streamers/{streamer['id']}"
+    assert admin.post(f'{url}/unlink', json={'reason': 'Conta errada'}).status_code == 200
+    assert admin.get(url).json()['payout_blocked'] is True
+    body = {'expected_amount_cents': 100, 'paid_on': '2026-12-02', 'idempotency_key': 'desvinculado-1'}
+    assert admin.post(f'{url}/payouts', json=body).json()['code'] == 'unlinked_blocked'
+    assert admin.patch(url, json=PIX).status_code == 200
+    assert admin.get(url).json()['payout_blocked'] is False
+    assert admin.post(f'{url}/payouts', json=body).json()['code'] == 'nothing_to_pay'
+
+
+def test_proprietario_de_console_tambem_aceita_os_termos_de_streamer(admin, world):
+    _, user, _ = _linked(admin, 'donoduplo')
+    with tx() as conn:
+        conn.execute('update consoles set owner_user_id=%s where id=%s', (user['id'], world['console']['id']))
+        assert streamer_link.terms_pending(conn, user['id'])
+
+
+def test_quem_ja_e_proprietario_nao_recebe_convite_para_alugar(admin):
+    owner = make_user('ja_dono', roles=('client', 'owner'))
+    streamer = _streamer(admin, 'Ja Dono', 'jadono@canal.com', owner_user_id=str(owner['id']), owner_authorized=True)
+    assert admin.post('/admin/coupons', json={'code': 'DONO10', 'discount_type': 'percent', 'discount_value': 10,
+                                              'streamer_id': streamer['id'], 'per_user_limit': 5}).status_code == 201
+    assert admin.post(f"/admin/streamers/{streamer['id']}/email").status_code == 200
+    text = _mail('jadono@canal.com')
+    assert 'Tenho vontade de alugar' not in text and 'termos serão pedidos' not in text
+
+
+def test_conta_sem_senha_e_avisada_para_criar_uma(admin):
+    _, user, api = _linked(admin, 'soGoogle')
+    with tx() as conn:
+        conn.execute('update users set password_hash=null where id=%s', (user['id'],))
+    assert _accept(api).json()['code'] == 'password_not_set'
+
+@pytest.mark.parametrize(('when', 'payable'), [(at(8, 8), False), (at(9, 8), True)])
+def test_pix_espera_7_dias_desde_a_aprovacao(world, freeze, when, payable):
+    """Venda aprovada em 02/12 às 08:00: no 6º dia ainda não sai; no 7º sai."""
+    _assert_payable(world, freeze, when, payable)
+
+
+@pytest.mark.parametrize(('when', 'payable'), [(at(3, 7), False), (at(3, 9), True)])
+def test_pix_espera_24_horas_da_sessao_mesmo_com_pagamento_antigo(world, freeze, when, payable):
+    _assert_payable(world, freeze, when, payable, approved_at=at(2, 8) - timedelta(days=10))
+
+
+def _assert_payable(world, freeze, when, payable, approved_at=None):
+    admin, streamer = _setup(world, freeze)
+    player, rid, _ = _buy(world, freeze)
+    _play(freeze, player, rid)
+    _real_sale(rid)                                    # sem isto a venda é de teste e fica fora dos saldos reais
+    if approved_at:
+        with tx() as conn:
+            conn.execute('update payments set approved_at=%s, created_at=%s where reservation_id=%s',
+                         (approved_at, approved_at, rid))
+            conn.execute("update global_settings set value=to_jsonb(%s::text) where key='payments_real_since'",
+                         ((approved_at - timedelta(hours=1)).isoformat(),))
+    freeze(when)
+    boss, _ = admin_api('chefe_prazo')
+    item = boss.get(f"/admin/streamers/{streamer['id']}").json()
+    assert (item['available_cents'], item['pending_cents']) == ((300, 0) if payable else (0, 300))
+    r = boss.post(f"/admin/streamers/{streamer['id']}/payouts",
+                  json={'expected_amount_cents': 300, 'paid_on': '2026-12-02', 'idempotency_key': 'borda-prazo-1'})
+    assert (r.status_code == 201) is payable, r.text

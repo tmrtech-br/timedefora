@@ -2,6 +2,7 @@
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from app.config import settings
+from app.core import security
 from app.core.db import one, tx
 from app.services import streamer_dashboard, stripe_accounts
 from conftest import admin_api, at, login, make_user
@@ -24,6 +25,7 @@ def test_repasse_pix_preserva_data_em_sessao_utc(world, monkeypatch):
     assert [row['data'].astimezone(ZoneInfo('America/Fortaleza')).date() for row in rows] == [
         date(2027, 1, 1), date(2026, 12, 31)]
     assert rows[0]['data'] == datetime(2027, 1, 1, 3, tzinfo=timezone.utc)
+    assert [row['data_pix'] for row in rows] == [date(2027, 1, 1), date(2026, 12, 31)]
 
 
 def test_acesso_termos_e_isolamento(world, freeze, monkeypatch):
@@ -60,6 +62,7 @@ def test_acesso_termos_e_isolamento(world, freeze, monkeypatch):
     response = first_api.get('/streamer/sales?streamer_id=' + str(second['id']))
     assert response.status_code == 200, response.text
     assert response.json()['total'] == 1 and response.json()['itens'][0]['cupom'] == 'S2PRIMEIRO'
+    assert datetime.fromisoformat(response.json()['itens'][0]['data']).astimezone(timezone.utc).hour == 3
     assert first_api.get('/streamer/payouts').json()['total'] == 1
     assert first_api.get('/streamer/summary').json()['cupom']['code'] == 'S2PRIMEIRO'
     assert second_api.get('/streamer/sales').json()['itens'][0]['cupom'] == 'S2SEGUNDO'
@@ -159,6 +162,12 @@ def test_stripe_aguarda_sete_dias_e_respeita_retencao(world, freeze, monkeypatch
     waiting = api.get('/streamer/summary')
     assert waiting.status_code == 200, waiting.text
     assert waiting.json()['totais']['teste']['aguardando_7_dias_centavos'] == 300
+    with tx() as conn:
+        conn.execute("update stripe_splits set hold_reason='apuracao_retida' where payment_id=%s", (payment['id'],))
+    held = api.get('/streamer/summary').json()['totais']['teste']
+    assert held['retido_centavos'] == 300 and held['aguardando_7_dias_centavos'] == 0
+    with tx() as conn:
+        conn.execute('update stripe_splits set hold_reason=null where payment_id=%s', (payment['id'],))
     freeze(at(11, 9))
     ready = api.get('/streamer/summary').json()['totais']['teste']
     assert ready['disponivel_centavos'] == 300 and ready['aguardando_7_dias_centavos'] == 0
@@ -179,11 +188,93 @@ def test_origens_real_e_teste_nao_sao_somadas(world, freeze, monkeypatch):
     _play(freeze, player, test_id)
     monkeypatch.setattr(settings, 'test_payouts_enabled', True)
     monkeypatch.setattr(settings, 'test_payout_ids', (str(streamer['id']),))
-    freeze(at(3, 9))
+    early = api.get('/streamer/summary').json()['totais']
+    assert early['real']['aguardando_24_horas_centavos'] == 300
+    assert early['real']['disponivel_centavos'] == 0
+    freeze(at(5, 9))
     response = api.get('/streamer/summary')
     assert response.status_code == 200, response.text
     totals = response.json()['totais']
+    assert totals['real']['aguardando_7_dias_centavos'] == 300
+    assert totals['teste']['aguardando_7_dias_centavos'] == 300
+    assert totals['real']['disponivel_centavos'] == 0
+    freeze(at(9, 8))
+    totals = api.get('/streamer/summary').json()['totais']
     assert totals['real']['disponivel_centavos'] == 300
     assert totals['teste']['disponivel_centavos'] == 300
     assert totals['indefinida']['disponivel_centavos'] == 0
     assert response.json()['cupom']['usos'] == {'real': 1, 'teste': 1, 'indefinida': 0}
+
+
+def test_divida_abatida_uma_vez_e_reversao_visivel(world, freeze, monkeypatch):
+    admin, _ = admin_api('s2_admin_divida')
+    streamer, user, api = _linked(admin, 's2_divida')
+    assert _accept(api).status_code == 200
+    assert _coupon(admin, streamer, code='S2DIVIDA').status_code == 201
+    reservations = []
+    for name in ('s2_divida_a', 's2_divida_b'):
+        player, rid, _ = _buy(world, freeze, coupon='S2DIVIDA', username=name)
+        _play(freeze, player, rid)
+        reservations.append(rid)
+    monkeypatch.setattr(stripe_accounts, 'enabled_for', lambda conn, uid: str(uid) == str(user['id']))
+    with tx() as conn:
+        payments = [one(conn, "update payments set provider='stripe',provider_environment='test' where reservation_id=%s returning *", (rid,)) for rid in reservations]
+        conn.execute("insert into stripe_accounts(user_id,account_id,status) values (%s,'acct_test_divida','active')", (user['id'],))
+        for payment in payments:
+            conn.execute('''insert into stripe_splits(payment_id,total_cents,refunded_cents,owner_cents,streamer_cents,
+                platform_cents,streamer_user_id) values (%s,%s,0,0,300,%s,%s)''',
+                (payment['id'], payment['amount_cents'], payment['amount_cents']-300, user['id']))
+        transfer = one(conn, '''insert into stripe_transfers(payment_id,recipient_user_id,owner_cents,streamer_cents,
+            status,stripe_transfer_id) values (%s,%s,0,300,'created','tr_test_divida') returning id''', (payments[0]['id'], user['id']))
+        recovery = one(conn, '''insert into stripe_recoveries(payment_id,transfer_id,recipient_user_id,owner_cents,
+            streamer_cents,status) values (%s,%s,%s,0,300,'debt') returning id''', (payments[0]['id'], transfer['id'], user['id']))
+    freeze(at(11, 9))
+    before = api.get('/streamer/summary').json()['totais']['teste']
+    assert before['divida_centavos'] == 300 and before['disponivel_centavos'] == 300
+    with tx() as conn:
+        offset = one(conn, '''insert into stripe_transfers(payment_id,recipient_user_id,owner_cents,streamer_cents,
+             status,offset_cents) values (%s,%s,0,300,'offset',300) returning id''', (payments[1]['id'], user['id']))
+        conn.execute('insert into stripe_debt_offsets(recovery_id,transfer_id,cents) values (%s,%s,300)', (recovery['id'], offset['id']))
+    summary = api.get('/streamer/summary').json()['totais']['teste']
+    payouts = api.get('/streamer/payouts').json()['itens']
+    assert summary['divida_centavos'] == 0 and summary['enviado_centavos'] == 300
+    assert isinstance(summary['enviado_centavos'], int)
+    assert sum(item['enviado_centavos'] for item in payouts) == 300
+    with tx() as conn:
+        conn.execute("update stripe_recoveries set status='reversed',streamer_cents=100 where id=%s", (recovery['id'],))
+    payouts = api.get('/streamer/payouts').json()['itens']
+    assert sum(item['revertido_centavos'] for item in payouts) == 100
+
+
+def test_retencao_aparece_apenas_no_lote_mais_recente(world, freeze, monkeypatch):
+    admin, _ = admin_api('s2_admin_lotes')
+    streamer, user, api = _linked(admin, 's2_lotes')
+    assert _accept(api).status_code == 200
+    assert _coupon(admin, streamer, code='S2LOTES').status_code == 201
+    player, rid, _ = _buy(world, freeze, coupon='S2LOTES', username='s2_lotes_player')
+    _play(freeze, player, rid)
+    monkeypatch.setattr(stripe_accounts, 'enabled_for', lambda conn, uid: str(uid) == str(user['id']))
+    with tx() as conn:
+        payment = one(conn, "update payments set provider='stripe',provider_environment='test' where reservation_id=%s returning *", (rid,))
+        conn.execute('''insert into stripe_splits(payment_id,total_cents,refunded_cents,owner_cents,streamer_cents,
+            platform_cents,streamer_user_id,hold_reason) values (%s,%s,0,0,300,%s,%s,'apuracao_retida')''',
+            (payment['id'], payment['amount_cents'], payment['amount_cents']-300, user['id']))
+        for day in (9, 16):
+            batch = one(conn, 'insert into stripe_batches(slot,finished_at) values (%s,%s) returning id', (at(day, 10), at(day, 11)))
+            conn.execute("insert into stripe_batch_items(batch_id,payment_id,status) values (%s,%s,'held')", (batch['id'], payment['id']))
+    rows = api.get('/streamer/payouts').json()['itens']
+    assert len(rows) == 1 and rows[0]['retido_centavos'] == 300
+    with tx() as conn:
+        conn.execute("update payments set status='charged_back' where id=%s", (payment['id'],))
+    assert api.get('/streamer/payouts').json()['itens'] == []
+
+
+def test_limite_de_leituras_usa_usuario_da_sessao(world, monkeypatch):
+    admin, _ = admin_api('s2_admin_rate')
+    _, user, api = _linked(admin, 's2_rate')
+    assert _accept(api).status_code == 200
+    calls = []
+    monkeypatch.setattr(security, 'rate_limit', lambda key, limit, window: calls.append((key, limit, window)))
+    for path in ('summary', 'sales', 'payouts'):
+        assert api.get('/streamer/' + path).status_code == 200
+    assert calls == [(f"streamer-read:{user['id']}", 30, 60)] * 3

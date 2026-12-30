@@ -240,7 +240,7 @@ def test_chargeback_retem_e_admin_libera_com_motivo(world, freeze):
     r = admin.post(url, json=body)
     assert r.status_code == 200 and r.json()['commission']['status'] == 'eligible', r.text
     assert admin.post(url, json=body).json()['idempotent'] is True
-    freeze(at(3, 8, 6))
+    freeze(at(9, 8, 6))                                        # 7 dias desde a aprovação do pagamento
     detail = admin.get(f"/admin/streamers/{streamer['id']}").json()
     assert detail['available_cents'] == 300
 
@@ -262,18 +262,18 @@ def test_estorno_no_provedor_retem_e_rejeicao_e_definitiva(world, freeze):
     assert _commission(rid)['status'] == 'rejected'
 
 
-def test_libera_em_24_horas_e_repasse_manual_idempotente(world, freeze):
+def test_libera_em_7_dias_e_repasse_manual_idempotente(world, freeze):
     admin, streamer = _setup(world, freeze)
     player, rid, _ = _buy(world, freeze)
     _play(freeze, player, rid)
     _real_sale(rid)
     url = f"/admin/streamers/{streamer['id']}/payouts"
     body = {'expected_amount_cents': 300, 'notes': 'Pix do banco', 'idempotency_key': 'pagamento-1'}
-    freeze(at(3, 8, 4))                                            # 23h59: ainda não
+    freeze(at(9, 7, 59))                                           # 6 dias e 23h59: ainda não
     row = admin.get('/admin/streamers').json()['items'][0]
     assert (row['available_cents'], row['pending_cents'], row['receivable_cents']) == (0, 300, 300)
     assert admin.post(url, json=body).json()['code'] == 'nothing_to_pay'
-    freeze(at(3, 8, 5))
+    freeze(at(9, 8, 0))
     r = admin.post(url, json={**body, 'expected_amount_cents': 299})
     assert r.status_code == 409 and r.json()['code'] == 'amount_changed', r.text
     r = admin.post(url, json=body)
