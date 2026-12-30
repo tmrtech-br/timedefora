@@ -10,7 +10,7 @@ from ..core import public_cache, security, timeutil
 from ..core.db import all_, get_pool, one, tx
 from ..core.deps import SESSION_COOKIE, Principal, client_ip, optional_user
 from ..core.errors import not_found
-from ..services import catalog, game_offerings, legal, scheduling, support_attachments
+from ..services import catalog, game_offerings, legal, scheduling, streamer_terms, support_attachments
 from ..services.catalog_batch import LiveBatch, _pipeline_fetchall
 from ..services.settings_store import (PUBLIC_FLAGS, disabled_platforms, get_settings, settings_generation,
                                        settings_snapshot)
@@ -381,8 +381,13 @@ def console_queue(console_id: UUID, p: Principal | None = Depends(optional_user)
 @router.get('/policies/{kind}')
 def policy(kind: str):
     with tx() as conn:
+        if kind == streamer_terms.KIND:
+            streamer_terms.promote(conn)
         d = one(conn, 'select id, kind, version, title, body, published_at, requires_legal_review from policy_documents where kind=%s and is_current', (kind,))
-        if d:
+        if d and kind == streamer_terms.KIND:
+            frozen = one(conn, 'select frozen_retention_days from policy_documents where id=%s', (d['id'],))
+            d['body'] = streamer_terms.render(conn, {**d, **frozen})
+        elif d:
             d['body'] = legal.render(conn, d['body'])
     if not d:
         raise not_found('Política não encontrada.')

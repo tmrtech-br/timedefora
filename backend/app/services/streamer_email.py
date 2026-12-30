@@ -9,7 +9,7 @@ from ..config import settings
 from ..core import timeutil
 from ..core.db import audit_event, insert, one, tx
 from ..core.errors import AppError, conflict, not_found
-from . import email_quota, legal, streamer_arts, streamer_link, streamers
+from . import email_quota, legal, streamer_arts, streamer_link, streamer_terms, streamers
 from .email_provider import send_email
 from .settings_store import get_settings
 
@@ -252,7 +252,8 @@ def send(streamer_id, by_user) -> dict:
         _require_ready(conn, streamer)
         _check_quota(conn)
         st = get_settings(conn)
-        payout_rule, retention_rule = legal.streamer_payout_rule(st), legal.streamer_retention_rule(st)
+        payout_rule, retention_rule = legal.streamer_payout_rule(st), legal.streamer_retention_rule(
+            {**st, 'streamer_retained_expiry_days': streamer_terms.effective_retention_days(conn)})
         invite_id, invite_code = (None, None) if streamer['user_id'] else streamer_link.prepare_invite(conn, streamer, by_user)
         streamer = {**streamer, 'is_owner': _already_owner(conn, [streamer['user_id'], streamer['owner_user_id']])}
     code, discount, valid = _texts(coupon)

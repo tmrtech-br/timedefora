@@ -22,7 +22,7 @@ from psycopg.types.json import Jsonb
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.errors import conflict, not_found
-from . import legal, notifications, owner_payouts, streamer_commissions, streamers
+from . import legal, notifications, owner_payouts, streamer_commissions, streamer_terms, streamers
 from .settings_store import get_settings
 
 log = logging.getLogger(__name__)
@@ -51,23 +51,24 @@ def _next_version(conn) -> str:
     return f'{major}.{number}'
 
 
-def on_days_changed(conn, user_id) -> None:
-    """Ligar, mudar ou desligar o prazo: reinicia a contagem, publica versão nova dos termos (novo aceite) e avisa
-    os vinculados. O texto é o mesmo; o prazo entra por `{retencao_streamer}` e fica gravado em cada aceite."""
+def on_days_changed(conn, user_id, previous: int) -> None:
+    """Ligar, mudar ou desligar o prazo: reinicia a contagem e agenda versão nova dos termos (aviso com a data e
+    novo aceite a partir dela). Até lá a vigente continua mostrando o prazo anterior. O texto é o mesmo; o prazo
+    entra por `{retencao_streamer}` e fica gravado em cada aceite."""
     _store_since(conn, user_id)
-    doc = one(conn, '''select * from policy_documents where kind='streamer_terms' and is_current for update''')
-    if not doc:
+    streamer_terms.lock(conn)
+    streamer_terms.promote(conn)
+    current = one(conn, """select * from policy_documents where kind='streamer_terms' and is_current for update""")
+    if not current:
         return
-    version = _next_version(conn)
-    conn.execute('update policy_documents set is_current=false where id=%s', (doc['id'],))
-    insert(conn, 'policy_documents', {
-        'kind': doc['kind'], 'version': version, 'title': doc['title'], 'body': doc['body'], 'is_current': True,
-        'requires_legal_review': doc['requires_legal_review'], 'published_at': timeutil.now()})
-    for row in all_(conn, 'select distinct user_id from streamers where user_id is not null'):
-        notifications.notify(conn, str(row['user_id']), EVENT, {'aviso':
-                             'Os termos do streamer mudaram: o prazo para o valor retido por cadastro incompleto foi '
-                             'alterado. Leia e aceite a nova versão na página do streamer.'},
-                             dedupe=f"{EVENT}:terms:{version}:{row['user_id']}", link='/streamer')
+    source = streamer_terms.pending(conn) or current      # texto já anunciado não se perde
+    if current['frozen_retention_days'] is None:
+        conn.execute('update policy_documents set frozen_retention_days=%s where id=%s', (previous, current['id']))
+    row = insert(conn, 'policy_documents', {
+        'kind': source['kind'], 'version': _next_version(conn), 'title': source['title'], 'body': source['body'],
+        'is_current': False, 'requires_legal_review': source['requires_legal_review']})
+    streamer_terms.publish(conn, row['id'], user_id,
+                           change=' O prazo para o valor retido por cadastro incompleto foi alterado.')
 
 
 ADULT_CLAUSE = 'A parceria é exclusiva para pessoas com 18 anos ou mais.'   # o mesmo da migração 146
@@ -281,6 +282,7 @@ def _streamer_run(conn, streamer_id, reservation_ids: list, days: int, since, in
 def run() -> int:
     """Avisos e expiração. Repetir não duplica aviso nem expira duas vezes."""
     with tx() as conn:
+        streamer_terms.promote(conn)
         settings = get_settings(conn)
         days, include_test = int(settings.get(DAYS_KEY) or 0), settings.get(TEST_KEY) is True
         if days <= 0:
@@ -326,7 +328,7 @@ def at_risk(conn, streamer_id) -> dict:
     settings = get_settings(conn)
     days, since = int(settings.get(DAYS_KEY) or 0), settings.get(SINCE_KEY)
     if not days or not since:
-        return {'days': days, 'cents': 0, 'expires_at': None}
+        return {'days': streamer_terms.effective_retention_days(conn), 'cents': 0, 'expires_at': None}
     marks, grace = _marks(days)
     rows = all_(conn, '''select st.amount_cents, n.cycle,
             (select sent_at from streamer_retention_notices f
@@ -340,7 +342,7 @@ def at_risk(conn, streamer_id) -> dict:
     # Aviso atrasado empurra a data: nunca antes de 7 dias depois do último aviso.
     dates = [max(r['cycle'] + timedelta(days=days),
                  (r['final_sent'] or r['cycle']) + timedelta(days=grace)) for r in rows]
-    return {'days': days, 'cents': sum(r['amount_cents'] for r in rows), 'expires_at': min(dates, default=None)}
+    return {'days': streamer_terms.effective_retention_days(conn), 'cents': sum(r['amount_cents'] for r in rows), 'expires_at': min(dates, default=None)}
 
 
 def expired_report(conn) -> dict:

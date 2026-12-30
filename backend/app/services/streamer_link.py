@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.errors import AppError, conflict, forbidden, not_found, unprocessable
-from . import legal, notifications, owner_terms
+from . import legal, notifications, owner_terms, streamer_terms
 
 log = logging.getLogger(__name__)
 
@@ -156,6 +156,8 @@ def redeem(principal, code: str, ip: str) -> dict:
     selector, secret = code[:_SELECTOR], code[_SELECTOR:]
     try:
         with tx(principal.user_id) as conn:
+            streamer_terms.promote(conn)
+            streamer_terms.lock_shared(conn)      # card 604: publicação simultânea não deixa ninguém sem aviso
             result = _redeem(conn, principal.user_id, selector, secret)
     except psycopg.errors.UniqueViolation:
         raise conflict('already_linked', 'Sua conta já está vinculada a um cadastro de streamer.')
@@ -202,16 +204,19 @@ def _redeem(conn, user_id, selector: str, secret: str) -> dict | None:
     username = one(conn, 'select username from users where id=%s', (user_id,))['username']
     _tell(conn, user_id, streamer['name'], 'A sua conta foi vinculada ao cadastro de streamer.',
           f'vinculado a @{username}.')
+    streamer_terms.notify_newly_linked(conn, user_id)
     return {'ok': True}
 
 
 # ------------------------------------------------------------------ termos
 def current_terms(conn) -> dict:
-    doc = one(conn, '''select id, version, title, body, published_at from policy_documents
+    streamer_terms.promote(conn)
+    doc = one(conn, '''select id, version, title, body, published_at, frozen_retention_days from policy_documents
                        where kind=%s and is_current''', (TERMS_KIND,))
     if not doc:
         raise unprocessable('no_terms', 'Termos do streamer indisponíveis. Fale com o suporte.')
-    body = legal.render(conn, doc['body'])
+    body = streamer_terms.render(conn, doc)
+    del doc['frozen_retention_days']
     result = {**doc, 'body': body, 'sections': legal.sections(body)}
     return {**result, 'text_hash': owner_terms.fingerprint(result)}
 
@@ -226,6 +231,7 @@ def terms_pending(conn, user_id) -> bool:
     """Todo streamer vinculado precisa do aceite antes do cadastro de recebimento, mesmo sendo proprietário de
     console: os termos de proprietário não tratam de cupom nem de comissão. O envio pelo Stripe não confere o
     aceite (`stripe_splits.transfer`): quem já tinha conta ativa continua recebendo."""
+    streamer_terms.promote(conn)
     return conn.execute('''select 1 where exists (select 1 from streamers where user_id=%(user)s)
         and not exists (select 1 from policy_acceptances a join policy_documents d on d.id=a.policy_id
             where a.user_id=%(user)s and a.context=%(context)s and d.kind=%(kind)s and d.is_current)''',
@@ -248,7 +254,8 @@ def access(conn, principal) -> dict:
             'pix_key_type': mine['pix_key_type'],
             'same_as_owner_pix': streamers.same_as_owner_pix(conn, principal.user_id, mine['destination_enc']),
             'retention': streamer_retention.at_risk(conn, mine['id']),
-            'terms': {**terms, 'accepted_at': accepted_at(conn, principal.user_id, terms['id'])}}
+            'terms': {**terms, 'accepted_at': accepted_at(conn, principal.user_id, terms['id'])},
+            'upcoming_terms': streamer_terms.upcoming(conn)}
 
 
 def accept_terms(conn, principal, policy_id, accepted_sections: list[int], password: str, ip: str,

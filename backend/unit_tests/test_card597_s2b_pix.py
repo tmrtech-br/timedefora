@@ -35,6 +35,7 @@ def env(monkeypatch):
         assert kwargs['pix_only_self_service'] is True
         rows[sid].update(destination_enc='ciphertext', destination_masked='••••' + pix[1][-2:], pix_key_type=pix[0], pix_updated_at=timeutil.now())
     monkeypatch.setattr(portal, 'tx', tx)
+    monkeypatch.setattr(portal.streamer_terms, 'promote', lambda conn: None)
     monkeypatch.setattr(portal, 'one', one)
     monkeypatch.setattr(portal.streamers, '_lock', lambda conn, sid: rows[sid])
     monkeypatch.setattr(portal.streamers, 'edit', edit)
@@ -127,6 +128,7 @@ def test_access_preserves_pix_and_retention(monkeypatch):
     monkeypatch.setattr(streamer_retention, 'has_pix', lambda row: bool(row['destination_enc']))
     monkeypatch.setattr(streamer_retention, 'at_risk', lambda conn, streamer_id: {'amount_cents': 123})
     monkeypatch.setattr(streamers, 'same_as_owner_pix', lambda conn, user_id, dest: None)
+    monkeypatch.setattr(streamer_link.streamer_terms, 'upcoming', lambda conn: None)
     user = SimpleNamespace(user_id='ua', roles={'client'}, is_staff=False)
     result = streamer_link.access(object(), user)
     assert result['retention'] == {'amount_cents': 123}
@@ -207,6 +209,7 @@ def test_confirmation_code_is_single_use(env, monkeypatch):
             return None if state['used'] else {'id': 'token'}
         return original(conn, sql, args)
     monkeypatch.setattr(portal, 'tx', tx)
+    monkeypatch.setattr(portal.streamer_terms, 'promote', lambda conn: None)
     monkeypatch.setattr(portal, 'one', lookup)
     body = portal.StreamerPixIn(pix_key_type='email', pix_key='alice@example.com', confirmation_code='12345678')
     assert portal.save_pix(body, (principal('ua'), env['a']))['has_pix']
@@ -291,6 +294,7 @@ def test_paused_without_history_can_access_pix(monkeypatch):
         assert 'policy_acceptances' in sql
         return {'accepted': True}
     monkeypatch.setattr(portal, 'one', lookup)
+    monkeypatch.setattr(portal.streamer_terms, 'promote', lambda conn: None)
     assert portal.pix_access(user) == (user, mine)
 
 

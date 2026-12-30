@@ -14,6 +14,7 @@ def principal(roles=()):
 
 def test_linked_streamer_checks_current_terms_for_owner(monkeypatch):
     monkeypatch.setattr(streamer_portal, 'tx', lambda: nullcontext(object()))
+    monkeypatch.setattr(streamer_portal.streamer_terms, 'promote', lambda conn: None)
     monkeypatch.setattr(streamer_portal.streamer_link, 'linked', lambda conn, user: {'id': 'mine', 'status': 'active'})
     monkeypatch.setattr(streamer_portal, 'one', lambda *args: None)
     with pytest.raises(AppError) as exc:
@@ -24,6 +25,7 @@ def test_linked_streamer_checks_current_terms_for_owner(monkeypatch):
 
 def test_linked_streamer_rejects_staff_and_unlinked(monkeypatch):
     monkeypatch.setattr(streamer_portal, 'tx', lambda: nullcontext(object()))
+    monkeypatch.setattr(streamer_portal.streamer_terms, 'promote', lambda conn: None)
     monkeypatch.setattr(streamer_portal.streamer_link, 'linked', lambda conn, user: None)
     for roles, expected in [(('operator',), 'staff_not_allowed'), ((), 'streamer_not_linked')]:
         with pytest.raises(AppError) as exc:
@@ -33,6 +35,7 @@ def test_linked_streamer_rejects_staff_and_unlinked(monkeypatch):
 
 def test_linked_streamer_uses_session_identity(monkeypatch):
     monkeypatch.setattr(streamer_portal, 'tx', lambda: nullcontext(object()))
+    monkeypatch.setattr(streamer_portal.streamer_terms, 'promote', lambda conn: None)
     monkeypatch.setattr(streamer_portal.streamer_link, 'linked',
                         lambda conn, user: {'id': user + '-streamer', 'status': 'active'})
     monkeypatch.setattr(streamer_portal, 'one', lambda *args: {'accepted': 1})
