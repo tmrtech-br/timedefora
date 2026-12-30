@@ -14,10 +14,11 @@ from ..core import security, timeutil
 from ..core.db import audit_event, tx
 from ..core.deps import Principal
 from ..core.errors import conflict, unprocessable
-from ..core.permissions import owner_match_visible
-from ..services import streamer_arts, streamer_commissions, streamer_email, streamer_retention, streamers
+from ..core.money import scrub_money
+from ..core.permissions import money_visible, owner_match_visible
+from ..services import streamer_arts, streamer_commissions, streamer_email, streamer_retention, streamer_sales, streamers
 from ..services.email_quota import ADDRESS
-from .admin import ADMIN, SUPER, router
+from .admin import ADMIN, SUPER, _check_range, _report_payment_scope, router
 from .common import DeleteIn, Number, jsonable
 from .owner import _pix_key_ok
 
@@ -147,6 +148,16 @@ def create_streamer(body: StreamerIn, p: Principal = Depends(ADMIN)):
             return jsonable(streamers.create(conn, data, pix, p.user_id, include_owner_match=owner_match_visible(p)))
     except psycopg.errors.UniqueViolation:
         raise conflict('name_taken', 'Já existe um streamer com este nome.')
+
+
+@router.get('/streamers/sales-summary')
+def streamer_sales_summary(date_from: datetime, date_to: datetime, view: Literal['real', 'test'] = 'real',
+                           p: Principal = Depends(ADMIN)):
+    """Card 603: somente leitura. Sem permissão de dinheiro, saem só as contagens."""
+    _check_range(date_from, date_to)
+    with tx() as conn:
+        out = jsonable(streamer_sales.summary(conn, date_from, date_to, _report_payment_scope('pm', view)))
+    return out if money_visible(p) else scrub_money(out)
 
 
 @router.get('/streamers/commissions/expired')

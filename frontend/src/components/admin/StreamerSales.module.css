@@ -1,0 +1,24 @@
+.presets { flex: none; align-self: flex-end; }
+.formula { padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line2); background: rgba(51, 140, 237, .08); font-size: 12.5px; }
+.formula p { margin: 0; max-width: 75ch; }
+.formula p + p { margin-top: 4px; color: var(--muted); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; }
+.panel { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 14px; border: 1px solid var(--line); }
+.panel header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.panel h3 { margin: 0; font-size: 14px; }
+.panel header p { margin: 0; flex: 1 1 100%; font-size: 12px; color: var(--muted); }
+.who { display: flex; align-items: center; gap: 8px; }
+.who div, .num { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.who small, .num small { font-size: 12px; color: var(--muted); }
+.rank { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line2); font-size: 12px; font-style: normal; font-variant-numeric: tabular-nums; }
+.num { font-variant-numeric: tabular-nums; }
+.num .held { color: var(--amber); }
+.profit strong { color: #7ef2d4; }
+.loss strong { color: #ffa1aa; }
+.table td { vertical-align: middle; }
+@media (min-width: 701px) {
+  .num { text-align: right; }
+}
+@media (max-width: 760px) {
+  .presets { flex: 1 1 100%; flex-wrap: wrap; }
+}
