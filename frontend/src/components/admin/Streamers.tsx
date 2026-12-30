@@ -516,13 +516,18 @@ export default function Streamers() {
     if (reason) await rowAction(s.id, 'Desvinculando…', async () => { await post(`/admin/streamers/${s.id}/unlink`, { reason }); reload(); }, 'Conta desvinculada.');
   };
   const remove = async (s: Streamer) => {
+    // Card 614: avisa o que poderá ser reaberto; nada é reaberto sozinho.
+    const held = (applications.data ?? []).filter((a) => a.status === 'duplicate' && !a.reopen_expired && a.duplicate_streamer_id === s.id).length;
+    const notice = held === 1 ? '1 candidatura está marcada como duplicada deste streamer. Depois de excluir, ela poderá ser reaberta'
+      : `${held} candidaturas estão marcadas como duplicadas deste streamer. Depois de excluir, elas poderão ser reabertas`;
     const reason = await ask({ title: `Excluir ${s.name}?`, label: 'Motivo da exclusão', danger: true, confirm: 'Excluir',
-      message: 'Sem movimento, o cadastro e os cupons são apagados. Com histórico, o cadastro é arquivado e os cupons desativados.' });
+      message: <>Sem movimento, o cadastro e os cupons são apagados. Com histórico, o cadastro é arquivado e os cupons desativados.
+        {held > 0 && <Alert inline kind="info">{notice} em Candidaturas → Duplicadas. Nada é reaberto sozinho.</Alert>}</> });
     if (reason) await rowAction(s.id, 'Excluindo…', async () => {
       const r = await del<{ archived: boolean }>(`/admin/streamers/${s.id}`, { reason });
       setMatchNotice(null);
       if (only === s.id && !r.archived) setOnly('');
-      reload();
+      reload(); void applications.reload();
     }, 'Feito.');
   };
   const decide = async (item: Held, action: 'release' | 'reject') => {

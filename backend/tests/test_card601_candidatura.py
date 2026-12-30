@@ -177,9 +177,14 @@ def test_duplicada_automatica_responde_igual_liga_a_original_e_pode_voltar(admin
     copy, = [r for r in _rows() if r['status'] == 'duplicate']
     assert copy['duplicate_auto'] and copy['duplicate_of'] == original['id']
     assert _mail(email) is None
+    # Card 614: com a original ainda aberta o conflito continua; recusada a original, a cópia reabre.
+    r = admin.post(f"/admin/streamers/applications/{copy['id']}/restore")
+    assert r.status_code == 409 and r.json()['code'] == 'still_duplicate', r.text
+    assert admin.post(f"/admin/streamers/applications/{original['id']}/reject",
+                      json={'reason_id': _reason(admin)}).status_code == 200
     r = admin.post(f"/admin/streamers/applications/{copy['id']}/restore")
     assert r.status_code == 200, r.text
-    assert [r['status'] for r in _rows()] == ['new', 'new']
+    assert sorted(r['status'] for r in _rows()) == ['new', 'rejected']
 
 
 def test_quem_ja_e_parceiro_vira_duplicada_ligada_ao_cadastro(admin):
@@ -732,3 +737,108 @@ def test_migracao_146_com_1_3_vigente_publica_a_1_4(world):
         now = one(conn, "select version, body from policy_documents where kind='streamer_terms' and is_current")
         assert now['version'] == '1.4' and streamer_retention.ADULT_CLAUSE in now['body']
         raise Undo
+
+
+# ------------------------------------------------------------------ card 614: reabrir duplicada
+BASE = '/admin/streamers/applications'
+
+
+def _partner_then_duplicate(admin, email='parceira@exemplo.com'):
+    """Streamer cadastrado e, depois, a candidatura com o mesmo canal, que entra como duplicada."""
+    created = admin.post('/admin/streamers', json={'name': 'Parceira', 'platforms': ['twitch'], 'commission_bps': 1000,
+                                                   'channel_url': 'https://twitch.tv/parceira'})
+    assert created.status_code == 201, created.text
+    _apply(email, channel_url='twitch.tv/parceira')
+    row, = _rows()
+    assert row['status'] == 'duplicate'
+    return row['id'], created.json()['id']
+
+
+def _delete_streamer(admin, streamer_id):
+    r = admin.delete(f'/admin/streamers/{streamer_id}', json={'reason': 'Cadastro de teste'})
+    assert r.status_code == 200, r.text
+
+
+def _events(admin, application_id):
+    return [e['note'] for e in admin.get(f'{BASE}/{application_id}').json()['events']]
+
+
+def test_reabrir_so_quando_o_conflito_deixa_de_existir(admin):
+    aid, sid = _partner_then_duplicate(admin)
+    listed, = admin.get(BASE).json()
+    assert listed['conflict'] == {'kind': 'streamer', 'id': sid, 'name': 'Parceira', 'by': 'canal'}
+    r = admin.post(f'{BASE}/{aid}/restore')
+    assert r.status_code == 409 and r.json()['code'] == 'still_duplicate', r.text
+    assert 'Parceira' in r.text and 'parceira@exemplo.com' not in r.text
+    assert _rows()[0]['status'] == 'duplicate'
+
+    _delete_streamer(admin, sid)
+    detail = admin.get(f'{BASE}/{aid}').json()
+    assert detail['conflict'] is None and detail['reopen_expired'] is False and detail['status'] == 'duplicate'
+    assert admin.post(f'{BASE}/{aid}/restore').status_code == 200
+    assert _rows()[0]['status'] == 'new'
+    assert _events(admin, aid)[-1] == 'Reaberta após reavaliação: nenhum conflito'
+    assert admin.get(f'{BASE}/{aid}').json()['events'][-1]['by_username'] == 'chefe_601'
+    with tx() as conn:
+        audit = all_(conn, "select * from audit_logs where action='streamer.application_reopened'")
+    assert len(audit) == 1 and 'parceira@' not in str(audit)
+
+
+def test_duplicada_manual_usa_a_mesma_checagem(admin):
+    _apply('um@exemplo.com')
+    _apply('dois@exemplo.com')
+    by_email = {r['email']: r for r in _rows()}      # pelo e-mail: a ordem empata com o relógio parado
+    first, second = by_email['um@exemplo.com'], by_email['dois@exemplo.com']
+    assert admin.post(f"{BASE}/{second['id']}/duplicate", json={'original_id': str(first['id'])}).status_code == 200
+    created = admin.post('/admin/streamers', json={'name': 'Outro', 'platforms': ['twitch'], 'commission_bps': 1000,
+                                                   'channel_url': 'https://twitch.tv/dois'})
+    assert created.status_code == 201, created.text
+    r = admin.post(f"{BASE}/{second['id']}/restore")
+    assert r.status_code == 409 and r.json()['code'] == 'still_duplicate', r.text
+    _delete_streamer(admin, created.json()['id'])
+    assert admin.post(f"{BASE}/{second['id']}/restore").status_code == 200
+
+
+def test_com_duas_duplicadas_do_mesmo_email_so_uma_reabre(admin):
+    aid, sid = _partner_then_duplicate(admin)
+    _apply('parceira@exemplo.com', channel_url='twitch.tv/parceira')
+    other, = [r['id'] for r in _rows() if r['id'] != aid]
+    _delete_streamer(admin, sid)
+    assert admin.post(f'{BASE}/{aid}/restore').status_code == 200
+    r = admin.post(f'{BASE}/{other}/restore')
+    assert r.status_code == 409 and r.json()['code'] == 'still_duplicate', r.text
+
+
+def test_duplicada_enviada_ha_mais_de_30_dias_nao_reabre(admin, freeze):
+    start = timeutil.now()
+    freeze(start)
+    aid, sid = _partner_then_duplicate(admin)
+    _delete_streamer(admin, sid)
+    freeze(start + timedelta(days=31))
+    admin, _ = admin_api('chefe_614_depois')      # a sessão anterior venceu com o relógio adiantado
+    assert admin.get(f'{BASE}/{aid}').json()['reopen_expired'] is True
+    r = admin.post(f'{BASE}/{aid}/restore')
+    assert r.status_code == 409 and r.json()['code'] == 'reopen_expired', r.text
+    assert _rows()[0]['status'] == 'duplicate'
+
+
+def test_aprovada_com_cadastro_excluido_cria_outro_sem_enviar_email(admin):
+    _apply()
+    aid = _rows()[0]['id']
+    old = admin.post(f'{BASE}/{aid}/approve', json={}).json()['streamer_id']
+    assert admin.post(f'{BASE}/{aid}/approve', json={}).status_code == 409        # com cadastro, não repete
+    _delete_streamer(admin, old)
+    assert _rows()[0]['streamer_id'] is None
+    r = admin.post(f'{BASE}/{aid}/approve', json={})
+    assert r.status_code == 200, r.text
+    assert r.json()['streamer_id'] != old and str(_rows()[0]['streamer_id']) == r.json()['streamer_id']
+    assert _events(admin, aid)[-1] == 'Novo cadastro criado (o anterior foi excluído)'
+    assert _mail('marina@exemplo.com') is None
+
+
+def test_reabrir_e_recriar_exigem_admin(admin):
+    aid, _ = _partner_then_duplicate(admin)
+    client = login(make_user('cliente614'))
+    for action, body in (('restore', {}), ('approve', {})):
+        assert Api().post(f'{BASE}/{aid}/{action}', json=body).status_code == 401
+        assert client.post(f'{BASE}/{aid}/{action}', json=body).status_code == 403
