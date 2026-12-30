@@ -22,7 +22,7 @@ from ..core.booking_duration import MINIMUM_BOOKING_MINUTES, validate_booking_mi
 from ..core import public_cache, timeutil
 from ..core.db import after_commit, audit_event, get_pool, insert
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from . import agent_capacity, game_offerings, legal, maintenance, notifications, owner_terms, payout_deadline, psapp_flow
+from . import agent_capacity, game_offerings, legal, maintenance, mel0049_gate, notifications, owner_terms, payout_deadline, psapp_flow
 from .settings_store import disabled_platforms, get_settings
 
 OCCUPYING = ('pending_payment', 'confirmed', 'active')
@@ -119,6 +119,8 @@ def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> lis
                          and a.status='active' and a.ends_at > %s and {game_offerings.recognized_sql()})
              and not exists (select 1 from platforms pl where pl.id=c.platform_id and pl.code = any(%s))"""
     params: list = [game_id, game_id, timeutil.now(), disabled_platforms(conn)]
+    if mel0049_gate.storage_present(conn):
+        q += ' and ' + mel0049_gate.sale_guard_sql()
     policy_id = owner_terms.sale_policy_id(conn)
     if policy_id is not None:
         q += """ and (c.owner_user_id is null or exists (
@@ -137,6 +139,7 @@ def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> lis
     rows = [row for row in rows if psapp_flow.console_link_ready(conn, row['id'])]
     if lock and rows:
         ids = {row['id'] for row in rows}
+        mel0049_gate.lock_for_sale(conn, ids)
         game_offerings.lock_recognition(conn, ids)
         # A aprovação pode ter mudado enquanto aguardávamos as travas.
         rows = [row for row in eligible_consoles(conn, game_id, console_id) if row['id'] in ids]
@@ -183,6 +186,7 @@ def recovery_queue_slots(conn, minutes: int) -> list[tuple[dict, Slot]]:
 
 def lock_consoles_for_capacity(conn, console_ids) -> None:
     conn.execute('select id from consoles where id=any(%s) order by id for update', (list(console_ids),)).fetchall()
+    mel0049_gate.lock_for_sale(conn, console_ids)
     agents = {agent_capacity.for_console(conn, cid) for cid in console_ids}
     for agent_id in sorted(agents - {None}):
         agent_capacity.lock_agent(conn, agent_id)

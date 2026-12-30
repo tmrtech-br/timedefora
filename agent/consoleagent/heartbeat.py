@@ -29,7 +29,11 @@ def send_once(cfg: AgentConfig, client: httpx.Client | None = None, metrics=None
     own = client is None
     client = client or httpx.Client(timeout=10)
     try:
-        r = client.post(f'{cfg.api_url}/agents/heartbeat', json=_payload(metrics),
+        payload = _payload(metrics)
+        if getattr(cfg, 'mel0049_gate_enabled', False) is True:
+            from .boot_identity import BOOT_ID
+            payload['agent_boot_id'] = BOOT_ID
+        r = client.post(f'{cfg.api_url}/agents/heartbeat', json=payload,
                         headers={'Authorization': f'Bearer {cfg.agent_token}'})
         if r.status_code == 200:
             return True, 'ok'

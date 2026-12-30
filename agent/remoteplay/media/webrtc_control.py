@@ -71,7 +71,7 @@ class ControlChannel:
     completos renovam o lease de 350 ms e reparam perda/reordenação UDP.
     Clientes legados mantêm transições de botão na fila limitada.
     """
-    def __init__(self, callback: Callable[[dict], object], *, max_rate=120, max_queue=64, control_trace=None, performance=None, robust_controls=False):
+    def __init__(self, callback: Callable[[dict], object], *, max_rate=120, max_queue=64, control_trace=None, performance=None, robust_controls=False, allow_guest=False):
         self.robust_controls = robust_controls is True
         self.executor = None
         self.on_failure = None
@@ -86,6 +86,8 @@ class ControlChannel:
             self.trace_directory = os.environ.get('CONTROL_TRACE_DIR') or str(
                 Path(__file__).resolve().parents[3] / 'output' / 'control-traces')
         self.callback = callback
+        self.allow_guest = allow_guest is True
+        self.guest_channel = None
         self.queue = asyncio.Queue(maxsize=max(1, min(max_queue, 64)))
         self.max_rate = max(1, min(max_rate, 120))
         self.closed = False
@@ -105,6 +107,9 @@ class ControlChannel:
 
     def start(self):
         if not self.worker:
+            if self.allow_guest:
+                self.guest_channel = ControlChannel(lambda command: self.callback({**command, 'seat': 1}),
+                    max_rate=self.max_rate, max_queue=self.queue.maxsize, robust_controls=True).start()
             if self.robust_controls:
                 self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='console-input')
             self.worker = asyncio.create_task(self._consume())
@@ -138,6 +143,22 @@ class ControlChannel:
     def submit(self, raw: str | bytes) -> bool:
         if self.closed:
             return False
+        if self.allow_guest and isinstance(raw, (str, bytes)) and len(raw) <= 512:
+            try:
+                selected = json.loads(raw)
+            except (ValueError, UnicodeError):
+                selected = None
+            if isinstance(selected, dict) and 'seat' in selected:
+                selected = dict(selected)
+                seat = selected.pop('seat')
+                if type(seat) is not int or seat not in (0, 1):
+                    self.rejected += 1
+                    return False
+                raw = json.dumps(selected, separators=(',', ':'))
+                if seat == 1:
+                    if self.guest_channel is None:
+                        return False
+                    return self.guest_channel.submit(raw)
         now = time.monotonic()
         if self.performance is not None:
             self.performance.safe('control_received', now, self.queue.qsize(), None)
@@ -359,6 +380,12 @@ class ControlChannel:
 
     async def stop(self):
         self.closed = True
+        guest_error = None
+        if self.guest_channel is not None:
+            try:
+                await self.guest_channel.stop()
+            except Exception as error:
+                guest_error = error
         if self.control_trace is not None:
             self.control_trace.close()
         if self.worker:
@@ -371,6 +398,8 @@ class ControlChannel:
         await self._finish_trace()
         if self.robust_controls and self.neutral_failed:
             raise RuntimeError('Neutralização do controle não confirmada; conexão preservada.')
+        if guest_error is not None:
+            raise RuntimeError('Neutralização do segundo controle não confirmada; conexão preservada.') from guest_error
 
     async def _finish_trace(self):
         if self.robust_controls and self.trace_finished:

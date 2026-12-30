@@ -1513,6 +1513,29 @@ def renew_operational_lease(body: LeaseRenewalIn, authorization: str = Header(de
     return {'operational_lease': grant}
 
 
+class MultiplayerGateSignalIn(BaseModel):
+    console_id: uuid.UUID
+    agent_boot_id: uuid.UUID
+    lease_generation: int = Field(gt=0, strict=True)
+    binding: str = Field(pattern=r'^[0-9a-f]{64}$')
+    operation: Literal['begin', 'opened', 'guest_begin', 'closed', 'failed']
+    gate_generation: int = Field(ge=0, strict=True)
+    clean: StrictBool = False
+
+
+@router.post('/agents/multiplayer-gate/signal')
+def multiplayer_gate_signal(body: MultiplayerGateSignalIn, authorization: str = Header(default='')):
+    from ..services import mel0049_gate
+    token = authorization.removeprefix('Bearer ').strip()
+    if not token:
+        raise AppError(401, 'auth_required', 'Token do agente ausente.')
+    with tx() as conn:
+        agent = one(conn, 'select id from console_agents where credential_hash=%s', (security.sha256(token),))
+    if not agent:
+        raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
+    return mel0049_gate.agent_signal(agent['id'], body.model_dump())
+
+
 FLEET_ONLINE_SECONDS = 120  # o agente envia sinal a cada ~30 s
 
 
@@ -1628,6 +1651,7 @@ def agent_ps5_disconnect_screen(body: Ps5DisconnectScreenIn, authorization: str 
 
 class HeartbeatIn(BaseModel):
     agent_version: str | None = None
+    agent_boot_id: uuid.UUID | None = None
     consoles: list[dict] = []
     metrics: Any = None  # card 547: opcional e validado à parte, para nunca recusar o heartbeat
 
@@ -1661,6 +1685,9 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
                  (n, body.agent_version, security.sha256(token)))
         if not ag:
             raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
+        if body.agent_boot_id is not None:
+            from ..services import mel0049_gate
+            mel0049_gate.agent_restarted(conn, ag['id'], body.agent_boot_id)
         if ag.get('has_open_agent_offline'):
             try:
                 with conn.transaction():

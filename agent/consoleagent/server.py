@@ -36,7 +36,7 @@ from .cloud_binding import (
 )
 from .config import AgentConfig
 from .gamepad import GamepadUnavailable
-from .links import ChiakiLink, DirectLink, PsnLink
+from .links import ChiakiLink, DirectLink, LinkError, PsnLink
 from .runtime import ConsoleRuntime, Deps, Target, target_from
 from .identity import CAPABILITY, IdentityError
 from .psn_routes import create_psn_router
@@ -440,7 +440,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                                ps5_psn_1080p_enabled=(False if n12_active else (quality.source_resolution == '1080p' if n8_lab else
                                    (cfg.ps5_psn_1080p_enabled or quality.enabled and quality.source_resolution == '1080p'))),
                                ps5_psn_720p_high_enabled=n8_lab or n12_active or cfg.ps5_psn_720p_high_enabled,
-                               ps5_psn_fps60_enabled=False if n8_lab else cfg.ps5_psn_fps60_enabled)
+                               ps5_psn_fps60_enabled=False if n8_lab else cfg.ps5_psn_fps60_enabled,
+                               multiplayer_guest_enabled=getattr(cfg, 'mel0049_guest_enabled', False) is True)
             elif kind == 'direct':
                 link = DirectLink(experimental_h264_passthrough=(cfg.experimental_h264_passthrough
                                   or quality.enabled and quality.mode == 'passthrough'),
@@ -484,6 +485,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
         capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'preparation_cleanup_receipt_v2', 'preparation_cleanup_unleased_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'spectator_turn_v1', 'linked_game_recognition_v1', 'direct_probe_v1', 'preparation_budget_v1', 'preparation_stage_v1']
+        if getattr(cfg, 'mel0049_gate_enabled', False) is True:
+            capabilities.append('mel0049_gate_v1')
+            if getattr(cfg, 'mel0049_guest_enabled', False) is True:
+                capabilities.append('mel0049_guest_v1')
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         if cfg.console_error_guard_enabled:
@@ -707,7 +712,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return _error(403, 'input_revoked', 'Vídeo só para a sessão ativa neste console.')
         if not r.streaming:
             # Console caiu (repouso, rede): dispara a reconexão em segundo plano (acorda + conecta); o navegador tenta de novo.
-            t = target_from(cfg, console_id, body)
+            existing = getattr(r, '_target', None)
+            t = (existing if existing is not None and getattr(existing, 'player_count', 1) == 2
+                 and existing.console_id == console_id else target_from(cfg, console_id, body))
             await run_in_threadpool(r.start_job, t, 'connect', None, 0)
             return _result(False, 'O console está reconectando (acordando/conectando). Tente de novo em alguns segundos.', 'connecting')
         if offer.get('type') != 'offer' or not isinstance(offer.get('sdp'), str):
@@ -789,6 +796,27 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             t = target_from(cfg, console_id, body)
             r = rt(console_id, body, reuse_existing=bool(action == 'stream/stop'
                    and body.get('preparation_only') and body.get('reservation_id')))
+            gate_generation = body.get('multiplayer_gate_generation')
+            if gate_generation is not None:
+                grant = body.get('operational_lease')
+                if (getattr(cfg, 'mel0049_gate_enabled', False) is not True
+                        or type(gate_generation) is not int or gate_generation < 0
+                        or not isinstance(r.link, PsnLink) or not isinstance(grant, dict)
+                        or grant.get('console_id') != console_id
+                        or grant.get('multiplayer_gate_generation') != gate_generation
+                        or t.platform != 'PS5' or t.route != 'internet_psn'):
+                    return _error(409, 'operation_cleanup_pending', 'Trava multiplayer indisponível.')
+                from .multiplayer_gate import GateSignals
+                with r._lock:
+                    current = r.link._multiplayer_gate
+                    if current is not None and (current._grant['generation'], current._grant['binding']) == (
+                            grant.get('generation'), grant.get('binding')):
+                        if current.generation != gate_generation:
+                            return _error(409, 'operation_cleanup_pending', 'Geração da trava divergente.')
+                    else:
+                        if r.link._multiplayer_gate_active or (r.job and r.job.state == 'running'):
+                            return _error(409, 'operation_cleanup_pending', 'Trava anterior ainda ocupada.')
+                        r.link._multiplayer_gate = GateSignals(cfg.api_url, cfg.agent_token, grant, gate_generation)
         sid = str(body.get('session_id') or '')
 
         if action in ('connect','console/prepare') and body.get('poll_only') is not True:
@@ -875,6 +903,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 return _error(400, 'invalid_command', str(e))
             except GamepadUnavailable as e:
                 return _error(503, 'gamepad_unavailable', str(e))
+            except LinkError:
+                return _error(503, 'guest_seat_unavailable', 'Segundo assento indisponível; limpeza pendente.')
             return _result(True, '', 'streaming')
         if action == 'input/revoke':
             r.revoke(sid or None, control_epoch=body.get('control_epoch'))

@@ -431,7 +431,7 @@ def _mark_unscoped_cleanup(conn, lease, ref):
             (CLEANUP_INFLIGHT_KEY + str(lease['generation']), Jsonb({'pending': True})))
 
 
-def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
+def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True, bypass_gate=False):
     """Reserva/renova tudo atomicamente. Cleanup usa snapshot anterior, sem renovar.
 
     Identidades vêm do banco; campos do navegador/ref não elegem recursos.
@@ -458,6 +458,21 @@ def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
             _require_scoped_preparation_cleanup(conn, prior, ref)
             _mark_unscoped_cleanup(conn, prior, ref)
             return _envelope(prior) if prior else None
+        from . import mel0049_gate
+        gate = mel0049_gate.gate_for_operation(conn, ref.console_id)
+        gate_state = mel0049_gate.State(gate['state']) if gate else None
+        # A concessão existente ainda passa pelas verificações de validade e
+        # vínculo abaixo; a espera não pode deixá-la presa até expirar.
+        normal_open = mel0049_gate.normal_open_allowed(gate)
+        if not bypass_gate and not mel0049_gate.operation_allowed(gate_state, prior is not None) and not normal_open:
+            raise _busy('operation_cleanup_pending')
+        def gate_envelope(row):
+            envelope = _envelope(row)
+            if gate is not None:
+                envelope['multiplayer_gate_generation'] = gate['generation']
+                envelope['multiplayer_gate_interval_seconds'] = gate['interval_seconds']
+                envelope['multiplayer_gate_retry_seconds'] = gate['retry_seconds']
+            return envelope
         if existing_only and (not prior or not prior['live']):
             return None
         if not prior:
@@ -472,7 +487,7 @@ def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
             if not prior['live']:
                 raise _busy('operation_cleanup_pending')
             if not renew_existing:
-                return _envelope(prior)
+                return gate_envelope(prior)
             prior = _bind_diagnostic(conn, prior)
             _bind_preparation(conn, prior, ref)
             if ref.settings.get('central_exclusion_job_permission') and actor_id_var.get():
@@ -480,7 +495,7 @@ def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
                     (ref.settings['central_exclusion_job_permission'], actor_id_var.get(), prior['generation']))
             row = one(conn, '''update operational_leases set expires_at=clock_timestamp()+make_interval(secs=>%s)
                              where generation=%s returning *''', (TTL_SECONDS, prior['generation']))
-            return _envelope(row)
+            return gate_envelope(row)
         if conn.execute('select 1 from operational_lease_resources where resource=any(%s)', (resources,)).fetchone():
             raise _busy()
         row = one(conn, '''insert into operational_leases
@@ -496,7 +511,7 @@ def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
         conn.execute('''insert into global_settings(key,value) values ('_operational_active_leases',%s)
             on conflict(key) do update set value=global_settings.value || excluded.value''',
             (Jsonb({ref.console_id: row['generation']}),))
-        return _envelope(row)
+        return gate_envelope(row)
 
 
 def _bind_diagnostic(conn, lease):
@@ -568,8 +583,10 @@ def for_dispatch(ref, action):
         recover_orphans(ref.console_id)
     # Read-only dispatch never creates or renews operational ownership.
     passive = action in PASSIVE_ACTIONS
+    revoke = action == 'input/revoke'
     grant = acquire(ref, cleanup=action in CLEANUP_ACTIONS,
-                    existing_only=passive, renew_existing=not passive)
+                    existing_only=passive or revoke, renew_existing=not (passive or revoke),
+                    bypass_gate=passive or revoke)
     if grant:
         ref.settings['central_exclusion_generation'] = grant['generation']
     return grant

@@ -53,6 +53,7 @@ MAINTENANCE_OPEN = {
     ('GET', '/auth/google/status'), ('GET', '/auth/google/start'), ('GET', '/auth/google/callback'),
     ('GET', '/maintenance'), ('GET', '/health'), ('GET', '/net/ping'),
     ('POST', '/webhooks/mercadopago'), ('POST', '/webhooks/stripe'), ('POST', '/agents/heartbeat'), ('POST', '/agents/operational-leases/renew'),
+    ('POST', '/agents/multiplayer-gate/signal'),
 }
 
 

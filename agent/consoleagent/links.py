@@ -325,11 +325,150 @@ class DirectPad:
             except Exception:
                 pass
 
+    def reset_strict(self) -> None:
+        """No multiplayer, não esconder falhas de soltura ou centragem."""
+        failures = []
+        for name in list(self._pressed | self._dirty_buttons):
+            try:
+                result = self._c.button(_BUTTONS[name], 'release')
+                if result is False:
+                    raise LinkError('Envio de soltura indisponível.')
+                self._pressed.discard(name)
+                self._dirty_buttons.discard(name)
+            except Exception as error:
+                failures.append(error)
+        try:
+            self._c.set_sticks((0.0, 0.0), (0.0, 0.0))
+            if self._c.update_sticks(force=True) is not True:
+                raise LinkError('Envio de analógicos indisponível.')
+        except Exception as error:
+            failures.append(error)
+        if failures:
+            raise LinkError('Neutralização do titular não confirmada localmente.') from None
+
     def close(self) -> None:
         try:
             self.reset()
         except Exception:
             pass
+
+
+class GuestInputUncertain(LinkError):
+    """O envio pode ter chegado; o assento deve permanecer indisponível."""
+
+
+class GuestPad:
+    """Estado isolado do assento 1; uma falha conserva os comandos a soltar."""
+
+    def __init__(self, controller, on_uncertain=None, *, require_full_neutral=False, accepted=None):
+        self._controller = controller
+        self._lock = threading.RLock()
+        self._dirty_buttons = ({name for name in _BUTTONS if name not in PLAYER_BLOCKED and name != 'share'}
+                               if require_full_neutral else set())
+        self._axes = {name: 0.0 for name in _AXES}
+        self._blocked = require_full_neutral is True
+        self._on_uncertain = on_uncertain
+        self._accepted = accepted
+        self._neutral_sent = False
+
+    def _uncertain(self):
+        self._blocked = True
+        if self._on_uncertain is not None:
+            try:
+                self._on_uncertain()
+            except Exception:
+                pass
+
+    def apply(self, command):
+        from math import isfinite
+        from pyremoteplay.stream_packets import ControllerState, FeedbackEvent
+        if not isinstance(command, dict):
+            raise ValueError('Comando inválido.')
+        kind, name = command.get('type'), command.get('name')
+        if not isinstance(name, str):
+            raise ValueError('Comando inválido.')
+        name = name.lower()
+        with self._lock:
+            if self._blocked:
+                raise GuestInputUncertain('Segundo assento indisponível.')
+            if kind == 'button':
+                if name not in _BUTTONS or name in PLAYER_BLOCKED or name == 'share':
+                    raise ValueError('Botão indisponível para o segundo jogador.')
+                pressed = command.get('pressed')
+                if type(pressed) is not bool:
+                    raise ValueError('Estado de botão inválido.')
+                button = FeedbackEvent.Type[_BUTTONS[name]]
+                # Um press pode ter chegado; uma soltura também pode ter falhado.
+                self._dirty_buttons.add(name)
+                try:
+                    sent = self._controller.send_seat_event(1, button, pressed)
+                    if sent is not True:
+                        raise RuntimeError('Envio não confirmado localmente')
+                except Exception:
+                    self._uncertain()
+                    raise GuestInputUncertain('Estado de botão incerto.') from None
+                if not pressed:
+                    self._dirty_buttons.discard(name)
+                return
+            if kind == 'axis' and name in _AXES:
+                value = command.get('value')
+                if type(value) not in (int, float) or not isfinite(value) or not -1 <= value <= 1:
+                    raise ValueError('Eixo inválido.')
+                self._axes[name] = float(value)
+                state = ControllerState(left=(self._axes['left_x'], self._axes['left_y']),
+                                        right=(self._axes['right_x'], self._axes['right_y']))
+                try:
+                    if self._controller.send_seat_state(1, state) is not True:
+                        raise RuntimeError('Envio não confirmado localmente')
+                except Exception:
+                    self._uncertain()
+                    raise GuestInputUncertain('Estado de analógico incerto.') from None
+                return
+            raise ValueError('Comando inválido.')
+
+    def neutralize(self):
+        """Tenta cada soltura e os dois analógicos; sucesso não comprova recepção remota."""
+        from pyremoteplay.stream_packets import ControllerState, FeedbackEvent
+        with self._lock:
+            self._blocked = True
+            failed = False
+            for name in sorted(self._dirty_buttons):
+                try:
+                    if self._controller.send_seat_event(1, FeedbackEvent.Type[_BUTTONS[name]], False) is not True:
+                        raise RuntimeError('Envio não confirmado localmente')
+                    self._dirty_buttons.discard(name)
+                except Exception:
+                    failed = True
+            try:
+                if self._controller.send_seat_state(1, ControllerState()) is not True:
+                    raise RuntimeError('Envio não confirmado localmente')
+                self._axes = {name: 0.0 for name in _AXES}
+            except Exception:
+                failed = True
+            if failed:
+                self._neutral_sent = False
+                raise GuestInputUncertain('Neutralização não confirmada localmente.')
+            self._neutral_sent = True
+
+    def activate(self):
+        """Só após neutralização local e aceite ainda vigente do assento."""
+        with self._lock:
+            if (not self._neutral_sent or self._dirty_buttons or self._accepted is None
+                    or self._accepted() is not True):
+                raise GuestInputUncertain('Segundo assento não foi neutralizado ou aceito.')
+            self._blocked = False
+
+    def apply_state(self, command):
+        from remoteplay.media.webrtc_control import BUTTONS, validate_command
+        command = validate_command(command)
+        if command['type'] != 'state' or 'share' in command['buttons']:
+            raise ValueError('Estado do segundo jogador inválido.')
+        with self._lock:
+            buttons = set(command['buttons'])
+            for name in sorted((self._dirty_buttons | buttons) & BUTTONS):
+                self.apply({'type': 'button', 'name': name, 'pressed': name in buttons})
+            for name, value in command['axes'].items():
+                self.apply({'type': 'axis', 'name': name, 'value': value})
 
 
 class _IdrLimiter:
@@ -914,7 +1053,7 @@ class PsnLink(DirectLink):
 
     def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, ps5_psn_native_enabled=False,
                  ps5_psn_1080p_enabled=False, video_diagnostics_enabled=False, ps5_psn_720p_high_enabled=False, fec_enabled=True, idr_on_loss_enabled=True,
-                 ps5_psn_fps60_enabled=False):
+                 ps5_psn_fps60_enabled=False, multiplayer_guest_enabled=False):
         super().__init__(experimental_h264_passthrough=experimental_h264_passthrough, native_ctr=native_ctr,
                          video_diagnostics_enabled=video_diagnostics_enabled, fec_enabled=fec_enabled,
                          idr_on_loss_enabled=idr_on_loss_enabled)
@@ -929,6 +1068,17 @@ class PsnLink(DirectLink):
         self._opening = None
         self._opening_future = None
         self._attempt: int | None = None
+        self._multiplayer_gate = None
+        self._multiplayer_gate_active = False
+        self._multiplayer_gate_closed_at = None
+        self._multiplayer_gate_stopping = False
+        self._multiplayer_gate_drop_pending = False
+        self._multiplayer_gate_drop_uncertain = False
+        self._multiplayer_gate_lock = threading.Lock()
+        self._multiplayer_guest_enabled = multiplayer_guest_enabled is True
+        self._guest = None
+        self._guest_recovery_used = False
+        self._primary_pad = None
         self.preparation_progress = None
         self._connect_deadline = None
         from remoteplay.psn.close_trace import CloseTrace
@@ -958,6 +1108,87 @@ class PsnLink(DirectLink):
 
     @identity.guarded
     def start(self, t, sleep=time.sleep):
+        signals = self._multiplayer_gate
+        if signals is None:
+            return self._start_without_gate(t, sleep)
+        with self._multiplayer_gate_lock:
+            if self._multiplayer_gate_drop_pending:
+                raise LinkError('A queda anterior ainda está sendo registrada.')
+        if t.platform != 'PS5' or t.route != 'internet_psn':
+            raise LinkError('Trava multiplayer exige PS5 pela PSN.')
+        if (not self._multiplayer_gate_active and
+                (self._connection is not None or self._opening is not None or self._opening_future is not None)):
+            raise LinkError('Conexão anterior sem fechamento registrado na trava.')
+        self.stop()
+        if self._multiplayer_gate_closed_at is not None:
+            remaining = signals.interval_seconds - (time.monotonic() - self._multiplayer_gate_closed_at)
+            if remaining > 0:
+                sleep(remaining)
+        try:
+            signals.signal('begin')
+        except Exception:
+            raise LinkError('A trava não confirmou a autorização de abertura.') from None
+        try:
+            result = self._start_without_gate(t, sleep)
+        except BaseException as error:
+            clean = False
+            if (isinstance(error, LinkError) and getattr(error, 'retryable', False) is True
+                    and getattr(error, 'reason', None) in ('timeout', 'session_deleted', 'channel_closed')
+                    and getattr(error, 'stage', None) not in ('configuration', 'cleanup')
+                    and not getattr(error, 'console_code', None)
+                    and not getattr(error, 'http_status', 0)
+                    and not getattr(error, 'psn_account_busy', False)):
+                try:
+                    self._stop_without_gate()
+                    clean = not self.running
+                except Exception:
+                    clean = False
+            try:
+                state = signals.signal('failed', clean=clean)
+                if isinstance(error, LinkError):
+                    error.mel0049_retry = state == 'retry_wait'
+                    error.retryable = error.mel0049_retry
+            except Exception:
+                if isinstance(error, LinkError):
+                    error.retryable = False
+            raise
+        try:
+            signals.signal('opened')
+        except Exception:
+            try:
+                self._stop_without_gate()
+            finally:
+                # A resposta pode ter se perdido após o commit; tentamos bloquear
+                # tanto o estado ativo quanto a abertura ainda pendente.
+                for operation in ('closed', 'failed'):
+                    try:
+                        signals.signal(operation, clean=False)
+                        break
+                    except Exception:
+                        pass
+            raise LinkError('A abertura não foi confirmada pela trava.') from None
+        with self._multiplayer_gate_lock:
+            self._multiplayer_gate_active = True
+            self._multiplayer_gate_drop_uncertain = False
+            dropped = self._connection is None or self._connection.done()
+            if dropped:
+                self._multiplayer_gate_drop_pending = True
+                self._multiplayer_gate_drop_uncertain = True
+        if dropped:
+            try:
+                signals.signal('closed', clean=False)
+                with self._multiplayer_gate_lock:
+                    self._multiplayer_gate_active = False
+                    self._multiplayer_gate_drop_uncertain = False
+            except Exception:
+                pass
+            finally:
+                with self._multiplayer_gate_lock:
+                    self._multiplayer_gate_drop_pending = False
+            raise LinkError('A conexão caiu durante a confirmação da abertura.')
+        return result
+
+    def _start_without_gate(self, t, sleep=time.sleep):
         if t.platform == 'PS5' and not self._ps5_enabled:
             raise LinkError('Protótipo PS5 PSN desabilitado na configuração local.')
         if t.platform == 'PS5':
@@ -1107,9 +1338,20 @@ class PsnLink(DirectLink):
         open_timeout = self._open_timeout(target.platform)
         attempt = self._attempt
         self._connection = asyncio.create_task(run())
-        self._connection.add_done_callback(
-            (lambda task, attempt=attempt: _log_psn_end_safe(task, attempt=attempt)) if ps5 else _log_psn_end
-        )
+        def finished(task):
+            if ps5:
+                _log_psn_end_safe(task, attempt=attempt)
+            else:
+                _log_psn_end(task)
+            with self._multiplayer_gate_lock:
+                notify_drop = (self._multiplayer_gate_active and not self._multiplayer_gate_stopping
+                               and not self._multiplayer_gate_drop_pending)
+                if notify_drop:
+                    self._multiplayer_gate_drop_pending = True
+                    self._multiplayer_gate_drop_uncertain = True
+            if notify_drop:
+                asyncio.create_task(self._multiplayer_unexpected_drop())
+        self._connection.add_done_callback(finished)
         waiting = asyncio.create_task(ready.wait())
         try:
             async with asyncio.timeout(open_timeout):
@@ -1157,6 +1399,87 @@ class PsnLink(DirectLink):
         return super().frame()
 
     def stop(self):
+        with self._multiplayer_gate_lock:
+            if self._multiplayer_gate_drop_pending:
+                raise LinkError('A queda anterior ainda está sendo registrada.')
+            self._multiplayer_gate_stopping = True
+        try:
+            if self._guest is not None:
+                try:
+                    if self._guest.state == 'active' and self._primary_pad is not None:
+                        self._run(self._guest.close(3, self._primary_pad.reset_strict), 8)
+                    elif self._guest.state != 'closed':
+                        raise LinkError('Estado do segundo assento é incerto.')
+                    self._guest = None
+                except Exception:
+                    try:
+                        self._stop_without_gate()
+                    except Exception:
+                        raise LinkError('Encerramento local não confirmado; console retido.') from None
+                    if self._multiplayer_gate_active:
+                        try:
+                            self._multiplayer_gate.signal('closed', clean=False)
+                        except Exception:
+                            pass  # A trava remota permanece ocupada ou bloqueada.
+                    self._guest = None
+                    self._multiplayer_gate_active = False
+                    self._multiplayer_gate_drop_uncertain = False
+                    self._multiplayer_gate_closed_at = time.monotonic()
+                    raise LinkError('Saída do segundo assento não confirmada; console retido.') from None
+            try:
+                self._stop_without_gate()
+            except Exception:
+                if self._multiplayer_gate_active:
+                    try:
+                        self._multiplayer_gate.signal('closed', clean=False)
+                    except Exception:
+                        pass
+                raise
+            if self._multiplayer_gate_active:
+                try:
+                    uncertain = self._multiplayer_gate_drop_uncertain
+                    self._multiplayer_gate.signal('closed', clean=not uncertain)
+                except Exception:
+                    # O transporte já foi fechado: não prender este processo.
+                    # Sem confirmação a trava remota continua impedindo abertura.
+                    self._multiplayer_gate_active = False
+                    self._multiplayer_gate_drop_uncertain = False
+                    self._multiplayer_gate_closed_at = time.monotonic()
+                    raise LinkError('O fechamento local não foi registrado na trava.') from None
+                self._multiplayer_gate_active = False
+                self._multiplayer_gate_drop_uncertain = False
+                self._multiplayer_gate_closed_at = time.monotonic()
+                if uncertain:
+                    raise LinkError('Queda anterior não confirmada; console retido.')
+        finally:
+            with self._multiplayer_gate_lock:
+                self._multiplayer_gate_stopping = False
+
+    async def _multiplayer_unexpected_drop(self):
+        signals = self._multiplayer_gate
+        settled = False
+        try:
+            with self._multiplayer_gate_lock:
+                self._multiplayer_gate_drop_uncertain = True
+            if signals is None or not self._multiplayer_gate_active:
+                with self._multiplayer_gate_lock:
+                    self._multiplayer_gate_drop_uncertain = False
+                settled = True
+                return
+            await asyncio.to_thread(signals.signal, 'closed', clean=False)
+            with self._multiplayer_gate_lock:
+                self._multiplayer_gate_active = False
+                self._multiplayer_gate_drop_uncertain = False
+            settled = True
+        except Exception:
+            settled = True
+            return  # a concessão permanece retida até reconciliação
+        finally:
+            if settled:
+                with self._multiplayer_gate_lock:
+                    self._multiplayer_gate_drop_pending = False
+
+    def _stop_without_gate(self):
         self._check_stop_thread()
         if self._connection is not None or self._opening_future is not None or self._opening is not None:
             started = time.monotonic()
@@ -1189,9 +1512,75 @@ class PsnLink(DirectLink):
     def new_pad(self):
         if self._controller is None:
             raise GamepadUnavailable('Conecte ao PS4 pela PSN antes de usar o controle.')
-        return DirectPad(self._controller, self.check_connection,
-                         lambda: self.check_connection(automation=False),
-                         robust_controls=getattr(self, 'controls_robust_enabled', False))
+        self._primary_pad = DirectPad(self._controller, self.check_connection,
+                                      lambda: self.check_connection(automation=False),
+                                      robust_controls=getattr(self, 'controls_robust_enabled', False))
+        return self._primary_pad
+
+    def prepare_guest(self, primary_id, guest_id, on_loss, *, timeout=8):
+        """Entrada do B apenas por chamada interna, com gate e opt-in locais."""
+        from .guest_seat import GuestSeat
+        if (not self._multiplayer_guest_enabled or not self._multiplayer_gate_active
+                or self._guest is not None or self._session is None or self._controller is None
+                or getattr(self._session, 'type', None) != 'PS5' or not callable(on_loss)):
+            raise LinkError('Segundo assento indisponível ou desabilitado.')
+        if type(timeout) not in (int, float) or not 0 < timeout <= 60:
+            raise ValueError('Prazo do segundo assento inválido.')
+        self._guest_recovery_used = False
+        primary = self._primary_pad or self.new_pad()
+        primary.robust_controls = True
+        self._controller.robust_controls = True
+        try:
+            self._multiplayer_gate.signal('guest_begin')
+        except Exception:
+            try:
+                self._multiplayer_gate.signal('closed', clean=False)
+            except Exception:
+                pass
+            raise LinkError('Trava não confirmou o preparo do segundo assento.') from None
+        guest = GuestSeat(self._session.ps4_control, self._session.stream, self._controller, on_loss, enabled=True)
+        self._guest = guest
+        future = None
+        try:
+            future = asyncio.run_coroutine_threadsafe(
+                asyncio.wait_for(guest.open(primary_id, guest_id, timeout), timeout + 1), self._ensure_loop())
+            return future.result(timeout + 3)
+        except Exception:
+            if future is not None:
+                future.cancel()
+            # A tentativa pode ter sido aceita tardiamente: não reutilizar a conexão.
+            if self._multiplayer_gate_active:
+                try:
+                    self._multiplayer_gate.signal('closed', clean=False)
+                except Exception:
+                    pass
+            raise LinkError('Segundo assento não foi confirmado; console retido.') from None
+
+    def recover_guest(self, primary_id, guest_id, on_loss, *, timeout=8):
+        """Uma tentativa, após saída confirmada e sem reaproveitar o pad anterior."""
+        from .guest_seat import GuestSeat
+        previous = self._guest
+        if (not self._multiplayer_guest_enabled or not self._multiplayer_gate_active
+                or self._guest_recovery_used or previous is None or previous.state != 'lost'
+                or self._session is None or self._controller is None or not callable(on_loss)):
+            raise LinkError('Recuperação do segundo assento indisponível.')
+        self._guest_recovery_used = True
+        async def recover():
+            await previous.clear_for_recovery(timeout)
+            replacement = GuestSeat(self._session.ps4_control, self._session.stream,
+                                    self._controller, on_loss, enabled=True)
+            self._guest = replacement
+            return await replacement.open(primary_id, guest_id, timeout)
+        future = asyncio.run_coroutine_threadsafe(asyncio.wait_for(recover(), timeout * 2 + 1), self._ensure_loop())
+        try:
+            return future.result(timeout * 2 + 3)
+        except Exception:
+            future.cancel()
+            try:
+                self._multiplayer_gate.signal('closed', clean=False)
+            except Exception:
+                pass
+            raise LinkError('Recuperação do segundo assento não confirmada; console retido.') from None
 
 
 async def _shutdown_device(dev) -> None:

@@ -160,14 +160,14 @@ class Controller:
         self.__reset_session()
         self._session = None
 
-    def update_sticks(self):
+    def update_sticks(self, *, force=False):
         """Send controller stick state to host.
 
         Will be called automatically if controller has been started with
         :meth:`start() <pyremoteplay.controller.Controller.start>`.
         """
         if not self._check_session():
-            return
+            return False
         with self._send_lock:
             with self._state_lock:
                 state = ControllerState(
@@ -180,9 +180,9 @@ class Controller:
             now = time.monotonic()
             if trace is not None:
                 trace.snapshot(self._sequence_state, state, origins)
-            if (state == self._last_state and self._last_state_at is not None
+            if (not force and state == self._last_state and self._last_state_at is not None
                     and now - self._last_state_at < self.STATE_INTERVAL_MAX_MS):
-                return
+                return True
             keepalive = state == self._last_state
             self._session.stream.send_feedback(
                 FeedbackHeader.Type.STATE, self._sequence_state, state=state
@@ -194,6 +194,7 @@ class Controller:
             if self.on_state_sent is not None:
                 self.last_state_was_keepalive = keepalive
                 self.on_state_sent(time.monotonic())
+        return True
 
     def _require_guest_accepted(self):
         control = getattr(self._session, "ps4_control", None)

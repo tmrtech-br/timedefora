@@ -117,6 +117,8 @@ class Ps4Control:
     couch_replies = None  # ausente ou não habilitado equivale a solo
     seat_accepted = False
     _join_pending = False
+    _join_uncertain = False
+    _leave_pending = False
     platform = 'PS4'  # quem abre a conexão informa a plataforma real
 
     def __init__(self, channel, cipher, initial: bytes):
@@ -128,6 +130,10 @@ class Ps4Control:
         self.error = None
         self._seen = deque(maxlen=128)
         self.couch_replies = None  # habilitado explicitamente apenas para PS5
+        self._join_pending = False
+        self._join_uncertain = False
+        self._leave_pending = False
+        self.seat_accepted = False
         self._reader = asyncio.create_task(self._read())
 
     async def _read(self):
@@ -209,7 +215,7 @@ class Ps4Control:
         if kind == couch.JOIN_PS5:
             if len(payload) != 16 or payload[8] != 1:
                 raise ValueError("Pedido deve ser para o assento 1")
-            if self._join_pending or self.seat_accepted:
+            if self._join_uncertain or self._join_pending or self._leave_pending or self.seat_accepted:
                 raise RemotePlaySessionError("Assento já solicitado ou aceito.")
         elif payload != b"\x01":
             raise ValueError("Saída deve ser para o assento 1")
@@ -219,18 +225,118 @@ class Ps4Control:
         if len(channel._pending) >= 16:
             raise BufferError("Fila RUDP cheia; nada foi cifrado.")
         # Não há suspensão entre a verificação, a cifragem e a inserção na fila.
+        if kind == couch.JOIN_PS5:
+            self._join_pending = True
+        else:
+            # Bloqueia entradas antes do primeiro await, inclusive durante o envio.
+            self.seat_accepted = False
+            self._join_pending = False
         try:
             await channel.send_ctrl(couch.frame(kind, self.cipher.encrypt(payload)))
-            if kind == couch.JOIN_PS5:
-                self._join_pending = True
-            else:
-                self.seat_accepted = False
-                self._join_pending = False
-        except Exception:
+        except BaseException:
             # Depois de cifrar não se pode reutilizar o canal com contador incerto.
+            self._join_pending = False
+            self._join_uncertain = True
             await self.channel.close()
             await self.close()
             raise
+
+    async def request_guest(self, account_id, timeout):
+        """Solicita uma vez; resposta atrasada nunca autoriza outro pedido no canal."""
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout < float('inf'):
+            raise ValueError('Prazo de assento inválido.')
+        queue = self.enable_couch()
+        if not queue.empty():
+            self._join_uncertain = True
+            raise RemotePlaySessionError('Estado anterior do assento é incerto.')
+        await self.send_couch(*couch.user_join(1, account_id))
+        try:
+            async with asyncio.timeout(timeout):
+                while True:
+                    receive = asyncio.create_task(queue.get())
+                    try:
+                        done, _ = await asyncio.wait((receive, self._reader), return_when=asyncio.FIRST_COMPLETED)
+                        if self._reader in done:
+                            raise RemotePlaySessionError('Leitor do assento encerrado.')
+                        reply = receive.result()
+                    finally:
+                        if not receive.done():
+                            receive.cancel()
+                            await asyncio.gather(receive, return_exceptions=True)
+                    if reply.seat == 1 and reply.kind == couch.JOIN_PS5_REPLY:
+                        if reply.status == 0 and self.seat_accepted:
+                            return
+                        raise RemotePlaySessionError('Segundo assento recusado.')
+                    if reply.seat == 1 and reply.kind in (couch.DROPPED, couch.NEED_PASSCODE, couch.UNRESOLVED):
+                        raise RemotePlaySessionError('Segundo assento indisponível.')
+        except BaseException:
+            self._join_pending = False
+            self.seat_accepted = False
+            self._join_uncertain = True
+            raise
+
+    async def leave_guest(self, timeout, *, allow_lost=False):
+        """Retira o assento; ausência de confirmação torna o canal indisponível."""
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout < float('inf'):
+            raise ValueError('Prazo de saída inválido.')
+        if (self.couch_replies is None or self._join_uncertain or self._join_pending or self._leave_pending
+                or (not self.seat_accepted and not (allow_lost is True and not self._reader.done()))):
+            raise RemotePlaySessionError('Estado do assento não permite saída confirmada.')
+        self._leave_pending = True
+        try:
+            if not self.couch_replies.empty():
+                raise RemotePlaySessionError('Há respostas anteriores não processadas.')
+            await self.send_couch(*couch.pad_leave(1))
+            async with asyncio.timeout(timeout):
+                while True:
+                    receive = asyncio.create_task(self.couch_replies.get())
+                    try:
+                        done, _ = await asyncio.wait((receive, self._reader), return_when=asyncio.FIRST_COMPLETED)
+                        if self._reader in done:
+                            raise RemotePlaySessionError('Leitor do assento encerrado.')
+                        reply = receive.result()
+                    finally:
+                        if not receive.done():
+                            receive.cancel()
+                            await asyncio.gather(receive, return_exceptions=True)
+                    if reply.seat == 1:
+                        if reply.kind == couch.LEAVE_REPLY and reply.status == 0:
+                            return
+                        raise RemotePlaySessionError('Saída do assento não confirmada.')
+        except BaseException:
+            self.seat_accepted = False
+            self._join_pending = False
+            self._join_uncertain = True
+            raise
+        finally:
+            self._leave_pending = False
+
+    async def wait_guest_loss(self):
+        """Aguarda perda do assento ou do leitor sem bloquear o loop de controle."""
+        if self.couch_replies is None:
+            raise RemotePlaySessionError('Multiplayer não habilitado.')
+        while True:
+            if not self.seat_accepted:
+                try:
+                    pending = self.couch_replies.get_nowait()
+                except asyncio.QueueEmpty:
+                    return 'reader_lost'
+                return 'seat_dropped' if pending.seat == 1 and pending.kind == couch.DROPPED else 'seat_lost'
+            receive = asyncio.create_task(self.couch_replies.get())
+            try:
+                done, _ = await asyncio.wait((receive, self._reader), return_when=asyncio.FIRST_COMPLETED)
+                if self._reader in done:
+                    self.seat_accepted = False
+                    return 'reader_lost'
+                reply = receive.result()
+            finally:
+                if not receive.done():
+                    receive.cancel()
+                    await asyncio.gather(receive, return_exceptions=True)
+            if reply.seat == 1 and reply.kind in (couch.DROPPED, couch.LEAVE_REPLY,
+                                                   couch.NEED_PASSCODE, couch.UNRESOLVED):
+                self.seat_accepted = False
+                return 'seat_dropped' if reply.kind == couch.DROPPED else 'seat_lost'
 
     async def _send_quiet(self, payload: bytes):
         """Heartbeat e respostas automáticas: fila RUDP cheia (console sem confirmar) não pode matar o leitor."""
