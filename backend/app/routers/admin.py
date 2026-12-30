@@ -3129,7 +3129,8 @@ def delete_user(uid: uuid.UUID, body: DeleteIn, p: Principal = Depends(SUPER)):
     with tx(p.user_id, exclusive_lifecycle=True) as conn:
         # Serializa exclusões e alterações de papéis que afetam a existência de administradores.
         conn.execute('select pg_advisory_xact_lock(%s)', (8162026,))
-        target = one(conn, 'select id, status from users where id=%s and deleted_at is null for update', (uid,))
+        target = one(conn, '''select id, status, email, email_verified_at from users
+                              where id=%s and deleted_at is null for update''', (uid,))
         if not target:
             raise not_found()
         roles = {r['code'] for r in all_(conn, '''
@@ -3149,6 +3150,8 @@ def delete_user(uid: uuid.UUID, body: DeleteIn, p: Principal = Depends(SUPER)):
         if blocks:
             raise conflict('user_in_use', 'Resolva as pendências antes do desligamento administrativo.', impediments=blocks)
         retire_owner_consoles(conn, str(uid), body.reason)
+        streamers.release_account(conn, str(uid), target['email'],   # card 597: mesmo tratamento da exclusão LGPD
+                                  email_verified=target['email_verified_at'] is not None)
         conn.execute('update role_assignments set revoked_at=%s, revoked_by=%s where user_id=%s and revoked_at is null',
                      (timeutil.now(), p.user_id, uid))
         conn.execute("update users set deleted_at=%s, status='suspended', suspended_reason=%s where id=%s",
