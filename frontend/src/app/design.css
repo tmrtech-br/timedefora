@@ -382,7 +382,8 @@ html:has(.play-area) .test-mode { display: none; }
 .link-btn { align-self: center; min-height: 36px; padding: 4px 10px; border: 0; background: none; color: var(--purple); font: inherit; font-size: 13.5px; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
 
 
-@media (max-width: 360px) {
+/* Card 602: reduz a marca entre 361 e 384 px (ex.: iPhone 375 px) para zerar estouro com os alvos de 44 px. */
+@media (max-width: 384px) {
   .topbar { gap: 4px; padding-inline: 8px; }
   .topbar .logo { gap: 5px; }
   .topbar .logo-text { font-size: 19px; }

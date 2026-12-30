@@ -66,6 +66,10 @@ test('Card 602 (1): barra superior a 390 px centraliza a foto/inicial do perfil 
   assert.match(block, /\.topbar\s+\.account\s+\.user-chip\s*\{[^}]*justify-content:\s*center/);
   assert.match(block, /\.topbar\s+\.account\s+\.user-chip\s*>\s*span:not\(\.avatar\)\s*\{\s*display:\s*none;\s*\}/);
 
+  const narrowBrand = designCss.match(/@media\s*\(max-width:\s*384px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(narrowBrand, 'bloco @media (max-width: 384px) deve cobrir 361-384 px (ex.: 375 px) sem estouro horizontal');
+  assert.match(narrowBrand[1], /\.topbar\s+\.logo-text\s*\{\s*font-size:\s*19px;\s*\}/);
+
   const globalsCss = read('app/globals.css');
   assert.match(globalsCss, /\.avatar\s*\{[^}]*line-height:\s*1;/, '.avatar precisa de line-height: 1 para centralizar a inicial');
 });
