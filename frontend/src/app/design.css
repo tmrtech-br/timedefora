@@ -446,11 +446,13 @@ html:has(.play-area) .test-mode { display: none; }
   html:not(:has(.play-area)) .date-input { height: 46px; }
   html:not(:has(.play-area)) .date-input-toggle { flex-basis: 44px; height: 44px; margin-right: 0; }
 }
-/* Card 500 (X3) / Card 602: com os botoes de 44 px o cabecalho logado precisa apertar em telas estreitas;
-   a foto/inicial do perfil fica centralizada em alvo quadrado de 44 px (o nome segue no aria-label). */
-@media (max-width: 430px) {
+/* Card 500 (X3): com os botoes de 44 px o cabecalho logado precisa apertar em telas estreitas (sem isso sobram 7 px). */
+@media (max-width: 420px) {
   html:not(:has(.play-area)) .topbar { gap: 6px; padding-inline: 10px; }
   html:not(:has(.play-area)) .topbar .account { gap: 6px; }
+}
+/* Card 602: ate 430 px o nome nao cabe ao lado dos alvos de 44 px; a foto/inicial fica centralizada em alvo quadrado de 44 px (o nome segue no aria-label). */
+@media (max-width: 430px) {
   html:not(:has(.play-area)) .topbar .account .user-chip { flex-shrink: 0; min-width: 44px; min-height: 44px; padding: 3px; gap: 0; justify-content: center; }
   html:not(:has(.play-area)) .topbar .account .user-chip > span:not(.avatar) { display: none; }
 }
