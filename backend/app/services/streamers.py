@@ -3,23 +3,38 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import timedelta
+
+import psycopg
 
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, update
 from ..core.errors import AppError, conflict, not_found, unprocessable
-from . import notifications, owner_payouts, scheduling
+from . import notifications, owner_payouts, scheduling, streamer_link
 from .settings_store import get_settings
 from .streamer_commissions import PAYABLE
 
 log = logging.getLogger(__name__)
 
+# Página que o streamer abre para receber (qualquer usuário logado). Passa a /streamer quando o portal existir.
+STREAMER_PAGE = '/recebimentos'
+
 _REFUND_IN_FLIGHT = '''exists (select 1 from refunds rf join payments p on p.id=rf.payment_id
     where p.reservation_id=st.reservation_id and not p.is_duplicate and rf.status in ('requested','processing'))'''
 
 
+# Prazo único do streamer, no Pix e no Stripe: 24 h desde o fim da sessão E 7 dias desde a aprovação do pagamento.
+_RECENT_PAYMENT = """exists (select 1 from payments p where p.reservation_id=st.reservation_id and not p.is_duplicate
+    and p.status in ('approved','refunded','charged_back') and coalesce(p.approved_at, p.created_at) > %(approved)s)"""
+# Momento da aprovação mais recente da venda (nulo sem pagamento: cupom integral).
+_PAID_AT = """(select max(coalesce(p.approved_at, p.created_at)) from payments p where p.reservation_id=st.reservation_id
+    and not p.is_duplicate and p.status in ('approved','refunded','charged_back'))"""
+_MATURE = f's.ended_at <= %(cutoff)s and not {_RECENT_PAYMENT}'
+
+
 def _available_sql(payable: str) -> str:
-    """Comissão que já pode ser paga: mesmo prazo de 24 h do repasse do proprietário. Parâmetro: agora - prazo."""
-    return f"""st.status='eligible' and st.amount_cents>0 and s.ended_at <= %(cutoff)s
+    """Comissão que já pode ser paga. Parâmetros: os de `_deadlines`."""
+    return f"""st.status='eligible' and st.amount_cents>0 and {_MATURE}
         and {payable} and not {_REFUND_IN_FLIGHT}"""
 
 
@@ -35,8 +50,10 @@ def _available() -> str:
     return _available_sql(_payable())
 
 
-def _cutoff():
-    return timeutil.now() - owner_payouts.PAYOUT_DELAY
+def _deadlines() -> dict:
+    from .stripe_splits import MIN_AGE      # importação tardia: o módulo do Stripe é carregado depois
+    now = timeutil.now()
+    return {'cutoff': now - owner_payouts.PAYOUT_DELAY, 'approved': now - MIN_AGE}
 
 
 def _check_commission(conn, bps: int) -> None:
@@ -53,7 +70,8 @@ def _name_free(conn, name: str, ignore=None) -> None:
 
 
 def _check_owner(conn, user_id) -> None:
-    if user_id and not one(conn, 'select 1 from users where id=%s', (user_id,)):
+    if user_id and not one(conn, "select 1 from users where id=%s and deleted_at is null and status<>'deleted'",
+                           (user_id,)):
         raise unprocessable('invalid_owner_account', 'Conta de proprietário não encontrada.')
 
 
@@ -93,9 +111,14 @@ _CONSOLE_OWNER_SQL = """u.deleted_at is null and u.status<>'deleted'
     and exists (select 1 from consoles c where c.owner_user_id=u.id and c.deleted_at is null)"""
 
 
+def _linked_ids(streamer: dict) -> set[str]:
+    """Contas do próprio streamer: a vinculada (recebedor) e a de proprietário informada pela equipe."""
+    return {str(v) for v in (streamer.get('user_id'), streamer.get('owner_user_id')) if v}
+
+
 def _match_owner_reasons(streamer: dict, owner_user_id, owner: dict | None, *, pix_reader=_pix_of) -> list[str]:
     reasons: list[str] = []
-    if streamer.get('owner_user_id') and str(streamer['owner_user_id']) == str(owner_user_id):
+    if str(owner_user_id) in _linked_ids(streamer):
         reasons.append('linked_account')
     s_email = streamer['email'].lower() if streamer.get('email') else None
     s_pix = (pix_reader(streamer.get('destination_enc')) or '').lower() or None
@@ -129,20 +152,20 @@ def owns_console(conn, streamer: dict, owner_user_id) -> bool:
     """O dono do console é o próprio streamer: conta vinculada, ou e-mail/chave Pix em comum."""
     if not owner_user_id:
         return False
-    if streamer.get('owner_user_id') and str(streamer['owner_user_id']) == str(owner_user_id):
+    if str(owner_user_id) in _linked_ids(streamer):
         return True
     return bool(own_console_reasons(conn, streamer, owner_user_id))
 
 
 def owner_match_reasons(conn, streamer: dict) -> list[str]:
     """Motivos de coincidência do streamer com algum proprietário (sem identificar qual nem expor dados)."""
-    s_owner = str(streamer['owner_user_id']) if streamer.get('owner_user_id') else None
+    s_ids = sorted(_linked_ids(streamer))
     s_email = streamer['email'].lower() if streamer.get('email') else None
     s_pix = (_safe_pix_of(streamer.get('destination_enc'), context='streamer') or '').lower() or None
-    if not (s_owner or s_email or s_pix):
+    if not (s_ids or s_email or s_pix):
         return []
     reasons: set[str] = set()
-    if s_owner and one(conn, f'select 1 from users u where u.id=%s and {_CONSOLE_OWNER_SQL}', (s_owner,)):
+    if s_ids and one(conn, f'select 1 from users u where u.id = any(%s::uuid[]) and {_CONSOLE_OWNER_SQL} limit 1', (s_ids,)):
         reasons.add('linked_account')
     if s_email and one(conn, f'select 1 from users u where lower(u.email)=%s and {_CONSOLE_OWNER_SQL} limit 1', (s_email,)):
         reasons.add('email')
@@ -207,7 +230,7 @@ def check_coupon_console(conn, coupon_id, console_id, *, include_reasons: bool =
         raise not_found('Console não encontrado.')
     reasons: list[str] = []
     if coupon['streamer_id'] and console['owner_user_id']:
-        streamer = one(conn, 'select owner_user_id, email, destination_enc from streamers where id=%s',
+        streamer = one(conn, 'select user_id, owner_user_id, email, destination_enc from streamers where id=%s',
                        (coupon['streamer_id'],))
         if streamer:
             reasons = own_console_reasons(conn, streamer, console['owner_user_id'])
@@ -221,7 +244,7 @@ def check_coupon_console(conn, coupon_id, console_id, *, include_reasons: bool =
 def check_streamer_console(conn, streamer_id, console_id, *, include_reasons: bool = True) -> dict:
     """Diagnóstico para admin financeiro: verifica se o cupom do streamer é recusado em um console e o motivo, sem PII.
     Sem permissão de ver coincidências (`include_reasons=False`), devolve apenas blocked/subcode sem expor o motivo."""
-    streamer = one(conn, 'select id, name, owner_user_id, email, destination_enc from streamers where id=%s',
+    streamer = one(conn, 'select id, name, user_id, owner_user_id, email, destination_enc from streamers where id=%s',
                    (streamer_id,))
     if not streamer:
         raise not_found('Streamer não encontrado.')
@@ -238,9 +261,9 @@ def check_streamer_console(conn, streamer_id, console_id, *, include_reasons: bo
 
 def _pix_columns(key_type: str | None, key: str | None) -> dict:
     if not key:
-        return {'pix_key_type': None, 'destination_enc': None, 'destination_masked': None}
+        return {'pix_key_type': None, 'destination_enc': None, 'destination_masked': None, 'pix_updated_at': None}
     return {'pix_key_type': key_type, 'destination_enc': security.encrypt(json.dumps({'pix_key': key})),
-            'destination_masked': f'••••{key[-2:]}'}
+            'destination_masked': f'••••{key[-2:]}', 'pix_updated_at': timeutil.now()}
 
 
 def _check_coupon(conn, coupon: dict, commission_bps: int) -> None:
@@ -268,7 +291,8 @@ def check_coupon_reactivation(conn, coupon: dict, stripe_token=None) -> None:
 
 
 def public(row: dict) -> dict:
-    return {k: v for k, v in row.items() if k != 'destination_enc'}
+    out = {k: v for k, v in row.items() if k not in ('destination_enc', 'payout_blocked_at')}
+    return {**out, 'payout_blocked': row.get('payout_blocked_at') is not None}
 
 
 def create(conn, data: dict, pix: tuple[str, str] | None, by_user, *, include_owner_match: bool = True) -> dict:
@@ -293,8 +317,26 @@ def _lock(conn, streamer_id) -> dict:
     return row
 
 
+def _changes_holder(conn, before: dict, changed: dict) -> bool:
+    """Passa o cadastro a outra pessoa: troca um e-mail já preenchido, muda quem recebe, ou volta a preencher um
+    cadastro solto por exclusão de conta. Identificar pela primeira vez quem nunca foi identificado não conta."""
+    if 'email' not in changed and 'owner_user_id' not in changed:
+        return False
+    after = {**before, **changed}
+    if 'email' in changed and before['email'] and (after['email'] or '').lower() != before['email'].lower():
+        return True
+    from . import stripe_readiness
+    receiver = stripe_readiness.resolve_streamer_user(conn, before['owner_user_id'], before['email'])
+    if receiver and receiver != stripe_readiness.resolve_streamer_user(conn, after['owner_user_id'], after['email']):
+        return True
+    return bool(one(conn, """select 1 from audit_logs where action='streamer.account_released' and record_id=%s
+        limit 1""", (str(before['id']),)))
+
+
 def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: bool, *,
-         include_owner_match: bool = True, stripe_token=None) -> dict:
+         include_owner_match: bool = True, stripe_token=None, pix_only_self_service: bool = False) -> dict:
+    if pix_only_self_service and (data or not pix or clear_pix):
+        raise ValueError("pix_only_self_service exige somente uma chave válida")
     before = _lock(conn, streamer_id)
     if 'name' in data:
         _name_free(conn, data['name'], before['id'])
@@ -302,19 +344,30 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
         _check_commission(conn, data['commission_bps'])
         _check_active_coupons(conn, before['id'], data['commission_bps'])
     changed = {k: v for k, v in data.items() if before[k] != v}
+    email_changed = 'email' in changed
     if changed.get('owner_user_id'):
         _check_owner(conn, changed['owner_user_id'])
-    if 'email' in changed:      # endereço novo ainda não recebeu as boas-vindas; o envio antigo fica na auditoria
+    if _changes_holder(conn, before, changed) and one(conn, '''select 1 where
+            exists (select 1 from streamer_commissions where streamer_id=%(id)s)
+            or exists (select 1 from streamer_payouts where streamer_id=%(id)s)''', {'id': before['id']}):
+        raise conflict('recipient_has_history', 'Este cadastro já tem comissões ou repasses: o e-mail e a conta '
+                       'vinculada não podem ser trocados. Arquive-o e crie um cadastro novo.')
+    if email_changed:           # endereço novo ainda não recebeu as boas-vindas; o envio antigo fica na auditoria
         changed.update(email_sent_at=None, email_sent_by=None)
     if pix or clear_pix:
         changed.update(_pix_columns(*(pix or (None, None))))
+        if pix and before['pix_updated_at'] and changed['pix_updated_at'] <= before['pix_updated_at']:
+            changed['pix_updated_at'] = before['pix_updated_at'] + timedelta(microseconds=1)
+    if pix:
+        changed['payout_blocked_at'] = None      # chave cadastrada de novo: o Pix manual volta a sair
     prospective = {**before, **changed}
     activates_commission = ('commission_bps' in changed and changed['commission_bps'] > before['commission_bps'])
-    changes_recipient = any(k in changed for k in ('status', 'owner_user_id', 'email', 'destination_enc'))
+    changes_recipient = any(k in changed for k in ('status', 'email')) or ('destination_enc' in changed and not pix_only_self_service)
     if prospective['commission_bps'] and prospective['status'] == 'active' and (activates_commission or changes_recipient):
         if one(conn, 'select 1 from coupons where streamer_id=%s and active limit 1', (streamer_id,)):
             from . import stripe_readiness
-            receiver = stripe_readiness.resolve_streamer_user(conn, prospective.get('owner_user_id'), prospective.get('email'))
+            # E-mail novo desfaz o vínculo: não há recebedor até o novo aceite.
+            receiver = None if email_changed else stripe_readiness.streamer_user(conn, streamer_id)
             _require_receiving(conn, streamer_id, prospective, stripe_token, receiver=receiver)
     if not changed:
         match = owner_match_info(conn, before) if include_owner_match else None
@@ -323,7 +376,17 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
             'owner_match_checked': include_owner_match,
         })
         return {**public(before), **(match or {})}
-    update(conn, 'streamers', before['id'], changed)
+    try:
+        update(conn, 'streamers', before['id'], changed)
+    except psycopg.errors.UniqueViolation as error:
+        if error.diag.constraint_name != 'streamers_user_uidx':
+            raise
+        raise conflict('already_linked', 'A conta vinculada a este cadastro já está em outro cadastro ativo. '
+                                         'Desvincule um deles antes de reativar.')
+    if email_changed:
+        streamer_link.unlink(conn, before, 'E-mail do cadastro alterado')
+        if pix:
+            conn.execute('update streamers set payout_blocked_at=null where id=%s', (before['id'],))
     status = changed.get('status')
     action = ('streamer.paused' if status == 'paused' else 'streamer.resumed' if status == 'active'
               else 'streamer.updated')
@@ -338,6 +401,13 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
     return {**public(after), **(match or {})}
 
 
+def unlink(conn, streamer_id, reason: str) -> dict:
+    row = _lock(conn, streamer_id)
+    if not streamer_link.unlink(conn, row, reason):
+        raise conflict('not_linked', 'Este cadastro não está vinculado a nenhuma conta.')
+    return {'ok': True}
+
+
 def remove(conn, streamer_id, reason: str) -> dict:
     """Sem movimento, apaga (com os cupons nunca usados); com histórico, arquiva e desativa os cupons."""
     row = _lock(conn, streamer_id)
@@ -348,8 +418,10 @@ def remove(conn, streamer_id, reason: str) -> dict:
     if used:
         conn.execute('update coupons set active=false where streamer_id=%s', (row['id'],))
         update(conn, 'streamers', row['id'], {'status': 'archived'})
+        streamer_link.invalidate_invites(conn, row['id'])
         audit_event(conn, 'streamer.archived', 'streamers', row['id'], reason=reason)
     else:
+        streamer_link.unlink(conn, row, f'Cadastro excluído: {reason}')     # nunca desfaz vínculo em silêncio
         conn.execute('delete from coupons where streamer_id=%s', (row['id'],))
         conn.execute('delete from streamers where id=%s', (row['id'],))
         audit_event(conn, 'streamer.deleted', 'streamers', row['id'], reason=reason)
@@ -378,21 +450,21 @@ def _money(conn, streamer_ids: list) -> dict:
     for row in all_(conn, f'''
             select st.streamer_id,
               coalesce(sum(st.amount_cents) filter (where {_AVAILABLE} and {real}), 0) available_cents,
-              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and s.ended_at > %(cutoff)s
+              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and not ({_MATURE})
                   and {real}), 0) pending_cents,
-              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and s.ended_at <= %(cutoff)s
+              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and {_MATURE}
                   and {real} and not ({PAYABLE} and not {_REFUND_IN_FLIGHT})), 0) blocked_cents,
               coalesce(sum(st.amount_cents) filter (where st.status='held' and {real}), 0) held_cents,
               coalesce(sum(st.amount_cents) filter (where st.status='paid' and {real}), 0) paid_cents,
               coalesce(sum(st.amount_cents) filter (where {_available()} and {test}), 0) test_available_cents,
-              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and s.ended_at > %(cutoff)s
+              coalesce(sum(st.amount_cents) filter (where st.status='eligible' and not ({_MATURE})
                   and {test}), 0) test_pending_cents,
               coalesce(sum(st.amount_cents) filter (where st.status='held' and {test}), 0) test_held_cents,
               coalesce(sum(st.amount_cents) filter (where st.status='paid'
                   and {owner_payouts.TEST_ONLY_SETTLEMENT}), 0) test_paid_cents
             from streamer_commissions st join game_sessions s on s.id=st.session_id
             where st.streamer_id = any(%(ids)s) group by st.streamer_id''',
-            {'cutoff': _cutoff(), 'ids': streamer_ids}):
+            {**_deadlines(), 'ids': streamer_ids}):
         out[row.pop('streamer_id')] = row
     return out
 
@@ -400,6 +472,7 @@ def _money(conn, streamer_ids: list) -> dict:
 def _summaries(conn, rows: list[dict]) -> list[dict]:
     ids = [r['id'] for r in rows]
     coupons, money = _coupon_rows(conn, ids), _money(conn, ids)
+    access = streamer_link.access_info(conn, rows)
     out = []
     for r in rows:
         mine = coupons[r['id']]
@@ -409,7 +482,7 @@ def _summaries(conn, rows: list[dict]) -> list[dict]:
                 else max(0, live['max_redemptions'] - live['used'] - live['pending']) if usable else 0)
         m = money[r['id']]
         latest = mine[0] if mine else None          # o ativo vem primeiro; sem ativo, o mais recente
-        out.append({**public(r), **m, 'receivable_cents': m['available_cents'] + m['pending_cents'],
+        out.append({**public(r), **m, **access[r['id']], 'receivable_cents': m['available_cents'] + m['pending_cents'],
                     'has_active_coupon': usable, 'coupon_code': live['code'] if live else None,
                     'coupon_state': latest['state'] if latest else None,
                     'coupons_used': sum(c['used'] for c in mine), 'coupons_available': left,
@@ -418,6 +491,69 @@ def _summaries(conn, rows: list[dict]) -> list[dict]:
                     'test_payout': m['test_available_cents'] > 0 and m['available_cents'] == 0,
                     'test_mixed': m['test_available_cents'] > 0 and m['available_cents'] > 0})
     return out
+
+
+def account_streamers(conn, user_id) -> list:
+    """Cadastros que a exclusão da conta alcança. Critério ÚNICO dos impedimentos, da limpeza e da exportação:
+    vinculado à conta ou, sem vínculo, apontando para ela (conta de proprietário; na falta dela, e-mail
+    confirmado). Não define quem recebe, que é só o vinculado. Chame antes de o e-mail da conta ser trocado."""
+    return [r['id'] for r in all_(conn, '''select s.id from streamers s join users u on u.id=%s
+        where s.user_id=u.id or (s.user_id is null and (s.owner_user_id=u.id or (s.owner_user_id is null
+            and u.email_verified_at is not null and lower(s.email)=lower(u.email))))''', (user_id,))]
+
+
+def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
+    """Exclusão de conta (LGPD), pelo titular ou pelo admin. Nome e histórico financeiro ficam.
+
+    Cadastro vinculado à conta: o vínculo é desfeito (`user_id`, `linked_at`, `linked_via`) e saem e-mail, chave
+    Pix, contato e canal; o cadastro é pausado e os cupons desativados (a equipe reativa se a parceria continuar).
+    Cadastro SEM vínculo que aponta para a pessoa (conta de proprietário ou, na falta dela, e-mail confirmado)
+    recebe o mesmo tratamento. E-mail não confirmado não prova titularidade.
+    Cadastro vinculado a OUTRA conta perde apenas o que é da conta excluída (o e-mail e a marca de proprietário)."""
+    params = {'user': user_id, 'email': email if email_verified else None}
+    params['mine'] = account_streamers(conn, user_id)    # antes de desfazer os vínculos
+    mine = 'id = any(%(mine)s)'
+    # Cupons antes do streamer: mesma ordem de travas de `_lock`.
+    conn.execute(f'''update coupons set active=false
+        where active and streamer_id in (select id from streamers where {mine})''', params)
+    for row in all_(conn, 'select id, name, user_id from streamers where user_id=%(user)s for no key update', params):
+        streamer_link.unlink(conn, row, 'Conta excluída')
+    rows = all_(conn, f'''update streamers set owner_user_id=null, email=null, email_sent_at=null, email_sent_by=null,
+            pix_key_type=null, destination_enc=null, destination_masked=null, pix_updated_at=null, contact='', channel_url='',
+            status=case when status='active' then 'paused' else status end
+        where {mine} returning id''', params)
+    for row in rows:
+        streamer_link.invalidate_invites(conn, row['id'])
+        audit_event(conn, 'streamer.account_released', 'streamers', row['id'], reason='account_deleted')
+    conn.execute('update streamers set owner_user_id=null where owner_user_id=%(user)s', params)
+    # O gatilho desfaz o vínculo quando o e-mail muda; aqui quem saiu foi outra pessoa, e o vínculo dela fica.
+    others = all_(conn, '''select id, user_id, linked_at, linked_via, payout_blocked_at from streamers
+        where user_id is not null and lower(email)=lower(%(email)s) for no key update''', params)
+    conn.execute('''update streamers set email=null, email_sent_at=null, email_sent_by=null
+        where lower(email)=lower(%(email)s)''', params)
+    for row in others:
+        conn.execute('update streamers set user_id=%s, linked_at=%s, linked_via=%s, payout_blocked_at=%s where id=%s',
+                     (row['user_id'], row['linked_at'], row['linked_via'], row['payout_blocked_at'], row['id']))
+    # O convite guarda o e-mail de quem o recebeu.
+    conn.execute('delete from streamer_invites where used_by=%s or lower(email)=lower(%s)', (user_id, email))
+
+
+def export_data(conn, user_id) -> dict:
+    """Portabilidade: só o que é do próprio streamer. Nada do jogador, de outro streamer ou da equipe."""
+    mine = account_streamers(conn, user_id)
+    return {
+        # E-mail só quando é o da própria conta: com conta vinculada, o do cadastro pode ser de outra pessoa.
+        'streamer_cadastros': all_(conn, '''select name, platforms, commission_bps, status,
+                case when lower(email)=(select lower(email) from users where id=%s) then email end email,
+                channel_url, started_on, pix_key_type, destination_masked, created_at
+            from streamers where id = any(%s) order by created_at''', (user_id, mine)),
+        'streamer_cupons': all_(conn, '''select code, discount_type, discount_value, active, valid_from, valid_until,
+                created_at from coupons where streamer_id = any(%s) order by created_at''', (mine,)),
+        'streamer_comissoes': all_(conn, '''select base_cents, share_bps, amount_cents, status, created_at, updated_at
+            from streamer_commissions where streamer_id = any(%s) order by created_at''', (mine,)),
+        'streamer_repasses_pix': all_(conn, '''select amount_cents, destination_masked, paid_on, created_at
+            from streamer_payouts where streamer_id = any(%s) order by created_at''', (mine,)),
+    }
 
 
 def listing(conn, streamer_id=None, status: str | None = None) -> dict:
@@ -469,7 +605,7 @@ def detail(conn, streamer_id, *, include_owner_match: bool = True) -> dict:
     return out
 
 
-def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: str | None, notes: str,
+def pay(conn, streamer_id, *, expected_amount_cents: int, expected_pix_updated_at, paid_on, proof_url: str | None, notes: str,
         idempotency_key: str, by_user) -> dict:
     """Registra um Pix feito à mão, quitando todas as comissões já liberadas."""
     streamer = one(conn, 'select * from streamers where id=%s for no key update', (streamer_id,))
@@ -481,13 +617,18 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: st
         if existing['amount_cents'] != expected_amount_cents:
             raise conflict('idempotency_conflict', 'Esta chave de idempotência já foi utilizada com outros parâmetros.')
         return {'ok': True, 'idempotent': True, 'payout': existing}
+    if streamer['pix_updated_at'] != expected_pix_updated_at:
+        raise conflict('destination_changed', 'A chave Pix mudou. Atualize a tela e confira o destino antes de pagar.')
     if not streamer['destination_enc']:
         raise conflict('no_destination', 'Cadastre a chave Pix do streamer antes de registrar o repasse.')
+    if streamer['payout_blocked_at']:
+        raise conflict('unlinked_blocked', 'O vínculo deste cadastro foi desfeito. Vincule uma conta ou cadastre a '
+                                           'chave Pix de novo antes de registrar o repasse.')
     test_column = owner_payouts.TEST_ONLY_SETTLEMENT if owner_payouts.test_allowed(streamer['id']) else 'false'
     rows = all_(conn, f'''select st.id, st.amount_cents, {test_column} is_test from streamer_commissions st
         join game_sessions s on s.id=st.session_id
         where st.streamer_id=%(id)s and {_available()} order by st.id for update of st''',
-        {'id': streamer['id'], 'cutoff': _cutoff()})
+        {'id': streamer['id'], **_deadlines()})
     total = sum(r['amount_cents'] for r in rows)
     if not total:
         raise conflict('nothing_to_pay', 'Não há comissão liberada para repasse.')
@@ -508,13 +649,13 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: st
     audit_event(conn, 'streamer.payout_paid', 'streamer_payouts', payout['id'],
                 details={'streamer_id': str(streamer['id']), 'amount_cents': total, 'commissions': len(rows),
                          **({'test': True} if test else {})})
-    # Só avisa conta que também está na lista de teste: o vínculo é editável e não pode alcançar um cliente real.
-    if test and owner_payouts.test_allowed(streamer['owner_user_id']):
-        notifications.notify(conn, str(streamer['owner_user_id']), 'owner_payout_paid',
+    # Só avisa conta vinculada que também está na lista de teste: não pode alcançar um cliente real.
+    if test and owner_payouts.test_allowed(streamer['user_id']):
+        notifications.notify(conn, str(streamer['user_id']), 'owner_payout_paid',
                              {'valor': f'{timeutil.money(total)} ({owner_payouts.TEST_LABEL})',
                               'destino': streamer['destination_masked'], 'jogo': 'comissão de streamer',
                               'marca_teste': owner_payouts.TEST_LABEL},
-                             dedupe=f"streamer_test_payout:{payout['id']}", link='/proprietario#recebimento')
+                             dedupe=f"streamer_test_payout:{payout['id']}", link=STREAMER_PAGE)
     return {'ok': True, 'idempotent': False, 'payout': payout}
 
 

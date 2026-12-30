@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import STAFF_ROLES
 from ..core.errors import AppError, bad_request, conflict, not_found
-from . import auth, consoles, deletion_email, support_attachments, stripe_accounts
+from . import auth, consoles, deletion_email, streamers, support_attachments, stripe_accounts
 from .owner_payouts import TEST_ONLY_SETTLEMENT
 
 
@@ -21,6 +21,8 @@ RETENTION_NOTICE = (
     'serão preservados com acesso restrito para obrigações legais e contratuais. '
     'Backups e registros de terceiros seguem a política de retenção. '
     'O e-mail ficará permanentemente impedido de novo cadastro ou login Google. '
+    'Em parceria de streamer, chave Pix, contato e canal são apagados e o cupom é desativado; o nome '
+    'do cadastro e o histórico financeiro, com a chave mascarada, são preservados. '
     'A exclusão não representa apagamento integral de todos os registros.'
 )
 
@@ -128,6 +130,33 @@ def impediments(conn, user_id: str) -> list[dict]:
     ]
     out = [{'code': code, 'message': message} for code, message, query in checks
            if one(conn, query + ' limit 1', (user_id,) * query.count('%s'))]
+    # Comissão de streamer ainda devida nos cadastros que a exclusão apagaria (origem só de teste não impede).
+    mine = streamers.account_streamers(conn, user_id)
+    due = one(conn, f'''select coalesce(sum(st.amount_cents) filter (where st.status='held'), 0) held,
+            coalesce(sum(st.amount_cents) filter (where st.status='eligible'), 0) eligible
+        from streamer_commissions st
+        where st.streamer_id = any(%s) and st.status in ('held','eligible')
+          and not {TEST_ONLY_SETTLEMENT}''', (mine,))
+    if due['held'] or due['eligible']:
+        out.append({'code': 'streamer_commissions', 'message':
+                    f"Há comissão de streamer ainda não paga: {timeutil.money(due['eligible'])} a receber e "
+                    f"{timeutil.money(due['held'])} retido para análise. Fale com o suporte."})
+    # Venda com o cupom ainda não jogada: a comissão só é apurada depois e nasceria para a conta excluída.
+    if one(conn, f'''with recursive sale as (
+            select cr.reservation_id root, cr.reservation_id id from coupon_redemptions cr
+             where cr.streamer_id = any(%s) and cr.status<>'released' and cr.streamer_share_bps>0
+               and not exists (select 1 from streamer_commissions st where st.reservation_id=cr.reservation_id)
+          union
+            select t.root, r.id from reservations r join sale t on r.rescheduled_from=t.id)
+        select 1 from sale t join reservations r on r.id=t.id
+         where r.status in ('pending_payment','confirmed','active','needs_resolution')
+           and not exists (select 1 from payments p where p.reservation_id=t.root and p.status='approved'
+               and (p.provider in ('simulated','stripe')
+                    or (p.provider='mercadopago' and coalesce(p.provider_environment='test',false))))
+        limit 1''', (mine,)):
+        out.append({'code': 'streamer_pending_sales', 'message':
+                    'Há reserva feita com o seu cupom de streamer que ainda não foi concluída. '
+                    'Aguarde a sessão ou fale com o suporte.'})
     for block in out:
         if block['code'] in ('reservations', 'sessions'):
             block['items'] = _blocking_items(conn, block['code'], user_id)
@@ -257,6 +286,8 @@ def _minimize(conn, u: dict, did):
         conn.execute(f'delete from {table} where user_id=%s', (uid,))
     conn.execute('delete from ps_app_link_authorizations where actor_user_id=%s', (uid,))
     stripe_accounts.forget(conn, uid)   # card 597
+    streamers.release_account(conn, uid, u['email'],   # card 597: antes de o e-mail da conta ser trocado
+                              email_verified=u['email_verified_at'] is not None)
     conn.execute('update role_assignments set revoked_at=%s,revoked_by=%s where user_id=%s and revoked_at is null', (now, uid, uid))
     conn.execute("update user_permissions set overrides='{}'::jsonb,profile_id=null,version=version+1 where user_id=%s", (uid,))
     conn.execute('delete from dev_mailbox where lower(btrim(to_address))=%s', (deletion_email.normalize(u['email']),))

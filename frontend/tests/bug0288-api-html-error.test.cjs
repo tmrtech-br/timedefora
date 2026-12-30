@@ -212,6 +212,29 @@ test('api() preserva comportamento das rotas PSN do #283', async () => {
   );
 });
 
+test('api() preserva Retry-After do cabeçalho HTTP em respostas 429 fora das rotas PSN', async () => {
+  {
+    const { get, ApiError } = loadApi(async () => Response.json(
+      { detail: 'Muitas tentativas.', code: 'rate_limited' },
+      { status: 429, headers: { 'Retry-After': '42' } },
+    ));
+    await assert.rejects(
+      get('/streamer/sales?pagina=2'),
+      (err) => err instanceof ApiError && err.status === 429 && err.code === 'rate_limited' && err.data.retry_after === 42,
+    );
+  }
+  {
+    const { get, ApiError } = loadApi(async () => new Response('', {
+      status: 429,
+      headers: { 'Retry-After': '15' },
+    }));
+    await assert.rejects(
+      get('/streamer/payouts?pagina=2'),
+      (err) => err instanceof ApiError && err.status === 429 && err.code === 'rate_limited' && err.data.retry_after === 15,
+    );
+  }
+});
+
 function renderCloudSuspension(error, listing = false) {
   const apiMod = loadApi(async () => Response.json({}));
   const iconStub = new Proxy({}, { get: (_t, prop) => String(prop) });

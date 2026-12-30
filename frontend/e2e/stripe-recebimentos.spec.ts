@@ -274,7 +274,8 @@ test('Portal do proprietário > Configurações bancárias: coluna única em aco
   await expect(page.getByText(/Passo 1 concluído \(Pix ••••09\)/)).toBeVisible();
   const pixCard = page.getByRole('region', { name: 'Chave Pix atual' });
   const stripeCard = page.getByRole('region', { name: 'Conta Stripe de teste' });
-  await expect(page.getByRole('region', { name: 'Meus repasses' })).toContainText('Nenhum repasse ainda.');
+  await expect(page.getByText(/Seus repasses ficam no fim do Resumo, na grade Meus repasses do aluguel/)).toBeVisible();
+  await expect(page.getByRole('region', { name: /^Meus repasses/ })).toHaveCount(0);
   const box = async (l: typeof pixCard) => (await l.boundingBox())!;
 
   // Abre retraído, com o status legível no cabeçalho.

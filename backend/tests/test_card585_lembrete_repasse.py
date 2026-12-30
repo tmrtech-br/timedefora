@@ -21,6 +21,8 @@ def _sale(world, freeze, *, real=True):
     _play(freeze, player, rid)
     if real:
         _real_sale(rid)
+    # Pagamento aprovado há mais de 7 dias: aqui o que se mede são as faixas contadas do fim da sessão.
+    _sql("update payments set approved_at = approved_at - interval '10 days' where reservation_id=%s", rid)
     return admin, streamer, rid
 
 
@@ -68,9 +70,23 @@ def test_faixas_de_24_e_36_horas_e_some_quando_pago(world, freeze):
     data = _summary(admin)
     assert data['level'] == 'urgent' and data['owners'] == EMPTY and data['streamers']['count'] == 1
     r = admin.post(f"/admin/streamers/{streamer['id']}/payouts",
-                   json={'expected_amount_cents': 100, 'idempotency_key': 'lembrete-0001'})
+                   json={'expected_amount_cents': 100, 'expected_pix_updated_at': admin.get(f"/admin/streamers/{streamer['id']}").json()['pix_updated_at'], 'idempotency_key': 'lembrete-0001'})
     assert r.status_code == 201, r.text
     assert _summary(admin) == NOTHING
+
+
+def test_streamer_so_entra_no_lembrete_depois_de_7_dias(world, freeze):
+    admin, streamer = _setup(world, freeze)
+    player, rid, _ = _buy(world, freeze)
+    _play(freeze, player, rid)
+    _real_sale(rid)
+    freeze(at(8, 9))
+    assert _summary(admin) == NOTHING
+    freeze(at(9, 9))
+    data = _summary(admin)
+    # O atraso conta de quando a comissão pôde ser paga, não do fim da sessão: nada de urgência imediata.
+    assert data['streamers'] == {'count': 1, 'cents': 300} and data['level'] == 'due'
+    assert data['minutes_left'] == 23 * 60
 
 
 def test_origem_de_teste_nunca_conta(world, freeze):

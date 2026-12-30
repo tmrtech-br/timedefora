@@ -15,6 +15,11 @@ def test_mfa_roles(monkeypatch, role, operation):
     p = Principal('user', 'session', 'test', 'Teste', 'test@example.invalid',
                   'active', True, roles={role})
     calls = []
+    @contextmanager
+    def no_streamer_transaction():
+        yield object()
+    monkeypatch.setattr(me, 'tx', no_streamer_transaction)
+    monkeypatch.setattr(me, 'one', lambda conn, sql, args: None)
     service = {'setup': 'mfa_setup', 'confirm': 'mfa_confirm',
                'disable': 'mfa_disable', 'verify': 'mfa_verify_session'}[operation]
     monkeypatch.setattr(me.auth, service, lambda *args: calls.append(args) or
@@ -74,3 +79,29 @@ def test_login_requests_factor_for_owner_and_staff(monkeypatch, role, enabled):
     monkeypatch.setattr(service, 'create_session', lambda *args: 'token')
     assert service.login('test@example.invalid', 'test-password', '127.0.0.1', 'test')[2] == (
         enabled and role != 'client')
+
+
+def test_streamer_mfa_verification_and_unlinked_denial(monkeypatch):
+    @contextmanager
+    def connection():
+        yield object()
+    state = {'linked': True}
+    def lookup(conn, sql, args):
+        assert "status<>'archived'" in sql and args == ('user',)
+        return {'ok': True} if state['linked'] else None
+    monkeypatch.setattr(me, 'tx', connection)
+    monkeypatch.setattr(me, 'one', lookup)
+    calls = []
+    monkeypatch.setattr(me.auth, 'mfa_verify_session', lambda *args: calls.append(args))
+    p = Principal('user', 'session', 'test', 'Teste', 'test@example.invalid', 'active', True, roles={'client'})
+    assert auth.mfa_verify(auth.CodeIn(code='123456'), p) == {'ok': True}
+    assert calls == [('user', 'session', '123456')]
+    state['linked'] = False
+    with pytest.raises(AppError) as exc:
+        auth.mfa_verify(auth.CodeIn(code='123456'), p)
+    assert exc.value.code == 'forbidden'
+    p.mfa_enabled = True
+    assert auth.mfa_verify(auth.CodeIn(code='123456'), p) == {'ok': True}
+    monkeypatch.setattr(me.auth, 'mfa_disable', lambda *args: calls.append(('disabled', *args)))
+    me.mfa_disable(auth.CodeIn(code='123456'), p)
+    assert calls[-1] == ('disabled', 'user', 'session', '123456')

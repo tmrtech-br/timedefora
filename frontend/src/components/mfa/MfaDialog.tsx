@@ -8,7 +8,17 @@ import { useKeepOpen } from '@/components/useKeepOpen';
 import styles from './MfaDialog.module.css';
 
 /** Segundo fator numa janela por cima da tela atual, que não perde o que já foi preenchido. */
-export default function MfaDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+export default function MfaDialog({
+  onClose,
+  onDone,
+  linkedStreamer = false,
+  subtitle = 'Use o autenticador da sua conta Time de Fora. Não é o código da Sony.',
+}: {
+  onClose: () => void;
+  onDone: () => void;
+  linkedStreamer?: boolean;
+  subtitle?: string;
+}) {
   const { me, refresh } = useAuth();
   // O título não muda quando a ativação termina e os códigos de recuperação aparecem.
   const [enabled] = useState(Boolean(me?.mfa_enabled));
@@ -20,8 +30,8 @@ export default function MfaDialog({ onClose, onDone }: { onClose: () => void; on
     <ModalShell title={enabled ? 'Confirmar autenticação em dois fatores' : 'Ativar autenticação em dois fatores'}
       onClose={onClose} allowEscape={!locked} showCloseButton={!locked} className={styles.window}>
       <div ref={content} className="stack" data-own-save>
-        <p className="small muted">Use o autenticador da sua conta Time de Fora. Não é o código da Sony.</p>
-        <MfaForm onDone={onDone} onLockChange={setLocked} />
+        <p className="small muted">{subtitle}</p>
+        <MfaForm onDone={onDone} onLockChange={setLocked} linkedStreamer={linkedStreamer} />
       </div>
     </ModalShell>, document.body);
 }

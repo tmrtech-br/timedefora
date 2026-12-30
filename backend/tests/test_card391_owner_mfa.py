@@ -40,14 +40,9 @@ def test_owner_login_mfa_challenge_and_revoked_role(roles, revoked, freeze):
     assert set(profile.json()['roles']) == (set(roles) - {'owner'} if revoked else set(roles))
 
     verified = api.post('/auth/mfa/verify', json={'code': totp.at(timeutil.now())})
-    if revoked:
-        assert verified.status_code == 403, verified.text
-        assert verified.json()['code'] == 'forbidden'
-        assert api.get('/me').json()['mfa_verified'] is False
-    else:
-        assert verified.status_code == 200, verified.text
-        assert verified.json()['ok'] is True
-        assert api.get('/me').json()['mfa_verified'] is True
-        # A sessão anterior não deve mascarar a verificação de uma nova sessão.
-        pending = login(user)
-        assert pending.get('/me').json()['mfa_verified'] is False
+    assert verified.status_code == 200, verified.text
+    assert verified.json()['ok'] is True
+    assert api.get('/me').json()['mfa_verified'] is True
+    # A sessão anterior não deve mascarar a verificação de uma nova sessão.
+    pending = login(user)
+    assert pending.get('/me').json()['mfa_verified'] is False

@@ -26,15 +26,23 @@ SYNC_ACTIVE_EVERY = timedelta(days=1)
 CODE_TTL = timedelta(minutes=5)
 _CODE_PREFIX = 'stripe-onboarding:'   # nenhum código de outra ação (senha, Pix) serve aqui, nem o contrário
 
-# Streamer → usuário que recebe: a conta de proprietário ligada a ele; sem ela, o e-mail confirmado.
-_STREAMER_USER = """coalesce(s.owner_user_id, (select u.id from users u
-    where lower(u.email)=lower(s.email) and u.email_verified_at is not null and u.status<>'deleted' limit 1))"""
+# Streamer → usuário que recebe (alias `s` = streamers). Regra ÚNICA: a conta que aceitou o convite
+# (`streamers.user_id`). E-mail e conta de proprietário do cadastro não definem quem recebe.
+# Conta excluída (pelo titular ou pelo admin, que só grava `deleted_at`) nunca é recebedora.
+_STREAMER_USER = """(select u.id from users u where u.id=s.user_id and u.deleted_at is null and u.status<>'deleted')"""
+
+# Alias `s` = streamers. Arquivado só continua recebedor enquanto houver comissão retida ou ainda não enviada.
+# A comissão enviada pelo Stripe segue 'eligible', por isso a transferência também é conferida.
+_STREAMER_RECEIVES = """(s.status<>'archived' or exists (select 1 from streamer_commissions sc
+    where sc.streamer_id=s.id and sc.amount_cents>0 and (sc.status='held' or (sc.status='eligible'
+      and not exists (select 1 from stripe_transfers t join payments p on p.id=t.payment_id
+          where p.reservation_id=sc.reservation_id and t.streamer_cents>0 and t.status in ('created','offset'))))))"""
 
 
 def is_payee(conn, user_id) -> bool:
-    return conn.execute(f"""select 1 from users u where u.id=%s and u.status<>'deleted' and (
+    return conn.execute(f"""select 1 from users u where u.id=%s and u.deleted_at is null and u.status<>'deleted' and (
             exists (select 1 from consoles c where c.owner_user_id=u.id and c.deleted_at is null)
-            or exists (select 1 from streamers s where s.status<>'archived' and {_STREAMER_USER}=u.id))""",
+            or exists (select 1 from streamers s where {_STREAMER_RECEIVES} and {_STREAMER_USER}=u.id))""",
                         (user_id,)).fetchone() is not None
 
 
@@ -52,6 +60,13 @@ def view(conn, user_id) -> dict:
         return result
     row = one(conn, 'select status from stripe_accounts where user_id=%s', (user_id,))
     result = {'enabled': True, 'status': row['status'] if row else 'pending'}
+    from . import streamer_link
+    if streamer_link.terms_pending(conn, user_id):
+        result['streamer_terms_required'] = True
+    from . import streamer_retention
+    streamer = one(conn, "select destination_enc from streamers where user_id=%s and status<>'archived'", (user_id,))
+    if streamer and not streamer_retention.has_pix(streamer):
+        result['streamer_pix_required'] = True
     from . import stripe_readiness
     if stripe_readiness.required(conn, user_id):
         result['required'] = True
@@ -67,6 +82,10 @@ def account_ready(conn, user_id) -> bool:
 def _require(conn, user_id) -> None:
     if not enabled_for(conn, user_id):
         raise AppError(404, 'stripe_onboarding_unavailable', 'Cadastro no Stripe indisponível para esta conta.')
+    from . import streamer_link
+    if streamer_link.terms_pending(conn, user_id):
+        raise AppError(409, 'streamer_terms_required',
+                       'Aceite os termos do streamer antes de cadastrar o recebimento.')
 
 
 def _code_hash(user_id, email: str, code: str) -> str:
@@ -340,7 +359,7 @@ def admin_listing(conn) -> dict:
                                   where u.id = any(%s::uuid[]) order by u.username""", (listed,)):
             if is_payee(conn, row['user_id']):
                 items.append({**row, 'status': row['status'] or 'pending'})
-    for row in all_(conn, f"""select s.name from streamers s where s.status<>'archived' and {_STREAMER_USER} is null
+    for row in all_(conn, f"""select s.name from streamers s where {_STREAMER_RECEIVES} and {_STREAMER_USER} is null
                               order by s.name"""):
         items.append({'user_id': None, 'username': row['name'], 'status': 'no_site_account', 'has_account': False,
                       'last_synced_at': None, 'last_reminder_at': None, 'reminder_count': 0})

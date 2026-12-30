@@ -8,11 +8,11 @@ const PAYOUT_LABEL: Record<string, string> = { scheduled: 'Agendado', waiting_de
   processing: 'Enviando', paid: 'Pago', failed: 'Em análise pela equipe', cancelled: 'Cancelado' };
 const formatShare = (bps?: number) => bps == null ? '—' : `${(bps / 100).toLocaleString('pt-BR')}%`;
 
-/** Histórico de repasses do proprietário, em largura total abaixo do cadastro de recebimento. */
-export function MyPayouts() {
+/** Histórico de repasses do proprietário, exibido no fim do Resumo do aluguel. */
+export function MyPayouts({ title = 'Meus repasses do aluguel' }: { title?: string } = {}) {
   const payouts = useApi<Payout[]>('/owner/payouts', 60000);
   return <section className="card stack" aria-labelledby="meus-repasses-titulo">
-    <h2 id="meus-repasses-titulo" style={{ margin: 0 }}>Meus repasses</h2>
+    <h2 id="meus-repasses-titulo" style={{ margin: 0 }}>{title}</h2>
     <DataTable limit={10} rows={payouts.data} error={payouts.error?.message} empty="Nenhum repasse ainda."
       cols={[['Valor', (r) => <>{money(r.amount_cents)}{r.is_test && <> <span className="pill amber">TESTE</span></>}</>], ['Percentual', (r) => formatShare(r.owner_share_bps)], ['Sessão', (r) => r.game], ['Destino', (r) => r.destination_masked ?? '—'],
         ['Situação', (r) => PAYOUT_LABEL[r.status] ?? r.status], ['Pago em', (r) => (r.paid_at ? dateTime(r.paid_at) : '—')],

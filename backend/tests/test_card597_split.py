@@ -9,7 +9,7 @@ from app.config import settings
 from app.core import timeutil
 from app.core.db import all_, one, tx
 from app.services import stripe_provider, stripe_splits
-from conftest import admin_api, at, login, make_user, reserve
+from conftest import admin_api, at, login, make_user, reserve, link_streamers
 from test_card597_stripe import FakeStripe, checkout, event, paid, pay_row, signed, use_stripe, WHSEC
 from test_card499_streamers import _coupon, _streamer
 from test_repasses import _console_do_dono
@@ -86,6 +86,7 @@ def _sale(world, freeze, monkeypatch, fake, *, streamer_has_account=True):
     freeze(at(2, 7))
     admin, _ = admin_api('chefe_split')
     streamer = _streamer(admin, bps=1000, email=person['email']) if streamer_has_account else _streamer(admin, bps=1000)
+    link_streamers()   # o recebedor é o vínculo (aqui, a conta do e-mail), já com os termos aceitos
     assert _coupon(admin, streamer).status_code == 201
     buyer = make_user('cliente_split')
     use_stripe(buyer, owner, person, monkeypatch=monkeypatch)

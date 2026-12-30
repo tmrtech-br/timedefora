@@ -1,7 +1,7 @@
 """Card 499, correções pedidas pelo dono: Pix por tipo, números, status do cupom e layout do e-mail."""
 import pytest
 
-from app.services import streamer_email
+from app.services import streamer_email, legal
 
 from conftest import admin_api, at, make_user
 from test_card499_streamers import _coupon, _setup, _streamer
@@ -72,7 +72,8 @@ def test_status_do_cupom_aparece_mesmo_desativado(admin):
 def test_email_usa_o_layout_dos_demais_e_escapa_o_cadastro():
     subject, text, body = streamer_email.message(
         {'name': '<b>Zé & "Cia"</b>', 'commission_bps': 1250, 'destination_masked': '••••om'},
-        {'code': 'ZE10', 'discount_type': 'percent', 'discount_value': 10, 'valid_from': None, 'valid_until': None})
+        {'code': 'ZE10', 'discount_type': 'percent', 'discount_value': 10, 'valid_from': None, 'valid_until': None},
+        legal.streamer_payout_rule({'payment_gateway': 'mercadopago'}))
     assert '<b>Zé' not in body and '&lt;b&gt;Zé &amp; &quot;Cia&quot;&lt;/b&gt;' in body
     for part in ('max-width:600px', '#22123d', 'color-scheme', '/logo.png', 'TIME DE FORA', 'ZE10', '10% de desconto',
                  '12,5%', 'Como você recebe', '<li', 'final om', 'Algo errado?', 'mailto:suporte@timedefora.com.br',
@@ -87,5 +88,5 @@ def test_email_usa_o_layout_dos_demais_e_escapa_o_cadastro():
 def test_repasse_recusa_data_futura_ou_inexistente(admin, paid_on):
     streamer = _streamer(admin)
     r = admin.post(f"/admin/streamers/{streamer['id']}/payouts",
-                   json={'expected_amount_cents': 100, 'paid_on': paid_on, 'idempotency_key': 'data-invalida-1'})
+                   json={'expected_amount_cents': 100, 'expected_pix_updated_at': streamer['pix_updated_at'], 'paid_on': paid_on, 'idempotency_key': 'data-invalida-1'})
     assert (r.status_code, r.json()['code']) == (422, 'validation_error'), r.text

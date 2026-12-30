@@ -553,6 +553,7 @@ const POLICY_KIND_PT: Record<string, string> = {
   privacy: 'Privacidade',
   cancellation: 'Cancelamento / Conexão',
   owner_terms: 'Termos do proprietário',
+  streamer_terms: 'Termos do streamer',
 };
 
 export function Settings() {
@@ -575,7 +576,7 @@ export function Settings() {
       <Alert inline kind="info"><span>Os dados do fornecedor, e-mails monitorados e a ativação dos requisitos de conexão (<code>MEL-0015-*</code>) ficam em <a className="link-purple" href="/admin/parametros">Parâmetros</a>.</span></Alert>
       <section className="card stack compact-policy-card"><h2>Nova versão ou rascunho</h2>
         <div className="grid3">
-          <Field label="Tipo"><select value={p.kind} onChange={(e) => setP({ ...p, kind: e.target.value })}><option value="terms">Termos de uso</option><option value="privacy">Privacidade</option><option value="cancellation">Cancelamento / Conexão</option><option value="owner_terms">Termos do proprietário</option></select></Field>
+          <Field label="Tipo"><select value={p.kind} onChange={(e) => setP({ ...p, kind: e.target.value })}><option value="terms">Termos de uso</option><option value="privacy">Privacidade</option><option value="cancellation">Cancelamento / Conexão</option><option value="owner_terms">Termos do proprietário</option><option value="streamer_terms">Termos do streamer</option></select></Field>
           <Field label="Versão"><input maxLength={60} value={p.version} onChange={(e) => setP({ ...p, version: e.target.value })} /></Field>
           <Field label="Título"><input maxLength={200} value={p.title} onChange={(e) => setP({ ...p, title: e.target.value })} /></Field>
         </div>

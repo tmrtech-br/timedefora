@@ -3,21 +3,21 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 import psycopg
 from fastapi import Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from ..core import security, timeutil
 from ..core.db import audit_event, tx
 from ..core.deps import Principal
 from ..core.errors import conflict, unprocessable
 from ..core.permissions import owner_match_visible
-from ..services import streamer_arts, streamer_commissions, streamer_email, streamers
+from ..services import streamer_arts, streamer_commissions, streamer_email, streamer_retention, streamers
 from ..services.email_quota import ADDRESS
-from .admin import ADMIN, router
+from .admin import ADMIN, SUPER, router
 from .common import DeleteIn, Number, jsonable
 from .owner import _pix_key_ok
 
@@ -83,6 +83,7 @@ class StreamerIn(_StreamerFields):
     started_on: date | None = None
     status: Literal['active', 'paused'] = 'active'
     email: str | None = Field(default=None, max_length=254)
+    owner_authorized: StrictBool = False
 
 
 class StreamerPatch(_StreamerFields):
@@ -96,12 +97,14 @@ class StreamerPatch(_StreamerFields):
     started_on: date | None = None
     status: Literal['active', 'paused'] = None
     email: str | None = Field(default=None, max_length=254)
+    owner_authorized: StrictBool = None
 
 
 class StreamerPayoutIn(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 
     expected_amount_cents: Number = Field(gt=0, le=2_147_483_647)
+    expected_pix_updated_at: datetime | None
     paid_on: date | None = None
     proof_url: str | None = Field(default=None, max_length=500)
     notes: str = Field(default='', max_length=500)
@@ -109,6 +112,8 @@ class StreamerPayoutIn(BaseModel):
 
     @model_validator(mode='after')
     def _checks(self):
+        if self.expected_pix_updated_at is not None and self.expected_pix_updated_at.utcoffset() is None:
+            raise ValueError('Informe a data da chave com fuso horário.')
         if self.proof_url and not self.proof_url.lower().startswith('https://'):
             raise ValueError('Informe o link do comprovante (https).')
         if self.paid_on and self.paid_on > timeutil.now().astimezone(timeutil.TZ).date():
@@ -144,6 +149,18 @@ def create_streamer(body: StreamerIn, p: Principal = Depends(ADMIN)):
         raise conflict('name_taken', 'Já existe um streamer com este nome.')
 
 
+@router.get('/streamers/commissions/expired')
+def expired_streamer_commissions(p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return jsonable({**streamer_retention.expired_report(conn), 'can_restore': p.has('superadmin')})
+
+
+@router.post('/streamers/commissions/{commission_id}/restore')
+def restore_streamer_commission(commission_id: uuid.UUID, body: DeleteIn, p: Principal = Depends(SUPER)):
+    with tx(p.user_id) as conn:
+        return jsonable(streamer_retention.restore(conn, commission_id, body.reason))
+
+
 @router.get('/streamers/commissions/review')
 def streamer_commission_reviews(p: Principal = Depends(ADMIN)):
     with tx() as conn:
@@ -177,6 +194,18 @@ def streamer_owner_accounts(p: Principal = Depends(ADMIN)):
 def send_streamer_email(sid: uuid.UUID, p: Principal = Depends(ADMIN)):
     security.rate_limit(f'streamer-email:{sid}', 3, 3600)
     return jsonable(streamer_email.send(sid, p.user_id))
+
+
+@router.post('/streamers/{sid}/invite')
+def invite_streamer(sid: uuid.UUID, p: Principal = Depends(ADMIN)):
+    security.rate_limit(f'streamer-email:{sid}', 3, 3600)
+    return jsonable(streamer_email.invite(sid, p.user_id))
+
+
+@router.post('/streamers/{sid}/unlink')
+def unlink_streamer(sid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        return streamers.unlink(conn, sid, body.reason)
 
 
 @router.get('/streamers/{sid}/arts/{kind}')
@@ -225,9 +254,10 @@ def patch_streamer(sid: uuid.UUID, body: StreamerPatch, p: Principal = Depends(A
     from ..services import stripe_readiness, owner_terms
     from ..core.db import one
     with tx() as conn:
-        before = one(conn, 'select owner_user_id, email from streamers where id=%s', (sid,))
-        receiver = (stripe_readiness.resolve_streamer_user(conn, data.get('owner_user_id', before['owner_user_id']),
-                    data.get('email', before['email'])) if before else None)
+        before = one(conn, 'select email from streamers where id=%s', (sid,))
+        # Recebedor é só a conta vinculada; trocar o e-mail desfaz o vínculo.
+        receiver = (stripe_readiness.streamer_user(conn, sid)
+                    if before and data.get('email', before['email']) == before['email'] else None)
     token = stripe_readiness.prepare(receiver)
     try:
         with tx(p.user_id) as conn:
@@ -250,6 +280,6 @@ def delete_streamer(sid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN
 def pay_streamer(sid: uuid.UUID, body: StreamerPayoutIn, p: Principal = Depends(ADMIN)):
     with tx(p.user_id) as conn:
         return jsonable(streamers.pay(
-            conn, sid, expected_amount_cents=body.expected_amount_cents,
+            conn, sid, expected_amount_cents=body.expected_amount_cents, expected_pix_updated_at=body.expected_pix_updated_at,
             paid_on=body.paid_on or timeutil.now().astimezone(timeutil.TZ).date(),
             proof_url=body.proof_url or None, notes=body.notes, idempotency_key=body.idempotency_key, by_user=p.user_id))

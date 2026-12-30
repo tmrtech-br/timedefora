@@ -16,7 +16,7 @@ from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, client_ip, current_user, optional_user
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.usernames import username_problem
-from ..services import auth, avatars, legal, owners, account_deletion
+from ..services import auth, avatars, legal, owners, account_deletion, streamers
 from ..services.settings_store import require_enabled
 from .common import clear_session_cookies, jsonable, pick
 
@@ -230,25 +230,31 @@ def revoke_others(p: Principal = Depends(current_user)):
     return {'ok': True}
 
 
+def _require_mfa_eligible(p: Principal, *, allow_existing: bool = False):
+    if p.is_staff or 'owner' in p.roles or (allow_existing and p.mfa_enabled):
+        return
+    with tx() as conn:
+        linked = one(conn, "select 1 from streamers where user_id=%s and status<>'archived'", (p.user_id,))
+    if not linked:
+        raise forbidden('Autenticação em duas etapas disponível para streamers vinculados, proprietários e equipe administrativa.')
+
+
 @router.post('/mfa/setup')
 def mfa_setup(p: Principal = Depends(current_user)):
-    if not p.is_staff and 'owner' not in p.roles:
-        raise forbidden('Autenticação em duas etapas disponível para proprietários e equipe administrativa.')
+    _require_mfa_eligible(p)
     return auth.mfa_setup(p.user_id, p.username)
 
 
 @router.post('/mfa/confirm')
 def mfa_confirm(body: CodeIn, p: Principal = Depends(current_user)):
-    if not p.is_staff and 'owner' not in p.roles:
-        raise forbidden('Autenticação em duas etapas disponível para proprietários e equipe administrativa.')
+    _require_mfa_eligible(p)
     return {'recovery_codes': auth.mfa_confirm(p.user_id, p.session_id, body.code),
             'message': 'Guarde os códigos de recuperação em local seguro. Eles não serão exibidos novamente.'}
 
 
 @router.post('/mfa/disable')
 def mfa_disable(body: CodeIn, p: Principal = Depends(current_user)):
-    if not p.is_staff and 'owner' not in p.roles:
-        raise forbidden('Autenticação em duas etapas disponível para proprietários e equipe administrativa.')
+    _require_mfa_eligible(p, allow_existing=True)
     auth.mfa_disable(p.user_id, p.session_id, body.code)
     return {'ok': True}
 
@@ -522,6 +528,7 @@ def export(p: Principal = Depends(current_user)):
                                      join policy_documents d on d.id=a.policy_id where a.user_id=%s''', (p.user_id,)),
             'chamados': all_(conn, 'select subject, status, created_at from support_tickets where user_id=%s', (p.user_id,)),
             'anexos_suporte': all_(conn, 'select id, ticket_id, mime_type, size_bytes, sha256, created_at, purged_at from support_attachments where user_id=%s order by created_at', (p.user_id,)),
+            **streamers.export_data(conn, p.user_id),
         }
         audit_event(conn, 'lgpd.export', 'users', p.user_id)
     return jsonable(data)

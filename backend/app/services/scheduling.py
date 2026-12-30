@@ -643,7 +643,7 @@ OWN_CONSOLE_COUPON = 'Este cupom não vale neste console. Remova o cupom ou esco
 def _coupon_streamer(conn, code: str) -> dict | None:
     """Streamer de um cupom de parceria ativo, para a escolha do console pular os dele. Sem trava:
     apply_coupon confere de novo, já com o cupom e o streamer travados."""
-    return conn.execute('''select s.owner_user_id, s.email, s.destination_enc
+    return conn.execute('''select s.user_id, s.owner_user_id, s.email, s.destination_enc
                            from coupons c join streamers s on s.id=c.streamer_id
                            where c.code=%s and c.active and s.status='active' ''', (code.strip().upper(),)).fetchone()
 
@@ -668,7 +668,7 @@ def apply_coupon(conn, code: str | None, user_id, game_id, minutes: int, price: 
         raise unprocessable('invalid_coupon', 'Você já utilizou este cupom.')
     commission_bps = 0
     if c.get('streamer_id'):
-        streamer = conn.execute('''select status, commission_bps, owner_user_id, email, destination_enc
+        streamer = conn.execute('''select status, commission_bps, user_id, owner_user_id, email, destination_enc
                                    from streamers where id=%s for share''', (c['streamer_id'],)).fetchone()
         if streamer['status'] != 'active':
             raise unprocessable('invalid_coupon', 'Cupom inválido ou expirado.')

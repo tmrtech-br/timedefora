@@ -4,7 +4,7 @@ import pytest
 from app.core.db import all_, one, tx
 from app.services import owner_payouts
 
-from conftest import admin_api, at, login, make_user, pay, reserve
+from conftest import admin_api, at, login, make_user, pay, reserve, link_streamers
 from test_card499_streamers import _buy, _play, _setup
 from test_repasses import _console_do_dono, _real_sale, enrollment_payload
 
@@ -145,15 +145,16 @@ def _streamer_sale(world, freeze):
     account_api = login(account)
     account_api.post('/owner/enrollment', json=enrollment_payload(account_api.get('/owner/terms').json()))
     assert admin.patch(f"/admin/streamers/{streamer['id']}", json={'owner_user_id': str(account['id'])}).status_code == 200
+    link_streamers()
     player, rid, _ = _buy(world, freeze)
     _play(freeze, player, rid)
-    freeze(at(4, 9))
+    freeze(at(9, 9))                                  # comissão de streamer: 7 dias desde a aprovação
     return admin, streamer, account, account_api
 
 
 def _pay_streamer(admin, streamer, amount, key='ensaio-streamer-1'):
     return admin.post(f"/admin/streamers/{streamer['id']}/payouts",
-                      json={'expected_amount_cents': amount, 'idempotency_key': key})
+                      json={'expected_amount_cents': amount, 'expected_pix_updated_at': admin.get(f"/admin/streamers/{streamer['id']}").json()['pix_updated_at'], 'idempotency_key': key})
 
 
 def test_streamer_de_teste_recebe_uma_vez_e_ve_o_recebimento(world, freeze, monkeypatch):
@@ -264,7 +265,7 @@ def test_comissao_real_e_de_teste_juntas_nao_sao_pagas(world, freeze, monkeypatc
         _play(freeze, player, rid)
         rids.append(rid)
     _real_sale(rids[0])
-    freeze(at(4, 9))
+    freeze(at(9, 9))
     _enable(monkeypatch, streamer['id'])
     detail = admin.get(f"/admin/streamers/{streamer['id']}").json()
     assert detail['test_mixed'] and not detail['test_payout']

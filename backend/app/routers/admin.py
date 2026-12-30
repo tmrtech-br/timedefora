@@ -27,7 +27,7 @@ from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money, scrub_sup
 from ..core.permissions import money_visible as _money_visible, owner_match_visible as _owner_match_visible
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback, multiplayer
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamers, support, support_attachments
+from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamer_retention, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services import owners as owner_program
 from ..services.consoles import console_ref, retire_console, retire_owner_consoles
@@ -3129,7 +3129,8 @@ def delete_user(uid: uuid.UUID, body: DeleteIn, p: Principal = Depends(SUPER)):
     with tx(p.user_id, exclusive_lifecycle=True) as conn:
         # Serializa exclusões e alterações de papéis que afetam a existência de administradores.
         conn.execute('select pg_advisory_xact_lock(%s)', (8162026,))
-        target = one(conn, 'select id, status from users where id=%s and deleted_at is null for update', (uid,))
+        target = one(conn, '''select id, status, email, email_verified_at from users
+                              where id=%s and deleted_at is null for update''', (uid,))
         if not target:
             raise not_found()
         roles = {r['code'] for r in all_(conn, '''
@@ -3149,6 +3150,8 @@ def delete_user(uid: uuid.UUID, body: DeleteIn, p: Principal = Depends(SUPER)):
         if blocks:
             raise conflict('user_in_use', 'Resolva as pendências antes do desligamento administrativo.', impediments=blocks)
         retire_owner_consoles(conn, str(uid), body.reason)
+        streamers.release_account(conn, str(uid), target['email'],   # card 597: mesmo tratamento da exclusão LGPD
+                                  email_verified=target['email_verified_at'] is not None)
         conn.execute('update role_assignments set revoked_at=%s, revoked_by=%s where user_id=%s and revoked_at is null',
                      (timeutil.now(), p.user_id, uid))
         conn.execute("update users set deleted_at=%s, status='suspended', suspended_reason=%s where id=%s",
@@ -3683,7 +3686,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
                      'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
-                     'psapp_link_enabled', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
+                     'psapp_link_enabled', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'streamer_retained_expiry_days', 'streamer_retained_expiry_test', 'streamer_pix_mfa_cooldown_hours', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
                      'spectator_requires_screen_guard', 'checkout_connection_consent_enabled', 'checkout_connection_policy_version'}
 
 
@@ -3892,7 +3895,7 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
                 raise unprocessable('validation_error', 'Identificador de usuário inválido.') from None
             if len(set(body.value)) != len(body.value):
                 raise unprocessable('validation_error', 'Informe usuários diferentes.')
-    if key == 'payments_real_since':
+    if key in ('payments_real_since', 'streamer_retained_expiry_since'):
         raise forbidden('A data de corte é definida automaticamente.')
     if key in ('payments_live', 'stripe_required_to_publish'):
         if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin') or not p.mfa_enabled or not p.mfa_verified:
@@ -3929,6 +3932,10 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         maximum = 6 if key == 'stripe_payout_weekday' else 23
         if type(body.value) is not int or not 0 <= body.value <= maximum:
             raise unprocessable('validation_error', f'Informe um número inteiro de 0 a {maximum}.')
+    if key == 'streamer_pix_mfa_cooldown_hours' and (type(body.value) is not int or not 1 <= body.value <= 720):
+        raise unprocessable('invalid_value', 'Informe uma carência entre 1 e 720 horas.')
+    if key == 'streamer_retained_expiry_days' and (type(body.value) is not int or not 0 <= body.value <= 3650):
+        raise unprocessable('validation_error', 'Informe um número inteiro de 0 a 3650 dias (0 desliga).')
     if key == 'payment_gateway' and body.value not in ('mercadopago', 'stripe'):
         raise unprocessable('validation_error', 'Provedor de pagamento: mercadopago ou stripe.')
     if key == 'payout_provider':
@@ -4068,7 +4075,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             agents = all_(conn, 'select id from console_agents order by id')
             occupancy_before = {row['id']: agent_capacity.snapshot(conn, row['id']) for row in agents}
         schedule_key = key in ('payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour')
-        previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key else None
+        days_key = key == 'streamer_retained_expiry_days'
+        previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key or days_key else None
         conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                         on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''', (key, Jsonb(body.value), p.user_id))
         if schedule_key and (not previous_value or previous_value['value'] != body.value):
@@ -4076,6 +4084,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                             on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''',
                          (stripe_payouts.CHANGED_KEY, Jsonb(timeutil.now().isoformat()), p.user_id))
+        if days_key and body.value != (previous_value['value'] if previous_value else DEFAULTS[key]):
+            streamer_retention.on_days_changed(conn, p.user_id)    # card 597: nada retroativo, novo aceite
         for agent_id, before in occupancy_before.items():
             agent_capacity.validate(conn, agent_id, previous=before)
         audit_event(conn, 'settings.changed', 'global_settings', key, reason=body.reason, details={'value': body.value})
@@ -4122,7 +4132,7 @@ class PolicyPublishIn(BaseModel):
 
 @router.post('/policies', status_code=201)
 def publish_policy(body: PolicyIn, p: Principal = Depends(SUPER)):
-    if body.kind not in ('terms', 'privacy', 'cancellation', 'owner_terms'):
+    if body.kind not in ('terms', 'privacy', 'cancellation', 'owner_terms', 'streamer_terms'):
         raise unprocessable('validation_error', 'Tipo inválido.')
     version = body.version.strip()
     title = body.title.strip()

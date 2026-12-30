@@ -9,29 +9,53 @@ import { useAuth } from '@/lib/auth';
 import OwnerDashboard from '@/components/owner/OwnerDashboard';
 import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
+import StreamerDashboard from '@/components/streamer/StreamerDashboard';
+import streamerStyles from '@/components/streamer/StreamerDashboard.module.css';
 import { PayoutSetup } from '@/components/StripeOnboarding';
 import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
+import { portalMenuItems } from '@/lib/streamerPortal.mjs';
+import type { PortalTabId } from '@/lib/streamerPortalTypes';
+import { type LinkedStreamerAccess } from '@/lib/useStreamerAccess';
 
-const MENU = [
-  { id: 'dashboard', label: 'Resumo', icon: BarChart3 },
-  { id: 'cadastro', label: 'Cadastro', icon: MonitorSmartphone },
-  { id: 'recebimento', label: 'Configurações bancárias', icon: Landmark },
-  { id: 'suporte', label: 'Suporte', icon: Headphones },
-  { id: 'ajuda', label: 'Ajuda', icon: CircleHelp },
-] as const;
-type Tab = typeof MENU[number]['id'];
+const MENU_ICONS: Record<PortalTabId, typeof BarChart3> = {
+  dashboard: BarChart3,
+  cadastro: MonitorSmartphone,
+  recebimento: Landmark,
+  suporte: Headphones,
+  ajuda: CircleHelp,
+};
+type Tab = PortalTabId;
+type SummaryView = 'console' | 'cupons';
 
 /** Visão da equipe sobre o portal de outra pessoa: consultar pode, alterar ou enviar não. */
 const ReadOnlyNotice = () => <Alert inline kind="info">Visualização: somente o proprietário altera.</Alert>;
 
-/** Portal do proprietário: um menu por assunto (o console escolhido é compartilhado entre os menus). */
-export default function OwnerInventory({ readOnly = false }: { readOnly?: boolean }) {
+/** Portal do proprietário (e perfil duplo proprietário + streamer): um menu por assunto. */
+export default function OwnerInventory({
+  readOnly = false,
+  isStreamer = false,
+  streamerAccess = null,
+  streamerError = null,
+  onRetryStreamer,
+}: {
+  readOnly?: boolean;
+  isStreamer?: boolean;
+  streamerAccess?: LinkedStreamerAccess | null;
+  streamerError?: { message: string; code?: string } | null;
+  onRetryStreamer?: () => void;
+}) {
   const consoles = useApi<OwnerConsole[]>('/owner/consoles');
   const accounts = useApi<PsnAccount[]>('/owner/psn-accounts', 8000);   // a equipe pode desativar a conta
   const [tab, setTab] = useState<Tab>('dashboard');
+  const [summaryView, setSummaryView] = useState<SummaryView>('console');
   const [supportOpen, setSupportOpen] = useState(false);
   const { me } = useAuth();
+  const isDual = !readOnly && isStreamer;
+  const menuItems = portalMenuItems(isDual ? 'dual' : 'owner').map((item) => ({
+    ...item,
+    icon: MENU_ICONS[item.id],
+  }));
   const openSupport = () => setSupportOpen(true);
   const hasSubmitted = !!consoles.data?.some((c) => c.review_status === 'submitted');
   const reloadConsoles = consoles.reload;
@@ -53,14 +77,20 @@ export default function OwnerInventory({ readOnly = false }: { readOnly?: boolea
       if (['psn', 'jogos', 'disponibilidade', 'roteiros'].includes(h)) {
         window.history.replaceState(null, '', '#cadastro');
         setTab('cadastro');
-      } else setTab(MENU.find((item) => item.id === h)?.id ?? 'dashboard');
+      } else if (h === 'cupons' && isDual) {
+        setTab('dashboard');
+        setSummaryView('cupons');
+      } else {
+        const valid = ['dashboard', 'cadastro', 'recebimento', 'suporte', 'ajuda'] as const;
+        setTab(valid.includes(h as Tab) ? (h as Tab) : 'dashboard');
+      }
     };
     fromHash();
     window.addEventListener('hashchange', fromHash);
     return () => window.removeEventListener('hashchange', fromHash);
-  }, []);
+  }, [isDual]);
   const go = (id: Tab) => { setTab(id); try { window.history.replaceState(null, '', `#${id}`); } catch { /* */ } };
-  const title = MENU.find((m) => m.id === tab)?.label;
+  const title = menuItems.find((m) => m.id === tab)?.label;
   // Card 503 (O11): no celular as abas ficam numa linha só; a aberta aparece sem precisar rolar.
   const menu = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -68,35 +98,142 @@ export default function OwnerInventory({ readOnly = false }: { readOnly?: boolea
     if (box && on) box.scrollLeft += on.getBoundingClientRect().left - box.getBoundingClientRect().left - (box.clientWidth - on.clientWidth) / 2;
   }, [tab]);
 
+  const streamerPix = streamerAccess
+    ? {
+        hasPix: streamerAccess.has_pix ?? null,
+        masked: streamerAccess.pix_masked ?? streamerAccess.destination_masked ?? null,
+        keyType: streamerAccess.pix_key_type ?? null,
+      }
+    : null;
+  const streamerTermsPending = Boolean(streamerAccess && !streamerAccess.terms?.accepted_at);
+  const streamerArchived = Boolean(streamerAccess && streamerAccess.status === 'archived');
+  const showStreamerCheckError = Boolean(!readOnly && streamerError && streamerError.code !== 'email_not_verified');
+  const supportSubject = isDual ? (summaryView === 'cupons' ? 'Portal do streamer' : 'Meu portal') : 'Portal do proprietário';
+  const supportLabel = isDual ? (summaryView === 'cupons' ? 'Suporte do streamer' : 'Suporte do portal') : 'Suporte do proprietário';
+
   return <div className="admin-grid owner-portal">
-    <nav ref={menu} className="admin-nav" aria-label="Menu do proprietário">
-      {MENU.map((m) => <a key={m.id} href={`#${m.id}`} className={tab === m.id ? 'on' : ''} aria-current={tab === m.id ? 'page' : undefined}
+    <nav ref={menu} className="admin-nav" aria-label={isDual ? 'Menu do portal' : 'Menu do proprietário'}>
+      {menuItems.map((m) => <a key={m.id} href={`#${m.id}`} className={tab === m.id ? 'on' : ''} aria-current={tab === m.id ? 'page' : undefined}
         onClick={(e) => { e.preventDefault(); go(m.id); }}><m.icon size={16} aria-hidden />{m.label}</a>)}
     </nav>
     <div className="stack">
       {tab !== 'dashboard' && <h2 className="owner-title">{title}</h2>}
       {consoles.error && <Alert inline kind="error">{consoles.error.message}</Alert>}
+      {showStreamerCheckError && (
+        <Alert inline kind="warn">
+          <span>
+            Não foi possível verificar seu acesso de streamer agora.{' '}
+            {onRetryStreamer && <button type="button" className="btn sm" onClick={onRetryStreamer}>Tentar novamente</button>}
+          </span>
+        </Alert>
+      )}
       {readOnly && ['cadastro', 'recebimento', 'suporte'].includes(tab) && <ReadOnlyNotice />}
-      {tab === 'dashboard' && <OwnerDashboard />}
+      {tab === 'dashboard' && (
+        isDual ? (
+          <div className="stack">
+            <div className={streamerStyles.dualSwitchBar}>
+              <div className="viz-segment" role="group" aria-label="O que mostrar no Resumo">
+                <button
+                  type="button"
+                  aria-pressed={summaryView === 'console'}
+                  onClick={() => setSummaryView('console')}
+                >
+                  Console
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={summaryView === 'cupons'}
+                  onClick={() => setSummaryView('cupons')}
+                >
+                  Cupons
+                </button>
+              </div>
+            </div>
+            {summaryView === 'console' ? (
+              <OwnerDashboard />
+            ) : streamerTermsPending ? (
+              <section className="card stack" aria-labelledby="dual-streamer-terms-title">
+                <h2 id="dual-streamer-terms-title" style={{ margin: 0 }}>Aceite os termos do streamer para ver seus cupons</h2>
+                <Alert inline kind="warn">
+                  Sua conta já está vinculada como streamer, mas os termos vigentes da parceria ainda precisam ser aceitos.
+                </Alert>
+                <div className="row">
+                  <Link className="btn primary" href="/streamer">Ler e aceitar os termos</Link>
+                </div>
+              </section>
+            ) : (
+              <StreamerDashboard
+                streamerName={streamerAccess?.name}
+                isDual
+                onGoBanking={() => go('recebimento')}
+              />
+            )}
+          </div>
+        ) : (
+          <OwnerDashboard />
+        )
+      )}
       {tab === 'cadastro' && me && <OwnerConsoles key={me.id} ownerId={me.id} consoles={consoles.data} accounts={accounts.data}
         reload={consoles.reload} reloadAccounts={accounts.reload} onSupport={openSupport} readOnly={readOnly} />}
-      {tab === 'recebimento' && <Payments readOnly={readOnly} />}
-      {tab === 'suporte' && <Support onSupport={openSupport} readOnly={readOnly} />}
+      {tab === 'recebimento' && (
+        <Payments
+          readOnly={readOnly}
+          profile={isDual ? 'dual' : 'owner'}
+          streamerPix={streamerPix}
+          streamerTermsPending={streamerTermsPending}
+          streamerArchived={streamerArchived}
+          onGoSupport={() => go('suporte')}
+          onGoSummary={() => go('dashboard')}
+        />
+      )}
+      {tab === 'suporte' && <Support onSupport={openSupport} readOnly={readOnly} isDual={isDual} />}
       {tab === 'ajuda' && <OwnerHelp onSupport={readOnly ? undefined : openSupport} />}
     </div>
-    {!readOnly && <SupportPanel open={supportOpen} onClose={() => setSupportOpen(false)} />}
+    {!readOnly && (
+      <SupportPanel
+        open={supportOpen}
+        onClose={() => setSupportOpen(false)}
+        defaultSubject={supportSubject}
+        dialogLabel={supportLabel}
+        matchSubjects={isDual ? ['Portal do proprietário', 'Meu portal', 'Portal do streamer'] : undefined}
+      />
+    )}
   </div>;
 }
 
-function Payments({ readOnly = false }: { readOnly?: boolean } = {}) {
-  return <section id="recebimento"><PayoutSetup showPix readOnly={readOnly} /></section>;
+function Payments({
+  readOnly = false,
+  profile = 'owner',
+  streamerPix = null,
+  streamerTermsPending = false,
+  streamerArchived = false,
+  onGoSupport,
+  onGoSummary,
+}: {
+  readOnly?: boolean;
+  profile?: 'owner' | 'dual';
+  streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null } | null;
+  streamerTermsPending?: boolean;
+  streamerArchived?: boolean;
+  onGoSupport?: () => void;
+  onGoSummary?: () => void;
+} = {}) {
+  return (
+    <section id="recebimento">
+      <PayoutSetup showPix readOnly={readOnly} profile={profile} streamerPix={streamerPix} streamerTermsPending={streamerTermsPending} streamerArchived={streamerArchived} onGoSupport={onGoSupport} onGoSummary={onGoSummary} />
+    </section>
+  );
 }
 
-function Support({ onSupport, readOnly }: { onSupport: () => void; readOnly: boolean }) {
+function Support({ onSupport, readOnly, isDual = false }: { onSupport: () => void; readOnly: boolean; isDual?: boolean }) {
   return <section className="stack" id="suporte">
     <div className="card stack">
       <h2 style={{ margin: 0 }}>Falar com a equipe</h2>
-      <p className="muted" style={{ margin: 0 }}>Abra um chamado e acompanhe as respostas pelo site e por e-mail. Informe o nome do console no assunto para agilizar.</p>
+      <p className="muted" style={{ margin: 0 }}>
+        {isDual
+          ? 'Abra um chamado sobre seus consoles, cupons, comissões ou repasses e acompanhe as respostas pelo site e por e-mail.'
+          : 'Abra um chamado e acompanhe as respostas pelo site e por e-mail. Informe o nome do console no assunto para agilizar.'}
+      </p>
       <div className="row">
         <button className="btn primary" onClick={onSupport} disabled={readOnly}><LifeBuoy size={16} aria-hidden />Falar com o suporte</button>
         {/* "Meus chamados" é de quem está logado, não do proprietário visualizado. */}

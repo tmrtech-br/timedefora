@@ -228,7 +228,7 @@ def test_cliente_com_mfa_legado_confirma_email_sem_totp():
     assert response.status_code == 200
     assert response.json() == {'mfa_required': False, 'email_verified': False}
     assert api.post('/me/mfa/setup').status_code == 403
-    assert api.post('/auth/mfa/verify', json={'code': '123456'}).status_code == 403
+    assert api.post('/auth/mfa/verify', json={'code': '123456'}).status_code == 400
 
 
 def test_login_falhas_concorrentes_sao_contabilizadas(monkeypatch):
