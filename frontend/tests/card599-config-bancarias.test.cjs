@@ -486,6 +486,41 @@ test('Card 599: renderização de PayoutSetup para proprietário puro, duplo (di
   assert.match(dualOwnerTermsPendingHtml, /Aceite a versão vigente dos termos do proprietário/);
   assert.match(dualOwnerTermsPendingHtml, /href="\/proprietario\/termos"/);
 
+  // Card 617: streamer puro, restrita. Sem faixa do Passo 1 nem aviso de repasses; textos longos recolhidos.
+  const streamer617 = (status, details) => renderPayoutSetup({
+    props: { showPix: false, profile: 'streamer', renew: true },
+    me: baseMe,
+    streamerPix: { has_pix: true, pix_masked: '••••33', pix_key_type: 'cpf', updated_at: '2026-12-29T18:31:00Z' },
+    stripe: { enabled: true, status },
+    details,
+  });
+  const account = {
+    has_account: true, status: 'restricted', name: 'Pessoa de Teste', email: 'pe***@exemplo.com',
+    created_at: '2026-12-20T12:00:00Z', activated_at: null, bank: { name: 'Banco de Teste', last4: '6789' },
+    next_payout_at: '2027-01-04T13:00:00Z', stripe_failed: false,
+  };
+  const restritaHtml = streamer617('restricted', account);
+  assert.doesNotMatch(restritaHtml, /Passo 1 concluído/);
+  assert.doesNotMatch(restritaHtml, /Seus repasses ficam no fim do/);
+  assert.match(restritaHtml, /Situação da conta <span class="pill amber">Restrita<\/span>/);
+  assert.match(restritaHtml, /<dd class="detailValue"><span class="pill amber">Restrita<\/span><\/dd>/);
+  assert.equal((restritaHtml.match(/<details class="acc">/g) || []).length, 2, 'repasse e requisitos começam fechados');
+  assert.match(restritaHtml, /Atualizar situação<\/button><button[^>]*>Completar cadastro no Stripe<\/button><\/div>/);
+
+  const semContaHtml = streamer617('pending', { ...account, has_account: false });
+  assert.match(semContaHtml, /Ainda não há cadastro no Stripe/);
+  assert.doesNotMatch(semContaHtml, /Passo 1 concluído/);
+  assert.doesNotMatch(semContaHtml, /Atualizar situação/);
+
+  const ativaHtml = streamer617('active', { ...account, status: 'active' });
+  assert.match(ativaHtml, /Tudo pronto/);
+  assert.equal((ativaHtml.match(/<details class="acc">/g) || []).length, 1, 'ativa não tem Requisitos');
+  assert.doesNotMatch(ativaHtml, /Completar cadastro no Stripe/);
+  assert.ok(
+    ativaHtml.indexOf('destinos independentes') > ativaHtml.indexOf('Extrato Stripe de teste'),
+    'aviso de destinos independentes fica no fim da tela',
+  );
+
   // 5) Dados do cadastro no Stripe aberto (via renew/returned ou Stripe aberto): 7 linhas próprias com ícone em cada linha.
   const stripeOpenHtml = renderPayoutSetup({
     props: { showPix: true, profile: 'owner', renew: true },
