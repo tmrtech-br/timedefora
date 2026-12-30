@@ -21,7 +21,7 @@ function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
   const destination = safeNextPath(params.get('proximo'));
-  const { refresh } = useAuth();
+  const { refreshUser } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(params.get('erro') ? GOOGLE_ERR[params.get('erro')!] || 'Não foi possível entrar com Google.' : '');
@@ -32,7 +32,7 @@ function LoginForm() {
     setBusy(true); setError('');
     try {
       const r = await post<{ mfa_required: boolean; email_verified: boolean }>('/auth/login', { email, password });
-      const sessionUser = await refresh();
+      const sessionUser = await refreshUser();
       if (shouldPromptMfaAfterLogin(r.mfa_required, sessionUser)) router.push(`/mfa?proximo=${encodeURIComponent(destination)}`);
       else if (!r.email_verified) router.push(destination === '/' ? '/verificar-email' : `/verificar-email?proximo=${encodeURIComponent(destination)}`);
       else router.push(destination);

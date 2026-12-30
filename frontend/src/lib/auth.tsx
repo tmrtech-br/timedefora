@@ -53,7 +53,8 @@ type Ctx = {
   loading: boolean;
   sessionStatus: SessionStatus;
   sessionError: ApiError | null;
-  refresh: () => Promise<Me | null>;
+  refresh: () => Promise<void>;
+  refreshUser: () => Promise<Me | null>;
   logout: () => Promise<void>;
 };
 const AuthCtx = createContext<Ctx>({
@@ -61,7 +62,8 @@ const AuthCtx = createContext<Ctx>({
   loading: true,
   sessionStatus: 'loading',
   sessionError: null,
-  refresh: async () => null,
+  refresh: async () => {},
+  refreshUser: async () => null,
   logout: async () => {},
 });
 
@@ -122,7 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (requestIdRef.current === reqId) setLoading(false);
     }
   }, []);
-  const refresh = useCallback((): Promise<Me | null> => {
+  const refreshUser = useCallback((): Promise<Me | null> => {
     const reqId = ++requestIdRef.current;
     const latest: { id: number; done: boolean; promise: Promise<Me | null> } = { id: reqId, done: false, promise: Promise.resolve(null) };
     latestRef.current = latest;
@@ -133,6 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     return latest.promise;
   }, [check]);
+  const refresh = useCallback((): Promise<void> => refreshUser().then(() => undefined), [refreshUser]);
   const logout = useCallback(async () => {
     requestIdRef.current += 1;
     try { await post('/auth/logout'); } catch { /* sessão já encerrada */ }
@@ -166,7 +169,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [loading, me?.terms_pending, pathname, router]);
   return (
-    <AuthCtx.Provider value={{ me, loading, sessionStatus, sessionError, refresh, logout }}>
+    <AuthCtx.Provider value={{ me, loading, sessionStatus, sessionError, refresh, refreshUser, logout }}>
       {children}
     </AuthCtx.Provider>
   );
