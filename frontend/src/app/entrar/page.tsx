@@ -34,7 +34,7 @@ function LoginForm() {
       const r = await post<{ mfa_required: boolean; email_verified: boolean }>('/auth/login', { email, password });
       await refresh();
       if (r.mfa_required) router.push(`/mfa?proximo=${encodeURIComponent(destination)}`);
-      else if (!r.email_verified) router.push('/verificar-email');
+      else if (!r.email_verified) router.push(destination === '/' ? '/verificar-email' : `/verificar-email?proximo=${encodeURIComponent(destination)}`);
       else router.push(destination);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Erro ao entrar.');
@@ -51,7 +51,7 @@ function LoginForm() {
       <GoogleButton />
       <div className="spread small">
         <Link className="link-purple" href="/recuperar-senha">Esqueci minha senha</Link>
-        <Link className="link-purple" href="/cadastrar">Criar conta</Link>
+        <Link className="link-purple" href={destination === '/' ? '/cadastrar' : `/cadastrar?proximo=${encodeURIComponent(destination)}`}>Criar conta</Link>
       </div>
     </AuthCard>
   );

@@ -11,6 +11,9 @@ with wanted as (
 )
 select w.name as cadastro, w.status as situacao, w.email as email_do_cadastro,
        u.username as recebedor, u.email as email_do_recebedor,
+       u.status as situacao_da_conta, u.email_verified_at is not null as email_confirmado,
+       w.owner_user_id is not null and exists (select 1 from public.users x where lower(x.email) = lower(w.email)
+           and x.id <> w.owner_user_id) as email_do_cadastro_e_de_outra_conta,
        case when w.owner_user_id is not null then 'conta de proprietario' when w.user_id is not null then 'e-mail'
             else '-' end as origem,
        case
@@ -29,6 +32,6 @@ select w.name as cadastro, w.status as situacao, w.email as email_do_cadastro,
        coalesce((select sum(c.amount_cents) from public.streamer_commissions c
                  where c.streamer_id = w.id and c.status = 'held'), 0) / 100.0 as comissao_retida_reais
 from wanted w left join public.users u on u.id = w.user_id
-order by 7, 1;
+order by o_que_a_migracao_faz, cadastro;
 
 rollback;

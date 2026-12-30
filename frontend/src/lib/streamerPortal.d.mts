@@ -100,11 +100,36 @@ export declare function hasAnyHeldForStripeWarning(
 export declare function formatCommissionPercent(bps: number | null | undefined): string;
 export declare function pixKeyTypeLabel(keyType: string | null | undefined): string;
 export declare function formatBrl(cents: number | null | undefined): string;
+export declare function formatSaleDate(iso: string | null | undefined): string;
 export declare function formatPayoutDate(
   iso: string | null | undefined,
   tipo: 'pix' | 'stripe',
   formatDateTime: (iso?: string | null) => string,
+  dataPix?: string | null,
 ): string;
+
+export declare function debtNotice(
+  summary: StreamerSummary | null | undefined,
+  origin: OriginKey,
+): {
+  origin: OriginKey;
+  originLabel: string;
+  cents: number;
+  shared: boolean;
+  nextBatchOffset: boolean;
+  amountLabel: string;
+  title: string;
+  detail: string;
+} | null;
+
+export declare function formatExportError(
+  err: unknown,
+  kind?: 'PDF' | 'CSV',
+): {
+  kind: 'warn' | 'error';
+  text: string;
+  retryAfter: number | null;
+};
 
 export declare function payoutOffsetDisplay(row: Pick<StreamerPayoutItem, 'enviado_centavos' | 'abatido_centavos' | 'liquido_transferencia_centavos' | 'abatimento_compartilhado'>): {
   sentLabel: string;

@@ -127,7 +127,8 @@ def _owner_block(owner_authorized: bool) -> tuple[str, str]:
     return f'{ask}\n{label}: {url}', block
 
 
-def message(streamer: dict, coupon: dict, payout_rule: str, invite_code: str | None = None) -> tuple[str, str, str]:
+def message(streamer: dict, coupon: dict, payout_rule: str, invite_code: str | None = None,
+            retention_rule: str = '') -> tuple[str, str, str]:
     code, discount, valid = _texts(coupon)
     start = coupon['valid_from']
     validity = ((f"a partir de {start.astimezone(timeutil.TZ):%d/%m/%Y}, " if start and start > timeutil.now() else '')
@@ -135,8 +136,13 @@ def message(streamer: dict, coupon: dict, payout_rule: str, invite_code: str | N
     name, commission = streamer['name'], _percent(streamer['commission_bps'])
     payment = (f"Pix, para a chave cadastrada (final {streamer['destination_masked'][-2:]})."
                if streamer['destination_masked'] else f'Pix. Ainda não temos sua chave: envie para {SUPPORT}.')
-    rules = [payout_rule, *_RULES]
-    owner_text, owner_html = _owner_block(bool(streamer.get('owner_authorized')))
+    required = ([f'Para receber é obrigatório ter a chave Pix no cadastro, também no repasse pelo Stripe. {retention_rule}']
+                if retention_rule else [])
+    rules = [payout_rule, *required, *_RULES]
+    authorized = bool(streamer.get('owner_authorized'))
+    # Quem já é proprietário não recebe o convite para alugar nem o aviso de termos a aceitar.
+    owner = streamer.get('is_owner') or (streamer.get('owner_user_id') and not authorized)
+    owner_text, owner_html = ('', '') if owner else _owner_block(authorized)
     welcome = 'Boas-vindas à parceria com o Time de Fora. Obrigado por fazer parte do nosso time!'
     attached = 'Suas 5 artes de divulgação, já com o cupom, estão no arquivo ZIP em anexo.'
     wrong = f'Algo errado nestes dados? Escreva para {SUPPORT}.'
@@ -146,7 +152,7 @@ def message(streamer: dict, coupon: dict, payout_rule: str, invite_code: str | N
                    f'Sua comissão: {commission} do preço cheio de cada venda com o cupom',
                    f'Validade do cupom: {validity}']),
         'Como você recebe:\n' + '\n'.join(f'- {rule}' for rule in rules),
-        f'Forma de pagamento: {payment}', *([_invite_block(invite_code)[0]] if invite_code else []), owner_text, attached, wrong, 'Equipe Time de Fora', settings.frontend_url])
+        f'Forma de pagamento: {payment}', *([_invite_block(invite_code)[0]] if invite_code else []), *([owner_text] if owner_text else []), attached, wrong, 'Equipe Time de Fora', settings.frontend_url])
 
     e = html.escape
     box = 'margin:0 0 18px;padding:12px 14px;border-left:3px solid #ad76e7;background-color:#f5effc'
@@ -170,6 +176,13 @@ def message(streamer: dict, coupon: dict, payout_rule: str, invite_code: str | N
         f'<p style="{box}"><strong>Algo errado?</strong><br>Escreva para '
         f'<a href="mailto:{SUPPORT}" style="color:#6525ad">{SUPPORT}</a>.</p>')
     return ('Boas-vindas à parceria Time de Fora', text, _layout('Boas-vindas à parceria', content))
+
+
+def _already_owner(conn, user_ids: list) -> bool:
+    ids = [i for i in user_ids if i]
+    return bool(ids) and bool(one(conn, '''select 1 where exists (select 1 from role_assignments ra
+            join roles r on r.id=ra.role_id and r.code='owner' where ra.user_id = any(%(ids)s) and ra.revoked_at is null)
+        or exists (select 1 from consoles where owner_user_id = any(%(ids)s) and deleted_at is null)''', {'ids': ids}))
 
 
 def _check_quota(conn) -> None:
@@ -208,23 +221,26 @@ def send(streamer_id, by_user) -> dict:
         if not streamer['email']:
             raise conflict('no_email', 'Cadastre o e-mail do streamer antes de enviar.')
         _check_quota(conn)
-        payout_rule = legal.streamer_payout_rule(get_settings(conn))
+        st = get_settings(conn)
+        payout_rule, retention_rule = legal.streamer_payout_rule(st), legal.streamer_retention_rule(st)
         invite_id, invite_code = (None, None) if streamer['user_id'] else streamer_link.prepare_invite(conn, streamer, by_user)
+        streamer = {**streamer, 'is_owner': _already_owner(conn, [streamer['user_id'], streamer['owner_user_id']])}
     code, discount, valid = _texts(coupon)
-    subject, text, body = message(streamer, coupon, payout_rule, invite_code)
+    subject, text, body = message(streamer, coupon, payout_rule, invite_code, retention_rule)
     archive = streamer_arts.pack(code, discount, valid)
     provider_id = _deliver(streamer, invite_id, subject, text, body,
                            [(f'artes-{code.lower()}.zip', archive, 'application/zip')])
     now = timeutil.now()
     with tx(by_user) as conn:
-        if invite_id:
-            streamer_link.activate_invite(conn, streamer['id'], invite_id)
+        stale = bool(invite_id) and not streamer_link.activate_invite(conn, streamer['id'], invite_id)
         _record(conn, provider_id, now)
         # Só marca "Sim" se o endereço ainda for o que recebeu.
         conn.execute('update streamers set email_sent_at=%s, email_sent_by=%s where id=%s and email=%s',
                      (now, by_user, streamer['id'], streamer['email']))
         audit_event(conn, 'streamer.email_sent', 'streamers', streamer['id'], details={'coupon': code})
     _alert_quota()
+    if stale:
+        raise conflict('invite_outdated', 'O cadastro mudou durante o envio. Atualize e gere outro código.')
     return {'ok': True, 'email_sent_at': now}
 
 

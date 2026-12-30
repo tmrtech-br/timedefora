@@ -233,7 +233,210 @@ test('S3/S4: isolamento do portal, saldos sem filtro (M1), tabela acessível (M3
   assert.match(streamerDashSrc, /useApi<StreamerSummary>\('\/streamer\/summary'/);
   // M3: alternativa em tabela para o gráfico de linha.
   assert.match(streamerDashSrc, /Ver em tabela/);
+  // N3: skeleton enquanto gráficos do período carregam.
+  assert.match(streamerDashSrc, /Carregando gráficos do período/);
+  // N4: dica do KPI Retido não mistura contagem de aguardando quando retido é zero.
+  assert.doesNotMatch(streamerDashSrc, /balanceHeldCount/);
   // B3: AppShell e recebimentos usam os helpers reais.
   assert.match(appShellSrc, /sidebarPortalEntry\(/);
   assert.match(recebimentosSrc, /resolvePortalProfile\(/);
+  // N2: perfil duplo preserva chamado aberto independente do assunto anterior.
+  const ownerInvSrc = fs.readFileSync(path.join(root, 'src/components/OwnerInventory.tsx'), 'utf8');
+  assert.match(ownerInvSrc, /matchSubjects=\{isDual \? \['Portal do proprietário', 'Meu portal', 'Portal do streamer'\] : undefined\}/);
+  // PR #878 contrato final: dívida, reversão, data_pix, data de venda sem hora e tratamento de 429 na exportação.
+  assert.match(streamerDashSrc, /debtNotice\(/);
+  assert.match(streamerDashSrc, /formatSaleDate\(/);
+  assert.match(streamerDashSrc, /r\.data_pix/);
+  assert.match(streamerDashSrc, /revertido_centavos/);
+  assert.match(streamerDashSrc, /formatExportError\(/);
+});
+
+test('PR #878 contrato: dívida (separada/compartilhada), reversão nos repasses, data_pix pura, data de venda sem hora e HTTP 429 na exportação', async () => {
+  const {
+    originHasData,
+    debtNotice,
+    formatSaleDate,
+    formatPayoutDate,
+    buildStreamerPdfTables,
+    formatExportError,
+  } = await loadHelper();
+
+  const empty = { disponivel_centavos: 0, aguardando_7_dias_centavos: 0, aguardando_24_horas_centavos: 0, retido_centavos: 0, enviado_centavos: 0 };
+
+  // Dívida sozinha torna a origem visível sem misturar origens.
+  const debtOnlySummary = {
+    totais: { real: empty, teste: { ...empty, divida_centavos: 450 }, indefinida: empty },
+    divida_compartilhada: false,
+    cupom: null,
+    por_dia: [],
+    por_mes: [],
+    por_jogo: [],
+    por_situacao: [],
+  };
+  assert.equal(originHasData(debtOnlySummary, 'teste'), true);
+  assert.equal(originHasData(debtOnlySummary, 'real'), false);
+
+  const soloDebt = debtNotice(debtOnlySummary, 'teste');
+  assert.ok(soloDebt);
+  assert.equal(soloDebt.cents, 450);
+  assert.equal(soloDebt.shared, false);
+  assert.match(soloDebt.title, /Dívida em aberto \(Teste\): R\$\s*4,50/);
+  assert.doesNotMatch(soloDebt.title, /compartilhada/i);
+  assert.equal(debtNotice(debtOnlySummary, 'real'), null);
+
+  const sharedDebt = debtNotice({ ...debtOnlySummary, divida_compartilhada: true }, 'teste');
+  assert.ok(sharedDebt);
+  assert.equal(sharedDebt.shared, true);
+  assert.match(sharedDebt.title, /compartilhada entre aluguel e cupons/);
+  assert.match(sharedDebt.detail, /aluguel e cupons juntos/);
+
+  // Data de venda em meia-noite de Fortaleza (2027-01-01T03:00:00+00:00) mostra apenas DD/MM/AAAA, sem 00:00.
+  assert.equal(formatSaleDate('2027-01-01T03:00:00+00:00'), '01/01/2027');
+  assert.equal(formatSaleDate('2026-12-29T15:00:00Z'), '29/12/2026');
+  assert.equal(formatSaleDate('2026-12-31'), '31/12/2026');
+
+  // data_pix pura tem prioridade no repasse Pix (e fallback seguro para data em Fortaleza).
+  assert.equal(
+    formatPayoutDate('2027-01-01T03:00:00+00:00', 'pix', () => '01/01/2027 00:00', '2027-01-01'),
+    '01/01/2027',
+  );
+  assert.equal(
+    formatPayoutDate('2027-01-01T03:00:00+00:00', 'pix', () => '01/01/2027 00:00', null),
+    '01/01/2027',
+  );
+  assert.equal(
+    formatPayoutDate('2026-12-28T13:00:00+00:00', 'stripe', () => '28/12/2026 10:00', null),
+    '28/12/2026 10:00',
+  );
+
+  // PDF inclui Dívida em aberto, Revertido, data_pix pura e data de venda sem hora.
+  const pdfTables = buildStreamerPdfTables({
+    balanceSummary: { ...debtOnlySummary, divida_compartilhada: true },
+    periodSummary: { ...debtOnlySummary, divida_compartilhada: true },
+    salesItems: [
+      { data: '2027-01-01T03:00:00+00:00', jogo: 'GTA V', cupom: 'LIVEMARIA', comissao_centavos: 300, origem: 'teste', situacao: 'enviada', motivo: null },
+    ],
+    salesTotal: 1,
+    payoutItems: [
+      {
+        data: '2026-12-28T13:00:00+00:00',
+        data_pix: null,
+        tipo: 'stripe',
+        lote: '2026-12-28T13:00:00+00:00',
+        enviado_centavos: 3000,
+        abatido_centavos: 0,
+        retido_centavos: 0,
+        revertido_centavos: 1000,
+        liquido_transferencia_centavos: 3000,
+        abatimento_compartilhado: false,
+        situacao: 'enviado',
+        origem: 'teste',
+      },
+      {
+        data: '2027-01-01T03:00:00+00:00',
+        data_pix: '2027-01-01',
+        tipo: 'pix',
+        lote: null,
+        enviado_centavos: 1500,
+        abatido_centavos: 0,
+        retido_centavos: 0,
+        revertido_centavos: 0,
+        liquido_transferencia_centavos: null,
+        abatimento_compartilhado: false,
+        situacao: 'enviado',
+        origem: 'real',
+      },
+    ],
+    payoutsTotal: 2,
+    formatDateTime: (v) => `DT:${v}`,
+  });
+  const debtRow = pdfTables[0].rows.find((row) => String(row[0]).includes('Dívida em aberto'));
+  assert.ok(debtRow);
+  assert.match(String(debtRow[0]), /compartilhada/);
+  assert.match(String(debtRow[1]), /4,50/);
+  assert.equal(pdfTables[1].rows[0][0], '01/01/2027');
+  assert.equal(pdfTables[2].headers[7], 'Revertido');
+  assert.match(String(pdfTables[2].rows[0][7]), /10,00/);
+  assert.equal(pdfTables[2].rows[1][0], '01/01/2027');
+  assert.equal(pdfTables[2].rows[1][7], '—');
+
+  // HTTP 429 na exportação (PDF/CSV) respeita Retry-After.
+  const err429Sec = formatExportError({ status: 429, code: 'rate_limited', data: { retry_after: 45 } }, 'PDF');
+  assert.equal(err429Sec.kind, 'warn');
+  assert.equal(err429Sec.retryAfter, 45);
+  assert.match(err429Sec.text, /Aguarde 45 segundos/i);
+
+  const err429Min = formatExportError({ status: 429, data: { retry_after: 120 } }, 'CSV');
+  assert.equal(err429Min.kind, 'warn');
+  assert.equal(err429Min.retryAfter, 120);
+  assert.match(err429Min.text, /CSV.*Aguarde 2 minutos/i);
+
+  const err429NoRetry = formatExportError({ status: 429 }, 'PDF');
+  assert.equal(err429NoRetry.kind, 'warn');
+  assert.equal(err429NoRetry.retryAfter, null);
+  assert.match(err429NoRetry.text, /Aguarde alguns instantes/i);
+
+  const err500 = formatExportError({ status: 500 }, 'PDF');
+  assert.equal(err500.kind, 'error');
+  assert.match(err500.text, /Não foi possível gerar o PDF/i);
+});
+
+test('S2 final na main: disponivel_bruto, divida_em_aberto, abatimento_proximo_lote e aviso_abatimento', async () => {
+  const { originHasData, debtNotice, buildStreamerPdfTables } = await loadHelper();
+
+  const empty = {
+    disponivel_centavos: 0,
+    disponivel_bruto: 0,
+    aguardando_7_dias_centavos: 0,
+    aguardando_24_horas_centavos: 0,
+    retido_centavos: 0,
+    enviado_centavos: 0,
+    divida_em_aberto: 0,
+  };
+  const serverNotice = 'A dívida é compartilhada com o aluguel e pode ser abatida no próximo lote, conforme o valor disponível.';
+  const summary = {
+    totais: {
+      real: { ...empty, disponivel_centavos: 0, disponivel_bruto: 2500 },
+      teste: { ...empty, disponivel_centavos: 900, disponivel_bruto: 900, divida_em_aberto: 600 },
+      indefinida: empty,
+    },
+    divida_compartilhada: true,
+    abatimento_proximo_lote: true,
+    aviso_abatimento: serverNotice,
+    cupom: null,
+    por_dia: [],
+    por_mes: [],
+    por_jogo: [],
+    por_situacao: [],
+  };
+
+  assert.equal(originHasData(summary, 'real'), true);
+  assert.equal(originHasData(summary, 'teste'), true);
+  assert.equal(originHasData(summary, 'indefinida'), false);
+
+  const debt = debtNotice(summary, 'teste');
+  assert.ok(debt);
+  assert.equal(debt.cents, 600);
+  assert.equal(debt.shared, true);
+  assert.equal(debt.nextBatchOffset, true);
+  assert.equal(debt.detail, serverNotice);
+  assert.equal(debtNotice(summary, 'real'), null);
+
+  const pdfTables = buildStreamerPdfTables({
+    balanceSummary: summary,
+    periodSummary: summary,
+    salesItems: [],
+    salesTotal: 0,
+    payoutItems: [],
+    payoutsTotal: 0,
+    formatDateTime: (v) => String(v),
+  });
+  assert.match(String(pdfTables[0].rows[0][1]), /25,00/);
+  const testeDebtRow = pdfTables[1].rows.find((row) => String(row[0]).includes('Dívida em aberto'));
+  assert.ok(testeDebtRow);
+  assert.match(String(testeDebtRow[1]), /6,00/);
+
+  const dashSrc = fs.readFileSync(path.join(path.resolve(__dirname, '..'), 'src/components/streamer/StreamerDashboard.tsx'), 'utf8');
+  assert.match(dashSrc, /disponivel_bruto/);
+  assert.match(dashSrc, /abatimento_proximo_lote/);
 });

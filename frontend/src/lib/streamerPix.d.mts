@@ -57,6 +57,7 @@ export declare function resolveStreamerPixState(input: {
   loading: boolean;
   data: Partial<StreamerPixResponse> | null | undefined;
   error: unknown;
+  archived?: boolean;
   termsPending?: boolean;
   emailVerified?: boolean;
   mfaEnabled?: boolean;

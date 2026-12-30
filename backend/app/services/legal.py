@@ -199,16 +199,25 @@ _WEEKDAYS = ('segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 's
 
 
 def streamer_payout_rule(st: dict) -> str:
-    """Card 597: prazo da comissão do streamer, igual no e-mail e nos termos. Com o repasse semanal do Stripe
-    ativo, cita as duas esperas do código (`stripe_splits.MIN_AGE` desde a aprovação do pagamento e
-    `PAYOUT_DELAY` desde o fim da sessão), com o dia e a hora dos Parâmetros; sem ele, o prazo do Pix manual."""
+    """Card 597: prazo da comissão do streamer, igual no e-mail e nos termos e igual no Pix e no Stripe. As esperas
+    são as do código (`stripe_splits.MIN_AGE` desde a aprovação do pagamento e `PAYOUT_DELAY` desde o fim da
+    sessão); o dia e a hora do repasse semanal do Stripe vêm dos Parâmetros."""
+    from .stripe_splits import MIN_AGE
     hours = int(PAYOUT_DELAY.total_seconds() // 3600)
-    if st.get('payment_gateway') == 'stripe' and st.get('payments_live') is not True:
-        from .stripe_splits import MIN_AGE
-        return (f'Pelo Stripe: liberada {MIN_AGE.days} dias depois da aprovação do pagamento e somente depois de a '
-                f'sessão terminar sem incidente (mínimo de {hours} horas após a sessão), no repasse semanal de '
-                f"{_WEEKDAYS[int(st['stripe_payout_weekday'])]}, {int(st['stripe_payout_hour'])}h, horário de Brasília.")
-    return f'Liberada {hours} horas depois de a sessão ser concluída sem problema.'
+    return (f'Liberada {MIN_AGE.days} dias depois da aprovação do pagamento e somente depois de a sessão terminar '
+            f'sem incidente (mínimo de {hours} horas após a sessão). Pelo Stripe, o envio é no repasse semanal de '
+            f"{_WEEKDAYS[int(st.get('stripe_payout_weekday', 0))]}, {int(st.get('stripe_payout_hour', 10))}h, horário de Brasília.")
+
+
+def streamer_retention_rule(st: dict) -> str:
+    """Card 597 S1b: o que acontece com a comissão retida por cadastro incompleto, pelo parâmetro real."""
+    days = int(st.get('streamer_retained_expiry_days') or 0)
+    if days <= 0:
+        return 'Enquanto o cadastro não for completado, o valor continua retido.'
+    return (f'Se em {days} dias o cadastro de recebimento não for configurado, o valor retido deixa de ser devido e '
+            'fica com o Time de Fora; avisamos antes. O prazo vale somente para o valor parado por falta desses dados, '
+            'e não para o que está retido em análise. Ele conta da data mais recente entre: a em que o valor poderia '
+            'ser pago, a em que este prazo passou a valer, a do seu aceite e a última em que o cadastro esteve completo.')
 
 
 def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str, str]:
@@ -234,6 +243,7 @@ def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str
         '{email_privacidade}': privacy_email or support_fallback,
         '{encarregado_lgpd}': dpo_contact or support_fallback,
         '{prazo_streamer}': streamer_payout_rule(st),
+        '{retencao_streamer}': streamer_retention_rule(st),
         '{parcela_proprietario}': _pct(share),
         '{parcela_plataforma}': _pct(10000 - share),
         '{prazo_repasse}': f'{minutes // 60} horas' if minutes and minutes % 60 == 0 else f'{minutes} minutos',

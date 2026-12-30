@@ -80,6 +80,7 @@ function TermsForm({ terms, onDone }: { terms: Terms; onDone: () => void }) {
           onChange={(v) => setAccepted((current) => current.map((x, k) => (k === i ? v : x)))} />
       </li>)}
     </ol>
+    {me?.has_password === false && <Alert inline kind="warn"><span>Sua conta entra com o Google e ainda não tem senha. <Link className="link-purple" href="/perfil">Crie uma senha no perfil</Link> e volte para aceitar.</span></Alert>}
     {needsAdult && <Switch checked={adult} onChange={setAdult} label="Declaro ter 18 anos ou mais." />}
     <PasswordField label="Senha da conta" value={password} onChange={setPassword} autoComplete="current-password" />
     {error && <Alert inline kind="error">{error}</Alert>}
@@ -124,6 +125,19 @@ function StreamerAccess() {
       <div className="stack">
         <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
         <RedeemForm onDone={reload} />
+      </div>
+    );
+  }
+  // Parceria arquivada: a pessoa pode ter recebido um código de um cadastro novo e, se já aceitou os termos, consultar o histórico.
+  if (data.status === 'archived') {
+    return (
+      <div className="stack">
+        <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e acompanhamento do histórico." />
+        <Alert inline kind="warn">A parceria do cadastro {data.name} foi encerrada. Se você recebeu um código novo, digite abaixo.</Alert>
+        <RedeemForm onDone={reload} />
+        {!data.terms.accepted_at
+          ? <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} />
+          : <StreamerPortal access={data} onReloadAccess={reload} />}
       </div>
     );
   }

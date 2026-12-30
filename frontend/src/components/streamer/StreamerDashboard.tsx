@@ -27,12 +27,16 @@ import {
   availableOrigins,
   buildEarningsSeries,
   buildStreamerPdfTables,
+  debtNotice,
   formatCommissionPercent,
+  formatExportError,
   formatPayoutDate,
+  formatSaleDate,
   groupByGame,
   groupByStatus,
   hasAnyHeldForStripeWarning,
   ORIGIN_LABEL,
+  ORIGINS,
   payoutOffsetDisplay,
   pickDefaultOrigin,
   resolvePeriodDates,
@@ -40,6 +44,7 @@ import {
 } from '@/lib/streamerPortal.mjs';
 import type {
   OriginKey,
+  OriginTotals,
   PeriodPreset,
   SaleSituation,
   StreamerPayoutItem,
@@ -62,12 +67,15 @@ const MAX_PDF_PAGES = 40;
 
 const shortBrDate = (iso: string) => (iso ? iso.split('-').reverse().slice(0, 2).join('/') : '');
 
-const EMPTY_TOTALS = {
+const EMPTY_TOTALS: OriginTotals = {
   disponivel_centavos: 0,
+  disponivel_bruto: 0,
   aguardando_7_dias_centavos: 0,
   aguardando_24_horas_centavos: 0,
   retido_centavos: 0,
   enviado_centavos: 0,
+  divida_centavos: 0,
+  divida_em_aberto: 0,
 };
 
 function OriginPill({ origin }: { origin: OriginKey }) {
@@ -101,6 +109,7 @@ export default function StreamerDashboard({
   const [payoutsPage, setPayoutsPage] = useState(1);
   const [originChoice, setOriginChoice] = useState<OriginKey | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<{ kind: 'warn' | 'error'; text: string } | null>(null);
 
   const { de, ate } = useMemo(
     () => resolvePeriodDates(period, new Date(), customDe, customAte),
@@ -150,6 +159,7 @@ export default function StreamerDashboard({
 
   const balanceTotals = balanceData?.totais?.[activeOrigin] ?? EMPTY_TOTALS;
   const periodTotals = periodData?.totais?.[activeOrigin] ?? EMPTY_TOTALS;
+  const availableGrossCents = balanceTotals.disponivel_bruto ?? balanceTotals.disponivel_centavos;
 
   const earningsSeries = useMemo(
     () => buildEarningsSeries(periodData, activeOrigin, de, ate),
@@ -168,16 +178,21 @@ export default function StreamerDashboard({
     () => statusParts.reduce((acc, item) => acc + item.value, 0),
     [statusParts],
   );
-  const balanceHeldCount = useMemo(
-    () => groupByStatus(balanceData?.por_situacao, activeOrigin).find((item) => item.key === 'retida')?.value ?? 0,
-    [balanceData?.por_situacao, activeOrigin],
-  );
   const couponMeta = periodData?.cupom ?? balanceData?.cupom ?? null;
   const couponUses = periodData?.cupom
     ? periodData.cupom.usos[activeOrigin] ?? 0
     : totalSalesInOrigin;
 
   const showStripeHeldWarn = hasAnyHeldForStripeWarning(balanceData, stripeApi.data);
+  const activeDebt = useMemo(() => debtNotice(balanceData, activeOrigin), [balanceData, activeOrigin]);
+  const otherOriginDebts = useMemo(
+    () => (activeDebt
+      ? []
+      : ORIGINS.filter((o) => o !== activeOrigin)
+        .map((o) => debtNotice(balanceData, o))
+        .filter((item): item is NonNullable<typeof item> => item !== null)),
+    [activeDebt, activeOrigin, balanceData],
+  );
   const hasSharedOffset = Boolean(payoutsApi.data?.itens?.some((row) => row.abatimento_compartilhado));
 
   const periodSubtitle = de && ate
@@ -252,6 +267,7 @@ export default function StreamerDashboard({
   async function handleExportPdf() {
     if (!pdfReady || !balanceData || !periodData) return;
     setExportingPdf(true);
+    setExportFeedback(null);
     try {
       const [allSales, allPayouts] = await Promise.all([fetchAllSales(), fetchAllPayouts()]);
       const situacaoLabel = situacao ? SALE_STATUS_META[situacao].label : 'Todas';
@@ -268,8 +284,10 @@ export default function StreamerDashboard({
       });
       const suffix = de && ate ? `${de}-${ate}` : 'historico';
       downloadReportPdf('Relatório de cupons do streamer', subtitle, tables, `relatorio-cupons-${suffix}.pdf`);
-    } catch {
-      toast('error', 'Não foi possível gerar o PDF agora. Tente novamente.', 'streamer-pdf-error');
+    } catch (err) {
+      const mapped = formatExportError(err, 'PDF');
+      setExportFeedback({ kind: mapped.kind, text: mapped.text });
+      toast(mapped.kind, mapped.text, 'streamer-pdf-error');
     } finally {
       setExportingPdf(false);
     }
@@ -338,7 +356,7 @@ export default function StreamerDashboard({
               {activeOrigin !== 'real' && <OriginPill origin={activeOrigin} />}
               <span className="viz-chip">
                 <i style={{ background: STATUS_TONE.good }} />
-                Disponível <b>{moneyWithCents(balanceTotals.disponivel_centavos)}</b>
+                Disponível <b>{moneyWithCents(availableGrossCents)}</b>
               </span>
               <span className="viz-chip">
                 <i style={{ background: STATUS_TONE.warning }} />
@@ -443,6 +461,12 @@ export default function StreamerDashboard({
         </div>
       </div>
 
+      {exportFeedback && (
+        <Alert inline kind={exportFeedback.kind}>
+          {exportFeedback.text}
+        </Alert>
+      )}
+
       {showStripeHeldWarn && (
         <Alert inline kind="warn">
           <span>
@@ -470,9 +494,13 @@ export default function StreamerDashboard({
             icon={Wallet}
             tone={STATUS_TONE.good}
             label="Disponível para o próximo repasse"
-            value={moneyWithCents(balanceTotals.disponivel_centavos)}
+            value={moneyWithCents(availableGrossCents)}
             spark={earningsSeries.points.map((d) => d.centavos)}
-            hint="Saldo atual · entra no próximo repasse semanal"
+            hint={
+              activeDebt && (balanceData?.abatimento_proximo_lote ?? true)
+                ? 'Saldo bruto atual · sujeito a abatimento da dívida no próximo lote'
+                : 'Saldo atual · entra no próximo repasse semanal'
+            }
           />
           <KpiCard
             index={1}
@@ -489,8 +517,8 @@ export default function StreamerDashboard({
             label="Retido"
             value={moneyWithCents(balanceTotals.retido_centavos)}
             hint={
-              balanceHeldCount > 0
-                ? `Saldo atual · ${balanceHeldCount} ${balanceHeldCount === 1 ? 'venda' : 'vendas'} (${ORIGIN_LABEL[activeOrigin]})`
+              balanceTotals.retido_centavos > 0
+                ? `Saldo atual retido (${ORIGIN_LABEL[activeOrigin]}) · veja o motivo abaixo`
                 : 'Nenhum valor retido'
             }
           />
@@ -505,8 +533,40 @@ export default function StreamerDashboard({
         </div>
       )}
 
+      {activeDebt && (
+        <Alert inline kind="warn">
+          <span>
+            <b>{activeDebt.title}.</b> {activeDebt.detail}
+          </span>
+        </Alert>
+      )}
+
+      {otherOriginDebts.map((debt) => (
+        <Alert key={debt.origin} inline kind="info">
+          <span>
+            <b>{debt.title}.</b> {debt.detail}{' '}
+            <button
+              type="button"
+              className={styles.inlineLinkBtn}
+              onClick={() => setOriginChoice(debt.origin)}
+            >
+              Ver origem {debt.originLabel}
+            </button>
+          </span>
+        </Alert>
+      ))}
+
       {summaryQs && periodApi.error && !balanceApi.error && (
         <BlockError what="os gráficos do período" error={periodApi.error} onRetry={() => void periodApi.reload()} />
+      )}
+
+      {summaryQs && !periodData && !periodApi.error && !balanceApi.error && (
+        <div className="viz-grid" role="status" aria-label="Carregando gráficos do período">
+          <div className="skeleton viz-span-8" style={{ height: 240 }} />
+          <div className="skeleton viz-span-4" style={{ height: 240 }} />
+          <div className="skeleton viz-span-6" style={{ height: 200 }} />
+          <div className="skeleton viz-span-6" style={{ height: 200 }} />
+        </div>
       )}
 
       {periodData && (
@@ -565,7 +625,13 @@ export default function StreamerDashboard({
             )}
           </VizCard>
 
-          <VizCard index={2} className="viz-span-4" title="Vendas por situação" icon={PieChart}>
+          <VizCard
+            index={2}
+            className="viz-span-4"
+            title="Vendas por situação"
+            subtitle={`${PERIOD_LABELS[period]} · ${ORIGIN_LABEL[activeOrigin]} (Retida inclui aguardando prazo)`}
+            icon={PieChart}
+          >
             {statusParts.length > 0 ? (
               <Donut
                 center={String(totalSalesInOrigin)}
@@ -614,7 +680,7 @@ export default function StreamerDashboard({
         <div className={styles.sectionHead}>
           <h2 id="vendas-cupom-titulo">Vendas com cupom</h2>
           <p className="small muted">
-            Cada linha mostra se a comissão foi liberada, retida ou cancelada, e por quê.{multiOriginNote}
+            Período selecionado · cada linha mostra se a comissão foi liberada, retida ou cancelada, e por quê.{multiOriginNote}
           </p>
         </div>
 
@@ -627,7 +693,7 @@ export default function StreamerDashboard({
               rows={salesApi.data?.itens ?? null}
               empty="Nenhuma venda com cupom encontrada."
               cols={[
-                ['Data', (r) => <span className={styles.numCell}>{dateTime(r.data)}</span>],
+                ['Data', (r) => <span className={styles.numCell}>{formatSaleDate(r.data)}</span>],
                 ['Jogo', (r) => r.jogo],
                 [
                   'Cupom',
@@ -681,16 +747,18 @@ export default function StreamerDashboard({
               rows={payoutsApi.data?.itens ?? null}
               empty="Nenhum repasse de cupons ainda."
               cols={[
-                ['Data', (r) => <span className={styles.numCell}>{formatPayoutDate(r.data, r.tipo, dateTime)}</span>],
+                ['Data', (r) => <span className={styles.numCell}>{formatPayoutDate(r.data, r.tipo, dateTime, r.data_pix)}</span>],
                 [
                   'Situação',
                   (r) => {
                     const isOffset = r.situacao === 'enviado' && r.abatido_centavos > 0 && !r.abatimento_compartilhado;
+                    const hasReversal = Number(r.revertido_centavos || 0) > 0;
                     const pillTone = r.situacao === 'retido' ? 'amber' : isOffset ? 'cyan' : 'green';
                     const pillText = r.situacao === 'retido' ? 'Retido' : isOffset ? 'Enviado com abatimento' : 'Enviado';
                     return (
                       <span className={styles.pillGroup}>
                         <span className={`pill ${pillTone}`}>{pillText}</span>
+                        {hasReversal && <span className="pill red">Com reversão</span>}
                         <OriginPill origin={r.origem} />
                       </span>
                     );
@@ -726,6 +794,20 @@ export default function StreamerDashboard({
                   },
                 ],
                 ['Retido', (r) => <span className={styles.numCell}>{moneyWithCents(r.retido_centavos)}</span>],
+                [
+                  'Revertido',
+                  (r) => {
+                    const rev = Number(r.revertido_centavos || 0);
+                    return rev > 0 ? (
+                      <div className={styles.cellStack}>
+                        <span className={styles.numCell}>{moneyWithCents(rev)}</span>
+                        <small className="muted">Estorno / reversão</small>
+                      </div>
+                    ) : (
+                      <span className={styles.numCell}>—</span>
+                    );
+                  },
+                ],
               ]}
             />
             {payoutsApi.data && (

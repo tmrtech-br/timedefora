@@ -175,10 +175,13 @@ export function originHasData(summary, origin) {
   if (totals) {
     const vals = [
       totals.disponivel_centavos,
+      totals.disponivel_bruto,
       totals.aguardando_7_dias_centavos,
       totals.aguardando_24_horas_centavos,
       totals.retido_centavos,
       totals.enviado_centavos,
+      totals.divida_centavos,
+      totals.divida_em_aberto,
     ];
     if (vals.some((v) => Number(v) > 0)) return true;
   }
@@ -396,20 +399,123 @@ export function formatBrl(cents) {
 }
 
 /**
- * Formats payout date: Pix payouts come from a calendar date (`paid_on`) and must display DD/MM/AAAA
- * without time or UTC-3 day shift; Stripe payouts show full date and time.
+ * Formats a date-only string or Fortaleza-midnight timestamp as DD/MM/AAAA without showing a fake 00:00 time.
+ * @param {string | null | undefined} iso
+ * @returns {string}
+ */
+export function formatSaleDate(iso) {
+  if (!iso) return '—';
+  const raw = String(iso).trim();
+  const pureDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (pureDate) return `${pureDate[3]}/${pureDate[2]}/${pureDate[1]}`;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Fortaleza',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(parsed);
+}
+
+/**
+ * Formats payout date: Pix payouts prioritize pure `data_pix` (`YYYY-MM-DD`) and display DD/MM/AAAA
+ * without time or timezone day shift; Stripe payouts show full date and time.
  * @param {string | null | undefined} iso
  * @param {'pix' | 'stripe'} tipo
  * @param {(iso?: string | null) => string} formatDateTime
+ * @param {string | null | undefined} [dataPix]
  * @returns {string}
  */
-export function formatPayoutDate(iso, tipo, formatDateTime) {
-  if (!iso) return '—';
+export function formatPayoutDate(iso, tipo, formatDateTime, dataPix = null) {
   if (tipo === 'pix') {
-    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
-    if (match) return `${match[3]}/${match[2]}/${match[1]}`;
+    if (dataPix) {
+      const pure = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dataPix).trim());
+      if (pure) return `${pure[3]}/${pure[2]}/${pure[1]}`;
+    }
+    if (!iso) return '—';
+    const raw = String(iso).trim();
+    const utcMidnight = /^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.0+)?(?:Z|\+00:00))?$/.exec(raw);
+    if (utcMidnight) return `${utcMidnight[3]}/${utcMidnight[2]}/${utcMidnight[1]}`;
+    return formatSaleDate(raw);
   }
+  if (!iso) return '—';
   return formatDateTime(iso);
+}
+
+/**
+ * Returns a structured open-debt notice for a single origin when `divida_em_aberto` (or `divida_centavos`) > 0.
+ * Never sums across origins and never attributes shared debt solely to coupons.
+ * @param {any} summary
+ * @param {'real' | 'teste' | 'indefinida'} origin
+ */
+export function debtNotice(summary, origin) {
+  const totals = summary?.totais?.[origin];
+  const cents = Number(totals?.divida_em_aberto ?? totals?.divida_centavos ?? 0);
+  if (!Number.isFinite(cents) || cents <= 0) return null;
+  const shared = Boolean(summary?.divida_compartilhada);
+  const nextBatchOffset = Boolean(summary?.abatimento_proximo_lote ?? true);
+  const serverNotice = typeof summary?.aviso_abatimento === 'string' ? summary.aviso_abatimento.trim() : '';
+  const originLabel = ORIGIN_LABEL[origin] ?? origin;
+  const amountLabel = formatBrl(cents);
+  return {
+    origin,
+    originLabel,
+    cents,
+    shared,
+    nextBatchOffset,
+    amountLabel,
+    title: shared
+      ? `Dívida em aberto (${originLabel}, compartilhada entre aluguel e cupons): ${amountLabel}`
+      : `Dívida em aberto (${originLabel}): ${amountLabel}`,
+    detail: serverNotice || (shared
+      ? 'Este saldo negativo pertence à sua conta (aluguel e cupons juntos) e será abatido automaticamente nos próximos repasses.'
+      : 'Este saldo negativo refere-se às suas comissões de cupom e será abatido automaticamente nos próximos repasses.'),
+  };
+}
+
+/**
+ * Formats seconds into a clear PT-BR wait duration for rate-limit messages.
+ * @param {number} seconds
+ * @returns {string}
+ */
+function formatWaitDuration(seconds) {
+  const safe = Math.max(1, Math.ceil(Number(seconds) || 0));
+  if (safe < 60) return `${safe} ${safe === 1 ? 'segundo' : 'segundos'}`;
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  if (rem === 0) return `${mins} ${mins === 1 ? 'minuto' : 'minutos'}`;
+  return `${mins} min e ${rem}s`;
+}
+
+/**
+ * Maps export failures (PDF/CSV) to a user-facing message, handling HTTP 429 and Retry-After.
+ * @param {unknown} err
+ * @param {'PDF' | 'CSV'} [kind='PDF']
+ * @returns {{ kind: 'warn' | 'error', text: string, retryAfter: number | null }}
+ */
+export function formatExportError(err, kind = 'PDF') {
+  const obj = err && typeof err === 'object' ? /** @type {Record<string, unknown>} */ (err) : {};
+  const status = typeof obj.status === 'number' ? obj.status : -1;
+  const code = typeof obj.code === 'string' ? obj.code : '';
+  if (status === 429 || code === 'rate_limited') {
+    const data = obj.data && typeof obj.data === 'object' ? /** @type {Record<string, unknown>} */ (obj.data) : null;
+    const rawRetry = data?.retry_after ?? obj.retry_after;
+    const numRetry = Number(rawRetry);
+    const retryAfter = Number.isFinite(numRetry) && numRetry > 0 ? Math.ceil(numRetry) : null;
+    return {
+      kind: 'warn',
+      retryAfter,
+      text: retryAfter != null
+        ? `Muitas solicitações ao exportar ${kind}. Aguarde ${formatWaitDuration(retryAfter)} e tente novamente.`
+        : `Muitas solicitações ao exportar ${kind}. Aguarde alguns instantes e tente novamente.`,
+    };
+  }
+  return {
+    kind: 'error',
+    retryAfter: null,
+    text: `Não foi possível gerar o ${kind} agora. Tente novamente.`,
+  };
 }
 
 /**
@@ -481,17 +587,25 @@ export function buildStreamerPdfTables({
     };
     const label = ORIGIN_LABEL[origin];
     const uses = (periodSummary ?? balanceSummary)?.cupom?.usos?.[origin] ?? 0;
+    const debt = debtNotice(balanceSummary, origin);
+    const summaryRows = [
+      ['Disponível para o próximo repasse', formatBrl(t.disponivel_bruto ?? t.disponivel_centavos)],
+      ['Aguardando 7 dias', formatBrl(t.aguardando_7_dias_centavos)],
+      ['Aguardando 24 horas', formatBrl(t.aguardando_24_horas_centavos)],
+      ['Retido', formatBrl(t.retido_centavos)],
+      ['Já enviado (desde o início)', formatBrl(t.enviado_centavos)],
+      ['Vendas com cupom (no período)', uses],
+    ];
+    if (debt) {
+      summaryRows.push([
+        debt.shared ? 'Dívida em aberto (compartilhada entre aluguel e cupons)' : 'Dívida em aberto',
+        debt.amountLabel,
+      ]);
+    }
     tables.push({
       title: `Resumo (${label} — saldos atuais)`,
       headers: ['Indicador', 'Valor'],
-      rows: [
-        ['Disponível para o próximo repasse', formatBrl(t.disponivel_centavos)],
-        ['Aguardando 7 dias', formatBrl(t.aguardando_7_dias_centavos)],
-        ['Aguardando 24 horas', formatBrl(t.aguardando_24_horas_centavos)],
-        ['Retido', formatBrl(t.retido_centavos)],
-        ['Já enviado (desde o início)', formatBrl(t.enviado_centavos)],
-        ['Vendas com cupom (no período)', uses],
-      ],
+      rows: summaryRows,
     });
   }
 
@@ -503,7 +617,7 @@ export function buildStreamerPdfTables({
     title: `Vendas com cupom${salesSuffix}`,
     headers: ['Data', 'Jogo', 'Cupom', 'Origem', 'Comissão', 'Situação', 'Motivo'],
     rows: safeSales.map((s) => [
-      formatDateTime(s.data),
+      formatSaleDate(s.data),
       s.jogo,
       s.cupom,
       ORIGIN_LABEL[/** @type {keyof typeof ORIGIN_LABEL} */ (s.origem)] ?? s.origem,
@@ -519,21 +633,23 @@ export function buildStreamerPdfTables({
     : '';
   tables.push({
     title: `Meus repasses dos cupons (sem filtro de período${payoutsSuffix})`,
-    headers: ['Data', 'Situação', 'Tipo / Lote', 'Origem', 'Enviado', 'Abatido', 'Retido'],
+    headers: ['Data', 'Situação', 'Tipo / Lote', 'Origem', 'Enviado', 'Abatido', 'Retido', 'Revertido'],
     rows: safePayouts.map((p) => {
       const off = payoutOffsetDisplay(p);
       const batch = p.tipo === 'pix' ? 'Pix manual' : p.lote ? `Lote ${formatDateTime(p.lote)}` : 'Stripe';
       const offsetParts = [off.offsetLabel];
       if (off.sharedLabel) offsetParts.push(off.sharedLabel);
       if (off.netLabel) offsetParts.push(off.netLabel);
+      const reversed = Number(p.revertido_centavos || 0);
       return [
-        formatPayoutDate(p.data, p.tipo, formatDateTime),
+        formatPayoutDate(p.data, p.tipo, formatDateTime, p.data_pix),
         p.situacao === 'retido' ? 'Retido' : 'Enviado',
         batch,
         ORIGIN_LABEL[/** @type {keyof typeof ORIGIN_LABEL} */ (p.origem)] ?? p.origem,
         off.sentNote ? `${off.sentLabel} (${off.sentNote})` : off.sentLabel,
         offsetParts.join(' — '),
         formatBrl(p.retido_centavos),
+        reversed > 0 ? formatBrl(reversed) : '—',
       ];
     }),
   });

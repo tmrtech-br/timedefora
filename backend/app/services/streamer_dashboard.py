@@ -20,7 +20,9 @@ def _facts_sql() -> str:
     test = owner_payouts.TEST_ONLY_SETTLEMENT.replace('st.reservation_id', 'cr.reservation_id')
     real_payable = streamers._AVAILABLE
     return f'''with facts as (
-      select cr.id, cr.created_at as data, (cr.created_at at time zone 'America/Fortaleza')::date as dia,
+      select cr.id, ((cr.created_at at time zone 'America/Fortaleza')::date::timestamp
+                     at time zone 'America/Fortaleza') as data,
+             (cr.created_at at time zone 'America/Fortaleza')::date as dia,
              g.title as jogo, c.code as cupom, cr.status as redemption_status,
              coalesce(st.amount_cents,0) as comissao_centavos,
              case when {test} then 'teste'
@@ -32,7 +34,9 @@ def _facts_sql() -> str:
                   where pp.reservation_id=cr.reservation_id and t.recipient_user_id=%(user)s
                     and t.status in ('created','offset')), 0) - coalesce((select sum(rec.streamer_cents)
                   from stripe_recoveries rec join payments pp on pp.id=rec.payment_id
-                  where pp.reservation_id=cr.reservation_id and rec.recipient_user_id=%(user)s), 0))
+                  where pp.reservation_id=cr.reservation_id and rec.recipient_user_id=%(user)s
+                    and (rec.status='reversed' or %(owner)s or exists
+                      (select 1 from stripe_transfers rt where rt.id=rec.transfer_id and rt.owner_cents>0))), 0))
                   as stripe_enviado_centavos,
              case when st.status in ('cancelled','rejected') or cr.status='released' then 'cancelada'
                   when st.status='paid' or exists (select 1 from stripe_transfers t
@@ -40,10 +44,10 @@ def _facts_sql() -> str:
                        where pt.reservation_id=cr.reservation_id and t.recipient_user_id=%(user)s
                          and t.streamer_cents>0 and t.status in ('created','offset')) then 'enviada'
                   when st.status='eligible' and (case when {test} then
-                       s.ended_at <= %(cutoff)s and not {streamers._REFUND_IN_FLIGHT}
+                       {streamers._MATURE} and not {streamers._REFUND_IN_FLIGHT}
                        and exists (select 1 from payments pp
                          where pp.reservation_id=cr.reservation_id and not pp.is_duplicate
-                           and pp.status='approved' and (pp.provider<>'stripe' or
+                           and pp.status='approved' and ((pp.provider<>'stripe' and %(test_payout)s) or
                            (pp.approved_at <= %(stripe_cutoff)s and exists
                              (select 1 from stripe_splits sp where sp.payment_id=pp.id and sp.hold_reason is null
                                and sp.streamer_user_id=%(user)s and sp.streamer_cents>0)
@@ -54,9 +58,12 @@ def _facts_sql() -> str:
                        else {real_payable} end) then 'liberada'
                   else 'retida' end as situacao,
              case when st.status='eligible' and s.ended_at > %(cutoff)s then 'Aguardando 24 horas após a sessão.'
-                  when st.status='eligible' and exists (select 1 from payments pp
-                      where pp.reservation_id=cr.reservation_id and pp.provider='stripe'
-                        and pp.approved_at > %(stripe_cutoff)s) then 'Aguardando o prazo de 7 dias.'
+                  when st.status='eligible' and {streamers._RECENT_PAYMENT}
+                    and not {streamers._REFUND_IN_FLIGHT}
+                    and not exists (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
+                      where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null
+                        and sp.hold_reason <> 'aguarda_24h')
+                    then 'Aguardando o prazo de 7 dias.'
                   when st.status in ('cancelled','rejected') or cr.status='released' then 'Comissão cancelada.'
                   when st.status='held' then 'Comissão em análise.'
                   when st.id is null then 'Aguardando apuração.'
@@ -64,9 +71,14 @@ def _facts_sql() -> str:
              st.status as commission_status, s.ended_at,
              exists (select 1 from payments pp where pp.reservation_id=cr.reservation_id
                  and pp.provider='stripe' and not pp.is_duplicate) as stripe,
-             exists (select 1 from payments pp where pp.reservation_id=cr.reservation_id
-                 and pp.provider='stripe' and not pp.is_duplicate and pp.status='approved'
-                 and pp.approved_at > %(stripe_cutoff)s) as waiting_seven
+             ({streamers._RECENT_PAYMENT} and not {streamers._REFUND_IN_FLIGHT}
+               and not exists (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
+                 where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null
+                   and sp.hold_reason <> 'aguarda_24h')) as waiting_seven,
+             (not {streamers._REFUND_IN_FLIGHT} and not exists
+                 (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
+                  where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null
+                    and sp.hold_reason <> 'aguarda_24h')) as waiting_safe
       from coupon_redemptions cr join streamers sm on sm.id=cr.streamer_id and sm.user_id=%(user)s
       join coupons c on c.id=cr.coupon_id join reservations r on r.id=cr.reservation_id
       join games g on g.id=r.game_id left join streamer_commissions st on st.reservation_id=cr.reservation_id
@@ -86,10 +98,11 @@ def _params(conn, user_id, streamer_id, de=None, ate=None, is_owner=False):
     now = timeutil.now()
     stripe_enabled = _stripe_visible(conn, user_id, streamer_id)
     return {'user': user_id, 'streamer': streamer_id, 'de': de, 'ate': ate,
-            'cutoff': now - owner_payouts.PAYOUT_DELAY, 'stripe_cutoff': now - stripe_splits.MIN_AGE,
+            **streamers._deadlines(), 'stripe_cutoff': now - stripe_splits.MIN_AGE,
             'stripe_enabled': stripe_enabled,
             'stripe_payable': stripe_accounts.enabled_for(conn, user_id),
             'owner': is_owner,
+            'test_payout': owner_payouts.test_allowed(streamer_id),
             'show_test': owner_payouts.test_allowed(streamer_id) or stripe_enabled}
 
 
@@ -113,17 +126,17 @@ def summary(conn, user_id, streamer_id, de, ate, is_owner=False):
         coalesce(sum(comissao_centavos) filter (where situacao='retida' and commission_status='eligible'
              and waiting_seven and ended_at <= %(cutoff)s),0) aguardando_7_dias_centavos,
         coalesce(sum(comissao_centavos) filter (where situacao='retida' and commission_status='eligible'
-             and ended_at > %(cutoff)s),0) aguardando_24_horas_centavos,
+             and waiting_safe and ended_at > %(cutoff)s),0) aguardando_24_horas_centavos,
         coalesce(sum(comissao_centavos) filter (where situacao='retida' and not coalesce(
-             (commission_status='eligible' and (ended_at > %(cutoff)s or
+             (commission_status='eligible' and ((waiting_safe and ended_at > %(cutoff)s) or
               (waiting_seven and ended_at <= %(cutoff)s))),false)),0) retido_centavos,
         coalesce(sum(case when commission_status='paid' then comissao_centavos
-                          when stripe then stripe_enviado_centavos else 0 end),0) enviado_centavos
+                          when stripe then stripe_enviado_centavos else 0 end),0)::bigint enviado_centavos
         from facts group by origem''', params)
     grouped = all_(conn, base + ''' select origem, dia, jogo, situacao,
         count(*)::int quantidade, count(*) filter (where redemption_status='redeemed')::int usos,
         sum(case when situacao='cancelada' then 0 else comissao_centavos end)::bigint centavos
-        from facts group by origem, dia, jogo, situacao order by dia''', params)
+        from facts group by origem, dia, jogo, situacao order by origem, dia, jogo, situacao''', params)
     coupon = one(conn, '''select c.code, s.commission_bps
         from streamers s left join coupons c on c.streamer_id=s.id and c.active
         where s.id=%s and s.user_id=%s''', (streamer_id, user_id))
@@ -132,6 +145,21 @@ def summary(conn, user_id, streamer_id, de, ate, is_owner=False):
     by_origin = {name: dict(empty) for name in ('real', 'teste', 'indefinida')}
     for row in totals:
         by_origin[row.pop('origem')] = row
+    # Dívidas são por pessoa, não por perfil: nunca atribuir a dívida conjunta somente aos cupons.
+    debt = one(conn, '''select coalesce(bool_or(r.owner_cents>0),false) shared,
+        coalesce(sum(greatest(0, r.owner_cents+r.streamer_cents -
+            coalesce((select sum(o.cents) from stripe_debt_offsets o join stripe_transfers t on t.id=o.transfer_id
+                       where o.recovery_id=r.id and t.status in ('sending','created','offset')),0))),0)::bigint valor
+        from stripe_recoveries r where r.recipient_user_id=%s and r.status='debt' ''', (user_id,)) if params['stripe_enabled'] else {'valor': 0, 'shared': False}
+    by_origin['teste']['divida_centavos'] = debt['valor']
+    for origin, values in by_origin.items():
+        values['disponivel_bruto'] = values['disponivel_centavos']
+        values['divida_em_aberto'] = debt['valor'] if origin == 'teste' else 0
+    shared = bool(is_owner or debt['shared'])
+    notice = None
+    if debt['valor']:
+        notice = ('A dívida é compartilhada com o aluguel e pode ser abatida no próximo lote, conforme o valor disponível.'
+                  if shared else 'A dívida pode ser abatida no próximo lote, conforme o valor disponível.')
     # A consulta agrupa no banco; as séries não carregam linhas individuais de venda.
     daily, monthly, games, states = {}, {}, {}, {}
     if coupon is not None:
@@ -147,7 +175,9 @@ def summary(conn, user_id, streamer_id, de, ate, is_owner=False):
             entry['centavos'] += row['centavos']
     def serialize(data, field):
         return [{'origem': key[0], field: key[1], **value} for key, value in data.items()]
-    return {'totais': by_origin, 'cupom': coupon, 'por_dia': serialize(daily, 'dia'),
+    return {'totais': by_origin, 'divida_compartilhada': shared,
+            'abatimento_proximo_lote': bool(debt['valor']), 'aviso_abatimento': notice,
+            'cupom': coupon, 'por_dia': serialize(daily, 'dia'),
             'por_mes': serialize(monthly, 'mes'), 'por_jogo': serialize(games, 'jogo'),
             'por_situacao': serialize(states, 'situacao')}
 
@@ -165,9 +195,12 @@ def payouts(conn, user_id, streamer_id, pagina, is_owner):
         join payments p on p.id=i.payment_id
         join coupon_redemptions cr on cr.reservation_id=p.reservation_id
         join streamers sm on sm.id=cr.streamer_id and sm.user_id=%(user)s
-        where %(stripe)s and p.provider='stripe' and p.provider_environment='test'
+        where %(stripe)s and p.provider='stripe' and p.provider_environment='test' and p.status='approved'
           and cr.streamer_id=%(streamer)s and sp.streamer_user_id=%(user)s
           and i.status='held' and sp.streamer_cents>0
+          and not exists (select 1 from stripe_batch_items newer
+              join stripe_batches nb on nb.id=newer.batch_id join stripe_batches cb on cb.id=i.batch_id
+              where newer.payment_id=i.payment_id and nb.slot>cb.slot)
           and not exists (select 1 from streamer_commissions st
                           where st.reservation_id=p.reservation_id and st.status='paid')
           and not exists (select 1 from stripe_transfers t where t.payment_id=i.payment_id
@@ -187,6 +220,8 @@ def payouts(conn, user_id, streamer_id, pagina, is_owner):
     ), transfers as (
         select t.batch_id, sum(t.streamer_cents)::bigint bruto, sum(t.offset_cents)::bigint abatido,
                bool_or(t.owner_cents>0) misto,
+               sum(coalesce((select sum(rec.streamer_cents) from stripe_recoveries rec
+                              where rec.transfer_id=t.id and rec.status='reversed'),0))::bigint revertido,
                sum(t.owner_cents+t.streamer_cents-t.offset_cents)::bigint liquido
         from stripe_transfers t join payments p on p.id=t.payment_id
         join coupon_redemptions cr on cr.reservation_id=p.reservation_id
@@ -195,9 +230,10 @@ def payouts(conn, user_id, streamer_id, pagina, is_owner):
           and cr.streamer_id=%(streamer)s and t.recipient_user_id=%(user)s
           and t.streamer_cents>0 and t.status in ('created','offset') group by t.batch_id
     ), rows as (
-        select p.paid_on::timestamptz data, 'pix'::text tipo, null::timestamptz lote,
+        select (p.paid_on::timestamp at time zone 'America/Fortaleza') data, p.paid_on data_pix,
+               'pix'::text tipo, null::timestamptz lote,
                p.amount_cents::bigint enviado_centavos, 0::bigint abatido_centavos,
-               0::bigint retido_centavos, null::bigint liquido_transferencia_centavos,
+               0::bigint retido_centavos, 0::bigint revertido_centavos, null::bigint liquido_transferencia_centavos,
                false abatimento_compartilhado, 'enviado'::text situacao,
                case when exists (select 1 from streamer_commissions st where st.payout_id=p.id and {test})
                     then 'teste' when exists (select 1 from streamer_commissions st where st.payout_id=p.id
@@ -211,17 +247,19 @@ def payouts(conn, user_id, streamer_id, pagina, is_owner):
           and not exists (select 1 from streamer_commissions st join payments pp on pp.reservation_id=st.reservation_id
             where st.payout_id=p.id and pp.provider='stripe' and pp.provider_environment is distinct from 'test')
         union all
-        select coalesce(b.finished_at,b.slot), 'stripe', b.slot,
+        select coalesce(b.finished_at,b.slot), null::date, 'stripe', b.slot,
                case when %(owner)s or coalesce(t.misto,false) then coalesce(t.bruto,0)
                     else coalesce(t.bruto-t.abatido,0) end,
-               coalesce(t.abatido,0), coalesce(h.valor,0), t.liquido, (%(owner)s or coalesce(t.misto,false)),
+               coalesce(t.abatido,0), coalesce(h.valor,0), coalesce(t.revertido,0), t.liquido, (%(owner)s or coalesce(t.misto,false)),
                case when coalesce(h.valor,0)>0 then 'retido' else 'enviado' end, 'teste', b.id
         from stripe_batches b left join transfers t on t.batch_id=b.id
         left join held h on h.batch_id=b.id where t.batch_id is not null or h.batch_id is not null
         union all
-        select t.created_at, 'stripe', null::timestamptz,
+        select t.created_at, null::date, 'stripe', null::timestamptz,
                case when %(owner)s or t.owner_cents>0 then t.streamer_cents else t.streamer_cents-t.offset_cents end,
-               t.offset_cents, 0, t.owner_cents+t.streamer_cents-t.offset_cents, (%(owner)s or t.owner_cents>0),
+               t.offset_cents, 0, coalesce((select sum(rec.streamer_cents) from stripe_recoveries rec
+                   where rec.transfer_id=t.id and rec.status='reversed'),0)::bigint,
+               t.owner_cents+t.streamer_cents-t.offset_cents, (%(owner)s or t.owner_cents>0),
                'enviado', 'teste', t.id
         from stripe_transfers t join payments p on p.id=t.payment_id
         join coupon_redemptions cr on cr.reservation_id=p.reservation_id
@@ -231,7 +269,7 @@ def payouts(conn, user_id, streamer_id, pagina, is_owner):
           and t.streamer_cents>0 and t.status in ('created','offset') and t.batch_id is null
     )'''
     total = one(conn, base + ' select count(*) n from rows', params)['n']
-    rows = all_(conn, base + ''' select data,tipo,lote,enviado_centavos,abatido_centavos,retido_centavos,
+    rows = all_(conn, base + ''' select data,data_pix,tipo,lote,enviado_centavos,abatido_centavos,retido_centavos,revertido_centavos,
           liquido_transferencia_centavos,abatimento_compartilhado,situacao,origem from rows
           order by data desc, ordenacao desc limit %(limit)s offset %(offset)s''', params)
     return {'itens': rows, 'pagina': pagina, 'limite': PAGE_SIZE, 'total': total}

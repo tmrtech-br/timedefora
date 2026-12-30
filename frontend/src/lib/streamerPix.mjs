@@ -218,6 +218,7 @@ export function classifyStreamerPixError(err) {
  *   loading: boolean,
  *   data: { has_pix?: boolean | null, pix_masked?: string | null, pix_key_type?: string | null, updated_at?: string | null } | null | undefined,
  *   error: unknown,
+ *   archived?: boolean,
  *   termsPending?: boolean,
  *   emailVerified?: boolean,
  *   mfaEnabled?: boolean,
@@ -228,6 +229,7 @@ export function resolveStreamerPixState({
   loading,
   data,
   error,
+  archived = false,
   termsPending = false,
   emailVerified = true,
   mfaEnabled = false,
@@ -236,6 +238,17 @@ export function resolveStreamerPixState({
   const mfaState = mfaEnabled
     ? (mfaVerified ? 'ready' : 'needs_verify')
     : 'needs_setup';
+
+  if (archived) {
+    return {
+      status: /** @type {const} */ ('unlinked'),
+      hasPix: false,
+      maskedDisplay: null,
+      updatedDateLabel: null,
+      mfaState: /** @type {'ready' | 'needs_setup' | 'needs_verify'} */ (mfaState),
+      pill: { tone: 'amber', label: 'Indisponível' },
+    };
+  }
 
   if (emailVerified === false) {
     return {

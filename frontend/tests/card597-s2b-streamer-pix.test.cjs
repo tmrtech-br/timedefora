@@ -144,6 +144,16 @@ test('S2b: estados (carregando, erro, sem MFA, sem termos, histórica) e resumo 
   assert.equal(verifyMfa.pill.label, 'Não cadastrada');
   assert.equal(computeStreamerOnlySummary({ pixState: verifyMfa, stripeEnabled: false }).kind, 'warn');
 
+  const archivedState = resolveStreamerPixState({
+    loading: false,
+    data: null,
+    error: null,
+    archived: true,
+  });
+  assert.equal(archivedState.status, 'unlinked');
+  assert.equal(archivedState.pill.label, 'Indisponível');
+  assert.equal(computeStreamerOnlySummary({ pixState: archivedState, stripeEnabled: false }).kind, 'warn');
+
   const readyAll = resolveStreamerPixState({
     loading: false,
     data: { has_pix: true, pix_masked: '••••st', pix_key_type: 'email', updated_at: '2026-12-29T18:31:00Z' },
@@ -163,7 +173,8 @@ test('S2b: interface de MFA reconhece streamer vinculado sem promover a equipe',
   assert.equal(auth.canManageMfa({ roles: ['client'], is_streamer: true }), true);
   assert.equal(auth.canManageMfa({ roles: ['client'] }, true), true);
   assert.equal(auth.canManageMfa({ roles: ['client'] }, false), false);
-  assert.equal(auth.canManageMfa({ roles: ['client'], mfa_enabled: true }, false), true);
+  // Alinhado ao backend _require_mfa_eligible (PR #882 SHA 04d095fe): cliente sem vínculo/papel não gerencia MFA mesmo com mfa_enabled.
+  assert.equal(auth.canManageMfa({ roles: ['client'], mfa_enabled: true }, false), false);
   assert.equal(auth.isStaff({ roles: ['client'], is_streamer: true }), false);
 
   const box = (props) => React.createElement('div', null, props.subtitle, props.children);

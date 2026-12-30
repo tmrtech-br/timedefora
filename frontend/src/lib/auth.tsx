@@ -179,4 +179,4 @@ export function safeNextPath(next: string | null | undefined, fallback = '/'): s
 
 /** Papéis ou vínculo de streamer que podem configurar, confirmar ou gerenciar o TOTP da própria conta. */
 export const canManageMfa = (me: Me | null, linkedStreamer = false) =>
-  Boolean(me) && (isStaff(me) || !!me?.roles.includes('owner') || me?.is_streamer === true || linkedStreamer || Boolean(me?.mfa_enabled));
+  Boolean(me) && (isStaff(me) || !!me?.roles.includes('owner') || me?.is_streamer === true || linkedStreamer);
