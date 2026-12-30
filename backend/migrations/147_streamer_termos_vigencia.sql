@@ -5,6 +5,8 @@ alter table public.policy_documents
   add column scheduled_for timestamptz,          -- quando passa a valer; nulo depois que entrou em vigor
   add column announced_at timestamptz,           -- quando os vinculados foram avisados
   add column immediate_reason text,              -- vigência imediata: motivo do superadministrador
+  add column replaces_id uuid references public.policy_documents(id) on delete set null,  -- vigente ao agendar
+  add column superseded_at timestamptz,          -- agendada que foi substituída ou cancelada antes de valer
   add column frozen_retention_days integer;      -- prazo de retenção que a vigente mostra até a próxima entrar
 alter table public.policy_documents add constraint policy_documents_scheduled_ck
   check (scheduled_for is null or (kind = 'streamer_terms' and not is_current));

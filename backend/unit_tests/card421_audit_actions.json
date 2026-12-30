@@ -14,6 +14,7 @@
     "streamer.invited": 90,
     "streamer.linked": 90,
     "streamer.terms_accepted": 90,
+    "streamer.terms_discarded": 90,
     "streamer.terms_effective": 90,
     "streamer.terms_published_now": 90,
     "streamer.terms_scheduled": 90,

@@ -4267,6 +4267,8 @@ def publish_policy_draft(policy_id: uuid.UUID, body: PolicyPublishIn | None = No
         if blockers:
             raise conflict('policy_not_ready', ' '.join(blockers))
         if doc['kind'] == 'streamer_terms':
+            if doc['superseded_at']:
+                raise conflict('superseded', 'Esta versão foi substituída antes de valer. Publique uma versão nova.')
             immediate = bool(body and body.immediate)
             if doc['scheduled_for'] and not immediate:
                 raise conflict('already_scheduled', 'Esta versão já está agendada.')

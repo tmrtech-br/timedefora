@@ -156,6 +156,8 @@ def redeem(principal, code: str, ip: str) -> dict:
     selector, secret = code[:_SELECTOR], code[_SELECTOR:]
     try:
         with tx(principal.user_id) as conn:
+            streamer_terms.promote(conn)
+            streamer_terms.lock_shared(conn)      # card 604: publicação simultânea não deixa ninguém sem aviso
             result = _redeem(conn, principal.user_id, selector, secret)
     except psycopg.errors.UniqueViolation:
         raise conflict('already_linked', 'Sua conta já está vinculada a um cadastro de streamer.')

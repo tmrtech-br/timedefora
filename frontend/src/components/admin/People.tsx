@@ -561,7 +561,7 @@ type StreamerTermsSchedule = {
   scheduled: { id: string; version: string; title: string; announced_at: string; scheduled_for: string } | null;
   notice_days: number;
   linked: number;
-  notified: { username: string; full_name: string | null; notified_at: string }[];
+  notified: { username: string; full_name: string | null; notified_at: string; linked: boolean }[];
 };
 
 // Card 604: versão vigente x agendada dos Termos do Streamer (só superadministrador; para os demais, não aparece).
@@ -584,9 +584,9 @@ function StreamerTermsVigencia({ reloadKey, busy, onPublishNow }: { reloadKey: u
       </p>
       {next && <>
         <details>
-          <summary className="small">Avisados: {d.notified.length} de {d.linked} streamer(s) vinculado(s)</summary>
+          <summary className="small">Avisados: {d.notified.filter((n) => n.linked).length} de {d.linked} streamer(s) vinculado(s)</summary>
           <ul className="small">
-            {d.notified.map((n) => <li key={n.username}>{n.full_name || n.username} (@{n.username}), em {dateTime(n.notified_at)}</li>)}
+            {d.notified.map((n) => <li key={n.username}>{n.full_name || n.username} (@{n.username}), em {dateTime(n.notified_at)}{n.linked ? '' : ' (não está mais vinculado)'}</li>)}
           </ul>
         </details>
         <Field label="Motivo para antecipar a vigência"><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
@@ -651,16 +651,17 @@ export function Settings() {
           ['Versão', (r) => String(r.version)],
           ['Situação', (r) => {
             if (r.is_current) return 'Vigente';
+            if (r.superseded_at) return 'Substituída antes de valer';
             if (r.scheduled_for) return `Agendada para ${dateTime(r.scheduled_for as string)}`;
             if (r.published_at) return 'Histórica';
             const markers = Array.isArray(r.unresolved_markers) ? r.unresolved_markers.length : 0;
             if (r.requires_legal_review) return markers ? `Rascunho (${markers} lacuna(s))` : 'Aguardando revisão jurídica';
             return isConnVersion(r.version) ? 'Aprovado (ativar em Parâmetros)' : 'Pronto para publicar';
           }],
-          ['Publicada', (r) => (r.published_at ? dateTime(r.published_at as string) : 'Não publicada')],
+          ['Publicada', (r) => (r.superseded_at ? 'Não chegou a valer' : r.published_at ? dateTime(r.published_at as string) : 'Não publicada')],
           ['Ações', (r) => {
             const canEdit = !r.is_current && !r.published_at && !r.has_acceptances;
-            const canPublish = !r.is_current && !r.scheduled_for && !r.requires_legal_review && !isConnVersion(r.version) && !(Array.isArray(r.unresolved_markers) && r.unresolved_markers.length > 0);
+            const canPublish = !r.is_current && !r.scheduled_for && !r.superseded_at && !r.requires_legal_review && !isConnVersion(r.version) && !(Array.isArray(r.unresolved_markers) && r.unresolved_markers.length > 0);
             return (
               <div className="row" style={{ gap: 6 }}>
                 {canEdit && (

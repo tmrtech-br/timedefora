@@ -1,4 +1,5 @@
 """Card 604: versão nova dos Termos do Streamer é agendada; o novo aceite só é exigido a partir da data."""
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from datetime import timedelta
 
 import pytest
@@ -8,8 +9,8 @@ from app.core import timeutil
 from app.core.db import all_, one, tx
 from app.services import streamer_link, streamer_retention, streamer_terms
 
-from conftest import admin_api, at, login
-from test_card597_streamer_s1 import _accept, _linked
+from conftest import admin_api, at, login, make_user
+from test_card597_streamer_s1 import _accept, _invite, _linked, _streamer
 
 NOW = at(2, 7, 0)
 BODY = 'Abertura nova.\n\n## 1. Retenção\n{retencao_streamer}\n'
@@ -175,3 +176,73 @@ def test_mudar_o_prazo_de_retencao_mantem_o_texto_anterior_ate_a_vigencia(boss, 
     state = _state(login(user))       # a sessão anterior venceu
     assert 'Se em 60 dias' in state['terms']['body'] and not state['terms']['accepted_at']
     assert state['retention']['days'] == 60 and not state['upcoming_terms']
+
+
+def _doc(doc_id):
+    with tx() as conn:
+        return one(conn, 'select * from policy_documents where id=%s', (doc_id,))
+
+
+def test_versao_publicada_por_sql_depois_prevalece_sobre_a_agendada(boss, person, freeze):
+    user, _ = person
+    row = _publish(boss).json()
+    with tx() as conn:          # como faz uma migração
+        conn.execute("update policy_documents set is_current=false where kind='streamer_terms' and is_current")
+        conn.execute("""insert into policy_documents(kind, version, title, body, is_current, published_at)
+            values ('streamer_terms', '9.5', 'Termos', %s, true, %s)""", (BODY, timeutil.now()))
+    freeze(NOW + timedelta(days=30))
+    assert streamer_terms.promote_due() == 0
+    with tx() as conn:
+        assert streamer_link.current_terms(conn)['version'] == '9.5'
+    doc = _doc(row['id'])
+    assert doc['scheduled_for'] is None and doc['superseded_at'] and not doc['is_current']
+    r = boss.post(f"/admin/policies/{row['id']}/publish", json={})
+    assert r.status_code in (401, 409), r.text
+
+
+def test_entrada_em_vigor_e_ato_do_sistema(boss, person, freeze):
+    user, _ = person
+    row = _publish(boss).json()
+    freeze(NOW + timedelta(days=30))
+    with tx(user['id']) as conn:
+        conn.execute("select set_config('app.actor_ip', '203.0.113.9', true)")
+        assert streamer_terms.promote(conn) == '9.0'
+        assert one(conn, "select current_setting('app.actor_id') id")['id'] == str(user['id'])
+        log = one(conn, "select actor_user_id, actor_ip from audit_logs where action='streamer.terms_effective'")
+    assert log == {'actor_user_id': None, 'actor_ip': None}
+
+
+def test_substituida_nao_vira_historica_e_antecipar_mantem_o_primeiro_aviso(boss, person, freeze):
+    first = _publish(boss).json()
+    second = _publish(boss, '9.1').json()
+    assert _doc(first['id'])['superseded_at']
+    with tx() as conn:
+        texts = [r['body'] for r in all_(conn, """select body from notifications
+            where event_code='streamer_terms'""")]
+    assert any('substitui a versão 9.0' in t and 'prazo de aviso recomeça' in t for t in texts)
+    r = boss.post(f"/admin/policies/{first['id']}/publish", json={})
+    assert r.status_code == 409 and r.json()['code'] == 'superseded'
+    freeze(NOW + timedelta(hours=2))
+    r = boss.post(f"/admin/policies/{second['id']}/publish", json={'immediate': True, 'reason': 'Urgente'})
+    assert r.status_code == 200, r.text
+    assert _doc(second['id'])['announced_at'] == NOW
+    with tx() as conn:
+        assert one(conn, 'select notified_at from streamer_terms_notices where policy_id=%s',
+                   (second['id'],))['notified_at'] == NOW
+
+
+def test_vinculo_espera_a_publicacao_em_curso_e_e_avisado(boss):
+    email = 'corrida604@canal.com'
+    streamer = _streamer(boss, 'Corrida', email)
+    user = make_user('corrida604')
+    api, code = login(user), _invite(boss, streamer)
+    with ThreadPoolExecutor(1) as pool:
+        with tx() as conn:          # publicação ainda não confirmada
+            doc = one(conn, """insert into policy_documents(kind, version, title, body) values
+                ('streamer_terms', '9.0', 'Termos', %s) returning id""", (BODY,))
+            streamer_terms.publish(conn, doc['id'], user['id'])
+            redeem = pool.submit(api.post, '/streamer/redeem', json={'code': code})
+            with pytest.raises(TimeoutError):
+                redeem.result(timeout=1)
+        assert redeem.result(timeout=20).status_code == 200
+    assert len(_notices(user)) == 1
