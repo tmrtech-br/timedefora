@@ -4,12 +4,13 @@ import { Suspense, useEffect, useState } from 'react';
 import AuthCard from '@/components/AuthCard';
 import MfaForm from '@/components/mfa/MfaForm';
 import { get } from '@/lib/api';
-import { canManageMfa, safeNextPath, useAuth } from '@/lib/auth';
+import { canManageMfa, isStaff, safeNextPath, useAuth } from '@/lib/auth';
 
 function Mfa() {
   const router = useRouter();
   const { me, loading, logout } = useAuth();
-  const needsStreamerProbe = Boolean(!loading && me && !canManageMfa(me) && me.email_verified && me.is_streamer !== false);
+  const isOwnerOrStaff = isStaff(me) || !!me?.roles.includes('owner');
+  const needsStreamerProbe = Boolean(!loading && me && !isOwnerOrStaff && me.email_verified && typeof me.is_streamer !== 'boolean');
   const probeUserId = needsStreamerProbe ? (me?.id ?? 'current') : '';
   const [streamerProbe, setStreamerProbe] = useState<'idle' | 'loading' | 'linked' | 'none'>('idle');
   useEffect(() => {
@@ -31,7 +32,8 @@ function Mfa() {
   }, [probeUserId]);
 
   const linkedStreamer = streamerProbe === 'linked';
-  const probing = needsStreamerProbe && (streamerProbe === 'idle' || streamerProbe === 'loading');
+  // Se MFA já está ativo, não segura a tela aguardando /streamer/access: já pode confirmar o código (M2/B5).
+  const probing = needsStreamerProbe && !me?.mfa_enabled && (streamerProbe === 'idle' || streamerProbe === 'loading');
   const eligible = canManageMfa(me, linkedStreamer);
   const fallback = me?.roles.includes('owner') ? '/proprietario' : (me?.is_streamer || linkedStreamer) ? '/streamer' : '/admin';
   const destination = safeNextPath(useSearchParams().get('proximo'), fallback);

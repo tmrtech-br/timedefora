@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
-import { del, patch, post } from '@/lib/api';
+import { ApiError, del, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { maskPix, PIX_TYPES, pixApiType, pixError, pixKeyValue, pixTypeFromApi, type PixType } from '@/lib/pix';
@@ -34,7 +34,7 @@ const ARTS: [string, string][] = [
 
 type Streamer = {
   id: string; name: string; platforms: string[]; commission_bps: number; status: 'active' | 'paused' | 'archived';
-  pix_key_type: string | null; destination_masked: string | null; contact: string; channel_url: string; notes: string;
+  pix_key_type: string | null; pix_updated_at: string | null; destination_masked: string | null; contact: string; channel_url: string; notes: string;
   started_on: string | null; email: string | null; owner_user_id: string | null; email_sent: boolean; email_sent_at: string | null;
   has_active_coupon: boolean; coupon_code: string | null; coupon_state: string | null; coupons_used: number; coupons_available: number | null;
   receivable_cents: number; available_cents: number; pending_cents: number; blocked_cents: number; held_cents: number; paid_cents: number;
@@ -168,10 +168,24 @@ function CouponModal({ streamer, onDone, onClose }: { streamer: { id: string; na
   return <Modal compact title={`Novo cupom de ${streamer.name}`} onClose={onClose}><div className="stack">{coupon.form(onClose)}</div></Modal>;
 }
 
-function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: () => void; onClose: () => void }) {
+const pixChangedLabel = (iso: string | null | undefined) => {
+  if (!iso) return 'data de alteração desconhecida';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'data de alteração desconhecida';
+  const ddmm = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit' }).format(date);
+  return `chave alterada em ${ddmm}`;
+};
+
+function PayoutModal({ streamer, onPaid, onDestinationChanged, onClose }: {
+  streamer: Detail;
+  onPaid: () => void;
+  onDestinationChanged: () => void;
+  onClose: () => void;
+}) {
   const { run, msg, busy } = useAction();
   // A mesma chave em um novo clique: o servidor não registra o pagamento duas vezes.
-  const [key] = useState(newKey);
+  const [key, setKey] = useState(newKey);
+  const [destinationChanged, setDestinationChanged] = useState(false);
   const today = nowLocalInput().slice(0, 10);      // data de Fortaleza, a mesma que o servidor aceita
   const [paidOn, setPaidOn] = useState(today);
   const [dateProblem, setDateProblem] = useState('');   // texto recusado no campo: paidOn ainda é o valor anterior
@@ -182,15 +196,36 @@ function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: 
   const pay = () => run(async () => {
     need(!dateProblem && paidOn && paidOn <= today, 'Informe a data do Pix, que não pode ser futura.');
     need(!proof.trim() || proof.trim().toLowerCase().startsWith('https://'), 'Informe o link do comprovante com https://.');
-    await post(`/admin/streamers/${streamer.id}/payouts`, { expected_amount_cents: amount, paid_on: paidOn, proof_url: proof.trim() || null, notes: notes.trim(), idempotency_key: key });
+    try {
+      await post(`/admin/streamers/${streamer.id}/payouts`, { expected_amount_cents: amount, expected_pix_updated_at: streamer.pix_updated_at, paid_on: paidOn, proof_url: proof.trim() || null, notes: notes.trim(), idempotency_key: key });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'destination_changed') {
+        setDestinationChanged(true);
+        setKey(newKey());
+        onDestinationChanged();
+        throw new Error('A chave Pix mudou antes do registro. Atualizamos o destino acima — confira a chave e a data de alteração antes de marcar como pago.');
+      }
+      throw err;
+    }
+    setDestinationChanged(false);
     onPaid();
   });
   return <Modal compact title={`Repasse Pix para ${streamer.name}`} onClose={onClose}><div className="stack">
     {msg}
+    {destinationChanged && (
+      <div className="row">
+        <button type="button" className="btn sm" onClick={() => { setKey(newKey()); onDestinationChanged(); }}>
+          Recarregar chave atual
+        </button>
+      </div>
+    )}
     {streamer.test_payout
       ? <Alert inline kind="warn"><b>Repasse de TESTE: não envie Pix.</b> Registre {money(amount)} para ensaiar o fluxo; nenhum dinheiro é movido.</Alert>
       : <p>Faça o Pix de <strong>{money(amount)}</strong> no banco e depois registre aqui.</p>}
-    <p className="small">Chave Pix: <b>{streamer.pix_key}</b></p>
+    <p className="small">
+      Chave Pix: <b>{streamer.pix_key}</b> ·{' '}
+      <span title={streamer.pix_updated_at ? dateTime(streamer.pix_updated_at) : undefined}>{pixChangedLabel(streamer.pix_updated_at)}</span>
+    </p>
     <DateFilter label="Data do Pix" max={today} value={paidOn} onChange={setPaidOn} onProblem={setDateProblem} />
     <Field label="Link do comprovante (opcional)"><input type="url" maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
     <Field label="Observações (opcional)"><textarea rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
@@ -216,7 +251,12 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
         {s.blocked_cents > 0 && <> · bloqueado {money(s.blocked_cents)}</>} · pago {money(s.paid_cents)}</p>
       {!!(s.test_available_cents || s.test_pending_cents || s.test_held_cents || s.test_paid_cents) && <p className="small"><span className="pill amber">TESTE</span> sem dinheiro real, fora dos valores acima: liberado {money(s.test_available_cents ?? 0)} · aguardando o prazo {money(s.test_pending_cents ?? 0)} · retido {money(s.test_held_cents ?? 0)} · registrado {money(s.test_paid_cents ?? 0)}</p>}
       {s.test_mixed && <Alert inline kind="warn">Há comissão real e de teste liberadas juntas, e o registro é recusado. Para pagar a real, tire o ID do streamer de TEST_PAYOUT_IDS no servidor.</Alert>}
-      <p className="small">Chave Pix: <b>{s.pix_key ?? 'não cadastrada'}</b></p>
+      <p className="small">
+        Chave Pix: <b>{s.pix_key ?? 'não cadastrada'}</b>
+        {s.pix_key && (
+          <> · <span title={s.pix_updated_at ? dateTime(s.pix_updated_at) : undefined}>{pixChangedLabel(s.pix_updated_at)}</span></>
+        )}
+      </p>
       {s.access && <p className="small">Acesso: <b>{accessLabel(s)[0]}</b>{s.invite_expires_at ? ` · código vale até ${dateTime(s.invite_expires_at)}` : ''}{s.owner_authorized ? ' · é proprietário' : ''}</p>}
       {s.payout_blocked && <Alert inline kind="warn">Vínculo desfeito: o repasse por Pix está bloqueado até um novo vínculo ou até a chave ser cadastrada de novo.</Alert>}
       <p className="small">E-mail: {s.email ?? 'não cadastrado'} · {s.email_sent_at ? `enviado em ${dateTime(s.email_sent_at)}${s.email_sent_by_username ? ` por ${s.email_sent_by_username}` : ''}` : 'boas-vindas ainda não enviadas'}</p>
@@ -261,7 +301,7 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
         ['Registrado por', (p) => p.paid_by_username],
         ['Comprovante', (p) => p.is_test ? 'sem comprovante (teste)' : p.proof_url ? <a className="link-purple" href={p.proof_url} target="_blank" rel="noopener noreferrer">abrir</a> : (p.notes || '—')],
       ]} />
-      {paying && <PayoutModal streamer={s} onClose={() => setPaying(false)} onPaid={() => { setPaying(false); detail.reload(); onChanged(); }} />}
+      {paying && <PayoutModal streamer={s} onClose={() => setPaying(false)} onDestinationChanged={() => { void detail.reload(); onChanged(); }} onPaid={() => { setPaying(false); detail.reload(); onChanged(); }} />}
       {checkingConsole && <ConsoleCheckModal
         title={`Testar ${s.name} em console`}
         path={`/admin/streamers/${s.id}/console-check`}

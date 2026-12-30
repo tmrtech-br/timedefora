@@ -112,7 +112,7 @@ export default function StreamerPixPanel({
         const classified = classifyStreamerPixError(err);
         if (classified.retryAfter) startCooldown(classified.retryAfter);
         setFormError({ kind: classified.kind, text: classified.text });
-        if (classified.kind === 'mfa') void refresh();
+        if (classified.kind === 'mfa' || classified.kind === 'password_required') void refresh();
       }
     });
   }
@@ -163,11 +163,11 @@ export default function StreamerPixPanel({
         onAttention();
         const classified = classifyStreamerPixError(err);
         if (classified.retryAfter) startCooldown(classified.retryAfter);
-        if (classified.kind === 'auth') {
+        if (classified.kind === 'auth' || classified.kind === 'mfa_cooldown') {
           setCurrentPassword('');
           setConfirmationCode('');
         }
-        if (classified.kind === 'mfa') void refresh();
+        if (classified.kind === 'mfa' || classified.kind === 'password_required') void refresh();
         if (classified.kind === 'terms' || classified.kind === 'unlinked') {
           notifyStreamerAccessChanged();
           void onReloadPix();
@@ -295,7 +295,17 @@ export default function StreamerPixPanel({
       {showForm && (
         <form className="stack" noValidate onSubmit={(e) => void handleSubmit(e)}>
           {formError && (
-            <Alert inline kind={formError.kind === 'mfa' || formError.kind === 'terms' ? 'warn' : 'error'}>
+            <Alert
+              inline
+              kind={
+                formError.kind === 'mfa'
+                || formError.kind === 'mfa_cooldown'
+                || formError.kind === 'password_required'
+                || formError.kind === 'terms'
+                  ? 'warn'
+                  : 'error'
+              }
+            >
               <span>
                 {formError.text}
                 {formError.kind === 'mfa' && (

@@ -59,13 +59,14 @@ function Config() {
   const prefs = useApi<Prefs>('/me/notification-preferences');
   const sessions = useApi<Sess[]>('/me/sessions');
   const drs = useApi<DR[]>('/me/data-requests');
-  const shouldProbeStreamer = Boolean(me && !canManageMfa(me) && me.email_verified && me.is_streamer !== false);
+  const isOwnerOrStaff = Boolean(me && (me.roles.includes('owner') || me.roles.some((r) => ['operator', 'admin', 'superadmin'].includes(r))));
+  const shouldProbeStreamer = Boolean(me && !isOwnerOrStaff && me.email_verified && me.is_streamer !== false);
   const streamerAccess = useApi<{ linked?: boolean; status?: string }>(shouldProbeStreamer ? '/streamer/access' : null);
   const linkedStreamer = Boolean(
     me?.is_streamer === true || (streamerAccess.data?.linked === true && streamerAccess.data?.status !== 'archived'),
   );
   const mfaAllowed = canManageMfa(me, linkedStreamer);
-  const isStreamerOnlyMfa = Boolean(linkedStreamer && !me?.roles.includes('owner') && !me?.roles.some((r) => ['operator', 'admin', 'superadmin'].includes(r)));
+  const isStreamerOnlyMfa = Boolean(linkedStreamer && !isOwnerOrStaff);
   const { isActing, act } = useActing();
   // Qual chave gira (card 506); enquanto salva, todas ficam travadas.
   const [savingPref, setSavingPref] = useState('');

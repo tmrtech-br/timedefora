@@ -137,7 +137,7 @@ def _missing(conn, streamer: dict, payment) -> str | None:
     from . import stripe_accounts
     missing = []
     if not has_pix(streamer):
-        missing.append('cadastrar a chave Pix (informe a chave ao suporte)')
+        missing.append('cadastrar a chave Pix nas configurações bancárias do portal')
     if payment:
         user_id = streamer['user_id']
         if user_id and not stripe_accounts.enabled_for(conn, user_id):

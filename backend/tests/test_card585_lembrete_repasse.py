@@ -70,7 +70,7 @@ def test_faixas_de_24_e_36_horas_e_some_quando_pago(world, freeze):
     data = _summary(admin)
     assert data['level'] == 'urgent' and data['owners'] == EMPTY and data['streamers']['count'] == 1
     r = admin.post(f"/admin/streamers/{streamer['id']}/payouts",
-                   json={'expected_amount_cents': 100, 'idempotency_key': 'lembrete-0001'})
+                   json={'expected_amount_cents': 100, 'expected_pix_updated_at': admin.get(f"/admin/streamers/{streamer['id']}").json()['pix_updated_at'], 'idempotency_key': 'lembrete-0001'})
     assert r.status_code == 201, r.text
     assert _summary(admin) == NOTHING
 

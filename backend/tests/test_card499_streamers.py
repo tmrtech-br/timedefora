@@ -268,7 +268,7 @@ def test_libera_em_7_dias_e_repasse_manual_idempotente(world, freeze):
     _play(freeze, player, rid)
     _real_sale(rid)
     url = f"/admin/streamers/{streamer['id']}/payouts"
-    body = {'expected_amount_cents': 300, 'notes': 'Pix do banco', 'idempotency_key': 'pagamento-1'}
+    body = {'expected_amount_cents': 300, 'expected_pix_updated_at': admin.get(f"/admin/streamers/{streamer['id']}").json()['pix_updated_at'], 'notes': 'Pix do banco', 'idempotency_key': 'pagamento-1'}
     freeze(at(9, 7, 59))                                           # 6 dias e 23h59: ainda não
     row = admin.get('/admin/streamers').json()['items'][0]
     assert (row['available_cents'], row['pending_cents'], row['receivable_cents']) == (0, 300, 300)

@@ -9,6 +9,8 @@ export type StreamerPixResponse = {
 
 export type StreamerPixErrorKind =
   | 'mfa'
+  | 'mfa_cooldown'
+  | 'password_required'
   | 'terms'
   | 'email'
   | 'unlinked'

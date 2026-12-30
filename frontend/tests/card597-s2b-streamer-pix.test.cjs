@@ -87,6 +87,22 @@ test('S2b: payload estrito para PUT /streamer/pix (extra=forbid) e mapeamento se
   assert.equal(classifyStreamerPixError({ code: 'invalid_pix_key', status: 422 }).kind, 'validation');
   assert.equal(classifyStreamerPixError({ code: 'invalid_password', status: 403 }).kind, 'auth');
   assert.equal(classifyStreamerPixError({ code: 'invalid_confirmation', status: 403 }).kind, 'auth');
+  const cooldownErr = classifyStreamerPixError({
+    code: 'mfa_cooldown',
+    status: 403,
+    message: 'Aguarde o prazo de segurança após ativar o MFA para alterar o Pix.',
+  });
+  assert.equal(cooldownErr.kind, 'mfa_cooldown');
+  assert.match(cooldownErr.text, /prazo de segurança|MFA/i);
+
+  const passReqErr = classifyStreamerPixError({
+    code: 'password_required',
+    status: 403,
+    message: 'Confirme sua senha atual.',
+  });
+  assert.equal(passReqErr.kind, 'password_required');
+  assert.match(passReqErr.text, /senha atual/i);
+
   const limited = classifyStreamerPixError({ code: 'rate_limited', status: 429, data: { retry_after: 300 } });
   assert.equal(limited.kind, 'rate_limit');
   assert.equal(limited.retryAfter, 300);
@@ -173,9 +189,18 @@ test('S2b: interface de MFA reconhece streamer vinculado sem promover a equipe',
   assert.equal(auth.canManageMfa({ roles: ['client'], is_streamer: true }), true);
   assert.equal(auth.canManageMfa({ roles: ['client'] }, true), true);
   assert.equal(auth.canManageMfa({ roles: ['client'] }, false), false);
-  // Alinhado ao backend _require_mfa_eligible (PR #882 SHA 04d095fe): cliente sem vínculo/papel não gerencia MFA mesmo com mfa_enabled.
-  assert.equal(auth.canManageMfa({ roles: ['client'], mfa_enabled: true }, false), false);
+  // Alinhado ao #882 final na main (a8fd404a, M2): allow_existing=True em verify/disable permite gerenciar MFA já ativo.
+  assert.equal(auth.canManageMfa({ roles: ['client'], mfa_enabled: true }, false), true);
   assert.equal(auth.isStaff({ roles: ['client'], is_streamer: true }), false);
+
+  // B5 (parecer-pr-882-B.md): login de streamer com MFA ativo deve redirecionar para /mfa mesmo se /auth/login devolver mfa_required=false.
+  assert.equal(auth.shouldPromptMfaAfterLogin(true, null), true);
+  assert.equal(auth.shouldPromptMfaAfterLogin(false, { roles: ['client'], mfa_enabled: true, mfa_verified: false }), true);
+  assert.equal(auth.shouldPromptMfaAfterLogin(false, { roles: ['client'], mfa_enabled: true, mfa_verified: true }), false);
+  assert.equal(auth.shouldPromptMfaAfterLogin(false, { roles: ['client'], mfa_enabled: false, mfa_verified: false }), false);
+
+  const entrarSrc = fs.readFileSync(path.join(__dirname, '../src/app/entrar/page.tsx'), 'utf8');
+  assert.match(entrarSrc, /shouldPromptMfaAfterLogin\(/);
 
   const box = (props) => React.createElement('div', null, props.subtitle, props.children);
   const mfaMocks = {
@@ -359,4 +384,16 @@ test('S2b: StreamerPixPanel renderiza estados (carregando, erro, sem termos, sem
   assert.match(cardSrc, /post\('\/streamer\/pix\/confirmation'\)/);
   assert.match(cardSrc, /clearSensitiveInputs\(\)/);
   assert.match(cardSrc, /notifyStreamerAccessChanged\(\)/);
+  assert.match(cardSrc, /mfa_cooldown/);
+  assert.match(cardSrc, /password_required/);
+});
+
+test('S2b: tela admin de repasse envia expected_pix_updated_at, exibe chave alterada em DD/MM e trata 409 destination_changed', () => {
+  const adminStreamersSrc = fs.readFileSync(path.join(__dirname, '../src/components/admin/Streamers.tsx'), 'utf8');
+  assert.match(adminStreamersSrc, /expected_pix_updated_at:\s*streamer\.pix_updated_at/);
+  assert.match(adminStreamersSrc, /chave alterada em/);
+  assert.match(adminStreamersSrc, /destination_changed/);
+  assert.match(adminStreamersSrc, /onDestinationChanged/);
+  // Formatação explícita de DD/MM no aviso de alteração da chave.
+  assert.match(adminStreamersSrc, /formatAdminPixChangedDay|dayMonth|pixChangedLabel/);
 });

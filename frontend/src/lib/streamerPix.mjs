@@ -146,10 +146,23 @@ export function classifyStreamerPixError(err) {
   const code = typeof obj.code === 'string' ? obj.code : '';
   const status = typeof obj.status === 'number' ? obj.status : -1;
 
+  if (code === 'mfa_cooldown') {
+    const reason = safeServerMessage(obj.message) ?? safeServerMessage(obj.detail);
+    return {
+      kind: 'mfa_cooldown',
+      text: reason ?? 'Aguarde o prazo de segurança após ativar o MFA para alterar a chave Pix.',
+    };
+  }
   if (code === 'mfa_required' || code === 'mfa_setup_required') {
     return {
       kind: 'mfa',
       text: 'Ative ou confirme a autenticação em dois fatores para cadastrar ou alterar sua chave Pix.',
+    };
+  }
+  if (code === 'password_required') {
+    return {
+      kind: 'password_required',
+      text: 'Sua conta já tem senha cadastrada. Confirme sua senha atual para cadastrar ou alterar sua chave Pix.',
     };
   }
   if (code === 'terms_required' || code === 'streamer_terms_required') {

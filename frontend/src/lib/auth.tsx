@@ -53,7 +53,7 @@ type Ctx = {
   loading: boolean;
   sessionStatus: SessionStatus;
   sessionError: ApiError | null;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<Me | null>;
   logout: () => Promise<void>;
 };
 const AuthCtx = createContext<Ctx>({
@@ -61,7 +61,7 @@ const AuthCtx = createContext<Ctx>({
   loading: true,
   sessionStatus: 'loading',
   sessionError: null,
-  refresh: async () => {},
+  refresh: async () => null,
   logout: async () => {},
 });
 
@@ -74,8 +74,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [sessionError, setSessionError] = useState<ApiError | null>(null);
   const hasUserRef = useRef(false);
   const requestIdRef = useRef(0);
-  const latestRef = useRef({ id: 0, done: true, promise: Promise.resolve() });
-  const check = useCallback(async (reqId: number) => {
+  const latestRef = useRef<{ id: number; done: boolean; promise: Promise<Me | null> }>({ id: 0, done: true, promise: Promise.resolve(null) });
+  const check = useCallback(async (reqId: number): Promise<Me | null> => {
     const timer = setTimeout(() => {
       if (requestIdRef.current !== reqId || hasUserRef.current) return;
       setSessionStatus('error');
@@ -83,25 +83,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, SESSION_TIMEOUT_MS);
     try {
       const s = await get<{ authenticated: boolean; user?: Me }>('/me/session');
-      if (requestIdRef.current !== reqId) return;
+      if (requestIdRef.current !== reqId) return null;
       const result = classifySessionResponse(s);
       if (result.status === 'authenticated') {
         hasUserRef.current = true;
         setMe(result.user);
         setSessionStatus('authenticated');
         setSessionError(null);
+        return result.user;
       } else if (result.status === 'unauthenticated') {
         hasUserRef.current = false;
         setMe(null);
         setSessionStatus('unauthenticated');
         setSessionError(null);
         if (typeof window !== 'undefined') window.dispatchEvent(new Event('timedefora:auth-logout'));
+        return null;
       } else if (!hasUserRef.current) {
         setSessionStatus('error');
         setSessionError(result.error);
       }
+      return null;
     } catch (e) {
-      if (requestIdRef.current !== reqId) return;
+      if (requestIdRef.current !== reqId) return null;
       const result = classifySessionError(e);
       if (result.status === 'unauthenticated') {
         hasUserRef.current = false;
@@ -113,19 +116,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSessionStatus('error');
         setSessionError(result.error);
       }
+      return null;
     } finally {
       clearTimeout(timer);
       if (requestIdRef.current === reqId) setLoading(false);
     }
   }, []);
-  const refresh = useCallback((): Promise<void> => {
+  const refresh = useCallback((): Promise<Me | null> => {
     const reqId = ++requestIdRef.current;
-    const latest = { id: reqId, done: false, promise: Promise.resolve() };
+    const latest: { id: number; done: boolean; promise: Promise<Me | null> } = { id: reqId, done: false, promise: Promise.resolve(null) };
     latestRef.current = latest;
     // Se outra checagem começou no meio, quem esperava esta só segue quando o estado da nova for aplicado.
-    latest.promise = check(reqId).then(() => {
+    latest.promise = check(reqId).then((user) => {
       latest.done = true;
-      return latestRef.current.id > reqId ? latestRef.current.promise : undefined;
+      return latestRef.current.id > reqId ? latestRef.current.promise : user;
     });
     return latest.promise;
   }, [check]);
@@ -177,6 +181,14 @@ export function safeNextPath(next: string | null | undefined, fallback = '/'): s
   return target.startsWith('/') && !target.startsWith('//') && !target.includes('\\') && !/[\u0000-\u001f]/.test(target) ? target : '/';
 }
 
-/** Papéis ou vínculo de streamer que podem configurar, confirmar ou gerenciar o TOTP da própria conta. */
+/** B5 (PR #882): streamer com MFA ativo deve confirmar o 2º fator após login mesmo se /auth/login devolver mfa_required=false. */
+export function shouldPromptMfaAfterLogin(
+  mfaRequired: boolean,
+  user: Pick<Me, 'mfa_enabled' | 'mfa_verified'> | null | undefined,
+): boolean {
+  return Boolean(mfaRequired || (user?.mfa_enabled && !user?.mfa_verified));
+}
+
+/** Papéis, vínculo de streamer ou conta com MFA já ativo (M2) que podem configurar, confirmar ou gerenciar o TOTP da própria conta. */
 export const canManageMfa = (me: Me | null, linkedStreamer = false) =>
-  Boolean(me) && (isStaff(me) || !!me?.roles.includes('owner') || me?.is_streamer === true || linkedStreamer);
+  Boolean(me) && (isStaff(me) || !!me?.roles.includes('owner') || me?.is_streamer === true || linkedStreamer || Boolean(me?.mfa_enabled));

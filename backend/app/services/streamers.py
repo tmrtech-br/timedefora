@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import timedelta
 
 import psycopg
 
@@ -260,9 +261,9 @@ def check_streamer_console(conn, streamer_id, console_id, *, include_reasons: bo
 
 def _pix_columns(key_type: str | None, key: str | None) -> dict:
     if not key:
-        return {'pix_key_type': None, 'destination_enc': None, 'destination_masked': None}
+        return {'pix_key_type': None, 'destination_enc': None, 'destination_masked': None, 'pix_updated_at': None}
     return {'pix_key_type': key_type, 'destination_enc': security.encrypt(json.dumps({'pix_key': key})),
-            'destination_masked': f'••••{key[-2:]}'}
+            'destination_masked': f'••••{key[-2:]}', 'pix_updated_at': timeutil.now()}
 
 
 def _check_coupon(conn, coupon: dict, commission_bps: int) -> None:
@@ -333,7 +334,9 @@ def _changes_holder(conn, before: dict, changed: dict) -> bool:
 
 
 def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: bool, *,
-         include_owner_match: bool = True, stripe_token=None) -> dict:
+         include_owner_match: bool = True, stripe_token=None, pix_only_self_service: bool = False) -> dict:
+    if pix_only_self_service and (data or not pix or clear_pix):
+        raise ValueError("pix_only_self_service exige somente uma chave válida")
     before = _lock(conn, streamer_id)
     if 'name' in data:
         _name_free(conn, data['name'], before['id'])
@@ -353,11 +356,13 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
         changed.update(email_sent_at=None, email_sent_by=None)
     if pix or clear_pix:
         changed.update(_pix_columns(*(pix or (None, None))))
+        if pix and before['pix_updated_at'] and changed['pix_updated_at'] <= before['pix_updated_at']:
+            changed['pix_updated_at'] = before['pix_updated_at'] + timedelta(microseconds=1)
     if pix:
         changed['payout_blocked_at'] = None      # chave cadastrada de novo: o Pix manual volta a sair
     prospective = {**before, **changed}
     activates_commission = ('commission_bps' in changed and changed['commission_bps'] > before['commission_bps'])
-    changes_recipient = any(k in changed for k in ('status', 'email', 'destination_enc'))
+    changes_recipient = any(k in changed for k in ('status', 'email')) or ('destination_enc' in changed and not pix_only_self_service)
     if prospective['commission_bps'] and prospective['status'] == 'active' and (activates_commission or changes_recipient):
         if one(conn, 'select 1 from coupons where streamer_id=%s and active limit 1', (streamer_id,)):
             from . import stripe_readiness
@@ -514,7 +519,7 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
     for row in all_(conn, 'select id, name, user_id from streamers where user_id=%(user)s for no key update', params):
         streamer_link.unlink(conn, row, 'Conta excluída')
     rows = all_(conn, f'''update streamers set owner_user_id=null, email=null, email_sent_at=null, email_sent_by=null,
-            pix_key_type=null, destination_enc=null, destination_masked=null, contact='', channel_url='',
+            pix_key_type=null, destination_enc=null, destination_masked=null, pix_updated_at=null, contact='', channel_url='',
             status=case when status='active' then 'paused' else status end
         where {mine} returning id''', params)
     for row in rows:
@@ -600,7 +605,7 @@ def detail(conn, streamer_id, *, include_owner_match: bool = True) -> dict:
     return out
 
 
-def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: str | None, notes: str,
+def pay(conn, streamer_id, *, expected_amount_cents: int, expected_pix_updated_at, paid_on, proof_url: str | None, notes: str,
         idempotency_key: str, by_user) -> dict:
     """Registra um Pix feito à mão, quitando todas as comissões já liberadas."""
     streamer = one(conn, 'select * from streamers where id=%s for no key update', (streamer_id,))
@@ -612,6 +617,8 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, paid_on, proof_url: st
         if existing['amount_cents'] != expected_amount_cents:
             raise conflict('idempotency_conflict', 'Esta chave de idempotência já foi utilizada com outros parâmetros.')
         return {'ok': True, 'idempotent': True, 'payout': existing}
+    if streamer['pix_updated_at'] != expected_pix_updated_at:
+        raise conflict('destination_changed', 'A chave Pix mudou. Atualize a tela e confira o destino antes de pagar.')
     if not streamer['destination_enc']:
         raise conflict('no_destination', 'Cadastre a chave Pix do streamer antes de registrar o repasse.')
     if streamer['payout_blocked_at']:
