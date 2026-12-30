@@ -2,7 +2,8 @@
 from app.core.db import tx
 
 from conftest import admin_api, at, login, make_user
-from test_card499_streamers import _buy, _play, _setup
+from test_card499_streamers import _buy, _play, _reschedule_and_play, _setup
+from test_card503_a2_sem_financeiro import _sem_financeiro
 from test_repasses import _real_sale
 
 URL = '/admin/streamers/sales-summary'
@@ -81,3 +82,27 @@ def test_sem_permissao_de_dinheiro_e_sem_login(world, freeze):
     admin, _ = admin_api('chefe2')
     r = admin.get(URL, params={'date_from': at(3, 0).isoformat(), 'date_to': at(1, 0).isoformat()})
     assert (r.status_code, r.json()['code']) == (400, 'invalid_range')
+
+
+def test_remarcada_antes_de_jogar_nao_preve_parte_do_proprietario(world, freeze):
+    admin, _ = _setup(world, freeze, owned=True)
+    player, rid, _ = _buy(world, freeze)
+    _real_sale(rid)
+    _approved(rid)
+    with tx() as conn:
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (rid,))
+    freeze(at(2, 8, 15))
+    assert player.post(f'/reservations/{rid}/reschedule', json={}).status_code in (200, 201)
+    before = _summary(admin)['items'][0]
+    assert (before['owner_share_cents'], before['commission_forecast_cents']) == (0, 100)
+    assert before['profit_cents'] == 800
+
+
+def test_admin_sem_financeiro_leva_403_e_periodo_e_validado(world, freeze):
+    admin, _ = _setup(world, freeze)
+    query = {'date_from': at(1, 0).isoformat(), 'date_to': at(3, 0).isoformat()}
+    assert _sem_financeiro('admin_sem603', 'admin').get(URL, params=query).status_code == 403
+    mixed = admin.get(URL, params={**query, 'date_to': '2026-12-03T00:00:00'})
+    assert mixed.status_code == 422, mixed.text
+    long = admin.get(URL, params={'date_from': at(1, 0, year=2025).isoformat(), 'date_to': at(3, 0).isoformat()})
+    assert (long.status_code, long.json()['code']) == (422, 'range_too_long'), long.text

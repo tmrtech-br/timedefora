@@ -44,12 +44,12 @@ def _sales(conn, date_from: datetime, date_to: datetime, scope: str) -> list:
                    coalesce(sum(o.owner_cents) filter (where o.status in ('held','eligible','paid')), 0)::bigint cents
             from tree t left join owner_settlements o on o.reservation_id=t.id group by t.root
           ), leaf as (
-            select t.root, bool_or(r.status = any(%(open)s)) pending
+            select t.root, bool_or(r.status = any(%(open)s)) pending, bool_or(r.id=t.root) unmoved
             from tree t join reservations r on r.id=t.id
             where not exists (select 1 from reservations c where c.rescheduled_from=r.id)
             group by t.root
           )
-        select cr.streamer_id, cr.streamer_share_bps, s.net_paid_cents, leaf.pending,
+        select cr.streamer_id, cr.streamer_share_bps, s.net_paid_cents, leaf.pending, leaf.unmoved,
                r.price_cents, r.total_cents, r.coupon_id, r.owner_user_id, r.owner_share_bps,
                c.code coupon_code, st.status commission_status, st.amount_cents commission_amount,
                owner_side.rows owner_rows, owner_side.cents owner_cents,
@@ -69,7 +69,8 @@ def _sales(conn, date_from: datetime, date_to: datetime, scope: str) -> list:
 def _owner_share(sale: dict) -> int:
     if sale['owner_rows']:
         return sale['owner_cents']
-    if not sale['pending'] or not sale['owner_user_id']:
+    # Remarcada antes de jogar não prevê: a reposição é gratuita e sem cupom (recovery.reschedule), base 0.
+    if not sale['pending'] or not sale['unmoved'] or not sale['owner_user_id']:
         return 0
     return commission_cents(settlement_base(sale), sale['owner_share_bps'] or 0,
                             sale['total_cents'], sale['refunded_cents'])

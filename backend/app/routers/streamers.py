@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 import psycopg
 from fastapi import Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from ..core import security, timeutil
 from ..core.db import audit_event, tx
@@ -151,10 +151,12 @@ def create_streamer(body: StreamerIn, p: Principal = Depends(ADMIN)):
 
 
 @router.get('/streamers/sales-summary')
-def streamer_sales_summary(date_from: datetime, date_to: datetime, view: Literal['real', 'test'] = 'real',
+def streamer_sales_summary(date_from: AwareDatetime, date_to: AwareDatetime, view: Literal['real', 'test'] = 'real',
                            p: Principal = Depends(ADMIN)):
     """Card 603: somente leitura. Sem permissão de dinheiro, saem só as contagens."""
     _check_range(date_from, date_to)
+    if date_to - date_from > timedelta(days=366):
+        raise unprocessable('range_too_long', 'Escolha um período de no máximo 366 dias.')
     with tx() as conn:
         out = jsonable(streamer_sales.summary(conn, date_from, date_to, _report_payment_scope('pm', view)))
     return out if money_visible(p) else scrub_money(out)
