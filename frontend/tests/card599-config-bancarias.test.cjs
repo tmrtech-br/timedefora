@@ -42,7 +42,7 @@ test('Card 599: títulos dos cartões Pix, comparação de chaves e resumo no ca
   assert.equal(OWNER_PIX_CARD_TITLE, 'Pix para receber aluguel (proprietário)');
   assert.equal(STREAMER_PIX_CARD_TITLE, 'Pix para receber comissões de cupons (streamer)');
   assert.equal(SAME_PIX_BADGE_LABEL, 'Mesma chave do aluguel');
-  assert.equal(USE_SAME_PIX_BUTTON_LABEL, 'Usar a mesma chave para os dois');
+  assert.equal(USE_SAME_PIX_BUTTON_LABEL, 'Usar a mesma chave Pix para os dois');
 
   assert.equal(comparePixMasked('••••09', '••••09'), 'same');
   assert.equal(comparePixMasked(' ••••AB ', '••••ab'), 'same');
@@ -263,8 +263,33 @@ test('Card 599: payload e erros do fluxo de mesma chave Pix para proprietário',
   assert.equal(classifyOwnerPixError({ code: 'invalid_password', status: 403 }).kind, 'auth');
   assert.equal(classifyOwnerPixError({ code: 'invalid_confirmation', status: 403 }).kind, 'auth');
   assert.equal(classifyOwnerPixError({ code: 'rate_limited', status: 429, data: { retry_after: 120 } }).retryAfter, 120);
+
+  // M1 / B3: termos do proprietário pendentes e 4xx seguros preservam o motivo real do servidor.
+  const ownerTermsErr = classifyOwnerPixError({
+    code: 'owner_terms_outdated',
+    status: 403,
+    message: 'Aceite a versão vigente dos termos do proprietário para continuar.',
+  });
+  assert.equal(ownerTermsErr.kind, 'terms');
+  assert.equal(ownerTermsErr.resync, true);
+  assert.match(ownerTermsErr.text, /termos do proprietário/i);
+
+  const safe403 = classifyOwnerPixError({
+    code: 'csrf_failed',
+    status: 403,
+    detail: 'Sessão expirada. Recarregue a página.',
+  });
+  assert.equal(safe403.kind, 'error');
+  assert.equal(safe403.text, 'Sessão expirada. Recarregue a página.');
+
+  // B2: falha de rede / 5xx marca resync=true e nunca vaza dados sensíveis.
+  const netErr = classifyOwnerPixError({ code: 'network', status: 0 });
+  assert.equal(netErr.resync, true);
   const leaked = classifyOwnerPixError({ status: 500, message: 'sql secret 12345678901' });
+  assert.equal(leaked.resync, true);
   assert.doesNotMatch(leaked.text, /sql|12345678901/i);
+  const leaked400 = classifyOwnerPixError({ status: 400, message: '<b>erro</b> user@example.com 12345678901' });
+  assert.doesNotMatch(leaked400.text, /<b>|user@example\.com|12345678901/i);
 });
 
 test('Card 599: renderização de PayoutSetup para proprietário puro, duplo (diferentes/iguais) e streamer puro', async () => {
@@ -340,7 +365,7 @@ test('Card 599: renderização de PayoutSetup para proprietário puro, duplo (di
   assert.match(ownerOnlyHtml, /Pix para receber aluguel \(proprietário\)/);
   assert.match(ownerOnlyHtml, /Chave: ••••09/);
   assert.doesNotMatch(ownerOnlyHtml, /Pix para receber comissões de cupons \(streamer\)/);
-  assert.doesNotMatch(ownerOnlyHtml, /Usar a mesma chave para os dois/);
+  assert.doesNotMatch(ownerOnlyHtml, /Usar a mesma chave Pix para os dois/);
 
   // 2) Dual com chaves diferentes: vê os dois títulos, ambas mascaradas fechadas, aviso informativo e botão usar a mesma chave.
   const dualDiffHtml = renderPayoutSetup({
@@ -355,7 +380,11 @@ test('Card 599: renderização de PayoutSetup para proprietário puro, duplo (di
   assert.match(dualDiffHtml, /Chave: ••••09/);
   assert.match(dualDiffHtml, /Chave: ••••45 \(CPF\)/);
   assert.doesNotMatch(dualDiffHtml, /Mesma chave do aluguel/);
-  assert.match(dualDiffHtml, /Usar a mesma chave para os dois/);
+  assert.match(dualDiffHtml, /<button type="button" class="btn"><svg data-icon="Link2" aria-hidden="true"><\/svg>Usar a mesma chave Pix para os dois<\/button>/);
+  assert.ok(
+    dualDiffHtml.indexOf('Usar a mesma chave Pix para os dois') < dualDiffHtml.indexOf('Pix para receber aluguel (proprietário)'),
+    'botão "Usar a mesma chave Pix para os dois" deve ficar acima do primeiro cartão Pix',
+  );
   assert.match(dualDiffHtml, /cada recebimento usa o seu próprio destino/i);
 
   // 3) Dual com chaves iguais: cartão streamer fechado mostra "Mesma chave do aluguel" + mascarada; sem Stripe não mostra aviso de destinos diferentes.
@@ -379,7 +408,19 @@ test('Card 599: renderização de PayoutSetup para proprietário puro, duplo (di
   assert.match(streamerOnlyHtml, /Pix para receber comissões de cupons \(streamer\)/);
   assert.match(streamerOnlyHtml, /Chave: ••••st \(E-mail\)/);
   assert.doesNotMatch(streamerOnlyHtml, /Pix para receber aluguel \(proprietário\)/);
-  assert.doesNotMatch(streamerOnlyHtml, /Usar a mesma chave para os dois/);
+  assert.doesNotMatch(streamerOnlyHtml, /Usar a mesma chave Pix para os dois/);
+
+  // 4b) Dual com termos de proprietário pendentes (B3): não oferece o botão de mesma chave e orienta aceitar termos.
+  const dualOwnerTermsPendingHtml = renderPayoutSetup({
+    props: { showPix: true, profile: 'dual', ownerTermsPending: true },
+    me: baseMe,
+    ownerDest: { kind: 'pix', masked: '••••09', updated_at: '2026-12-20T12:00:00Z' },
+    streamerPix: { has_pix: true, pix_masked: '••••45', pix_key_type: 'cpf', updated_at: '2026-12-29T18:31:00Z' },
+    stripe: { enabled: false, status: null },
+  });
+  assert.doesNotMatch(dualOwnerTermsPendingHtml, /Usar a mesma chave Pix para os dois/);
+  assert.match(dualOwnerTermsPendingHtml, /Aceite a versão vigente dos termos do proprietário/);
+  assert.match(dualOwnerTermsPendingHtml, /href="\/proprietario\/termos"/);
 
   // 5) Dados do cadastro no Stripe aberto (via renew/returned ou Stripe aberto): 7 linhas próprias com ícone em cada linha.
   const stripeOpenHtml = renderPayoutSetup({
@@ -463,4 +504,179 @@ test('Card 599: SamePixDialog respeita MFA (bloqueado vs pronto) e fluxo senha/c
   assert.match(readyNoPassHtml, /Código por e-mail/);
   assert.match(readyNoPassHtml, /Enviar código/);
   assert.doesNotMatch(readyNoPassHtml, /Senha atual/);
+});
+
+test('Card 599 (itens 2 e 3): falha parcial, ressincronização nos dois catch (5xx/rede), retry só do aluguel e aviso ao fechar após passo 1', async () => {
+  const bankingConfig = await loadBankingConfig();
+  const streamerPixHelpers = await import('../src/lib/streamerPix.mjs');
+  const stripeOnboarding = await import('../src/lib/stripeOnboarding.mjs');
+  const pixHelpers = loadTs('lib/pix.ts');
+
+  const jsx = (type, props) => ({ type, props });
+  const nodes = (tree, pred) => {
+    if (!tree || typeof tree !== 'object') return [];
+    if (Array.isArray(tree)) return tree.flatMap((n) => nodes(n, pred));
+    return [...(pred(tree) ? [tree] : []), ...nodes(tree.props?.children, pred)];
+  };
+  const textOf = (tree) => {
+    if (tree == null || typeof tree === 'boolean') return '';
+    if (typeof tree === 'string' || typeof tree === 'number') return String(tree);
+    if (Array.isArray(tree)) return tree.map(textOf).join('');
+    return typeof tree === 'object' ? textOf(tree.props?.children) : '';
+  };
+
+  function createHarness({ hasPassword = true, putHandler }) {
+    const hooks = [];
+    let hookIdx = 0;
+    const resetHooks = () => { hookIdx = 0; };
+    const fakeReact = {
+      useEffect() {},
+      useRef: (v) => {
+        const i = hookIdx++;
+        if (!(i in hooks)) hooks[i] = { current: v };
+        return hooks[i];
+      },
+      useState: (init) => {
+        const i = hookIdx++;
+        if (!(i in hooks)) hooks[i] = typeof init === 'function' ? init() : init;
+        const idx = i;
+        return [hooks[idx], (next) => { hooks[idx] = typeof next === 'function' ? next(hooks[idx]) : next; }];
+      },
+    };
+
+    const calls = { put: [], reloadOwner: 0, reloadStreamer: 0, streamerSaved: [], toasts: [], closed: 0 };
+    const mocks = {
+      react: fakeReact,
+      'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+      'lucide-react': new Proxy({}, { get: () => () => null }),
+      'next/link': { __esModule: true, default: 'Link' },
+      '@/components/busy/Busy': { BusyButton: 'BusyButton' },
+      '@/components/busy/useActing': { useActing: () => ({ isActing: () => false, act: async (_k, fn) => fn() }) },
+      '@/components/mfa/MfaDialog': { __esModule: true, default: 'MfaDialog' },
+      '@/components/PayoutSetup.module.css': { __esModule: true, default: {} },
+      '@/components/Toaster': { toast: (kind, text) => calls.toasts.push({ kind, text }) },
+      '@/components/ui': { Alert: 'Alert', Field: 'Field', ModalShell: 'ModalShell' },
+      '@/lib/api': {
+        ApiError: Error,
+        post: async () => ({}),
+        put: async (url, body) => {
+          calls.put.push({ url, body });
+          return putHandler(url, body);
+        },
+      },
+      '@/lib/auth': { useAuth: () => ({ me: { has_password: hasPassword, mfa_enabled: true, mfa_verified: true }, refresh: async () => {} }) },
+      '@/lib/pix': pixHelpers,
+      '@/lib/bankingConfig.mjs': bankingConfig,
+      '@/lib/streamerPix.mjs': streamerPixHelpers,
+      '@/lib/stripeOnboarding.mjs': stripeOnboarding,
+      '@/lib/useStreamerAccess': { notifyStreamerAccessChanged() {} },
+    };
+
+    const Dialog = loadTs('components/SamePixDialog.tsx', mocks).default;
+    const render = (extraProps = {}) => {
+      resetHooks();
+      return Dialog({
+        mfaState: 'ready',
+        onClose: () => { calls.closed += 1; },
+        onOwnerSaved: () => { calls.reloadOwner += 1; },
+        onStreamerSaved: (next) => { calls.streamerSaved.push(next); },
+        onReloadStreamer: () => { calls.reloadStreamer += 1; },
+        ...extraProps,
+      });
+    };
+    return { render, calls };
+  }
+
+  // Cenário 1 (M1 + B2 + B3): streamer salva, proprietário recusa com owner_terms_outdated;
+  // mostra motivo real + link de termos + ressincroniza ambos; retry executa só o proprietário.
+  let ownerShouldFail = true;
+  const h1 = createHarness({
+    hasPassword: true,
+    putHandler: async (url) => {
+      if (url === '/streamer/pix') {
+        return { has_pix: true, pix_masked: '••••om', pix_key_type: 'email', updated_at: '2026-12-30T05:00:00Z' };
+      }
+      if (url === '/owner/payout-destination' && ownerShouldFail) {
+        const err = new Error('Aceite a versão vigente dos termos do proprietário.');
+        err.status = 403;
+        err.code = 'owner_terms_outdated';
+        throw err;
+      }
+      return { kind: 'pix', masked: '••••om', updated_at: '2026-12-30T05:00:00Z' };
+    },
+  });
+
+  let tree = h1.render();
+  nodes(tree, (n) => n.type === 'select')[0].props.onChange({ target: { value: 'email' } });
+  tree = h1.render();
+  nodes(tree, (n) => n.type === 'input' && n.props?.name === 'same_pix_key')[0].props.onChange({ target: { value: 'maria@exemplo.com' } });
+  nodes(tree, (n) => n.type === 'input' && n.props?.name === 'same_pix_current_password')[0].props.onChange({ target: { value: 'Senha123' } });
+  tree = h1.render();
+
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  nodes(tree, (n) => n.type === 'form')[0].props.onSubmit({ preventDefault() {}, stopPropagation() {} });
+  await flush();
+  assert.deepEqual(h1.calls.put.map((c) => c.url), ['/streamer/pix', '/owner/payout-destination']);
+  assert.equal(h1.calls.reloadOwner, 1, 'deve ressincronizar proprietário após recusa');
+  assert.equal(h1.calls.reloadStreamer, 1, 'deve ressincronizar streamer após recusa');
+
+  tree = h1.render();
+  const alertText = textOf(nodes(tree, (n) => n.type === 'Alert' && n.props?.kind === 'warn')[0]);
+  assert.match(alertText, /Salvo em Pix de cupons \(streamer\)/);
+  assert.match(alertText, /Não foi salvo em Pix do aluguel \(proprietário\)/);
+  assert.match(alertText, /versão vigente dos termos do proprietário/);
+  const termsLink = nodes(tree, (n) => n.type === 'Link' && n.props?.href === '/proprietario/termos');
+  assert.equal(termsLink.length, 1, 'deve oferecer link para aceitar termos do proprietário');
+  assert.equal(nodes(tree, (n) => n.type === 'input' && n.props?.name === 'same_pix_key')[0].props.disabled, true);
+  assert.match(textOf(nodes(tree, (n) => n.type === 'BusyButton' && n.props?.type === 'submit')[0]), /Tentar novamente no aluguel/);
+
+  // Nova tentativa após aceitar termos: chama APENAS /owner/payout-destination!
+  ownerShouldFail = false;
+  nodes(tree, (n) => n.type === 'form')[0].props.onSubmit({ preventDefault() {}, stopPropagation() {} });
+  await flush();
+  assert.deepEqual(h1.calls.put.map((c) => c.url), ['/streamer/pix', '/owner/payout-destination', '/owner/payout-destination']);
+  assert.equal(h1.calls.closed, 1);
+
+  // Cenário 2 (B2): falha 500/rede no passo 1 (streamer) ressincroniza os dois cartões e não chama proprietário.
+  const h2 = createHarness({
+    hasPassword: true,
+    putHandler: async () => {
+      const err = new Error('network');
+      err.status = 502;
+      throw err;
+    },
+  });
+  tree = h2.render();
+  nodes(tree, (n) => n.type === 'select')[0].props.onChange({ target: { value: 'email' } });
+  tree = h2.render();
+  nodes(tree, (n) => n.type === 'input' && n.props?.name === 'same_pix_key')[0].props.onChange({ target: { value: 'maria@exemplo.com' } });
+  nodes(tree, (n) => n.type === 'input' && n.props?.name === 'same_pix_current_password')[0].props.onChange({ target: { value: 'Senha123' } });
+  tree = h2.render();
+  nodes(tree, (n) => n.type === 'form')[0].props.onSubmit({ preventDefault() {}, stopPropagation() {} });
+  await flush();
+  assert.deepEqual(h2.calls.put.map((c) => c.url), ['/streamer/pix']);
+  assert.equal(h2.calls.reloadOwner, 1);
+  assert.equal(h2.calls.reloadStreamer, 1);
+
+  // Cenário 3 (Parecer A B2): conta sem senha fecha após passo 1/2 -> avisa claramente que só cupons mudou e ressincroniza.
+  const h3 = createHarness({
+    hasPassword: false,
+    putHandler: async () => ({ has_pix: true, pix_masked: '••••om', pix_key_type: 'email', updated_at: '2026-12-30T05:00:00Z' }),
+  });
+  tree = h3.render();
+  nodes(tree, (n) => n.type === 'select')[0].props.onChange({ target: { value: 'email' } });
+  tree = h3.render();
+  nodes(tree, (n) => n.type === 'input' && n.props?.name === 'same_pix_key')[0].props.onChange({ target: { value: 'maria@exemplo.com' } });
+  nodes(tree, (n) => n.type === 'input' && n.props?.name === 'same_pix_confirmation_code')[0].props.onChange({ target: { value: '12345678' } });
+  tree = h3.render();
+  nodes(tree, (n) => n.type === 'form')[0].props.onSubmit({ preventDefault() {}, stopPropagation() {} });
+  await flush();
+  assert.deepEqual(h3.calls.put.map((c) => c.url), ['/streamer/pix']);
+  tree = h3.render();
+  const cancelBtn = nodes(tree, (n) => n.type === 'button' && textOf(n) === 'Cancelar')[0];
+  cancelBtn.props.onClick();
+  assert.ok(h3.calls.toasts.some((t) => t.kind === 'warn' && /Apenas a chave Pix de cupons.*não foi alterada/i.test(t.text)));
+  assert.equal(h3.calls.reloadOwner, 1);
+  assert.equal(h3.calls.reloadStreamer, 1);
 });

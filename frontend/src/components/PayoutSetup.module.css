@@ -107,32 +107,6 @@
   overflow-wrap: anywhere;
 }
 
-.sameKeyBar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 14px;
-  padding: 12px 16px;
-  border: 1px dashed var(--line2);
-  border-radius: var(--radius);
-  background: var(--panel2);
-}
-
-.sameKeyHint {
-  margin: 0;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.sameKeyBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 44px;
-}
-
 .titleRow :global(.pill) {
   flex: none;
 }
@@ -380,8 +354,7 @@
   }
 
   .actions > button,
-  .actions > a,
-  .sameKeyBtn {
+  .actions > a {
     width: 100%;
     justify-content: center;
   }

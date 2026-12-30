@@ -67,7 +67,7 @@ test('Card 599: proprietário puro vê só cartão de aluguel com chave mascarad
   await expect(ownerBtn).toContainText('Chave: ••••09');
 
   await expect(page.getByRole('button', { name: /^Pix para receber comissões de cupons/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Usar a mesma chave para os dois' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Usar a mesma chave Pix para os dois' })).toHaveCount(0);
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await maybeShot(page, 'proprietario-puro-1280.png');
@@ -156,7 +156,7 @@ test('Card 599: dual (chaves diferentes, aviso informativo, mesma chave respeita
   const ownerBtn = page.getByRole('button', { name: /^Pix para receber aluguel \(proprietário\)/ });
   const streamerBtn = page.getByRole('button', { name: /^Pix para receber comissões de cupons \(streamer\)/ });
   const stripeBtn = page.getByRole('button', { name: /^Conta Stripe de teste/ });
-  const sameBtn = page.getByRole('button', { name: 'Usar a mesma chave para os dois' });
+  const sameBtn = page.getByRole('button', { name: 'Usar a mesma chave Pix para os dois' });
 
   await expect(ownerBtn).toContainText('Chave: ••••09');
   await expect(streamerBtn).toContainText('Chave: ••••45 (CPF)');
@@ -164,6 +164,8 @@ test('Card 599: dual (chaves diferentes, aviso informativo, mesma chave respeita
   await expect(page.getByText(/Você usa destinos diferentes: Pix do aluguel \(••••09\), Pix de cupons \(••••45\)/)).toBeVisible();
   await expect(page.getByText(/cada recebimento usa o seu próprio destino/i)).toBeVisible();
   await expect(sameBtn).toBeVisible();
+  const [sameBox, ownerBox] = [(await sameBtn.boundingBox())!, (await ownerBtn.boundingBox())!];
+  expect(sameBox.y + sameBox.height).toBeLessThanOrEqual(ownerBox.y + 1);
 
   for (const [width, height] of [[1440, 900], [1280, 900], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
@@ -217,9 +219,9 @@ test('Card 599: dual (chaves diferentes, aviso informativo, mesma chave respeita
   await page.setViewportSize({ width: 1280, height: 900 });
   await stripeBtn.click();
 
-  // 3) Botão "Usar a mesma chave para os dois" -> abre modal, preenche e salva nos dois cadastros.
+  // 3) Botão "Usar a mesma chave Pix para os dois" -> abre modal, preenche e salva nos dois cadastros.
   await sameBtn.click();
-  const dialog = page.getByRole('dialog', { name: 'Usar a mesma chave para os dois' });
+  const dialog = page.getByRole('dialog', { name: 'Usar a mesma chave Pix para os dois' });
   await expect(dialog).toBeVisible();
   await maybeShot(page, 'same-pix-modal-1280.png');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -293,8 +295,8 @@ test('Card 599: "Usar a mesma chave para os dois" respeita MFA não confirmado',
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/proprietario#recebimento');
-  await page.getByRole('button', { name: 'Usar a mesma chave para os dois' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Usar a mesma chave para os dois' });
+  await page.getByRole('button', { name: 'Usar a mesma chave Pix para os dois' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Usar a mesma chave Pix para os dois' });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Confirmar segundo fator' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Salvar nos dois cadastros' })).toHaveCount(0);

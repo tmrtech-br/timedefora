@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import RequireAuth from '@/components/RequireAuth';
+import { useProgramTerms } from '@/components/owner/OwnerEnrollment';
 import { PayoutSetup } from '@/components/StripeOnboarding';
 import { PageHeader, Skeleton } from '@/components/ui';
 import { isStaff, useAuth } from '@/lib/auth';
@@ -16,6 +17,10 @@ function Recebimentos() {
   const shouldProbeStreamer = Boolean(me && !isStaff(me) && me.email_verified && me.is_streamer !== false);
   const streamer = useStreamerAccess(shouldProbeStreamer);
   const isStreamer = typeof me?.is_streamer === 'boolean' ? me.is_streamer : Boolean(streamer.linked);
+  const ownerTerms = useProgramTerms(isOwner && isStreamer);
+  const ownerTermsPending = Boolean(
+    ownerTerms.data?.is_owner && !ownerTerms.data?.accepted_at,
+  );
   const resolved = resolvePortalProfile({
     roles: me?.roles,
     isStreamer,
@@ -44,6 +49,7 @@ function Recebimentos() {
       <PayoutSetup
         showPix={isOwner}
         profile={profile}
+        ownerTermsPending={ownerTermsPending}
         streamerPix={streamerPix}
         streamerTermsPending={streamerTermsPending}
         streamerArchived={streamerArchived}

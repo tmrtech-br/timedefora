@@ -26,20 +26,33 @@ import { notifyStreamerAccessChanged } from '@/lib/useStreamerAccess';
 
 type SamePixDialogProps = {
   mfaState: 'ready' | 'needs_setup' | 'needs_verify';
+  ownerTermsPending?: boolean;
   onClose: () => void;
   onOwnerSaved: () => Promise<unknown> | void;
   onStreamerSaved: (next: StreamerPixResponse) => void;
+  onReloadStreamer?: () => Promise<unknown> | void;
+};
+
+type FormErrorState = {
+  kind: string;
+  ownerKind?: string;
+  text: string;
 };
 
 /**
  * Card 599: define a mesma chave Pix para aluguel (proprietário) e comissões de cupons (streamer),
  * respeitando MFA e senha (ou códigos por e-mail em 2 passos para contas sem senha).
+ *
+ * Em qualquer falha de rede/5xx ou recusa parcial, ressincroniza os dois cartões e informa
+ * exatamente o que foi salvo e o motivo real do servidor, permitindo repetir apenas o lado que falhou.
  */
 export default function SamePixDialog({
   mfaState,
+  ownerTermsPending = false,
   onClose,
   onOwnerSaved,
   onStreamerSaved,
+  onReloadStreamer,
 }: SamePixDialogProps) {
   const { me, refresh } = useAuth();
   const { isActing, act } = useActing();
@@ -49,7 +62,7 @@ export default function SamePixDialog({
   const [confirmationCode, setConfirmationCode] = useState('');
   const [streamerSaved, setStreamerSaved] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<{ kind: string; text: string } | null>(null);
+  const [formError, setFormError] = useState<FormErrorState | null>(null);
   const [codeMessage, setCodeMessage] = useState<string | null>(null);
   const [mfaDialogOpen, setMfaDialogOpen] = useState(false);
   const [cooldownUntil, setCooldownUntil] = useState(0);
@@ -86,8 +99,21 @@ export default function SamePixDialog({
     setCodeMessage(null);
   }
 
+  function resyncBothCards() {
+    void onOwnerSaved();
+    void onReloadStreamer?.();
+  }
+
   function handleClose() {
     if (working) return;
+    if (streamerSaved) {
+      toast(
+        'warn',
+        'Apenas a chave Pix de cupons (streamer) foi salva. A chave Pix do aluguel (proprietário) não foi alterada.',
+        'same-pix-partial-close',
+      );
+      resyncBothCards();
+    }
     clearSensitiveInputs();
     setFormError(null);
     setStreamerSaved(false);
@@ -95,7 +121,7 @@ export default function SamePixDialog({
   }
 
   async function handleSendCode() {
-    if (working || cooldown > 0) return;
+    if (working || cooldown > 0 || ownerTermsPending) return;
     setFormError(null);
     setCodeMessage(null);
     const endpoint = streamerSaved ? '/owner/payout-destination/confirmation' : '/streamer/pix/confirmation';
@@ -111,8 +137,15 @@ export default function SamePixDialog({
       } catch (err) {
         const classified = streamerSaved ? classifyOwnerPixError(err) : classifyStreamerPixError(err);
         if (classified.retryAfter) startCooldown(classified.retryAfter);
-        setFormError({ kind: classified.kind, text: classified.text });
+        setFormError({
+          kind: classified.kind,
+          ownerKind: streamerSaved ? classified.kind : undefined,
+          text: classified.text,
+        });
         if (classified.kind === 'mfa' || classified.kind === 'password_required') void refresh();
+        if (classified.kind === 'error' || classified.kind === 'terms' || classified.kind === 'unlinked') {
+          resyncBothCards();
+        }
       }
     });
   }
@@ -120,7 +153,7 @@ export default function SamePixDialog({
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     event.stopPropagation();
-    if (working) return;
+    if (working || ownerTermsPending) return;
 
     const validation = pixError(pixType, pixKey);
     if (validation) {
@@ -142,7 +175,7 @@ export default function SamePixDialog({
     setFormError(null);
 
     await act('same-pix-save', async () => {
-      // Passo 1: salva primeiro no streamer (valida MFA, cooldown, termos e senha/código).
+      // Passo 1: salva primeiro no streamer (concentra MFA, carência de MFA, termos do streamer e vínculo).
       if (!streamerSaved) {
         try {
           const savedStreamer = await put<StreamerPixResponse>(
@@ -175,12 +208,19 @@ export default function SamePixDialog({
             setConfirmationCode('');
           }
           if (classified.kind === 'mfa' || classified.kind === 'password_required') void refresh();
+          if (classified.kind === 'terms' || classified.kind === 'unlinked') {
+            notifyStreamerAccessChanged();
+            resyncBothCards();
+          } else if (classified.kind === 'error') {
+            // B2: falha de rede ou 5xx pode ter gravado no servidor; ressincroniza ambos os cartões.
+            resyncBothCards();
+          }
           setFormError({ kind: classified.kind, text: classified.text });
           return;
         }
       }
 
-      // Passo 2: salva a mesma chave no proprietário (aluguel).
+      // Passo 2: salva a mesma chave no proprietário (aluguel). Em nova tentativa, executa só este lado.
       try {
         await put(
           '/owner/payout-destination',
@@ -192,7 +232,7 @@ export default function SamePixDialog({
             confirmationCode,
           }),
         );
-        await onOwnerSaved();
+        await Promise.all([Promise.resolve(onOwnerSaved()), Promise.resolve(onReloadStreamer?.())]);
         clearSensitiveInputs();
         setFormError(null);
         setStreamerSaved(false);
@@ -206,9 +246,12 @@ export default function SamePixDialog({
           setConfirmationCode('');
         }
         if (classified.kind === 'password_required') void refresh();
+        // M1 / B2: ressincroniza os dois cartões para refletir o estado real no servidor.
+        resyncBothCards();
         setFormError({
           kind: 'partial',
-          text: `A chave Pix de cupons (streamer) foi salva, mas não foi possível concluir no aluguel (proprietário): ${classified.text}`,
+          ownerKind: classified.kind,
+          text: `Salvo em Pix de cupons (streamer). Não foi salvo em Pix do aluguel (proprietário): ${classified.text}`,
         });
       }
     });
@@ -228,10 +271,25 @@ export default function SamePixDialog({
       describedBy="same-pix-descricao"
       onClose={handleClose}
     >
-      {mfaState !== 'ready' ? (
+      {ownerTermsPending ? (
         <div className="stack">
           <p id="same-pix-descricao" className="small muted" style={{ margin: 0 }}>
-            Para aplicar a mesma chave nos dois cadastros, a autenticação em dois fatores precisa estar ativa e confirmada nesta sessão.
+            Os termos vigentes do proprietário ainda não foram aceitos. Para evitar salvar apenas um dos cadastros, aceite os termos antes de aplicar a mesma chave nos dois.
+          </p>
+          <Alert inline kind="warn">
+            <span>
+              Aceite a versão vigente dos termos do proprietário para alterar a chave Pix do aluguel e aplicar a mesma chave nos dois cadastros.{' '}
+              <Link className="link-purple" href="/proprietario/termos">Ler e aceitar termos</Link>
+            </span>
+          </Alert>
+          <div className={`${styles.actions} ${styles.actionsEnd}`}>
+            <button type="button" className="btn" onClick={handleClose}>Fechar</button>
+          </div>
+        </div>
+      ) : mfaState !== 'ready' ? (
+        <div className="stack">
+          <p id="same-pix-descricao" className="small muted" style={{ margin: 0 }}>
+            A alteração da chave Pix de cupons (streamer) exige autenticação em dois fatores ativa e confirmada nesta sessão.
           </p>
           <Alert inline kind="warn">
             {mfaState === 'needs_setup'
@@ -261,11 +319,11 @@ export default function SamePixDialog({
             Informe a chave Pix que deseja usar tanto para o aluguel (proprietário) quanto para as comissões de cupons (streamer). Por segurança, chaves já salvas não são exibidas.
           </p>
 
-          {streamerSaved && (
+          {streamerSaved && !formError && (
             <Alert inline kind="ok">
               {showPassword
-                ? 'Chave Pix de cupons (streamer) salva. Tente novamente para concluir no aluguel (proprietário).'
-                : 'Passo 1 concluído: chave salva em cupons (streamer). Agora envie e informe o código por e-mail para concluir no aluguel (proprietário).'}
+                ? 'Salvo em Pix de cupons (streamer). Tente novamente para concluir apenas no aluguel (proprietário).'
+                : 'Passo 1 concluído: salvo em Pix de cupons (streamer). Agora envie e informe o código por e-mail para concluir no aluguel (proprietário).'}
             </Alert>
           )}
 
@@ -276,6 +334,7 @@ export default function SamePixDialog({
                 formError.kind === 'mfa'
                 || formError.kind === 'mfa_cooldown'
                 || formError.kind === 'password_required'
+                || formError.kind === 'terms'
                 || formError.kind === 'partial'
                   ? 'warn'
                   : 'error'
@@ -289,6 +348,24 @@ export default function SamePixDialog({
                     <button type="button" className={styles.inlineAction} onClick={() => setMfaDialogOpen(true)}>
                       Confirmar segundo fator
                     </button>
+                  </>
+                )}
+                {formError.kind === 'terms' && (
+                  <>
+                    {' '}
+                    <Link className="link-purple" href="/streamer">Ler e aceitar os termos</Link>
+                  </>
+                )}
+                {formError.ownerKind === 'terms' && (
+                  <>
+                    {' '}
+                    <Link className="link-purple" href="/proprietario/termos">Ler e aceitar termos do proprietário</Link>
+                  </>
+                )}
+                {(formError.kind === 'email' || formError.ownerKind === 'email') && (
+                  <>
+                    {' '}
+                    <Link className="link-purple" href="/verificar-email">Verificar e-mail</Link>
                   </>
                 )}
               </span>
@@ -397,7 +474,7 @@ export default function SamePixDialog({
               disabled={working}
             >
               {showPassword
-                ? (streamerSaved ? 'Concluir no aluguel' : 'Salvar nos dois cadastros')
+                ? (streamerSaved ? 'Tentar novamente no aluguel' : 'Salvar nos dois cadastros')
                 : (streamerSaved ? 'Concluir no aluguel (2/2)' : 'Confirmar cupons (1/2)')}
             </BusyButton>
           </div>

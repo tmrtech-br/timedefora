@@ -33,6 +33,7 @@ import {
   formatClosedStreamerPixSummary,
   OWNER_PIX_CARD_TITLE,
   STREAMER_PIX_CARD_TITLE,
+  STRIPE_STATUS_LABEL,
   type StripeBankSummary,
   type StripeDetailIconId,
   USE_SAME_PIX_BUTTON_LABEL,
@@ -61,9 +62,9 @@ export type StripeView = { enabled: boolean; status: 'pending' | 'restricted' | 
 type Destination = { kind: 'pix' | 'bank'; masked: string; updated_at: string };
 
 const STRIPE_PILL: Record<'pending' | 'restricted' | 'active', { tone: string; label: string }> = {
-  pending: { tone: 'amber', label: 'Pendente' },
-  restricted: { tone: 'amber', label: 'Restrita' },
-  active: { tone: 'green', label: 'Ativa' },
+  pending: { tone: 'amber', label: STRIPE_STATUS_LABEL.pending },
+  restricted: { tone: 'amber', label: STRIPE_STATUS_LABEL.restricted },
+  active: { tone: 'green', label: STRIPE_STATUS_LABEL.active },
 };
 
 /**
@@ -492,6 +493,7 @@ type PayoutSetupProps = {
   returned?: boolean;
   renew?: boolean;
   profile?: 'owner' | 'streamer' | 'dual';
+  ownerTermsPending?: boolean;
   streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null } | null;
   streamerTermsPending?: boolean;
   streamerArchived?: boolean;
@@ -506,6 +508,7 @@ export function PayoutSetup({
   returned = false,
   renew = false,
   profile,
+  ownerTermsPending = false,
   streamerPix = null,
   streamerTermsPending = false,
   streamerArchived = false,
@@ -743,9 +746,10 @@ export function PayoutSetup({
     stripeStatus,
     stripeBank,
   });
-  const canUseSamePix = Boolean(
+  const canShowSamePixSection = Boolean(
     showPix && isDual && !readOnly && !pixError && streamerPixState?.status === 'ready',
   );
+  const canUseSamePix = canShowSamePixSection && !ownerTermsPending;
 
   return (
     <div className={styles.layout}>
@@ -778,6 +782,24 @@ export function PayoutSetup({
       )}
       {stripeEnabled && showPix && <p>Para publicar, mantenha uma chave Pix válida. Quando a exigência Stripe estiver ativa, conclua também o cadastro Stripe; contas restritas impedem novas reservas.</p>}
       {stripeEnabled && isStreamerOnly && <p>Mantenha sua chave Pix em dia e conclua o cadastro Stripe quando disponível para receber seus repasses de cupons sem retenção.</p>}
+
+      {canShowSamePixSection && ownerTermsPending && (
+        <Alert inline kind="warn">
+          <span>
+            Aceite a versão vigente dos termos do proprietário para usar a mesma chave Pix no aluguel e nas comissões de cupons.{' '}
+            <Link className="link-purple" href="/proprietario/termos">Ler e aceitar termos</Link>
+          </span>
+        </Alert>
+      )}
+
+      {canUseSamePix && (
+        <div className={styles.actions}>
+          <button type="button" className="btn" onClick={() => setSamePixOpen(true)}>
+            <Link2 size={16} aria-hidden="true" />
+            {USE_SAME_PIX_BUTTON_LABEL}
+          </button>
+        </div>
+      )}
 
 
       {(hasPixCard || stripeCard) && (
@@ -901,20 +923,6 @@ export function PayoutSetup({
             </AccordionCard>
           )}
 
-          {canUseSamePix && (
-            <div className={styles.sameKeyBar}>
-              <p className={styles.sameKeyHint}>
-                {samePixKeys
-                  ? 'Aluguel e comissões de cupons estão usando a mesma chave Pix.'
-                  : 'Quer receber aluguel e comissões de cupons na mesma chave Pix?'}
-              </p>
-              <button type="button" className={`btn ${styles.sameKeyBtn}`} onClick={() => setSamePixOpen(true)}>
-                <Link2 size={16} aria-hidden="true" />
-                {USE_SAME_PIX_BUTTON_LABEL}
-              </button>
-            </div>
-          )}
-
           {stripeError && (
             <AccordionCard id="stripe" mark={stripeStepNumber} done={false} open={openCard === 'stripe'} onToggle={() => toggleCard('stripe')}
               title={showPix ? 'Cadastro adicional de recebimento' : 'Conta Stripe de teste'} pill={{ tone: 'red', label: 'Indisponível' }}>
@@ -966,9 +974,11 @@ export function PayoutSetup({
       {canUseSamePix && samePixOpen && streamerPixState && (
         <SamePixDialog
           mfaState={streamerPixState.mfaState}
+          ownerTermsPending={ownerTermsPending}
           onClose={() => setSamePixOpen(false)}
           onOwnerSaved={destinationApi.reload}
           onStreamerSaved={handleStreamerPixUpdated}
+          onReloadStreamer={streamerPixApi.reload}
         />
       )}
     </div>

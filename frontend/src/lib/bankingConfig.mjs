@@ -6,9 +6,9 @@
 export const OWNER_PIX_CARD_TITLE = 'Pix para receber aluguel (proprietário)';
 export const STREAMER_PIX_CARD_TITLE = 'Pix para receber comissões de cupons (streamer)';
 export const SAME_PIX_BADGE_LABEL = 'Mesma chave do aluguel';
-export const USE_SAME_PIX_BUTTON_LABEL = 'Usar a mesma chave para os dois';
+export const USE_SAME_PIX_BUTTON_LABEL = 'Usar a mesma chave Pix para os dois';
 
-const STRIPE_STATUS_LABEL = {
+export const STRIPE_STATUS_LABEL = {
   pending: 'Pendente',
   restricted: 'Restrita',
   active: 'Ativa',
@@ -184,6 +184,22 @@ export function buildOwnerPixPayload({
 }
 
 /**
+ * Keeps a short plain server reason only when it carries no HTML, secrets, emails or long digit sequences.
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+function safeServerMessage(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 200) return null;
+  if (/<\/?[a-z][\s\S]*>/i.test(trimmed)) return null;
+  if (/\b(?:sql|traceback|secret|token|password_hash|destination_enc)\b/i.test(trimmed)) return null;
+  if (/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(trimmed)) return null;
+  if (/\d{11,}/.test(trimmed)) return null;
+  return trimmed;
+}
+
+/**
  * Extracts retry_after seconds when present on a 429 error.
  * @param {unknown} err
  * @returns {number | null}
@@ -200,15 +216,26 @@ function extractRetryAfter(err) {
 
 /**
  * Maps errors from PUT /owner/payout-destination and POST /owner/payout-destination/confirmation
- * to safe PT-BR messages without leaking sensitive data.
+ * to safe PT-BR messages without leaking sensitive data, preserving safe 4xx reasons from the server.
  * @param {unknown} err
- * @returns {{ kind: 'auth' | 'validation' | 'rate_limit' | 'password_required' | 'error', text: string, retryAfter?: number }}
+ * @returns {{ kind: 'auth' | 'terms' | 'email' | 'validation' | 'rate_limit' | 'password_required' | 'error', text: string, retryAfter?: number, resync?: boolean }}
  */
 export function classifyOwnerPixError(err) {
   const obj = err && typeof err === 'object' ? /** @type {Record<string, unknown>} */ (err) : {};
   const code = typeof obj.code === 'string' ? obj.code : '';
   const status = typeof obj.status === 'number' ? obj.status : -1;
 
+  if (code === 'owner_terms_outdated' || code === 'owner_terms_required' || code === 'terms_required') {
+    const reason = safeServerMessage(obj.message) ?? safeServerMessage(obj.detail);
+    return {
+      kind: 'terms',
+      text: reason ?? 'Aceite a versão vigente dos termos do proprietário para alterar a chave Pix do aluguel.',
+      resync: true,
+    };
+  }
+  if (code === 'email_not_verified') {
+    return { kind: 'email', text: 'Confirme seu e-mail antes de alterar a chave Pix do aluguel.' };
+  }
   if (code === 'invalid_password') {
     return { kind: 'auth', text: 'Senha atual incorreta.' };
   }
@@ -226,7 +253,19 @@ export function classifyOwnerPixError(err) {
     return { kind: 'rate_limit', retryAfter, text: 'Limite de tentativas atingido. Aguarde 15 minutos antes de tentar novamente.' };
   }
   if (code === 'network' || status === 0) {
-    return { kind: 'error', text: 'Sem conexão com o servidor. Verifique sua internet e tente novamente.' };
+    return {
+      kind: 'error',
+      text: 'Sem conexão com o servidor. Verifique sua internet e atualize para conferir se a alteração foi gravada.',
+      resync: true,
+    };
   }
-  return { kind: 'error', text: 'Não foi possível salvar a chave Pix do aluguel agora. Tente novamente.' };
+  if (status >= 400 && status < 500) {
+    const reason = safeServerMessage(obj.message) ?? safeServerMessage(obj.detail);
+    if (reason) return { kind: 'error', text: reason };
+  }
+  return {
+    kind: 'error',
+    text: 'Não foi possível salvar a chave Pix do aluguel agora. Tente novamente.',
+    resync: true,
+  };
 }

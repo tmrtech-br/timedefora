@@ -18,6 +18,7 @@ export declare const OWNER_PIX_CARD_TITLE: string;
 export declare const STREAMER_PIX_CARD_TITLE: string;
 export declare const SAME_PIX_BADGE_LABEL: string;
 export declare const USE_SAME_PIX_BUTTON_LABEL: string;
+export declare const STRIPE_STATUS_LABEL: Record<'pending' | 'restricted' | 'active', string>;
 
 export declare function comparePixMasked(
   ownerMasked: string | null | undefined,
@@ -68,7 +69,8 @@ export declare function buildOwnerPixPayload(input: {
   | { kind: 'pix'; pix_key_type: string; pix_key: string; confirmation_code: string };
 
 export declare function classifyOwnerPixError(err: unknown): {
-  kind: 'auth' | 'validation' | 'rate_limit' | 'password_required' | 'error';
+  kind: 'auth' | 'terms' | 'email' | 'validation' | 'rate_limit' | 'password_required' | 'error';
   text: string;
   retryAfter?: number;
+  resync?: boolean;
 };

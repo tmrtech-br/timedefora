@@ -34,12 +34,14 @@ const ReadOnlyNotice = () => <Alert inline kind="info">Visualização: somente o
 /** Portal do proprietário (e perfil duplo proprietário + streamer): um menu por assunto. */
 export default function OwnerInventory({
   readOnly = false,
+  ownerTermsPending = false,
   isStreamer = false,
   streamerAccess = null,
   streamerError = null,
   onRetryStreamer,
 }: {
   readOnly?: boolean;
+  ownerTermsPending?: boolean;
   isStreamer?: boolean;
   streamerAccess?: LinkedStreamerAccess | null;
   streamerError?: { message: string; code?: string } | null;
@@ -179,6 +181,7 @@ export default function OwnerInventory({
         <Payments
           readOnly={readOnly}
           profile={isDual ? 'dual' : 'owner'}
+          ownerTermsPending={ownerTermsPending}
           streamerPix={streamerPix}
           streamerTermsPending={streamerTermsPending}
           streamerArchived={streamerArchived}
@@ -204,6 +207,7 @@ export default function OwnerInventory({
 function Payments({
   readOnly = false,
   profile = 'owner',
+  ownerTermsPending = false,
   streamerPix = null,
   streamerTermsPending = false,
   streamerArchived = false,
@@ -212,6 +216,7 @@ function Payments({
 }: {
   readOnly?: boolean;
   profile?: 'owner' | 'dual';
+  ownerTermsPending?: boolean;
   streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null } | null;
   streamerTermsPending?: boolean;
   streamerArchived?: boolean;
@@ -220,7 +225,7 @@ function Payments({
 } = {}) {
   return (
     <section id="recebimento">
-      <PayoutSetup showPix readOnly={readOnly} profile={profile} streamerPix={streamerPix} streamerTermsPending={streamerTermsPending} streamerArchived={streamerArchived} onGoSupport={onGoSupport} onGoSummary={onGoSummary} />
+      <PayoutSetup showPix readOnly={readOnly} profile={profile} ownerTermsPending={ownerTermsPending} streamerPix={streamerPix} streamerTermsPending={streamerTermsPending} streamerArchived={streamerArchived} onGoSupport={onGoSupport} onGoSummary={onGoSummary} />
     </section>
   );
 }
