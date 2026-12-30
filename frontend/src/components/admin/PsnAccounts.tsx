@@ -10,6 +10,7 @@ import {
 import { Alert, Field, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { api, ApiError, patch, post } from '@/lib/api';
+import { withUnlinkHint } from '@/lib/psnRemoval';
 import { useApi } from '@/lib/hooks';
 import { DataTable, NewRecord, useAction, useConfirm, useDelete } from './common';
 import { useAuth } from '@/lib/auth';
@@ -373,7 +374,7 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
               : !a.agent_action && <button className="btn sm" onClick={() => { setActionAccountId(a.id); void accounts.reload(); }}>Ações</button>}
             <button className="btn sm danger" disabled={busy || Boolean(a.agent_action && a.agent_action !== 'delete')} onClick={() => deletion.remove(
               `/admin/psn-accounts/${a.id}`, 'Excluir conta PSN?',
-              (request) => run(async () => { await request(); await refresh(); }, 'Conta excluída do agente e do banco.'),
+              (request) => run(async () => { await withUnlinkHint(request, 'admin'); await refresh(); }, 'Conta excluída do agente e do banco.'),
               `Os tokens da conta ${a.label} serão eliminados do agente.`,
             )}>{a.agent_action === 'delete' ? 'Retomar exclusão' : 'Excluir'}</button>
           </div>],

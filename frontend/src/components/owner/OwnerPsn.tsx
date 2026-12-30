@@ -11,6 +11,7 @@ import { useFeatures } from '@/lib/features';
 import AgentNotice from './AgentNotice';
 import PsnSecondaryAccountNotice from './PsnSecondaryAccountNotice';
 import { appLinkBlockReason } from './step2';
+import { withUnlinkHint } from '@/lib/psnRemoval';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
 const PSN_STATUS: Record<string, string> = { pending: 'Login pendente', linked: 'Conectada', expired: 'Expirada', error: 'Com erro', disabled: 'Desativada' };
@@ -100,7 +101,7 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
             ...(elsewhere(a) && !off(a) && current!.review_status !== 'submitted' ? [{ id: 'use', label: 'Usar neste console', execute: () => void use(a.id) }] : []),
             { id: 'link', label: a.status === 'linked' && a.sony_tested ? 'Ver vínculo' : a.status === 'linked' ? 'Continuar vínculo' : 'Vincular conta', disabled: a.status === 'disabled', execute: () => setWizardAccountId(a.id) },
             { id: 'delete', label: 'Excluir', execute: () => deletion.remove(`/owner/psn-accounts/${a.id}`, `Excluir a conta ${a.label}?`,
-              (request) => run(async () => { await request(); reloadAccounts(); reloadConsoles(); }, 'Conta PSN excluída.'),
+              (request) => run(async () => { await withUnlinkHint(request, 'owner'); reloadAccounts(); reloadConsoles(); }, 'Conta PSN excluída.'),
               'O login Sony guardado no agente também é apagado. Não é possível excluir uma conta em uso por um console aprovado.') },
           ]} />]]} />
     </div>
