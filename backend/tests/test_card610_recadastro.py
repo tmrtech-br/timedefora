@@ -108,18 +108,26 @@ def test_script_simula_por_padrao_e_aplica_uma_vez(monkeypatch):
     old = make_user('TMA', email=EMAIL)
     _link_google(old['id'])
     _legacy_admin_delete(old['id'])
+    other = make_user('outro610')  # linha legada fora de 'suspended' não pode abortar o --apply
+    with tx() as conn:
+        conn.execute("update users set deleted_at=%s where id=%s", (timeutil.now(), other['id']))
     active = make_user('ativo610')
     _link_google(active['id'], 'outro-sub')
 
-    expected = [{'user_id': str(old['id']), 'username': 'TMA', 'google_links': 1}]
-    assert release_deleted_identities() == expected
+    expected = [{'user_id': str(old['id']), 'username': 'TMA', 'google_links': 1},
+                {'user_id': str(other['id']), 'username': 'outro610', 'google_links': 0}]
+    by_name = lambda rows: sorted(rows, key=lambda r: r['username'])
+    expected = by_name(expected)
+    assert by_name(release_deleted_identities()) == expected
     with tx() as conn:
         assert one(conn, 'select username from users where id=%s', (old['id'],))['username'] == 'TMA'
         assert one(conn, 'select 1 from linked_accounts where user_id=%s and unlinked_at is null', (old['id'],))
 
-    assert release_deleted_identities(apply=True) == expected
+    assert by_name(release_deleted_identities(apply=True)) == expected
     assert release_deleted_identities(apply=True) == []
     with tx() as conn:
+        assert one(conn, "select 1 from audit_logs where action='user.identity_released' and record_id=%s",
+                   (str(old['id']),))
         assert one(conn, 'select username from users where id=%s', (active['id'],))['username'] == 'ativo610'
         assert one(conn, 'select 1 from linked_accounts where user_id=%s and unlinked_at is null', (active['id'],))
 

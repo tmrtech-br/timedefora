@@ -8,7 +8,7 @@ excluídas pelo próprio titular (status 'deleted', já anonimizadas).
 """
 import argparse
 
-from .core.db import tx
+from .core.db import audit_event, tx
 from .services.deleted_identity import free_username, unlink_google
 
 PENDING = r"""
@@ -29,10 +29,11 @@ def release_deleted_identities(apply: bool = False) -> list[dict]:
     with tx() as conn:
         rows = conn.execute(PENDING).fetchall()
         for row in rows if apply else ():
-            # O gatilho deletion_user_guard só aceita alterar conta excluída sem senha.
-            conn.execute('update users set username=%s, password_hash=null where id=%s',
+            # O gatilho deletion_user_guard só aceita alterar conta excluída sem senha e suspensa.
+            conn.execute("update users set username=%s, password_hash=null, status='suspended' where id=%s",
                          (free_username(conn), row['id']))
             unlink_google(conn, row['id'])
+            audit_event(conn, 'user.identity_released', 'users', row['id'], reason='card 610')
     return [{'user_id': str(r['id']), 'username': r['username'], 'google_links': r['google_links']} for r in rows]
 
 
@@ -43,6 +44,9 @@ def main() -> None:
     rows = release_deleted_identities(apply)
     for r in rows:
         print(f"{r['user_id']}  nome={r['username']}  vinculos_google={r['google_links']}")
+    if rows:
+        print('Cada conta listada perde o nome público, o vínculo Google e o hash de senha (sem volta).')
+        print('Guarde esta saída junto do backup; não cole em card ou PR.')
     print(f"{len(rows)} conta(s) {'ajustada(s)' if apply else 'a ajustar (simulação, nada foi gravado)'}.")
 
 
