@@ -44,8 +44,8 @@ def sale_snapshot(conn, owner_user_id, streamer_user_id):
     from ..core.errors import conflict
     if streamer_user_id:
         from . import streamer_terms
-        streamer_terms.lock(conn)
         streamer_terms.promote(conn)
+        streamer_terms.lock_shared(conn)
     lock(conn)
     result = {'owner_payout_days': None, 'streamer_payout_days': None}
     for user_id, kind, context, clause, field in (

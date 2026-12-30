@@ -265,6 +265,7 @@ def test_prazo_agendado_fica_congelado_e_venda_promove_na_data(boss, person, fre
         snapshot = payout_deadline.sale_snapshot(conn, None, user['id'])
         assert snapshot['streamer_payout_days'] is None  # só aceitou o termo antigo
         assert one(conn, "select version from policy_documents where kind='streamer_terms' and is_current")['version'] == '9.0'
+    api = login(user)  # a sessão anterior expirou durante os 30 dias
     assert _accept(api).status_code == 200
     with tx() as conn:
         assert payout_deadline.sale_snapshot(conn, None, user['id'])['streamer_payout_days'] == 7

@@ -4685,13 +4685,13 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
             from owner_payouts po join users u on u.id=po.owner_user_id join owner_settlements st on st.id=po.settlement_id
             join reservations r on r.id=st.reservation_id join games g on g.id=r.game_id join game_sessions s on s.id=st.session_id
             where ({origin}) and (%s or po.status = any(%s))
-              and (po.status not in ('awaiting_manual','failed','scheduled')
+              and (%s or po.status not in ('awaiting_manual','failed','scheduled')
                    or (s.ended_at <= %s and {op.MATURE_PAYMENT}))
               and (%s::timestamptz is null or s.ended_at >= %s)
               and (%s::timestamptz is null or s.ended_at <= %s)
               and strpos(lower(concat_ws(' ', u.username, u.email, g.title, r.code)), %s) > 0
             order by case when %s = 'paid' then po.scheduled_for end desc, po.scheduled_for, po.id limit 300''',
-                    (status == 'all', statuses, timeutil.now() - op.PAYOUT_DELAY, timeutil.now(), start, start, end, end, needle, status))
+                    (status == 'all', statuses, view == 'check', timeutil.now() - op.PAYOUT_DELAY, timeutil.now(), start, start, end, end, needle, status))
         for row in rows:
             row['is_test'] = view == 'test'
             row['test_payout'] = view == 'test' and op.test_allowed(row['owner_user_id'])

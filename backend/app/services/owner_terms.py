@@ -91,8 +91,7 @@ def confirm_text(terms, digest):
 
 
 def sale_policy_id(conn):
-    with without_settings_snapshot():
-        plan = rollout(get_settings(conn), timeutil.now())
+    plan = rollout(get_settings(conn), timeutil.now())
     if not plan or not plan['active']:
         return None  # versões atuais de repasse não bloqueiam vendas sem aceite
 
@@ -106,7 +105,8 @@ def require_sale_acceptance(conn, owner_id):
     """Revalidar imediatamente antes de criar uma reserva; nunca na confirmação de pagamento."""
     if owner_id is None:
         return
-    policy_id = sale_policy_id(conn)
+    with without_settings_snapshot():
+        policy_id = sale_policy_id(conn)
     if policy_id is not None and not conn.execute(
             "select 1 from policy_acceptances where user_id=%s and policy_id=%s and context='owner_enrollment'",
             (owner_id, policy_id)).fetchone():

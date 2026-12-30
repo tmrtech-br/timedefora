@@ -9,7 +9,7 @@ from app.services import payout_deadline, legal
 @pytest.fixture(autouse=True)
 def fake_streamer_terms_for_unit_connections(monkeypatch):
     from app.services import streamer_terms
-    monkeypatch.setattr(streamer_terms, 'lock', lambda conn: None)
+    monkeypatch.setattr(streamer_terms, 'lock_shared', lambda conn: None)
     monkeypatch.setattr(streamer_terms, 'promote', lambda conn: None)
     monkeypatch.setattr(streamer_terms, 'pending', lambda conn: None)
 
@@ -239,12 +239,12 @@ def test_snapshot_promove_antes_da_trava_de_repasse(monkeypatch):
     from types import SimpleNamespace
     from app.services import streamer_terms
     steps = []
-    monkeypatch.setattr(streamer_terms, 'lock', lambda conn: steps.append('streamer'))
+    monkeypatch.setattr(streamer_terms, 'lock_shared', lambda conn: steps.append('streamer compartilhada'))
     monkeypatch.setattr(streamer_terms, 'promote', lambda conn: steps.append('promove'))
     monkeypatch.setattr(payout_deadline, 'lock', lambda conn: steps.append('repasse'))
     conn = SimpleNamespace(execute=lambda sql, args: SimpleNamespace(fetchall=lambda: []))
     payout_deadline.sale_snapshot(conn, None, 'streamer')
-    assert steps == ['streamer', 'promove', 'repasse']
+    assert steps == ['promove', 'streamer compartilhada', 'repasse']
 
 
 def test_minuta_de_repasse_preserva_retencao_agendada(monkeypatch):

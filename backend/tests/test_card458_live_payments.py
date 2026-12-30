@@ -1,3 +1,4 @@
+import pytest
 from psycopg.types.json import Jsonb
 
 from app import worker
@@ -215,7 +216,8 @@ def test_reports_include_reservations_without_payment_in_separate_view(world, fr
     assert sessions.status_code == 200 and 'card458_unpaid_player' in sessions.text
 
 
-def test_unknown_origin_obligations_stay_visible_to_admin(world):
+@pytest.mark.parametrize('days', [None, 7])
+def test_unknown_origin_obligations_stay_visible_to_admin(world, days):
     """Sem pagamento (cupom integral antigo) ou Mercado Pago sem ambiente: nem real, nem teste."""
     owner = make_user('card458_unknown_owner', roles=('owner',))
     player = make_user('card458_unknown_player')
@@ -223,6 +225,7 @@ def test_unknown_origin_obligations_stay_visible_to_admin(world):
         payouts, orphans = [], []
         for case, with_payout in [('free', True), ('legacy', True), ('free', False), ('legacy', False)]:
             r = deletion_reservation(conn, world, player, owner=owner['id'])
+            conn.execute('update reservations set owner_payout_days=%s where id=%s', (days, r['id']))
             s = deletion_session(conn, r)
             if case == 'legacy':
                 insert(conn, 'payments', {'reservation_id': r['id'], 'user_id': player['id'], 'provider': 'mercadopago',
