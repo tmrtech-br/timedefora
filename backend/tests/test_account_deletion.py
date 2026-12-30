@@ -562,3 +562,35 @@ def test_resolution_of_one_preparation_does_not_release_another(world):
     with pytest.raises(AppError) as error:
         request(user)
     assert error.value.code == 'deletion_blocked'
+
+
+def _later_attempt(conn, world, r, prep):
+    conn.execute('update console_preparations set attempts=2 where id=%s', (prep['id'],))
+    conn.execute('''insert into preparation_cleanup_receipts
+        (preparation_id,reservation_id,console_id,attempt,dispatch_agent_id) values (%s,%s,%s,2,%s)''',
+        (prep['id'], r['id'], r['console_id'], world['agent']['id']))
+
+
+def test_legacy_preparation_requires_legacy_resolution(world):
+    user = make_user('prep_mixed')
+    with tx() as conn:
+        r, prep = _cancelled_preparation(conn, world, user, legacy=True)
+        _later_attempt(conn, world, r, prep)
+        recovery.resolve_unleased_preparation(conn, r, 'Verificação operacional registrada', str(user['id']))
+    assert _codes(user) == ['preparations']  # a decisão cobriu só a tentativa 2, não as anteriores ao corte
+    with tx() as conn:
+        recovery.resolve_legacy_preparation(conn, r, 'Verificação operacional registrada', str(user['id']))
+    assert _codes(user) == []
+
+
+def test_later_attempt_with_proof_keeps_resolved_preparation_released(world):
+    user = make_user('prep_proven')
+    with tx() as conn:
+        r, prep = _cancelled_preparation(conn, world, user, legacy=True)
+        recovery.resolve_legacy_preparation(conn, r, 'Verificação operacional registrada', str(user['id']))
+        _later_attempt(conn, world, r, prep)
+    assert _codes(user) == ['preparations']
+    with tx() as conn:
+        conn.execute('update preparation_cleanup_receipts set unleased_confirmed_at=clock_timestamp() where preparation_id=%s',
+                     (prep['id'],))
+    assert _codes(user) == []

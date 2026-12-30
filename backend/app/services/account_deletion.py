@@ -67,10 +67,13 @@ RESERVATION_OF_USER = """(r.user_id=%s or r.owner_user_id=%s or r.console_id in
 
 # Preparo que o suporte já resolveu (card 580) continua 'pending', mas não impede a exclusão. A decisão só vale
 # enquanto toda tentativa desde o corte tiver recibo ou resolução: tentativa posterior sem prova volta a bloquear.
+# Preparo legado exige a resolução legada: só ela cobre as tentativas anteriores ao corte.
 PREPARATION_RESOLVED = """(exists (select 1 from preparation_legacy_resolutions lr
         where lr.preparation_id=p.id and lr.reservation_id=p.reservation_id and lr.console_id=p.console_id)
       or exists (select 1 from preparation_unleased_resolutions ur
         where ur.preparation_id=p.id and ur.reservation_id=p.reservation_id and ur.console_id=p.console_id))
+    and (cut.is_legacy is not true or exists (select 1 from preparation_legacy_resolutions lr
+        where lr.preparation_id=p.id and lr.reservation_id=p.reservation_id and lr.console_id=p.console_id))
     and (select count(*) from preparation_cleanup_receipts c
          where c.preparation_id=p.id and c.reservation_id=p.reservation_id and c.console_id=p.console_id
            and c.attempt between coalesce(cut.required_from,1) and p.attempts
