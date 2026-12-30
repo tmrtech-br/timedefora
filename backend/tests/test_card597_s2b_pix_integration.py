@@ -71,6 +71,7 @@ def test_pix_two_users_and_owner_streamer(world, freeze):
 
 def test_code_by_email_is_single_use_and_attempts_limited(world, freeze):
     import re
+    from app.services import notifications
     from test_card597_streamer_s1 import _mail
     admin, _ = admin_api('pix_codigo_admin')
     streamer, user, api = _linked(admin, 'pix_codigo')
@@ -80,6 +81,7 @@ def test_code_by_email_is_single_use_and_attempts_limited(world, freeze):
     with tx() as conn:
         conn.execute('update users set password_hash=null where id=%s', (user['id'],))
     assert api.post('/streamer/pix/confirmation').status_code == 200
+    notifications.process_deliveries()
     code = re.search(r'\b\d{8}\b', _mail(user['email'])).group()
     payload = {'pix_key_type': 'email', 'pix_key': 'codigo@example.test', 'confirmation_code': code}
     saved = api.put('/streamer/pix', json=payload)
