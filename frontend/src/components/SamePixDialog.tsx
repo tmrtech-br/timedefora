@@ -100,8 +100,8 @@ export default function SamePixDialog({
   }
 
   function resyncBothCards() {
-    void onOwnerSaved();
-    void onReloadStreamer?.();
+    void Promise.resolve(onOwnerSaved()).catch(() => {});
+    void Promise.resolve(onReloadStreamer?.()).catch(() => {});
   }
 
   function handleClose() {
@@ -272,7 +272,7 @@ export default function SamePixDialog({
       describedBy="same-pix-descricao"
       onClose={handleClose}
     >
-      {ownerTermsPending ? (
+      {ownerTermsPending && !streamerSaved ? (
         <div className="stack">
           <p id="same-pix-descricao" className="small muted" style={{ margin: 0 }}>
             Os termos vigentes do proprietário ainda não foram aceitos. Para evitar salvar apenas um dos cadastros, aceite os termos antes de aplicar a mesma chave nos dois.
@@ -287,7 +287,7 @@ export default function SamePixDialog({
             <button type="button" className="btn" onClick={handleClose}>Fechar</button>
           </div>
         </div>
-      ) : mfaState !== 'ready' ? (
+      ) : mfaState !== 'ready' && !streamerSaved ? (
         <div className="stack">
           <p id="same-pix-descricao" className="small muted" style={{ margin: 0 }}>
             A alteração da chave Pix de cupons (streamer) exige autenticação em dois fatores ativa e confirmada nesta sessão.

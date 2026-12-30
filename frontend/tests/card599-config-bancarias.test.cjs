@@ -744,3 +744,142 @@ test('Card 599 (itens 2 e 3): falha parcial, ressincronização nos dois catch (
   assert.equal(h3.calls.reloadOwner, 1);
   assert.equal(h3.calls.reloadStreamer, 1);
 });
+
+test('Card 599 (delta): SamePixDialog permanece montado quando a recarga pós-erro falha por rede/5xx', async () => {
+  const bankingConfig = await loadBankingConfig();
+  assert.equal(typeof bankingConfig.shouldRenderSamePixDialog, 'function');
+
+  // Aberto e sem erro -> montado.
+  assert.equal(
+    bankingConfig.shouldRenderSamePixDialog({
+      showPix: true,
+      isDual: true,
+      readOnly: false,
+      samePixOpen: true,
+      hasStreamerPixState: true,
+    }),
+    true,
+  );
+  // Mesmo quando pixError=true ou streamerPixState.status='error' após falha de recarga 5xx/rede,
+  // enquanto samePixOpen=true o diálogo NÃO desmonta.
+  assert.equal(
+    bankingConfig.shouldRenderSamePixDialog({
+      showPix: true,
+      isDual: true,
+      readOnly: false,
+      samePixOpen: true,
+      hasStreamerPixState: true,
+    }),
+    true,
+  );
+  assert.equal(
+    bankingConfig.shouldRenderSamePixDialog({
+      showPix: true,
+      isDual: true,
+      readOnly: false,
+      samePixOpen: false,
+      hasStreamerPixState: true,
+    }),
+    false,
+  );
+  assert.equal(
+    bankingConfig.shouldRenderSamePixDialog({
+      showPix: true,
+      isDual: false,
+      readOnly: false,
+      samePixOpen: true,
+      hasStreamerPixState: true,
+    }),
+    false,
+  );
+
+  // Contrato em StripeOnboarding.tsx: montagem do SamePixDialog não pode depender de canUseSamePix (que cai quando reload falha).
+  const onboardingSrc = fs.readFileSync(path.join(__dirname, '../src/components/StripeOnboarding.tsx'), 'utf8');
+  assert.doesNotMatch(onboardingSrc, /canUseSamePix\s*&&\s*samePixOpen/);
+  assert.match(onboardingSrc, /shouldRenderSamePixDialog\(/);
+
+  // Prova comportamental em PayoutSetup: com diálogo aberto, se ambos os reloads falharem com 502,
+  // o botão de abrir some (canUseSamePix=false), mas SamePixDialog continua montado.
+  const streamerPixHelpers = await import('../src/lib/streamerPix.mjs');
+  const stripeOnboarding = await import('../src/lib/stripeOnboarding.mjs');
+  const jsx = (type, props) => ({ type, props });
+  const nodes = (tree, pred) => {
+    if (!tree || typeof tree !== 'object') return [];
+    if (Array.isArray(tree)) return tree.flatMap((n) => nodes(n, pred));
+    return [...(pred(tree) ? [tree] : []), ...nodes(tree.props?.children, pred)];
+  };
+  const hooks = [];
+  let hookIdx = 0;
+  const fakeReact = {
+    useEffect() {},
+    useRef: (v) => {
+      const i = hookIdx++;
+      if (!(i in hooks)) hooks[i] = { current: v };
+      return hooks[i];
+    },
+    useState: (init) => {
+      const i = hookIdx++;
+      if (!(i in hooks)) hooks[i] = typeof init === 'function' ? init() : init;
+      const idx = i;
+      return [hooks[idx], (next) => { hooks[idx] = typeof next === 'function' ? next(hooks[idx]) : next; }];
+    },
+  };
+  let ownerApiState = { data: { kind: 'pix', masked: '••••09', updated_at: '2026-12-20T12:00:00Z' }, error: null, loading: false, reload: async () => {}, setData() {} };
+  let streamerApiState = { data: { has_pix: true, pix_masked: '••••45', pix_key_type: 'cpf', updated_at: '2026-12-25T12:00:00Z', same_as_owner_pix: false }, error: null, loading: false, reload: async () => {}, setData() {} };
+
+  const payoutMod = loadTs('components/StripeOnboarding.tsx', {
+    react: fakeReact,
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'lucide-react': new Proxy({}, { get: (_, k) => String(k) }),
+    'next/link': { __esModule: true, default: 'Link' },
+    '@/components/busy/Busy': { BusyButton: 'BusyButton' },
+    '@/components/DigitCodeField': { __esModule: true, default: 'DigitCodeField' },
+    '@/components/owner/PayoutForm': { PayoutForm: 'PayoutForm' },
+    '@/components/SamePixDialog': { __esModule: true, default: 'SamePixDialogStub' },
+    '@/components/streamer/StreamerPixCard': { __esModule: true, default: 'StreamerPixPanelStub' },
+    '@/components/Toaster': { toast() {} },
+    '@/components/ui': { Alert: 'Alert', BlockError: 'BlockError', ModalShell: 'ModalShell', Skeleton: 'Skeleton' },
+    '@/lib/api': { api: async () => ({}), ApiError: Error, post: async () => ({}) },
+    '@/lib/auth': { useAuth: () => ({ me: { email_verified: true, has_password: true, mfa_enabled: true, mfa_verified: true } }) },
+    '@/lib/features': { useFeatures: () => ({}) },
+    '@/lib/format': { dateTime: (v) => String(v) },
+    '@/lib/hooks': {
+      useApi: (url) => {
+        if (url === '/owner/payout-destination') return ownerApiState;
+        if (url === '/streamer/pix') return streamerApiState;
+        if (url === '/me/stripe-account') return { data: { enabled: false, status: null }, error: null, loading: false, reload: async () => {}, setData() {} };
+        return { data: null, error: null, loading: false, reload: async () => {}, setData() {} };
+      },
+    },
+    '@/lib/bankingConfig.mjs': bankingConfig,
+    '@/lib/streamerPix.mjs': streamerPixHelpers,
+    '@/lib/stripeOnboarding.mjs': stripeOnboarding,
+    '@/lib/useStreamerAccess': { notifyStreamerAccessChanged() {} },
+    './PayoutSetup.module.css': { __esModule: true, default: {} },
+  });
+
+  const renderPayout = () => {
+    hookIdx = 0;
+    return payoutMod.PayoutSetup({ showPix: true, profile: 'dual' });
+  };
+
+  // 1) Abre o diálogo clicando no botão "Usar a mesma chave Pix para os dois".
+  let tree = renderPayout();
+  const openBtn = nodes(tree, (n) => n.type === 'button' && JSON.stringify(n.props?.children).includes('Usar a mesma chave Pix para os dois'))[0];
+  assert.ok(openBtn, 'botão deve estar visível no estado saudável');
+  openBtn.props.onClick();
+
+  tree = renderPayout();
+  assert.equal(nodes(tree, (n) => n.type === 'SamePixDialogStub').length, 1, 'diálogo montado após clique');
+
+  // 2) Simula falha 502/rede na recarga dos dois GETs após falha parcial.
+  ownerApiState = { ...ownerApiState, error: Object.assign(new Error('502'), { status: 502 }) };
+  streamerApiState = { ...streamerApiState, error: Object.assign(new Error('502'), { status: 502 }) };
+
+  tree = renderPayout();
+  assert.equal(
+    nodes(tree, (n) => n.type === 'SamePixDialogStub').length,
+    1,
+    'SamePixDialog deve continuar montado mesmo quando ambos os reloads falham com 502/rede',
+  );
+});

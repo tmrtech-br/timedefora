@@ -20,6 +20,14 @@ export declare const SAME_PIX_BADGE_LABEL: string;
 export declare const USE_SAME_PIX_BUTTON_LABEL: string;
 export declare const STRIPE_STATUS_LABEL: Record<'pending' | 'restricted' | 'active', string>;
 
+export declare function shouldRenderSamePixDialog(input: {
+  showPix: boolean;
+  isDual: boolean;
+  readOnly: boolean;
+  samePixOpen: boolean;
+  hasStreamerPixState: boolean;
+}): boolean;
+
 export declare function resolvePixComparison(
   sameAsOwnerPix: boolean | null | undefined,
 ): 'same' | 'different' | 'unknown';

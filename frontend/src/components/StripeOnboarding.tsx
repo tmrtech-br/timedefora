@@ -32,6 +32,7 @@ import {
   formatClosedStreamerPixSummary,
   OWNER_PIX_CARD_TITLE,
   resolvePixComparison,
+  shouldRenderSamePixDialog,
   STREAMER_PIX_CARD_TITLE,
   STRIPE_STATUS_LABEL,
   type StripeBankSummary,
@@ -756,6 +757,13 @@ export function PayoutSetup({
     showPix && isDual && !readOnly && !pixError && streamerPixState?.status === 'ready',
   );
   const canUseSamePix = canShowSamePixSection && !ownerTermsPending;
+  const keepSamePixDialogMounted = shouldRenderSamePixDialog({
+    showPix,
+    isDual,
+    readOnly,
+    samePixOpen,
+    hasStreamerPixState: Boolean(streamerPixState),
+  });
 
   return (
     <div className={styles.layout}>
@@ -979,7 +987,7 @@ export function PayoutSetup({
         </Alert>
       )}
 
-      {canUseSamePix && samePixOpen && streamerPixState && (
+      {keepSamePixDialogMounted && streamerPixState && (
         <SamePixDialog
           mfaState={streamerPixState.mfaState}
           ownerTermsPending={ownerTermsPending}

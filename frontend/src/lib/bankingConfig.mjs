@@ -15,6 +15,28 @@ export const STRIPE_STATUS_LABEL = {
 };
 
 /**
+ * Keeps an already-open SamePixDialog mounted even if a post-error reload fails (5xx/network)
+ * so the user never loses the partial-save notice or the retry button.
+ * @param {{
+ *   showPix: boolean,
+ *   isDual: boolean,
+ *   readOnly: boolean,
+ *   samePixOpen: boolean,
+ *   hasStreamerPixState: boolean,
+ * }} input
+ * @returns {boolean}
+ */
+export function shouldRenderSamePixDialog({
+  showPix,
+  isDual,
+  readOnly,
+  samePixOpen,
+  hasStreamerPixState,
+}) {
+  return Boolean(showPix && isDual && !readOnly && samePixOpen && hasStreamerPixState);
+}
+
+/**
  * Resolves Pix key equality strictly from the server-computed `same_as_owner_pix` boolean.
  * Never compares masked strings (different emails like *.com share the same ••••om suffix).
  * @param {boolean | null | undefined} sameAsOwnerPix
