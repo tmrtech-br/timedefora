@@ -380,3 +380,63 @@ test('PR #878 contrato: dívida (separada/compartilhada), reversão nos repasses
   assert.equal(err500.kind, 'error');
   assert.match(err500.text, /Não foi possível gerar o PDF/i);
 });
+
+test('S2 final na main: disponivel_bruto, divida_em_aberto, abatimento_proximo_lote e aviso_abatimento', async () => {
+  const { originHasData, debtNotice, buildStreamerPdfTables } = await loadHelper();
+
+  const empty = {
+    disponivel_centavos: 0,
+    disponivel_bruto: 0,
+    aguardando_7_dias_centavos: 0,
+    aguardando_24_horas_centavos: 0,
+    retido_centavos: 0,
+    enviado_centavos: 0,
+    divida_em_aberto: 0,
+  };
+  const serverNotice = 'A dívida é compartilhada com o aluguel e pode ser abatida no próximo lote, conforme o valor disponível.';
+  const summary = {
+    totais: {
+      real: { ...empty, disponivel_centavos: 0, disponivel_bruto: 2500 },
+      teste: { ...empty, disponivel_centavos: 900, disponivel_bruto: 900, divida_em_aberto: 600 },
+      indefinida: empty,
+    },
+    divida_compartilhada: true,
+    abatimento_proximo_lote: true,
+    aviso_abatimento: serverNotice,
+    cupom: null,
+    por_dia: [],
+    por_mes: [],
+    por_jogo: [],
+    por_situacao: [],
+  };
+
+  assert.equal(originHasData(summary, 'real'), true);
+  assert.equal(originHasData(summary, 'teste'), true);
+  assert.equal(originHasData(summary, 'indefinida'), false);
+
+  const debt = debtNotice(summary, 'teste');
+  assert.ok(debt);
+  assert.equal(debt.cents, 600);
+  assert.equal(debt.shared, true);
+  assert.equal(debt.nextBatchOffset, true);
+  assert.equal(debt.detail, serverNotice);
+  assert.equal(debtNotice(summary, 'real'), null);
+
+  const pdfTables = buildStreamerPdfTables({
+    balanceSummary: summary,
+    periodSummary: summary,
+    salesItems: [],
+    salesTotal: 0,
+    payoutItems: [],
+    payoutsTotal: 0,
+    formatDateTime: (v) => String(v),
+  });
+  assert.match(String(pdfTables[0].rows[0][1]), /25,00/);
+  const testeDebtRow = pdfTables[1].rows.find((row) => String(row[0]).includes('Dívida em aberto'));
+  assert.ok(testeDebtRow);
+  assert.match(String(testeDebtRow[1]), /6,00/);
+
+  const dashSrc = fs.readFileSync(path.join(path.resolve(__dirname, '..'), 'src/components/streamer/StreamerDashboard.tsx'), 'utf8');
+  assert.match(dashSrc, /disponivel_bruto/);
+  assert.match(dashSrc, /abatimento_proximo_lote/);
+});

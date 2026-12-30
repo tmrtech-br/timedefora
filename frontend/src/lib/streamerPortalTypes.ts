@@ -6,16 +6,20 @@ export type SaleSituation = 'enviada' | 'liberada' | 'retida' | 'cancelada';
 
 export type OriginTotals = {
   disponivel_centavos: number;
+  disponivel_bruto?: number;
   aguardando_7_dias_centavos: number;
   aguardando_24_horas_centavos: number;
   retido_centavos: number;
   enviado_centavos: number;
   divida_centavos?: number;
+  divida_em_aberto?: number;
 };
 
 export type StreamerSummary = {
   totais: Record<OriginKey, OriginTotals>;
   divida_compartilhada?: boolean;
+  abatimento_proximo_lote?: boolean;
+  aviso_abatimento?: string | null;
   cupom: { code: string | null; commission_bps: number; usos: Record<OriginKey, number> } | null;
   por_dia: { origem: OriginKey; dia: string; quantidade: number; centavos: number }[];
   por_mes: { origem: OriginKey; mes: string; quantidade: number; centavos: number }[];

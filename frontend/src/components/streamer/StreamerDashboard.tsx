@@ -155,6 +155,7 @@ export default function StreamerDashboard({
 
   const balanceTotals = balanceData?.totais?.[activeOrigin] ?? EMPTY_TOTALS;
   const periodTotals = periodData?.totais?.[activeOrigin] ?? EMPTY_TOTALS;
+  const availableGrossCents = balanceTotals.disponivel_bruto ?? balanceTotals.disponivel_centavos;
 
   const earningsSeries = useMemo(
     () => buildEarningsSeries(periodData, activeOrigin, de, ate),
@@ -351,7 +352,7 @@ export default function StreamerDashboard({
               {activeOrigin !== 'real' && <OriginPill origin={activeOrigin} />}
               <span className="viz-chip">
                 <i style={{ background: STATUS_TONE.good }} />
-                Disponível <b>{moneyWithCents(balanceTotals.disponivel_centavos)}</b>
+                Disponível <b>{moneyWithCents(availableGrossCents)}</b>
               </span>
               <span className="viz-chip">
                 <i style={{ background: STATUS_TONE.warning }} />
@@ -489,9 +490,13 @@ export default function StreamerDashboard({
             icon={Wallet}
             tone={STATUS_TONE.good}
             label="Disponível para o próximo repasse"
-            value={moneyWithCents(balanceTotals.disponivel_centavos)}
+            value={moneyWithCents(availableGrossCents)}
             spark={earningsSeries.points.map((d) => d.centavos)}
-            hint="Saldo atual · entra no próximo repasse semanal"
+            hint={
+              activeDebt && (balanceData?.abatimento_proximo_lote ?? true)
+                ? 'Saldo bruto atual · sujeito a abatimento da dívida no próximo lote'
+                : 'Saldo atual · entra no próximo repasse semanal'
+            }
           />
           <KpiCard
             index={1}

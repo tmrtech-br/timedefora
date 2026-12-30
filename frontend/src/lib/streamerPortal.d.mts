@@ -116,6 +116,7 @@ export declare function debtNotice(
   originLabel: string;
   cents: number;
   shared: boolean;
+  nextBatchOffset: boolean;
   amountLabel: string;
   title: string;
   detail: string;

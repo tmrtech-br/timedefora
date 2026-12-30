@@ -175,11 +175,13 @@ export function originHasData(summary, origin) {
   if (totals) {
     const vals = [
       totals.disponivel_centavos,
+      totals.disponivel_bruto,
       totals.aguardando_7_dias_centavos,
       totals.aguardando_24_horas_centavos,
       totals.retido_centavos,
       totals.enviado_centavos,
       totals.divida_centavos,
+      totals.divida_em_aberto,
     ];
     if (vals.some((v) => Number(v) > 0)) return true;
   }
@@ -442,15 +444,18 @@ export function formatPayoutDate(iso, tipo, formatDateTime, dataPix = null) {
 }
 
 /**
- * Returns a structured open-debt notice for a single origin when `divida_centavos > 0`.
+ * Returns a structured open-debt notice for a single origin when `divida_em_aberto` (or `divida_centavos`) > 0.
  * Never sums across origins and never attributes shared debt solely to coupons.
  * @param {any} summary
  * @param {'real' | 'teste' | 'indefinida'} origin
  */
 export function debtNotice(summary, origin) {
-  const cents = Number(summary?.totais?.[origin]?.divida_centavos ?? 0);
+  const totals = summary?.totais?.[origin];
+  const cents = Number(totals?.divida_em_aberto ?? totals?.divida_centavos ?? 0);
   if (!Number.isFinite(cents) || cents <= 0) return null;
   const shared = Boolean(summary?.divida_compartilhada);
+  const nextBatchOffset = Boolean(summary?.abatimento_proximo_lote ?? true);
+  const serverNotice = typeof summary?.aviso_abatimento === 'string' ? summary.aviso_abatimento.trim() : '';
   const originLabel = ORIGIN_LABEL[origin] ?? origin;
   const amountLabel = formatBrl(cents);
   return {
@@ -458,13 +463,14 @@ export function debtNotice(summary, origin) {
     originLabel,
     cents,
     shared,
+    nextBatchOffset,
     amountLabel,
     title: shared
       ? `Dívida em aberto (${originLabel}, compartilhada entre aluguel e cupons): ${amountLabel}`
       : `Dívida em aberto (${originLabel}): ${amountLabel}`,
-    detail: shared
+    detail: serverNotice || (shared
       ? 'Este saldo negativo pertence à sua conta (aluguel e cupons juntos) e será abatido automaticamente nos próximos repasses.'
-      : 'Este saldo negativo refere-se às suas comissões de cupom e será abatido automaticamente nos próximos repasses.',
+      : 'Este saldo negativo refere-se às suas comissões de cupom e será abatido automaticamente nos próximos repasses.'),
   };
 }
 
@@ -583,7 +589,7 @@ export function buildStreamerPdfTables({
     const uses = (periodSummary ?? balanceSummary)?.cupom?.usos?.[origin] ?? 0;
     const debt = debtNotice(balanceSummary, origin);
     const summaryRows = [
-      ['Disponível para o próximo repasse', formatBrl(t.disponivel_centavos)],
+      ['Disponível para o próximo repasse', formatBrl(t.disponivel_bruto ?? t.disponivel_centavos)],
       ['Aguardando 7 dias', formatBrl(t.aguardando_7_dias_centavos)],
       ['Aguardando 24 horas', formatBrl(t.aguardando_24_horas_centavos)],
       ['Retido', formatBrl(t.retido_centavos)],

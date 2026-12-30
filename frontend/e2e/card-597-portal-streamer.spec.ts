@@ -19,30 +19,38 @@ const SUMMARY_DATA = {
   totais: {
     real: {
       disponivel_centavos: 3180,
+      disponivel_bruto: 3180,
       aguardando_7_dias_centavos: 2460,
       aguardando_24_horas_centavos: 0,
       retido_centavos: 750,
       enviado_centavos: 13140,
       divida_centavos: 0,
+      divida_em_aberto: 0,
     },
     teste: {
       disponivel_centavos: 900,
+      disponivel_bruto: 900,
       aguardando_7_dias_centavos: 400,
       aguardando_24_horas_centavos: 0,
       retido_centavos: 300,
       enviado_centavos: 6200,
       divida_centavos: 450,
+      divida_em_aberto: 450,
     },
     indefinida: {
       disponivel_centavos: 0,
+      disponivel_bruto: 0,
       aguardando_7_dias_centavos: 0,
       aguardando_24_horas_centavos: 0,
       retido_centavos: 0,
       enviado_centavos: 0,
       divida_centavos: 0,
+      divida_em_aberto: 0,
     },
   },
   divida_compartilhada: false,
+  abatimento_proximo_lote: true,
+  aviso_abatimento: 'A dívida pode ser abatida no próximo lote, conforme o valor disponível.',
   cupom: { code: 'LIVEMARIA', commission_bps: 1000, usos: { real: 84, teste: 7, indefinida: 0 } },
   por_dia: [
     { origem: 'real', dia: '2026-12-27', quantidade: 3, centavos: 1200 },
@@ -430,7 +438,13 @@ test('Proprietário + streamer: Meu portal, UM Resumo com alternador Console/Cup
       return true;
     }
     if (api === '/api/streamer/summary') {
-      await route.fulfill({ json: { ...SUMMARY_DATA, divida_compartilhada: true } });
+      await route.fulfill({
+        json: {
+          ...SUMMARY_DATA,
+          divida_compartilhada: true,
+          aviso_abatimento: 'A dívida é compartilhada com o aluguel e pode ser abatida no próximo lote, conforme o valor disponível.',
+        },
+      });
       return true;
     }
     if (api === '/api/streamer/sales') {
