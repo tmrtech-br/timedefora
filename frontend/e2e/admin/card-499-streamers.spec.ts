@@ -132,7 +132,7 @@ test('cadastro novo já abre o cupom ligado ao streamer', async ({ page }) => {
   await form.getByLabel('Comissão (%)').fill('12,5');
   await form.getByLabel('Tipo da chave Pix').selectOption('email');
   await form.getByRole('textbox', { name: 'Chave Pix' }).fill('ciclana@exemplo.com');
-  await form.getByLabel('Conta de proprietário').selectOption('u1');
+  await form.getByLabel('Conta que já é dona de consoles (antifraude)').selectOption('u1');
   await form.getByRole('button', { name: 'Cadastrar novo cupom do streamer' }).click();
   const coupon = page.getByRole('dialog', { name: 'Novo cupom de Ciclana' });
   await coupon.getByLabel('Código').fill('CICLANA10');

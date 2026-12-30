@@ -1970,3 +1970,16 @@ body > .toaster { --notice-top: max(calc(var(--header-h) + 12px + env(safe-area-
 .l3r3-picker input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--purple2); }
 .l3r3-picker label small { display: block; color: var(--muted); }
 .l3r3-note { color: var(--muted); }
+
+/* Card 600: espaçamento vertical padronizado no cadastro de streamer (16px entre campos/linhas, 6px interno). */
+.streamer-form { gap: 16px; }
+.streamer-form .grid2, .streamer-form .grid3 { gap: 16px; }
+.streamer-form .field { gap: 6px; min-width: 0; }
+.streamer-form .field-label, .streamer-form .date-filter > span { display: flex; align-items: center; gap: 6px; line-height: 1.35; }
+.streamer-form .field-foot { align-items: baseline; line-height: 1.35; }
+.streamer-form .field-foot:has(> span:empty):not(:has(.counter)) { display: none; }
+.streamer-form .streamer-pix-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.streamer-form .streamer-pix-col > .btn { align-self: flex-start; }
+.streamer-form .streamer-auth { display: flex; flex-direction: column; gap: 6px; }
+.streamer-form .streamer-auth-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.streamer-form .streamer-auth-note { margin: 0; line-height: 1.35; }
