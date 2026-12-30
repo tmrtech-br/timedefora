@@ -65,7 +65,9 @@ const SALES_PAGE_1 = {
   itens: [
     { data: '2026-12-29T15:00:00Z', jogo: 'Rainbow Six Siege', cupom: 'LIVEMARIA', comissao_centavos: 150, origem: 'real', situacao: 'liberada', motivo: null },
     { data: '2026-12-29T14:00:00Z', jogo: 'GTA V', cupom: 'LIVEMARIA', comissao_centavos: 300, origem: 'real', situacao: 'retida', motivo: 'Comissão em análise.' },
+    { data: '2026-12-28T19:00:00Z', jogo: 'Rainbow Six Siege', cupom: 'LIVEMARIA', comissao_centavos: 450, origem: 'real', situacao: 'retida', motivo: 'Aguardando liberação.' },
     { data: '2026-12-28T16:00:00Z', jogo: 'EA FC 25', cupom: 'LIVEMARIA', comissao_centavos: 210, origem: 'teste', situacao: 'enviada', motivo: null },
+    { data: '2026-12-28T12:00:00Z', jogo: 'EA FC 25', cupom: 'LIVEMARIA', comissao_centavos: 300, origem: 'teste', situacao: 'retida', motivo: 'Aguardando o prazo de 7 dias.' },
   ],
   pagina: 1,
   limite: 25,
@@ -192,12 +194,13 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
         const pg = Number(url.searchParams.get('pagina') || '1');
         const sit = url.searchParams.get('situacao');
         if (sit === 'retida') {
+          const retidas = SALES_PAGE_1.itens.filter((i) => i.situacao === 'retida');
           await route.fulfill({
             json: {
-              itens: SALES_PAGE_1.itens.filter((i) => i.situacao === 'retida'),
+              itens: retidas,
               pagina: 1,
               limite: 25,
-              total: 1,
+              total: retidas.length,
             },
           });
           return true;
@@ -260,9 +263,11 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
   await salesRegion.getByRole('button', { name: 'Próxima' }).click();
   await expect(salesRegion.getByText('Hogwarts Legacy')).toBeVisible();
 
-  // Filtro por situação reseta página e filtra.
+  // Filtro por situação reseta página e filtra, exibindo todas as retidas coerentes com o resumo (2 reais = R$ 7,50 + 1 teste = R$ 3,00).
   await page.getByLabel('Situação').selectOption('retida');
   await expect(salesRegion.getByText('Comissão em análise.')).toBeVisible();
+  await expect(salesRegion.getByText('Aguardando liberação.')).toBeVisible();
+  await expect(salesRegion.getByText('R$ 4,50')).toBeVisible();
   expect(calls.some((c) => c.startsWith('/api/streamer/sales') && c.includes('situacao=retida') && c.includes('pagina=1'))).toBe(true);
   // M1: saldos atuais consultam /streamer/summary sem de/ate.
   expect(calls.includes('/api/streamer/summary')).toBe(true);

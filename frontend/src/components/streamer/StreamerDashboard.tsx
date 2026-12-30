@@ -570,7 +570,13 @@ export default function StreamerDashboard({
             )}
           </VizCard>
 
-          <VizCard index={2} className="viz-span-4" title="Vendas por situação" icon={PieChart}>
+          <VizCard
+            index={2}
+            className="viz-span-4"
+            title="Vendas por situação"
+            subtitle={`${PERIOD_LABELS[period]} · ${ORIGIN_LABEL[activeOrigin]} (Retida inclui aguardando prazo)`}
+            icon={PieChart}
+          >
             {statusParts.length > 0 ? (
               <Donut
                 center={String(totalSalesInOrigin)}
@@ -619,7 +625,7 @@ export default function StreamerDashboard({
         <div className={styles.sectionHead}>
           <h2 id="vendas-cupom-titulo">Vendas com cupom</h2>
           <p className="small muted">
-            Cada linha mostra se a comissão foi liberada, retida ou cancelada, e por quê.{multiOriginNote}
+            Período selecionado · cada linha mostra se a comissão foi liberada, retida ou cancelada, e por quê.{multiOriginNote}
           </p>
         </div>
 
