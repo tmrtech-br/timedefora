@@ -101,6 +101,24 @@ def _safe_pix_of(token: str | None, *, context: str) -> str | None:
     return key if isinstance(key, str) and key else None
 
 
+def same_as_owner_pix(conn, user_id, streamer_destination) -> bool | None:
+    """Compara apenas os destinos da conta autenticada, sem retornar as chaves."""
+    import hmac
+    from ..routers.owner import _pix_key_ok
+
+    row = conn.execute("select destination_enc from owner_payout_destinations where user_id=%s and kind='pix'",
+                       (user_id,)).fetchone()
+    if not row:
+        return None
+    streamer_key = _safe_pix_of(streamer_destination, context='self')
+    owner_key = _safe_pix_of(row['destination_enc'], context='self')
+    streamer_key = _pix_key_ok(streamer_key)
+    owner_key = _pix_key_ok(owner_key)
+    if not streamer_key or not owner_key:
+        return None
+    return hmac.compare_digest(streamer_key.encode('utf-8'), owner_key.encode('utf-8'))
+
+
 OWN_CONSOLE_REASON_ORDER = ('linked_account', 'email', 'pix_key')
 OWN_CONSOLE_REASON_LABELS = {
     'linked_account': 'Conta de proprietário vinculada',

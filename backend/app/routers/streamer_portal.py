@@ -123,9 +123,10 @@ def _pix_code_hash(user_id, email, code):
     return _PIX_TOKEN_PREFIX + security.hmac_hex('streamer-pix', str(user_id), email, code)
 
 
-def _pix_state(mine):
+def _pix_state(conn, user_id, mine):
     return {'has_pix': streamer_retention.has_pix(mine), 'pix_masked': mine['destination_masked'],
-            'pix_key_type': mine['pix_key_type'], 'updated_at': mine['pix_updated_at']}
+            'pix_key_type': mine['pix_key_type'], 'updated_at': mine['pix_updated_at'],
+            'same_as_owner_pix': streamers.same_as_owner_pix(conn, user_id, mine['destination_enc'])}
 
 
 def _pix_mfa(p):
@@ -170,7 +171,7 @@ def get_pix(access: tuple[Principal, dict] = Depends(pix_access)):
                       (mine['id'], p.user_id, 'archived'))
         if not current:
             raise forbidden('Cadastro indisponível.', code='streamer_not_linked')
-        return jsonable(_pix_state(current))
+        return jsonable(_pix_state(conn, p.user_id, current))
 
 
 @router.post('/pix/confirmation')
@@ -244,4 +245,4 @@ def save_pix(body: StreamerPixIn, access: tuple[Principal, dict] = Depends(pix_a
         streamer_link._tell(conn, p.user_id, before['name'],
             f'Sua chave Pix de streamer foi alterada: {description}. Se não reconhece esta alteração, contate o suporte.',
             admin_message)
-        return jsonable(_pix_state(current))
+        return jsonable(_pix_state(conn, p.user_id, current))
