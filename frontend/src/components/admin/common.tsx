@@ -257,9 +257,11 @@ export function DropdownActions({ actions, disabled, loading = false, loadingLab
     setPosition(measurePosition());
   }
 
-  return <div className={`dropdown-actions${isLoading ? ' is-loading' : ''}`}>
-    <button ref={trigger} type="button" className="btn sm dropdown-actions-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(position)} aria-busy={isLoading || undefined} disabled={isDisabled} onClick={openMenu} onKeyDown={(event) => { if (event.key === 'Escape' && position) { event.preventDefault(); setPosition(null); trigger.current?.focus({ preventScroll: true }); } else if (event.key === 'Tab' && position) setPosition(null); }}>{placeholder ? placeholder : <span aria-hidden="true">•••</span>}</button>
-    {(isLoading || lingering) && <span className="dropdown-actions-indicator" role="status" aria-live="polite" aria-label={loadingLabel}><span className="dropdown-actions-spinner spin" aria-hidden="true" /></span>}
+  const showingSpinner = isLoading || lingering;
+
+  return <div className={`dropdown-actions${showingSpinner ? ' is-loading' : ''}`}>
+    <button ref={trigger} type="button" className="btn sm dropdown-actions-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(position)} aria-busy={isLoading || undefined} disabled={isDisabled} onClick={openMenu} onKeyDown={(event) => { if (event.key === 'Escape' && position) { event.preventDefault(); setPosition(null); trigger.current?.focus({ preventScroll: true }); } else if (event.key === 'Tab' && position) setPosition(null); }}><span className="dropdown-actions-label" aria-hidden={placeholder ? undefined : 'true'}>{placeholder ? placeholder : '•••'}</span></button>
+    {showingSpinner && <span className="dropdown-actions-indicator" role="status" aria-live="polite" aria-label={loadingLabel}><span className="dropdown-actions-spinner spin" aria-hidden="true" /></span>}
     {position && createPortal(<div ref={menu} className="dropdown-actions-menu" role="menu" style={{ top: position.top, left: position.left, maxHeight: position.maxHeight }} onKeyDown={(event) => {
       if (event.key === 'Escape') { event.preventDefault(); setPosition(null); trigger.current?.focus(); }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
