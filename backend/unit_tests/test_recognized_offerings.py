@@ -55,6 +55,7 @@ class Database:
         self.queries = []
         self.db.executescript('''
             create table global_settings (key text, value);
+            create table policy_documents (id text, kind text, version text, is_current bool, requires_legal_review bool);
             create table consoles (id text, code text, name text, platform_id text, owner_user_id text,
                 operating_starts_at text, operating_ends_at text, deleted_at text, is_published bool, status text);
             create table console_connection_configs (console_id text, method text, validated_at text);

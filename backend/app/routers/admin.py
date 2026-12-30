@@ -4235,6 +4235,9 @@ def publish_policy_draft(policy_id: uuid.UUID, body: PolicyPublishIn | None = No
             raise conflict('policy_not_ready', ' '.join(blockers))
         conn.execute('update policy_documents set is_current=false where kind=%s', (doc['kind'],))
         row = update(conn, 'policy_documents', policy_id, {'is_current': True, 'published_at': timeutil.now()})
+        if (doc['kind'], doc['version']) in (('owner_terms', '2.4'), ('streamer_terms', 'card598-v1')):
+            from ..services import payout_deadline
+            payout_deadline.notify_terms_rollout(conn)
     return jsonable(row)
 
 

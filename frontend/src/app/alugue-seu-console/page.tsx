@@ -150,7 +150,7 @@ export default function RentYourConsole() {
             <div><dt>Plataforma</dt><dd>{share === null ? '…' : pct(100 - share)}</dd></div>
           </dl>
           <p className="small muted">A parte da plataforma cobre taxas de pagamento, servidores, transmissão, atendimento aos jogadores e divulgação.
-            O repasse é realizado {features?.owner_payout_sla_text || 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe'}.
+            O repasse é liberado {features?.payout_delay_days ?? 7} dias após a aprovação do pagamento e somente após uma sessão concluída sem incidente, com mínimo de 24 horas após o encerramento.
             Ter uma chave Pix cadastrada é obrigatório para publicar o console. Sem chave Pix cadastrada não há envio: os valores ficam identificados e disponíveis para regularização.</p>
         </div>
       </section>

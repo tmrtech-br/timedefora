@@ -139,6 +139,7 @@ def test_payout_rejects_destination_changed_before_payment(monkeypatch):
     def lookup(conn, sql, args):
         return None if 'streamer_payouts' in sql else row
     monkeypatch.setattr(streamers, 'one', lookup)
+    monkeypatch.setattr(streamers.payout_deadline, 'lock', lambda conn: None)
     with pytest.raises(AppError) as error:
         streamers.pay(object(), 'a', expected_amount_cents=100,
                       expected_pix_updated_at=now - timedelta(seconds=1), paid_on=None,
