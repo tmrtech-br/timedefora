@@ -22,6 +22,7 @@ WINDOW = timedelta(hours=24)        # prazo para um lote terminar; rodar depois 
 RETRY_AFTER = timedelta(minutes=10)
 MAX_ATTEMPTS = 3
 PER_CYCLE = 20
+FAILED_REASON = 'Não foi possível enviar neste repasse; entra no próximo.'
 CHANGED_KEY = 'stripe_payout_since'   # última mudança de provedor, dia ou hora
 # Recusas que são regra, não falha: não adianta repetir neste lote.
 _RULES = {'split_held', 'sale_too_recent', 'nothing_to_transfer', 'payment_not_approved', 'not_found',
@@ -95,9 +96,32 @@ def _confirm(batch: dict) -> bool:
     return answered
 
 
-def _summary(conn, batch_id) -> tuple[list[dict], int]:
-    """Por pessoa, só o que é DELA: o que saiu neste lote e o que ficou retido, com o motivo. Devolve também o
-    retido de quem não tem conta no site (sem pessoa a quem mostrar, mas conta no total)."""
+# Vendas em que a pessoa pode ter parte: pela divisão, por uma linha de envio ou como proprietária na cadeia de
+# remarcações. Serve para não calcular o lote inteiro quando só uma pessoa vai ler.
+_MINE = """with recursive mine as (
+        select reservation_id id from owner_settlements where owner_user_id=%(user)s
+        union select r.rescheduled_from from reservations r join mine m on m.id=r.id where r.rescheduled_from is not null)
+    """
+_MY_ITEM = """(s.streamer_user_id=%(user)s or p.reservation_id in (select id from mine where id is not null)
+        or exists (select 1 from stripe_transfers t where t.payment_id=i.payment_id and t.recipient_user_id=%(user)s))"""
+
+
+def batches_without_report(conn, user_id, limit: int) -> list[dict]:
+    """Lotes fechados sem fotografia em que a pessoa tem envio ou item que não saiu, do mais novo ao mais antigo."""
+    return all_(conn, _MINE + f"""select b.id, b.slot from stripe_batches b
+        where b.finished_at is not null and b.report is null and (
+            exists (select 1 from stripe_transfers t where t.batch_id=b.id and t.recipient_user_id=%(user)s
+                     and t.status in ('created', 'offset'))
+            or exists (select 1 from stripe_batch_items i join stripe_splits s on s.payment_id=i.payment_id
+                        join payments p on p.id=i.payment_id
+                        where i.batch_id=b.id and i.status in ('held', 'failed') and {_MY_ITEM}))
+        order by b.slot desc limit %(limit)s""", {'user': user_id, 'limit': limit})
+
+
+def _summary(conn, batch_id, only=None) -> tuple[list[dict], int]:
+    """Por pessoa, só o que é DELA: o que saiu neste lote e o que não saiu (retido ou com falha), com o motivo.
+    Devolve também o retido de quem não tem conta no site (sem pessoa a quem mostrar, mas conta no total).
+    Com `only`, lê apenas as vendas em que essa pessoa pode ter parte."""
     people: dict = {}
     unlinked = 0
 
@@ -113,12 +137,14 @@ def _summary(conn, batch_id) -> tuple[list[dict], int]:
         person.update(sent=int(row['cents']), sales=int(row['sales']), offset=int(row['offs'] or 0))
         if row['offs']:
             person['reasons'].add(f"Descontado para compensar valor recebido a mais: {_money(int(row['offs']))}.")
-    items = all_(conn, '''select i.payment_id, p.reservation_id, s.streamer_user_id, s.streamer_cents, s.hold_reason,
+    items = all_(conn, (_MINE if only else '') + f'''select i.payment_id, i.status, p.reservation_id,
+            s.streamer_user_id, s.streamer_cents, s.hold_reason,
             coalesce((select sum(t.owner_cents + t.streamer_cents) from stripe_transfers t
                        where t.payment_id=i.payment_id and t.status in ('created', 'offset')), 0)::int sent,
             s.total_cents - s.refunded_cents kept from stripe_batch_items i
             join stripe_splits s on s.payment_id=i.payment_id join payments p on p.id=i.payment_id
-            where i.batch_id=%s and i.status='held' ''', (batch_id,))
+            where i.batch_id=%(batch)s and i.status in ('held', 'failed') {'and ' + _MY_ITEM if only else ''}''',
+                 {'batch': batch_id, 'user': only})
     for item in items:
         parts = [(o['user_id'], 'owner', int(o['cents']))
                  for o in stripe_splits.owner_parts(conn, item['reservation_id'], include_paid=False)]
@@ -138,10 +164,14 @@ def _summary(conn, batch_id) -> tuple[list[dict], int]:
                 continue
             own = one(conn, '''select hold_reason from stripe_transfers where payment_id=%s and status='held'
                                  and recipient_user_id=%s''', (item['payment_id'], user_id))
-            reason = (own and own['hold_reason']) or item['hold_reason']
+            if not (own and own['hold_reason']) and item['status'] == 'failed':
+                text = FAILED_REASON
+            else:
+                reason = (own and own['hold_reason']) or item['hold_reason']
+                text = stripe_splits.HOLDS.get(reason, 'Aguardando liberação.')
             person = entry(user_id)
             person['held'] += held
-            person['reasons'].add(stripe_splits.HOLDS.get(reason, 'Aguardando liberação.'))
+            person['reasons'].add(text)
     return list(people.values()), unlinked
 
 
@@ -218,6 +248,24 @@ def _money(cents: int) -> str:
     return f'R$ {cents // 100},{cents % 100:02d}'
 
 
+def _opens(conn, due: datetime) -> bool:
+    """Só abre lote para horário posterior à última mudança de dia/hora e no máximo um por semana."""
+    since = one(conn, "select value #>> '{}' as changed from global_settings where key=%s", (CHANGED_KEY,))
+    if since and due < datetime.fromisoformat(since['changed']).astimezone(TZ).replace(minute=0, second=0, microsecond=0):
+        return False
+    return not one(conn, 'select 1 from stripe_batches where slot > %s', (due - timedelta(days=6),))
+
+
+def next_slot(conn, now: datetime, weekday: int, hour: int) -> datetime:
+    """Próximo horário agendado em que o lote vai de fato abrir, pela mesma regra de run_due."""
+    due = slot(now, weekday, hour)
+    last = due if _opens(conn, due) else one(conn, 'select max(slot) as at from stripe_batches')['at']
+    found = due + timedelta(days=7)
+    while last and last > found - timedelta(days=6):
+        found += timedelta(days=7)
+    return found
+
+
 def run_due() -> int:
     """Worker: roda o lote do horário agendado. Devolve quantas vendas tentou neste ciclo."""
     if not stripe_provider.configured():
@@ -228,11 +276,7 @@ def run_due() -> int:
         if current.get('payment_gateway') != 'stripe' or current.get('payments_live') is True:
             return 0
         due = slot(now, int(current['stripe_payout_weekday']), int(current['stripe_payout_hour']))
-        since = one(conn, "select value #>> '{}' as changed from global_settings where key=%s", (CHANGED_KEY,))
-        # Só abre lote para horário posterior à última mudança e no máximo um por semana. Sem mudança, o horário
-        # perdido (API fora) roda uma vez ao voltar.
-        new = not (since and due < datetime.fromisoformat(since['changed']).astimezone(TZ).replace(minute=0, second=0, microsecond=0))
-        new = new and not one(conn, 'select 1 from stripe_batches where slot > %s', (due - timedelta(days=6),))
+        new = _opens(conn, due)   # sem mudança, o horário perdido (API fora) roda uma vez ao voltar
         stale = all_(conn, 'select id, slot, created_at from stripe_batches where finished_at is null') if new else []
     for batch in stale:   # chegou o horário seguinte: fecha; o que faltou entra no lote novo
         _finish(batch)

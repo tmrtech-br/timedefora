@@ -24,7 +24,7 @@ from ..core.money import scrub_money, scrub_support_money
 from ..core.db import all_, audit_event, get_pool, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import agent_incidents, agent_metrics, console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, stripe_accounts, stripe_gateway, stripe_provider, support, support_attachments, video_diag_store
+from ..services import agent_incidents, agent_metrics, console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, stripe_accounts, stripe_gateway, stripe_provider, stripe_statement, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
 from ..services.payment_config import PaymentConfigError, get_effective_mp_config
 from ..services.settings_store import get_settings, require_enabled
@@ -548,6 +548,30 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(defaul
 def my_stripe_account(p: Principal = Depends(authenticated_user)):
     with tx() as conn:
         return stripe_accounts.view(conn, p.user_id)
+
+
+def _own_money(p: Principal) -> None:
+    """Card 575: equipe só vê dinheiro e dados de recebimento (inclusive os próprios) com o Financeiro e MFA."""
+    if p.is_staff:
+        authorize_staff(p, 'admin', 'GET', '/admin/stripe-batches', require_mfa=True)
+        if not money_visible(p):
+            raise forbidden('Esta área exige acesso ao Financeiro.')
+
+
+# Card 597 (pacote 7): extrato e dados do cadastro. Sempre pelo usuário da sessão, nunca por parâmetro.
+@router.get('/me/stripe-statement')
+def my_stripe_statement(p: Principal = Depends(authenticated_user)):
+    _own_money(p)
+    security.rate_limit(f'stripe-statement:{p.user_id}', 30, 600)
+    with tx() as conn:
+        return stripe_statement.statement(conn, p.user_id)
+
+
+@router.get('/me/stripe-account/details')
+def my_stripe_account_details(p: Principal = Depends(verified_account)):
+    _own_money(p)
+    security.rate_limit(f'stripe-details:{p.user_id}', 30, 600)
+    return stripe_statement.account_details(p.user_id)
 
 
 class StripeLinkIn(BaseModel):
