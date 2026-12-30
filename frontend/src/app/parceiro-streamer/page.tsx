@@ -151,7 +151,7 @@ export default function Page() {
               : !terms.error && <Skeleton h={18} w={180} />}</div>
             {errors.accept && <span className={styles.error} role="alert">{errors.accept}</span>}
           </div>
-          <p className={styles.privacy}>Privacidade (LGPD): o Time de Fora usa estes dados para avaliar a parceria, responder você e evitar abusos. Se não houver confirmação do e-mail, são apagados em até 48 horas; se a candidatura for recusada, em 90 dias. Para acessar ou apagar seus dados, escreva para privacidade@timedefora.com.br. <Link className="link-purple" href="/privacidade" target="_blank" rel="noopener noreferrer">Política de Privacidade</Link></p>
+          <p className={styles.privacy}>Privacidade (LGPD): o Time de Fora usa estes dados para avaliar a parceria, responder você e evitar abusos. Se não houver confirmação do e-mail, são apagados em até 48 horas. Candidaturas sem decisão são apagadas 30 dias após o envio; as aprovadas, 6 meses após a aprovação (o cadastro da parceria continua); as recusadas, em 90 dias. Para acessar ou apagar seus dados, escreva para privacidade@timedefora.com.br. <Link className="link-purple" href="/privacidade" target="_blank" rel="noopener noreferrer">Política de Privacidade</Link></p>
           <BusyButton type="submit" className="btn primary" busy={state === 'sending'} busyLabel="Enviando…" disabled={state !== 'idle' || !terms.data}>Enviar candidatura</BusyButton>
         </fieldset>
       </form>

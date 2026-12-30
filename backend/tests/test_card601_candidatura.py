@@ -14,7 +14,7 @@ from app import migrate
 from app.config import settings
 from app.core import timeutil
 from app.core.db import all_, one, tx
-from app.services import legal, streamer_applications, streamers
+from app.services import legal, streamer_applications, streamer_retention, streamers
 
 from conftest import Api, admin_api, login, make_user
 
@@ -56,6 +56,8 @@ def _ready(monkeypatch, request):
     if 'world' in request.fixturenames or 'admin' in request.fixturenames:
         request.getfixturevalue('world')
         _setting('streamer_applications_enabled', True)
+        with tx() as conn:      # motivos criados por outro teste (a semente vai até a posição 50)
+            conn.execute('delete from streamer_rejection_reasons where position > 50')
 
 
 def _solve(challenge):
@@ -88,6 +90,14 @@ def _apply(email='marina@exemplo.com', confirm=True, **extra):
     if confirm and r.status_code == 200 and _token(email):
         api.post('/streamer-applications/confirm', json={'token': _token(email)})
     return r
+
+
+def _reason(admin, text=None):
+    """Id de um motivo pronto (o primeiro da semente, ou um novo com o texto pedido)."""
+    url = '/admin/streamers/rejection-reasons'
+    if text:
+        return admin.post(url, json={'title': 'Motivo de teste', 'text': text}).json()['id']
+    return admin.get(url).json()[0]['id']
 
 
 def _rows():
@@ -240,14 +250,14 @@ def test_aprovar_so_cria_o_cadastro_e_o_convite_exige_comissao_cupom_e_mesmo_ema
         assert one(conn, 'select invite_same_email from streamers where id=%s', (detail['streamer_id'],))['invite_same_email']
     assert [e['by_username'] for e in detail['events']].count('chefe_601') == 1
     assert admin.get(f"/admin/streamers/{detail['streamer_id']}").json()['owner_interest_at']
-    again = admin.post(f'/admin/streamers/applications/{app_id}/reject', json={'reason': 'tarde demais'})
+    again = admin.post(f'/admin/streamers/applications/{app_id}/reject', json={'reason_id': _reason(admin)})
     assert again.status_code == 409
 
 
 def test_recusa_manda_o_motivo_e_so_libera_nova_candidatura_depois_de_3_dias(admin, freeze):
     _apply()
     app_id = _rows()[0]['id']
-    r = admin.post(f'/admin/streamers/applications/{app_id}/reject', json={'reason': 'canal <sem> jogos'})
+    r = admin.post(f'/admin/streamers/applications/{app_id}/reject', json={'reason_id': _reason(admin, 'canal <sem> jogos')})
     assert r.status_code == 200, r.text
     assert r.json()['email_sent'] is True
     mail = _mail('marina@exemplo.com')
@@ -264,10 +274,12 @@ def test_recusa_manda_o_motivo_e_so_libera_nova_candidatura_depois_de_3_dias(adm
 def test_recusadas_e_duplicadas_sao_apagadas_depois_de_90_dias(admin, freeze):
     _apply()
     _apply()
-    _apply('fica@exemplo.com')
     marina = next(r for r in _rows() if r['status'] == 'new' and r['email'] == 'marina@exemplo.com')
-    admin.post(f"/admin/streamers/applications/{marina['id']}/reject", json={'reason': 'sem jogos'})
-    freeze(timeutil.now() + timedelta(days=91))
+    admin.post(f"/admin/streamers/applications/{marina['id']}/reject", json={'reason_id': _reason(admin)})
+    start = timeutil.now()
+    freeze(start + timedelta(days=80))
+    _apply('fica@exemplo.com')                                  # sem decisão há 11 dias: fica
+    freeze(start + timedelta(days=91))
     with tx() as conn:
         assert streamer_applications.purge(conn) == 2
     assert [r['email'] for r in _rows()] == ['fica@exemplo.com']
@@ -277,6 +289,8 @@ def test_nova_politica_cobre_candidatos_sem_exigir_novo_aceite(world):
     body = Api().get('/policies/privacy').json()['body']
     assert '## 12. Candidatura a parceiro streamer' in body and '90 dias' in body and '{' not in body
     assert 'parceiros streamers, candidatos à parceria' in body
+    assert 'sem decisão: 30 dias após o envio; aprovadas: 6 meses após a aprovação' in body
+    assert 'As aprovadas são apagadas 6 meses após a aprovação' in body
     table = body[body.index('## 6.'):body.index('## 7.')]
     assert '| Candidaturas de streamer |' in table and table.index('| Candidaturas') > table.index('| Logs operacionais')
     user = make_user('google601')
@@ -486,7 +500,7 @@ def test_ipv6_conta_por_bloco_e_canal_guarda_o_que_o_identifica():
 
 def test_recusada_recente_deixa_rastro_sem_dados_na_auditoria(admin):
     _apply()
-    admin.post(f"/admin/streamers/applications/{_rows()[0]['id']}/reject", json={'reason': 'sem jogos'})
+    admin.post(f"/admin/streamers/applications/{_rows()[0]['id']}/reject", json={'reason_id': _reason(admin)})
     _new_email_limits()
     assert _apply().json() == {'ok': True}
     with tx() as conn:
@@ -502,7 +516,7 @@ def test_fila_nunca_esconde_aberta_e_mostra_a_mais_antiga_primeiro(admin, monkey
         freeze(start + timedelta(minutes=i))
         _apply(email)
     last = _rows()[-1]['id']
-    admin.post(f'/admin/streamers/applications/{last}/reject', json={'reason': 'sem jogos'})
+    admin.post(f'/admin/streamers/applications/{last}/reject', json={'reason_id': _reason(admin)})
     assert [r['email'] for r in admin.get('/admin/streamers/applications').json()] == [
         'antiga@exemplo.com', 'nova@exemplo.com', 'fim@exemplo.com']
 
@@ -593,3 +607,97 @@ def test_migracao_146_falha_se_a_politica_vigente_mudou(world, old, new):
         conn.execute("update policy_documents set is_current=true, body=%s where kind='privacy' and version='1.2'",
                      (base.replace(old, new),))
         conn.execute(block)
+
+
+def test_prazos_sem_decisao_30_dias_e_aprovada_6_meses(admin, freeze):
+    start = timeutil.now()
+    freeze(start)
+    for email in ('nova@exemplo.com', 'analise@exemplo.com', 'aprovada@exemplo.com'):
+        _apply(email)
+    ids = {r['email']: r['id'] for r in _rows()}
+    base = '/admin/streamers/applications'
+    assert admin.post(f"{base}/{ids['analise@exemplo.com']}/review").status_code == 200
+    streamer = admin.post(f"{base}/{ids['aprovada@exemplo.com']}/approve", json={}).json()['streamer_id']
+
+    def run(days):
+        freeze(start + timedelta(days=days))
+        with tx() as conn:
+            streamer_applications.purge(conn)
+        return sorted(r['email'] for r in _rows())
+
+    assert len(run(29)) == 3
+    assert run(31) == ['aprovada@exemplo.com']                       # sem decisão: 30 dias após o envio
+    assert run(178) == ['aprovada@exemplo.com']
+    assert run(186) == []                                            # 6 meses após a aprovação
+    with tx() as conn:                                               # o cadastro fica; a ficha perde audiência e mensagem
+        assert streamers.detail(conn, streamer)['application'] is None
+
+
+def test_motivos_de_recusa_sao_cadastrados_e_o_candidato_recebe_o_texto_escolhido(admin):
+    url = '/admin/streamers/rejection-reasons'
+    seeded = admin.get(url).json()
+    assert len(seeded) == 5 and all(r['active'] for r in seeded)
+    assert login(make_user('cliente601r')).get(url).status_code == 403
+    created = admin.post(url, json={'title': 'Agenda', 'text': 'Não temos vaga neste período.'}).json()
+    assert created['position'] == 60
+    _apply()
+    app_id = _rows()[0]['id']
+    reject = f'/admin/streamers/applications/{app_id}/reject'
+    assert admin.patch(f"{url}/{created['id']}", json={'active': False}).json()['active'] is False
+    r = admin.post(reject, json={'reason_id': created['id']})
+    assert r.status_code == 422 and r.json()['code'] == 'invalid_rejection_reason'
+    assert admin.post(reject, json={'reason': 'texto livre não vale mais'}).status_code == 422
+    assert admin.patch(f"{url}/{created['id']}", json={'active': True, 'text': 'Sem vaga neste mês, tente depois.'}).status_code == 200
+    assert admin.post(reject, json={'reason_id': created['id']}).status_code == 200
+    assert 'Sem vaga neste mês' in _mail('marina@exemplo.com')['body_text']
+    admin.patch(f"{url}/{created['id']}", json={'text': 'Outro texto, depois da recusa.'})
+    detail = admin.get(f'/admin/streamers/applications/{app_id}').json()
+    assert detail['rejection_reason'] == 'Sem vaga neste mês, tente depois.'      # o que a pessoa recebeu
+    with tx() as conn:
+        actions = [r['action'] for r in all_(conn, """select action from audit_logs
+            where table_name='streamer_rejection_reasons' order by id""")]
+    assert actions[0] == 'streamer.rejection_reason_created' and actions.count('streamer.rejection_reason_updated') == 3
+
+
+def test_quer_alugar_aparece_para_todo_admin_da_fila(admin):
+    _apply()
+    user = make_user('interessada601')
+    with tx() as conn:
+        conn.execute("""update users set email='marina@exemplo.com', email_verified_at=now(), owner_interest_at=now()
+            where id=%s""", (user['id'],))
+        row, = streamer_applications.listing(conn, include_owner_match=False)
+        assert row['owner_interest_at'] and 'owner_match_labels' not in row
+
+
+def test_termos_do_streamer_pedem_18_anos_e_avisam_os_vinculados_uma_vez(world):
+    user = make_user('vinculada601')
+    with tx() as conn:
+        terms = one(conn, "select * from policy_documents where kind='streamer_terms' and is_current")
+        assert streamer_retention.ADULT_CLAUSE in terms['body'] and terms['version'] == '1.3'
+        assert terms['body'].index(streamer_retention.ADULT_CLAUSE) < terms['body'].index('## 1.')
+        conn.execute("delete from global_settings where key=%s", (streamer_retention.ADULT_NOTICE_KEY,))
+        streamers.create(conn, {'name': 'Vinculada', 'platforms': ['twitch'], 'commission_bps': 0}, None, None,
+                         include_owner_match=False)
+        conn.execute("update streamers set user_id=%s, linked_at=now(), linked_via='invite' where name='Vinculada'",
+                     (user['id'],))
+        conn.execute('''insert into policy_acceptances(user_id, policy_id, context)
+            select %s, id, 'streamer_enrollment' from policy_documents where kind='streamer_terms' and version='1.2' ''',
+                     (user['id'],))
+    assert streamer_retention.announce_adult_terms() == 1
+    assert streamer_retention.announce_adult_terms() == 0
+
+
+def test_migracao_146_poe_a_frase_tambem_na_candidata_do_card_598(world):
+    sql = (migrate.MIGRATIONS_DIR / '146_streamer_candidatura.sql').read_text(encoding='utf-8')
+    block = sql[sql.rindex('do $$\ndeclare'):]
+
+    class Undo(Exception):
+        pass
+
+    with pytest.raises(Undo), tx() as conn:                          # desfaz tudo no fim
+        conn.execute("""insert into policy_documents(kind, version, title, body, is_current, requires_legal_review)
+            values ('streamer_terms', 'card598-v1', 'Termos', 'Abertura.\n\n## 1. Um\nTexto.', false, true)""")
+        conn.execute(block)
+        body = one(conn, "select body from policy_documents where version='card598-v1'")['body']
+        assert body == f'Abertura.\n\n{streamer_retention.ADULT_CLAUSE}\n\n## 1. Um\nTexto.'
+        raise Undo

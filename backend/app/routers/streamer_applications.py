@@ -4,10 +4,10 @@ from __future__ import annotations
 import re
 import unicodedata
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, field_validator
 
 from ..core import security
 from ..core.context import actor_ip_var, client_signed_var
@@ -24,6 +24,7 @@ from .common import DeleteIn, jsonable
 public = APIRouter(prefix='/streamer-applications', tags=['streamer'])
 # Sob /admin/streamers: herda a permissão do menu Financeiro (admin) e o superadmin.
 admin = APIRouter(prefix='/admin/streamers/applications', tags=['admin'])
+reasons = APIRouter(prefix='/admin/streamers/rejection-reasons', tags=['admin'])
 
 
 def _one_line(value: str) -> str:
@@ -150,6 +151,53 @@ class DuplicateIn(BaseModel):
     original_id: uuid.UUID
 
 
+class RejectIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    reason_id: uuid.UUID
+
+
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=500)]
+Position = Annotated[int, Field(ge=0, le=9999)]
+
+
+class ReasonIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    title: Title
+    text: Text
+    active: StrictBool = True
+    position: Position | None = None
+
+
+class ReasonPatch(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    title: Title | None = None
+    text: Text | None = None
+    active: StrictBool | None = None
+    position: Position | None = None
+
+
+@reasons.get('')
+def list_reasons(p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return jsonable(applications.rejection_reasons(conn))
+
+
+@reasons.post('')
+def create_reason(body: ReasonIn, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        return jsonable(applications.save_reason(conn, None, body.model_dump()))
+
+
+@reasons.patch('/{reason_id}')
+def update_reason(reason_id: uuid.UUID, body: ReasonPatch, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        return jsonable(applications.save_reason(conn, reason_id, body.model_dump()))
+
+
 @admin.get('')
 def list_applications(p: Principal = Depends(ADMIN)):
     with tx() as conn:
@@ -176,8 +224,8 @@ def approve_application(application_id: uuid.UUID, body: ApproveIn, p: Principal
 
 
 @admin.post('/{application_id}/reject')
-def reject_application(application_id: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
-    return applications.reject(application_id, body.reason, p.user_id)
+def reject_application(application_id: uuid.UUID, body: RejectIn, p: Principal = Depends(ADMIN)):
+    return applications.reject(application_id, body.reason_id, p.user_id)
 
 
 @admin.post('/{application_id}/rejection-email')

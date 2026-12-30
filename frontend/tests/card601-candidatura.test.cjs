@@ -29,3 +29,19 @@ test('Card 601: o e-mail só é confirmado pelo clique, e o código vem depois d
   assert.ok(!effect.includes("'/streamer-applications/confirm'"));
   assert.ok(source.includes('onClick={confirm}'));
 });
+
+test('Card 601: a fila tem colunas Sim/Não, sem Plataformas, e "Proprietário" não vira "Não" para quem não pode ver', () => {
+  const source = read('src/components/admin/StreamerApplications.tsx');
+  const columns = source.slice(source.indexOf('cols={['));
+  for (const title of ["['Proprietário'", "['Quer alugar'", "['Duplicata'"]) assert.ok(columns.includes(title), title);
+  assert.ok(!columns.includes("['Plataformas'"));
+  assert.ok(columns.includes("r.owner_match_labels ? ") && columns.includes(": '—'"));
+});
+
+test('Card 601: a recusa escolhe um motivo da lista (sem texto livre) e a tela de motivos avisa o que não escrever', () => {
+  const source = read('src/components/admin/StreamerApplications.tsx');
+  assert.ok(source.includes('reason_id: id') && source.includes('.filter((r) => r.active)'));
+  assert.ok(!source.includes('Motivo (vai no e-mail ao candidato)'));
+  const reasons = read('src/components/admin/RejectionReasons.tsx');
+  assert.ok(reasons.includes('não cite terceiros, suspeitas, antifraude nem características pessoais.'));
+});

@@ -7,6 +7,7 @@ import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { AUDIENCES, PLATFORMS, labelOf, maskName, maskWhatsapp } from '@/lib/streamerApplication';
 import { DataTable, DropdownActions, FilterBar, need, useAction, useAsk } from './common';
+import { REASONS, type Reason } from './RejectionReasons';
 import styles from './StreamerApplications.module.css';
 
 type Status = 'new' | 'review' | 'approved' | 'rejected' | 'duplicate';
@@ -29,6 +30,7 @@ const BASE = '/admin/streamers/applications';
 const statusOf = (status: Status) => FILTERS.find(([s]) => s === status)!;
 const ONE: Record<Status, string> = { new: 'Nova', review: 'Em análise', approved: 'Aprovada', rejected: 'Recusada', duplicate: 'Duplicada' };
 const platformNames = (codes: string[]) => codes.map((c) => labelOf(PLATFORMS, c)).join(', ');
+const yesNo = (value: boolean) => <span style={{ whiteSpace: 'nowrap' }}>{value ? 'Sim' : 'Não'}</span>;
 
 function ApproveModal({ row, onDone, onClose }: { row: Detail; onDone: (message: string) => void; onClose: () => void }) {
   const [name, setName] = useState(row.name);
@@ -63,6 +65,30 @@ function ApproveModal({ row, onDone, onClose }: { row: Detail; onDone: (message:
   </Modal>;
 }
 
+function RejectModal({ row, onDone, onClose }: { row: Detail; onDone: (message: string) => void; onClose: () => void }) {
+  const reasons = useApi<Reason[]>(REASONS);
+  const [id, setId] = useState('');
+  const { run, msg, busy } = useAction();
+  const active = reasons.data?.filter((r) => r.active) ?? [];
+  const chosen = active.find((r) => r.id === id);
+  const reject = () => run(async () => {
+    need(chosen, 'Escolha o motivo da recusa.');
+    const r = await post<{ email_sent: boolean }>(`${BASE}/${row.id}/reject`, { reason_id: id });
+    onDone(r.email_sent ? 'Candidatura recusada e e-mail enviado.' : 'Candidatura recusada, mas o e-mail NÃO foi enviado. Reenvie pela candidatura.');
+  });
+  return <Modal compact title={`Recusar ${row.name}?`} onClose={onClose}>
+    <form className="stack" noValidate onSubmit={(e) => { e.preventDefault(); void reject(); }}>
+      {msg}
+      {reasons.error && <BlockError what="os motivos" error={reasons.error} onRetry={() => void reasons.reload()} />}
+      <Field label="Motivo" required><select value={id} onChange={(e) => setId(e.target.value)}>
+        <option value="">Selecione o motivo</option>{active.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}</select></Field>
+      {chosen && <p className="small">A pessoa receberá: <b>{chosen.text}</b></p>}
+      {reasons.data && !active.length && <Alert inline kind="warn">Nenhum motivo ativo. Cadastre na aba Motivos de recusa.</Alert>}
+      <BusyButton type="submit" className="btn danger" busy={busy} busyLabel="Recusando…" disabled={busy || !active.length}>Recusar e avisar por e-mail</BusyButton>
+    </form>
+  </Modal>;
+}
+
 function DuplicateModal({ row, rows, onDone, onClose }: { row: Detail; rows: Application[]; onDone: (message: string) => void; onClose: () => void }) {
   const others = rows.filter((x) => x.id !== row.id && x.status !== 'duplicate');
   const [original, setOriginal] = useState(others.find((x) => x.email === row.email)?.id ?? '');
@@ -88,20 +114,12 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
   id: string; rows: Application[]; onOpen: (id: string) => void; onStreamer: (id: string) => void; onClose: () => void; onChanged: (message: string) => void;
 }) {
   const detail = useApi<Detail>(`${BASE}/${id}`);
-  const [modal, setModal] = useState<'approve' | 'duplicate' | null>(null);
+  const [modal, setModal] = useState<'approve' | 'duplicate' | 'reject' | null>(null);
   const [ask, askDialog] = useAsk();
   const { run, msg, busy } = useAction();
   const row = detail.data;
   const done = (message: string) => { setModal(null); void detail.reload(); onChanged(message); };
   const pending = row?.status === 'new' || row?.status === 'review';
-  const reject = async () => {
-    const reason = await ask({ title: `Recusar ${row!.name}?`, label: 'Motivo (vai no e-mail ao candidato)', danger: true, confirm: 'Recusar e avisar por e-mail',
-      message: 'O texto abaixo é enviado à pessoa e fica registrado. Seja objetivo e ligado à parceria (ex.: "O canal ainda não se encaixa no perfil que buscamos agora"). Não cite outras pessoas, dados de terceiros, suspeitas, critérios antifraude nem características pessoais (idade, gênero, raça, religião, saúde, orientação sexual, opinião política).' });
-    if (reason) await run(async () => {
-      const r = await post<{ email_sent: boolean }>(`${BASE}/${id}/reject`, { reason });
-      done(r.email_sent ? 'Candidatura recusada e e-mail enviado.' : 'Candidatura recusada, mas o e-mail NÃO foi enviado. Reenvie pela candidatura.');
-    });
-  };
   const restore = () => run(async () => {
     await post(`${BASE}/${id}/restore`, {});
     done('Candidatura voltou para Novas.');
@@ -151,13 +169,14 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
       <div className="row">
         {pending && <>
           <button type="button" className="btn primary" disabled={busy} onClick={() => setModal('approve')}>Aprovar</button>
-          <button type="button" className="btn danger" disabled={busy} onClick={() => { void reject(); }}>Recusar</button>
+          <button type="button" className="btn danger" disabled={busy} onClick={() => setModal('reject')}>Recusar</button>
           <button type="button" className="btn" disabled={busy} onClick={() => setModal('duplicate')}>Marcar duplicada</button>
         </>}
         {row.status === 'duplicate' && <button type="button" className="btn" disabled={busy} onClick={() => { void restore(); }}>Voltar para Novas</button>}
         {row.status === 'rejected' && !row.rejection_email_at && <button type="button" className="btn" disabled={busy} onClick={() => { void resend(); }}>Reenviar e-mail de recusa</button>}
         <button type="button" className="btn sm" disabled={busy} onClick={() => { void remove(); }}>Apagar (LGPD)</button>
       </div>
+      {modal === 'reject' && <RejectModal row={row} onDone={done} onClose={() => setModal(null)} />}
       {modal === 'approve' && <ApproveModal row={row} onDone={done} onClose={() => setModal(null)} />}
       {modal === 'duplicate' && <DuplicateModal row={row} rows={rows} onDone={done} onClose={() => setModal(null)} />}
     </>}
@@ -182,15 +201,15 @@ export default function StreamerApplications({ rows, error, reload, onChanged, o
         <option value="">Todas</option>{FILTERS.map(([status, text]) => <option key={status} value={status}>{text} ({rows?.filter((r) => r.status === status).length ?? 0})</option>)}</select></Field>
     </FilterBar>
     <DataTable mobileCards="tablet" limit={10} rows={list} error={error?.message} empty="Nenhuma candidatura para o filtro." cols={[
-      ['Nome', (r) => <div><strong>{r.name}</strong>
-        {Boolean(r.owner_match_labels?.length) && <div><span className={`pill amber ${styles.tag}`} title={`Coincide com proprietário de console (${r.owner_match_labels!.join(', ')})`}>Coincide com proprietário</span></div>}
-        {r.owner_interest_at && <div><span className={`pill cyan ${styles.tag}`}>Quer alugar console</span></div>}
-        {Boolean(r.duplicates) && <div><span className={`pill amber ${styles.tag}`}>Tem duplicada: confira</span></div>}</div>],
+      ['Nome', (r) => <strong>{r.name}</strong>],
       ['E-mail', (r) => r.email],
-      ['Plataformas', (r) => platformNames(r.platforms)],
+      // Sem permissão para ver a coincidência, ou já decidida (não é calculada): "—", nunca um "Não" falso.
+      ['Proprietário', (r) => (r.owner_match_labels ? <span title={r.owner_match_labels.join(', ') || undefined}>{yesNo(r.owner_match_labels.length > 0)}</span> : '—')],
+      ['Quer alugar', (r) => yesNo(Boolean(r.owner_interest_at))],
+      ['Duplicata', (r) => yesNo(r.status === 'duplicate' || Boolean(r.duplicates))],
       ['Audiência', (r) => labelOf(AUDIENCES, r.audience)],
       ['Enviada em', (r) => dateTime(r.created_at)],
-      ['Situação', (r) => <><span className={`pill ${statusOf(r.status)[2]}`}>{ONE[r.status]}</span>{r.duplicate_auto && <div><span className="pill amber">Automática</span></div>}</>],
+      ['Situação', (r) => <span className={`pill ${statusOf(r.status)[2]}`} style={{ whiteSpace: 'nowrap' }}>{ONE[r.status]}</span>],
       ['', (r) => <DropdownActions label={`Ações de ${r.name}`} actions={[
         { id: 'view', label: 'Ver', execute: () => setSelected(r.id) },
         ...(r.status === 'new' ? [{ id: 'review', label: 'Colocar em análise', execute: () => { void review(r); } }] : []),

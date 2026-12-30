@@ -454,7 +454,7 @@ def admin_health():
     return _health_diagnostics()
 
 
-for r in (auth.router, me.router, catalog.router, play.router, streamer_portal.router, streamer_applications.public, streamer_applications.admin, admin.router, ai_admin.router, ai_chat_routes.router, psn_accounts.router, owner.router,
+for r in (auth.router, me.router, catalog.router, play.router, streamer_portal.router, streamer_applications.public, streamer_applications.admin, streamer_applications.reasons, admin.router, ai_admin.router, ai_chat_routes.router, psn_accounts.router, owner.router,
           launch_scripts.owner_router, launch_scripts.admin_router, console_profiles.owner_router,
           console_profiles.admin_router, maintenance_routes.router, db_connections_routes.router, title_suggestions.router, admin_popups.router):
     app.include_router(r)

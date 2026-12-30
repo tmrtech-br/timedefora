@@ -74,7 +74,7 @@ DEFAULTS = {
     'spectator_requires_screen_guard': True, # desligar pode expor telas sensíveis do jogo à fila
     'spectator_max_per_console': 1,          # padrão 1; aceita de 1 a 50 (acima de 10 sem capacidade validada)
     'streamer_applications_enabled': False,   # card 601: formulário público de candidatura de streamer
-    'streamer_confirmation_daily_limit': 100, # card 601: e-mails de confirmação de candidatura por 24 h
+    'streamer_confirmation_daily_limit': 30,  # card 601: e-mails de confirmação de candidatura por 24 h
     'support_tickets_enabled': True,          # abertura de novos chamados (mensagens em chamados abertos continuam)
     'share_button_enabled': False,            # botão Share do controle (compartilhar/transmitir pela conta do console)
     'card_payments_enabled': False,            # pagamento com cartão (desligado: só Pix, estorno sem custo)

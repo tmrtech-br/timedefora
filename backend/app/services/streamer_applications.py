@@ -3,7 +3,8 @@
 O envio é anônimo e a resposta é sempre a mesma. A candidatura só entra na fila (e só então conta para repetida,
 duplicada e afins) depois que a pessoa confirma o e-mail pelo link. Não há teto global de envios: contra abuso há
 limite por IP e por e-mail e um desafio de processamento que aparece conforme o volume. O IP só é guardado como HMAC.
-Sem confirmação, a candidatura é apagada quando o link vence (24 h) ou 48 h depois do envio; recusadas e duplicadas, depois de 90 dias (`purge_due`)."""
+Sem confirmação, a candidatura é apagada quando o link vence (24 h) ou 48 h depois do envio; sem decisão, 30 dias
+depois do envio; aprovada, 6 meses depois da aprovação; recusada e duplicada, depois de 90 dias (`purge_due`)."""
 from __future__ import annotations
 
 import hashlib
@@ -27,7 +28,9 @@ log = logging.getLogger(__name__)
 
 DAILY_LIMIT = 3                  # envios por e-mail e por IP (IPv6: por /64)
 REAPPLY_AFTER = timedelta(days=3)
-RETENTION = timedelta(days=90)
+RETENTION = timedelta(days=90)     # recusadas e duplicadas
+UNDECIDED_MAX = timedelta(days=30)
+APPROVED_MONTHS = 6               # o cadastro do parceiro continua
 OPEN = ('new', 'review')
 CLOSED_LIMIT = 500               # decididas mostradas na fila; as abertas aparecem todas
 
@@ -330,19 +333,17 @@ def _event(conn, application_id, by_user, note: str) -> None:
                                                  'by_user': by_user, 'note': note})
 
 
-def _view(conn, row: dict, *, owner_visible: bool, with_match: bool) -> dict:
+def _view(conn, row: dict, *, with_match: bool) -> dict:
     hidden = ('ip_hash', 'terms_text_hash', 'terms_policy_id', 'email_key', 'channel_key', 'confirm_token_hash',
               'confirm_expires_at', 'confirmation_sent_at', 'confirmation_attempts',
               'confirmation_retry_at')
     out = {k: v for k, v in row.items() if k not in hidden}
-    out['owner_interest_at'] = None
-    # Interesse em alugar (mesma permissão da coincidência de proprietário): o da conta vinculada ao cadastro ou,
-    # antes disso, o da conta com o mesmo e-mail confirmado.
-    if owner_visible:
-        out['owner_interest_at'] = one(conn, '''select min(u.owner_interest_at) at from users u
-            where u.deleted_at is null and (u.id=(select user_id from streamers where id=%(sid)s)
-                  or (lower(u.email)=%(email)s and u.email_verified_at is not null))''',
-            {'sid': row['streamer_id'], 'email': row['email']})['at']
+    # Interesse em alugar (todo admin que abre a fila): o da conta vinculada ao cadastro ou, antes disso, o da
+    # conta com o mesmo e-mail confirmado.
+    out['owner_interest_at'] = one(conn, '''select min(u.owner_interest_at) at from users u
+        where u.deleted_at is null and (u.id=(select user_id from streamers where id=%(sid)s)
+              or (lower(u.email)=%(email)s and u.email_verified_at is not null))''',
+        {'sid': row['streamer_id'], 'email': row['email']})['at']
     if with_match:
         out.update(streamers.owner_match_info(conn, {'email': row['email']}))
     return out
@@ -356,7 +357,7 @@ def listing(conn, *, include_owner_match: bool) -> list[dict]:
     duplicates = {r['duplicate_of']: r['n'] for r in all_(conn, """select duplicate_of, count(*) as n
         from streamer_applications where status='duplicate' and duplicate_of is not null group by duplicate_of""")}
     # A coincidência só decide algo na fila aberta (e custa várias consultas por linha).
-    return [{**_view(conn, r, owner_visible=include_owner_match,
+    return [{**_view(conn, r,
                      with_match=include_owner_match and r['status'] in OPEN),
              'duplicates': duplicates.get(r['id'], 0)} for r in rows]
 
@@ -373,7 +374,7 @@ def detail(conn, application_id, *, include_owner_match: bool) -> dict:
                if row['duplicate_streamer_id'] else None)
     duplicates = all_(conn, '''select id, name, email, channel_url, created_at from streamer_applications
         where duplicate_of=%s and status='duplicate' order by created_at, id''', (application_id,))
-    return {**_view(conn, row, owner_visible=include_owner_match, with_match=include_owner_match),
+    return {**_view(conn, row, with_match=include_owner_match),
             'events': events, 'original': original, 'original_streamer': partner, 'duplicates': duplicates}
 
 
@@ -479,13 +480,18 @@ def send_rejection(application_id, by_user) -> bool:
     return True
 
 
-def reject(application_id, reason: str, by_user) -> dict:
+def reject(application_id, reason_id, by_user) -> dict:
     with tx(by_user) as conn:
         row = _lock(conn, application_id)
+        chosen = one(conn, 'select id, title, text from streamer_rejection_reasons where id=%s and active', (reason_id,))
+        if not chosen:
+            raise unprocessable('invalid_rejection_reason', 'Este motivo não está mais disponível. Escolha outro.')
+        reason = chosen['text']          # cópia: editar o motivo depois não muda o que a pessoa recebeu
         update(conn, 'streamer_applications', row['id'], {
             'status': 'rejected', 'rejection_reason': reason, 'decided_at': timeutil.now(), 'decided_by': by_user})
-        _event(conn, row['id'], by_user, f'Recusada. Motivo: {reason}')
-        audit_event(conn, 'streamer.application_rejected', 'streamer_applications', row['id'])
+        _event(conn, row['id'], by_user, f"Recusada. Motivo: {chosen['title']}")
+        audit_event(conn, 'streamer.application_rejected', 'streamer_applications', row['id'],
+                    details={'reason_id': str(chosen['id'])})
     return {'ok': True, 'email_sent': send_rejection(application_id, by_user)}
 
 
@@ -503,6 +509,34 @@ def remove(conn, application_id, reason: str) -> None:
     audit_event(conn, 'streamer.application_deleted', 'streamer_applications', application_id, reason=reason)
 
 
+# ------------------------------------------------------------------ motivos de recusa
+def rejection_reasons(conn) -> list[dict]:
+    return all_(conn, 'select id, title, text, active, position from streamer_rejection_reasons order by position, title')
+
+
+def save_reason(conn, reason_id, data: dict) -> dict:
+    """Cria (`reason_id` vazio) ou altera. Não há exclusão: motivo que não serve mais é desativado."""
+    fields = ('title', 'text', 'active', 'position')
+    if reason_id is None:
+        if data.get('position') is None:
+            data = {**data, 'position': one(conn, 'select coalesce(max(position), 0) + 10 as n '
+                                                  'from streamer_rejection_reasons')['n']}
+        row = insert(conn, 'streamer_rejection_reasons', {k: data[k] for k in fields})
+        audit_event(conn, 'streamer.rejection_reason_created', 'streamer_rejection_reasons', row['id'],
+                    details={k: row[k] for k in fields})
+    else:
+        old = one(conn, 'select * from streamer_rejection_reasons where id=%s for update', (reason_id,))
+        if not old:
+            raise not_found('Motivo não encontrado.')
+        changes = {k: data[k] for k in fields if data.get(k) is not None and data[k] != old[k]}
+        if changes:
+            update(conn, 'streamer_rejection_reasons', old['id'], {**changes, 'updated_at': timeutil.now()})
+            audit_event(conn, 'streamer.rejection_reason_updated', 'streamer_rejection_reasons', old['id'],
+                        details={'antes': {k: old[k] for k in changes}, 'depois': changes})
+        row = {**old, **changes}
+    return {k: row[k] for k in ('id', *fields)}
+
+
 # ------------------------------------------------------------------ retenção
 def purge(conn) -> int:
     now = timeutil.now()
@@ -515,8 +549,11 @@ def purge(conn) -> int:
     conn.execute("delete from rate_limit_buckets where bucket_key like 'streamer-apply-%%' and window_started_at <= %s",
                  (now - timedelta(days=2),))
     rows = all_(conn, '''delete from streamer_applications
-        where status in ('rejected','duplicate') and coalesce(decided_at, created_at) <= %s returning id''',
-                (timeutil.now() - RETENTION,))
+        where (status in ('rejected','duplicate') and coalesce(decided_at, created_at) <= %(closed)s)
+           or (status in ('new','review') and created_at <= %(undecided)s)
+           or (status='approved' and decided_at <= %(now)s - make_interval(months => %(months)s))
+        returning id''', {'closed': now - RETENTION, 'undecided': now - UNDECIDED_MAX, 'now': now,
+                          'months': APPROVED_MONTHS})
     if rows:
         audit_event(conn, 'streamer.applications_purged', 'streamer_applications', details={'count': len(rows)})
     return len(rows)

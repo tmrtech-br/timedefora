@@ -8,6 +8,7 @@ import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { maskPix, PIX_TYPES, pixApiType, pixError, pixKeyValue, pixTypeFromApi, type PixType } from '@/lib/pix';
 import AdminHeader from './AdminHeader';
 import ConsoleCheckModal from './ConsoleCheckModal';
+import RejectionReasons from './RejectionReasons';
 import StreamerApplications, { type Application } from './StreamerApplications';
 import styles from './Streamers.module.css';
 import { AUDIENCES, labelOf, maskWhatsapp } from '@/lib/streamerApplication';
@@ -468,7 +469,7 @@ function ExpiredCommissions({ onChanged }: { onChanged: () => void }) {
 }
 
 export default function Streamers() {
-  const [tab, setTab] = useState<'partners' | 'applications'>('partners');
+  const [tab, setTab] = useState<'partners' | 'applications' | 'reasons'>('partners');
   const applications = useApi<Application[]>('/admin/streamers/applications');
   const [only, setOnly] = useState('');
   const [status, setStatus] = useState('');
@@ -546,8 +547,9 @@ export default function Streamers() {
       <button type="button" className={tab === 'partners' ? 'on' : ''} aria-pressed={tab === 'partners'} onClick={() => setTab('partners')}>Parceiros</button>
       <button type="button" className={tab === 'applications' ? 'on' : ''} aria-pressed={tab === 'applications'} onClick={() => setTab('applications')}>
         Candidaturas{applications.data?.some((a) => a.status === 'new') ? ` (${applications.data.filter((a) => a.status === 'new').length})` : ''}</button>
+      <button type="button" className={tab === 'reasons' ? 'on' : ''} aria-pressed={tab === 'reasons'} onClick={() => setTab('reasons')}>Motivos de recusa</button>
     </div>
-    {tab === 'applications' ? <StreamerApplications rows={applications.data} error={applications.error} reload={() => void applications.reload()} onStreamer={setSeeing}
+    {tab === 'reasons' ? <RejectionReasons /> : tab === 'applications' ? <StreamerApplications rows={applications.data} error={applications.error} reload={() => void applications.reload()} onStreamer={setSeeing}
       onChanged={(message) => { void applications.reload(); done(message); }} /> : <>
     <section className="card stack" aria-label="Parceiros"><h2>Parceiros</h2>
       <div><button type="button" className="btn primary" onClick={() => { setMatchNotice(null); setForm({ editing: null }); }}>Cadastrar novo</button></div>

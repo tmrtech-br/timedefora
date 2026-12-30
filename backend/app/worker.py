@@ -553,7 +553,8 @@ def tick() -> dict:
     _step(out, 'stripe_reconcile', lambda: stripe_gateway.reconcile_in_background() and None)
     # Card 597 S1b: avisos e expiração da comissão de streamer retida por cadastro incompleto (uma vez por hora).
     _step(out, 'streamer_retention', streamer_retention.run_due)
-    # Card 601: candidaturas recusadas e duplicadas são apagadas depois de 90 dias.
+    _step(out, 'streamer_terms_notice', streamer_retention.announce_adult_terms)
+    # Card 601: apaga candidaturas vencidas (sem confirmação, sem decisão, aprovadas, recusadas e duplicadas).
     _step(out, 'streamer_applications', streamer_applications.purge_due)
     # Card 601: confirmações de e-mail que ficaram sem envio (cota ou falha).
     _step(out, 'streamer_confirmations', streamer_applications.send_pending)

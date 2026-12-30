@@ -242,7 +242,7 @@ def test_mudar_ou_religar_o_prazo_publica_termos_e_recomeca(sale, freeze, change
         _change_days(boss, value)
     with tx() as conn:
         terms = streamer_link.current_terms(conn)
-        assert terms['version'] != '1.2' and f'Se em {changes[-1]} dias' in terms['body']
+        assert terms['version'] != '1.3' and f'Se em {changes[-1]} dias' in terms['body']
         assert streamer_link.terms_pending(conn, sale.person['id'])
     days = changes[-1]
     before = len(_mails())
@@ -285,7 +285,7 @@ def test_chave_pix_ilegivel_nao_expira(sale, freeze):
 def test_termos_1_2_citam_o_prazo_real_e_pedem_novo_aceite(sale):
     with tx() as conn:
         terms = streamer_link.current_terms(conn)
-        assert terms['version'] == '1.2' and 'Se em 90 dias' in terms['body'] and '{' not in terms['body']
+        assert terms['version'] == '1.3' and 'Se em 90 dias' in terms['body'] and '{' not in terms['body']
         assert streamer_link.terms_pending(conn, sale.person['id']) is False    # o vínculo de teste já aceitou a atual
     assert 'continua retido' in legal.streamer_retention_rule({'streamer_retained_expiry_days': 0})
 
