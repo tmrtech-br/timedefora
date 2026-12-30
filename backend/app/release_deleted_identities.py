@@ -8,7 +8,7 @@ excluídas pelo próprio titular (status 'deleted', já anonimizadas).
 """
 import argparse
 
-from .core.db import audit_event, tx
+from .core.db import tx
 from .services.deleted_identity import free_username, unlink_google
 
 PENDING = r"""
@@ -33,7 +33,6 @@ def release_deleted_identities(apply: bool = False) -> list[dict]:
             conn.execute("update users set username=%s, password_hash=null, status='suspended' where id=%s",
                          (free_username(conn), row['id']))
             unlink_google(conn, row['id'])
-            audit_event(conn, 'user.identity_released', 'users', row['id'], reason='card 610')
     return [{'user_id': str(r['id']), 'username': r['username'], 'google_links': r['google_links']} for r in rows]
 
 

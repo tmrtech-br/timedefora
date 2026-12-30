@@ -126,8 +126,9 @@ def test_script_simula_por_padrao_e_aplica_uma_vez(monkeypatch):
     assert by_name(release_deleted_identities(apply=True)) == expected
     assert release_deleted_identities(apply=True) == []
     with tx() as conn:
-        assert one(conn, "select 1 from audit_logs where action='user.identity_released' and record_id=%s",
-                   (str(old['id']),))
+        # O gatilho de linha registra a troca (sem o nome, que é redigido).
+        assert one(conn, """select 1 from audit_logs where source='db_trigger' and table_name='users'
+                   and record_id=%s and 'username'=any(changed_fields)""", (str(old['id']),))
         assert one(conn, 'select username from users where id=%s', (active['id'],))['username'] == 'ativo610'
         assert one(conn, 'select 1 from linked_accounts where user_id=%s and unlinked_at is null', (active['id'],))
 
