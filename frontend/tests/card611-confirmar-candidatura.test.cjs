@@ -44,17 +44,18 @@ test('Card 611: detectChannelPlatform identifica plataformas conhecidas e recusa
   assert.deepStrictEqual(detect(''), { key: 'other', label: null });
 });
 
-test('Card 611: isDefinitiveInvalidLinkError distingue link inválido (404/410/invalid_link) de falha temporária (rede/5xx/429)', () => {
+test('Card 611: isDefinitiveInvalidLinkError distingue link inválido (invalid_link/410/422) de falha temporária (404 genérico/rede/5xx/429)', () => {
   const { isDefinitiveInvalidLinkError } = loadTs('src/lib/streamerApplication.ts');
   assert.strictEqual(typeof isDefinitiveInvalidLinkError, 'function');
 
-  // Erros definitivos de link inválido/expirado
+  // Erros definitivos de link inválido/expirado/truncado
   assert.strictEqual(isDefinitiveInvalidLinkError({ status: 404, code: 'invalid_link' }), true);
-  assert.strictEqual(isDefinitiveInvalidLinkError({ status: 404, code: 'error' }), true);
   assert.strictEqual(isDefinitiveInvalidLinkError({ status: 410, code: 'error' }), true);
+  assert.strictEqual(isDefinitiveInvalidLinkError({ status: 422, code: 'error' }), true);
   assert.strictEqual(isDefinitiveInvalidLinkError({ status: 400, code: 'invalid_link' }), true);
 
-  // Falhas temporárias (devem oferecer "Tentar novamente", nunca "Link indisponível")
+  // Falhas temporárias (inclusive 404 genérico de proxy/deploy sem invalid_link)
+  assert.strictEqual(isDefinitiveInvalidLinkError({ status: 404, code: 'error' }), false);
   assert.strictEqual(isDefinitiveInvalidLinkError(new TypeError('Failed to fetch')), false);
   assert.strictEqual(isDefinitiveInvalidLinkError({ status: 500, code: 'service_unavailable' }), false);
   assert.strictEqual(isDefinitiveInvalidLinkError({ status: 502, code: 'service_unavailable' }), false);
@@ -139,8 +140,9 @@ test('Card 611: tela cobre erro temporário com Tentar novamente, região viva p
   assert.ok(!source.includes('href={preview.channel_url}'));
   assert.ok(!source.includes('email_masked') && !source.includes('masked_email'));
 
-  // Erro temporário com botão Tentar novamente separado de Link indisponível.
+  // Erro temporário com botão Tentar novamente separado de Link indisponível e validação de código truncado.
   assert.ok(source.includes('isDefinitiveInvalidLinkError'));
+  assert.ok(source.includes('code.length < 20'));
   assert.ok(source.includes('temporary_error'));
   assert.ok(source.includes('Tentar novamente'));
   assert.ok(source.includes('Link indisponível'));

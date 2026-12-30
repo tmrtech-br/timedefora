@@ -28,8 +28,8 @@ export default function Page() {
 
   useEffect(() => {
     let active = true;
-    const code = new URLSearchParams(window.location.hash.slice(1)).get('codigo') ?? '';
-    if (!code) {
+    const code = (new URLSearchParams(window.location.hash.slice(1)).get('codigo') ?? '').trim();
+    if (!code || code.length < 20 || code.length > 100) {
       setError('Este link está incompleto. Abra o link direto do e-mail.');
       setStatus('invalid');
       return;

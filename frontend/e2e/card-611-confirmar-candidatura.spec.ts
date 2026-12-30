@@ -238,10 +238,16 @@ test('Card 611: estados da tela Confirmar candidatura, erro temporário com retr
     await assertNoHorizontalOverflow(page);
     await snap(page, `depois-ja-confirmada-${vp.tag}`);
 
-    // 6) Estado: Link incompleto (sem #codigo)
+    // 6) Estado: Link incompleto (sem #codigo ou código truncado < 20 caracteres)
     await resetPage(page);
     await installMockApi(page, ANON);
     await page.goto('/parceiro-streamer/confirmar', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: 'Link indisponível', exact: true })).toBeVisible();
+    await expect(page.getByText('Este link está incompleto. Abra o link direto do e-mail.')).toBeVisible();
+
+    await resetPage(page);
+    await installMockApi(page, ANON);
+    await page.goto('/parceiro-streamer/confirmar#codigo=curto123', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: 'Link indisponível', exact: true })).toBeVisible();
     await expect(page.getByText('Este link está incompleto. Abra o link direto do e-mail.')).toBeVisible();
 
