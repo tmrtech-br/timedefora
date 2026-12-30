@@ -197,7 +197,7 @@ test('Card 611: estados da tela Confirmar candidatura, erro temporário com retr
     await expect(doneHeading).toBeVisible();
     await expect(doneHeading).toBeFocused();
     await expect(page.locator('[role="status"][aria-live="polite"]')).toContainText('E-mail confirmado');
-    await expect(page.getByText('Se os dados puderem ser analisados, respondemos por e-mail. Não é preciso fazer mais nada.')).toBeVisible();
+    await expect(page.getByText('Se os dados puderem ser analisados, respondemos por e-mail. Não é preciso fazer mais nada.', { exact: true })).toBeVisible();
     await assertValidDl(page);
     expect(confirmCalls).toBe(2);
     await assertNoHorizontalOverflow(page);
