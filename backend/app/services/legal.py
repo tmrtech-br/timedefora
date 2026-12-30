@@ -199,16 +199,14 @@ _WEEKDAYS = ('segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 's
 
 
 def streamer_payout_rule(st: dict) -> str:
-    """Card 597: prazo da comissão do streamer, igual no e-mail e nos termos. Com o repasse semanal do Stripe
-    ativo, cita as duas esperas do código (`stripe_splits.MIN_AGE` desde a aprovação do pagamento e
-    `PAYOUT_DELAY` desde o fim da sessão), com o dia e a hora dos Parâmetros; sem ele, o prazo do Pix manual."""
+    """Card 597: prazo da comissão do streamer, igual no e-mail e nos termos e igual no Pix e no Stripe. As esperas
+    são as do código (`stripe_splits.MIN_AGE` desde a aprovação do pagamento e `PAYOUT_DELAY` desde o fim da
+    sessão); o dia e a hora do repasse semanal do Stripe vêm dos Parâmetros."""
+    from .stripe_splits import MIN_AGE
     hours = int(PAYOUT_DELAY.total_seconds() // 3600)
-    if st.get('payment_gateway') == 'stripe' and st.get('payments_live') is not True:
-        from .stripe_splits import MIN_AGE
-        return (f'Pelo Stripe: liberada {MIN_AGE.days} dias depois da aprovação do pagamento e somente depois de a '
-                f'sessão terminar sem incidente (mínimo de {hours} horas após a sessão), no repasse semanal de '
-                f"{_WEEKDAYS[int(st['stripe_payout_weekday'])]}, {int(st['stripe_payout_hour'])}h, horário de Brasília.")
-    return f'Liberada {hours} horas depois de a sessão ser concluída sem problema.'
+    return (f'Liberada {MIN_AGE.days} dias depois da aprovação do pagamento e somente depois de a sessão terminar '
+            f'sem incidente (mínimo de {hours} horas após a sessão). Pelo Stripe, o envio é no repasse semanal de '
+            f"{_WEEKDAYS[int(st.get('stripe_payout_weekday', 0))]}, {int(st.get('stripe_payout_hour', 10))}h, horário de Brasília.")
 
 
 def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str, str]:

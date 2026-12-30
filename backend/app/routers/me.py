@@ -16,7 +16,7 @@ from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, client_ip, current_user, optional_user
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.usernames import username_problem
-from ..services import auth, avatars, legal, owners, account_deletion
+from ..services import auth, avatars, legal, owners, account_deletion, streamers
 from ..services.settings_store import require_enabled
 from .common import clear_session_cookies, jsonable, pick
 
@@ -528,6 +528,7 @@ def export(p: Principal = Depends(current_user)):
                                      join policy_documents d on d.id=a.policy_id where a.user_id=%s''', (p.user_id,)),
             'chamados': all_(conn, 'select subject, status, created_at from support_tickets where user_id=%s', (p.user_id,)),
             'anexos_suporte': all_(conn, 'select id, ticket_id, mime_type, size_bytes, sha256, created_at, purged_at from support_attachments where user_id=%s order by created_at', (p.user_id,)),
+            **streamers.export_data(conn, p.user_id),
         }
         audit_event(conn, 'lgpd.export', 'users', p.user_id)
     return jsonable(data)

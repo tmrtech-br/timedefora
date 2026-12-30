@@ -125,12 +125,13 @@ def unlink(conn, streamer: dict, reason: str) -> bool:
     invalidate_invites(conn, streamer['id'])
     if not streamer['user_id']:
         return False
-    conn.execute('update streamers set user_id=null, linked_at=null, linked_via=null where id=%s', (streamer['id'],))
+    conn.execute('''update streamers set user_id=null, linked_at=null, linked_via=null, payout_blocked_at=%s
+                    where id=%s''', (timeutil.now(), streamer['id']))
     audit_event(conn, 'streamer.unlinked', 'streamers', streamer['id'], reason=reason,
                 details={'user_id': str(streamer['user_id'])})
     _tell(conn, streamer['user_id'], streamer['name'],
           'A sua conta foi desvinculada do cadastro de streamer. Comissões ainda não enviadas ficam retidas '
-          'até um novo vínculo.', f'vínculo desfeito. Motivo: {reason}')
+          'até um novo vínculo ou até a equipe cadastrar de novo a chave Pix.', f'vínculo desfeito. Motivo: {reason}')
     return True
 
 
@@ -190,8 +191,8 @@ def _redeem(conn, user_id, selector: str, secret: str) -> dict | None:
         return None
     if streamer['status'] == 'archived' or streamer['user_id'] or streamer['email'] != invite['email']:
         return None
-    conn.execute("update streamers set user_id=%s, linked_at=%s, linked_via='invite' where id=%s",
-                 (user_id, now, streamer['id']))
+    conn.execute("""update streamers set user_id=%s, linked_at=%s, linked_via='invite', payout_blocked_at=null
+                    where id=%s""", (user_id, now, streamer['id']))
     conn.execute('update streamer_invites set used_at=%s, used_by=%s where id=%s', (now, user_id, invite['id']))
     audit_event(conn, 'streamer.linked', 'streamers', streamer['id'], details={'user_id': str(user_id)})
     username = one(conn, 'select username from users where id=%s', (user_id,))['username']
@@ -218,10 +219,10 @@ def accepted_at(conn, user_id, policy_id):
 
 
 def terms_pending(conn, user_id) -> bool:
-    """Quem recebe SOMENTE como streamer precisa do aceite antes do cadastro de recebimento. Proprietário de
-    console continua pelos termos de proprietário (a conta de recebimento é a mesma)."""
+    """Todo streamer vinculado precisa do aceite antes do cadastro de recebimento, mesmo sendo proprietário de
+    console: os termos de proprietário não tratam de cupom nem de comissão. O envio pelo Stripe não confere o
+    aceite (`stripe_splits.transfer`): quem já tinha conta ativa continua recebendo."""
     return conn.execute('''select 1 where exists (select 1 from streamers where user_id=%(user)s)
-        and not exists (select 1 from consoles where owner_user_id=%(user)s and deleted_at is null)
         and not exists (select 1 from policy_acceptances a join policy_documents d on d.id=a.policy_id
             where a.user_id=%(user)s and a.context=%(context)s and d.kind=%(kind)s and d.is_current)''',
                         {'user': user_id, 'context': TERMS_CONTEXT, 'kind': TERMS_KIND}).fetchone() is not None
@@ -260,6 +261,9 @@ def accept_terms(conn, principal, policy_id, accepted_sections: list[int], passw
         raise unprocessable('acceptance_required', 'Marque o aceite de todas as cláusulas para continuar.')
     security.rate_limit(f'streamer_terms:{principal.user_id}', 8, 900)
     owner_terms.confirm_text(terms, text_hash)
+    if not user['password_hash']:
+        raise unprocessable('password_not_set', 'Sua conta entra com o Google e ainda não tem senha. Crie uma senha '
+                                                'no seu perfil e volte para aceitar os termos.')
     if not security.verify_password(user['password_hash'], password):
         raise unprocessable('invalid_password', 'Senha incorreta. Digite a senha da sua conta para confirmar.',
                             fields={'password': 'Senha incorreta.'})
