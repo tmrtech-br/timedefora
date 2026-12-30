@@ -5,6 +5,45 @@ export const AUDIENCES: [string, string][] = [['upto_500', 'Até 500 seguidores'
   ['10k_50k', '10 mil a 50 mil'], ['over_50k', 'Mais de 50 mil']];
 export const labelOf = (options: [string, string][], value: string) => options.find(([v]) => v === value)?.[1] ?? value;
 
+export type ChannelPlatformKey = 'twitch' | 'youtube' | 'kick' | 'tiktok' | 'instagram' | 'other';
+export type ChannelPlatformInfo = { key: ChannelPlatformKey; label: string | null };
+
+const CHANNEL_DOMAINS: Array<[ChannelPlatformKey, string, string[]]> = [
+  ['twitch', 'Twitch', ['twitch.tv']],
+  ['youtube', 'YouTube', ['youtube.com', 'youtu.be']],
+  ['kick', 'Kick', ['kick.com']],
+  ['tiktok', 'TikTok', ['tiktok.com']],
+  ['instagram', 'Instagram', ['instagram.com']],
+];
+
+/** Identifica a plataforma pelo domínio exato do link do canal (para exibir ícone compatível). */
+export function detectChannelPlatform(channelUrl: string): ChannelPlatformInfo {
+  const raw = channelUrl.trim();
+  if (!raw) return { key: 'other', label: null };
+  try {
+    const host = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).hostname.toLowerCase();
+    for (const [key, label, domains] of CHANNEL_DOMAINS) {
+      if (domains.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
+        return { key, label };
+      }
+    }
+  } catch {
+    return { key: 'other', label: null };
+  }
+  return { key: 'other', label: null };
+}
+
+/**
+ * Distingue link definitivamente inválido/expirado (`invalid_link`, 410 ou 422)
+ * de falhas temporárias (rede, 5xx, 429 ou 404 genérico de rota/gateway) que devem oferecer "Tentar novamente".
+ */
+export function isDefinitiveInvalidLinkError(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false;
+  const candidate = cause as { status?: unknown; code?: unknown };
+  if (candidate.code === 'invalid_link') return true;
+  return candidate.status === 410 || candidate.status === 422;
+}
+
 export type ApplicationForm = {
   name: string; email: string; channel_url: string; platforms: string[]; audience: string; whatsapp: string; message: string;
   accept: boolean; adult: boolean; website: string;
