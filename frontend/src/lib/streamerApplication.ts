@@ -5,6 +5,34 @@ export const AUDIENCES: [string, string][] = [['upto_500', 'Até 500 seguidores'
   ['10k_50k', '10 mil a 50 mil'], ['over_50k', 'Mais de 50 mil']];
 export const labelOf = (options: [string, string][], value: string) => options.find(([v]) => v === value)?.[1] ?? value;
 
+export type ChannelPlatformKey = 'twitch' | 'youtube' | 'kick' | 'tiktok' | 'instagram' | 'other';
+export type ChannelPlatformInfo = { key: ChannelPlatformKey; label: string | null };
+
+const CHANNEL_DOMAINS: Array<[ChannelPlatformKey, string, string[]]> = [
+  ['twitch', 'Twitch', ['twitch.tv']],
+  ['youtube', 'YouTube', ['youtube.com', 'youtu.be']],
+  ['kick', 'Kick', ['kick.com']],
+  ['tiktok', 'TikTok', ['tiktok.com']],
+  ['instagram', 'Instagram', ['instagram.com']],
+];
+
+/** Identifica a plataforma pelo domínio exato do link do canal (para exibir ícone compatível). */
+export function detectChannelPlatform(channelUrl: string): ChannelPlatformInfo {
+  const raw = channelUrl.trim();
+  if (!raw) return { key: 'other', label: null };
+  try {
+    const host = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).hostname.toLowerCase();
+    for (const [key, label, domains] of CHANNEL_DOMAINS) {
+      if (domains.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
+        return { key, label };
+      }
+    }
+  } catch {
+    return { key: 'other', label: null };
+  }
+  return { key: 'other', label: null };
+}
+
 export type ApplicationForm = {
   name: string; email: string; channel_url: string; platforms: string[]; audience: string; whatsapp: string; message: string;
   accept: boolean; adult: boolean; website: string;
