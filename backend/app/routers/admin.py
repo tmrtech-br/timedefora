@@ -21,13 +21,14 @@ from ..config import settings
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
+from ..core.context import client_signed_var
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, too_many, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
 from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money, scrub_support_money
 from ..core.permissions import money_visible as _money_visible, owner_match_visible as _owner_match_visible
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback, multiplayer
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamer_retention, streamers, support, support_attachments
+from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamer_applications, streamer_retention, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services import owners as owner_program
 from ..services.consoles import console_ref, retire_console, retire_owner_consoles
@@ -3686,7 +3687,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
                      'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
-                     'psapp_link_enabled', 'payout_delay_days', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'streamer_retained_expiry_days', 'streamer_retained_expiry_test', 'streamer_pix_mfa_cooldown_hours', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
+                     'psapp_link_enabled', 'payout_delay_days', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'streamer_retained_expiry_days', 'streamer_retained_expiry_test', 'streamer_pix_mfa_cooldown_hours', 'streamer_applications_enabled', 'streamer_confirmation_daily_limit', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
                      'spectator_requires_screen_guard', 'checkout_connection_consent_enabled', 'checkout_connection_policy_version'}
 
 
@@ -3845,6 +3846,7 @@ def get_all_settings(p: Principal = Depends(ADMIN)):
         unlinked = psapp_flow.unlinked_ps5_count(conn)
         doomed = psapp_flow.unlinked_ps5_reservations(conn)
         spectator = spectator_metrics(conn)
+        streamer_quota = streamer_applications.confirmations(conn)
     hidden = set() if _money_visible(p) else set(MONEY_SETTINGS)  # só as chaves: mascarar texto seria gravado de volta
     if not p.has('superadmin'):
         hidden.update(('multiplayer_enabled', 'multiplayer_test_users'))
@@ -3853,6 +3855,8 @@ def get_all_settings(p: Principal = Depends(ADMIN)):
             'spectator': spectator, 'psapp_unlinked_ps5': unlinked,
             'psapp_unlinked_reservations': doomed,
             'supplier_readiness': legal.supplier_readiness(current),
+            # Card 601: o próprio pedido do painel mostra se o site assina o IP com o segredo certo.
+            'streamer_readiness': {'ready': client_signed_var.get(), **streamer_quota},
             # Card 597: só o estado; a chave e os segredos nunca saem do servidor.
             'stripe': {'configured': stripe_provider.configured(), 'test_users': len(settings.stripe_test_user_ids)}}
 
@@ -3938,6 +3942,11 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             raise unprocessable('validation_error', f'Informe um número inteiro de 0 a {maximum}.')
     if key == 'streamer_pix_mfa_cooldown_hours' and (type(body.value) is not int or not 1 <= body.value <= 720):
         raise unprocessable('invalid_value', 'Informe uma carência entre 1 e 720 horas.')
+    if key == 'streamer_confirmation_daily_limit' and (type(body.value) is not int or not 1 <= body.value <= 200):
+        raise unprocessable('validation_error', 'Informe um número inteiro de 1 a 200 e-mails por dia.')
+    if key == 'streamer_applications_enabled' and body.value is True and not client_signed_var.get():
+        raise conflict('streamer_not_ready', 'O site não está assinando o IP do visitante. Crie TDF_CLIENT_IP_SECRET '
+                                             'com o mesmo valor na API e na Vercel antes de ligar a candidatura.')
     if key == 'streamer_retained_expiry_days' and (type(body.value) is not int or not 0 <= body.value <= 3650):
         raise unprocessable('validation_error', 'Informe um número inteiro de 0 a 3650 dias (0 desliga).')
     if key == 'payment_gateway' and body.value not in ('mercadopago', 'stripe'):
@@ -4196,7 +4205,7 @@ def publish_policy(body: PolicyIn, p: Principal = Depends(SUPER)):
         except psycopg.errors.UniqueViolation:
             raise conflict('version_exists', 'Versão já publicada ou existente.')
         if body.publish and ((body.kind == 'owner_terms' and payout_deadline._numeric_version_at_least(version, (2, 4))) or
-                             (body.kind == 'streamer_terms' and payout_deadline._numeric_version_at_least(version, (1, 3)))):
+                             (body.kind == 'streamer_terms' and payout_deadline.is_streamer_payout_terms(frozen_body))):
             payout_deadline.notify_terms_rollout(conn)
     return jsonable(row)
 
@@ -4264,7 +4273,7 @@ def publish_policy_draft(policy_id: uuid.UUID, body: PolicyPublishIn | None = No
         frozen_body = payout_deadline.freeze_policy_body(conn, doc['kind'], doc['version'], doc['body'])
         row = update(conn, 'policy_documents', policy_id, {'is_current': True, 'published_at': timeutil.now(), 'body': frozen_body})
         if ((doc['kind'] == 'owner_terms' and payout_deadline._numeric_version_at_least(doc['version'], (2, 4))) or
-            (doc['kind'] == 'streamer_terms' and payout_deadline._numeric_version_at_least(doc['version'], (1, 3)))):
+            (doc['kind'] == 'streamer_terms' and payout_deadline.is_streamer_payout_terms(frozen_body))):
             payout_deadline.notify_terms_rollout(conn)
     return jsonable(row)
 

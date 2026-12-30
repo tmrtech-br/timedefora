@@ -1,7 +1,9 @@
 import { devices, expect, test, type Page } from '@playwright/test';
 
 // Card 400: Android/Chrome — tela de encerramento sem vazamento, alvos de toque de 44 px e cabeçalho sem rolagem horizontal.
-test.use({ ...devices['Pixel 7'] });
+// Remove defaultBrowserType do preset Pixel 7 para que o projeto webkit execute o teste de iPhone no WebKit real.
+const { defaultBrowserType: _pixelBrowser, ...pixel7 } = devices['Pixel 7'];
+test.use(pixel7);
 
 const USER = { id: 'u1', full_name: 'Jogadora Com Nome Completo Bem Comprido', username: 'jogadora_nome_comprido_teste', roles: ['user'],
   status: 'active', email_verified: true, mfa_enabled: false, unread_notifications: 3, avatar_url: null };
@@ -26,7 +28,8 @@ async function mock(page: Page, endReason: string) {
 }
 
 for (const vp of [{ width: 360, height: 800 }, { width: 393, height: 851 }, { width: 412, height: 915 }, { width: 915, height: 412 }]) {
-  test(`card 400: encerramento da sessão cabe e tem toque de 44 px em ${vp.width}x${vp.height}`, async ({ page }) => {
+  test(`card 400: encerramento da sessão cabe e tem toque de 44 px em ${vp.width}x${vp.height}`, async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'ajustes exclusivos de Android/Chrome');
     await page.setViewportSize(vp);
     await mock(page, 'failure');
     await page.goto('/jogar/layout');
@@ -59,37 +62,69 @@ for (const vp of [{ width: 360, height: 800 }, { width: 393, height: 851 }, { wi
   });
 }
 
-test('card 400: cabeçalho logado com nome comprido não passa da tela e tem alvos de 44 px', async ({ page }) => {
-  for (const width of [360, 393, 412]) {
+test('card 400: cabeçalho logado com nome comprido não passa da tela e tem alvos de 44 px', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'ajustes exclusivos de Android/Chrome');
+  for (const width of [360, 375, 393, 412, 440, 480]) {
     await page.setViewportSize({ width, height: 851 });
     await mock(page, 'time_up');
     await page.goto('/jogos');
     await expect(page.getByRole('button', { name: 'Abrir menu' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await expect(page.locator('header.topbar .user-chip > span:not(.avatar)')).toBeHidden();
     for (const loc of [page.getByRole('button', { name: 'Abrir menu' }), page.getByRole('link', { name: 'Favoritos' }), page.getByRole('link', { name: /^Notificações/ }), page.getByRole('link', { name: /^Perfil de/ })]) {
       const b = (await loc.boundingBox())!;
       expect(b.width).toBeGreaterThanOrEqual(44);
       expect(b.height).toBeGreaterThanOrEqual(44);
       expect(b.x + b.width).toBeLessThanOrEqual(width);
     }
+    const chip = (await page.locator('header.topbar .user-chip').boundingBox())!;
+    const avatar = (await page.locator('header.topbar .user-chip .avatar').boundingBox())!;
+    expect(Math.abs((avatar.x + avatar.width / 2) - (chip.x + chip.width / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs((avatar.y + avatar.height / 2) - (chip.y + chip.height / 2))).toBeLessThanOrEqual(1);
   }
 });
 
-// O iOS (WebKit) não recebe os ajustes de Android; só dá para provar no projeto webkit.
-test('card 400: iPhone não recebe os ajustes exclusivos de Android', async ({ browser, browserName }) => {
+// O iOS (WebKit) não recebe os ajustes exclusivos de Android; já o cabeçalho compacto 44x44 a 390 px (cards 500/602) vale também no iPhone.
+test('card 400: iPhone não recebe os ajustes exclusivos de Android e mantém avatar centralizado a 390 px', async ({ browser, browserName }) => {
   test.skip(browserName !== 'webkit', 'precisa do WebKit real (-webkit-touch-callout)');
   const ctx = await browser.newContext({ ...devices['iPhone 13'] });
   const page = await ctx.newPage();
   await mock(page, 'time_up');
   await page.goto('/jogos');
   await expect(page.getByRole('button', { name: 'Abrir menu' })).toBeVisible();
-  expect((await page.getByRole('button', { name: 'Abrir menu' }).boundingBox())!.width).toBeLessThan(44);
-  await expect(page.locator('.user-chip > span:not(.avatar)')).toBeVisible();
+  // Regra exclusiva de Android (@supports not (-webkit-touch-callout: none)): no WebKit com suporte a -webkit-touch-callout (iOS), links do rodapé legal não recebem 44 px.
+  if (await page.evaluate(() => CSS.supports('-webkit-touch-callout', 'none'))) {
+    expect((await page.locator('.footer-legal a').first().boundingBox())!.height).toBeLessThan(44);
+  }
+  // Cards 602/605: em 375–480 px (inclui iPhone Pro Max 440 px) o nome fica oculto (mantido no aria-label) e o avatar centralizado em 44x44 sem estouro.
+  for (const width of [375, 390, 440, 480]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(page.locator('.user-chip > span:not(.avatar)')).toBeHidden();
+    const chip = (await page.locator('header.topbar .user-chip').boundingBox())!;
+    const avatar = (await page.locator('header.topbar .user-chip .avatar').boundingBox())!;
+    expect(chip.width).toBeGreaterThanOrEqual(44);
+    expect(chip.height).toBeGreaterThanOrEqual(44);
+    expect(chip.x + chip.width).toBeLessThanOrEqual(width);
+    expect(Math.abs((avatar.x + avatar.width / 2) - (chip.x + chip.width / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs((avatar.y + avatar.height / 2) - (chip.y + chip.height / 2))).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  }
+  // Logo acima de 480 px o nome reaparece legível (truncado com reticências) e o avatar segue centralizado verticalmente.
+  await page.setViewportSize({ width: 481, height: 844 });
+  await expect(page.locator('header.topbar .user-chip > span:not(.avatar)')).toBeVisible();
+  const nameBox = (await page.locator('header.topbar .user-chip > span:not(.avatar)').boundingBox())!;
+  const chip481 = (await page.locator('header.topbar .user-chip').boundingBox())!;
+  const avatar481 = (await page.locator('header.topbar .user-chip .avatar').boundingBox())!;
+  expect(nameBox.width).toBeGreaterThanOrEqual(40);
+  expect(chip481.x + chip481.width).toBeLessThanOrEqual(481);
+  expect(Math.abs((avatar481.y + avatar481.height / 2) - (chip481.y + chip481.height / 2))).toBeLessThanOrEqual(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await ctx.close();
 });
 
 // A tela da sessão (gamepad) não pode ser engordada pelos ajustes de toque do card 400.
-test('card 400: botões do gamepad da sessão ativa continuam com o tamanho original', async ({ page }) => {
+test('card 400: botões do gamepad da sessão ativa continuam com o tamanho original', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'ajustes exclusivos de Android/Chrome');
   await page.addInitScript(() => { sessionStorage.setItem('lp_input_layout', 'fake'); });
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname; const now = new Date();

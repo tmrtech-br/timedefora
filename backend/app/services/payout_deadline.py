@@ -24,6 +24,13 @@ def _numeric_version_at_least(value, minimum):
     return bool(match and tuple(map(int, match.groups())) >= minimum)
 
 
+STREAMER_PAYOUT_CLAUSE = 'Este prazo se aplica a novas vendas após o aceite deste termo.'
+
+
+def is_streamer_payout_terms(body):
+    return STREAMER_PAYOUT_CLAUSE in str(body or '')
+
+
 def _accepted_days(body, *, owner):
     """Extrai o prazo do texto efetivamente aceito, nunca do parâmetro atual."""
     pattern = r'(?<!\d)(\d{1,2})\s+dias?\s+(?:após a|depois da)\s+aprovação do pagamento'
@@ -48,11 +55,11 @@ def sale_snapshot(conn, owner_user_id, streamer_user_id):
                 raise conflict('payout_terms_invalid', 'O prazo aceito pelo proprietário precisa ser revisado antes da venda.')
     streamer_days = None
     if streamer_user_id:
-        accepted = conn.execute("""select d.version, a.details->>'body' as body from policy_acceptances a
+        accepted = conn.execute("""select d.version, d.body as policy_body, a.details->>'body' as body from policy_acceptances a
             join policy_documents d on d.id=a.policy_id
             where a.user_id=%s and a.context='streamer_enrollment' and d.kind='streamer_terms'
               and d.is_current for share of d""", (streamer_user_id,)).fetchone()
-        if accepted and _numeric_version_at_least(accepted['version'], (1, 3)):
+        if accepted and is_streamer_payout_terms(accepted['policy_body']) and is_streamer_payout_terms(accepted['body']):
             streamer_days = _accepted_days(accepted['body'], owner=False)
             if streamer_days is None:
                 raise conflict('payout_terms_invalid', 'O prazo aceito pelo streamer precisa ser revisado antes da venda.')
@@ -65,7 +72,7 @@ def freeze_policy_body(conn, kind, version, body):
     if kind == 'owner_terms' and owner_terms.is_payout_terms(version):
         marker = '{prazo_repasse_novo}'
         value = legal.variables_from_settings(get_settings(conn))[marker]
-    elif kind == 'streamer_terms' and _numeric_version_at_least(version, (1, 3)):
+    elif kind == 'streamer_terms' and is_streamer_payout_terms(body):
         marker = '{prazo_streamer}'
         st = get_settings(conn)
         value = legal.streamer_payout_rule(st)
@@ -88,7 +95,7 @@ def prepare_revised_terms(conn):
     from . import owner_terms
     for kind, minimum in (('owner_terms', (2, 4)), ('streamer_terms', (1, 3))):
         doc = one(conn, 'select * from policy_documents where kind=%s and is_current for update', (kind,))
-        if not doc or not _numeric_version_at_least(doc['version'], minimum):
+        if not doc or not _numeric_version_at_least(doc['version'], minimum) or (kind == 'streamer_terms' and not is_streamer_payout_terms(doc['body'])):
             continue  # as candidatas iniciais já existem e ainda não estão vigentes
         if kind == 'owner_terms':
             pattern = r'\b\d{1,2} dias? após a aprovação do pagamento e somente depois de a sessão terminar sem incidente, com mínimo de 24 horas após a sessão'
@@ -135,11 +142,11 @@ def notify_terms_rollout(conn):
     from ..core.db import all_, one
     from psycopg.types.json import Jsonb
     lock(conn, exclusive=True)
-    rows = all_(conn, """select kind, version from policy_documents
+    rows = all_(conn, """select kind, version, body from policy_documents
         where is_current and not requires_legal_review and kind in ('owner_terms','streamer_terms')""")
-    versions = {row['kind']: row['version'] for row in rows}
-    if not (_numeric_version_at_least(versions.get('owner_terms'), (2, 4)) and
-            _numeric_version_at_least(versions.get('streamer_terms'), (1, 3))):
+    docs = {row['kind']: row for row in rows}
+    if not (_numeric_version_at_least(docs.get('owner_terms', {}).get('version'), (2, 4)) and
+            is_streamer_payout_terms(docs.get('streamer_terms', {}).get('body'))):
         return
     marker = one(conn, """insert into global_settings(key,value) values ('card598_rollout_notified',%s)
         on conflict (key) do nothing returning key""", (Jsonb(True),))

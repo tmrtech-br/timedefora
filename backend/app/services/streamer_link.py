@@ -165,7 +165,7 @@ def redeem(principal, code: str, ip: str) -> dict:
 
 
 def _redeem(conn, user_id, selector: str, secret: str) -> dict | None:
-    user = one(conn, 'select status, email_verified_at from users where id=%s for update', (user_id,))
+    user = one(conn, 'select status, email_verified_at, email from users where id=%s for update', (user_id,))
     if not user or user['status'] != 'active' or not user['email_verified_at']:
         raise forbidden('Confirme seu e-mail e mantenha a conta ativa para vincular.', code='account_not_eligible')
     if one(conn, "select 1 from streamers where user_id=%s and status<>'archived'", (user_id,)):
@@ -191,6 +191,10 @@ def _redeem(conn, user_id, selector: str, secret: str) -> dict | None:
         return None
     if streamer['status'] == 'archived' or streamer['user_id'] or streamer['email'] != invite['email']:
         return None
+    # Card 601: só depois do código conferido, para não revelar nada a quem não o tem. O convite não é gasto.
+    if streamer.get('invite_same_email') and (user['email'] or '').lower() != invite['email'].lower():
+        raise forbidden('Este código só vale para a conta com o mesmo e-mail da candidatura. Entre com essa conta.',
+                        code='email_mismatch')
     conn.execute("""update streamers set user_id=%s, linked_at=%s, linked_via='invite', payout_blocked_at=null
                     where id=%s""", (user_id, now, streamer['id']))
     conn.execute('update streamer_invites set used_at=%s, used_by=%s where id=%s', (now, user_id, invite['id']))
@@ -208,7 +212,7 @@ def current_terms(conn) -> dict:
     if not doc:
         raise unprocessable('no_terms', 'Termos do streamer indisponíveis. Fale com o suporte.')
     from . import payout_deadline
-    if payout_deadline._numeric_version_at_least(doc['version'], (1, 3)):
+    if payout_deadline.is_streamer_payout_terms(doc['body']):
         body = legal.render(conn, doc['body'])
     else:
         # Versões antigas mantêm os sete dias publicados, mesmo após troca do parâmetro.
@@ -240,14 +244,16 @@ def access(conn, principal) -> dict:
     _require_personal(principal)
     mine = linked(conn, principal.user_id)
     if not mine:
-        return {'linked': False}
+        return {'linked': False, 'same_as_owner_pix': None}
     from . import streamer_retention
+    from . import streamers
     terms = current_terms(conn)
     is_owner = 'owner' in principal.roles
     return {'linked': True, 'name': mine['name'], 'status': mine['status'],
             'owner_authorized': mine['owner_authorized'], 'is_owner': is_owner,
             'has_pix': streamer_retention.has_pix(mine), 'pix_masked': mine['destination_masked'],
             'pix_key_type': mine['pix_key_type'],
+            'same_as_owner_pix': streamers.same_as_owner_pix(conn, principal.user_id, mine['destination_enc']),
             'retention': streamer_retention.at_risk(conn, mine['id']),
             'terms': {**terms, 'accepted_at': accepted_at(conn, principal.user_id, terms['id'])}}
 

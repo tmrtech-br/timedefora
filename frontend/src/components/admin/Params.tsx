@@ -12,7 +12,7 @@ import { useSeesMoney } from '@/lib/useSeesMoney';
 import { useAction } from './common';
 import { BusyButton } from '@/components/busy/Busy';
 
-type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[]; psapp_unlinked_ps5?: number; psapp_unlinked_reservations?: number; supplier_readiness?: { ready: boolean; missing: string[] }; stripe?: { configured: boolean; test_users: number } };
+type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[]; psapp_unlinked_ps5?: number; psapp_unlinked_reservations?: number; supplier_readiness?: { ready: boolean; missing: string[] }; stripe?: { configured: boolean; test_users: number }; streamer_readiness?: { ready: boolean; used: number; limit: number; full: boolean } };
 type Platform = { code: string; name: string; family: string };
 
 /** Parâmetros liga/desliga: cada um é aplicado no servidor (a interface apenas esconde o que estiver desligado). */
@@ -27,6 +27,7 @@ const TOGGLES: { key: string; title: string; desc: string; invert?: boolean }[] 
   { key: 'controls_menu_enabled', title: 'Menu Teclado e mouse', desc: 'Exibe o menu do jogador e permite personalizar o mapeamento de teclas e mouse.' },
   { key: 'public_streams_enabled', title: 'Transmissões ao vivo (Assistir ao vivo)', desc: 'Mostra/oculta os links para Twitch/Kick nas páginas dos jogos e na home.' },
   { key: 'admin_popup_sticky', title: 'Popup de avisos do admin fica até fechar', desc: 'Avisos para admin e superadmin (incidente, e console ou jogo enviado por proprietário para aprovação). Desligado (padrão): o aviso some sozinho em 5 segundos. Ligado: fica na tela até ser fechado.' },
+  { key: 'streamer_applications_enabled', title: 'Candidatura pública de streamer', desc: 'Ligado: o formulário /parceiro-streamer aceita candidaturas. Desligado (padrão): fica fechado. Só liga com TDF_CLIENT_IP_SECRET igual na API e na Vercel.' },
   { key: 'support_tickets_enabled', title: 'Abertura de chamados no suporte', desc: 'Desligado: novos chamados bloqueados; respostas em chamados abertos continuam.' },
   { key: 'card_payments_enabled', title: 'Pagamento com cartão', desc: 'Desligado (padrão): o cliente paga só com Pix (estorno sem custo). Ligado: mostra "Pagar com cartão" no checkout; estornos de cartão seguem regras e verificações adicionais.' },
   { key: 'mp_account_money_enabled', title: 'Saldo do Mercado Pago', desc: 'Desligado (padrão): o checkout pede ao Mercado Pago somente Pix. Ligado: não pede a exclusão do saldo da conta Mercado Pago. Cartões, boleto e caixa eletrônico continuam bloqueados. O Mercado Pago pode mostrar o saldo mesmo desligado, se recusar a exclusão.' },
@@ -118,6 +119,7 @@ const NUMBERS: { key: string; title: string; unit: string; min: number; max: num
   { key: 'console_reconnect_timeout_seconds', title: 'Prazo para reconectar ao console durante uma sessão', unit: 's', min: 15, max: 300 },
   { key: 'agent_heartbeat_timeout_seconds', title: 'Tempo sem sinal do agente para marcar console offline', unit: 's', min: 30, max: 900 },
   { key: 'player_video_max_kbps', title: 'Qualidade máxima do vídeo para o jogador (720p30: 4000 · 720p60: 6000 · internet fraca: 2500)', unit: 'kbps', min: 1000, max: 15000 },
+  { key: 'streamer_confirmation_daily_limit', title: 'E-mails de confirmação de candidatura de streamer por dia (cheio: o candidato é avisado para tentar amanhã)', unit: 'e-mails', min: 1, max: 200 },
   { key: 'support_attachment_retention_days', title: 'Prazo para apagar anexos de suporte após fechar o chamado', unit: 'dias', min: 1, max: 365 },
   { key: 'min_download_mbps', title: 'Download mínimo para jogar', unit: 'Mbps', min: 1, max: 1000 },
   { key: 'max_rtt_ms', title: 'Latência máxima para jogar (provisório)', unit: 'ms', min: 20, max: 500 },
@@ -295,6 +297,16 @@ export default function Params() {
       )}
 
 
+      {s.data.streamer_readiness && !s.data.streamer_readiness.ready && (
+        <Alert inline kind="warn">
+          Candidatura de streamer não está pronta: o site não assina o IP do visitante. Crie TDF_CLIENT_IP_SECRET com o mesmo valor na API e na Vercel antes de ligar.
+        </Alert>
+      )}
+      {s.data.streamer_readiness?.full && (
+        <Alert inline kind="warn">
+          Cota de e-mails de confirmação de streamer esgotada ({s.data.streamer_readiness.used} de {s.data.streamer_readiness.limit} em 24 h): novos candidatos são avisados para tentar amanhã.
+        </Alert>
+      )}
       <section className="card params-filters" aria-label="Filtrar parâmetros">
         <label className="field">Pesquisar<input placeholder="Nome ou descrição" value={q} onChange={(e) => { setFilterClosed({}); setQ(e.target.value.slice(0, 60)); }} /></label>
         <label className="field">Tipo<select value={kind} onChange={(e) => { setFilterClosed({}); setKind(e.target.value as typeof kind); }}>

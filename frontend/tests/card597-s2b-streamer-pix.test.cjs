@@ -254,6 +254,7 @@ test('S2b: interface de MFA reconhece streamer vinculado sem promover a equipe',
 
 test('S2b: StreamerPixPanel renderiza estados (carregando, erro, sem termos, sem MFA, mascarada, histórica, sem senha e dono+streamer)', async () => {
   const streamerPixHelpers = await loadHelpers();
+  const bankingConfig = await import('../src/lib/bankingConfig.mjs');
   const stripeOnboarding = await import('../src/lib/stripeOnboarding.mjs');
   const pixHelpers = loadTs('lib/pix.ts');
   const pass = (props) => React.createElement('div', null, props.label, props.children);
@@ -276,6 +277,7 @@ test('S2b: StreamerPixPanel renderiza estados (carregando, erro, sem termos, sem
       '@/lib/api': { ApiError: Error, post: async () => ({}), put: async () => ({}) },
       '@/lib/auth': { useAuth: () => ({ me, refresh: async () => {} }) },
       '@/lib/pix': pixHelpers,
+      '@/lib/bankingConfig.mjs': bankingConfig,
       '@/lib/streamerPix.mjs': streamerPixHelpers,
       '@/lib/stripeOnboarding.mjs': stripeOnboarding,
       '@/lib/useStreamerAccess': { notifyStreamerAccessChanged() {} },
@@ -381,7 +383,7 @@ test('S2b: StreamerPixPanel renderiza estados (carregando, erro, sem termos, sem
   const stripeOnboardingSrc = fs.readFileSync(path.join(__dirname, '../src/components/StripeOnboarding.tsx'), 'utf8');
   const cardSrc = fs.readFileSync(path.join(__dirname, '../src/components/streamer/StreamerPixCard.tsx'), 'utf8');
   assert.match(stripeOnboardingSrc, /useApi<StreamerPixResponse>\(shouldFetchStreamerPix \? '\/streamer\/pix' : null\)/);
-  assert.match(stripeOnboardingSrc, /title="Chave Pix de streamer"/);
+  assert.match(stripeOnboardingSrc, /title=\{STREAMER_PIX_CARD_TITLE\}/);
   assert.match(cardSrc, /put<StreamerPixResponse>\('\/streamer\/pix'/);
   assert.match(cardSrc, /post\('\/streamer\/pix\/confirmation'\)/);
   assert.match(cardSrc, /clearSensitiveInputs\(\)/);
@@ -462,6 +464,10 @@ test('S2b: tela admin de repasse (M1/B3/B4/B5) envia expected_pix_updated_at, ex
     './AdminHeader': { default: 'AdminHeader' },
     './ConsoleCheckModal': { default: 'ConsoleCheckModal' },
     './Coupons': { useNewCoupon: () => ({ form: () => null }) },
+    './StreamerApplications': { default: 'StreamerApplications' },
+    './RejectionReasons': { default: 'RejectionReasons' },
+    './Streamers.module.css': { default: {} },
+    '@/lib/streamerApplication': { AUDIENCES: [], labelOf: () => '', maskWhatsapp: (v) => v },
     './common': {
       DataTable: 'DataTable',
       DropdownActions: 'DropdownActions',

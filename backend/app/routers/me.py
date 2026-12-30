@@ -591,7 +591,7 @@ def delete_my_account(body: DeletionIn, response: Response, p: Principal = Depen
 
 
 class OwnerInterestIn(BaseModel):
-    source: str = Field(default='landing', pattern='^(landing|signup|portal)$')
+    source: str = Field(default='landing', pattern='^(landing|signup|portal|streamer)$')
 
 
 @router.post('/owner-interest')

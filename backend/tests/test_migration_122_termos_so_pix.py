@@ -152,7 +152,7 @@ def test_runtime_serves_22_and_11_and_allows_owner_enrollment_with_provisional_n
         doc = owner_terms.document(conn)
         assert doc['version'] == '2.3'
         priv = one(conn, "select version from policy_documents where kind='privacy' and is_current")
-        assert priv['version'] == '1.2'
+        assert priv['version'] == '1.3'    # card 601: 1.2 mais a seção de candidatos
     user = make_user('dono_v22_provisorio')
     api = login(user)
     terms = api.get('/owner/program-terms').json()

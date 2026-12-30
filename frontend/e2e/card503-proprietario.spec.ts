@@ -31,7 +31,7 @@ async function open(page: Page, hash: string, consoles: unknown[] = [consoleRow]
 
 test('O4: regra de repasse em três tópicos', async ({ page }) => {
   await open(page, 'recebimento');
-  await page.getByRole('button', { name: /^Chave Pix atual/ }).click();
+  await page.getByRole('button', { name: /^Pix para receber aluguel \(proprietário\)/ }).click();
   const rules = page.getByRole('list', { name: 'Regra de repasse' });
   await expect(rules.getByRole('listitem')).toHaveCount(3);
   await expect(rules).toContainText('Quando:');

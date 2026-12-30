@@ -1,5 +1,15 @@
 {
   "actions": {
+    "streamer.application_approved": 90,
+    "streamer.application_blocked": 90,
+    "streamer.application_deleted": 90,
+    "streamer.application_duplicate": 90,
+    "streamer.application_quota_full": 90,
+    "streamer.application_rejected": 90,
+    "streamer.application_restored": 90,
+    "streamer.rejection_reason_created": 90,
+    "streamer.rejection_reason_updated": 90,
+    "streamer.applications_purged": 90,
     "streamer.invite_locked": 90,
     "streamer.invited": 90,
     "streamer.linked": 90,

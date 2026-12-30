@@ -70,6 +70,31 @@ def on_days_changed(conn, user_id) -> None:
                              dedupe=f"{EVENT}:terms:{version}:{row['user_id']}", link='/streamer')
 
 
+ADULT_CLAUSE = 'A parceria é exclusiva para pessoas com 18 anos ou mais.'   # o mesmo da migração 146
+ADULT_NOTICE_KEY = 'streamer_terms_adult_notified'
+
+
+def announce_adult_terms() -> int:
+    """Card 601: a versão dos Termos com a regra dos 18 anos vem por migração; avisa os vinculados uma vez."""
+    with tx() as conn:
+        doc = one(conn, """select version from policy_documents where kind='streamer_terms' and is_current
+            and strpos(body, %s) > 0""", (ADULT_CLAUSE,))
+        if not doc or not one(conn, '''insert into global_settings(key, value) values (%s, %s)
+                on conflict (key) do nothing returning key''', (ADULT_NOTICE_KEY, Jsonb(doc['version']))):
+            return 0
+        # Quem já tinha aceitado uma versão anterior; quem nunca aceitou lê a regra no primeiro aceite.
+        rows = all_(conn, '''select distinct s.user_id from streamers s
+            join policy_acceptances a on a.user_id=s.user_id and a.context='streamer_enrollment'
+            join policy_documents d on d.id=a.policy_id and d.kind='streamer_terms' and not d.is_current
+            where s.user_id is not null''')
+        for row in rows:
+            notifications.notify(conn, str(row['user_id']), EVENT, {'aviso':
+                                 'Os termos do streamer mudaram: a parceria passa a ser exclusiva para pessoas com 18 '
+                                 'anos ou mais. Leia e aceite a nova versão na página do streamer.'},
+                                 dedupe=f"{EVENT}:terms:{doc['version']}:{row['user_id']}", link='/streamer')
+    return len(rows)
+
+
 def _accepted_with_rule(conn, user_id, rule: str):
     """Quando a pessoa aceitou a versão vigente com ESTE prazo escrito (None: não aceitou)."""
     row = one(conn, '''select min(a.accepted_at) at from policy_acceptances a

@@ -72,6 +72,7 @@ function OwnerPortal() {
         {!t.accepted_at && !t.is_owner && <OwnerEnrollment terms={t} onDone={() => { void terms.reload(); }} />}
         {t.is_owner && (t.accepted_at || t.notice?.active || payoutTerms(t.version)) && (
           <OwnerInventory
+            ownerTermsPending={!t.accepted_at}
             isStreamer={isStreamer}
             streamerAccess={streamer.linked}
             streamerError={shouldProbeStreamer ? streamer.error : null}

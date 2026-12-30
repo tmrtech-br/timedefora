@@ -183,17 +183,17 @@ def test_migration_124_fails_atomically_on_invalid_settings(monkeypatch, bad_key
 
 
 def test_runtime_serves_124_documents_and_allows_owner_enrollment(world):
-    """Em execução, a API serve terms 2.0, cancellation 2.0, owner_terms 2.3 e privacy 1.2, mantendo adesão funcional."""
+    """Em execução, a API serve terms 2.0, cancellation 2.0, owner_terms 2.3 e privacy 1.3 (card 601: 1.2 mais a seção de candidatos), mantendo adesão funcional."""
     with tx() as conn:
         conn.execute("insert into global_settings(key, value) values ('company_legal_name', '\"Time de Fora\"'::jsonb) on conflict(key) do update set value=excluded.value")
         conn.execute("insert into global_settings(key, value) values ('company_document', '\"123.456.789-01\"'::jsonb) on conflict(key) do update set value=excluded.value")
         conn.execute("insert into global_settings(key, value) values ('company_address', '\"Rua Ficticia, 10, Fortaleza/CE\"'::jsonb) on conflict(key) do update set value=excluded.value")
         conn.execute("insert into global_settings(key, value) values ('support_email', '\"suporte@timedefora.com.br\"'::jsonb) on conflict(key) do update set value=excluded.value")
         assert owner_terms.document(conn)['version'] == '2.3'
-        assert one(conn, "select version from policy_documents where kind='privacy' and is_current")['version'] == '1.2'
+        assert one(conn, "select version from policy_documents where kind='privacy' and is_current")['version'] == '1.3'
 
     pub = TestClient(app)
-    for kind, expected_ver in (('terms', '2.0'), ('cancellation', '2.0'), ('owner_terms', '2.3'), ('privacy', '1.2')):
+    for kind, expected_ver in (('terms', '2.0'), ('cancellation', '2.0'), ('owner_terms', '2.3'), ('privacy', '1.3')):
         res = pub.get(f'/policies/{kind}')
         assert res.status_code == 200, res.text
         payload = res.json()

@@ -5,7 +5,7 @@ import pyotp
 
 from app.core import timeutil
 from app.core.db import one, tx
-from conftest import admin_api, login, make_user
+from conftest import admin_api, enrollment_payload, login, make_user
 from test_card597_streamer_s1 import _accept, _linked
 
 
@@ -32,6 +32,13 @@ def test_pix_two_users_and_owner_streamer(world, freeze):
     with tx() as conn:
         conn.execute("insert into role_assignments(user_id,role_id) select %s,id from roles where code='owner'", (owner_user['id'],))
     c = login(owner_user)
+    policy = c.get('/owner/terms').json()
+    assert c.post('/owner/enrollment', json=enrollment_payload(policy)).status_code == 200
+    owner_key = 'donox@example.test'
+    owner_saved = c.put('/owner/payout-destination', json={
+        'kind': 'pix', 'pix_key': owner_key, 'current_password': 'SenhaForte123'})
+    assert owner_saved.status_code == 200
+    assert owner_key not in owner_saved.text
     assert a.put('/streamer/pix', json=_body('novaa@example.test')).json()['code'] == 'terms_required'
     for api in (a, b, c):
         assert _accept(api).status_code == 200
@@ -56,9 +63,21 @@ def test_pix_two_users_and_owner_streamer(world, freeze):
         result = response.json()
         assert result['has_pix'] and result['pix_key_type'] == 'email' and result['updated_at']
         assert result['pix_masked'] == '••••st' and key not in response.text
+        assert result['same_as_owner_pix'] is (True if api is c else None)
+        fetched = api.get('/streamer/pix')
+        assert fetched.json()['same_as_owner_pix'] is (True if api is c else None)
+        assert key not in fetched.text
         access = api.get('/streamer/access')
         assert access.json()['has_pix'] and access.json()['pix_masked'] == '••••st'
+        assert access.json()['same_as_owner_pix'] is (True if api is c else None)
         assert key not in access.text
+    different = 'outro@example.test'  # Mesma máscara do destino do proprietário.
+    changed = c.put('/streamer/pix', json=_body(different))
+    assert changed.status_code == 200 and changed.json()['same_as_owner_pix'] is False
+    for response in (changed, c.get('/streamer/pix'), c.get('/streamer/access')):
+        assert response.json()['same_as_owner_pix'] is False
+        assert response.json()['pix_masked'] == '••••st'
+        assert owner_key not in response.text and different not in response.text
     assert b.get('/streamer/pix').json() == old_b
     with tx() as conn:
         rows = conn.execute("select record_id, details::text details from audit_logs where action='streamer.pix_changed'").fetchall()

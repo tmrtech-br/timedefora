@@ -246,13 +246,13 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
 export const Modal = ModalShell;
 
 /** Liga/desliga no padrão do sistema (substitui o checkbox nativo). */
-export function Switch({ label, checked, onChange, disabled, help, title, className = '' }: {
-  label: React.ReactNode; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean; help?: string; title?: string; className?: string;
+export function Switch({ label, checked, onChange, disabled, help, title, describedBy, className = '' }: {
+  label: React.ReactNode; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean; help?: string; title?: string; describedBy?: string; className?: string;
 }) {
   return <span className={`switch-field ${className}`} title={title}>
     <label className={switchStyles.switchRow}>
       <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={checked} disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)} />
+        aria-describedby={describedBy} onChange={(e) => onChange(e.target.checked)} />
       <span>{label}</span>
     </label>
     {help && <FieldHelp text={help} />}

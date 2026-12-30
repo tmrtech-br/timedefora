@@ -127,8 +127,12 @@ def test_candidata_streamer_exige_novo_aceite_apos_publicacao(world):
     _, user, api = _linked(admin, 'streamer_card598')
     assert _accept(api).status_code == 200
     with tx() as conn:
-        candidate = one(conn, "select id, is_current, requires_legal_review from policy_documents where kind='streamer_terms' and version='1.3'")
+        candidate = one(conn, """select id, body, is_current, requires_legal_review, requires_reacceptance, published_at
+            from policy_documents where kind='streamer_terms' and not is_current and body like %s""",
+            ('%Este prazo se aplica a novas vendas após o aceite deste termo.%',))
         assert candidate and not candidate['is_current'] and candidate['requires_legal_review']
+        assert candidate['requires_reacceptance'] and candidate['published_at'] is None
+        assert 'A parceria é exclusiva para pessoas com 18 anos ou mais.' in candidate['body']
         conn.execute("update policy_documents set is_current=false where kind='streamer_terms' and is_current")
         conn.execute("update policy_documents set is_current=true, requires_legal_review=false, published_at=now() where id=%s", (candidate['id'],))
         assert streamer_link.terms_pending(conn, user['id'])

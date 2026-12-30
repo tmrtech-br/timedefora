@@ -7,11 +7,12 @@ import { assertNotProduction } from './helpers/env';
 const folder = path.resolve('../output/card598-prints');
 const read = (file: string) => fs.readFileSync(path.resolve('../backend/migrations', file), 'utf8');
 const ownerOriginal = read('124_documentos_juridicos_publicados.sql').split('$owner_v23$')[1];
-const candidate = read('145_card598_termos_candidatos.sql');
+const candidate = read('148_card598_termos_candidatos.sql');
 const replacement = candidate.match(/'Para vendas realizadas após o aceite deste termo[^']*'/)?.[0].slice(1, -1) || '';
 const ownerBody = ownerOriginal.replace(/O repasse é apurado após o encerramento[^\n]+/, replacement)
   .replace('{prazo_repasse_novo}', '7 dias após a aprovação do pagamento e somente depois de a sessão terminar sem incidente, com mínimo de 24 horas após a sessão');
 const streamerBody = read('143_streamer_retencao_pix.sql').split('$streamer$')[1]
+  .replace('## 1.', 'A parceria é exclusiva para pessoas com 18 anos ou mais.\n\n## 1.')
   .replace('{prazo_streamer}', 'Liberada 7 dias depois da aprovação do pagamento e somente depois de a sessão terminar sem incidente (mínimo de 24 horas após a sessão). Pelo Stripe, o envio é no repasse semanal de segunda-feira, 10h, horário de Brasília.\n\nEste prazo se aplica a novas vendas após o aceite deste termo. Vendas anteriores mantêm o prazo aplicável quando foram feitas; alterações posteriores não modificam vendas já realizadas.');
 const notice = 'O prazo proposto foi alterado de 7 para 10 dias. A aplicação a novas vendas depende da publicação e do aceite do termo correspondente; vendas anteriores mantêm o prazo registrado.';
 
@@ -46,7 +47,7 @@ test('capturas locais: parâmetros, minutas de termos e aviso', async ({ page })
   await card.screenshot({ path: path.join(folder, 'aviso.png') });
   await page.unrouteAll({ behavior: 'wait' });
   await installMockApi(page, makeUserSession(['client'], { is_streamer:true }), async ({ route, path: api }) => {
-    if (api === '/api/streamer/access') { await route.fulfill({ json: { linked:true, name:'Streamer de teste', status:'active', owner_authorized:false, is_owner:false, terms:{ id:'previa', version:'1.3', title:'Termos do streamer — prévia local', body:streamerBody, accepted_at:null, text_hash:'b'.repeat(64) } } }); return true; }
+    if (api === '/api/streamer/access') { await route.fulfill({ json: { linked:true, name:'Streamer de teste', status:'active', owner_authorized:false, is_owner:false, terms:{ id:'previa', version:'1.5', title:'Termos do streamer — prévia local', body:streamerBody, accepted_at:null, text_hash:'b'.repeat(64) } } }); return true; }
     return false;
   });
   await page.goto('/streamer');

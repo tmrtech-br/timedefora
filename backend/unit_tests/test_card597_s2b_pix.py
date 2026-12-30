@@ -43,6 +43,7 @@ def env(monkeypatch):
     monkeypatch.setattr(settings_store, 'get_settings', lambda conn: {'streamer_pix_mfa_cooldown_hours': 24})
     monkeypatch.setattr(portal.streamer_retention, 'has_pix', lambda row: bool(row['destination_enc']))
     monkeypatch.setattr(portal.streamers, 'owner_match_reasons', lambda conn, row: [])
+    monkeypatch.setattr(portal.streamers, 'same_as_owner_pix', lambda conn, user_id, dest: None)
     monkeypatch.setattr(portal, 'audit_event', lambda *args, **kwargs: None)
     monkeypatch.setattr(portal.streamer_link, '_tell', lambda *args: None)
     return rows
@@ -117,7 +118,7 @@ def test_confirmation_code_required_without_password(env, monkeypatch):
 
 
 def test_access_preserves_pix_and_retention(monkeypatch):
-    from app.services import streamer_link, streamer_retention
+    from app.services import streamer_link, streamer_retention, streamers
     mine = {'id': 'a', 'name': 'Canal', 'status': 'active', 'owner_authorized': False,
             'destination_enc': 'segredo-cifrado', 'destination_masked': '••••aa', 'pix_key_type': 'email'}
     monkeypatch.setattr(streamer_link, 'linked', lambda conn, user_id: mine)
@@ -125,6 +126,7 @@ def test_access_preserves_pix_and_retention(monkeypatch):
     monkeypatch.setattr(streamer_link, 'accepted_at', lambda conn, user_id, terms_id: 'data')
     monkeypatch.setattr(streamer_retention, 'has_pix', lambda row: bool(row['destination_enc']))
     monkeypatch.setattr(streamer_retention, 'at_risk', lambda conn, streamer_id: {'amount_cents': 123})
+    monkeypatch.setattr(streamers, 'same_as_owner_pix', lambda conn, user_id, dest: None)
     user = SimpleNamespace(user_id='ua', roles={'client'}, is_staff=False)
     result = streamer_link.access(object(), user)
     assert result['retention'] == {'amount_cents': 123}
@@ -300,6 +302,7 @@ def test_email_code_request_requires_password_when_account_has_one(env):
 
 def test_invalid_saved_key_is_not_reported_as_pix(monkeypatch):
     monkeypatch.setattr(portal.streamer_retention, 'has_pix', lambda row: False)
-    result = portal._pix_state({'destination_enc': 'cipher', 'destination_masked': '••••xx',
+    monkeypatch.setattr(portal.streamers, 'same_as_owner_pix', lambda conn, user_id, dest: None)
+    result = portal._pix_state(object(), 'ua', {'destination_enc': 'cipher', 'destination_masked': '••••xx',
                                 'pix_key_type': 'email', 'pix_updated_at': None})
     assert result['has_pix'] is False

@@ -365,7 +365,15 @@ def terms_pending(conn, user_id: str) -> bool:
            where pd.kind in ('terms', 'privacy') and pd.is_current
              and not exists (
                  select 1 from policy_acceptances pa
-                 where pa.user_id=%s and pa.policy_id=pd.id
+                 join policy_documents accepted on accepted.id=pa.policy_id
+                 where pa.user_id=%s and (accepted.id=pd.id
+                       -- Card 601: versão que não pede novo aceite (to_jsonb: antes da migração 146, exige).
+                       -- Vale o aceite dado desde a última versão que pedia aceite novo (nunca um anterior a ela).
+                       or (accepted.kind=pd.kind and to_jsonb(pd)->>'requires_reacceptance'='false'
+                           and accepted.published_at >= coalesce((select max(r.published_at) from policy_documents r
+                                   where r.kind=pd.kind and r.published_at<=pd.published_at
+                                     and coalesce(to_jsonb(r)->>'requires_reacceptance', 'true')='true'),
+                               accepted.published_at)))
              )
            limit 1""",
         (user_id,),

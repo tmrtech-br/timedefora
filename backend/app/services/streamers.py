@@ -109,6 +109,24 @@ def _safe_pix_of(token: str | None, *, context: str) -> str | None:
     return key if isinstance(key, str) and key else None
 
 
+def same_as_owner_pix(conn, user_id, streamer_destination) -> bool | None:
+    """Compara apenas os destinos da conta autenticada, sem retornar as chaves."""
+    import hmac
+    from ..routers.owner import _pix_key_ok
+
+    row = conn.execute("select destination_enc from owner_payout_destinations where user_id=%s and kind='pix'",
+                       (user_id,)).fetchone()
+    if not row:
+        return None
+    streamer_key = _safe_pix_of(streamer_destination, context='self')
+    owner_key = _safe_pix_of(row['destination_enc'], context='self')
+    streamer_key = _pix_key_ok(streamer_key)
+    owner_key = _pix_key_ok(owner_key)
+    if not streamer_key or not owner_key:
+        return None
+    return hmac.compare_digest(streamer_key.encode('utf-8'), owner_key.encode('utf-8'))
+
+
 OWN_CONSOLE_REASON_ORDER = ('linked_account', 'email', 'pix_key')
 OWN_CONSOLE_REASON_LABELS = {
     'linked_account': 'Conta de proprietário vinculada',
@@ -530,6 +548,9 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
             pix_key_type=null, destination_enc=null, destination_masked=null, pix_updated_at=null, contact='', channel_url='',
             status=case when status='active' then 'paused' else status end
         where {mine} returning id''', params)
+    # Card 601: nada do que a pessoa escreveu fica no cadastro que veio de candidatura, nem a candidatura dele.
+    conn.execute(f"update streamers set notes='' where invite_same_email and {mine}", params)
+    conn.execute('delete from streamer_applications where streamer_id = any(%(mine)s)', params)
     for row in rows:
         streamer_link.invalidate_invites(conn, row['id'])
         audit_event(conn, 'streamer.account_released', 'streamers', row['id'], reason='account_deleted')
@@ -544,12 +565,19 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
                      (row['user_id'], row['linked_at'], row['linked_via'], row['payout_blocked_at'], row['id']))
     # O convite guarda o e-mail de quem o recebeu.
     conn.execute('delete from streamer_invites where used_by=%s or lower(email)=lower(%s)', (user_id, email))
+    # Card 601: candidaturas do e-mail, só quando ele é comprovadamente da pessoa.
+    if email_verified:
+        from . import streamer_applications
+        streamer_applications.delete_for_email(conn, email)
 
 
 def export_data(conn, user_id) -> dict:
     """Portabilidade: só o que é do próprio streamer. Nada do jogador, de outro streamer ou da equipe."""
+    from . import streamer_applications
     mine = account_streamers(conn, user_id)
+    verified = one(conn, 'select email from users where id=%s and email_verified_at is not null', (user_id,))
     return {
+        'streamer_candidaturas': streamer_applications.export_for_email(conn, verified['email']) if verified else [],
         # E-mail só quando é o da própria conta: com conta vinculada, o do cadastro pode ser de outra pessoa.
         'streamer_cadastros': all_(conn, '''select name, platforms, commission_bps, status,
                 case when lower(email)=(select lower(email) from users where id=%s) then email end email,
@@ -585,6 +613,13 @@ def detail(conn, streamer_id, *, include_owner_match: bool = True) -> dict:
     if not row:
         raise not_found('Streamer não encontrado.')
     out = _summaries(conn, [row])[0]
+    interest = (one(conn, 'select owner_interest_at from users where id=%s', (row['user_id'],))
+                if include_owner_match and row['user_id'] else None)
+    out['owner_interest_at'] = interest['owner_interest_at'] if interest else None
+    # Card 601: o que a pessoa informou na candidatura e não é campo do cadastro.
+    out['application'] = one(conn, '''select audience, message, created_at, terms_version, terms_accepted_at,
+            email_confirmed_at from streamer_applications where streamer_id=%s order by created_at desc limit 1''',
+        (row['id'],))
     if include_owner_match:
         out.update(owner_match_info(conn, row))
     out['pix_key'] = None

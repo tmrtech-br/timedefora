@@ -36,11 +36,14 @@ def test_aviso_inicial_exige_as_duas_publicacoes_e_eh_idempotente(monkeypatch):
     def all_(conn, sql):
         if 'policy_documents' in sql:
             return [{'kind': 'owner_terms', 'version': '2.5'},
-                    *([{'kind': 'streamer_terms', 'version': '1.4'}] if state['ready'] == 2 else [])]
+                    *([{'kind': 'streamer_terms', 'version': '1.5', 'body': payout_deadline.STREAMER_PAYOUT_CLAUSE}] if state['ready'] == 2 else [{'kind': 'streamer_terms', 'version': '1.4', 'body': 'Termo vigente anterior'}] if state['ready'] == 3 else [])]
         return [{'user_id': 'owner' if 'role_assignments' in sql else 'streamer'}]
     monkeypatch.setattr(db, 'one', one)
     monkeypatch.setattr(db, 'all_', all_)
     monkeypatch.setattr(notifications, 'notify', lambda conn, uid, event, data, **kwargs: sent.append((uid, event, data)))
+    payout_deadline.notify_terms_rollout(None)
+    assert sent == [] and not state['marked']
+    state['ready'] = 3
     payout_deadline.notify_terms_rollout(None)
     assert sent == [] and not state['marked']
     state['ready'] = 2
@@ -63,7 +66,7 @@ def test_prazo_congelado_por_recebedor_exige_aceite(monkeypatch, owner_accepted,
     monkeypatch.setattr(owner_terms, 'document', lambda conn: {'id': 'owner-v24', 'version': '2.4'})
     def execute(query, args):
         accepted = owner_accepted if "context='owner_enrollment'" in query else streamer_accepted
-        return SimpleNamespace(fetchone=lambda: {'version': '1.3', 'body': '12 dias após a aprovação do pagamento'} if accepted else None)
+        return SimpleNamespace(fetchone=lambda: {'version': '1.5', 'policy_body': payout_deadline.STREAMER_PAYOUT_CLAUSE, 'body': '12 dias após a aprovação do pagamento ' + payout_deadline.STREAMER_PAYOUT_CLAUSE} if accepted else None)
     result = payout_deadline.sale_snapshot(SimpleNamespace(execute=execute), 'owner', 'streamer')
     assert (result['owner_payout_days'], result['streamer_payout_days']) == expected
 
@@ -92,18 +95,18 @@ def test_alteracao_do_parametro_cria_minutas_sem_publicar(monkeypatch):
     from app.core import db
     owner_clause = legal.variables_from_settings({'payout_delay_days': 7})['{prazo_repasse_novo}']
     monkeypatch.setattr(payout_deadline, 'get_settings', lambda conn: {'payout_delay_days': 7})
-    streamer_clause = payout_deadline.freeze_policy_body(None, 'streamer_terms', '1.3', '{prazo_streamer}')
+    streamer_clause = payout_deadline.freeze_policy_body(None, 'streamer_terms', '1.5', '{prazo_streamer} ' + payout_deadline.STREAMER_PAYOUT_CLAUSE)
     docs = {'owner_terms': {'version': '2.4', 'title': 'Proprietário', 'body': owner_clause},
-            'streamer_terms': {'version': '1.3', 'title': 'Streamer', 'body': streamer_clause}}
+            'streamer_terms': {'version': '1.5', 'title': 'Streamer', 'body': streamer_clause}}
     made = []
     monkeypatch.setattr(db, 'one', lambda conn, sql, args: docs[args[0]])
     monkeypatch.setattr(db, 'all_', lambda conn, sql, args: [{'version': docs[args[0]]['version']}])
     monkeypatch.setattr(db, 'insert', lambda conn, table, data: made.append(data))
     payout_deadline.prepare_revised_terms(None)
-    assert [item['version'] for item in made] == ['2.5', '1.4']
+    assert [item['version'] for item in made] == ['2.5', '1.6']
     assert all(item['is_current'] is False and item['requires_legal_review'] is True for item in made)
     assert made[0]['body'] == '{prazo_repasse_novo}'
-    assert made[1]['body'] == '{prazo_streamer}'
+    assert made[1]['body'] == '{prazo_streamer} ' + payout_deadline.STREAMER_PAYOUT_CLAUSE
 
 
 def test_snapshot_usa_aceite_em_vez_do_parametro_modificado(monkeypatch):
@@ -178,8 +181,26 @@ def test_sql_proprietario_respeita_snapshot_e_cupom_sem_pagamento():
 def test_termo_congela_dias_e_preserva_horario_operacional_dinamico(monkeypatch):
     state = {'payout_delay_days': 7, 'stripe_payout_weekday': 0, 'stripe_payout_hour': 10}
     monkeypatch.setattr(payout_deadline, 'get_settings', lambda conn: state)
-    frozen = payout_deadline.freeze_policy_body(None, 'streamer_terms', '1.3', '{prazo_streamer}')
+    frozen = payout_deadline.freeze_policy_body(None, 'streamer_terms', '1.5', '{prazo_streamer} ' + payout_deadline.STREAMER_PAYOUT_CLAUSE)
     state.update(payout_delay_days=30, stripe_payout_weekday=5, stripe_payout_hour=18)
     rendered = legal.render_from_settings(state, frozen)
     assert '7 dias depois da aprovação' in rendered
     assert 'sábado, 18h' in rendered
+
+
+def test_termo_streamer_14_legado_nao_aplica_novo_prazo(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(payout_deadline, 'lock', lambda conn: None)
+    legacy = 'Liberada 7 dias depois da aprovação do pagamento'
+    conn = SimpleNamespace(execute=lambda sql, args: SimpleNamespace(fetchone=lambda: {
+        'version': '1.4', 'policy_body': legacy, 'body': legacy}))
+    assert payout_deadline.sale_snapshot(conn, None, 'streamer')['streamer_payout_days'] is None
+    assert payout_deadline.freeze_policy_body(None, 'streamer_terms', '1.4', legacy) == legacy
+
+
+def test_alteracao_antes_de_novo_termo_streamer_nao_cria_minuta_legada(monkeypatch):
+    from app.core import db
+    docs = {'owner_terms': None, 'streamer_terms': {'version': '1.4', 'body': '{prazo_streamer}'}}
+    monkeypatch.setattr(db, 'one', lambda conn, sql, args: docs[args[0]])
+    monkeypatch.setattr(db, 'insert', lambda *args: pytest.fail('não deve gerar minuta para termo legado'))
+    payout_deadline.prepare_revised_terms(None)
