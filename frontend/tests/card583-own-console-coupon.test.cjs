@@ -161,6 +161,7 @@ test('Card 583 (Baixa 8B): Streamers renderizado exibe matchNotice ao salvar e l
     './ConsoleCheckModal': { default: 'ConsoleCheckModal' },
     './StreamerApplications': { default: 'StreamerApplications' },
     './StreamerSales': { default: 'StreamerSales' },
+    'next/navigation': { useSearchParams: () => new URLSearchParams() },
     './RejectionReasons': { default: 'RejectionReasons' },
     './Streamers.module.css': { default: {} },
     '@/lib/streamerApplication': { AUDIENCES: [], labelOf: () => '', maskWhatsapp: (v) => v },

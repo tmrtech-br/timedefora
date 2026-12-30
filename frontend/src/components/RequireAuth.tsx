@@ -8,7 +8,7 @@ export default function RequireAuth({ children }: { children: React.ReactNode })
   const { me, loading } = useAuth();
   const router = useRouter();
   const path = usePathname();
-  useEffect(() => { if (!loading && !me) router.replace(`/entrar?proximo=${encodeURIComponent(path)}`); }, [loading, me, router, path]);
+  useEffect(() => { if (!loading && !me) router.replace(`/entrar?proximo=${encodeURIComponent(path + window.location.search)}`); }, [loading, me, router, path]);
   if (loading || !me) return <Loading />;
   return <>{children}</>;
 }
