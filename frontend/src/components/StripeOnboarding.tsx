@@ -1,15 +1,42 @@
 'use client';
-import { Check, ChevronDown, ExternalLink, Info, Loader2 } from 'lucide-react';
+import {
+  BadgeCheck,
+  CalendarCheck,
+  CalendarPlus,
+  Check,
+  ChevronDown,
+  Clock,
+  ExternalLink,
+  Info,
+  Landmark,
+  Link2,
+  Loader2,
+  Mail,
+  User,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { BusyButton } from '@/components/busy/Busy';
 import DigitCodeField from '@/components/DigitCodeField';
 import { PayoutForm } from '@/components/owner/PayoutForm';
+import SamePixDialog from '@/components/SamePixDialog';
 import StreamerPixPanel from '@/components/streamer/StreamerPixCard';
 import { toast } from '@/components/Toaster';
 import { Alert, BlockError, ModalShell, Skeleton } from '@/components/ui';
 import { api as request, ApiError, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import {
+  buildStripeAccountDetailRows,
+  comparePixMasked,
+  computeDifferentDestinationsNotice,
+  formatClosedOwnerPixSummary,
+  formatClosedStreamerPixSummary,
+  OWNER_PIX_CARD_TITLE,
+  STREAMER_PIX_CARD_TITLE,
+  type StripeBankSummary,
+  type StripeDetailIconId,
+  USE_SAME_PIX_BUTTON_LABEL,
+} from '@/lib/bankingConfig.mjs';
 import { useFeatures } from '@/lib/features';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
@@ -91,10 +118,11 @@ type StripeStepProps = {
   verification?: Verification;
   refreshing?: boolean;
   onRefresh?: () => void;
+  onBankLoaded?: (bank: StripeBankSummary | null) => void;
 };
 
 /** Passo 2 (ou passo único para streamer): cadastro adicional no Stripe de teste com código 8 dígitos estilo MFA. */
-export function StripeOnboardingStep({ status, stepNumber, onReload, renew = false, open, onToggle, onAttention, verification = null, refreshing = false, onRefresh }: StripeStepProps) {
+export function StripeOnboardingStep({ status, stepNumber, onReload, renew = false, open, onToggle, onAttention, verification = null, refreshing = false, onRefresh, onBankLoaded }: StripeStepProps) {
   const [asking, setAsking] = useState(false);
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState('');
@@ -284,7 +312,7 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
           : 'Você informa CPF, conta bancária, aceite dos termos e a selfie direto no Stripe. A Time de Fora não guarda esses dados. A conta Stripe é adicional: a chave Pix continua obrigatória.'}
       </p>
 
-      {open && !checking && <AccountDetails key={status} />}
+      {open && !checking && <AccountDetails key={status} onBankLoaded={onBankLoaded} />}
 
       <div className={styles.rules}>
         <div className={styles.box}>
@@ -418,12 +446,13 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
 }
 
 /** Cartão em acordeão. O conteúdo fica montado quando retraído, então nada digitado se perde. */
-function AccordionCard({ id, mark, done, title, pill, open, onToggle, overlay, children }: {
+function AccordionCard({ id, mark, done, title, pill, closedSubtitle, open, onToggle, overlay, children }: {
   id: 'pix' | 'streamer-pix' | 'stripe' | 'extrato';
   mark: React.ReactNode;
   done: boolean;
   title: string;
   pill: { tone: string; label: string; busy?: boolean };
+  closedSubtitle?: string | null;
   open: boolean;
   onToggle: () => void;
   overlay?: React.ReactNode;
@@ -434,12 +463,17 @@ function AccordionCard({ id, mark, done, title, pill, open, onToggle, overlay, c
       <h2 className={styles.heading}>
         <button type="button" className={styles.trigger} aria-expanded={open} aria-controls={`${id}-painel`} onClick={onToggle}>
           <span className={`${styles.mark} ${done ? styles.markDone : ''}`} aria-hidden="true">{mark}</span>
-          <span className={styles.titleRow}>
-            <span id={`${id}-titulo`}>{title}</span>
-            <span className={`pill ${pill.tone}`}>
-              {pill.busy && <Loader2 className="spin" size={12} aria-hidden="true" />}
-              {pill.label}
+          <span className={styles.headerText}>
+            <span className={styles.titleRow}>
+              <span id={`${id}-titulo`}>{title}</span>
+              <span className={`pill ${pill.tone}`}>
+                {pill.busy && <Loader2 className="spin" size={12} aria-hidden="true" />}
+                {pill.label}
+              </span>
             </span>
+            {!open && closedSubtitle && (
+              <span className={styles.closedMeta}>{closedSubtitle}</span>
+            )}
           </span>
           <ChevronDown className={styles.chevron} size={20} aria-hidden="true" />
         </button>
@@ -488,6 +522,8 @@ export function PayoutSetup({
   const stripeApi = useApi<StripeView>(readOnly ? null : '/me/stripe-account');
   const features = useFeatures();
   const [editingPix, setEditingPix] = useState(false);
+  const [samePixOpen, setSamePixOpen] = useState(false);
+  const [stripeBank, setStripeBank] = useState<StripeBankSummary | null>(null);
   // Um cartão aberto por vez; começam retraídos, salvo na volta do Stripe.
   const [openCard, setOpenCard] = useState<'pix' | 'streamer-pix' | 'stripe' | 'extrato' | null>(returned || renew ? 'stripe' : null);
   const toggleCard = (card: 'pix' | 'streamer-pix' | 'stripe' | 'extrato') => setOpenCard((current) => (current === card ? null : card));
@@ -686,6 +722,31 @@ export function PayoutSetup({
     if (!readOnly) void stripeApi.reload();
   };
 
+  const activeStreamerData = fetchedStreamerPix ?? (shouldFetchStreamerPix ? null : fallbackStreamerPix);
+  const ownerPixMasked = hasPix ? (destination?.masked ?? null) : null;
+  const streamerRawMasked = streamerPixState?.hasPix ? (activeStreamerData?.pix_masked ?? null) : null;
+  const samePixKeys = isDual && comparePixMasked(ownerPixMasked, streamerRawMasked) === 'same';
+  const ownerClosedSummary = !pixError ? formatClosedOwnerPixSummary(destination) : null;
+  const streamerClosedSummary = streamerPixState
+    ? formatClosedStreamerPixSummary({
+        hasPix: streamerPixState.hasPix,
+        maskedDisplay: streamerPixState.maskedDisplay,
+        sameAsOwner: samePixKeys,
+      })
+    : null;
+  const differentDestinationsNotice = computeDifferentDestinationsNotice({
+    showPix,
+    isDual,
+    ownerPixMasked,
+    streamerPixMasked: streamerRawMasked,
+    stripeEnabled,
+    stripeStatus,
+    stripeBank,
+  });
+  const canUseSamePix = Boolean(
+    showPix && isDual && !readOnly && !pixError && streamerPixState?.status === 'ready',
+  );
+
   return (
     <div className={styles.layout}>
       {announcer}
@@ -698,6 +759,11 @@ export function PayoutSetup({
               <> <Link className="link-purple" href="/streamer">Ler e aceitar os termos</Link></>
             )}
           </span>
+        </Alert>
+      )}
+      {differentDestinationsNotice && (
+        <Alert inline kind="info">
+          <span>{differentDestinationsNotice}</span>
         </Alert>
       )}
       {showTermsBanner && <Alert inline kind="warn"><span>Aceite os termos do streamer para cadastrar o recebimento. <Link className="link-purple" href="/streamer">Ler e aceitar os termos</Link></span></Alert>}
@@ -721,8 +787,9 @@ export function PayoutSetup({
               id="pix"
               mark={streamerPixState.hasPix ? <Check size={16} /> : '1'}
               done={streamerPixState.hasPix}
-              title="Chave Pix"
+              title={STREAMER_PIX_CARD_TITLE}
               pill={streamerPixState.pill}
+              closedSubtitle={streamerClosedSummary}
               open={openCard === 'pix'}
               onToggle={() => toggleCard('pix')}
             >
@@ -740,8 +807,16 @@ export function PayoutSetup({
           )}
 
           {showPix && (
-            <AccordionCard id="pix" mark={hasPix ? <Check size={16} /> : '1'} done={hasPix} title="Chave Pix atual" pill={pixPill}
-              open={openCard === 'pix'} onToggle={() => toggleCard('pix')}>
+            <AccordionCard
+              id="pix"
+              mark={hasPix ? <Check size={16} /> : '1'}
+              done={hasPix}
+              title={OWNER_PIX_CARD_TITLE}
+              pill={pixPill}
+              closedSubtitle={ownerClosedSummary}
+              open={openCard === 'pix'}
+              onToggle={() => toggleCard('pix')}
+            >
 
               <p className={`small ${styles.intro}`}>
                 {!pixError && hasPix && destination
@@ -806,8 +881,9 @@ export function PayoutSetup({
               id="streamer-pix"
               mark={streamerPixState.hasPix ? <Check size={16} /> : '2'}
               done={streamerPixState.hasPix}
-              title="Chave Pix de streamer"
+              title={STREAMER_PIX_CARD_TITLE}
               pill={streamerPixState.pill}
+              closedSubtitle={streamerClosedSummary}
               open={openCard === 'streamer-pix'}
               onToggle={() => toggleCard('streamer-pix')}
             >
@@ -816,12 +892,27 @@ export function PayoutSetup({
                 pixError={streamerPixApi.error}
                 readOnly={readOnly}
                 isDual
+                sameAsOwner={samePixKeys}
                 onAttention={() => setOpenCard('streamer-pix')}
                 onReloadPix={streamerPixApi.reload}
                 onPixUpdated={handleStreamerPixUpdated}
                 onGoSupport={onGoSupport}
               />
             </AccordionCard>
+          )}
+
+          {canUseSamePix && (
+            <div className={styles.sameKeyBar}>
+              <p className={styles.sameKeyHint}>
+                {samePixKeys
+                  ? 'Aluguel e comissões de cupons estão usando a mesma chave Pix.'
+                  : 'Quer receber aluguel e comissões de cupons na mesma chave Pix?'}
+              </p>
+              <button type="button" className={`btn ${styles.sameKeyBtn}`} onClick={() => setSamePixOpen(true)}>
+                <Link2 size={16} aria-hidden="true" />
+                {USE_SAME_PIX_BUTTON_LABEL}
+              </button>
+            </div>
           )}
 
           {stripeError && (
@@ -847,6 +938,7 @@ export function PayoutSetup({
               verification={verification}
               refreshing={refreshing}
               onRefresh={() => void refreshStripe()}
+              onBankLoaded={setStripeBank}
             />
           )}
           {stripeEnabled && (
@@ -870,9 +962,28 @@ export function PayoutSetup({
           </span>
         </Alert>
       )}
+
+      {canUseSamePix && samePixOpen && streamerPixState && (
+        <SamePixDialog
+          mfaState={streamerPixState.mfaState}
+          onClose={() => setSamePixOpen(false)}
+          onOwnerSaved={destinationApi.reload}
+          onStreamerSaved={handleStreamerPixUpdated}
+        />
+      )}
     </div>
   );
 }
+
+const STRIPE_DETAIL_ICONS: Record<StripeDetailIconId, React.ComponentType<{ size?: number; className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>> = {
+  user: User,
+  mail: Mail,
+  status: BadgeCheck,
+  created: CalendarPlus,
+  activated: CalendarCheck,
+  bank: Landmark,
+  next_payout: Clock,
+};
 
 type AccountData = {
   has_account: boolean;
@@ -887,30 +998,35 @@ type AccountData = {
 };
 
 /** O que foi cadastrado no Stripe, já mascarado pelo servidor. Só o titular recebe. */
-function AccountDetails() {
+function AccountDetails({ onBankLoaded }: { onBankLoaded?: (bank: StripeBankSummary | null) => void }) {
   const api = useApi<AccountData>('/me/stripe-account/details');
+  useEffect(() => {
+    if (!api.data || !onBankLoaded) return;
+    onBankLoaded(api.data.has_account ? api.data.bank : null);
+  }, [api.data, onBankLoaded]);
   // Sem permissão (equipe sem Financeiro) ou fora do teste: não mostra nada.
   if (api.error && (api.error.status === 403 || api.error.status === 404)) return null;
   if (api.error) return <BlockError what="os dados do cadastro" error={api.error} onRetry={() => void api.reload()} />;
   const data = api.data;
   if (!data) return <p role="status">Carregando dados do cadastro...</p>;
   if (!data.has_account) return null;
-  const rows: [string, string | null][] = [
-    ['Nome', data.name],
-    ['E-mail', data.email],
-    ['Situação', STRIPE_PILL[data.status].label],
-    ['Conta criada em', data.created_at && dateTime(data.created_at)],
-    ['Conta ativa desde', data.activated_at && dateTime(data.activated_at)],
-    ['Banco', data.bank && `${data.bank.name ?? 'Banco'}, final ****${data.bank.last4}`],
-    ['Próximo repasse previsto', data.status === 'active' ? dateTime(data.next_payout_at) : 'Depois que a conta ficar ativa'],
-  ];
+  const rows = buildStripeAccountDetailRows(data, dateTime);
   return (
     <div className={`${styles.box} ${styles.details}`}>
       <h3><Info size={16} aria-hidden="true" />Dados do cadastro no Stripe</h3>
       <dl aria-label="Dados do cadastro no Stripe">
-        {rows.filter(([, value]) => value).map(([label, value]) => (
-          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
-        ))}
+        {rows.map((row) => {
+          const Icon = STRIPE_DETAIL_ICONS[row.icon];
+          return (
+            <div key={row.id} className={styles.detailRow}>
+              <dt className={styles.detailTerm}>
+                <Icon size={15} className={styles.detailIcon} aria-hidden="true" />
+                <span>{row.label}</span>
+              </dt>
+              <dd className={styles.detailValue}>{row.value}</dd>
+            </div>
+          );
+        })}
       </dl>
       {data.stripe_failed && <p role="status">O Stripe não respondeu agora; alguns dados podem estar faltando.</p>}
     </div>

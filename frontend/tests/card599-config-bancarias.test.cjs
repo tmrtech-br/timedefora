@@ -1,0 +1,466 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+const React = require('react');
+const { renderToStaticMarkup } = require('react-dom/server');
+
+function loadTs(relFile, mocks = {}) {
+  const full = path.join(__dirname, '../src', relFile);
+  const code = ts.transpileModule(fs.readFileSync(full, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText;
+  const context = {
+    exports: {},
+    crypto: globalThis.crypto,
+    Intl,
+    Date,
+    URL,
+    require: (name) => (name in mocks ? mocks[name] : require(name)),
+  };
+  vm.runInNewContext(code, context);
+  return context.exports;
+}
+
+async function loadBankingConfig() {
+  return import('../src/lib/bankingConfig.mjs');
+}
+
+test('Card 599: títulos dos cartões Pix, comparação de chaves e resumo no cartão fechado', async () => {
+  const {
+    OWNER_PIX_CARD_TITLE,
+    STREAMER_PIX_CARD_TITLE,
+    SAME_PIX_BADGE_LABEL,
+    USE_SAME_PIX_BUTTON_LABEL,
+    comparePixMasked,
+    formatClosedOwnerPixSummary,
+    formatClosedStreamerPixSummary,
+  } = await loadBankingConfig();
+
+  assert.equal(OWNER_PIX_CARD_TITLE, 'Pix para receber aluguel (proprietário)');
+  assert.equal(STREAMER_PIX_CARD_TITLE, 'Pix para receber comissões de cupons (streamer)');
+  assert.equal(SAME_PIX_BADGE_LABEL, 'Mesma chave do aluguel');
+  assert.equal(USE_SAME_PIX_BUTTON_LABEL, 'Usar a mesma chave para os dois');
+
+  assert.equal(comparePixMasked('••••09', '••••09'), 'same');
+  assert.equal(comparePixMasked(' ••••AB ', '••••ab'), 'same');
+  assert.equal(comparePixMasked('••••09', '••••45'), 'different');
+  assert.equal(comparePixMasked('••••09', null), 'incomplete');
+  assert.equal(comparePixMasked(null, '••••45'), 'incomplete');
+
+  assert.equal(formatClosedOwnerPixSummary({ kind: 'pix', masked: '••••09' }), 'Chave: ••••09');
+  assert.equal(formatClosedOwnerPixSummary({ kind: 'bank', masked: 'Banco 001' }), null);
+  assert.equal(formatClosedOwnerPixSummary(null), null);
+
+  assert.equal(
+    formatClosedStreamerPixSummary({ hasPix: true, maskedDisplay: '••••45 (CPF)', sameAsOwner: false }),
+    'Chave: ••••45 (CPF)',
+  );
+  assert.equal(
+    formatClosedStreamerPixSummary({ hasPix: true, maskedDisplay: '••••09 (CPF)', sameAsOwner: true }),
+    '••••09 (CPF) · Mesma chave do aluguel',
+  );
+  assert.equal(
+    formatClosedStreamerPixSummary({ hasPix: false, maskedDisplay: null, sameAsOwner: false }),
+    null,
+  );
+});
+
+test('Card 599: aviso informativo não bloqueante quando destinos de recebimento são diferentes', async () => {
+  const { computeDifferentDestinationsNotice } = await loadBankingConfig();
+
+  // Dual com chaves Pix diferentes, sem Stripe
+  const dualDiffNoStripe = computeDifferentDestinationsNotice({
+    showPix: true,
+    isDual: true,
+    ownerPixMasked: '••••09',
+    streamerPixMasked: '••••45',
+    stripeEnabled: false,
+    stripeStatus: null,
+    stripeBank: null,
+  });
+  assert.ok(dualDiffNoStripe);
+  assert.match(dualDiffNoStripe, /••••09/);
+  assert.match(dualDiffNoStripe, /••••45/);
+  assert.match(dualDiffNoStripe, /cada recebimento usa o seu próprio destino/i);
+
+  // Dual com chaves Pix diferentes + banco Stripe carregado
+  const dualAllThree = computeDifferentDestinationsNotice({
+    showPix: true,
+    isDual: true,
+    ownerPixMasked: '••••09',
+    streamerPixMasked: '••••45',
+    stripeEnabled: true,
+    stripeStatus: 'active',
+    stripeBank: { name: 'Banco de Teste', last4: '6789' },
+  });
+  assert.ok(dualAllThree);
+  assert.match(dualAllThree, /••••09/);
+  assert.match(dualAllThree, /••••45/);
+  assert.match(dualAllThree, /Banco de Teste, final \*\*\*\*6789/);
+  assert.match(dualAllThree, /cada recebimento usa o seu próprio destino/i);
+
+  // Dual com mesma chave Pix e sem Stripe -> sem aviso de destinos diferentes
+  const dualSameNoStripe = computeDifferentDestinationsNotice({
+    showPix: true,
+    isDual: true,
+    ownerPixMasked: '••••09',
+    streamerPixMasked: '••••09',
+    stripeEnabled: false,
+    stripeStatus: null,
+    stripeBank: null,
+  });
+  assert.equal(dualSameNoStripe, null);
+
+  // Dual com mesma chave Pix + Stripe ativo -> informa que Pix e banco do Stripe são independentes
+  const dualSameWithStripe = computeDifferentDestinationsNotice({
+    showPix: true,
+    isDual: true,
+    ownerPixMasked: '••••09',
+    streamerPixMasked: '••••09',
+    stripeEnabled: true,
+    stripeStatus: 'active',
+    stripeBank: null,
+  });
+  assert.ok(dualSameWithStripe);
+  assert.match(dualSameWithStripe, /••••09/);
+  assert.match(dualSameWithStripe, /Stripe/i);
+  assert.match(dualSameWithStripe, /cada recebimento usa o seu próprio destino/i);
+
+  // Proprietário puro com Pix e Stripe inativo -> sem aviso
+  assert.equal(
+    computeDifferentDestinationsNotice({
+      showPix: true,
+      isDual: false,
+      ownerPixMasked: '••••09',
+      streamerPixMasked: null,
+      stripeEnabled: true,
+      stripeStatus: 'pending',
+      stripeBank: null,
+    }),
+    null,
+  );
+
+  // Proprietário puro com Pix e Stripe ativo -> aviso informativo
+  const ownerWithStripe = computeDifferentDestinationsNotice({
+    showPix: true,
+    isDual: false,
+    ownerPixMasked: '••••09',
+    streamerPixMasked: null,
+    stripeEnabled: true,
+    stripeStatus: 'active',
+    stripeBank: { name: 'Banco de Teste', last4: '6789' },
+  });
+  assert.ok(ownerWithStripe);
+  assert.match(ownerWithStripe, /••••09/);
+  assert.match(ownerWithStripe, /Banco de Teste, final \*\*\*\*6789/);
+
+  // Streamer puro com Pix e Stripe ativo -> aviso informativo
+  const streamerWithStripe = computeDifferentDestinationsNotice({
+    showPix: false,
+    isDual: false,
+    ownerPixMasked: null,
+    streamerPixMasked: '••••45',
+    stripeEnabled: true,
+    stripeStatus: 'active',
+    stripeBank: null,
+  });
+  assert.ok(streamerWithStripe);
+  assert.match(streamerWithStripe, /••••45/);
+  assert.match(streamerWithStripe, /Stripe/i);
+});
+
+test('Card 599: Dados do cadastro no Stripe montam os 7 itens em ordem com ícone próprio', async () => {
+  const { buildStripeAccountDetailRows } = await loadBankingConfig();
+  const fmt = (iso) => `DT(${iso})`;
+
+  const rows = buildStripeAccountDetailRows(
+    {
+      has_account: true,
+      status: 'active',
+      name: 'Pessoa de Teste',
+      email: 'pe***@exemplo.com',
+      created_at: '2026-12-20T12:00:00Z',
+      activated_at: '2026-12-22T12:00:00Z',
+      bank: { name: 'Banco de Teste', last4: '6789' },
+      next_payout_at: '2027-01-04T13:00:00Z',
+      stripe_failed: false,
+    },
+    fmt,
+  );
+
+  assert.deepEqual(
+    rows.map((r) => r.label),
+    [
+      'Nome',
+      'E-mail',
+      'Situação',
+      'Conta criada em',
+      'Conta ativa desde',
+      'Banco',
+      'Próximo repasse previsto',
+    ],
+  );
+  assert.deepEqual(
+    rows.map((r) => r.icon),
+    ['user', 'mail', 'status', 'created', 'activated', 'bank', 'next_payout'],
+  );
+  assert.equal(rows[2].value, 'Ativa');
+  assert.equal(rows[5].value, 'Banco de Teste, final ****6789');
+  assert.equal(rows[6].value, 'DT(2027-01-04T13:00:00Z)');
+
+  // Com falha do Stripe omitindo campos ausentes, mantém Situação e Próximo repasse previsto.
+  const partial = buildStripeAccountDetailRows(
+    {
+      has_account: true,
+      status: 'pending',
+      name: null,
+      email: null,
+      created_at: null,
+      activated_at: null,
+      bank: null,
+      next_payout_at: '2027-01-04T13:00:00Z',
+      stripe_failed: true,
+    },
+    fmt,
+  );
+  assert.deepEqual(partial.map((r) => r.label), ['Situação', 'Próximo repasse previsto']);
+  assert.equal(partial[0].value, 'Pendente');
+  assert.equal(partial[1].value, 'Depois que a conta ficar ativa');
+});
+
+test('Card 599: payload e erros do fluxo de mesma chave Pix para proprietário', async () => {
+  const { buildOwnerPixPayload, classifyOwnerPixError } = await loadBankingConfig();
+
+  const withPass = buildOwnerPixPayload({
+    pixType: 'phone',
+    pixKey: '(85) 99999-1234',
+    hasPassword: true,
+    currentPassword: 'segredo',
+  });
+  assert.deepEqual(withPass, {
+    kind: 'pix',
+    pix_key_type: 'phone',
+    pix_key: '+5585999991234',
+    current_password: 'segredo',
+  });
+
+  const withCode = buildOwnerPixPayload({
+    pixType: 'random',
+    pixKey: '123e4567-e89b-12d3-a456-426614174000',
+    hasPassword: false,
+    confirmationCode: '1234-5678',
+  });
+  assert.deepEqual(withCode, {
+    kind: 'pix',
+    pix_key_type: 'evp',
+    pix_key: '123e4567-e89b-12d3-a456-426614174000',
+    confirmation_code: '12345678',
+  });
+
+  assert.equal(classifyOwnerPixError({ code: 'invalid_password', status: 403 }).kind, 'auth');
+  assert.equal(classifyOwnerPixError({ code: 'invalid_confirmation', status: 403 }).kind, 'auth');
+  assert.equal(classifyOwnerPixError({ code: 'rate_limited', status: 429, data: { retry_after: 120 } }).retryAfter, 120);
+  const leaked = classifyOwnerPixError({ status: 500, message: 'sql secret 12345678901' });
+  assert.doesNotMatch(leaked.text, /sql|12345678901/i);
+});
+
+test('Card 599: renderização de PayoutSetup para proprietário puro, duplo (diferentes/iguais) e streamer puro', async () => {
+  const bankingConfig = await loadBankingConfig();
+  const streamerPixHelpers = await import('../src/lib/streamerPix.mjs');
+  const stripeOnboarding = await import('../src/lib/stripeOnboarding.mjs');
+  const pixHelpers = loadTs('lib/pix.ts');
+
+  const IconStub = (name) => (props) =>
+    React.createElement('svg', { 'data-icon': name, 'aria-hidden': props['aria-hidden'] });
+
+  function renderPayoutSetup({
+    props,
+    me,
+    ownerDest = null,
+    streamerPix = null,
+    stripe = { enabled: false, status: null },
+    details = null,
+  }) {
+    const commonMocks = {
+      'lucide-react': new Proxy({}, { get: (_, name) => IconStub(String(name)) }),
+      'next/link': { __esModule: true, default: ({ href, children, ...rest }) => React.createElement('a', { href, ...rest }, children) },
+      '@/components/busy/Busy': { BusyButton: ({ busy, busyLabel, children, ...rest }) => React.createElement('button', rest, children) },
+      '@/components/busy/useActing': { useActing: () => ({ isActing: () => false, act: async (_k, fn) => fn() }) },
+      '@/components/DigitCodeField': { __esModule: true, default: () => null },
+      '@/components/mfa/MfaDialog': { __esModule: true, default: () => null },
+      '@/components/owner/PayoutForm': { PayoutForm: () => React.createElement('div', null, 'PAYOUT_FORM') },
+      '@/components/PayoutSetup.module.css': { __esModule: true, default: new Proxy({}, { get: (_, k) => String(k) }) },
+      './PayoutSetup.module.css': { __esModule: true, default: new Proxy({}, { get: (_, k) => String(k) }) },
+      '@/components/Toaster': { toast() {} },
+      '@/components/ui': {
+        Alert: ({ kind, children }) => React.createElement('div', { 'data-alert-kind': kind }, children),
+        BlockError: ({ what }) => React.createElement('div', null, `Erro ${what}`),
+        Field: ({ label, children }) => React.createElement('label', null, label, children),
+        ModalShell: ({ title, children }) => React.createElement('dialog', { 'aria-label': title }, children),
+        Skeleton: () => React.createElement('div', null, 'SKELETON'),
+      },
+      '@/lib/api': { api: async () => ({}), ApiError: Error, post: async () => ({}), put: async () => ({}) },
+      '@/lib/auth': { useAuth: () => ({ me, refresh: async () => {} }) },
+      '@/lib/features': { useFeatures: () => ({}) },
+      '@/lib/format': { dateTime: (v) => `DT(${v})` },
+      '@/lib/hooks': {
+        useApi: (url) => {
+          if (url === '/owner/payout-destination') return { data: ownerDest, error: null, loading: false, reload: async () => {}, setData() {} };
+          if (url === '/streamer/pix') return { data: streamerPix, error: null, loading: false, reload: async () => {}, setData() {} };
+          if (url === '/me/stripe-account') return { data: stripe, error: null, loading: false, reload: async () => {}, setData() {} };
+          if (url === '/me/stripe-account/details') return { data: details, error: null, loading: false, reload: async () => {}, setData() {} };
+          return { data: null, error: null, loading: false, reload: async () => {}, setData() {} };
+        },
+      },
+      '@/lib/pix': pixHelpers,
+      '@/lib/bankingConfig.mjs': bankingConfig,
+      '@/lib/streamerPix.mjs': streamerPixHelpers,
+      '@/lib/stripeOnboarding.mjs': stripeOnboarding,
+      '@/lib/useStreamerAccess': { notifyStreamerAccessChanged() {} },
+    };
+
+    commonMocks['@/components/streamer/StreamerPixCard'] = { __esModule: true, ...loadTs('components/streamer/StreamerPixCard.tsx', commonMocks) };
+    commonMocks['@/components/SamePixDialog'] = { __esModule: true, ...loadTs('components/SamePixDialog.tsx', commonMocks) };
+    const mod = loadTs('components/StripeOnboarding.tsx', commonMocks);
+    return renderToStaticMarkup(React.createElement(mod.PayoutSetup, props));
+  }
+
+  const baseMe = { email_verified: true, has_password: true, mfa_enabled: true, mfa_verified: true };
+
+  // 1) Proprietário puro: vê título novo do aluguel + chave mascarada fechada; NÃO vê cartão streamer nem botão mesma chave.
+  const ownerOnlyHtml = renderPayoutSetup({
+    props: { showPix: true, profile: 'owner' },
+    me: baseMe,
+    ownerDest: { kind: 'pix', masked: '••••09', updated_at: '2026-12-20T12:00:00Z' },
+    stripe: { enabled: false, status: null },
+  });
+  assert.match(ownerOnlyHtml, /Pix para receber aluguel \(proprietário\)/);
+  assert.match(ownerOnlyHtml, /Chave: ••••09/);
+  assert.doesNotMatch(ownerOnlyHtml, /Pix para receber comissões de cupons \(streamer\)/);
+  assert.doesNotMatch(ownerOnlyHtml, /Usar a mesma chave para os dois/);
+
+  // 2) Dual com chaves diferentes: vê os dois títulos, ambas mascaradas fechadas, aviso informativo e botão usar a mesma chave.
+  const dualDiffHtml = renderPayoutSetup({
+    props: { showPix: true, profile: 'dual' },
+    me: baseMe,
+    ownerDest: { kind: 'pix', masked: '••••09', updated_at: '2026-12-20T12:00:00Z' },
+    streamerPix: { has_pix: true, pix_masked: '••••45', pix_key_type: 'cpf', updated_at: '2026-12-29T18:31:00Z' },
+    stripe: { enabled: true, status: 'active' },
+  });
+  assert.match(dualDiffHtml, /Pix para receber aluguel \(proprietário\)/);
+  assert.match(dualDiffHtml, /Pix para receber comissões de cupons \(streamer\)/);
+  assert.match(dualDiffHtml, /Chave: ••••09/);
+  assert.match(dualDiffHtml, /Chave: ••••45 \(CPF\)/);
+  assert.doesNotMatch(dualDiffHtml, /Mesma chave do aluguel/);
+  assert.match(dualDiffHtml, /Usar a mesma chave para os dois/);
+  assert.match(dualDiffHtml, /cada recebimento usa o seu próprio destino/i);
+
+  // 3) Dual com chaves iguais: cartão streamer fechado mostra "Mesma chave do aluguel" + mascarada; sem Stripe não mostra aviso de destinos diferentes.
+  const dualSameHtml = renderPayoutSetup({
+    props: { showPix: true, profile: 'dual' },
+    me: baseMe,
+    ownerDest: { kind: 'pix', masked: '••••09', updated_at: '2026-12-20T12:00:00Z' },
+    streamerPix: { has_pix: true, pix_masked: '••••09', pix_key_type: 'cpf', updated_at: '2026-12-29T18:31:00Z' },
+    stripe: { enabled: false, status: null },
+  });
+  assert.match(dualSameHtml, /••••09 \(CPF\) · Mesma chave do aluguel/);
+  assert.doesNotMatch(dualSameHtml, /cada recebimento usa o seu próprio destino/i);
+
+  // 4) Streamer puro: vê título novo de cupons + chave mascarada; não vê aluguel nem botão mesma chave.
+  const streamerOnlyHtml = renderPayoutSetup({
+    props: { showPix: false, profile: 'streamer' },
+    me: baseMe,
+    streamerPix: { has_pix: true, pix_masked: '••••st', pix_key_type: 'email', updated_at: '2026-12-29T18:31:00Z' },
+    stripe: { enabled: false, status: null },
+  });
+  assert.match(streamerOnlyHtml, /Pix para receber comissões de cupons \(streamer\)/);
+  assert.match(streamerOnlyHtml, /Chave: ••••st \(E-mail\)/);
+  assert.doesNotMatch(streamerOnlyHtml, /Pix para receber aluguel \(proprietário\)/);
+  assert.doesNotMatch(streamerOnlyHtml, /Usar a mesma chave para os dois/);
+
+  // 5) Dados do cadastro no Stripe aberto (via renew/returned ou Stripe aberto): 7 linhas próprias com ícone em cada linha.
+  const stripeOpenHtml = renderPayoutSetup({
+    props: { showPix: true, profile: 'owner', renew: true },
+    me: baseMe,
+    ownerDest: { kind: 'pix', masked: '••••09', updated_at: '2026-12-20T12:00:00Z' },
+    stripe: { enabled: true, status: 'active' },
+    details: {
+      has_account: true,
+      status: 'active',
+      name: 'Pessoa de Teste',
+      email: 'pe***@exemplo.com',
+      created_at: '2026-12-20T12:00:00Z',
+      activated_at: '2026-12-22T12:00:00Z',
+      bank: { name: 'Banco de Teste', last4: '6789' },
+      next_payout_at: '2027-01-04T13:00:00Z',
+      stripe_failed: false,
+    },
+  });
+  for (const label of ['Nome', 'E-mail', 'Situação', 'Conta criada em', 'Conta ativa desde', 'Banco', 'Próximo repasse previsto']) {
+    assert.ok(stripeOpenHtml.includes(label), `deve exibir linha ${label}`);
+  }
+  const detailRows = stripeOpenHtml.match(/class="detailRow"/g) || [];
+  assert.equal(detailRows.length, 7, 'os 7 dados do Stripe devem aparecer em 7 linhas próprias');
+  const detailIcons = stripeOpenHtml.match(/data-icon="(?:User|Mail|BadgeCheck|CalendarPlus|CalendarCheck|Landmark|Clock)"/g) || [];
+  assert.equal(detailIcons.length, 7, 'cada um dos 7 dados do Stripe deve ter um ícone na frente');
+});
+
+test('Card 599: SamePixDialog respeita MFA (bloqueado vs pronto) e fluxo senha/código', async () => {
+  const bankingConfig = await loadBankingConfig();
+  const streamerPixHelpers = await import('../src/lib/streamerPix.mjs');
+  const stripeOnboarding = await import('../src/lib/stripeOnboarding.mjs');
+  const pixHelpers = loadTs('lib/pix.ts');
+
+  function renderDialog({ mfaState, hasPassword = true }) {
+    const mocks = {
+      'lucide-react': new Proxy({}, { get: () => () => null }),
+      'next/link': { __esModule: true, default: ({ href, children, ...rest }) => React.createElement('a', { href, ...rest }, children) },
+      '@/components/busy/Busy': { BusyButton: ({ busy, busyLabel, children, ...rest }) => React.createElement('button', rest, children) },
+      '@/components/busy/useActing': { useActing: () => ({ isActing: () => false, act: async (_k, fn) => fn() }) },
+      '@/components/mfa/MfaDialog': { __esModule: true, default: () => null },
+      '@/components/PayoutSetup.module.css': { __esModule: true, default: {} },
+      '@/components/Toaster': { toast() {} },
+      '@/components/ui': {
+        Alert: ({ kind, children }) => React.createElement('div', { 'data-alert-kind': kind }, children),
+        Field: ({ label, children }) => React.createElement('label', null, label, children),
+        ModalShell: ({ title, children }) => React.createElement('dialog', { 'aria-label': title }, children),
+      },
+      '@/lib/api': { ApiError: Error, post: async () => ({}), put: async () => ({}) },
+      '@/lib/auth': { useAuth: () => ({ me: { has_password: hasPassword, mfa_enabled: mfaState !== 'needs_setup', mfa_verified: mfaState === 'ready' }, refresh: async () => {} }) },
+      '@/lib/pix': pixHelpers,
+      '@/lib/bankingConfig.mjs': bankingConfig,
+      '@/lib/streamerPix.mjs': streamerPixHelpers,
+      '@/lib/stripeOnboarding.mjs': stripeOnboarding,
+      '@/lib/useStreamerAccess': { notifyStreamerAccessChanged() {} },
+    };
+    const Dialog = loadTs('components/SamePixDialog.tsx', mocks).default;
+    return renderToStaticMarkup(React.createElement(Dialog, {
+      mfaState,
+      onClose() {},
+      onOwnerSaved() {},
+      onStreamerSaved() {},
+    }));
+  }
+
+  const needsSetupHtml = renderDialog({ mfaState: 'needs_setup' });
+  assert.match(needsSetupHtml, /Ativar autenticação em dois fatores/);
+  assert.doesNotMatch(needsSetupHtml, /Salvar nos dois cadastros/);
+
+  const needsVerifyHtml = renderDialog({ mfaState: 'needs_verify' });
+  assert.match(needsVerifyHtml, /Confirmar segundo fator/);
+  assert.doesNotMatch(needsVerifyHtml, /Salvar nos dois cadastros/);
+
+  const readyPassHtml = renderDialog({ mfaState: 'ready', hasPassword: true });
+  assert.match(readyPassHtml, /Tipo de chave Pix/);
+  assert.match(readyPassHtml, /Chave Pix/);
+  assert.match(readyPassHtml, /Senha atual/);
+  assert.match(readyPassHtml, /Salvar nos dois cadastros/);
+
+  const readyNoPassHtml = renderDialog({ mfaState: 'ready', hasPassword: false });
+  assert.match(readyNoPassHtml, /Código por e-mail/);
+  assert.match(readyNoPassHtml, /Enviar código/);
+  assert.doesNotMatch(readyNoPassHtml, /Senha atual/);
+});

@@ -147,7 +147,7 @@ async function open(page: Page, state: State, targetPath = '/recebimentos', sess
   await page.goto(targetPath);
 }
 
-const pixHeader = (page: Page) => page.getByRole('button', { name: /^Chave Pix atual/ });
+const pixHeader = (page: Page) => page.getByRole('button', { name: /^Pix para receber aluguel \(proprietário\)/ });
 const stripeHeader = (page: Page) => page.getByRole('button', { name: /^Conta Stripe de teste/ });
 
 const extrato = (page: Page) => page.getByRole('button', { name: /^Extrato Stripe de teste/ });
@@ -272,7 +272,7 @@ test('Portal do proprietário > Configurações bancárias: coluna única em aco
 
   await expect(page.getByRole('heading', { name: 'Configurações bancárias' })).toBeVisible();
   await expect(page.getByText(/Passo 1 concluído \(Pix ••••09\)/)).toBeVisible();
-  const pixCard = page.getByRole('region', { name: 'Chave Pix atual' });
+  const pixCard = page.getByRole('region', { name: 'Pix para receber aluguel (proprietário)' });
   const stripeCard = page.getByRole('region', { name: 'Conta Stripe de teste' });
   await expect(page.getByText(/Seus repasses ficam no fim do Resumo, na grade Meus repasses do aluguel/)).toBeVisible();
   await expect(page.getByRole('region', { name: /^Meus repasses/ })).toHaveCount(0);
