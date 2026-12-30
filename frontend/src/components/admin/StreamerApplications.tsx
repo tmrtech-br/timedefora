@@ -1,13 +1,15 @@
 'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import { BusyButton } from '@/components/busy/Busy';
 import { Alert, BlockError, Field, Modal, Skeleton, Switch } from '@/components/ui';
 import { ApiError, del, post } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { AUDIENCES, PLATFORMS, labelOf, maskName, maskWhatsapp } from '@/lib/streamerApplication';
 import { DataTable, DropdownActions, FilterBar, need, useAction, useAsk } from './common';
-import { REASONS, type Reason } from './RejectionReasons';
+import { REASONS, REJECTION_REASONS_PATH, canManageRejectionReasons, type Reason } from './RejectionReasons';
 import styles from './StreamerApplications.module.css';
 
 type Status = 'new' | 'review' | 'approved' | 'rejected' | 'duplicate';
@@ -65,7 +67,9 @@ function ApproveModal({ row, onDone, onClose }: { row: Detail; onDone: (message:
   </Modal>;
 }
 
-function RejectModal({ row, onDone, onClose }: { row: Detail; onDone: (message: string) => void; onClose: () => void }) {
+export function RejectModal({ row, onDone, onClose }: { row: Pick<Detail, 'id' | 'name'>; onDone: (message: string) => void; onClose: () => void }) {
+  const { me } = useAuth();
+  const canManage = canManageRejectionReasons(me);
   const reasons = useApi<Reason[]>(REASONS);
   const [id, setId] = useState('');
   const { run, msg, busy } = useAction();
@@ -82,8 +86,11 @@ function RejectModal({ row, onDone, onClose }: { row: Detail; onDone: (message: 
       {reasons.error && <BlockError what="os motivos" error={reasons.error} onRetry={() => void reasons.reload()} />}
       <Field label="Motivo" required><select value={id} onChange={(e) => setId(e.target.value)}>
         <option value="">Selecione o motivo</option>{active.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}</select></Field>
+      {canManage && <p className="small"><Link className="link-purple" href={REJECTION_REASONS_PATH}>Gerenciar motivos</Link></p>}
       {chosen && <p className="small">A pessoa receberá: <b>{chosen.text}</b></p>}
-      {reasons.data && !active.length && <Alert inline kind="warn">Nenhum motivo ativo. Cadastre na aba Motivos de recusa.</Alert>}
+      {reasons.data && !active.length && <Alert inline kind="warn">{canManage
+        ? <>Nenhum motivo ativo. Cadastre em <Link className="link-purple" href={REJECTION_REASONS_PATH}>Sistema → Motivos de recusa</Link>.</>
+        : 'Nenhum motivo ativo. Peça a um administrador para cadastrar em Sistema → Motivos de recusa.'}</Alert>}
       <BusyButton type="submit" className="btn danger" busy={busy} busyLabel="Recusando…" disabled={busy || !active.length}>Recusar e avisar por e-mail</BusyButton>
     </form>
   </Modal>;

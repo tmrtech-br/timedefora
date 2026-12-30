@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import {
-  Activity, Bell, Bot, CalendarDays, FlaskConical, ClipboardList, CreditCard, FileCheck, Gamepad2, Headphones,
+  Activity, Bell, Bot, CalendarDays, FlaskConical, ClipboardList, CreditCard, FileCheck, FileX2, Gamepad2, Headphones,
   ChevronDown, LayoutDashboard, ListOrdered, Menu, Monitor, Network,
   ListChecks, Megaphone, Wrench, Radio, Server, Settings2, Shield, Star, SlidersHorizontal, Tags, UserCheck, Users, type LucideIcon,
 } from 'lucide-react';
@@ -29,6 +29,7 @@ const SECTIONS: [string, string, string][] = [
   ['aprovacoes', 'Aprovação de consoles', 'admin'], ['repasses', 'Repasses a proprietários', 'admin'],
   ['roteiros', 'Roteiros de abertura', 'operator'], ['simulador-pagamentos', 'Simulador de pagamentos', 'admin'],
   ['streamers', 'Streamers', 'admin'],
+  ['motivos-recusa', 'Motivos de recusa', 'admin'],
   ['ia', 'Assistente de IA', 'superadmin'],
   ['sistema', 'Manutenção e banco', 'superadmin'],
 ];
@@ -40,10 +41,10 @@ const GROUPS: [string, string[]][] = [
   ['Catálogo', ['jogos', 'precos']],
   ['Financeiro', ['financeiro', 'streamers', 'repasses', 'simulador-pagamentos']],
   ['Atendimento', ['suporte', 'avaliacoes', 'lgpd']],
-  ['Sistema', ['sistema', 'usuarios', 'parametros', 'configuracoes', 'notificacoes', 'auditoria', 'ia']],
+  ['Sistema', ['sistema', 'usuarios', 'parametros', 'configuracoes', 'notificacoes', 'motivos-recusa', 'auditoria', 'ia']],
 ];
-// Telas que seguem a permissão de outro menu (a API de streamers exige o menu Financeiro).
-const MENU_KEY: Record<string, string> = { streamers: 'financeiro', agora: 'consoles' };
+// Telas que seguem a permissão de outro menu (a API de streamers e motivos de recusa exige o menu Financeiro).
+const MENU_KEY: Record<string, string> = { streamers: 'financeiro', 'motivos-recusa': 'financeiro', agora: 'consoles' };
 // Telas só de dinheiro: somem para quem não abre o Financeiro (a API também recusa).
 const MONEY_ONLY = ['repasses', 'simulador-pagamentos'];
 const groupOf = (section: string) => GROUPS.find(([, keys]) => keys.includes(section))?.[0];
@@ -54,7 +55,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   jogos: Gamepad2, agenda: CalendarDays, agentes: Server, precos: Tags, filas: ListOrdered,
   reservas: ClipboardList, sessoes: Monitor, transmissoes: Radio, financeiro: CreditCard,
   usuarios: Users, notificacoes: Bell, suporte: Headphones, avaliacoes: Star, lgpd: Shield,
-  auditoria: FileCheck, parametros: SlidersHorizontal, configuracoes: Settings2, aprovacoes: UserCheck, repasses: CreditCard, roteiros: ListChecks, 'simulador-pagamentos': FlaskConical, ia: Bot, streamers: Megaphone, sistema: Wrench,
+  auditoria: FileCheck, parametros: SlidersHorizontal, configuracoes: Settings2, aprovacoes: UserCheck, repasses: CreditCard, roteiros: ListChecks, 'simulador-pagamentos': FlaskConical, ia: Bot, streamers: Megaphone, 'motivos-recusa': FileX2, sistema: Wrench,
 };
 
 function Guard({ children }: { children: React.ReactNode }) {
