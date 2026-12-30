@@ -3,6 +3,10 @@
 import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Modal, StatusPill } from '@/components/ui';
+import { BusyOverlay } from '@/components/busy/Busy';
+import { del } from '@/lib/api';
+import { deleteConsoleThenAccounts, unusedPsnAccounts } from '@/lib/psnRemoval';
+import ConsoleDeleteDialog from './ConsoleDeleteDialog';
 import { toast } from '@/components/Toaster';
 import { OwnerConsoleHistory } from '@/components/OwnerReviewPanel';
 import { DataTable, DropdownActions, useAction, useDelete } from '@/components/admin/common';
@@ -45,6 +49,8 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
   const [discard, setDiscard] = useState<string>();
   const { run, msg } = useAction();
   const deletion = useDelete();
+  const [removing, setRemoving] = useState<OwnerConsole>();
+  const [deleting, setDeleting] = useState(false);
   useEffect(() => { setDrafts(readRegistrationDrafts(storageKey)); }, [storageKey]);
 
   function write(next: RegistrationDrafts) {
@@ -68,6 +74,25 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
     return write(next);
   }
 
+  const unused = readOnly ? [] : unusedPsnAccounts(consoles, accounts);
+  const removePsn = (account: PsnAccount) => void deletion.remove(`/owner/psn-accounts/${account.id}`, `Excluir a conta PSN ${account.label}?`,
+    (request) => run(async () => { await request(); await reloadAccounts(); await reload(); }, 'Conta PSN excluída.'),
+    'O login Sony guardado no agente também é apagado.');
+  function removeConsole(item: OwnerConsole, reason: string, withAccounts: PsnAccount[]) {
+    setRemoving(undefined);
+    setDeleting(true);
+    void run(async () => {
+      try {
+        await deleteConsoleThenAccounts(
+          async () => { await del(`/owner/consoles/${item.id}`, { reason }); removeDraft(item.id); },
+          (account) => del(`/owner/psn-accounts/${account.id}`, { reason }), withAccounts);
+      } finally {
+        setDeleting(false);
+        await Promise.all([reload(), reloadAccounts()]);
+      }
+    }, withAccounts.length ? 'Console e conta PSN excluídos.' : 'Console excluído.');
+  }
+
   if (open && !readOnly) return <OwnerRegistration
     key={open.id} initial={consoles?.find((item) => item.id === open.id)} records={consoles} accounts={accounts}
     draft={drafts[open.id]} draftKey={open.id} startAt={open.step} reload={reload} reloadAccounts={reloadAccounts}
@@ -83,6 +108,9 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
       {!readOnly && <button className="btn primary" onClick={() => setOpen({ id: `draft-${crypto.randomUUID()}` })}><Plus size={17} aria-hidden /> Novo cadastro</button>}
     </div>
     {msg}{deletion.dialog}
+    <BusyOverlay active={deleting} level={2} title="Exclusão" message="Excluindo…" />
+    {removing && <ConsoleDeleteDialog console={removing} consoles={consoles ?? []} accounts={accounts ?? []}
+      onClose={() => setRemoving(undefined)} onConfirm={(reason, withAccounts) => removeConsole(removing, reason, withAccounts)} />}
     {consoles?.filter((item) => item.pending?.connection).map((item) => (
       <ListPendingNotice key={`pending-${item.id}`} item={item}
         onGoToTest={readOnly ? undefined : () => setOpen({ id: item.id, step: 8 })} />
@@ -104,12 +132,16 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
         ...(!readOnly && item.review_status !== 'submitted' ? [{ id: 'edit', label: 'Editar', execute: () => setOpen({ id: item.id, step: 0 }) }] : []),
         ...(!readOnly && registrationStatus(item) !== 'published' ? [{ id: 'continue', label: 'Continuar cadastro', execute: () => setOpen({ id: item.id }) }] : []),
         ...(item.review_status === 'rejected' ? [{ id: 'reason', label: 'Ver motivo', execute: () => setReason(item) }] : []),
+        ...unused.map((account) => ({ id: `psn-${account.id}`, label: `Excluir conta PSN ${account.label}`, danger: true, execute: () => removePsn(account) })),
       ]} />
-        {!readOnly && <button type="button" className="btn sm danger" aria-label={`Excluir o console ${item.name}`} onClick={() => void deletion.remove(`/owner/consoles/${item.id}`, `Excluir o console ${item.name}?`,
-          (request) => run(async () => { await request(); removeDraft(item.id); await reload(); }, 'Console excluído.'),
-          'Com reservas futuras a exclusão é recusada: tire o console do ar e aguarde elas terminarem. Sem reservas, ele sai do ar e do portal e perde o vínculo com a conta PSN, o PlayStation App e os períodos de jogos. Suas contas PSN e seus jogos continuam no cadastro, para usar em outro console.')}>Excluir</button>}
+        {!readOnly && <button type="button" className="btn sm danger" aria-label={`Excluir o console ${item.name}`} onClick={() => setRemoving(item)}>Excluir</button>}
       </div>],
     ]} />
+    {/* Sem console não há menu "•••": a conta que sobrou continua excluível aqui. */}
+    {consoles && !consoles.length && unused.map((account) => <div className="spread" key={account.id}>
+      <span>Conta PSN <b>{account.label}</b> sem console.</span>
+      <button type="button" className="btn sm danger" onClick={() => removePsn(account)}>Excluir conta PSN</button>
+    </div>)}
     {viewConsole && <Modal title={viewConsole.name} onClose={() => setView(undefined)} allowEscape>
       <div className="stack"><div><StatusPill status={registrationStatus(viewConsole)} map={LABELS} /></div>
         <RegistrationSummary console={viewConsole} accounts={accounts} />

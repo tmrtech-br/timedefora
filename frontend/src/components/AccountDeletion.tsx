@@ -61,7 +61,7 @@ export default function AccountDeletion({ onDefinePassword }: { onDefinePassword
             : `Seus ${consoles.length} consoles serão retirados do ar e excluídos`} ({consoles.join(', ')}).</Alert>}
           {data.impediments.length > 0 && <div role="status">
             <p><strong>A conclusão está bloqueada.</strong> Você pode registrar o pedido para acompanhamento. Não haverá cancelamento nem estorno automático.</p>
-            <ImpedimentList impediments={data.impediments} />
+            <ImpedimentList impediments={data.impediments} guided />
             <p>Após resolver as pendências, volte ao perfil e confirme a operação novamente.</p>
           </div>}
           {data.protocol && <p role="status">Protocolo: <strong>{data.protocol}</strong></p>}

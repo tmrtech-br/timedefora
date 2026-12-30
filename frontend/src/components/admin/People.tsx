@@ -293,7 +293,9 @@ export function Users() {
       {blocked && <Modal title={`Não foi possível excluir ${blocked.username}`} onClose={() => setBlocked(undefined)}>
         <div className="stack">
           <ImpedimentList impediments={blocked.impediments} />
-          <p className="small muted">Aguarde a conclusão ou, no console, use a manutenção com reembolso (ela encerra a sessão em andamento). Nada foi cancelado nem excluído.</p>
+          <p className="small muted">{blocked.impediments.some((b) => b.code === 'reservations' || b.code === 'sessions')
+            ? 'Aguarde a conclusão ou, no console, use a manutenção com reembolso (ela encerra a sessão em andamento).'
+            : 'Resolva as pendências acima antes de tentar de novo.'} Nada foi cancelado nem excluído.</p>
           <button type="button" className="btn" onClick={() => setBlocked(undefined)}>Voltar</button>
         </div>
       </Modal>}
