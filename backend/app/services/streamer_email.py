@@ -252,7 +252,14 @@ def send(streamer_id, by_user) -> dict:
         _require_ready(conn, streamer)
         _check_quota(conn)
         st = get_settings(conn)
-        payout_rule, retention_rule = legal.streamer_payout_rule(st), legal.streamer_retention_rule(
+        from . import payout_deadline
+        terms = streamer_link.current_terms(conn)
+        days = payout_deadline._accepted_days(terms['body'], owner=False) if payout_deadline.is_streamer_payout_terms(terms['body']) else 7
+        if days is None:
+            raise conflict('payout_terms_invalid', 'Revise o prazo no termo do streamer.')
+        payout_rule = (legal.streamer_payout_rule({**st, 'payout_delay_days': days}) +
+                       ' O prazo descrito no termo novo vale para novas vendas após o aceite; vendas anteriores mantêm o prazo original.')
+        retention_rule = legal.streamer_retention_rule(
             {**st, 'streamer_retained_expiry_days': streamer_terms.effective_retention_days(conn)})
         invite_id, invite_code = (None, None) if streamer['user_id'] else streamer_link.prepare_invite(conn, streamer, by_user)
         streamer = {**streamer, 'is_owner': _already_owner(conn, [streamer['user_id'], streamer['owner_user_id']])}

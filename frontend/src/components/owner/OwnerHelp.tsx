@@ -38,6 +38,7 @@ export default function OwnerHelp({ onSupport }: { onSupport?: () => void }) {
       <h2>Bom saber</h2>
       <ul>
         <li><CircleDollarSign size={18} aria-hidden /><span>Sua parte é calculada conforme o percentual vigente registrado em cada venda concluída sem problemas e paga manualmente pela equipe via Pix.</span></li>
+        <li><CalendarClock size={18} aria-hidden /><span>O prazo de cada venda segue o termo aceito ao realizá-la; novas condições valem apenas para vendas posteriores ao aceite. A sessão precisa estar encerrada sem incidente há pelo menos 24 horas.</span></li>
         <li><BadgeCheck size={18} aria-hidden /><span>Enquanto o console está em análise, a edição fica bloqueada; você pode cancelar o envio para editar.</span></li>
         <li><Send size={18} aria-hidden /><button className="btn" onClick={onSupport} disabled={!onSupport}>Falar com o suporte</button></li>
       </ul>

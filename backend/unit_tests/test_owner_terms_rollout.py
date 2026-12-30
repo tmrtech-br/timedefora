@@ -105,3 +105,36 @@ class RolloutTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_consulta_reusa_snapshot_mas_reserva_revalida_parametro_atual(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import settings_store
+    now = datetime(2027, 2, 1, tzinfo=timezone.utc)
+    values = {'owner_terms_v21_enabled': False, 'owner_terms_v21_starts_at': now.isoformat(),
+              'owner_terms_v21_notice_at': (now - timedelta(days=30)).isoformat()}
+    reads = []
+    monkeypatch.setattr(settings_store, '_read_settings', lambda conn: (reads.append(1) or dict(values)))
+    monkeypatch.setattr(owner_terms.timeutil, 'now', lambda: now)
+    conn = SimpleNamespace(execute=lambda sql, args: SimpleNamespace(
+        fetchone=lambda: {'id': 'candidate'} if 'policy_documents' in sql else None))
+    with settings_store.settings_snapshot():
+        assert owner_terms.sale_policy_id(conn) is None
+        values['owner_terms_v21_enabled'] = True
+        assert owner_terms.sale_policy_id(conn) is None
+        with unittest.TestCase().assertRaises(AppError):
+            owner_terms.require_sale_acceptance(conn, 'owner')
+    assert len(reads) == 2
+
+
+def test_publicacao_audita_substituicao_do_rollout(monkeypatch):
+    from app.core import db
+    from types import SimpleNamespace
+    events = []
+    monkeypatch.setattr(owner_terms, 'get_settings', lambda conn: {'owner_terms_v21_enabled': True})
+    monkeypatch.setattr(db, 'audit_event', lambda *args, **kwargs: events.append((args, kwargs)))
+    conn = SimpleNamespace(execute=lambda *args: None)
+    owner_terms.prepare_publication(conn, '2.4')
+    assert len(events) == 1
+    assert events[0][0][1:] == ('settings.changed', 'global_settings', 'owner_terms_v21_enabled')
+    assert events[0][1]['details'] == {'previous_value': True, 'new_value': False, 'version': '2.4'}

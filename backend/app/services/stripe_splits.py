@@ -15,7 +15,6 @@ from . import notifications, owner_payouts, stripe_accounts, stripe_provider, st
 from .stripe_provider import StripeProvider
 
 log = logging.getLogger(__name__)
-MIN_AGE = timedelta(days=7)        # decisão do dono: estorno dentro do prazo não precisa de reversão
 CLAIM_TTL = timedelta(minutes=5)   # envio sem resposta: depois disso, confere no Stripe e tenta de novo
 # O Stripe guarda também o erro 500 sob a chave: depois deste prazo, sem nada no Stripe, a tentativa usa outra.
 NEW_KEY_AFTER = timedelta(hours=1)
@@ -240,8 +239,10 @@ def reversal_blocker(holds: list, divergences: list) -> str | None:
 
 
 def _payment(conn, payment_id, lock: bool = False) -> dict:
-    row = one(conn, f'''select id, reservation_id, status, provider, provider_payment_id, amount_cents, approved_at,
-                               is_duplicate from payments where id=%s {'for update' if lock else ''}''', (payment_id,))
+    row = one(conn, f'''select p.id, p.reservation_id, p.status, p.provider, p.provider_payment_id, p.amount_cents,
+                               p.approved_at, p.is_duplicate, r.owner_payout_days, r.streamer_payout_days
+                        from payments p join reservations r on r.id=p.reservation_id
+                        where p.id=%s {'for update of p' if lock else ''}''', (payment_id,))
     if not row or row['provider'] != 'stripe' or row['is_duplicate']:
         raise not_found('Venda do Stripe não encontrada.')
     return row
@@ -397,6 +398,23 @@ def reconcile_sending(limit: int = 10) -> int:
     return len(rows)
 
 
+def _mature_roles(payment: dict, now) -> set[str]:
+    """O legado Stripe aguardava sete dias para ambas as parcelas."""
+    approved = payment.get('approved_at')
+    if not approved:
+        return set()
+    return {role for role in ('owner', 'streamer')
+            if approved + timedelta(days=payment.get(f'{role}_payout_days') or 7) <= now}
+
+
+def _partition_roles(part: dict, already_sent: set[str], mature_roles: set[str]) -> tuple[list[str], dict]:
+    waiting = [role for role in ('owner', 'streamer')
+               if part[f'{role}_cents'] and role not in already_sent and role not in mature_roles]
+    ready = {f'{role}_cents': 0 if role in already_sent or role not in mature_roles else part[f'{role}_cents']
+             for role in ('owner', 'streamer')}
+    return waiting, ready
+
+
 def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> list[dict]:
     """Transfere as partes desta venda. Repetir nunca paga duas vezes."""
     from . import stripe_recovery   # importado aqui: os dois módulos se usam
@@ -410,8 +428,8 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
         split = _record(conn, payment)
     if payment['status'] != 'approved':
         raise conflict('payment_not_approved', 'Só venda aprovada pode ser transferida.')
-    if not payment['approved_at'] or payment['approved_at'] > timeutil.now() - MIN_AGE:
-        raise conflict('sale_too_recent', 'Só vendas com mais de 7 dias entram no repasse.')
+    if not _mature_roles(payment, timeutil.now()):
+        raise conflict('sale_too_recent', 'A venda ainda não cumpriu o prazo de repasse.')
     if split['hold_reason']:
         raise conflict('split_held', HOLDS[split['hold_reason']])
     shares = _shares(split)
@@ -442,6 +460,9 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
     now = timeutil.now()
     with tx(actor_id) as conn:
         current = _payment(conn, payment_id, lock=True)   # serializa duas execuções da mesma venda
+        mature_roles = _mature_roles(current, timeutil.now())
+        if not mature_roles:
+            raise conflict('sale_too_recent', 'A venda ainda não cumpriu o prazo de repasse.')
         no_pix = _streamer_without_pix(conn, current['reservation_id'])
         if current['status'] != 'approved' or _record(conn, current) != split:
             raise conflict('split_changed', 'A venda mudou enquanto conferíamos. Tente de novo.')
@@ -455,10 +476,13 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
         done_roles = _paid_roles(conn, payment_id)
         for user_id, part, block in _entries(shares, blocked, no_pix):
             done = done_roles
-            part = {f'{role}_cents': 0 if role in done else part[f'{role}_cents'] for role in ('owner', 'streamer')}
+            waiting, part = _partition_roles(part, done, mature_roles)
+            if waiting:
+                results.append({'roles': waiting, 'status': 'held', 'reason': 'Aguardando prazo de repasse.'})
             roles = _roles(part)
             if not roles:
-                results.append({'roles': sorted(done), 'status': 'already_sent'})
+                if not waiting:
+                    results.append({'roles': sorted(done), 'status': 'already_sent'})
                 continue
             if divergent & set(roles):
                 results.append({'roles': roles, 'status': 'held', 'reason': HOLDS['transferencia_divergente']})
@@ -564,7 +588,7 @@ def _send(payment_id, charge: str, account_id: str, item: dict, actor_id: str, r
 
 def admin_listing(conn) -> list[dict]:
     rows = all_(conn, '''select s.payment_id, p.reservation_id, r.code reservation_code, p.approved_at, s.total_cents, s.refunded_cents,
-            s.owner_cents, s.streamer_cents, s.platform_cents, s.excess_cents, s.hold_reason,
+            s.owner_cents, s.streamer_cents, s.platform_cents, s.excess_cents, s.hold_reason, r.owner_payout_days, r.streamer_payout_days,
             o.username owner_username, m.username streamer_username,
             coalesce((select json_agg(json_build_object('status', t.status,
                         'amount_cents', t.owner_cents + t.streamer_cents - t.offset_cents, 'offset_cents', t.offset_cents,
@@ -590,7 +614,7 @@ def admin_listing(conn) -> list[dict]:
         row['owners'] = [{'username': o['username'], 'cents': int(o['cents'])}
                          for o in owner_parts(conn, reservation_id)] if row['hold_reason'] else []
         row['hold'] = HOLDS.get(row.pop('hold_reason'))
-        row['eligible'] = bool(row['approved_at'] and row['approved_at'] <= now - MIN_AGE)
+        row['eligible'] = any(row[f'{role}_cents'] > 0 for role in _mature_roles(row, now))
         for item in row['transfers']:
             item['reason'] = HOLDS.get(item['reason'])
     return rows

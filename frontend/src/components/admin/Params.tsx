@@ -192,6 +192,8 @@ export default function Params() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  const [payoutDraft, setPayoutDraft] = useState<string | null>(null);
+  const [payoutError, setPayoutError] = useState('');
   const [nums, setNums] = useState<Record<string, string>>({});
   const [pausedReason, setPausedReason] = useState<string | null>(null);
   // Filtros e seções recolhíveis com preferência do navegador.
@@ -241,6 +243,7 @@ export default function Params() {
     setPending({ key, value, label });
   }
   function closePending() {
+    if (pending?.key === 'payout_delay_days') setPayoutDraft(null);
     setConfirmError(null);
     setPending(null);
   }
@@ -270,6 +273,7 @@ export default function Params() {
       return true;
     }, 'Parâmetro salvo.');
     if (ok) {
+      if (pending.key === 'payout_delay_days') setPayoutDraft(null);
       setConfirmError(null);
       setPending(null);
     }
@@ -366,9 +370,24 @@ export default function Params() {
               aria-label={`Exigir cadastro Stripe: ${v.stripe_required_to_publish === true ? 'ligado' : 'desligado'}`}
               onClick={() => ask('stripe_required_to_publish', v.stripe_required_to_publish !== true, 'Exigir Stripe para publicar console')} />
           </fieldset>
+          <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
+            <div><h3>Prazo dos repasses<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
+              <p>Vale para novas vendas após o aceite dos termos, por Pix e Stripe. Vendas anteriores mantêm seu prazo. A sessão deve ter terminado sem incidente há pelo menos 24 horas.</p></div>
+            <label className="field">Dias
+              <input type="number" min={1} max={30} value={payoutDraft ?? String(v.payout_delay_days ?? 7)} aria-invalid={!!payoutError}
+                onChange={(e) => { setPayoutDraft(e.target.value); setPayoutError(''); }}
+                onBlur={(e) => { const days = Number(e.target.value);
+                  if (e.target.value === '' || !Number.isInteger(days) || days < 1 || days > 30) {
+                    setPayoutError('Informe um número inteiro de 1 a 30 dias.'); setPayoutDraft(null); return;
+                  }
+                  if (days !== Number(v.payout_delay_days ?? 7)) ask('payout_delay_days', days, `Prazo dos repasses: ${days} dias`);
+                }} />
+              {payoutError && <small role="alert">{payoutError}</small>}
+            </label>
+          </fieldset>
           {v.payment_gateway === 'stripe' && <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
             <div><h3>Repasse semanal no Stripe<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
-              <p>Dia e hora (horário de Brasília) em que o lote sai. Só vendas com mais de 7 dias; só o superadministrador altera.</p></div>
+              <p>Dia e hora (horário de Brasília) em que o lote sai. Só vendas com o prazo de repasse cumprido; só o superadministrador altera.</p></div>
             <div className="param-ctrl">
               <label className="field" style={{ flex: 1, minWidth: 0 }}>Dia<select value={Number(v.stripe_payout_weekday ?? 0)}
                 onChange={(e) => ask('stripe_payout_weekday', Number(e.target.value), `Dia do repasse: ${WEEKDAYS[Number(e.target.value)]}`)}>
@@ -563,7 +582,7 @@ export default function Params() {
           <div className="stack">
             {confirmError ? <Alert inline kind="error">{confirmError}</Alert> : msg}
             <Alert inline kind="warn">{pending.label}</Alert>
-            <Field label="Motivo (registrado na auditoria)" hint={pending.key === 'payments_live' ? 'Obrigatório: pelo menos 5 caracteres.' : 'Opcional, mas recomendado.'}><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+            <Field label="Motivo (registrado na auditoria)" hint={['payments_live', 'payout_delay_days'].includes(pending.key) ? 'Obrigatório: pelo menos 5 caracteres.' : 'Opcional, mas recomendado.'}><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
             <div className="row"><BusyButton className="btn primary" busy={busy} busyLabel="Salvando…" disabled={busy} onClick={confirm}>Confirmar</BusyButton><button className="btn" onClick={closePending}>Cancelar</button></div>
           </div>
         </Modal>)}

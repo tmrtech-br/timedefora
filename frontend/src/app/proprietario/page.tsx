@@ -44,6 +44,11 @@ function SuperadminOwnerView() {
   </section>;
 }
 
+function payoutTerms(version: string): boolean {
+  const match = /^(\d+)\.(\d+)(?:\.\d+)*$/.exec(version);
+  return !!match && (Number(match[1]) > 2 || (Number(match[1]) === 2 && Number(match[2]) >= 4));
+}
+
 function OwnerPortal() {
   const { me } = useAuth();
   const superadmin = me?.roles.includes('superadmin') === true;
@@ -65,7 +70,7 @@ function OwnerPortal() {
       <ProgramTermsState state={terms}>{(t) => <>
         {t.is_owner && !t.accepted_at && <OwnerTermsBanner first={t.previously_accepted === false} />}
         {!t.accepted_at && !t.is_owner && <OwnerEnrollment terms={t} onDone={() => { void terms.reload(); }} />}
-        {t.is_owner && (t.accepted_at || t.notice?.active) && (
+        {t.is_owner && (t.accepted_at || t.notice?.active || payoutTerms(t.version)) && (
           <OwnerInventory
             ownerTermsPending={!t.accepted_at}
             isStreamer={isStreamer}

@@ -245,7 +245,7 @@ def test_routes_enforce_roles(env, monkeypatch, role, path, allowed, enrolled, f
         yield SimpleNamespace(execute=execute)
     monkeypatch.setattr(owner, 'tx', owner_tx)
     monkeypatch.setattr(owner.owner_terms, 'get_settings', lambda conn: {'owner_terms_v21_enabled': False})
-    monkeypatch.setattr(owner.owner_terms, 'document', lambda conn: {'id': 'synthetic-policy'})
+    monkeypatch.setattr(owner.owner_terms, 'document', lambda conn: {'id': 'synthetic-policy', 'version': '2.3'})
     allowed = allowed and (path != 'owner' or enrolled)
     calls = []
     monkeypatch.setattr(service, 'discover', lambda *args, **kwargs: calls.append(kwargs) or {'options': []})

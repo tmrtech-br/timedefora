@@ -39,7 +39,6 @@ import {
   type StripeDetailIconId,
   USE_SAME_PIX_BUTTON_LABEL,
 } from '@/lib/bankingConfig.mjs';
-import { useFeatures } from '@/lib/features';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import {
@@ -321,7 +320,7 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
         <div className={styles.box}>
           <h3><Info size={16} aria-hidden="true" />Repasse pelo Stripe (modo teste)</h3>
           <ul aria-label="Regra de repasse pelo Stripe">
-            <li><b>Quando:</b> automático, uma vez por semana, no dia e horário definidos pela Time de Fora. Entram só vendas com mais de 7 dias e de sessões encerradas há pelo menos 24 horas.</li>
+            <li><b>Quando:</b> automático, uma vez por semana, no dia e horário definidos pela Time de Fora. Cada venda segue o prazo aplicável quando foi feita, após a aprovação e no mínimo 24 horas depois de a sessão terminar sem incidente.</li>
             <li><b>Como:</b> transferência para a sua conta Stripe. Sua parte de cada sessão segue o percentual vigente na data da venda; se a mesma pessoa for proprietário e streamer da venda, as duas partes vão juntas.</li>
             <li><b>O que trava:</b> com a conta Stripe incompleta ou restrita, os valores ficam retidos e identificados até regularizar. Venda estornada não é repassada.</li>
           </ul>
@@ -525,7 +524,6 @@ export function PayoutSetup({
   const destinationApi = useApi<Destination | null>(showPix ? '/owner/payout-destination' : null);
   const streamerPixApi = useApi<StreamerPixResponse>(shouldFetchStreamerPix ? '/streamer/pix' : null);
   const stripeApi = useApi<StripeView>(readOnly ? null : '/me/stripe-account');
-  const features = useFeatures();
   const [editingPix, setEditingPix] = useState(false);
   const [samePixOpen, setSamePixOpen] = useState(false);
   const [stripeBank, setStripeBank] = useState<StripeBankSummary | null>(null);
@@ -711,7 +709,6 @@ export function PayoutSetup({
       })
     : null;
 
-  const sla = features?.owner_payout_sla_text || 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe';
   const showPixForm = !pixError && (!hasPix || editingPix || !stripeEnabled || stripeStatus === 'active');
   const willCollapsePixForm = shouldToastPixSaved({ stripeEnabled, stripeStatus });
   const stripeCard = stripeError || stripeEnabled;
@@ -869,7 +866,7 @@ export function PayoutSetup({
                   <div className={styles.box}>
                     <h3><Info size={16} aria-hidden="true" />Repasse por Pix</h3>
                     <ul className="owner-payout-rules" aria-label="Regra de repasse">
-                      <li><b>Quando:</b> o repasse é realizado {sla}.</li>
+                      <li><b>Quando:</b> o prazo de cada venda depende do termo aceito quando ela foi feita; em qualquer caso, a sessão deve ter terminado sem incidente há pelo menos 24 horas.</li>
                       <li><b>Como:</b> apenas por Pix. Sua parte de cada sessão é apurada conforme o percentual vigente registrado na data da venda.</li>
                       <li><b>O que trava:</b> só conta sessão concluída sem problemas. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização, e o console não pode ser publicado (a chave é obrigatória).</li>
                     </ul>

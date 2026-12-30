@@ -79,6 +79,7 @@ DEFAULTS = {
     'share_button_enabled': False,            # botão Share do controle (compartilhar/transmitir pela conta do console)
     'card_payments_enabled': False,            # pagamento com cartão (desligado: só Pix, estorno sem custo)
     'mp_account_money_enabled': False,        # saldo do Mercado Pago no checkout Pix
+    'payout_delay_days': 7,                   # dias desde a aprovação, para Pix e Stripe
     'stripe_payout_weekday': 0,                # card 597: dia do repasse semanal (0 = segunda)
     'stripe_payout_hour': 10,                  # hora, America/Sao_Paulo
     'streamer_pix_mfa_cooldown_hours': 24,  # carência após ativar MFA antes de alterar Pix
@@ -119,7 +120,7 @@ PUBLIC_FLAGS = ('sales_paused', 'sales_paused_reason', 'signup_enabled', 'google
                 'scheduled_mode_enabled', 'coupons_enabled', 'keyboard_mouse_enabled', 'controls_menu_enabled', 'public_streams_enabled',
                 'spectator_mode_enabled', 'support_tickets_enabled', 'streamer_applications_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms',
                 'game_image_rights_enabled', 'catalog_ratings_enabled', 'instagram_handle', 'owner_share_bps', 'support_hours_text',
-                'min_download_mbps', 'max_rtt_ms', 'max_jitter_ms', 'max_packet_loss_pct', 'payout_provider', 'owner_payout_sla_text')
+                'min_download_mbps', 'max_rtt_ms', 'max_jitter_ms', 'max_packet_loss_pct', 'payout_provider', 'owner_payout_sla_text', 'payout_delay_days')
 
 
 def disabled_platforms(conn) -> list[str]:

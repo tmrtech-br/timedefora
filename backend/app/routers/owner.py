@@ -135,7 +135,14 @@ def enrolled_owner(request: Request, p: Principal = Depends(invited_owner)) -> P
     # Consulta de valores/histórico e retirada da oferta não podem depender de consentimento.
     with tx() as conn:
         plan = owner_terms.rollout(owner_terms.get_settings(conn), timeutil.now())
-        if plan and plan['active'] and (request.method == 'GET' or request.scope['route'].path.endswith('/unpublish')):
+        terms = owner_terms.document(conn)
+        path = request.scope['route'].path
+        withdrawal = path.endswith('/unpublish')
+        receiving = path.endswith('/payout-destination') or path.endswith('/payout-destination/confirmation')
+        if (plan and plan['active'] and (request.method == 'GET' or withdrawal)) or (
+            terms and owner_terms.is_payout_terms(terms['version']) and
+            (request.method == 'GET' or withdrawal or receiving)
+        ):
             return p
         owner_terms.require_current_acceptance(conn, p.user_id)
     return p

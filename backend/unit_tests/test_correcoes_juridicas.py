@@ -506,7 +506,7 @@ def test_admin_decide_ends_active_session_on_approve_and_refreshes_settlement(mo
         return None
 
     fake_conn = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: None))
-    monkeypatch.setattr(admin, 'tx', lambda: nullcontext(fake_conn))
+    monkeypatch.setattr(admin, 'tx', lambda *args: nullcontext(fake_conn))
     monkeypatch.setattr(admin, 'one', fake_one)
     monkeypatch.setattr(admin.sessions, 'end_session', lambda conn, s, reason: ended.append((s['id'], reason)))
     monkeypatch.setattr(admin.payments, 'create_refund', lambda conn, pay_id, cents, notes, by, **kw: refunded.append((pay_id, cents)))
@@ -550,7 +550,7 @@ def test_policy_draft_edit_publish_and_activation_locks(monkeypatch):
     }
 
     fake_conn = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: None, fetchall=lambda: []))
-    monkeypatch.setattr(admin, 'tx', lambda: nullcontext(fake_conn))
+    monkeypatch.setattr(admin, 'tx', lambda *args: nullcontext(fake_conn))
     monkeypatch.setattr(admin, 'invalidate_settings_snapshots', lambda: None)
     monkeypatch.setattr(admin, 'audit_event', lambda *a, **k: None)
 

@@ -246,3 +246,26 @@ def test_vinculo_espera_a_publicacao_em_curso_e_e_avisado(boss):
                 redeem.result(timeout=1)
         assert redeem.result(timeout=20).status_code == 200
     assert len(_notices(user)) == 1
+
+
+def test_prazo_agendado_fica_congelado_e_venda_promove_na_data(boss, person, freeze):
+    from app.services import payout_deadline
+    user, api = person
+    before = _state(api)['terms']['version']
+    body = BODY + '\n## 2. Repasse\n{prazo_streamer}\n\n' + payout_deadline.STREAMER_PAYOUT_CLAUSE
+    response = boss.post('/admin/policies', json={'kind': 'streamer_terms', 'version': '9.0',
+        'title': 'Termos do Streamer', 'body': body, 'publish': True})
+    assert response.status_code == 201, response.text
+    assert '7 dias depois da aprovação' in response.json()['body']
+    assert _set(boss, 'payout_delay_days', 10).status_code == 200
+    assert _state(api)['terms']['version'] == before
+    assert '7 dias depois da aprovação' in _state(api)['upcoming_terms']['body']
+    freeze(NOW + timedelta(days=30))
+    with tx() as conn:
+        snapshot = payout_deadline.sale_snapshot(conn, None, user['id'])
+        assert snapshot['streamer_payout_days'] is None  # só aceitou o termo antigo
+        assert one(conn, "select version from policy_documents where kind='streamer_terms' and is_current")['version'] == '9.0'
+    api = login(user)  # a sessão anterior expirou durante os 30 dias
+    assert _accept(api).status_code == 200
+    with tx() as conn:
+        assert payout_deadline.sale_snapshot(conn, None, user['id'])['streamer_payout_days'] == 7

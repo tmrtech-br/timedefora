@@ -123,6 +123,7 @@
     "owner.network_tested": 7,
     "owner.payout_adjusted": 90,
     "owner.payout_cancelled": 90,
+    "owner.payout_delay_changed": 90,
     "owner.payout_destination_changed": 90,
     "owner.payout_destinations_viewed": 90,
     "owner.payout_paid": 90,

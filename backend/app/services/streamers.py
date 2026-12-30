@@ -23,11 +23,20 @@ _REFUND_IN_FLIGHT = '''exists (select 1 from refunds rf join payments p on p.id=
     where p.reservation_id=st.reservation_id and not p.is_duplicate and rf.status in ('requested','processing'))'''
 
 
-# Prazo único do streamer, no Pix e no Stripe: 24 h desde o fim da sessão E 7 dias desde a aprovação do pagamento.
-_RECENT_PAYMENT = """exists (select 1 from payments p where p.reservation_id=st.reservation_id and not p.is_duplicate
-    and p.status in ('approved','refunded','charged_back') and coalesce(p.approved_at, p.created_at) > %(approved)s)"""
+# Prazo único do streamer, no Pix e no Stripe: 24 h desde o fim da sessão e prazo parametrizado desde a aprovação do pagamento.
+_RECENT_PAYMENT = """exists (select 1 from payments p join reservations rs on rs.id=p.reservation_id
+    where p.reservation_id=st.reservation_id and not p.is_duplicate
+    and p.status in ('approved','refunded','charged_back') and (
+    coalesce(p.approved_at, case when rs.streamer_payout_days is null then p.created_at end) is null or
+    coalesce(p.approved_at, case when rs.streamer_payout_days is null then p.created_at end)
+        + coalesce(rs.streamer_payout_days,7) * interval '1 day' > %(approved)s))"""
+_MISSING_APPROVAL = """exists (select 1 from payments p join reservations rs on rs.id=p.reservation_id
+    where p.reservation_id=st.reservation_id and not p.is_duplicate
+      and p.status in ('approved','refunded','charged_back')
+      and rs.streamer_payout_days is not null and p.approved_at is null)"""
 # Momento da aprovação mais recente da venda (nulo sem pagamento: cupom integral).
-_PAID_AT = """(select max(coalesce(p.approved_at, p.created_at)) from payments p where p.reservation_id=st.reservation_id
+_PAID_AT = """(select max(coalesce(p.approved_at, case when rs.streamer_payout_days is null then p.created_at end))
+    from payments p join reservations rs on rs.id=p.reservation_id where p.reservation_id=st.reservation_id
     and not p.is_duplicate and p.status in ('approved','refunded','charged_back'))"""
 _MATURE = f's.ended_at <= %(cutoff)s and not {_RECENT_PAYMENT}'
 
@@ -50,10 +59,9 @@ def _available() -> str:
     return _available_sql(_payable())
 
 
-def _deadlines() -> dict:
-    from .stripe_splits import MIN_AGE      # importação tardia: o módulo do Stripe é carregado depois
+def _deadlines(conn) -> dict:
     now = timeutil.now()
-    return {'cutoff': now - owner_payouts.PAYOUT_DELAY, 'approved': now - MIN_AGE}
+    return {'cutoff': now - owner_payouts.PAYOUT_DELAY, 'approved': now}
 
 
 def _check_commission(conn, bps: int) -> None:
@@ -482,7 +490,7 @@ def _money(conn, streamer_ids: list) -> dict:
                   and {owner_payouts.TEST_ONLY_SETTLEMENT}), 0) test_paid_cents
             from streamer_commissions st join game_sessions s on s.id=st.session_id
             where st.streamer_id = any(%(ids)s) group by st.streamer_id''',
-            {**_deadlines(), 'ids': streamer_ids}):
+            {**_deadlines(conn), 'ids': streamer_ids}):
         out[row.pop('streamer_id')] = row
     return out
 
@@ -663,7 +671,7 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, expected_pix_updated_a
     rows = all_(conn, f'''select st.id, st.amount_cents, {test_column} is_test from streamer_commissions st
         join game_sessions s on s.id=st.session_id
         where st.streamer_id=%(id)s and {_available()} order by st.id for update of st''',
-        {'id': streamer['id'], **_deadlines()})
+        {'id': streamer['id'], **_deadlines(conn)})
     total = sum(r['amount_cents'] for r in rows)
     if not total:
         raise conflict('nothing_to_pay', 'Não há comissão liberada para repasse.')

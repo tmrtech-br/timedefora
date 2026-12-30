@@ -18,6 +18,7 @@ def financial(postgres, monkeypatch):
     monitor.execute('''
         alter table refunds add column created_at timestamptz default now(), add column cancellation_request_id uuid;
         alter table payments add column created_at timestamptz default now();
+        alter table reservations add column owner_payout_days smallint, add column streamer_payout_days smallint;
         alter table game_sessions add column id uuid, add column ended_at timestamptz,
             add column end_reason text;
         create table service_incidents (reservation_id uuid, resolved_at timestamptz,
@@ -42,8 +43,8 @@ def financial(postgres, monkeypatch):
     monitor.execute('''insert into reservations
         (id,user_id,status,code,owner_user_id,owner_share_bps,total_cents)
         values (%s,%s,'completed','BUG287',%s,10000,2000)''', (rid, uid, uid))
-    monitor.execute('''insert into payments (id,reservation_id,user_id,status,amount_cents,provider,provider_environment)
-        values (%s,%s,%s,'approved',2000,'mercadopago','live')''', (pid, rid, uid))
+    monitor.execute('''insert into payments (id,reservation_id,user_id,status,amount_cents,provider,provider_environment,approved_at)
+        values (%s,%s,%s,'approved',2000,'mercadopago','live',now()-interval '8 days')''', (pid, rid, uid))
     monitor.execute("""insert into game_sessions (reservation_id,status,id,ended_at,end_reason)
         values (%s,'completed',%s,now()-interval '2 days','completed')""", (rid, sid))
     monitor.execute('''insert into owner_settlements

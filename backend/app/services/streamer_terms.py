@@ -49,6 +49,8 @@ def promote(conn) -> str | None:
     if not _stale(conn):
         return None
     lock(conn)
+    from . import payout_deadline
+    payout_deadline.lock(conn, exclusive=True)
     doc = _stale(conn)      # outro pode ter feito enquanto esperava a trava
     if not doc:
         return None
@@ -67,6 +69,8 @@ def promote(conn) -> str | None:
         audit_event(conn, 'streamer.terms_effective', 'policy_documents', doc['id'],
                     details={'version': doc['version']})
     _set_actor(conn, actor['id'] or '', actor['ip'] or '')
+    if not doc['overtaken'] and payout_deadline.is_streamer_payout_terms(doc['body']):
+        payout_deadline.notify_terms_rollout(conn)
     return None if doc['overtaken'] else doc['version']
 
 
@@ -109,6 +113,11 @@ def publish(conn, policy_id, by_user, *, immediate: bool = False, reason: str = 
     agendado: só existe uma versão futura, e o prazo de aviso conta de novo."""
     lock(conn)
     promote(conn)
+    from . import payout_deadline
+    payout_deadline.lock(conn, exclusive=True)
+    candidate = one(conn, 'select version, body from policy_documents where id=%s', (policy_id,))
+    frozen = payout_deadline.freeze_policy_body(conn, KIND, candidate['version'], candidate['body'])
+    conn.execute('update policy_documents set body=%s where id=%s', (frozen, policy_id))
     conn.execute("select set_config('app.actor_id', %s, true)", (str(by_user),))     # autor na auditoria
     now = timeutil.now()
     replaced = one(conn, '''update policy_documents set scheduled_for=null, superseded_at=%s
@@ -139,6 +148,8 @@ def publish(conn, policy_id, by_user, *, immediate: bool = False, reason: str = 
                          'effective_at': (doc['scheduled_for'] or doc['published_at']).isoformat()})
     for row in all_(conn, f'select distinct s.user_id from {LINKED}'):
         _notify(conn, doc, row['user_id'], change)
+    if immediate and payout_deadline.is_streamer_payout_terms(doc['body']):
+        payout_deadline.notify_terms_rollout(conn)
     return doc
 
 
@@ -154,6 +165,10 @@ def render(conn, doc: dict) -> str:
     if doc.get('frozen_retention_days') is not None:
         body = body.replace('{retencao_streamer}',
                             legal.streamer_retention_rule({RETENTION_KEY: doc['frozen_retention_days']}))
+    from . import payout_deadline
+    if not payout_deadline.is_streamer_payout_terms(body):
+        st = {**get_settings(conn), 'payout_delay_days': 7}
+        return legal.render_from_settings(st, body, ai_retention_days=legal._ai_retention_days(conn))
     return legal.render(conn, body)
 
 

@@ -702,7 +702,9 @@ def test_migracao_146_publica_a_proxima_versao_livre_e_ignora_candidatas(world):
             where kind='streamer_terms' and version='1.3'""", (clause + '\n\n',))
         conn.execute("""insert into policy_documents(kind, version, title, body, is_current, requires_legal_review,
                 published_at)
-            values ('streamer_terms', '1.4', 'Termos', 'Abertura.\n\n## 1. Um\nTexto.', false, true, null)""")
+            values ('streamer_terms', '1.4', 'Termos', 'Abertura.\n\n## 1. Um\nTexto.', false, true, null)
+            on conflict (kind, version) do update set title=excluded.title, body=excluded.body,
+                is_current=false, requires_legal_review=true, published_at=null""")
         before = one(conn, "select body from policy_documents where kind='streamer_terms' and is_current")['body']
         assert clause not in before
         conn.execute(block)
@@ -722,6 +724,7 @@ def test_migracao_146_com_1_3_vigente_publica_a_1_4(world):
         pass
 
     with pytest.raises(Undo), tx() as conn:
+        conn.execute("delete from policy_documents where kind='streamer_terms' and version='1.4' and not is_current and published_at is null")
         conn.execute("""update policy_documents set body=replace(body, %s, '')
             where kind='streamer_terms' and version='1.3' and is_current""",
                      (streamer_retention.ADULT_CLAUSE + '\n\n',))
