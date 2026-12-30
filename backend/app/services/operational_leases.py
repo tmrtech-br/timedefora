@@ -431,7 +431,7 @@ def _mark_unscoped_cleanup(conn, lease, ref):
             (CLEANUP_INFLIGHT_KEY + str(lease['generation']), Jsonb({'pending': True})))
 
 
-def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
+def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True, bypass_gate=False):
     """Reserva/renova tudo atomicamente. Cleanup usa snapshot anterior, sem renovar.
 
     Identidades vêm do banco; campos do navegador/ref não elegem recursos.
@@ -461,9 +461,8 @@ def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
         from . import mel0049_gate
         gate = mel0049_gate.gate_for_operation(conn, ref.console_id)
         gate_state = mel0049_gate.State(gate['state']) if gate else None
-        recovery = (ref.settings.get('_mel0049_gate_recovery') is True and actor_id_var.get() is not None
-                    and not prior and mel0049_gate.recovery_allowed(gate))
-        if not mel0049_gate.operation_allowed(gate_state, prior is not None) and not recovery:
+        normal_open = not prior and mel0049_gate.normal_open_allowed(gate)
+        if not bypass_gate and not mel0049_gate.operation_allowed(gate_state, prior is not None) and not normal_open:
             raise _busy('operation_cleanup_pending')
         def gate_envelope(row):
             envelope = _envelope(row)
@@ -582,8 +581,10 @@ def for_dispatch(ref, action):
         recover_orphans(ref.console_id)
     # Read-only dispatch never creates or renews operational ownership.
     passive = action in PASSIVE_ACTIONS
+    revoke = action == 'input/revoke'
     grant = acquire(ref, cleanup=action in CLEANUP_ACTIONS,
-                    existing_only=passive, renew_existing=not passive)
+                    existing_only=passive or revoke, renew_existing=not (passive or revoke),
+                    bypass_gate=passive or revoke)
     if grant:
         ref.settings['central_exclusion_generation'] = grant['generation']
     return grant

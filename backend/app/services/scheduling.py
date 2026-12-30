@@ -139,6 +139,7 @@ def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> lis
     rows = [row for row in rows if psapp_flow.console_link_ready(conn, row['id'])]
     if lock and rows:
         ids = {row['id'] for row in rows}
+        mel0049_gate.lock_for_sale(conn, ids)
         game_offerings.lock_recognition(conn, ids)
         # A aprovação pode ter mudado enquanto aguardávamos as travas.
         rows = [row for row in eligible_consoles(conn, game_id, console_id) if row['id'] in ids]

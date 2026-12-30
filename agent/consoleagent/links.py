@@ -1409,12 +1409,16 @@ class PsnLink(DirectLink):
                 except Exception:
                     try:
                         self._stop_without_gate()
-                    finally:
-                        if self._multiplayer_gate_active:
-                            try:
-                                self._multiplayer_gate.signal('closed', clean=False)
-                            except Exception:
-                                pass
+                    except Exception:
+                        raise LinkError('Encerramento local não confirmado; console retido.') from None
+                    if self._multiplayer_gate_active:
+                        try:
+                            self._multiplayer_gate.signal('closed', clean=False)
+                        except Exception:
+                            pass  # A trava remota permanece ocupada ou bloqueada.
+                    self._guest = None
+                    self._multiplayer_gate_active = False
+                    self._multiplayer_gate_closed_at = time.monotonic()
                     raise LinkError('Saída do segundo assento não confirmada; console retido.') from None
             try:
                 self._stop_without_gate()
@@ -1429,6 +1433,10 @@ class PsnLink(DirectLink):
                 try:
                     self._multiplayer_gate.signal('closed', clean=True)
                 except Exception:
+                    # O transporte já foi fechado: não prender este processo.
+                    # Sem confirmação a trava remota continua impedindo abertura.
+                    self._multiplayer_gate_active = False
+                    self._multiplayer_gate_closed_at = time.monotonic()
                     raise LinkError('O fechamento local não foi registrado na trava.') from None
                 self._multiplayer_gate_active = False
                 self._multiplayer_gate_closed_at = time.monotonic()
@@ -1502,6 +1510,7 @@ class PsnLink(DirectLink):
             raise LinkError('Segundo assento indisponível ou desabilitado.')
         if type(timeout) not in (int, float) or not 0 < timeout <= 60:
             raise ValueError('Prazo do segundo assento inválido.')
+        self._guest_recovery_used = False
         primary = self._primary_pad or self.new_pad()
         primary.robust_controls = True
         self._controller.robust_controls = True

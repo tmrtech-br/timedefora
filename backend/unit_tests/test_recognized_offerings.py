@@ -126,6 +126,7 @@ def inventory():
     db = InventoryDatabase()
     ns = {'timeutil': SimpleNamespace(now=lambda: NOW, local=lambda dt: dt.astimezone(ZoneInfo('America/Fortaleza'))),
           'disabled_platforms': lambda conn: [], 'owner_terms': owner_terms,
+          'mel0049_gate': SimpleNamespace(storage_present=lambda conn: False, lock_for_sale=lambda conn, ids: None),
           'psapp_flow': SimpleNamespace(console_link_ready=lambda conn, console_id: True)}
     offerings = ROOT / 'services' / 'game_offerings.py'
     if offerings.exists():

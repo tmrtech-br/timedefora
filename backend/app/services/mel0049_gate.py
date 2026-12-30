@@ -42,7 +42,7 @@ def lock_for_sale(conn, console_ids):
 def sale_guard_sql():
     """Sem gate, preserva o solo; uma abertura ativa exige concessão viva."""
     return """not exists (select 1 from multiplayer_session_gates gate
-        where gate.physical_device_id=c.physical_device_id and gate.state <> 'ready'
+        where gate.physical_device_id=c.physical_device_id and gate.state not in ('ready','waiting')
           and (gate.state <> 'active' or not exists (
               select 1 from operational_leases lease where lease.generation=gate.lease_generation
                 and lease.agent_id=gate.agent_id and lease.released_at is null
@@ -83,24 +83,27 @@ def recovery_allowed(row):
     return False
 
 
+def normal_open_allowed(row):
+    """O intervalo permite tentar abertura; só o aceite muda o estado remoto."""
+    return recovery_allowed(row)
+
+
 def agent_restarted(conn, agent_id, boot_id):
     """Um boot diferente nunca assume posse de abertura ou sessão anterior."""
     if not storage_present(conn):
         return
-    conn.execute('''update multiplayer_session_gates set state='blocked', generation=generation+1,
+    rows = conn.execute('''update multiplayer_session_gates set state='blocked', generation=generation+1,
                     retry_after=null, updated_at=clock_timestamp()
                     where agent_id=%s and agent_boot_id is distinct from %s
-                      and state in ('active', 'opening', 'guest_active')''', (agent_id, boot_id))
-
-
-def api_restarted():
-    """Após reinício da API, transporte anterior não é inferido como íntegro."""
-    from ..core.db import tx
-    with tx() as conn:
-        if storage_present(conn):
-            conn.execute('''update multiplayer_session_gates set state='blocked', generation=generation+1,
-                            retry_after=null, updated_at=clock_timestamp()
-                            where state in ('active', 'opening', 'guest_active')''')
+                      and state in ('active', 'opening', 'guest_active')
+                    returning console_id, generation''', (agent_id, boot_id)).fetchall()
+    if rows:
+        from ..core.db import audit_event
+        from .catalog import invalidate_after_commit
+        for row in rows:
+            audit_event(conn, 'console.multiplayer_gate_agent_restart', 'consoles', row['console_id'],
+                        details={'generation': row['generation']})
+        invalidate_after_commit(conn)
 
 
 def begin(gate: Gate, now: datetime, interval_seconds: float = 10) -> Gate:
@@ -197,7 +200,7 @@ def transition_locked(conn, console_id, operation, **kwargs):
 
 def agent_signal(agent_id, payload):
     """Aceita apenas sinais do agente vinculado à concessão e à geração do gate."""
-    from ..core.db import tx
+    from ..core.db import audit_event, tx
     from ..core.errors import conflict
     from . import operational_leases
     from .consoles import console_ref
@@ -241,6 +244,10 @@ def agent_signal(agent_id, payload):
                 result = transition_locked(conn, lease['console_id'], operation, **kwargs)
             except ValueError:
                 raise conflict('gate_transition_rejected', 'Estado da trava não aceita o sinal.') from None
+        audit_event(conn, 'console.multiplayer_gate_signal', 'consoles', lease['console_id'],
+                    details={'operation': operation, 'state': result.state.value, 'generation': result.generation})
+        from .catalog import invalidate_after_commit
+        invalidate_after_commit(conn)
         return {'state': result.state.value, 'generation': result.generation}
 
 
@@ -269,7 +276,7 @@ def manual_release_locked(conn, console_id, reason):
     row = conn.execute('''update multiplayer_session_gates set state='ready', generation=generation+1,
                           attempts=0, retry_after=null, updated_at=clock_timestamp()
                           where physical_device_id=(select physical_device_id from consoles where id=%s)
-                            and state in ('blocked', 'waiting', 'retry_wait') returning generation''', (console_id,)).fetchone()
+                            and state in ('blocked', 'opening', 'active', 'guest_active') returning generation''', (console_id,)).fetchone()
     if not row:
         raise conflict('gate_not_blocked', 'A trava não está aguardando resolução.')
     audit_event(conn, 'console.multiplayer_gate_released', 'consoles', console_id,

@@ -1268,10 +1268,9 @@ class ReleaseConsoleIn(BaseModel):
 
 
 @router.post('/consoles/{cid}/multiplayer-gate/enroll')
-def enroll_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(ADMIN)):
+def enroll_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
     from ..services import mel0049_gate
     with tx(p.user_id) as conn:
-        _deny_owner_console(cid, conn)
         ref = console_ref(conn, cid)
         if (ref.platform_code != 'PS5' or ref.method != 'remote_play_native'
                 or ref.settings.get('network_route') != 'internet_psn'
@@ -1283,20 +1282,18 @@ def enroll_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal
 
 
 @router.post('/consoles/{cid}/multiplayer-gate/release')
-def release_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(ADMIN)):
+def release_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
     from ..services import mel0049_gate
     with tx(p.user_id) as conn:
-        _deny_owner_console(cid, conn)
         mel0049_gate.manual_release_locked(conn, cid, body.reason)
         catalog_service.invalidate_after_commit(conn)
     return {'ok': True}
 
 
 @router.post('/consoles/{cid}/multiplayer-gate/recover')
-def recover_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(ADMIN)):
+def recover_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
     """Solicita abertura explícita; somente o aceite do agente muda a trava."""
     with tx(p.user_id) as conn:
-        _deny_owner_console(cid, conn)
         if not one(conn, 'select id from consoles where id=%s and deleted_at is null', (cid,)):
             raise not_found('Console não encontrado.')
         if one(conn, """select 1 from game_sessions where console_id in

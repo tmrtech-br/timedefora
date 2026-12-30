@@ -87,8 +87,6 @@ async def lifespan(app: FastAPI):
                 'origem e CIDR explícitos em AGENT_ENDPOINT_ALLOWLIST no ambiente do backend; '
                 'confirme a configuração antes do rollout. Consulte backend/docs/CONF05_ROLLOUT.md.')
     get_pool()
-    from .services import mel0049_gate
-    mel0049_gate.api_restarted()
     payments.validate_payment_environment()
     if settings.threadpool_max_threads:
         import anyio.to_thread

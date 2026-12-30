@@ -42,6 +42,8 @@ def postgres(tmp_path):
             conn.execute('''create table public.operational_leases (generation bigint primary key, console_id uuid not null,
                 agent_id uuid not null, binding text not null, released_at timestamptz, expires_at timestamptz not null)''')
             conn.execute('create table public.console_agents (id uuid primary key, credential_hash text not null)')
+            conn.execute('''create table public.audit_logs (source text, action text, table_name text,
+                record_id text, actor_user_id uuid, actor_ip text, request_id text, reason text, details jsonb)''')
             # Esquema mínimo do teste, sem aplicar a migração do produto.
             conn.execute('''create table public.multiplayer_session_gates (
                 console_id uuid primary key references public.consoles(id),
@@ -195,13 +197,18 @@ def test_concurrent_authenticated_open_and_local_close(postgres, monkeypatch):
     with pytest.raises(AppError):
         gate.agent_signal(agent, dict(current, operation='closed', clean=True, agent_boot_id=uuid4()))
     assert gate.agent_signal(agent, dict(current, operation='closed', clean=True)) == {'state': 'waiting', 'generation': 1}
+    with pytest.raises(AppError):
+        gate.agent_signal(agent, dict(current, operation='begin'))
     with psycopg.connect(dsn) as conn:
-        assert conn.execute('select c.id from consoles c where ' + gate.sale_guard_sql()).fetchall() == []
+        assert {row[0] for row in conn.execute('select c.id from consoles c where ' + gate.sale_guard_sql())} == {console, alias}
+        conn.execute("update multiplayer_session_gates set closed_at=clock_timestamp()-interval '11 seconds'")
+    assert gate.agent_signal(agent, dict(current, operation='begin')) == {'state': 'opening', 'generation': 2}
+    next_open = dict(current, gate_generation=2, operation='opened')
+    assert gate.agent_signal(agent, next_open) == {'state': 'active', 'generation': 2}
     with psycopg.connect(dsn, row_factory=psycopg.rows.dict_row) as conn:
-        conn.execute("update multiplayer_session_gates set state='active' where console_id=%s", (console,))
         gate.agent_restarted(conn, agent, uuid4())
         row = conn.execute('select state,generation from multiplayer_session_gates where console_id=%s', (console,)).fetchone()
-        assert row == {'state': 'blocked', 'generation': 2}
+        assert row == {'state': 'blocked', 'generation': 3}
     with pytest.raises(AppError):
         gate.agent_signal(agent, dict(current, operation='closed', clean=True))
 

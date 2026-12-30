@@ -585,9 +585,9 @@ class ConsoleRuntime:
     def streaming(self) -> bool:
         if not self.link.running:
             return False
-        if self._target is not None and getattr(self._target, 'player_count', 1) == 2:
+        if getattr(getattr(self, '_target', None), 'player_count', 1) == 2:
             guest = getattr(self.link, '_guest', None)
-            return guest is not None and guest.state == 'active' and self._guest_lost_since is None
+            return guest is not None and guest.state == 'active' and getattr(self, '_guest_lost_since', None) is None
         return True
 
     def _guest_loss(self, reason, when, neutral_sent):
@@ -673,7 +673,7 @@ class ConsoleRuntime:
 
     def _drop_pad(self):
         if self.pad is not None:
-            if self._target is not None and getattr(self._target, 'player_count', 1) == 2:
+            if getattr(getattr(self, '_target', None), 'player_count', 1) == 2:
                 try:
                     self.pad.reset_strict()
                 except Exception:
@@ -702,7 +702,7 @@ class ConsoleRuntime:
                 self._down_since = None
             elif self.session_id:
                 if self._down_since is None:
-                    self._down_since = (self._guest_lost_since if self._guest_lost_since is not None
+                    self._down_since = (self._guest_lost_since if getattr(self, '_guest_lost_since', None) is not None
                                         else last or self._last_video_at or now)
                     self._outage_sequence += 1
                     self._recovery_at = None
@@ -725,7 +725,7 @@ class ConsoleRuntime:
                     **({'guest_seat_state': 'lost' if self._guest_lost_since is not None else
                         getattr(getattr(self.link, '_guest', None), 'state', 'unavailable'),
                         'guest_lost_seconds': max(0, now - self._guest_lost_since) if self._guest_lost_since is not None else 0}
-                       if self._target is not None and getattr(self._target, 'player_count', 1) == 2 else {}),
+                       if getattr(getattr(self, '_target', None), 'player_count', 1) == 2 else {}),
                     **({'screen_state': 'interrompida' if self._screen_interrupted else
                         ('confirmada' if self._profile_confirmed else 'inconclusiva'),
                         'profile_check': self._profile_check} if self.cfg.screen_guard_enabled else {})}
@@ -754,7 +754,8 @@ class ConsoleRuntime:
                 state = self.stream_status()
                 if self.cfg.screen_guard_enabled:
                     continue  # reconectar/reabrir nunca reconfirma perfil; exige novo preparo
-                if self._guest_lost_since is not None:
+                if (getattr(getattr(self, '_target', None), 'player_count', 1) == 2
+                        and getattr(self, '_guest_lost_since', None) is not None):
                     continue  # recuperação do B é serializada e nunca abre só o titular
                 if state['streaming']:
                     continue
@@ -2780,9 +2781,11 @@ class ConsoleRuntime:
             self._console_error_since = None
             self._console_error_outages = []
             self._input_connection = None
+            self._guest_lost_since = None
+            self._guest_loss_reason = None
             if self.pad is not None:
                 try:
-                    if self._target is not None and getattr(self._target, 'player_count', 1) == 2:
+                    if getattr(getattr(self, '_target', None), 'player_count', 1) == 2:
                         self.pad.reset_strict()
                     else:
                         self.pad.reset()
