@@ -206,6 +206,7 @@
     "session.refund_end_scheduled": 3,
     "settings.changed": 7,
     "spectator.preference": 0,
+    "streamer.account_released": 90,
     "streamer.archived": 90,
     "streamer.art_downloaded": 90,
     "streamer.commission_changed": 90,
