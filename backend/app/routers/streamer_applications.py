@@ -41,6 +41,7 @@ class ApplicationIn(BaseModel):
     whatsapp: str = Field(default='', max_length=20)
     message: str = Field(default='', max_length=500)
     accept_terms: StrictBool
+    adult: StrictBool                                      # declara ter 18 anos ou mais
     policy_version_id: uuid.UUID
     website: str = Field(default='', max_length=200)       # isca: pessoas não veem este campo
     challenge: str = Field(default='', max_length=200)     # desafio anti-robô e a solução do navegador
@@ -85,7 +86,7 @@ class ApplicationIn(BaseModel):
             raise ValueError('whatsapp')
         return digits
 
-    @field_validator('accept_terms')
+    @field_validator('accept_terms', 'adult')
     @classmethod
     def _accepted(cls, v):
         if not v:
@@ -103,7 +104,7 @@ def apply(body: ApplicationIn, background: BackgroundTasks):
     # Robô que preenche a isca recebe a mesma resposta e nada é gravado.
     if not body.website:
         challenge, application_id = applications.submit(
-            body.model_dump(exclude={'website', 'accept_terms', 'challenge', 'solution'}), actor_ip_var.get() or '-',
+            body.model_dump(exclude={'website', 'accept_terms', 'adult', 'challenge', 'solution'}), actor_ip_var.get() or '-',
             body.challenge, body.solution)
         if challenge:
             return {'ok': False, 'challenge': challenge}

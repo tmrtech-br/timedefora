@@ -65,7 +65,7 @@ def _solve(challenge):
 
 def _body(api, email, **extra):
     return {'name': 'Marina Costa', 'email': email, 'channel_url': f"twitch.tv/{email.split('@')[0]}",
-            'platforms': ['twitch'], 'audience': '2k_10k', 'accept_terms': True,
+            'platforms': ['twitch'], 'audience': '2k_10k', 'accept_terms': True, 'adult': True,
             'policy_version_id': _terms(api)['id'], **extra}
 
 
@@ -122,7 +122,7 @@ def test_envio_grava_concordancia_sem_ip_em_claro_e_sem_email(world):
 @pytest.mark.parametrize('field,value', [
     ('channel_url', 'javascript://alert(1)/x'), ('channel_url', 'https://semcaminho.com'), ('email', 'marina@'),
     ('name', '<script>x</script>'), ('name', 'Marina 123'), ('whatsapp', '123'), ('whatsapp', '85abc900000101'),
-    ('accept_terms', False), ('platforms', ['facebook']), ('platforms', []),
+    ('accept_terms', False), ('adult', False), ('platforms', ['facebook']), ('platforms', []),
     ('platforms', ['twitch', 'youtube', 'kick', 'tiktok', 'other']),
     ('message', 'x' * 501), ('cpf', '00000000000'),
 ])
@@ -273,7 +273,10 @@ def test_recusadas_e_duplicadas_sao_apagadas_depois_de_90_dias(admin, freeze):
 
 def test_nova_politica_cobre_candidatos_sem_exigir_novo_aceite(world):
     body = Api().get('/policies/privacy').json()['body']
-    assert 'Candidatura a parceiro streamer' in body and '90 dias' in body and '{' not in body
+    assert '## 12. Candidatura a parceiro streamer' in body and '90 dias' in body and '{' not in body
+    assert 'parceiros streamers, candidatos à parceria' in body
+    table = body[body.index('## 6.'):body.index('## 7.')]
+    assert '| Candidaturas de streamer |' in table and table.index('| Candidaturas') > table.index('| Logs operacionais')
     user = make_user('google601')
     with tx() as conn:
         conn.execute('update users set password_hash=null, adult_confirmed_at=now() where id=%s', (user['id'],))
@@ -413,8 +416,8 @@ def test_desafio_cresce_com_o_volume_e_vale_uma_vez(world):
     assert api.post('/streamer-applications', json={**body, **answer}).json()['ok'] is False      # reuso
     with tx() as conn:
         conn.execute("""insert into streamer_applications(name, email, channel_url, platforms, audience, terms_policy_id,
-              terms_version, terms_text_hash, terms_accepted_at, email_key, channel_key, created_at, confirmation_attempts)
-            select 'Robo', 'r' || n || '@x.com', 'https://x.com/r', array['twitch'], '2k_10k', p.id, '1', 'h', now(),
+              terms_version, terms_text_hash, terms_accepted_at, adult_declared_at, email_key, channel_key, created_at, confirmation_attempts)
+            select 'Robo', 'r' || n || '@x.com', 'https://x.com/r', array['twitch'], '2k_10k', p.id, '1', 'h', now(), now(),
               'r' || n, 'r' || n, now(), 7 from generate_series(1, 300) n,
               (select id from policy_documents where kind='streamer_terms' and is_current) p""")
     _new_email_limits()
@@ -522,3 +525,17 @@ def test_aceite_anterior_a_versao_que_pedia_novo_aceite_nao_vale(world):
             select %s, id, 'signup' from policy_documents where (kind='terms' and is_current)
                 or (kind='privacy' and version='0.1')""", (user['id'],))
         assert legal.terms_pending(conn, user['id']) is True
+
+
+def test_apagar_remove_tudo_do_mesmo_email_sem_dado_pessoal_na_auditoria(admin):
+    _apply()
+    _apply()                                                    # duplicada do mesmo e-mail
+    _apply('fica@exemplo.com')
+    target = next(r for r in _rows() if r['status'] == 'new' and r['email'] == 'marina@exemplo.com')
+    assert target['adult_declared_at']
+    url = f"/admin/streamers/applications/{target['id']}"
+    for reason in ('pediu marina@exemplo.com', 'Marina Costa pediu'):
+        assert admin.delete(url, json={'reason': reason}).status_code == 422
+    r = admin.delete(url, json={'reason': 'pedido do titular'})
+    assert r.status_code == 200, r.text
+    assert [x['email'] for x in _rows()] == ['fica@exemplo.com']

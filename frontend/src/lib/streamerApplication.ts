@@ -7,7 +7,7 @@ export const labelOf = (options: [string, string][], value: string) => options.f
 
 export type ApplicationForm = {
   name: string; email: string; channel_url: string; platforms: string[]; audience: string; whatsapp: string; message: string;
-  accept: boolean; website: string;
+  accept: boolean; adult: boolean; website: string;
 };
 
 export const MAX_PLATFORMS = 4;
@@ -31,6 +31,7 @@ export function applicationErrors(f: ApplicationForm) {
   if (!f.audience) e.audience = 'Escolha o tamanho da audiência.';
   const digits = f.whatsapp.replace(/\D/g, '');
   if (digits && (digits.length < 10 || digits.length > 11)) e.whatsapp = 'WhatsApp com DDD, 10 ou 11 números. Ou deixe em branco.';
+  if (!f.adult) e.adult = 'A candidatura é só para quem tem 18 anos ou mais.';
   if (!f.accept) e.accept = 'Para enviar, é preciso concordar com os Termos do Streamer.';
   return e;
 }

@@ -25,6 +25,7 @@ create table public.streamer_applications (
   terms_version text not null,
   terms_text_hash text not null,
   terms_accepted_at timestamptz not null,
+  adult_declared_at timestamptz not null,   -- "Declaro ter 18 anos ou mais", marcado no envio
   ip_hash text,                          -- HMAC (o IP em claro não é guardado); apagado em 2 dias
   decided_at timestamptz,
   decided_by uuid references public.users(id),
@@ -71,12 +72,13 @@ alter table public.streamers add column invite_same_email boolean not null defau
 -- Versão que não exige novo aceite de quem já aceitou uma anterior.
 alter table public.policy_documents add column requires_reacceptance boolean not null default true;
 
--- Política de Privacidade: versão nova = a vigente + a seção dos candidatos.
+-- Política de Privacidade: versão nova = a vigente + os candidatos (texto da revisão jurídica do PR 888).
 do $$
 declare
   cur public.policy_documents%rowtype;
   major int;
   minor int;
+  body text;
 begin
   select * into cur from public.policy_documents where kind = 'privacy' and is_current for update;
   if not found then return; end if;
@@ -85,12 +87,25 @@ begin
   while exists (select 1 from public.policy_documents where kind = 'privacy' and version = major || '.' || minor) loop
     minor := minor + 1;
   end loop;
+  -- Abertura e tabela de retenção (seção 6) passam a citar os candidatos.
+  body := replace(cur.body, 'de jogadores, proprietários e pessoas que procuram o suporte',
+    'de jogadores, proprietários, parceiros streamers, candidatos à parceria e pessoas que procuram o suporte');
+  body := regexp_replace(body, '(\r?\n\r?\nApós o encerramento da conta)',
+    E'\n| Candidaturas de streamer | Sem confirmação: até 48 horas; código do IP: cerca de 2 dias; recusadas e duplicadas: 90 dias; em análise e aprovadas: ver seção 12 | Apagadas quando o e-mail da conta é confirmado |\\1');
   update public.policy_documents set is_current = false, updated_at = now() where id = cur.id;
   insert into public.policy_documents
     (kind, version, title, body, is_current, requires_legal_review, requires_reacceptance, published_at)
-  values ('privacy', major || '.' || minor, cur.title, rtrim(cur.body, E' \n') || E'\n\n' || $candidates$## Candidatura a parceiro streamer
-Quem se candidata à parceria de streamer pelo formulário do site informa nome, e-mail, link do canal, plataformas, tamanho da audiência e, se quiser, WhatsApp e uma mensagem. Registramos também a versão dos Termos do Streamer com que concordou, a data, a hora e, por até 2 dias, um código derivado do endereço IP. A candidatura só é analisada depois que o e-mail é confirmado pelo link enviado; sem confirmação, os dados são apagados.
-Usamos esses dados somente para avaliar a candidatura, responder à pessoa e prevenir abuso do formulário, como procedimento preliminar a um contrato a pedido do titular (art. 7º, V, da LGPD) e, na prevenção de abuso, por legítimo interesse (art. 7º, IX). O WhatsApp é opcional e serve apenas para contato sobre a candidatura.
-Candidaturas recusadas ou duplicadas são apagadas 90 dias depois da recusa ou do envio. As aprovadas passam a fazer parte do cadastro da parceria. O titular pode pedir a exclusão antes do prazo pelo e-mail {email_privacidade}.$candidates$,
+  values ('privacy', major || '.' || minor, cur.title, rtrim(body, E' \r\n') || E'\n\n' || $candidates$## 12. Candidatura a parceiro streamer
+Quem se candidata à parceria de streamer pelo formulário do site informa nome, e-mail, link do canal, plataformas, tamanho da audiência e, se quiser, WhatsApp e uma mensagem. Registramos também a versão dos Termos do Streamer com que a pessoa concordou, a data, a hora e, por cerca de 2 dias, um código derivado do endereço IP. Não envie na mensagem documentos, dados bancários ou informações sensíveis.
+
+A candidatura só é analisada depois que o e-mail é confirmado pelo link enviado. Sem a confirmação, os dados são apagados em até 48 horas.
+
+Usamos esses dados para avaliar a candidatura, responder à pessoa e, se aprovada, criar o cadastro da parceria, como procedimento preliminar a um contrato a pedido do titular (art. 7º, V, da LGPD). Para prevenir abuso e fraude, limitamos envios, identificamos candidaturas repetidas e conferimos se o e-mail coincide com o de um proprietário de console cadastrado (art. 7º, IX). Se o e-mail for o de uma conta que registrou interesse em alugar um console, a equipe vê essa indicação.
+
+O WhatsApp é opcional e usado para contato sobre a candidatura. Se ela for aprovada, o número passa a constar no cadastro da parceria para contato sobre ela.
+
+Candidaturas recusadas são apagadas 90 dias depois da recusa, e as duplicadas, até 90 dias depois do envio ou da marcação, para permitir conferência e contestação. Candidaturas em análise ficam guardadas até a decisão. As aprovadas ficam guardadas junto ao cadastro da parceria, até pedido de exclusão ou exclusão da conta. Quem é recusado pode se candidatar de novo depois de 3 dias; tentativas antes disso são descartadas, ficando no registro de segurança apenas um código derivado do e-mail.
+
+Os e-mails são enviados pelo provedor indicado na seção 4. O titular pode pedir acesso, correção ou exclusão dos dados, mesmo sem ter conta, pelo e-mail {email_privacidade}.$candidates$,
     true, cur.requires_legal_review, false, now());
 end $$;

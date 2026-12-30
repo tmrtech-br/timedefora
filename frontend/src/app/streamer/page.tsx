@@ -93,7 +93,7 @@ function TermsForm({ terms, onDone, askRent = false }: { terms: Terms; onDone: (
     {askRent && <section className="card stack" aria-labelledby="rent-title">
       <h3 id="rent-title">Você também tem um console?</h3>
       <Switch checked={wantsRent} onChange={setWantsRent} label="Também quero alugar meu console (opcional)" />
-      <p className="small muted">Só registra o interesse e leva você a “Alugue seu console”. Não libera acesso de proprietário: a equipe autoriza depois.</p>
+      <p className="small muted">Só registra o interesse, avisa a nossa equipe, que pode entrar em contato por e-mail, e leva você a “Alugue seu console”. Não libera acesso de proprietário. Para retirar o interesse, fale com o suporte.</p>
     </section>}
     <PasswordField label="Senha da conta" value={password} onChange={setPassword} autoComplete="current-password" />
     {error && <Alert inline kind="error">{error}</Alert>}

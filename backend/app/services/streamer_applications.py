@@ -201,6 +201,7 @@ def submit(data: dict, ip: str, challenge: str = '', solution: str = '') -> tupl
         row = insert(conn, 'streamer_applications', {
             **data, **keys, 'status': 'unconfirmed', 'terms_policy_id': terms['id'],
             'terms_version': terms['version'], 'terms_text_hash': terms['text_hash'], 'terms_accepted_at': now,
+            'adult_declared_at': now,
             'ip_hash': ip_hash, 'created_at': now})
         _event(conn, row['id'], None, 'Candidatura recebida pelo site')
     return None, row['id']
@@ -441,8 +442,9 @@ def rejection_message(name: str, reason: str) -> tuple[str, str, str]:
         'Obrigado pelo interesse em ser parceiro streamer do Time de Fora. Analisamos sua candidatura e, neste '
         'momento, não vamos seguir com a parceria.',
         f'Motivo: {reason}',
-        'Isso não muda nada na sua conta no site. Você pode se candidatar de novo depois de 3 dias.',
-        'Dúvidas? Fale pelo Suporte do site.',
+        'Se você tem conta no site, nada muda nela. Você pode se candidatar de novo depois de 3 dias.',
+        'Os dados desta candidatura são apagados em 90 dias. Para dúvidas, para pedir a revisão da decisão ou a '
+        'exclusão dos dados, escreva para privacidade@timedefora.com.br.',
     ]
     content = (f'<p style="margin:0 0 14px">Olá, <strong>{html.escape(name)}</strong>!</p>'
                + ''.join(f'<p style="margin:0 0 14px">{html.escape(p)}</p>' for p in paragraphs))
@@ -485,9 +487,15 @@ def reject(application_id, reason: str, by_user) -> dict:
 
 
 def remove(conn, application_id, reason: str) -> None:
-    """Exclusão a pedido do titular. Não mexe no cadastro de streamer já criado."""
-    if not one(conn, 'delete from streamer_applications where id=%s returning id', (application_id,)):
+    """Exclusão a pedido do titular: apaga todas as candidaturas do mesmo e-mail. Não mexe no cadastro de
+    streamer já criado."""
+    row = one(conn, 'select name, email from streamer_applications where id=%s', (application_id,))
+    if not row:
         raise not_found('Candidatura não encontrada.')
+    # O motivo fica na auditoria, que sobrevive à exclusão: sem dados da pessoa.
+    if '@' in reason or row['name'].lower() in reason.lower():
+        raise unprocessable('personal_data_in_reason', 'O motivo fica na auditoria: não inclua nome nem e-mail.')
+    delete_for_email(conn, row['email'])
     audit_event(conn, 'streamer.application_deleted', 'streamer_applications', application_id, reason=reason)
 
 
@@ -533,7 +541,7 @@ def delete_for_email(conn, email: str) -> None:
 
 def export_for_email(conn, email: str) -> list[dict]:
     return all_(conn, '''select name, email, channel_url, platforms, audience, whatsapp, message, status,
-            terms_version, terms_accepted_at, rejection_reason, created_at
+            terms_version, terms_accepted_at, adult_declared_at, rejection_reason, created_at
         from streamer_applications where email_key=%s order by created_at''', (email_key(email),))
 
 

@@ -17,11 +17,11 @@ type Sent = { ok: boolean; challenge?: { token: string; bits: number } };
 const STEPS = [
   [Send, 'Envie a candidatura', 'Leva uns dois minutos. Não pedimos CPF nem chave Pix agora.'],
   [MailCheck, 'Confirme o e-mail', 'Mandamos um link, que vale por 24 horas. Só depois dele a análise começa.'],
-  [Search, 'A equipe analisa o canal', 'A resposta chega no e-mail informado, aprovada ou não.'],
+  [Search, 'A equipe analisa o canal', 'A resposta chega no e-mail informado. Envios repetidos não são respondidos separadamente.'],
   [TicketCheck, 'Receba o convite', 'Se aprovar, um código que vale 7 dias liga a sua conta à parceria.'],
 ] as const;
 
-const EMPTY: ApplicationForm = { name: '', email: '', channel_url: '', platforms: [''], audience: '', whatsapp: '', message: '', accept: false, website: '' };
+const EMPTY: ApplicationForm = { name: '', email: '', channel_url: '', platforms: [''], audience: '', whatsapp: '', message: '', accept: false, adult: false, website: '' };
 
 export default function Page() {
   const terms = useApi<Terms>('/policies/streamer_terms');
@@ -135,16 +135,23 @@ export default function Page() {
               <option value="">Selecione a faixa</option>{AUDIENCES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field></div>
             <div {...box('whatsapp')}><Field label="WhatsApp (opcional)" error={errors.whatsapp}><input type="tel" inputMode="numeric" maxLength={15} autoComplete="tel-national" placeholder="(85) 90000-0000" value={form.whatsapp} onChange={(e) => set({ whatsapp: maskWhatsapp(e.target.value) })} /></Field></div>
           </div>
-          <Field label="Mensagem (opcional)"><textarea maxLength={500} placeholder="Sobre o que é seu canal e com que frequência você transmite?" value={form.message} onChange={(e) => set({ message: e.target.value })} /></Field>
+          <div>
+            <Field label="Mensagem (opcional)"><textarea maxLength={500} placeholder="Sobre o que é seu canal e com que frequência você transmite?" value={form.message} onChange={(e) => set({ message: e.target.value })} /></Field>
+            <p className={styles.privacy}>Não inclua documentos, dados bancários ou informações pessoais sensíveis.</p>
+          </div>
           {/* Isca para robôs: fora da tela e fora da ordem de tabulação. */}
           <div className={styles.trap} aria-hidden="true"><label>Site<input tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => set({ website: e.target.value })} /></label></div>
+          <div {...box('adult')}>
+            <Switch checked={form.adult} onChange={(adult) => set({ adult })} label="Declaro ter 18 anos ou mais. *" />
+            {errors.adult && <span className={styles.error} role="alert">{errors.adult}</span>}
+          </div>
           <div {...box('accept')}>
             <Switch checked={form.accept} onChange={(accept) => set({ accept })} label="Li e concordo com os Termos do Streamer *" />
             <div>{terms.data ? <button type="button" className={styles.link} onClick={() => setReading(true)}>Ler os termos (versão {terms.data.version})</button>
               : !terms.error && <Skeleton h={18} w={180} />}</div>
             {errors.accept && <span className={styles.error} role="alert">{errors.accept}</span>}
           </div>
-          <p className={styles.privacy}>Privacidade (LGPD): usamos os dados deste formulário somente para avaliar a parceria e responder você. <Link className="link-purple" href="/privacidade" target="_blank" rel="noopener noreferrer">Política de Privacidade</Link></p>
+          <p className={styles.privacy}>Privacidade (LGPD): o Time de Fora usa estes dados para avaliar a parceria, responder você e evitar abusos. Se não houver confirmação do e-mail, são apagados em até 48 horas; se a candidatura for recusada, em 90 dias. Para acessar ou apagar seus dados, escreva para privacidade@timedefora.com.br. <Link className="link-purple" href="/privacidade" target="_blank" rel="noopener noreferrer">Política de Privacidade</Link></p>
           <BusyButton type="submit" className="btn primary" busy={state === 'sending'} busyLabel="Enviando…" disabled={state !== 'idle' || !terms.data}>Enviar candidatura</BusyButton>
         </fieldset>
       </form>

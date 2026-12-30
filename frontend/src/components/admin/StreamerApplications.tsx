@@ -96,7 +96,7 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
   const pending = row?.status === 'new' || row?.status === 'review';
   const reject = async () => {
     const reason = await ask({ title: `Recusar ${row!.name}?`, label: 'Motivo (vai no e-mail ao candidato)', danger: true, confirm: 'Recusar e avisar por e-mail',
-      message: 'O texto abaixo é enviado à pessoa. Ela pode se candidatar de novo depois de 3 dias.' });
+      message: 'O texto abaixo é enviado à pessoa e fica registrado. Seja objetivo e ligado à parceria (ex.: "O canal ainda não se encaixa no perfil que buscamos agora"). Não cite outras pessoas, dados de terceiros, suspeitas, critérios antifraude nem características pessoais (idade, gênero, raça, religião, saúde, orientação sexual, opinião política).' });
     if (reason) await run(async () => {
       const r = await post<{ email_sent: boolean }>(`${BASE}/${id}/reject`, { reason });
       done(r.email_sent ? 'Candidatura recusada e e-mail enviado.' : 'Candidatura recusada, mas o e-mail NÃO foi enviado. Reenvie pela candidatura.');
@@ -112,9 +112,10 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
     done('E-mail de recusa enviado.');
   });
   const remove = async () => {
-    const reason = await ask({ title: `Apagar a candidatura de ${row!.name}?`, label: 'Motivo da exclusão', danger: true, confirm: 'Apagar',
-      message: 'Use para pedido de exclusão do titular. O cadastro de streamer, se já criado, não muda.' });
-    if (reason) await run(async () => { await del(`${BASE}/${id}`, { reason }); onClose(); onChanged('Candidatura apagada.'); });
+    const reason = await ask({ title: `Apagar as candidaturas de ${row!.email}?`, label: 'Motivo da exclusão (fica na auditoria; não inclua dados pessoais)', danger: true, confirm: 'Apagar todas',
+      defaultValue: 'pedido do titular', validate: (v) => (v.includes('@') || v.toLowerCase().includes(row!.name.toLowerCase()) ? 'Não inclua nome nem e-mail.' : ''),
+      message: 'Apaga todas as candidaturas deste e-mail, inclusive as duplicadas. Atenda só pedido vindo do próprio e-mail. O cadastro de streamer, se já criado, não muda: trate o pedido lá também.' });
+    if (reason) await run(async () => { await del(`${BASE}/${id}`, { reason }); onClose(); onChanged('Candidaturas deste e-mail apagadas.'); });
   };
   const lines: [string, React.ReactNode][] = row ? [
     ['Situação', <span key="s"><span className={`pill ${statusOf(row.status)[2]}`}>{ONE[row.status]}</span>{row.duplicate_auto && <> <span className="pill amber">Automática</span></>}</span>],
