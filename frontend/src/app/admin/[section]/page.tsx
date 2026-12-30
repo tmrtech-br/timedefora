@@ -16,13 +16,14 @@ import Pricing from '@/components/admin/Pricing';
 import AdminScripts from '@/components/admin/AdminScripts';
 import AiConfig from '@/components/admin/AiConfig';
 import PaymentLab from '@/components/admin/PaymentLab';
+import RejectionReasons from '@/components/admin/RejectionReasons';
 import Streamers from '@/components/admin/Streamers';
 import System from '@/components/admin/System';
 import { Alert } from '@/components/ui';
 
 const MAP: Record<string, React.ComponentType> = { agora: ConsoleNow, consoles: Consoles, jogos: Games, agenda: Agenda, agentes: Agents, precos: Pricing, filas: Queues,
   reservas: Reservations, sessoes: Sessions, transmissoes: Channels, financeiro: Finance, usuarios: Users, notificacoes: Notifications,
-  suporte: Support, avaliacoes: Feedback, lgpd: Lgpd, auditoria: Audit, parametros: Params, aprovacoes: OwnerReviews, repasses: OwnerPayouts, configuracoes: Settings, roteiros: AdminScripts, 'simulador-pagamentos': PaymentLab, ia: AiConfig, streamers: Streamers, sistema: System };
+  suporte: Support, avaliacoes: Feedback, lgpd: Lgpd, auditoria: Audit, parametros: Params, aprovacoes: OwnerReviews, repasses: OwnerPayouts, configuracoes: Settings, roteiros: AdminScripts, 'simulador-pagamentos': PaymentLab, ia: AiConfig, streamers: Streamers, 'motivos-recusa': RejectionReasons, sistema: System };
 
 export default function Section() {
   const { section } = useParams<{ section: string }>();
