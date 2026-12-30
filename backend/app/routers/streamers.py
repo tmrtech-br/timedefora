@@ -8,7 +8,7 @@ from typing import Literal
 
 import psycopg
 from fastapi import Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from ..core import security, timeutil
 from ..core.db import audit_event, tx
@@ -83,6 +83,7 @@ class StreamerIn(_StreamerFields):
     started_on: date | None = None
     status: Literal['active', 'paused'] = 'active'
     email: str | None = Field(default=None, max_length=254)
+    owner_authorized: StrictBool = False
 
 
 class StreamerPatch(_StreamerFields):
@@ -96,6 +97,7 @@ class StreamerPatch(_StreamerFields):
     started_on: date | None = None
     status: Literal['active', 'paused'] = None
     email: str | None = Field(default=None, max_length=254)
+    owner_authorized: StrictBool = None
 
 
 class StreamerPayoutIn(BaseModel):
@@ -179,6 +181,18 @@ def send_streamer_email(sid: uuid.UUID, p: Principal = Depends(ADMIN)):
     return jsonable(streamer_email.send(sid, p.user_id))
 
 
+@router.post('/streamers/{sid}/invite')
+def invite_streamer(sid: uuid.UUID, p: Principal = Depends(ADMIN)):
+    security.rate_limit(f'streamer-email:{sid}', 3, 3600)
+    return jsonable(streamer_email.invite(sid, p.user_id))
+
+
+@router.post('/streamers/{sid}/unlink')
+def unlink_streamer(sid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        return streamers.unlink(conn, sid, body.reason)
+
+
 @router.get('/streamers/{sid}/arts/{kind}')
 def download_streamer_art(sid: uuid.UUID, kind: Literal['rodape', 'tela-cheia', 'banner-canal', 'vertical', 'quadrado', 'pacote'],
                           p: Principal = Depends(ADMIN)):
@@ -225,9 +239,10 @@ def patch_streamer(sid: uuid.UUID, body: StreamerPatch, p: Principal = Depends(A
     from ..services import stripe_readiness, owner_terms
     from ..core.db import one
     with tx() as conn:
-        before = one(conn, 'select owner_user_id, email from streamers where id=%s', (sid,))
-        receiver = (stripe_readiness.resolve_streamer_user(conn, data.get('owner_user_id', before['owner_user_id']),
-                    data.get('email', before['email'])) if before else None)
+        before = one(conn, 'select email from streamers where id=%s', (sid,))
+        # Recebedor é só a conta vinculada; trocar o e-mail desfaz o vínculo.
+        receiver = (stripe_readiness.streamer_user(conn, sid)
+                    if before and data.get('email', before['email']) == before['email'] else None)
     token = stripe_readiness.prepare(receiver)
     try:
         with tx(p.user_id) as conn:

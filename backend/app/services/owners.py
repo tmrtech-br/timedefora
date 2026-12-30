@@ -114,9 +114,13 @@ def _accept_terms(conn, p, policy_id, accepted_sections, password, ip, text_hash
         conn.execute('update users set owner_interest_at=coalesce(owner_interest_at, %s), owner_interest_source=coalesce(owner_interest_source, %s) where id=%s',
                      (now, 'portal', p.user_id))
     if accepted:
+        # Card 597: registra quando a adesão foi autorizada no cadastro de streamer ("É proprietário").
+        authorized = not renewal and bool(one(conn, '''select 1 from streamers where user_id=%s and owner_authorized
+                                                      and status<>'archived' ''', (p.user_id,)))
         audit_event(conn, 'owner.terms_reaccepted' if renewal else 'owner.terms_accepted', 'policy_acceptances', accepted['id'],
                     details={'version': terms['version'], 'text_hash': terms['text_hash'], 'ip': ip,
-                             'sections': len(terms['sections']), 'password_confirmed': True})
+                             'sections': len(terms['sections']), 'password_confirmed': True,
+                             **({'streamer_authorized': True} if authorized else {})})
     if accepted and not renewal:
         _notify_support(conn, 'owner_enrolled', {'interessado': user['full_name'] or user['username'], 'email_interessado': user['email'],
                                                  'versao': terms['version'], 'quando': timeutil.fmt(now)},

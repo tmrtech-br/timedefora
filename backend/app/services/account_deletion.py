@@ -130,12 +130,13 @@ def impediments(conn, user_id: str) -> list[dict]:
     ]
     out = [{'code': code, 'message': message} for code, message, query in checks
            if one(conn, query + ' limit 1', (user_id,) * query.count('%s'))]
-    # Comissão de streamer ainda devida à pessoa (mesma regra do recebedor; origem só de teste não impede).
+    # Comissão de streamer ainda devida nos cadastros que a exclusão apagaria (origem só de teste não impede).
+    mine = streamers.account_streamers(conn, user_id)
     due = one(conn, f'''select coalesce(sum(st.amount_cents) filter (where st.status='held'), 0) held,
             coalesce(sum(st.amount_cents) filter (where st.status='eligible'), 0) eligible
-        from streamer_commissions st join streamers s on s.id=st.streamer_id
-        where {stripe_accounts._STREAMER_USER}=%s and st.status in ('held','eligible')
-          and not {TEST_ONLY_SETTLEMENT}''', (user_id,))
+        from streamer_commissions st
+        where st.streamer_id = any(%s) and st.status in ('held','eligible')
+          and not {TEST_ONLY_SETTLEMENT}''', (mine,))
     if due['held'] or due['eligible']:
         out.append({'code': 'streamer_commissions', 'message':
                     f"Há comissão de streamer ainda não paga: {timeutil.money(due['eligible'])} a receber e "
@@ -143,8 +144,7 @@ def impediments(conn, user_id: str) -> list[dict]:
     # Venda com o cupom ainda não jogada: a comissão só é apurada depois e nasceria para a conta excluída.
     if one(conn, f'''with recursive sale as (
             select cr.reservation_id root, cr.reservation_id id from coupon_redemptions cr
-              join streamers s on s.id=cr.streamer_id
-             where {stripe_accounts._STREAMER_USER}=%s and cr.status<>'released' and cr.streamer_share_bps>0
+             where cr.streamer_id = any(%s) and cr.status<>'released' and cr.streamer_share_bps>0
                and not exists (select 1 from streamer_commissions st where st.reservation_id=cr.reservation_id)
           union
             select t.root, r.id from reservations r join sale t on r.rescheduled_from=t.id)
@@ -153,7 +153,7 @@ def impediments(conn, user_id: str) -> list[dict]:
            and not exists (select 1 from payments p where p.reservation_id=t.root and p.status='approved'
                and (p.provider in ('simulated','stripe')
                     or (p.provider='mercadopago' and coalesce(p.provider_environment='test',false))))
-        limit 1''', (user_id,)):
+        limit 1''', (mine,)):
         out.append({'code': 'streamer_pending_sales', 'message':
                     'Há reserva feita com o seu cupom de streamer que ainda não foi concluída. '
                     'Aguarde a sessão ou fale com o suporte.'})

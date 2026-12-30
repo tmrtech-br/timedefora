@@ -1,5 +1,10 @@
 {
   "actions": {
+    "streamer.invite_locked": 90,
+    "streamer.invited": 90,
+    "streamer.linked": 90,
+    "streamer.terms_accepted": 90,
+    "streamer.unlinked": 90,
     "admin.preparation_legacy_cleanup_resolved": 7,
     "admin.preparation_unleased_cleanup_resolved": 7,
     "agent.capacity_rejected": 3,

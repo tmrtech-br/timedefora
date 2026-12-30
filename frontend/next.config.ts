@@ -54,7 +54,7 @@ const iconCache = [{ key: 'Cache-Control', value: 'public, max-age=604800, stale
 // Áreas autenticadas (card 534): o shell segue estático na CDN, sem cache no navegador/proxy e sem o
 // Access-Control-Allow-Origin "*" que a Vercel põe em arquivos estáticos. Nada de force-dynamic aqui:
 // a pré-busca dos links do menu invocaria função a cada página pública.
-const PRIVATE_AREAS = 'aceite-termos|admin|configuracoes|favoritos|mfa|minhas-filas|notificacoes|pagamentos|perfil|proprietario|recebimentos|sessoes';
+const PRIVATE_AREAS = 'aceite-termos|admin|configuracoes|favoritos|mfa|minhas-filas|notificacoes|pagamentos|perfil|proprietario|recebimentos|sessoes|streamer';
 const privateHeaders = [
   { key: 'Cache-Control', value: 'private, no-store' },
   { key: 'Access-Control-Allow-Origin', value: 'https://timedefora.com.br' },

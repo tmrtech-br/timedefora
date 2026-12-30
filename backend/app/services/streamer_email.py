@@ -9,8 +9,9 @@ from ..config import settings
 from ..core import timeutil
 from ..core.db import audit_event, insert, one, tx
 from ..core.errors import AppError, conflict, not_found
-from . import email_quota, streamer_arts, streamers
+from . import email_quota, legal, streamer_arts, streamer_link, streamers
 from .email_provider import send_email
+from .settings_store import get_settings
 
 log = logging.getLogger('locaplay.streamer_email')
 SUPPORT = 'suporte@timedefora.com.br'
@@ -44,8 +45,7 @@ def art_texts(conn, streamer_id) -> tuple[str, str, str]:
     return _texts(_load(conn, streamer_id)[1])
 
 
-_RULES = [
-    'Liberada 24 horas depois de a sessão ser concluída sem problema.',
+_RULES = [   # o prazo de liberação vem antes, de legal.streamer_payout_rule
     'Calculada sobre o preço cheio, antes do desconto do cupom.',
     'Desistência (ausência ou cancelamento com devolução total) não gera comissão.',
     'Com estorno ou reembolso parcial, diminui na mesma proporção do valor devolvido.',
@@ -89,7 +89,45 @@ def _layout(title: str, content: str) -> str:
         '</td></tr></table></body></html>')
 
 
-def message(streamer: dict, coupon: dict) -> tuple[str, str, str]:
+def _invite_block(code: str) -> tuple[str, str]:
+    """Texto e HTML do convite. Só a página do próprio site: o link do Stripe nunca vai por e-mail."""
+    url = settings.frontend_url.rstrip('/') + streamer_link.PAGE
+    steps = (f'Crie sua conta no site (ou entre na sua), abra {url} e digite o código. '
+             'Ele vale por 7 dias e só pode ser usado uma vez. Não compartilhe.')
+    text = f'Seu código de convite: {code}\n{steps}'
+    block = ('<p style="margin:0 0 18px;padding:12px 14px;border:2px solid #6525ad;border-radius:12px;'
+             'background-color:#f5effc;text-align:center">Seu código de convite<br>'
+             f'<strong style="font-size:20px;letter-spacing:1px;word-break:break-all">{html.escape(code)}</strong><br>'
+             f'<span style="font-size:14px">{html.escape(steps)}</span><br>'
+             f'<a href="{html.escape(url)}" style="color:#6525ad;font-weight:bold">Inserir o código</a></p>')
+    return text, block
+
+
+def invite_message(name: str, code: str) -> tuple[str, str, str]:
+    text, block = _invite_block(code)
+    body = f'<p style="margin:0 0 14px">Olá, <strong>{html.escape(name)}</strong>!</p>' + block
+    return ('Seu código de convite de streamer', f'Olá, {name}!\n\n{text}\n\nEquipe Time de Fora',
+            _layout('Convite de streamer', body))
+
+
+def _owner_block(owner_authorized: bool) -> tuple[str, str]:
+    """Quem também quer ser proprietário. Já autorizado no cadastro: sem botão, só o próximo passo."""
+    if owner_authorized:
+        note = ('Seu acesso de proprietário já foi liberado: os termos serão pedidos no primeiro acesso ao menu '
+                'Cadastro.')
+        return note, f'<p style="margin:0 0 18px">{html.escape(note)}</p>'
+    url = settings.frontend_url.rstrip('/') + '/alugue-seu-console'
+    ask = 'Quer também alugar o seu console e ganhar com ele? Conheça como funciona.'
+    label = 'Tenho vontade de alugar'
+    block = (f'<p style="margin:0 0 10px">{html.escape(ask)}</p><p style="margin:0 0 20px">'
+             f'<a href="{html.escape(url)}" title="{label}: como funciona o aluguel de console" '
+             'style="display:inline-block;padding:12px 16px;border:1px solid #6525ad;border-radius:8px;'
+             'background-color:#6525ad;background-image:linear-gradient(#6525ad,#6525ad);color:#ffffff;'
+             f'font-weight:bold;text-decoration:none">{label}</a></p>')
+    return f'{ask}\n{label}: {url}', block
+
+
+def message(streamer: dict, coupon: dict, payout_rule: str, invite_code: str | None = None) -> tuple[str, str, str]:
     code, discount, valid = _texts(coupon)
     start = coupon['valid_from']
     validity = ((f"a partir de {start.astimezone(timeutil.TZ):%d/%m/%Y}, " if start and start > timeutil.now() else '')
@@ -97,6 +135,11 @@ def message(streamer: dict, coupon: dict) -> tuple[str, str, str]:
     name, commission = streamer['name'], _percent(streamer['commission_bps'])
     payment = (f"Pix, para a chave cadastrada (final {streamer['destination_masked'][-2:]})."
                if streamer['destination_masked'] else f'Pix. Ainda não temos sua chave: envie para {SUPPORT}.')
+    rules = [payout_rule, *_RULES]
+    authorized = bool(streamer.get('owner_authorized'))
+    # Quem já é proprietário não recebe o convite para alugar nem o aviso de termos a aceitar.
+    owner = streamer.get('is_owner') or (streamer.get('owner_user_id') and not authorized)
+    owner_text, owner_html = ('', '') if owner else _owner_block(authorized)
     welcome = 'Boas-vindas à parceria com o Time de Fora. Obrigado por fazer parte do nosso time!'
     attached = 'Suas 5 artes de divulgação, já com o cupom, estão no arquivo ZIP em anexo.'
     wrong = f'Algo errado nestes dados? Escreva para {SUPPORT}.'
@@ -105,8 +148,8 @@ def message(streamer: dict, coupon: dict) -> tuple[str, str, str]:
         '\n'.join([f'Seu cupom: {code}', f'Desconto para quem usar: {discount}',
                    f'Sua comissão: {commission} do preço cheio de cada venda com o cupom',
                    f'Validade do cupom: {validity}']),
-        'Como você recebe:\n' + '\n'.join(f'- {rule}' for rule in _RULES),
-        f'Forma de pagamento: {payment}', attached, wrong, 'Equipe Time de Fora', settings.frontend_url])
+        'Como você recebe:\n' + '\n'.join(f'- {rule}' for rule in rules),
+        f'Forma de pagamento: {payment}', *([_invite_block(invite_code)[0]] if invite_code else []), *([owner_text] if owner_text else []), attached, wrong, 'Equipe Time de Fora', settings.frontend_url])
 
     e = html.escape
     box = 'margin:0 0 18px;padding:12px 14px;border-left:3px solid #ad76e7;background-color:#f5effc'
@@ -123,42 +166,92 @@ def message(streamer: dict, coupon: dict) -> tuple[str, str, str]:
         '</td></tr></table>'
         '<h2 style="margin:0 0 8px;font-size:18px;color:#22123d">Como você recebe</h2>'
         '<ul style="margin:0 0 18px;padding-left:20px">'
-        + ''.join(f'<li style="margin:0 0 6px">{e(rule)}</li>' for rule in _RULES) + '</ul>'
+        + ''.join(f'<li style="margin:0 0 6px">{e(rule)}</li>' for rule in rules) + '</ul>'
         f'<p style="{box}"><strong>Forma de pagamento</strong><br>{e(payment)}</p>'
+        + (_invite_block(invite_code)[1] if invite_code else '') + owner_html +
         f'<p style="margin:0 0 18px">{e(attached)}</p>'
         f'<p style="{box}"><strong>Algo errado?</strong><br>Escreva para '
         f'<a href="mailto:{SUPPORT}" style="color:#6525ad">{SUPPORT}</a>.</p>')
     return ('Boas-vindas à parceria Time de Fora', text, _layout('Boas-vindas à parceria', content))
 
 
-def send(streamer_id, by_user) -> dict:
-    """Envio na hora (há anexo, então não passa pela fila); conta na cota diária da Brevo."""
-    with tx() as conn:
-        streamer, coupon = _load(conn, streamer_id)
-        if not streamer['email']:
-            raise conflict('no_email', 'Cadastre o e-mail do streamer antes de enviar.')
-        if email_quota.sent_last_24h(conn) >= email_quota.NEAR_LIMIT:
-            raise AppError(429, 'email_quota', 'O limite diário de e-mails está quase no fim. Tente mais tarde.')
-    code, discount, valid = _texts(coupon)
-    subject, text, body = message(streamer, coupon)
-    archive = streamer_arts.pack(code, discount, valid)
+def _already_owner(conn, user_ids: list) -> bool:
+    ids = [i for i in user_ids if i]
+    return bool(ids) and bool(one(conn, '''select 1 where exists (select 1 from role_assignments ra
+            join roles r on r.id=ra.role_id and r.code='owner' where ra.user_id = any(%(ids)s) and ra.revoked_at is null)
+        or exists (select 1 from consoles where owner_user_id = any(%(ids)s) and deleted_at is null)''', {'ids': ids}))
+
+
+def _check_quota(conn) -> None:
+    if email_quota.sent_last_24h(conn) >= email_quota.NEAR_LIMIT:
+        raise AppError(429, 'email_quota', 'O limite diário de e-mails está quase no fim. Tente mais tarde.')
+
+
+def _deliver(streamer: dict, invite_id, subject: str, text: str, body: str, attachments=None) -> str | None:
     try:
-        provider_id = send_email(streamer['email'], subject, text, body,
-                                 attachments=[(f'artes-{code.lower()}.zip', archive, 'application/zip')])
+        return send_email(streamer['email'], subject, text, body, attachments=attachments)
     except Exception as e:
-        log.warning('Falha no e-mail de boas-vindas do streamer %s (%s)', streamer['id'], type(e).__name__)
+        log.warning('Falha no e-mail do streamer %s (%s)', streamer['id'], type(e).__name__)
+        if invite_id:
+            streamer_link.discard_invite(invite_id)
         raise AppError(502, 'email_failed', 'Não foi possível enviar o e-mail agora. Confira o endereço e tente de novo.')
-    now = timeutil.now()
-    with tx(by_user) as conn:
-        insert(conn, 'notification_deliveries', {
-            'channel': 'email', 'event_code': EVENT, 'template_code': EVENT, 'dedupe_key': f'{EVENT}:{uuid.uuid4()}',
-            'status': 'sent', 'attempts': 1, 'sent_at': now, 'provider_message_id': provider_id})
-        # Só marca "Sim" se o endereço ainda for o que recebeu.
-        conn.execute('update streamers set email_sent_at=%s, email_sent_by=%s where id=%s and email=%s',
-                     (now, by_user, streamer['id'], streamer['email']))
-        audit_event(conn, 'streamer.email_sent', 'streamers', streamer['id'], details={'coupon': code})
+
+
+def _record(conn, provider_id, now) -> None:
+    insert(conn, 'notification_deliveries', {
+        'channel': 'email', 'event_code': EVENT, 'template_code': EVENT, 'dedupe_key': f'{EVENT}:{uuid.uuid4()}',
+        'status': 'sent', 'attempts': 1, 'sent_at': now, 'provider_message_id': provider_id})
+
+
+def _alert_quota() -> None:
     try:
         email_quota.alert_if_needed()
     except Exception as e:
         log.warning('Falha ao verificar a cota de e-mail (%s)', type(e).__name__)
+
+
+def send(streamer_id, by_user) -> dict:
+    """Boas-vindas, na hora (há anexo, então não passa pela fila); conta na cota diária da Brevo.
+    Sem vínculo, leva um código de convite novo (os anteriores deixam de valer)."""
+    with tx(by_user) as conn:
+        streamer, coupon = _load(conn, streamer_id)
+        if not streamer['email']:
+            raise conflict('no_email', 'Cadastre o e-mail do streamer antes de enviar.')
+        _check_quota(conn)
+        payout_rule = legal.streamer_payout_rule(get_settings(conn))
+        invite_id, invite_code = (None, None) if streamer['user_id'] else streamer_link.prepare_invite(conn, streamer, by_user)
+        streamer = {**streamer, 'is_owner': _already_owner(conn, [streamer['user_id'], streamer['owner_user_id']])}
+    code, discount, valid = _texts(coupon)
+    subject, text, body = message(streamer, coupon, payout_rule, invite_code)
+    archive = streamer_arts.pack(code, discount, valid)
+    provider_id = _deliver(streamer, invite_id, subject, text, body,
+                           [(f'artes-{code.lower()}.zip', archive, 'application/zip')])
+    now = timeutil.now()
+    with tx(by_user) as conn:
+        stale = bool(invite_id) and not streamer_link.activate_invite(conn, streamer['id'], invite_id)
+        _record(conn, provider_id, now)
+        # Só marca "Sim" se o endereço ainda for o que recebeu.
+        conn.execute('update streamers set email_sent_at=%s, email_sent_by=%s where id=%s and email=%s',
+                     (now, by_user, streamer['id'], streamer['email']))
+        audit_event(conn, 'streamer.email_sent', 'streamers', streamer['id'], details={'coupon': code})
+    _alert_quota()
+    if stale:
+        raise conflict('invite_outdated', 'O cadastro mudou durante o envio. Atualize e gere outro código.')
     return {'ok': True, 'email_sent_at': now}
+
+
+def invite(streamer_id, by_user) -> dict:
+    """Gera um código novo (invalida o anterior) e envia só o convite. O código não volta na resposta."""
+    with tx(by_user) as conn:
+        streamer = one(conn, 'select * from streamers where id=%s', (streamer_id,))
+        if not streamer:
+            raise not_found('Streamer não encontrado.')
+        _check_quota(conn)
+        invite_id, invite_code = streamer_link.prepare_invite(conn, streamer, by_user)
+    provider_id = _deliver(streamer, invite_id, *invite_message(streamer['name'], invite_code))
+    with tx(by_user) as conn:
+        if not streamer_link.activate_invite(conn, streamer['id'], invite_id):
+            raise conflict('invite_outdated', 'O cadastro mudou durante o envio. Atualize e gere outro código.')
+        _record(conn, provider_id, timeutil.now())
+    _alert_quota()
+    return {'ok': True}

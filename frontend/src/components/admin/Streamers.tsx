@@ -1,7 +1,7 @@
 'use client';
 import { useRef, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
-import { Alert, Field, Modal } from '@/components/ui';
+import { Alert, Field, Modal, Switch } from '@/components/ui';
 import { del, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
@@ -40,6 +40,7 @@ type Streamer = {
   receivable_cents: number; available_cents: number; pending_cents: number; blocked_cents: number; held_cents: number; paid_cents: number;
   test_available_cents?: number; test_pending_cents?: number; test_held_cents?: number; test_paid_cents?: number;
   owner_match_reasons?: string[]; owner_match_labels?: string[];
+  owner_authorized?: boolean; payout_blocked?: boolean; access?: 'linked' | 'invited' | 'expired' | 'none'; linked_username?: string | null; invite_expires_at?: string | null;
 };
 type Listing = { items: Streamer[]; totals: Record<'receivable_cents' | 'available_cents' | 'pending_cents' | 'blocked_cents' | 'held_cents' | 'paid_cents' | 'coupons_used', number> };
 type Detail = Streamer & {
@@ -52,17 +53,19 @@ type Detail = Streamer & {
 type Held = { id: string; streamer_id: string; streamer_name: string; reservation_code: string; game: string; amount_cents: number; hold_reason: string | null; version: number };
 type Account = { id: string; username: string; email: string };
 
+const accessLabel = (s: Streamer): [string, string] => s.access === 'linked' ? [`Vinculado a @${s.linked_username}`, 'green']
+  : s.access === 'invited' ? ['Convidado', 'cyan'] : s.access === 'expired' ? ['Convite vencido', 'amber'] : ['Sem convite', ''];
 const day = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/');
 const percent = (bps: number) => `${(bps / 100).toLocaleString('pt-BR')}%`;
 const newKey = () => (typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `stm-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
 const couponsUsage = (s: Streamer) => `${s.coupons_used} / ${s.coupons_available ?? '∞'}`;
 
-const EMPTY = { name: '', platforms: [] as string[], commission: '10', pix_type: '' as PixType | '', pix_key: '', email: '', contact: '', channel_url: '', started_on: '', status: 'active', owner_user_id: '', notes: '' };
+const EMPTY = { name: '', platforms: [] as string[], commission: '10', pix_type: '' as PixType | '', pix_key: '', email: '', contact: '', channel_url: '', started_on: '', status: 'active', owner_user_id: '', notes: '', owner_authorized: false };
 type Form = typeof EMPTY;
 
 const formOf = (s: Streamer): Form => ({
   name: s.name, platforms: s.platforms, commission: String(s.commission_bps / 100).replace('.', ','), pix_type: pixTypeFromApi(s.pix_key_type), pix_key: '',
-  email: s.email ?? '', contact: s.contact, channel_url: s.channel_url, started_on: s.started_on ?? '', status: s.status, owner_user_id: s.owner_user_id ?? '', notes: s.notes,
+  email: s.email ?? '', contact: s.contact, channel_url: s.channel_url, started_on: s.started_on ?? '', status: s.status, owner_user_id: s.owner_user_id ?? '', notes: s.notes, owner_authorized: Boolean(s.owner_authorized),
 });
 
 function payload(f: Form, editing: Streamer | null, keepPix: boolean) {
@@ -82,14 +85,16 @@ function payload(f: Form, editing: Streamer | null, keepPix: boolean) {
     name: f.name.trim(), platforms: f.platforms, commission_bps: Math.round(commission * 100), email: f.email.trim() || null,
     contact: f.contact.trim(), channel_url: f.channel_url.trim(), started_on: f.started_on || null, notes: f.notes.trim(),
     owner_user_id: f.owner_user_id || null,
+    // API antiga recusa campo desconhecido: só vai quando ela já devolve o acesso, ou quando a pessoa mexeu.
+    ...((editing?.access !== undefined || f.owner_authorized !== Boolean(editing?.owner_authorized)) && { owner_authorized: f.owner_authorized }),
     // arquivado continua arquivado até a pessoa escolher outra situação
     ...((!editing || f.status !== editing.status) && { status: f.status }),
     ...(sendPix && f.pix_type && { pix_key_type: pixApiType(f.pix_type), pix_key: pixKeyValue(f.pix_type, f.pix_key) }),
   };
 }
 
-function StreamerForm({ editing, accounts, onSaved, onClose }: {
-  editing: Streamer | null; accounts: Account[] | null; onSaved: (row: Streamer, withCoupon: boolean) => void; onClose: () => void }) {
+function StreamerForm({ editing, accounts, hasAccess, onSaved, onClose }: {
+  hasAccess: boolean; editing: Streamer | null; accounts: Account[] | null; onSaved: (row: Streamer, withCoupon: boolean) => void; onClose: () => void }) {
   const [f, setF] = useState<Form>(editing ? formOf(editing) : EMPTY);
   const { run, msg, busy } = useAction();
   const set = (changes: Partial<Form>) => setF((current) => ({ ...current, ...changes }));
@@ -141,9 +146,13 @@ function StreamerForm({ editing, accounts, onSaved, onClose }: {
       <div className="grid3">
         <Field label="Situação"><select value={f.status} onChange={(e) => set({ status: e.target.value })}>
           <option value="active">Ativo</option><option value="paused">Pausado</option>{editing?.status === 'archived' && <option value="archived">Arquivado</option>}</select></Field>
-        <Field label="Conta de proprietário" hint="Se o streamer for dono de console"><select value={f.owner_user_id} onChange={(e) => set({ owner_user_id: e.target.value })}>
+        <Field label="Conta de proprietário" hint="Só para o antifraude; não define quem recebe"><select value={f.owner_user_id} onChange={(e) => set({ owner_user_id: e.target.value })}>
           <option value="">Não é proprietário</option>{accounts?.map((a) => <option key={a.id} value={a.id}>{a.username} — {a.email}</option>)}</select></Field>
       </div>
+      {hasAccess && <Switch label="É proprietário" checked={f.owner_authorized} onChange={(owner_authorized) => set({ owner_authorized })}
+        help="Autoriza o cadastro de console. O perfil de proprietário só vale depois que a pessoa aceitar os termos de proprietário." />}
+      {(editing?.access === 'linked' || editing?.access === 'invited') && f.email.trim().toLowerCase() !== (editing.email ?? '') &&
+        <Alert inline kind="warn">Trocar o e-mail desfaz o vínculo e o convite: a pessoa precisará de um novo código.</Alert>}
       <Field label="Observações"><textarea rows={3} maxLength={500} value={f.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
       <div className="row">
         <BusyButton key="save" type="submit" className="btn primary" busy={sendingForm === 'save'} busyLabel="Salvando…" disabled={busy}>Salvar</BusyButton>
@@ -207,9 +216,11 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
       {!!(s.test_available_cents || s.test_pending_cents || s.test_held_cents || s.test_paid_cents) && <p className="small"><span className="pill amber">TESTE</span> sem dinheiro real, fora dos valores acima: liberado {money(s.test_available_cents ?? 0)} · aguardando o prazo {money(s.test_pending_cents ?? 0)} · retido {money(s.test_held_cents ?? 0)} · registrado {money(s.test_paid_cents ?? 0)}</p>}
       {s.test_mixed && <Alert inline kind="warn">Há comissão real e de teste liberadas juntas, e o registro é recusado. Para pagar a real, tire o ID do streamer de TEST_PAYOUT_IDS no servidor.</Alert>}
       <p className="small">Chave Pix: <b>{s.pix_key ?? 'não cadastrada'}</b></p>
+      {s.access && <p className="small">Acesso: <b>{accessLabel(s)[0]}</b>{s.invite_expires_at ? ` · código vale até ${dateTime(s.invite_expires_at)}` : ''}{s.owner_authorized ? ' · é proprietário' : ''}</p>}
+      {s.payout_blocked && <Alert inline kind="warn">Vínculo desfeito: o repasse por Pix está bloqueado até um novo vínculo ou até a chave ser cadastrada de novo.</Alert>}
       <p className="small">E-mail: {s.email ?? 'não cadastrado'} · {s.email_sent_at ? `enviado em ${dateTime(s.email_sent_at)}${s.email_sent_by_username ? ` por ${s.email_sent_by_username}` : ''}` : 'boas-vindas ainda não enviadas'}</p>
       <div className="row">
-        <button type="button" className="btn primary" disabled={!(s.available_cents || s.test_available_cents) || s.test_mixed || !s.pix_key} onClick={() => setPaying(true)}>Registrar repasse Pix</button>
+        <button type="button" className="btn primary" disabled={!(s.available_cents || s.test_available_cents) || s.test_mixed || !s.pix_key || s.payout_blocked} onClick={() => setPaying(true)}>Registrar repasse Pix</button>
         {s.status !== 'archived' && <button type="button" className="btn" onClick={() => onCoupon(s)}>Cadastrar novo cupom do streamer</button>}
         <button type="button" className="btn" onClick={() => setCheckingConsole(true)}>Testar em console</button>
       </div>
@@ -286,7 +297,7 @@ export default function Streamers() {
 
   const sendEmail = async (s: Streamer) => {
     const ok = await confirm({ title: `Enviar e-mail para ${s.name}?`, confirm: 'Enviar', compact: true,
-      message: `As boas-vindas, o cupom, a comissão, as regras de recebimento e as artes vão para ${s.email}.${s.email_sent_at ? ` Já houve um envio em ${dateTime(s.email_sent_at)}.` : ''}` });
+      message: `As boas-vindas, o cupom, a comissão, as regras de recebimento e as artes vão para ${s.email}.${s.access && s.access !== 'linked' ? ' Um código de convite novo vai junto e o anterior deixa de valer.' : ''}${s.email_sent_at ? ` Já houve um envio em ${dateTime(s.email_sent_at)}.` : ''}` });
     if (ok) await rowAction(s.id, 'Enviando e-mail…', async () => { await post(`/admin/streamers/${s.id}/email`, {}); reload(); }, 'E-mail enviado.');
   };
   const rowAction = async (id: string, label: string, request: () => Promise<void>, done?: string) => {
@@ -294,6 +305,16 @@ export default function Streamers() {
     inFlight.current.add(id); setWorking((rows) => ({ ...rows, [id]: label }));
     try { await page.run(request, done); }
     finally { inFlight.current.delete(id); setWorking(({ [id]: _, ...rows }) => rows); }
+  };
+  const newCode = async (s: Streamer) => {
+    const ok = await confirm({ title: `Gerar novo código para ${s.name}?`, confirm: 'Gerar e enviar', compact: true,
+      message: `Um código novo vai para ${s.email}. O código anterior deixa de valer.` });
+    if (ok) await rowAction(s.id, 'Enviando código…', async () => { await post(`/admin/streamers/${s.id}/invite`, {}); reload(); }, 'Código enviado por e-mail.');
+  };
+  const unlink = async (s: Streamer) => {
+    const reason = await ask({ title: `Desvincular ${s.name}?`, label: 'Motivo do desvínculo', danger: true, confirm: 'Desvincular',
+      message: `A conta @${s.linked_username} deixa de receber por este cadastro. O Stripe fica retido até um novo vínculo; o Pix fica bloqueado até um novo vínculo ou até a chave ser cadastrada de novo. Quem for vinculado depois recebe as comissões ainda não enviadas.` });
+    if (reason) await rowAction(s.id, 'Desvinculando…', async () => { await post(`/admin/streamers/${s.id}/unlink`, { reason }); reload(); }, 'Conta desvinculada.');
   };
   const remove = async (s: Streamer) => {
     const reason = await ask({ title: `Excluir ${s.name}?`, label: 'Motivo da exclusão', danger: true, confirm: 'Excluir',
@@ -318,6 +339,8 @@ export default function Streamers() {
     } finally { setDeciding((ids) => ids.filter((id) => id !== item.id)); }
   };
 
+  // API antiga não devolve `access`: a tela esconde o que ela não atende.
+  const hasAccess = !list.data?.items.some((s) => s.access === undefined);
   const t = list.data?.totals;
   return <div className="stack">
     <AdminHeader eyebrow="Financeiro" title="Streamers" subtitle="Parcerias, cupom de cada canal, comissão e repasse por Pix." />
@@ -346,10 +369,13 @@ export default function Streamers() {
         ['Usados /\u00a0disponíveis', (s) => couponsUsage(s)],
         ['A receber', (s) => money(s.receivable_cents)],
         ['E-mail', (s) => <span className={`pill ${s.email_sent ? 'green' : ''}`} title={s.email_sent_at ? `Enviado em ${dateTime(s.email_sent_at)}` : undefined}>{s.email_sent ? 'Sim' : 'Não'}</span>],
+        ...(hasAccess ? [['Acesso', (s: Streamer) => <span className={`pill ${accessLabel(s)[1]}`}>{accessLabel(s)[0]}</span>] as [string, (s: Streamer) => React.ReactNode]] : []),
         ['', (s) => <DropdownActions label={`Ações de ${s.name}`} loading={s.id in working} loadingLabel={working[s.id] ?? 'Salvando…'} actions={[
           { id: 'view', label: 'Ver', execute: () => { setMatchNotice(null); setSeeing(s.id); } },
           { id: 'edit', label: 'Editar', execute: () => { setMatchNotice(null); setForm({ editing: s }); } },
           { id: 'email', label: 'E-mail', disabled: !s.email || !s.has_active_coupon, execute: () => { void sendEmail(s); } },
+          ...(!s.access ? [] : s.access === 'linked' ? [{ id: 'unlink', label: 'Desvincular', execute: () => { void unlink(s); } }]
+            : s.status === 'archived' ? [] : [{ id: 'invite', label: 'Gerar novo código', disabled: !s.email, execute: () => { void newCode(s); } }]),
           ...(s.status === 'archived' ? [] : [{ id: 'pause', label: s.status === 'paused' ? 'Reativar' : 'Pausar',
             execute: () => { void rowAction(s.id, 'Salvando…', async () => { await patch(`/admin/streamers/${s.id}`, { status: s.status === 'paused' ? 'active' : 'paused' }); reload(); }); } }]),
           { id: 'delete', label: 'Excluir', execute: () => { void remove(s); } },
@@ -372,7 +398,7 @@ export default function Streamers() {
     </section>}
 
     {seeing && <DetailModal id={seeing} version={version} onClose={() => setSeeing(null)} onChanged={reload} onCoupon={(s) => setCouponFor({ id: s.id, name: s.name })} />}
-    {form && <StreamerForm editing={form.editing} accounts={accounts.data} onClose={() => setForm(null)} onSaved={(row, withCoupon) => {
+    {form && <StreamerForm hasAccess={hasAccess} editing={form.editing} accounts={accounts.data} onClose={() => setForm(null)} onSaved={(row, withCoupon) => {
       setForm(null); setVersion((v) => v + 1);
       setMatchNotice(row.owner_match_labels?.length
         ? `Atenção: o cadastro de ${row.name} coincide com um proprietário de console (${row.owner_match_labels.join(', ')}). O cupom será recusado nos consoles desse proprietário.`

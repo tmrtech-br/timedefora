@@ -29,7 +29,7 @@ from .core.json_validation import validate_json_text
 from .core.text_validation import INVALID_TEXT_MESSAGE, validate_text
 from .core.security import consteq, PASSWORD_MAX_LENGTH, PASSWORD_MAX_LENGTH_MESSAGE
 from .gamebridge import CONTRACT_VERSION
-from .routers import admin, admin_popups, ai_admin, ai_chat as ai_chat_routes, auth, catalog, console_profiles, db_connections as db_connections_routes, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts, title_suggestions
+from .routers import admin, admin_popups, ai_admin, ai_chat as ai_chat_routes, auth, catalog, console_profiles, db_connections as db_connections_routes, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts, streamer_portal, title_suggestions
 from .routers.me import MEDIA_DIR
 from .services import diagnostics, maintenance, payments
 
@@ -453,7 +453,7 @@ def admin_health():
     return _health_diagnostics()
 
 
-for r in (auth.router, me.router, catalog.router, play.router, admin.router, ai_admin.router, ai_chat_routes.router, psn_accounts.router, owner.router,
+for r in (auth.router, me.router, catalog.router, play.router, streamer_portal.router, admin.router, ai_admin.router, ai_chat_routes.router, psn_accounts.router, owner.router,
           launch_scripts.owner_router, launch_scripts.admin_router, console_profiles.owner_router,
           console_profiles.admin_router, maintenance_routes.router, db_connections_routes.router, title_suggestions.router, admin_popups.router):
     app.include_router(r)

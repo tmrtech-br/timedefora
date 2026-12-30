@@ -9,7 +9,7 @@ from app.config import settings
 from app.core import timeutil
 from app.core.db import all_, one, tx
 from app.services import stripe_accounts, stripe_provider
-from conftest import admin_api, login, make_user
+from conftest import admin_api, login, make_user, link_streamers
 from test_card597_stripe import WHSEC, use_stripe
 from test_repasses import _console_do_dono
 
@@ -222,12 +222,14 @@ def test_streamer_recebe_pela_conta_do_proprio_email_confirmado(world, connect, 
             ('Sem Conta', '{kick}', 1000, 'ninguem@teste.com')""", person['email'].upper())
     use_stripe(person, monkeypatch=monkeypatch)
     api = login(person)
+    assert api.get('/me/stripe-account').json()['enabled'] is False   # e-mail igual não basta sem o vínculo
+    link_streamers()
     assert api.get('/me/stripe-account').json()['enabled'] is True
     assert _link(api).status_code == 200
     items = admin.get('/admin/stripe-accounts').json()['items']
     assert [(i['username'], i['status']) for i in items] == [('streamer_597', 'pending'), ('Sem Conta', 'no_site_account')]
     assert not any('@' in str(i) for i in items)
-    _sql('update users set email_verified_at=null where id=%s', person['id'])
+    _sql('update streamers set user_id=null, linked_at=null, linked_via=null')
     with tx() as conn:
         assert not stripe_accounts.is_payee(conn, person['id'])
 

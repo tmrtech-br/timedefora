@@ -6,7 +6,7 @@ import pytest
 from app.core.db import all_, one, tx
 from app.services import stripe_accounts, stripe_readiness
 
-from conftest import admin_api, at, login, make_user
+from conftest import admin_api, at, link_streamers, login, make_user
 from test_card499_streamers import _buy, _coupon, _play, _setup, _streamer
 from test_card584_repasse_teste import _enable, _pay_streamer, _streamer_sale
 from test_card597_split import _account, _sale, _transfer, connect  # noqa: F401  (fixture)
@@ -32,6 +32,7 @@ def _commission_sale(world, freeze, *, real=True):
     _play(freeze, player, rid)
     if real:
         _real_sale(rid)
+    link_streamers()                      # o recebedor é a conta vinculada pelo convite
     return person, admin, streamer, rid
 
 
@@ -87,6 +88,29 @@ def test_exclusao_da_conta_vinculada_nao_passa_o_recebimento_para_o_email(freeze
     assert r.status_code == 422 and r.json()['code'] == 'invalid_owner_account', r.text
 
 
+@pytest.mark.parametrize(('identified_by', 'played'), [('email', True), ('email', False), ('owner', True)])
+def test_cadastro_sem_vinculo_com_valor_devido_impede_a_exclusao_e_e_exportado(world, freeze, identified_by, played):
+    """Sem convite usado, o cadastro ainda é apagado junto com a conta: então também impede e é exportado."""
+    person = make_user('sem_vinculo_s0', roles=('client', 'owner'))
+    admin, streamer = _setup(world, freeze)
+    data = {'email': person['email']} if identified_by == 'email' else {'owner_user_id': str(person['id'])}
+    assert admin.patch(f"/admin/streamers/{streamer['id']}", json=data).status_code == 200
+    player, rid, _ = _buy(world, freeze)
+    if played:
+        _play(freeze, player, rid)
+    _real_sale(rid)
+    assert _record(streamer)['user_id'] is None
+    api = login(person)
+    assert [r['name'] for r in api.get('/me/export').json()['streamer_cadastros']] == ['Fulana']
+    code = 'streamer_commissions' if played else 'streamer_pending_sales'
+    assert [b['code'] for b in api.get('/me/deletion-eligibility').json()['impediments']] == [code]
+    assert _delete(api, person).status_code == 409
+    boss, _ = admin_api('chefe_sem_vinculo')
+    r = boss.delete(f"/admin/users/{person['id']}", json={'reason': 'pedido do titular'})
+    assert r.status_code == 409 and r.json()['code'] == 'user_in_use', r.text
+    assert _record(streamer)['destination_enc']
+
+
 # ---------------------------------------------------------------- 3. exportação LGPD
 def _other_streamer_with_payout(admin):
     """Segundo cadastro com comissão e repasse próprios, de valor e chave diferentes."""
@@ -118,7 +142,7 @@ def test_exportacao_traz_so_os_dados_do_proprio_streamer(world, freeze):
     _add_history(other['id'], 777, '••••zz', admin_id, other_rid)
     _sql('update streamers set notes=%s, contact=%s where id=%s', 'nota interna da equipe', 'agente Ciclano',
          streamer['id'])
-    freeze(at(4, 9))
+    freeze(at(9, 9))                                  # comissão: 7 dias desde a aprovação do pagamento
     assert _pay_streamer(admin, streamer, 300).status_code == 201
 
     data = login(person).get('/me/export').json()
@@ -142,6 +166,7 @@ def test_dono_de_console_que_tambem_e_streamer_exporta_e_libera(world, freeze):
     admin, streamer = _setup(world, freeze)
     assert admin.patch(f"/admin/streamers/{streamer['id']}",
                        json={'owner_user_id': str(person['id'])}).status_code == 200
+    link_streamers()
     data = login(person).get('/me/export').json()
     assert [r['name'] for r in data['streamer_cadastros']] == ['Fulana']
     assert [c['code'] for c in data['streamer_cupons']] == ['FULANA10']
@@ -158,6 +183,7 @@ def _linked(world, freeze, username='pessoa_s0'):
     person = make_user(username)
     admin, streamer = _setup(world, freeze)
     assert admin.patch(f"/admin/streamers/{streamer['id']}", json={'email': person['email']}).status_code == 200
+    link_streamers()
     return person, admin, streamer
 
 
@@ -201,7 +227,7 @@ def test_remarcacao_ainda_nao_jogada_impede_a_exclusao(world, freeze):
 def test_comissao_ja_paga_nao_impede_e_a_chave_e_apagada(world, freeze):
     person, admin, streamer, _ = _commission_sale(world, freeze)
     _sql("update streamers set contact='11 99999', channel_url='https://twitch.tv/x' where id=%s", streamer['id'])
-    freeze(at(4, 9))
+    freeze(at(9, 9))                                  # comissão: 7 dias desde a aprovação do pagamento
     assert _pay_streamer(admin, streamer, 300).status_code == 201
     assert _delete(login(person), person).status_code == 202
     _assert_released(streamer)
@@ -237,11 +263,44 @@ def test_exclusao_pelo_admin_solta_o_cadastro(freeze):
     person = make_user('vinculada_admin_s0')
     admin, _ = admin_api('chefe_s0')
     streamer = _streamer(admin, owner_user_id=str(person['id']), email=person['email'])
+    link_streamers()
     assert _coupon(admin, streamer).status_code == 201
     r = admin.delete(f"/admin/users/{person['id']}", json={'reason': 'pedido do titular'})
     assert r.status_code == 200, r.text
     _assert_released(streamer)
+    _assert_unlinked(streamer)
     assert not _payee(person)
+
+
+def _assert_unlinked(streamer):
+    row = _record(streamer)
+    assert (row['user_id'], row['linked_at'], row['linked_via']) == (None, None, None)
+
+
+@pytest.mark.parametrize('by_admin', [False, True])
+def test_conta_excluida_desfaz_o_vinculo(freeze, by_admin):
+    person = make_user('vinculo_s0')
+    admin, _ = admin_api('chefe_s0')
+    streamer = _streamer(admin, email='outro-endereco@exemplo.com')
+    _sql("update streamers set user_id=%s, linked_at=now(), linked_via='invite' where id=%s", person['id'], streamer['id'])
+    if by_admin:
+        assert admin.delete(f"/admin/users/{person['id']}", json={'reason': 'pedido do titular'}).status_code == 200
+    else:
+        assert _delete(login(person), person).status_code == 202
+    _assert_released(streamer)
+    _assert_unlinked(streamer)
+
+
+def test_exclusao_de_outra_conta_nao_desfaz_o_vinculo_de_quem_recebe(freeze):
+    gone, stays = make_user('sai_s0'), make_user('fica_s0')
+    admin, _ = admin_api('chefe_s0')
+    streamer = _streamer(admin, email=gone['email'], owner_user_id=str(gone['id']))
+    _sql("update streamers set user_id=%s, linked_at=now(), linked_via='invite' where id=%s", stays['id'], streamer['id'])
+    assert _delete(login(gone), gone).status_code == 202
+    row = _record(streamer)
+    assert (row['email'], row['owner_user_id']) == (None, None)
+    assert row['user_id'] == stays['id'] and row['linked_via'] == 'invite' and row['destination_enc']
+    assert row['status'] == 'active' and row['payout_blocked_at'] is None
 
 
 def test_conta_apagada_pelo_admin_nunca_e_recebedora(freeze):
@@ -271,7 +330,7 @@ def test_arquivado_so_recebe_com_comissao_pendente(world, freeze, status, payee)
 
 def test_arquivado_sem_conta_no_site_aparece_so_com_pendencia(world, freeze):
     person, admin, streamer, rid = _commission_sale(world, freeze, real=False)
-    _sql("update streamers set status='archived', email=null where id=%s", streamer['id'])
+    _sql("update streamers set status='archived', email=null, user_id=null, linked_at=null, linked_via=null where id=%s", streamer['id'])
 
     def names():
         with tx() as conn:

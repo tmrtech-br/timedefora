@@ -1,6 +1,7 @@
 """Infraestrutura de testes: banco PostgreSQL real (TEST_DATABASE_URL), migrations aplicadas do zero,
 relógio do servidor controlável e cliente HTTP com cookies + CSRF."""
 import os
+from pathlib import Path
 from datetime import datetime, timedelta
 
 import psycopg
@@ -262,3 +263,15 @@ def pay(api: Api, reservation_id, outcome='approved'):
 def last_email(to: str) -> dict | None:
     with get_pool().connection() as c:
         return c.execute('select * from dev_mailbox where to_address=%s order by id desc limit 1', (to,)).fetchone()
+
+
+def link_streamers() -> None:
+    """Card 597 S1: o recebedor é só `streamers.user_id`. Vincula os cadastros ainda soltos com o mesmo SQL do
+    preenchimento da migração 142 (conta de proprietário ou e-mail confirmado), já com os termos aceitos."""
+    sql = (Path(__file__).resolve().parents[1] / 'migrations/142_streamer_vinculo_termos.sql').read_text(encoding='utf-8')
+    with tx() as conn:
+        conn.execute(sql.split('-- BACKFILL-INICIO')[1].split('-- BACKFILL-FIM')[0])
+        conn.execute('''insert into policy_acceptances(user_id, policy_id, context)
+            select distinct s.user_id, d.id, 'streamer_enrollment' from streamers s
+            join policy_documents d on d.kind='streamer_terms' and d.is_current where s.user_id is not null
+            on conflict do nothing''')
