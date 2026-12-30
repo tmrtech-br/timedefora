@@ -23,6 +23,7 @@ const SUMMARY_DATA = {
       aguardando_24_horas_centavos: 0,
       retido_centavos: 750,
       enviado_centavos: 13140,
+      divida_centavos: 0,
     },
     teste: {
       disponivel_centavos: 900,
@@ -30,6 +31,7 @@ const SUMMARY_DATA = {
       aguardando_24_horas_centavos: 0,
       retido_centavos: 300,
       enviado_centavos: 6200,
+      divida_centavos: 450,
     },
     indefinida: {
       disponivel_centavos: 0,
@@ -37,8 +39,10 @@ const SUMMARY_DATA = {
       aguardando_24_horas_centavos: 0,
       retido_centavos: 0,
       enviado_centavos: 0,
+      divida_centavos: 0,
     },
   },
+  divida_compartilhada: false,
   cupom: { code: 'LIVEMARIA', commission_bps: 1000, usos: { real: 84, teste: 7, indefinida: 0 } },
   por_dia: [
     { origem: 'real', dia: '2026-12-27', quantidade: 3, centavos: 1200 },
@@ -63,11 +67,11 @@ const SUMMARY_DATA = {
 
 const SALES_PAGE_1 = {
   itens: [
-    { data: '2026-12-29T15:00:00Z', jogo: 'Rainbow Six Siege', cupom: 'LIVEMARIA', comissao_centavos: 150, origem: 'real', situacao: 'liberada', motivo: null },
-    { data: '2026-12-29T14:00:00Z', jogo: 'GTA V', cupom: 'LIVEMARIA', comissao_centavos: 300, origem: 'real', situacao: 'retida', motivo: 'Comissão em análise.' },
-    { data: '2026-12-28T19:00:00Z', jogo: 'Rainbow Six Siege', cupom: 'LIVEMARIA', comissao_centavos: 450, origem: 'real', situacao: 'retida', motivo: 'Aguardando liberação.' },
-    { data: '2026-12-28T16:00:00Z', jogo: 'EA FC 25', cupom: 'LIVEMARIA', comissao_centavos: 210, origem: 'teste', situacao: 'enviada', motivo: null },
-    { data: '2026-12-28T12:00:00Z', jogo: 'EA FC 25', cupom: 'LIVEMARIA', comissao_centavos: 300, origem: 'teste', situacao: 'retida', motivo: 'Aguardando o prazo de 7 dias.' },
+    { data: '2026-12-29T03:00:00+00:00', jogo: 'Rainbow Six Siege', cupom: 'LIVEMARIA', comissao_centavos: 150, origem: 'real', situacao: 'liberada', motivo: null },
+    { data: '2026-12-29T03:00:00+00:00', jogo: 'GTA V', cupom: 'LIVEMARIA', comissao_centavos: 300, origem: 'real', situacao: 'retida', motivo: 'Comissão em análise.' },
+    { data: '2026-12-28T03:00:00+00:00', jogo: 'Rainbow Six Siege', cupom: 'LIVEMARIA', comissao_centavos: 450, origem: 'real', situacao: 'retida', motivo: 'Aguardando liberação.' },
+    { data: '2026-12-28T03:00:00+00:00', jogo: 'EA FC 25', cupom: 'LIVEMARIA', comissao_centavos: 210, origem: 'teste', situacao: 'enviada', motivo: null },
+    { data: '2026-12-28T03:00:00+00:00', jogo: 'EA FC 25', cupom: 'LIVEMARIA', comissao_centavos: 300, origem: 'teste', situacao: 'retida', motivo: 'Aguardando o prazo de 7 dias.' },
   ],
   pagina: 1,
   limite: 25,
@@ -76,7 +80,7 @@ const SALES_PAGE_1 = {
 
 const SALES_PAGE_2 = {
   itens: [
-    { data: '2026-12-20T15:00:00Z', jogo: 'Hogwarts Legacy', cupom: 'LIVEMARIA', comissao_centavos: 420, origem: 'real', situacao: 'enviada', motivo: null },
+    { data: '2026-12-20T03:00:00+00:00', jogo: 'Hogwarts Legacy', cupom: 'LIVEMARIA', comissao_centavos: 420, origem: 'real', situacao: 'enviada', motivo: null },
   ],
   pagina: 2,
   limite: 25,
@@ -87,23 +91,27 @@ const PAYOUTS_SOLO = {
   itens: [
     {
       data: '2026-12-28T13:00:00Z',
+      data_pix: null,
       tipo: 'stripe',
       lote: '2026-12-28T13:00:00Z',
       enviado_centavos: 6240,
       abatido_centavos: 500,
       retido_centavos: 0,
+      revertido_centavos: 1000,
       liquido_transferencia_centavos: 6240,
       abatimento_compartilhado: false,
       situacao: 'enviado',
       origem: 'teste',
     },
     {
-      data: '2026-12-21T00:00:00+00:00',
+      data: '2026-12-21T03:00:00+00:00',
+      data_pix: '2026-12-21',
       tipo: 'pix',
       lote: null,
       enviado_centavos: 4890,
       abatido_centavos: 0,
       retido_centavos: 0,
+      revertido_centavos: 0,
       liquido_transferencia_centavos: null,
       abatimento_compartilhado: false,
       situacao: 'enviado',
@@ -119,20 +127,36 @@ const PAYOUTS_DUAL = {
   itens: [
     {
       data: '2026-12-28T13:00:00Z',
+      data_pix: null,
       tipo: 'stripe',
       lote: '2026-12-28T13:00:00Z',
       enviado_centavos: 3000,
       abatido_centavos: 1200,
       retido_centavos: 0,
+      revertido_centavos: 700,
       liquido_transferencia_centavos: 5800,
       abatimento_compartilhado: true,
       situacao: 'enviado',
       origem: 'teste',
     },
+    {
+      data: '2026-12-21T03:00:00+00:00',
+      data_pix: '2026-12-21',
+      tipo: 'pix',
+      lote: null,
+      enviado_centavos: 4890,
+      abatido_centavos: 0,
+      retido_centavos: 0,
+      revertido_centavos: 0,
+      liquido_transferencia_centavos: null,
+      abatimento_compartilhado: false,
+      situacao: 'enviado',
+      origem: 'real',
+    },
   ],
   pagina: 1,
   limite: 25,
-  total: 1,
+  total: 2,
 };
 
 const OWNER_REPORT = {
@@ -245,6 +269,9 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
   await expect(page.getByText('R$ 24,60', { exact: true })).toBeVisible();
   await expect(page.getByText('R$ 131,40', { exact: true })).toBeVisible();
 
+  // Dívida em aberto (origem Teste) aparece claramente sem misturar nos saldos reais.
+  await expect(page.getByText(/Dívida em aberto \(Teste\): R\$\s*4,50/)).toBeVisible();
+
   // Separação real vs teste (nunca somados): alternar para Teste mostra R$ 9,00, não R$ 40,80.
   const originGroup = page.getByRole('group', { name: 'Origem dos valores' });
   await originGroup.getByRole('button', { name: 'Teste' }).click();
@@ -252,14 +279,17 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
   await expect(page.getByText('R$ 40,80')).toHaveCount(0);
   await originGroup.getByRole('button', { name: 'Real' }).click();
 
-  // Tabelas, alternativa acessível do gráfico (M3), data Pix sem hora (M5) e paginação.
+  // Tabelas, alternativa acessível do gráfico (M3), data Pix pura (data_pix), reversão e paginação.
   await page.getByText('Ver em tabela').click();
   await expect(page.getByRole('cell', { name: '28/12/2026', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Vendas com cupom' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Meus repasses dos cupons' })).toBeVisible();
   const payoutsSoloRegion = page.getByRole('region', { name: 'Meus repasses dos cupons' });
   await expect(payoutsSoloRegion.getByText('21/12/2026', { exact: true })).toBeVisible();
+  await expect(payoutsSoloRegion.getByText('Com reversão')).toBeVisible();
+  await expect(payoutsSoloRegion.getByText('R$ 10,00')).toBeVisible();
   const salesRegion = page.getByRole('region', { name: 'Vendas com cupom' });
+  await expect(salesRegion.getByText('29/12/2026', { exact: true }).first()).toBeVisible();
   await salesRegion.getByRole('button', { name: 'Próxima' }).click();
   await expect(salesRegion.getByText('Hogwarts Legacy')).toBeVisible();
 
@@ -400,7 +430,7 @@ test('Proprietário + streamer: Meu portal, UM Resumo com alternador Console/Cup
       return true;
     }
     if (api === '/api/streamer/summary') {
-      await route.fulfill({ json: SUMMARY_DATA });
+      await route.fulfill({ json: { ...SUMMARY_DATA, divida_compartilhada: true } });
       return true;
     }
     if (api === '/api/streamer/sales') {
@@ -434,12 +464,16 @@ test('Proprietário + streamer: Meu portal, UM Resumo com alternador Console/Cup
   await expect(switcher.getByRole('button', { name: 'Cupons' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('heading', { name: 'Resumo de cupons' })).toBeVisible();
 
-  // Abatimento compartilhado sem subtrair do bruto de cupons (R$ 30,00) + prints 1280/1024/390.
+  // Dívida compartilhada (perfil duplo) + abatimento compartilhado + reversão + data_pix + prints 1280/1024/390.
+  await expect(page.getByText(/Dívida em aberto \(Teste, compartilhada entre aluguel e cupons\): R\$\s*4,50/)).toBeVisible();
   const payoutsSection = page.getByRole('region', { name: 'Meus repasses dos cupons' });
   await expect(payoutsSection.getByText('R$ 30,00')).toBeVisible();
   await expect(payoutsSection.getByText('Bruto de cupons', { exact: true })).toBeVisible();
   await expect(payoutsSection.getByText('Abatido no lote (aluguel e cupons juntos)')).toBeVisible();
   await expect(payoutsSection.getByText(/Líquido da transferência combinada: R\$\s*58,00/)).toBeVisible();
+  await expect(payoutsSection.getByText('Com reversão')).toBeVisible();
+  await expect(payoutsSection.getByText('R$ 7,00')).toBeVisible();
+  await expect(payoutsSection.getByText('21/12/2026', { exact: true })).toBeVisible();
   for (const [width, height] of [[1280, 900], [1024, 768], [390, 844]]) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -539,7 +573,44 @@ test('Estados: vazio, erro com retry, 403 termos não aceitos e bloqueio para eq
   await expect(page.getByText(/Os termos atuais da parceria de streamer ainda não foram aceitos/)).toBeVisible();
   await expect(page.getByRole('link', { name: 'Ler e aceitar os termos' })).toHaveAttribute('href', '/streamer');
 
-  // 3) Equipe é bloqueada em /streamer.
+  // 3) HTTP 429 com Retry-After ao paginar na exportação de PDF mostra aviso claro para aguardar.
+  await installMockApi(page, makeUserSession(['client'], { is_streamer: true }), async ({ route, path: api, url }) => {
+    if (api === '/api/streamer/access') {
+      await route.fulfill({ json: { linked: true, name: 'Maria Limite', status: 'active', owner_authorized: false, is_owner: false, terms: TERMS_ACCEPTED } });
+      return true;
+    }
+    if (api === '/api/streamer/summary') {
+      await route.fulfill({ json: SUMMARY_DATA });
+      return true;
+    }
+    if (api === '/api/streamer/sales') {
+      const pg = Number(url.searchParams.get('pagina') || '1');
+      if (pg > 1) {
+        await route.fulfill({
+          status: 429,
+          headers: { 'Retry-After': '45' },
+          json: { code: 'rate_limited', detail: 'Muitas tentativas. Aguarde e tente novamente.' },
+        });
+        return true;
+      }
+      await route.fulfill({ json: SALES_PAGE_1 });
+      return true;
+    }
+    if (api === '/api/streamer/payouts') {
+      await route.fulfill({ json: { ...PAYOUTS_SOLO, total: 2 } });
+      return true;
+    }
+    if (api === '/api/me/stripe-account') {
+      await route.fulfill({ json: { enabled: false, status: null } });
+      return true;
+    }
+    return false;
+  });
+  await page.goto('/streamer');
+  await page.getByRole('button', { name: 'Exportar PDF' }).click();
+  await expect(page.getByText(/Muitas solicitações ao exportar PDF\. Aguarde 45 segundos e tente novamente\./).first()).toBeVisible();
+
+  // 4) Equipe é bloqueada em /streamer.
   await installMockApi(page, makeUserSession(['admin']));
   await page.goto('/streamer');
   await expect(page.getByText(/Contas da equipe não usam o portal do streamer/)).toBeVisible();

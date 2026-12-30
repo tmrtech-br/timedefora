@@ -10,10 +10,12 @@ export type OriginTotals = {
   aguardando_24_horas_centavos: number;
   retido_centavos: number;
   enviado_centavos: number;
+  divida_centavos?: number;
 };
 
 export type StreamerSummary = {
   totais: Record<OriginKey, OriginTotals>;
+  divida_compartilhada?: boolean;
   cupom: { code: string | null; commission_bps: number; usos: Record<OriginKey, number> } | null;
   por_dia: { origem: OriginKey; dia: string; quantidade: number; centavos: number }[];
   por_mes: { origem: OriginKey; mes: string; quantidade: number; centavos: number }[];
@@ -40,11 +42,13 @@ export type StreamerSalesPage = {
 
 export type StreamerPayoutItem = {
   data: string;
+  data_pix?: string | null;
   tipo: 'pix' | 'stripe';
   lote: string | null;
   enviado_centavos: number;
   abatido_centavos: number;
   retido_centavos: number;
+  revertido_centavos?: number;
   liquido_transferencia_centavos: number | null;
   abatimento_compartilhado: boolean;
   situacao: 'enviado' | 'retido';

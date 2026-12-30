@@ -27,12 +27,16 @@ import {
   availableOrigins,
   buildEarningsSeries,
   buildStreamerPdfTables,
+  debtNotice,
   formatCommissionPercent,
+  formatExportError,
   formatPayoutDate,
+  formatSaleDate,
   groupByGame,
   groupByStatus,
   hasAnyHeldForStripeWarning,
   ORIGIN_LABEL,
+  ORIGINS,
   payoutOffsetDisplay,
   pickDefaultOrigin,
   resolvePeriodDates,
@@ -101,6 +105,7 @@ export default function StreamerDashboard({
   const [payoutsPage, setPayoutsPage] = useState(1);
   const [originChoice, setOriginChoice] = useState<OriginKey | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<{ kind: 'warn' | 'error'; text: string } | null>(null);
 
   const { de, ate } = useMemo(
     () => resolvePeriodDates(period, new Date(), customDe, customAte),
@@ -174,6 +179,15 @@ export default function StreamerDashboard({
     : totalSalesInOrigin;
 
   const showStripeHeldWarn = hasAnyHeldForStripeWarning(balanceData, stripeApi.data);
+  const activeDebt = useMemo(() => debtNotice(balanceData, activeOrigin), [balanceData, activeOrigin]);
+  const otherOriginDebts = useMemo(
+    () => (activeDebt
+      ? []
+      : ORIGINS.filter((o) => o !== activeOrigin)
+        .map((o) => debtNotice(balanceData, o))
+        .filter((item): item is NonNullable<typeof item> => item !== null)),
+    [activeDebt, activeOrigin, balanceData],
+  );
   const hasSharedOffset = Boolean(payoutsApi.data?.itens?.some((row) => row.abatimento_compartilhado));
 
   const periodSubtitle = de && ate
@@ -248,6 +262,7 @@ export default function StreamerDashboard({
   async function handleExportPdf() {
     if (!pdfReady || !balanceData || !periodData) return;
     setExportingPdf(true);
+    setExportFeedback(null);
     try {
       const [allSales, allPayouts] = await Promise.all([fetchAllSales(), fetchAllPayouts()]);
       const situacaoLabel = situacao ? SALE_STATUS_META[situacao].label : 'Todas';
@@ -264,8 +279,10 @@ export default function StreamerDashboard({
       });
       const suffix = de && ate ? `${de}-${ate}` : 'historico';
       downloadReportPdf('Relatório de cupons do streamer', subtitle, tables, `relatorio-cupons-${suffix}.pdf`);
-    } catch {
-      toast('error', 'Não foi possível gerar o PDF agora. Tente novamente.', 'streamer-pdf-error');
+    } catch (err) {
+      const mapped = formatExportError(err, 'PDF');
+      setExportFeedback({ kind: mapped.kind, text: mapped.text });
+      toast(mapped.kind, mapped.text, 'streamer-pdf-error');
     } finally {
       setExportingPdf(false);
     }
@@ -439,6 +456,12 @@ export default function StreamerDashboard({
         </div>
       </div>
 
+      {exportFeedback && (
+        <Alert inline kind={exportFeedback.kind}>
+          {exportFeedback.text}
+        </Alert>
+      )}
+
       {showStripeHeldWarn && (
         <Alert inline kind="warn">
           <span>
@@ -500,6 +523,29 @@ export default function StreamerDashboard({
           />
         </div>
       )}
+
+      {activeDebt && (
+        <Alert inline kind="warn">
+          <span>
+            <b>{activeDebt.title}.</b> {activeDebt.detail}
+          </span>
+        </Alert>
+      )}
+
+      {otherOriginDebts.map((debt) => (
+        <Alert key={debt.origin} inline kind="info">
+          <span>
+            <b>{debt.title}.</b> {debt.detail}{' '}
+            <button
+              type="button"
+              className={styles.inlineLinkBtn}
+              onClick={() => setOriginChoice(debt.origin)}
+            >
+              Ver origem {debt.originLabel}
+            </button>
+          </span>
+        </Alert>
+      ))}
 
       {summaryQs && periodApi.error && !balanceApi.error && (
         <BlockError what="os gráficos do período" error={periodApi.error} onRetry={() => void periodApi.reload()} />
@@ -638,7 +684,7 @@ export default function StreamerDashboard({
               rows={salesApi.data?.itens ?? null}
               empty="Nenhuma venda com cupom encontrada."
               cols={[
-                ['Data', (r) => <span className={styles.numCell}>{dateTime(r.data)}</span>],
+                ['Data', (r) => <span className={styles.numCell}>{formatSaleDate(r.data)}</span>],
                 ['Jogo', (r) => r.jogo],
                 [
                   'Cupom',
@@ -692,16 +738,18 @@ export default function StreamerDashboard({
               rows={payoutsApi.data?.itens ?? null}
               empty="Nenhum repasse de cupons ainda."
               cols={[
-                ['Data', (r) => <span className={styles.numCell}>{formatPayoutDate(r.data, r.tipo, dateTime)}</span>],
+                ['Data', (r) => <span className={styles.numCell}>{formatPayoutDate(r.data, r.tipo, dateTime, r.data_pix)}</span>],
                 [
                   'Situação',
                   (r) => {
                     const isOffset = r.situacao === 'enviado' && r.abatido_centavos > 0 && !r.abatimento_compartilhado;
+                    const hasReversal = Number(r.revertido_centavos || 0) > 0;
                     const pillTone = r.situacao === 'retido' ? 'amber' : isOffset ? 'cyan' : 'green';
                     const pillText = r.situacao === 'retido' ? 'Retido' : isOffset ? 'Enviado com abatimento' : 'Enviado';
                     return (
                       <span className={styles.pillGroup}>
                         <span className={`pill ${pillTone}`}>{pillText}</span>
+                        {hasReversal && <span className="pill red">Com reversão</span>}
                         <OriginPill origin={r.origem} />
                       </span>
                     );
@@ -737,6 +785,20 @@ export default function StreamerDashboard({
                   },
                 ],
                 ['Retido', (r) => <span className={styles.numCell}>{moneyWithCents(r.retido_centavos)}</span>],
+                [
+                  'Revertido',
+                  (r) => {
+                    const rev = Number(r.revertido_centavos || 0);
+                    return rev > 0 ? (
+                      <div className={styles.cellStack}>
+                        <span className={styles.numCell}>{moneyWithCents(rev)}</span>
+                        <small className="muted">Estorno / reversão</small>
+                      </div>
+                    ) : (
+                      <span className={styles.numCell}>—</span>
+                    );
+                  },
+                ],
               ]}
             />
             {payoutsApi.data && (
