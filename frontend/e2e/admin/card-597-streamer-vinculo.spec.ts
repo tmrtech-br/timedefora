@@ -20,7 +20,8 @@ async function openAdmin(page: Page) {
     if (!path.startsWith('/api/admin/streamers')) return false;
     const body = route.request().postDataJSON?.() ?? null;
     calls.push({ method, path, body });
-    if (path.endsWith('/owner-accounts') || path.endsWith('/commissions/review')) route.fulfill({ json: [] });
+    if (path.endsWith('/owner-accounts') || path.endsWith('/commissions/review') || path.endsWith('/applications')) route.fulfill({ json: [] });
+    else if (path.endsWith('/sales-summary')) route.fulfill({ json: { items: [], totals: {}, formula: '', note: '' } });
     else if (method === 'GET') route.fulfill({ json: { items: [linked, invited], totals } });
     else if (method === 'POST' && path === '/api/admin/streamers') route.fulfill({ status: 201, json: { ...invited, ...body, id: 's3' } });
     else route.fulfill({ json: { ok: true } });
