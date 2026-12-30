@@ -44,6 +44,7 @@ import {
 } from '@/lib/streamerPortal.mjs';
 import type {
   OriginKey,
+  OriginTotals,
   PeriodPreset,
   SaleSituation,
   StreamerPayoutItem,
@@ -66,12 +67,15 @@ const MAX_PDF_PAGES = 40;
 
 const shortBrDate = (iso: string) => (iso ? iso.split('-').reverse().slice(0, 2).join('/') : '');
 
-const EMPTY_TOTALS = {
+const EMPTY_TOTALS: OriginTotals = {
   disponivel_centavos: 0,
+  disponivel_bruto: 0,
   aguardando_7_dias_centavos: 0,
   aguardando_24_horas_centavos: 0,
   retido_centavos: 0,
   enviado_centavos: 0,
+  divida_centavos: 0,
+  divida_em_aberto: 0,
 };
 
 function OriginPill({ origin }: { origin: OriginKey }) {
