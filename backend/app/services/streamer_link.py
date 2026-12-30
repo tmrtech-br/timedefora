@@ -233,14 +233,16 @@ def access(conn, principal) -> dict:
     _require_personal(principal)
     mine = linked(conn, principal.user_id)
     if not mine:
-        return {'linked': False}
+        return {'linked': False, 'same_as_owner_pix': None}
     from . import streamer_retention
+    from . import streamers
     terms = current_terms(conn)
     is_owner = 'owner' in principal.roles
     return {'linked': True, 'name': mine['name'], 'status': mine['status'],
             'owner_authorized': mine['owner_authorized'], 'is_owner': is_owner,
             'has_pix': streamer_retention.has_pix(mine), 'pix_masked': mine['destination_masked'],
             'pix_key_type': mine['pix_key_type'],
+            'same_as_owner_pix': streamers.same_as_owner_pix(conn, principal.user_id, mine['destination_enc']),
             'retention': streamer_retention.at_risk(conn, mine['id']),
             'terms': {**terms, 'accepted_at': accepted_at(conn, principal.user_id, terms['id'])}}
 
