@@ -71,6 +71,12 @@ def test_other_retention_classes_do_not_change():
             'owner.multiplayer_changed', 'owner.multiplayer_game_requested',
             'reservation.multiplayer_late_payment', 'reservation.multiplayer_resolution',
         }
+        # A 150 acrescenta somente estes eventos de trava à classe de 7 dias.
+        multiplayer_actions |= {
+            'console.multiplayer_gate_enrolled', 'console.multiplayer_gate_released',
+            'console.multiplayer_gate_recovery_requested', 'console.multiplayer_gate_recovery_result',
+            'console.multiplayer_gate_agent_restart', 'console.multiplayer_gate_signal',
+        }
         multiplayer_changes = [r for r in changed if r['a'] in multiplayer_actions and r['after'] == 7]
         assert {(r['a'], r['before'], r['after']) for r in multiplayer_changes} == {
             (action, 3, 7) for action in multiplayer_actions

@@ -154,6 +154,10 @@ def test_migration_preserves_existing_overlaps(world):
     first, second = book(a, world).json(), book(b, other).json()
     with tx() as conn, conn.transaction(force_rollback=True):
         # Reconstitui 061 apenas nesta transação do banco de teste.
+        # A trava 150 e seu gatilho são posteriores ao snapshot e referenciam
+        # a identidade física; a transação restaura ambos ao terminar.
+        conn.execute('drop function public.multiplayer_gate_guard_device_change() cascade')
+        conn.execute('drop table public.multiplayer_session_gates')
         # Spectator additions from 100/102 cannot exist in that historical snapshot:
         # the console trigger and grants FK reference the post-061 physical identity.
         # Remove only this additive module inside the rollback-only fixture, never
@@ -197,6 +201,9 @@ def test_migration_preserves_existing_overlaps(world):
         assert all(r['status'] == 'pending_payment' and r['starts_at'] == at(2, 8) for r in rows)
     # All modern objects must be restored when the historical transaction rolls back.
     with tx() as conn:
+        assert one(conn, "select to_regclass('public.multiplayer_session_gates') name")['name'] == 'multiplayer_session_gates'
+        assert one(conn, """select count(*) n from pg_trigger where tgname='multiplayer_gate_guard_device_change'
+                            and tgrelid='public.consoles'::regclass""")['n'] == 1
         assert one(conn, "select to_regclass('public.spectator_grants') name")['name'] == 'spectator_grants'
         assert one(conn, "select to_regclass('public.turn_spectator_usage') name")['name'] == 'turn_spectator_usage'
         assert one(conn, """select count(*) n from pg_trigger where tgname='spectator_console_changed'

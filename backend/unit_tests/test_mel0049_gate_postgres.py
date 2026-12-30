@@ -120,6 +120,42 @@ def test_persisted_retry_allows_one_attempt_after_interval(postgres):
             gate.transition_locked(conn, console, 'begin')
 
 
+def test_manual_release_requires_no_session_or_lease_on_any_alias(postgres):
+    from app.core.errors import AppError
+    psycopg, dsn = postgres
+    console, alias, physical, agent = uuid4(), uuid4(), uuid4(), uuid4()
+    with psycopg.connect(dsn) as conn:
+        conn.execute('create table game_sessions (console_id uuid, status text)')
+        conn.execute('insert into physical_console_devices(id) values (%s)', (physical,))
+        conn.execute('insert into consoles(id,physical_device_id) values (%s,%s),(%s,%s)',
+                     (console, physical, alias, physical))
+        conn.execute("insert into multiplayer_session_gates(console_id,physical_device_id,state) values (%s,%s,'blocked')",
+                     (console, physical))
+    for index, state in enumerate(('blocked', 'opening', 'active', 'guest_active'), 1):
+        with psycopg.connect(dsn, row_factory=psycopg.rows.dict_row) as conn:
+            conn.execute('update multiplayer_session_gates set state=%s', (state,))
+            assert gate.manual_release_locked(conn, console, 'Conferência manual concluída') == index
+    with psycopg.connect(dsn, row_factory=psycopg.rows.dict_row) as conn:
+        assert conn.execute("select count(*) n from audit_logs where action='console.multiplayer_gate_released'").fetchone()['n'] == 4
+        conn.execute("update multiplayer_session_gates set state='active'")
+        conn.execute("insert into game_sessions values (%s,'active')", (alias,))
+        with pytest.raises(AppError) as active:
+            gate.manual_release_locked(conn, console, 'Conferência manual concluída')
+        assert active.value.code == 'active_session'
+        conn.execute('delete from game_sessions')
+        conn.execute("insert into operational_leases values (12,%s,%s,'binding',null,clock_timestamp()-interval '1 second')",
+                     (alias, agent))
+        with pytest.raises(AppError) as lease:
+            gate.manual_release_locked(conn, console, 'Conferência manual concluída')
+        assert lease.value.code == 'operation_cleanup_pending'
+        conn.execute('delete from operational_leases')
+        for state in ('waiting', 'retry_wait'):
+            conn.execute('update multiplayer_session_gates set state=%s', (state,))
+            with pytest.raises(AppError) as waiting:
+                gate.manual_release_locked(conn, console, 'Conferência manual concluída')
+            assert waiting.value.code == 'gate_not_blocked'
+
+
 def test_sale_lock_serializes_gate_transition_across_aliases(postgres):
     psycopg, dsn = postgres
     console, alias, physical = uuid4(), uuid4(), uuid4()

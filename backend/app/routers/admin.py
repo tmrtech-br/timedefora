@@ -1304,7 +1304,6 @@ def recover_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principa
                 or ref.settings.get('network_route') != 'internet_psn'
                 or ref.settings.get('central_exclusion_enabled') is not True):
             raise conflict('gate_recovery_unavailable', 'A recuperação exige PS5 PSN com concessão operacional.')
-        ref.settings['_mel0049_gate_recovery'] = True
         audit_event(conn, 'console.multiplayer_gate_recovery_requested', 'consoles', cid, reason=body.reason)
     try:
         result = get_adapter(ref.method).connect(ref)

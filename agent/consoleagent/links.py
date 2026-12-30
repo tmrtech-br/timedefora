@@ -1073,6 +1073,7 @@ class PsnLink(DirectLink):
         self._multiplayer_gate_closed_at = None
         self._multiplayer_gate_stopping = False
         self._multiplayer_gate_drop_pending = False
+        self._multiplayer_gate_drop_uncertain = False
         self._multiplayer_gate_lock = threading.Lock()
         self._multiplayer_guest_enabled = multiplayer_guest_enabled is True
         self._guest = None
@@ -1168,14 +1169,17 @@ class PsnLink(DirectLink):
             raise LinkError('A abertura não foi confirmada pela trava.') from None
         with self._multiplayer_gate_lock:
             self._multiplayer_gate_active = True
+            self._multiplayer_gate_drop_uncertain = False
             dropped = self._connection is None or self._connection.done()
             if dropped:
                 self._multiplayer_gate_drop_pending = True
+                self._multiplayer_gate_drop_uncertain = True
         if dropped:
             try:
                 signals.signal('closed', clean=False)
                 with self._multiplayer_gate_lock:
                     self._multiplayer_gate_active = False
+                    self._multiplayer_gate_drop_uncertain = False
             except Exception:
                 pass
             finally:
@@ -1344,6 +1348,7 @@ class PsnLink(DirectLink):
                                and not self._multiplayer_gate_drop_pending)
                 if notify_drop:
                     self._multiplayer_gate_drop_pending = True
+                    self._multiplayer_gate_drop_uncertain = True
             if notify_drop:
                 asyncio.create_task(self._multiplayer_unexpected_drop())
         self._connection.add_done_callback(finished)
@@ -1418,6 +1423,7 @@ class PsnLink(DirectLink):
                             pass  # A trava remota permanece ocupada ou bloqueada.
                     self._guest = None
                     self._multiplayer_gate_active = False
+                    self._multiplayer_gate_drop_uncertain = False
                     self._multiplayer_gate_closed_at = time.monotonic()
                     raise LinkError('Saída do segundo assento não confirmada; console retido.') from None
             try:
@@ -1431,15 +1437,20 @@ class PsnLink(DirectLink):
                 raise
             if self._multiplayer_gate_active:
                 try:
-                    self._multiplayer_gate.signal('closed', clean=True)
+                    uncertain = self._multiplayer_gate_drop_uncertain
+                    self._multiplayer_gate.signal('closed', clean=not uncertain)
                 except Exception:
                     # O transporte já foi fechado: não prender este processo.
                     # Sem confirmação a trava remota continua impedindo abertura.
                     self._multiplayer_gate_active = False
+                    self._multiplayer_gate_drop_uncertain = False
                     self._multiplayer_gate_closed_at = time.monotonic()
                     raise LinkError('O fechamento local não foi registrado na trava.') from None
                 self._multiplayer_gate_active = False
+                self._multiplayer_gate_drop_uncertain = False
                 self._multiplayer_gate_closed_at = time.monotonic()
+                if uncertain:
+                    raise LinkError('Queda anterior não confirmada; console retido.')
         finally:
             with self._multiplayer_gate_lock:
                 self._multiplayer_gate_stopping = False
@@ -1448,12 +1459,17 @@ class PsnLink(DirectLink):
         signals = self._multiplayer_gate
         settled = False
         try:
+            with self._multiplayer_gate_lock:
+                self._multiplayer_gate_drop_uncertain = True
             if signals is None or not self._multiplayer_gate_active:
+                with self._multiplayer_gate_lock:
+                    self._multiplayer_gate_drop_uncertain = False
                 settled = True
                 return
             await asyncio.to_thread(signals.signal, 'closed', clean=False)
             with self._multiplayer_gate_lock:
                 self._multiplayer_gate_active = False
+                self._multiplayer_gate_drop_uncertain = False
             settled = True
         except Exception:
             settled = True

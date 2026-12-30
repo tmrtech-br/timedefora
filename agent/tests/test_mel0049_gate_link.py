@@ -96,6 +96,24 @@ def test_unexpected_drop_reports_uncertainty_and_blocks_parallel_stop(monkeypatc
     assert not link._multiplayer_gate_active and not link._multiplayer_gate_drop_pending
 
 
+def test_drop_signal_failure_never_reports_later_close_as_clean(monkeypatch):
+    link = PsnLink()
+    class FailOnce(Signals):
+        def signal(self, name, *, clean=False):
+            self.events.append((name, clean))
+            if len(self.events) == 1:
+                raise RuntimeError('sinal perdido')
+    link._multiplayer_gate = signals = FailOnce()
+    link._multiplayer_gate_active = True
+    link._multiplayer_gate_drop_pending = True
+    monkeypatch.setattr(link, '_stop_without_gate', lambda: None)
+    asyncio.run(link._multiplayer_unexpected_drop())
+    with pytest.raises(LinkError):
+        link.stop()
+    assert signals.events == [('closed', False), ('closed', False)]
+    link.stop()
+
+
 def test_drop_during_open_confirmation_never_reports_ready(monkeypatch):
     link = PsnLink()
     link._multiplayer_gate = signals = Signals()
@@ -107,6 +125,21 @@ def test_drop_during_open_confirmation_never_reports_ready(monkeypatch):
     with pytest.raises(LinkError, match='caiu durante'):
         link.start(SimpleNamespace(platform='PS5', route='internet_psn'))
     assert signals.events == [('begin', False), ('opened', False), ('closed', False)]
+
+
+def test_drop_during_open_with_lost_signal_is_never_closed_clean(monkeypatch):
+    link = PsnLink()
+    link._multiplayer_gate = signals = Signals(fail='closed')
+    def start(*args):
+        link._connection = SimpleNamespace(done=lambda: True)
+        return 'started'
+    monkeypatch.setattr(link, '_start_without_gate', start)
+    monkeypatch.setattr(link, '_stop_without_gate', lambda: None)
+    with pytest.raises(LinkError, match='caiu durante'):
+        link.start(SimpleNamespace(platform='PS5', route='internet_psn'))
+    with pytest.raises(LinkError):
+        link.stop()
+    assert signals.events == [('begin', False), ('opened', False), ('closed', False), ('closed', False)]
 
 
 @pytest.mark.parametrize(('reason', 'expected_clean'), [('timeout', True), ('http', False)])

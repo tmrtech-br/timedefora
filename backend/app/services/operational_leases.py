@@ -461,7 +461,9 @@ def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True, byp
         from . import mel0049_gate
         gate = mel0049_gate.gate_for_operation(conn, ref.console_id)
         gate_state = mel0049_gate.State(gate['state']) if gate else None
-        normal_open = not prior and mel0049_gate.normal_open_allowed(gate)
+        # A concessão existente ainda passa pelas verificações de validade e
+        # vínculo abaixo; a espera não pode deixá-la presa até expirar.
+        normal_open = mel0049_gate.normal_open_allowed(gate)
         if not bypass_gate and not mel0049_gate.operation_allowed(gate_state, prior is not None) and not normal_open:
             raise _busy('operation_cleanup_pending')
         def gate_envelope(row):
