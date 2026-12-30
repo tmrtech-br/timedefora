@@ -12,6 +12,7 @@ import { Alert, BlockError, Field, Skeleton } from '@/components/ui';
 import { type ApiError, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { maskPix, PIX_TYPES, pixError, type PixType } from '@/lib/pix';
+import { SAME_PIX_BADGE_LABEL } from '@/lib/bankingConfig.mjs';
 import {
   buildStreamerPixPayload,
   classifyStreamerPixError,
@@ -26,6 +27,7 @@ type StreamerPixPanelProps = {
   pixError: ApiError | null;
   readOnly?: boolean;
   isDual?: boolean;
+  sameAsOwner?: boolean;
   onAttention: () => void;
   onReloadPix: () => Promise<unknown> | void;
   onPixUpdated: (next: StreamerPixResponse) => void;
@@ -41,6 +43,7 @@ export default function StreamerPixPanel({
   pixError: loadError,
   readOnly = false,
   isDual = false,
+  sameAsOwner = false,
   onAttention,
   onReloadPix,
   onPixUpdated,
@@ -250,7 +253,7 @@ export default function StreamerPixPanel({
         <dt>Chave</dt>
         <dd className={styles.pixMasked}>
           {pixState.hasPix
-            ? (pixState.maskedDisplay ?? 'Cadastrada')
+            ? `${pixState.maskedDisplay ?? 'Cadastrada'}${sameAsOwner ? ` · ${SAME_PIX_BADGE_LABEL}` : ''}`
             : 'Ainda não cadastrada'}
         </dd>
         {pixState.hasPix && pixState.updatedDateLabel && (

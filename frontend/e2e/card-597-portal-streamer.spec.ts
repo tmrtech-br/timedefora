@@ -339,7 +339,7 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
   await expect(page.getByRole('heading', { name: 'Configurações bancárias' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Meus repasses dos cupons' })).toHaveCount(0);
   await expect(page.getByText(/Seus repasses ficam no fim do Resumo, na grade Meus repasses dos cupons/)).toBeVisible();
-  const pixTrigger = page.getByRole('button', { name: /^Chave Pix/ });
+  const pixTrigger = page.getByRole('button', { name: /^Pix para receber comissões de cupons \(streamer\)/ });
   await expect(pixTrigger).toContainText('Não cadastrada');
   await pixTrigger.focus();
   await page.keyboard.press('Enter');

@@ -22,10 +22,11 @@ export type LinkedStreamerAccess = {
   pix_masked?: string | null;
   destination_masked?: string | null;
   pix_key_type?: string | null;
+  same_as_owner_pix?: boolean | null;
   terms: StreamerTerms;
 };
 
-export type StreamerAccess = { linked: false } | LinkedStreamerAccess;
+export type StreamerAccess = { linked: false; same_as_owner_pix?: null } | LinkedStreamerAccess;
 
 const ACCESS_CHANGED_EVENT = 'timedefora:streamer-access-changed';
 

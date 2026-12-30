@@ -75,7 +75,10 @@ function renderOwnerReviewPanel(payoutData) {
 }
 
 async function renderPayments(destinationData) {
-  const onboarding = await import('../src/lib/stripeOnboarding.mjs');
+  const [onboarding, bankingConfig] = await Promise.all([
+    import('../src/lib/stripeOnboarding.mjs'),
+    import('../src/lib/bankingConfig.mjs'),
+  ]);
   const source = fs.readFileSync(path.join(__dirname, '../src/components/StripeOnboarding.tsx'), 'utf8');
   const formSource = fs.readFileSync(path.join(__dirname, '../src/components/owner/PayoutForm.tsx'), 'utf8');
   const context = {
@@ -86,6 +89,7 @@ async function renderPayments(destinationData) {
       if (name === 'lucide-react') return new Proxy({}, { get: (_, prop) => String(prop) });
       if (name === '@/components/ui') return { Alert: 'Alert', Field: 'Field' };
       if (name === '@/lib/stripeOnboarding.mjs') return onboarding;
+      if (name === '@/lib/bankingConfig.mjs') return bankingConfig;
       if (name === './PayoutSetup.module.css') return { default: {} };
       if (name === '@/components/busy/Busy') return { BusyButton: 'button', BusyOverlay: () => null };
       if (name === '@/components/busy/useActing') return { useActing: () => ({ isActing: () => false, act: (_k, fn) => fn() }) };
