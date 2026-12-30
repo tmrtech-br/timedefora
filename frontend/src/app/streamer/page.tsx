@@ -1,5 +1,6 @@
 'use client';
 
+import { KeyRound } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -18,6 +19,9 @@ type Terms = StreamerTerms;
 
 const failure = (error: unknown) => (error instanceof ApiError ? error.message : 'Não foi possível concluir. Tente de novo.');
 
+/** Máscara XXXX-XXXX-XXXX-XXXX; o servidor ignora hífens e espaços. */
+const inviteMask = (raw: string) => (raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16).match(/.{1,4}/g) ?? []).join('-');
+
 /** O código chegou por e-mail; só ele liga a conta ao cadastro de streamer. */
 function RedeemForm({ onDone }: { onDone: () => void }) {
   const [code, setCode] = useState('');
@@ -34,15 +38,24 @@ function RedeemForm({ onDone }: { onDone: () => void }) {
     } catch (cause) { setError(failure(cause)); }
     finally { setBusy(false); }
   }
-  return <form className="card stack" onSubmit={submit}>
-    <h2>Inserir o código de convite</h2>
-    <p>Digite o código que a equipe Time de Fora enviou para o seu e-mail. Ele vale por 7 dias e só pode ser usado uma vez.</p>
+  return <form className="card stack redeem-card" onSubmit={submit}>
+    <div className="redeem-head">
+      <span className="redeem-icon" aria-hidden><KeyRound size={20} /></span>
+      <div>
+        <h2>Inserir o código de convite</h2>
+        <p>Digite o código que a equipe Time de Fora enviou para o seu e-mail. Ele vale por 7 dias e só pode ser usado uma vez.</p>
+      </div>
+    </div>
     <Field label="Código de convite" required>
-      <input maxLength={40} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="XXXX-XXXX-XXXX-XXXX"
-        value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+      <input maxLength={19} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="XXXX-XXXX-XXXX-XXXX"
+        value={code}
+        // Editando no meio do código não reformata, para o cursor não pular para o fim.
+        onChange={(e) => { const v = e.target.value; setCode(e.target.selectionStart === v.length ? inviteMask(v) : v.toUpperCase()); }}
+        // Colar do e-mail com espaços: sem isto o maxLength cortaria o fim do código.
+        onPaste={(e) => { e.preventDefault(); setCode(inviteMask(e.clipboardData.getData('text'))); }} />
     </Field>
     {error && <Alert inline kind="error">{error}</Alert>}
-    <div className="row"><BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Conferindo…" disabled={busy || !code.trim()}>Vincular minha conta</BusyButton></div>
+    <BusyButton type="submit" className="btn primary block" busy={busy} busyLabel="Conferindo…" disabled={busy || !code.trim()}>Vincular minha conta</BusyButton>
   </form>;
 }
 
@@ -152,7 +165,7 @@ function StreamerAccess() {
   const reload = () => { void state.reload(); };
   if (!data.linked) {
     return (
-      <div className="stack">
+      <div className="stack redeem-shell">
         <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
         <RedeemForm onDone={reload} />
       </div>
@@ -162,19 +175,23 @@ function StreamerAccess() {
   if (data.status === 'archived') {
     return (
       <div className="stack">
-        <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e acompanhamento do histórico." />
-        <Alert inline kind="warn">A parceria do cadastro {data.name} foi encerrada. Se você recebeu um código novo, digite abaixo.</Alert>
-        <RedeemForm onDone={reload} />
-        <UpcomingTerms terms={data.upcoming_terms} />
+        <div className="stack redeem-shell">
+          <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e acompanhamento do histórico." />
+          <Alert inline kind="warn">A parceria do cadastro {data.name} foi encerrada. Se você recebeu um código novo, digite abaixo.</Alert>
+          <RedeemForm onDone={reload} />
+        </div>
         {!data.terms.accepted_at
-          ? <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
-          : <StreamerPortal access={data} onReloadAccess={reload} />}
+          ? <div className="stack streamer-terms">
+              <UpcomingTerms terms={data.upcoming_terms} />
+              <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
+            </div>
+          : <><UpcomingTerms terms={data.upcoming_terms} /><StreamerPortal access={data} onReloadAccess={reload} /></>}
       </div>
     );
   }
   if (!data.terms.accepted_at) {
     return (
-      <div className="stack">
+      <div className="stack streamer-terms">
         <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
         <UpcomingTerms terms={data.upcoming_terms} />
         <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
