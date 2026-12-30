@@ -55,8 +55,9 @@ function mountDropdown() {
 
 test('Card 602 (1): barra superior a 390 px centraliza a foto/inicial do perfil em alvo quadrado de 44 px', () => {
   const designCss = read('app/design.css');
-  const blockMatch = designCss.match(/@media\s*\(max-width:\s*430px\)\s*\{([\s\S]*?)\n\}/);
-  assert.ok(blockMatch, 'bloco @media (max-width: 430px) deve existir em design.css para cobrir 390 px em qualquer aparelho');
+  // Card 605 estendeu o bloco compacto de 430 px para 480 px (mantendo cobertura integral de 390 px).
+  const blockMatch = designCss.match(/@media\s*\(max-width:\s*480px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(blockMatch, 'bloco @media (max-width: 480px) deve existir em design.css para cobrir 390 px e 440 px em qualquer aparelho');
   const block = blockMatch[1];
 
   assert.match(block, /\.topbar\s+\.account\s+\.user-chip\s*\{[^}]*min-width:\s*44px/);

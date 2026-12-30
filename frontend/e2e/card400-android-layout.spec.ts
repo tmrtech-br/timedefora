@@ -64,18 +64,23 @@ for (const vp of [{ width: 360, height: 800 }, { width: 393, height: 851 }, { wi
 
 test('card 400: cabeçalho logado com nome comprido não passa da tela e tem alvos de 44 px', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'ajustes exclusivos de Android/Chrome');
-  for (const width of [360, 375, 393, 412]) {
+  for (const width of [360, 375, 393, 412, 440, 480]) {
     await page.setViewportSize({ width, height: 851 });
     await mock(page, 'time_up');
     await page.goto('/jogos');
     await expect(page.getByRole('button', { name: 'Abrir menu' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await expect(page.locator('header.topbar .user-chip > span:not(.avatar)')).toBeHidden();
     for (const loc of [page.getByRole('button', { name: 'Abrir menu' }), page.getByRole('link', { name: 'Favoritos' }), page.getByRole('link', { name: /^Notificações/ }), page.getByRole('link', { name: /^Perfil de/ })]) {
       const b = (await loc.boundingBox())!;
       expect(b.width).toBeGreaterThanOrEqual(44);
       expect(b.height).toBeGreaterThanOrEqual(44);
       expect(b.x + b.width).toBeLessThanOrEqual(width);
     }
+    const chip = (await page.locator('header.topbar .user-chip').boundingBox())!;
+    const avatar = (await page.locator('header.topbar .user-chip .avatar').boundingBox())!;
+    expect(Math.abs((avatar.x + avatar.width / 2) - (chip.x + chip.width / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs((avatar.y + avatar.height / 2) - (chip.y + chip.height / 2))).toBeLessThanOrEqual(1);
   }
 });
 
@@ -91,8 +96,8 @@ test('card 400: iPhone não recebe os ajustes exclusivos de Android e mantém av
   if (await page.evaluate(() => CSS.supports('-webkit-touch-callout', 'none'))) {
     expect((await page.locator('.footer-legal a').first().boundingBox())!.height).toBeLessThan(44);
   }
-  // Card 602: em 375 e 390 px não há largura para o nome ao lado dos alvos de 44 px; o nome fica oculto (mantido no aria-label) e o avatar centralizado em 44x44 sem estouro.
-  for (const width of [375, 390]) {
+  // Cards 602/605: em 375–480 px (inclui iPhone Pro Max 440 px) o nome fica oculto (mantido no aria-label) e o avatar centralizado em 44x44 sem estouro.
+  for (const width of [375, 390, 440, 480]) {
     await page.setViewportSize({ width, height: 844 });
     await expect(page.locator('.user-chip > span:not(.avatar)')).toBeHidden();
     const chip = (await page.locator('header.topbar .user-chip').boundingBox())!;
@@ -104,6 +109,16 @@ test('card 400: iPhone não recebe os ajustes exclusivos de Android e mantém av
     expect(Math.abs((avatar.y + avatar.height / 2) - (chip.y + chip.height / 2))).toBeLessThanOrEqual(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   }
+  // Logo acima de 480 px o nome reaparece legível (truncado com reticências) e o avatar segue centralizado verticalmente.
+  await page.setViewportSize({ width: 481, height: 844 });
+  await expect(page.locator('header.topbar .user-chip > span:not(.avatar)')).toBeVisible();
+  const nameBox = (await page.locator('header.topbar .user-chip > span:not(.avatar)').boundingBox())!;
+  const chip481 = (await page.locator('header.topbar .user-chip').boundingBox())!;
+  const avatar481 = (await page.locator('header.topbar .user-chip .avatar').boundingBox())!;
+  expect(nameBox.width).toBeGreaterThanOrEqual(40);
+  expect(chip481.x + chip481.width).toBeLessThanOrEqual(481);
+  expect(Math.abs((avatar481.y + avatar481.height / 2) - (chip481.y + chip481.height / 2))).toBeLessThanOrEqual(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await ctx.close();
 });
 
