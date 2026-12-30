@@ -97,7 +97,11 @@ def _notify(conn, doc: dict, user_id, change: str = '') -> None:
     conn.execute('''insert into streamer_terms_notices(policy_id, user_id, notified_at) values (%s,%s,%s)
                     on conflict (policy_id, user_id) do nothing''',
                  (doc['id'], user_id, timeutil.now()))
-    notifications.notify(conn, str(user_id), EVENT, {'aviso': _message(doc, change)},
+    scheduled = doc['scheduled_for']
+    variables = {'aviso': _message(doc, change), 'versao': doc['version'], 'mudanca': change,
+                 'data_vigencia': timeutil.fmt(scheduled or doc['published_at'])}
+    notifications.notify(conn, str(user_id), EVENT, variables,
+                         template=f"{EVENT}_{'scheduled' if scheduled else 'now'}",
                          dedupe=f"{EVENT}:{doc['id']}:{doc['announced_at'].isoformat()}:{bool(doc['scheduled_for'])}:{user_id}", link='/streamer')
 
 

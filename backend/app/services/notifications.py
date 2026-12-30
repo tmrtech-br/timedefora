@@ -92,10 +92,10 @@ def _email_layout(heading: str, content_html: str, *, title: str | None = None) 
     )
 
 
-def _email_button(href: str, label: str) -> str:
+def _email_button(href: str, label: str, *, margin: str = '0 0 20px') -> str:
     safe_label = html.escape(label)
     return (
-        '<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 20px">'
+        f'<table role="presentation" cellspacing="0" cellpadding="0" style="margin:{margin}">'
         '<tr><td bgcolor="#6525ad" style="border-radius:10px;background-color:#6525ad;'
         'background-image:linear-gradient(#6525ad,#6525ad)">'
         f'<a href="{href}" style="display:inline-block;padding:14px 22px;border:1px solid #6525ad;'
@@ -122,6 +122,27 @@ def _email_code_box(placeholder: str = '{codigo}') -> str:
         "color:#45147e;font-family:Consolas,'Courier New',monospace;font-size:32px;"
         f'font-weight:bold;letter-spacing:0.22em;white-space:nowrap">{placeholder}</td></tr></table>'
     )
+
+
+def _notice_email(subject: str, blocks: list[tuple[str, str]], href: str, label: str) -> tuple[str, str]:
+    """Aviso no layout padrão: saudação, parágrafos curtos, destaque e botão. Devolve (texto, HTML).
+
+    Blocos: `p` (parágrafo), `callout` (destaque; aceita <strong> e <br>) e `code` (caixa do código).
+    """
+    text, content = ['Olá, {nome_usuario}!'], [
+        '<p style="margin:0 0 12px;font-size:17px;line-height:1.5"><strong>Olá, {nome_usuario}!</strong></p>']
+    for kind, value in blocks:
+        text.append(value.replace('<br>', '\n').replace('<strong>', '').replace('</strong>', ''))
+        if kind == 'callout':
+            content.append(_email_callout(value))
+        elif kind == 'code':
+            content.append(_email_code_box(value))
+        else:
+            content.append(f'<p style="margin:0 0 16px">{value}</p>')
+    text += [f'{label}: {href}', 'Equipe Time de Fora']
+    # O botão é o último elemento: sem margem, para não sobrar espaço antes do rodapé.
+    content.append(_email_button(href, label, margin='0'))
+    return '\n\n'.join(text), _email_layout(subject, ''.join(content))
 
 
 def _template(conn, code: str, channel: str) -> dict | None:
@@ -228,33 +249,69 @@ def _template(conn, code: str, channel: str) -> dict | None:
                     '<p style="margin:0 0 20px">{resumo}.</p>' + _email_button('{link}', 'Abrir a fila'))}
     # Templates em código para disponibilizar a proteção sem migration/seed em produção.
     # Usam a mesma fila, renderização com escape e identidade dos e-mails transacionais.
+    terms_subject = 'Termos do Streamer: nova versão'
+    terms_in_app = 'Olá, {nome_usuario}! {aviso} Veja em {site}/streamer.'
+    terms_button = ('{site}/streamer', 'Abrir os termos')
+    account_button = ('{site}/perfil', 'Revisar minha conta')
+    # código: (assunto, texto do aviso no site, blocos do e-mail, botão)
     payout_templates = {
         'payout_delay_changed': (
             'Prazo dos repasses atualizado',
-            'Olá, {nome_usuario}! {aviso} Confira seus repasses em {link}.'),
+            'Olá, {nome_usuario}! {aviso} Confira seus repasses em {link}.',
+            [('callout', '{aviso}'), ('p', 'Confira os detalhes na sua conta.')],
+            ('{link}', 'Ver detalhes')),
         'streamer_access': (
             'Parceria de streamer: acesso da conta',
-            'Olá, {nome_usuario}! {aviso} Se isso não era esperado, fale com o suporte.'),
+            'Olá, {nome_usuario}! {aviso} Se isso não era esperado, fale com o suporte.',
+            [('p', '{aviso}'), ('p', 'Se isso não era esperado, fale com o suporte.')],
+            ('{link}', 'Abrir minha conta')),
         'streamer_retention': (
             'Comissão de streamer: atenção ao seu cadastro',
-            'Olá, {nome_usuario}! {aviso} Veja a situação em {site}/streamer.'),
-        'streamer_terms': (
-            'Termos do Streamer: nova versão',
-            'Olá, {nome_usuario}! {aviso} Veja em {site}/streamer.'),
+            'Olá, {nome_usuario}! {aviso} Veja a situação em {site}/streamer.',
+            [('callout', '{aviso}')],
+            ('{site}/streamer', 'Ver meu cadastro')),
+        # `streamer_terms` atende as entregas enfileiradas antes do card 615, que só têm {aviso}.
+        'streamer_terms': (terms_subject, terms_in_app, [('p', '{aviso}')], terms_button),
+        'streamer_terms_scheduled': (
+            terms_subject, terms_in_app,
+            [('p', 'Há uma nova versão dos Termos do Streamer (versão {versao}).{mudanca}'),
+             ('callout', '<strong>Passa a valer em {data_vigencia}.</strong><br>'
+                         'Até lá continua valendo a versão atual.'),
+             ('p', 'A partir dessa data será preciso ler e aceitar a nova versão na página do streamer.')],
+            terms_button),
+        'streamer_terms_now': (
+            terms_subject, terms_in_app,
+            [('p', 'Os Termos do Streamer mudaram (versão {versao}).{mudanca}'),
+             ('callout', '<strong>Já estão valendo desde {data_vigencia}.</strong>'),
+             ('p', 'Leia e aceite a nova versão na página do streamer.')],
+            terms_button),
         'payout_destination_confirmation': (
             'Confirme a alteração do destino de repasse',
             'Olá, {nome_usuario}! Seu código para alterar o destino de repasse é {codigo}. '
             'Expira em {validade} e só pode ser usado uma vez. Não compartilhe este código. '
-            'Se não foi você, ignore este e-mail e revise as sessões no seu perfil.'),
+            'Se não foi você, ignore este e-mail e revise as sessões no seu perfil.',
+            [('p', 'Use o código abaixo para alterar o destino de repasse:'), ('code', '{codigo}'),
+             ('p', 'Expira em <strong>{validade}</strong> e só pode ser usado uma vez.'),
+             ('callout', '<strong>Não compartilhe este código.</strong><br>'
+                         'Se não foi você, ignore este e-mail e revise as sessões no seu perfil.')],
+            account_button),
         'payout_destination_changed': (
             'Alerta de segurança: destino de repasse alterado',
             'Olá, {nome_usuario}! O destino de repasse foi alterado em {quando}. '
             'Tipo: {tipo}. Destino: {destino}. '
-            'Se não foi você, revise as sessões no seu perfil e entre em contato com o suporte imediatamente.'),
+            'Se não foi você, revise as sessões no seu perfil e entre em contato com o suporte imediatamente.',
+            [('p', 'O destino de repasse foi alterado.'),
+             ('callout', '<strong>Alterado em {quando}</strong><br>Tipo: {tipo}<br>Destino: {destino}'),
+             ('p', 'Se não foi você, revise as sessões no seu perfil e entre em contato com o suporte '
+                   'imediatamente.')],
+            account_button),
         'owner_settlement_rejected': (
             'Atualização sobre apuração de repasse',
             'A apuração da reserva {codigo} foi encerrada sem repasse após revisão da equipe. '
-            'Em caso de dúvida, fale com o suporte.'),
+            'Em caso de dúvida, fale com o suporte.',
+            [('p', 'A apuração da reserva <strong>{codigo}</strong> foi encerrada sem repasse após revisão '
+                   'da equipe.'), ('p', 'Em caso de dúvida, fale com o suporte.')],
+            account_button),
     }
     if code == 'wrong_game_ended' and channel in ('email', 'in_app'):
         body = ('O console não estava com {jogo}, o jogo da sua reserva {codigo}, e não conseguimos corrigir. '
@@ -280,19 +337,11 @@ def _template(conn, code: str, channel: str) -> dict | None:
                 'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
                              '</p><p><a href="{link}">Ver meu cadastro</a></p><p>Equipe Time de Fora</p></body></html>'}
     if code in payout_templates and channel in ('email', 'in_app'):
-        subject, body = payout_templates[code]
-        return {'subject': subject, 'body_text': body, 'body_html': (
-            '<!doctype html><html lang="pt-BR"><body style="margin:0;background:#f1edf9;'
-            'color:#23163c;font-family:Arial,Helvetica,sans-serif">'
-            '<table role="presentation" width="100%" cellpadding="24"><tr><td align="center">'
-            '<table role="presentation" width="100%" style="max-width:560px;background:#fff;'
-            'border:1px solid #dfd5f1;border-radius:20px"><tr><td style="padding:26px;'
-            'background:#22123d;color:#fff;border-radius:19px 19px 0 0">'
-            '<p style="color:#e7c7ff;font-weight:bold">TIME DE FORA</p><h1>' + subject + '</h1>'
-            '</td></tr><tr><td style="padding:24px 26px;line-height:1.6">' + body +
-            '<p><a href="{site}/perfil" style="color:#6525ad">Revisar minha conta</a></p>'
-            '</td></tr><tr><td style="padding:16px 26px;color:#58436e">'
-            'Mensagem automática da equipe Time de Fora.</td></tr></table></td></tr></table></body></html>')}
+        subject, in_app_body, blocks, button = payout_templates[code]
+        if channel == 'in_app':
+            return {'subject': subject, 'body_text': in_app_body, 'body_html': ''}
+        body_text, body_html = _notice_email(subject, blocks, *button)
+        return {'subject': subject, 'body_text': body_text, 'body_html': body_html}
     return conn.execute('select * from notification_templates where code=%s and channel=%s and active',
                         (code, channel)).fetchone()
 
