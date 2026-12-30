@@ -79,7 +79,7 @@ def test_codigo_vincula_uma_vez_e_so_o_hash_fica_no_banco(admin):
     assert secret not in stored and secret not in logs and code not in logs
     user = make_user('fulana_pessoa')                   # e-mail diferente do cadastro: o código é o que vale
     api = login(user)
-    assert api.get('/streamer/access').json() == {'linked': False}
+    assert api.get('/streamer/access').json() == {'linked': False, 'same_as_owner_pix': None}
     assert api.post('/streamer/redeem', json={'code': code.lower().replace('-', ' ')}).status_code == 200
     row = _row(streamer)
     assert (row['user_id'], row['linked_via']) == (user['id'], 'invite') and row['linked_at']
@@ -166,7 +166,7 @@ def test_trocar_email_desfaz_vinculo_e_convite_com_aviso(admin):
     r = admin.patch(f"/admin/streamers/{streamer['id']}", json={'email': 'outro@canal.com'})
     assert r.status_code == 200, r.text
     assert _row(streamer)['user_id'] is None
-    assert api.get('/streamer/access').json() == {'linked': False}
+    assert api.get('/streamer/access').json() == {'linked': False, 'same_as_owner_pix': None}
     pending = _streamer(admin, 'Pendente', 'pendente@canal.com')
     code = _invite(admin, pending)
     admin.patch(f"/admin/streamers/{pending['id']}", json={'email': 'pendente2@canal.com'})
