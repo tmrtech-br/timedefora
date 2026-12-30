@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
 import { ApiError, del, patch, post } from '@/lib/api';
@@ -35,7 +35,7 @@ const ARTS: [string, string][] = [
 type Streamer = {
   id: string; name: string; platforms: string[]; commission_bps: number; status: 'active' | 'paused' | 'archived';
   pix_key_type: string | null; pix_updated_at: string | null; destination_masked: string | null; contact: string; channel_url: string; notes: string;
-  started_on: string | null; email: string | null; owner_user_id: string | null; email_sent: boolean; email_sent_at: string | null;
+  started_on: string | null; email: string | null; user_id?: string | null; owner_user_id: string | null; email_sent: boolean; email_sent_at: string | null;
   has_active_coupon: boolean; coupon_code: string | null; coupon_state: string | null; coupons_used: number; coupons_available: number | null;
   receivable_cents: number; available_cents: number; pending_cents: number; blocked_cents: number; held_cents: number; paid_cents: number;
   test_available_cents?: number; test_pending_cents?: number; test_held_cents?: number; test_paid_cents?: number;
@@ -52,21 +52,28 @@ type Detail = Streamer & {
 };
 type Expired = { can_restore: boolean; total_cents: number; test_total_cents: number; items: { id: string; streamer_name: string; reservation_code: string; amount_cents: number; expired_at: string; is_test: boolean }[] };
 type Held = { id: string; streamer_id: string; streamer_name: string; reservation_code: string; game: string; amount_cents: number; hold_reason: string | null; version: number };
-type Account = { id: string; username: string; email: string; has_console?: boolean };
+type Account = { id: string; username: string; email: string };
 type OwnerConsole = { id: string; owner_user_id?: string | null; owner_active?: boolean };
 
-export function accountHasConsole(
-  ownerUserId: string,
+/** Conta que recebe `owner_authorized`: a vinculada (`user_id`), se o e-mail não mudou; senão a do e-mail informado. */
+export function resolveStreamerTargetUserId(
+  editing: Pick<Streamer, 'user_id' | 'email'> | null,
+  emailInput: string,
   accounts: Account[] | null | undefined,
+): string | null {
+  const typedEmail = emailInput.trim().toLowerCase();
+  const savedEmail = (editing?.email ?? '').trim().toLowerCase();
+  if (editing?.user_id && typedEmail === savedEmail) return editing.user_id;
+  if (!typedEmail || !Array.isArray(accounts)) return null;
+  return accounts.find((a) => (a.email ?? '').trim().toLowerCase() === typedEmail)?.id ?? null;
+}
+
+export function accountHasActiveConsole(
+  userId: string | null | undefined,
   consoles: OwnerConsole[] | null | undefined,
 ): boolean {
-  if (!ownerUserId) return false;
-  const account = Array.isArray(accounts) ? accounts.find((a) => a.id === ownerUserId) : undefined;
-  if (typeof account?.has_console === 'boolean') return account.has_console;
-  if (Array.isArray(consoles)) {
-    return consoles.some((c) => c.owner_user_id === ownerUserId && c.owner_active !== false);
-  }
-  return false;
+  if (!userId || !Array.isArray(consoles)) return false;
+  return consoles.some((c) => c.owner_user_id === userId && c.owner_active !== false);
 }
 
 const accessLabel = (s: Streamer): [string, string] => s.access === 'linked' ? [`Vinculado a @${s.linked_username}`, 'green']
@@ -114,10 +121,12 @@ function payload(f: Form, editing: Streamer | null, keepPix: boolean, alreadyOwn
 export function StreamerForm({ editing, accounts, hasAccess, onSaved, onClose }: {
   hasAccess: boolean; editing: Streamer | null; accounts: Account[] | null; onSaved: (row: Streamer, withCoupon: boolean) => void; onClose: () => void }) {
   const [f, setF] = useState<Form>(editing ? formOf(editing) : EMPTY);
+  const authNoteId = useId();
   const consoles = useApi<OwnerConsole[]>('/admin/consoles');
   const { run, msg, busy } = useAction();
   const set = (changes: Partial<Form>) => setF((current) => ({ ...current, ...changes }));
-  const alreadyOwner = accountHasConsole(f.owner_user_id, accounts, consoles.data);
+  const targetUserId = resolveStreamerTargetUserId(editing, f.email, accounts);
+  const alreadyOwner = accountHasActiveConsole(targetUserId, consoles.data);
   const saved = editing?.pix_key_type ? editing.destination_masked : null;      // só a máscara vem para a tela
   const [changePix, setChangePix] = useState(false);
   const keepPix = Boolean(saved) && !changePix;
@@ -138,7 +147,7 @@ export function StreamerForm({ editing, accounts, hasAccess, onSaved, onClose }:
     } finally { setSendingForm(''); }
   });
   return <Modal title={editing ? `Editar ${editing.name}` : 'Cadastrar streamer'} onClose={onClose}>
-    <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(false); }}>
+    <form className="stack streamer-form" onSubmit={(e) => { e.preventDefault(); void save(false); }}>
       {msg}
       <div className="grid3">
         <Field label="Nome" required><input maxLength={60} value={f.name} onChange={(e) => set({ name: e.target.value })} /></Field>
@@ -149,7 +158,7 @@ export function StreamerForm({ editing, accounts, hasAccess, onSaved, onClose }:
       <div className="grid3">
         <Field label="Tipo da chave Pix"><select value={f.pix_type} disabled={keepPix} onChange={(e) => set({ pix_type: e.target.value as PixType | '', pix_key: '' })}>
           <option value="">Selecione</option>{Object.entries(PIX_TYPES).map(([v, t]) => <option key={v} value={v}>{t.label}</option>)}</select></Field>
-        <div>
+        <div className="streamer-pix-col">
           <Field label="Chave Pix" hint={keepPix ? 'Cadastrada; é mantida ao salvar' : 'Obrigatória para o repasse'} error={pixProblem && f.pix_key.length >= (pix?.placeholder.length ?? 0) ? pixProblem : undefined}>
             <input maxLength={140} autoComplete="off" readOnly={keepPix} inputMode={pix?.mode} placeholder={pix?.placeholder} value={keepPix ? saved ?? '' : f.pix_key}
               onChange={(e) => set({ pix_key: f.pix_type ? maskPix(f.pix_type, e.target.value) : e.target.value })} /></Field>
@@ -173,20 +182,20 @@ export function StreamerForm({ editing, accounts, hasAccess, onSaved, onClose }:
           </select>
         </Field>
       </div>
-      {hasAccess && <div className="stack" style={{ gap: 6 }}>
+      {hasAccess && <div className="streamer-auth">
         <Switch
           label={alreadyOwner
-            ? <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>Autorizar a cadastrar consoles <span className="pill green">já é proprietário</span></span>
+            ? <span className="streamer-auth-label">Autorizar a cadastrar consoles <span className="pill green">já é proprietário</span></span>
             : 'Autorizar a cadastrar consoles'}
           checked={alreadyOwner ? true : f.owner_authorized}
           disabled={alreadyOwner}
+          describedBy={alreadyOwner ? authNoteId : undefined}
           onChange={(owner_authorized) => { if (!alreadyOwner) set({ owner_authorized }); }}
-          title={alreadyOwner ? 'Esta conta já possui console cadastrado (já é proprietário).' : undefined}
           help={alreadyOwner
-            ? 'A conta escolhida já tem console cadastrado, portanto já é proprietário. Este interruptor só concede permissão para contas novas cadastrarem consoles.'
+            ? 'Este interruptor só concede permissão para contas que ainda não são proprietárias de console.'
             : 'Autoriza o cadastro de console. O perfil de proprietário só vale depois que a pessoa aceitar os termos de proprietário.'}
         />
-        {alreadyOwner && <p className="small muted" style={{ margin: 0 }}>Esta conta já tem console cadastrado (já é proprietário).</p>}
+        {alreadyOwner && <p id={authNoteId} className="small muted streamer-auth-note">Esta conta já tem console cadastrado (já é proprietário).</p>}
       </div>}
       {(editing?.access === 'linked' || editing?.access === 'invited') && f.email.trim().toLowerCase() !== (editing.email ?? '') &&
         <Alert inline kind="warn">Trocar o e-mail desfaz o vínculo e o convite: a pessoa precisará de um novo código.</Alert>}
@@ -293,12 +302,14 @@ export function PayoutModal({ streamer, onPaid, onDestinationChanged, onClose }:
   </div></Modal>;
 }
 
-function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string; version: number; onChanged: () => void; onCoupon: (s: Detail) => void; onClose: () => void }) {
+export function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string; version: number; onChanged: () => void; onCoupon: (s: Detail) => void; onClose: () => void }) {
   // `version` muda quando algo foi criado por cima desta janela: busca de novo.
   const detail = useApi<Detail>(`/admin/streamers/${id}?v=${version}`);
+  const consoles = useApi<OwnerConsole[]>('/admin/consoles');
   const [paying, setPaying] = useState(false);
   const [checkingConsole, setCheckingConsole] = useState(false);
   const s = detail.data;
+  const detailAlreadyOwner = accountHasActiveConsole(s?.user_id, consoles.data);
   return <Modal title={s ? s.name : 'Streamer'} onClose={onClose}><div className="stack streamer-detail">
     {detail.error && <Alert inline kind="error">{detail.error.message}</Alert>}
     {!s && !detail.error && <div className="skeleton" role="status" aria-label="Carregando" style={{ height: 160 }} />}
@@ -317,7 +328,7 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
           <> · <span title={s.pix_updated_at ? dateTime(s.pix_updated_at) : undefined}>{pixChangedLabel(s.pix_updated_at)}</span></>
         )}
       </p>
-      {s.access && <p className="small">Acesso: <b>{accessLabel(s)[0]}</b>{s.invite_expires_at ? ` · código vale até ${dateTime(s.invite_expires_at)}` : ''}{s.owner_authorized ? ' · autorizado a cadastrar consoles' : ''}</p>}
+      {s.access && <p className="small">Acesso: <b>{accessLabel(s)[0]}</b>{s.invite_expires_at ? ` · código vale até ${dateTime(s.invite_expires_at)}` : ''}{detailAlreadyOwner ? ' · já é proprietário' : s.owner_authorized ? ' · autorizado a cadastrar consoles' : ''}</p>}
       {s.payout_blocked && <Alert inline kind="warn">Vínculo desfeito: o repasse por Pix está bloqueado até um novo vínculo ou até a chave ser cadastrada de novo.</Alert>}
       <p className="small">E-mail: {s.email ?? 'não cadastrado'} · {s.email_sent_at ? `enviado em ${dateTime(s.email_sent_at)}${s.email_sent_by_username ? ` por ${s.email_sent_by_username}` : ''}` : 'boas-vindas ainda não enviadas'}</p>
       <div className="row">
