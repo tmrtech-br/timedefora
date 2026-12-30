@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from app.config import settings
 from app.core import security
 from app.core.db import one, tx
-from app.services import streamer_dashboard, stripe_accounts
+from app.services import streamer_dashboard, stripe_accounts, stripe_splits
 from conftest import admin_api, at, login, make_user
 from test_card499_streamers import _buy, _coupon, _play
 from test_card597_streamer_s1 import _accept, _linked
@@ -176,6 +176,25 @@ def test_stripe_aguarda_sete_dias_e_respeita_retencao(world, freeze, monkeypatch
     assert api.get('/streamer/summary').json()['totais']['teste']['retido_centavos'] == 300
 
 
+def test_aguarda_24h_na_divisao_real_nao_e_retencao(world, freeze, monkeypatch):
+    admin, _ = admin_api('s2_admin_espera_24')
+    streamer, user, api = _linked(admin, 's2_espera_24')
+    assert _accept(api).status_code == 200
+    assert _coupon(admin, streamer, code='S2ESPERA24').status_code == 201
+    player, rid, _ = _buy(world, freeze, coupon='S2ESPERA24', username='s2_espera_player')
+    _play(freeze, player, rid)
+    monkeypatch.setattr(stripe_accounts, 'enabled_for', lambda conn, uid: str(uid) == str(user['id']))
+    with tx() as conn:
+        payment = one(conn, "update payments set provider='stripe',provider_environment='test' where reservation_id=%s returning id", (rid,))
+        split = stripe_splits._record(conn, stripe_splits._payment(conn, payment['id']))
+    assert split['hold_reason'] == 'aguarda_24h'
+    totals = api.get('/streamer/summary').json()['totais']['teste']
+    assert totals['aguardando_24_horas_centavos'] == 300 and totals['retido_centavos'] == 0
+    freeze(at(3, 9))  # divisão ainda não regravada; passa a aguardar os sete dias
+    totals = api.get('/streamer/summary').json()['totais']['teste']
+    assert totals['aguardando_7_dias_centavos'] == 300 and totals['retido_centavos'] == 0
+
+
 def test_origens_real_e_teste_nao_sao_somadas(world, freeze, monkeypatch):
     admin, _ = admin_api('s2_admin_origens')
     streamer, _, api = _linked(admin, 's2_origens')
@@ -229,15 +248,24 @@ def test_divida_abatida_uma_vez_e_reversao_visivel(world, freeze, monkeypatch):
         recovery = one(conn, '''insert into stripe_recoveries(payment_id,transfer_id,recipient_user_id,owner_cents,
             streamer_cents,status) values (%s,%s,%s,0,300,'debt') returning id''', (payments[0]['id'], transfer['id'], user['id']))
     freeze(at(11, 9))
-    before = api.get('/streamer/summary').json()['totais']['teste']
+    body = api.get('/streamer/summary').json()
+    before = body['totais']['teste']
     assert before['divida_centavos'] == 300 and before['disponivel_centavos'] == 300
+    assert before['disponivel_bruto'] == 300 and before['divida_em_aberto'] == 300
+    assert body['abatimento_proximo_lote'] is True and body['aviso_abatimento']
+    assert body['divida_compartilhada'] is False
+    with tx() as conn:
+        dual = streamer_dashboard.summary(conn, str(user['id']), streamer['id'], None, None, True)
+    assert dual['divida_compartilhada'] is True and 'compartilhada' in dual['aviso_abatimento']
     with tx() as conn:
         offset = one(conn, '''insert into stripe_transfers(payment_id,recipient_user_id,owner_cents,streamer_cents,
              status,offset_cents) values (%s,%s,0,300,'offset',300) returning id''', (payments[1]['id'], user['id']))
         conn.execute('insert into stripe_debt_offsets(recovery_id,transfer_id,cents) values (%s,%s,300)', (recovery['id'], offset['id']))
-    summary = api.get('/streamer/summary').json()['totais']['teste']
+    body = api.get('/streamer/summary').json()
+    summary = body['totais']['teste']
     payouts = api.get('/streamer/payouts').json()['itens']
     assert summary['divida_centavos'] == 0 and summary['enviado_centavos'] == 300
+    assert summary['divida_em_aberto'] == 0 and body['abatimento_proximo_lote'] is False
     assert isinstance(summary['enviado_centavos'], int)
     assert sum(item['enviado_centavos'] for item in payouts) == 300
     with tx() as conn:
