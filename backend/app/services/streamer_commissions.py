@@ -188,8 +188,8 @@ def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
                         details={'reservation_id': str(root_id), 'amount_cents': previous['amount_cents'],
                                  'refunded_cents': facts['refunded']})
         return
-    if previous and previous['status'] == 'rejected':
-        return                                              # rejeição é definitiva
+    if previous and previous['status'] in ('rejected', 'expired'):
+        return     # rejeição é definitiva; expirada só volta por decisão do superadministrador (streamer_retention)
     released = set(previous['released_causes']) if previous else set()
     if previous and previous['session_id'] != session['id']:
         released.discard('session_end_review')          # a revisão valia para a sessão anterior
@@ -201,16 +201,20 @@ def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
     if previous and (previous['status'], previous['amount_cents'], previous['hold_reason'],
                      previous['session_id']) == (status, amount, reason, session['id']):
         return
+    since = timeutil.now() if status == 'eligible' else None
     row = one(conn, '''
         insert into streamer_commissions(streamer_id, reservation_id, session_id, base_cents, share_bps,
-                                         amount_cents, status, hold_reason, released_causes)
-        values (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                                         amount_cents, status, hold_reason, released_causes, eligible_since)
+        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
         on conflict (reservation_id) do update
         set session_id=excluded.session_id, amount_cents=excluded.amount_cents, status=excluded.status,
             hold_reason=excluded.hold_reason, released_causes=excluded.released_causes,
+            eligible_since=case when excluded.status<>'eligible' then null
+                when streamer_commissions.status='eligible' then streamer_commissions.eligible_since
+                else excluded.eligible_since end,
             version=streamer_commissions.version + 1
         returning id''', (link['streamer_id'], root_id, session['id'], reservation['price_cents'], share,
-                          amount, status, reason, sorted(released)))
+                          amount, status, reason, sorted(released), since))
     audit_event(conn, 'streamer.commission_changed', 'streamer_commissions', row['id'],
                 details={'reservation_id': str(root_id), 'from': previous['status'] if previous else None,
                          'to': status, 'amount_cents': amount})
@@ -261,8 +265,10 @@ def decide(conn, commission_id, *, action: str, actor_user_id: str, reason: str,
     else:
         amount, status, hold = row['amount_cents'], 'rejected', row['hold_reason']
     updated = one(conn, '''update streamer_commissions
-        set amount_cents=%s, status=%s, hold_reason=%s, released_causes=%s, version=version+1
-        where id=%s returning *''', (amount, status, hold, sorted(released), row['id']))
+        set amount_cents=%s, status=%s, hold_reason=%s, released_causes=%s, version=version+1,
+            eligible_since=%s
+        where id=%s returning *''', (amount, status, hold, sorted(released),
+                                     timeutil.now() if status == 'eligible' else None, row['id']))
     insert(conn, 'streamer_commission_decisions', {
         'commission_id': row['id'], 'action': action, 'reason': reason, 'actor_user_id': actor_user_id,
         'idempotency_key': key, 'expected_version': expected_version, 'decided_cause': cause,

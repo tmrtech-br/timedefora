@@ -15,9 +15,9 @@ from ..core.db import audit_event, tx
 from ..core.deps import Principal
 from ..core.errors import conflict, unprocessable
 from ..core.permissions import owner_match_visible
-from ..services import streamer_arts, streamer_commissions, streamer_email, streamers
+from ..services import streamer_arts, streamer_commissions, streamer_email, streamer_retention, streamers
 from ..services.email_quota import ADDRESS
-from .admin import ADMIN, router
+from .admin import ADMIN, SUPER, router
 from .common import DeleteIn, Number, jsonable
 from .owner import _pix_key_ok
 
@@ -144,6 +144,18 @@ def create_streamer(body: StreamerIn, p: Principal = Depends(ADMIN)):
             return jsonable(streamers.create(conn, data, pix, p.user_id, include_owner_match=owner_match_visible(p)))
     except psycopg.errors.UniqueViolation:
         raise conflict('name_taken', 'Já existe um streamer com este nome.')
+
+
+@router.get('/streamers/commissions/expired')
+def expired_streamer_commissions(p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return jsonable({**streamer_retention.expired_report(conn), 'can_restore': p.has('superadmin')})
+
+
+@router.post('/streamers/commissions/{commission_id}/restore')
+def restore_streamer_commission(commission_id: uuid.UUID, body: DeleteIn, p: Principal = Depends(SUPER)):
+    with tx(p.user_id) as conn:
+        return jsonable(streamer_retention.restore(conn, commission_id, body.reason))
 
 
 @router.get('/streamers/commissions/review')
