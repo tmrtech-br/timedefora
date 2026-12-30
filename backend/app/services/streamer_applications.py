@@ -16,11 +16,14 @@ import re
 import secrets
 from datetime import datetime, timedelta
 
+from psycopg.types.json import Jsonb
+
 from ..config import settings
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.errors import AppError, conflict, not_found, unprocessable
-from . import email_quota, streamer_email, streamer_link, streamers
+from ..core.permissions import action_key, effective_permissions_sql, is_allowed, menu_key
+from . import email_quota, notifications, streamer_email, streamer_link, streamers
 from .email_provider import send_email
 from .settings_store import get_settings
 
@@ -50,6 +53,11 @@ CONFIRM_ATTEMPTS = len(CONFIRM_BACKOFF) + 1
 CHALLENGE_TTL_SECONDS = 600
 BUSY_PER_HOUR, FLOOD_PER_HOUR = 20, 100
 CHALLENGE_BITS, FLOOD_BITS = 15, 18
+
+# Card 612: avisos da equipe. Nenhum texto leva dado do candidato.
+QUEUE_LINK = '/admin/streamers?aba=candidaturas'
+DIGEST_KEY = '_streamer_digest'
+DIGEST_MARGIN = timedelta(minutes=1)     # confirmação ainda sem commit entra no resumo seguinte, sem se perder
 
 
 # ------------------------------------------------------------------ envio público
@@ -318,6 +326,8 @@ def confirm(token: str) -> None:
             'duplicate_of': previous['id'] if previous else None, 'duplicate_streamer_id': partner,
             'email_confirmed_at': now, 'confirm_expires_at': None})
         _event(conn, row['id'], None, 'E-mail confirmado pelo link')
+        if not duplicate:
+            _notify_bell(conn, row['id'])
         if duplicate:
             _event(conn, row['id'], None, 'Marcada como duplicada automaticamente: mesmo e-mail ou canal de '
                    + ('outra candidatura em aberto' if previous else 'um streamer já cadastrado'))
@@ -325,6 +335,70 @@ def confirm(token: str) -> None:
             _event(conn, previous['id'], None, 'Chegou outra candidatura com o mesmo e-mail ou canal: veja as duplicadas')
         conn.execute("""delete from streamer_applications where status='unconfirmed'
             and email_key=%(email_key)s and channel_key=%(channel_key)s""", keys)
+
+
+# ------------------------------------------------------------------ avisos da equipe (card 612)
+def _team(conn) -> list:
+    """Administradores e superadministradores ativos que conseguem abrir a fila (menu Financeiro e a própria rota)."""
+    rows = all_(conn, f"""select u.id, bool_or(ro.code='superadmin') superadmin,
+            {effective_permissions_sql('u.id')} permissions
+        from users u join role_assignments ra on ra.user_id=u.id and ra.revoked_at is null
+        join roles ro on ro.id=ra.role_id
+        where ro.code in ('admin','superadmin') and u.status='active' and u.deleted_at is null group by u.id""")
+    action = action_key('GET', '/admin/streamers/applications')
+    return [str(r['id']) for r in rows if is_allowed(
+        r['permissions'], 'level:admin', None if r['superadmin'] else menu_key('financeiro'), action)]
+
+
+def _notify_bell(conn, application_id) -> None:
+    """Sino do painel. Falha aqui não desfaz a confirmação de quem se candidatou."""
+    try:
+        with conn.transaction():
+            for user_id in _team(conn):
+                notifications.notify(conn, user_id, 'streamer_application', {},
+                                     dedupe=f'streamer_application:{application_id}:{user_id}', link=QUEUE_LINK,
+                                     email=False)
+    except Exception as error:  # noqa: BLE001
+        log.warning('Falha ao avisar a equipe da candidatura %s (%s)', application_id, type(error).__name__)
+
+
+def send_digest() -> int:
+    """Worker: resumo diário por e-mail, só a contagem. Um por dia a partir da hora configurada, e só com novidade.
+
+    A marca do dia e a fila de e-mails são gravadas na mesma transação: reinício ou dois processos não repetem.
+    """
+    now = timeutil.now()
+    local = now.astimezone(timeutil.TZ)
+    with tx() as conn:
+        settings_now = get_settings(conn)
+        if not settings_now['streamer_applications_enabled'] or local.hour < settings_now['streamer_digest_hour']:
+            return 0
+        today = local.date().isoformat()
+        row = one(conn, 'select value from global_settings where key=%s', (DIGEST_KEY,))
+        previous = row['value'] if row else {}
+        if previous.get('day', '') >= today:
+            return 0
+        team = _team(conn)
+        # Cota apertada: não marca o dia, tenta de novo no próximo ciclo.
+        if email_quota.sent_last_24h(conn) + len(team) > email_quota.ALERT_ABOVE:
+            return 0
+        cut = now - DIGEST_MARGIN
+        if not one(conn, """insert into global_settings(key, value) values (%s, %s)
+                on conflict (key) do update set value=excluded.value
+                where global_settings.value->>'day' < excluded.value->>'day' returning key""",
+                   (DIGEST_KEY, Jsonb({'day': today, 'cut': cut.isoformat()}))):
+            return 0
+        count = one(conn, """select count(*) as n from streamer_applications
+            where status in ('new','review') and email_confirmed_at <= %s
+              and email_confirmed_at > coalesce(%s::timestamptz, '-infinity')""", (cut, previous.get('cut')))['n']
+        if not count:
+            return 0
+        summary = (f'{count} nova candidatura de streamer aguardando análise' if count == 1
+                   else f'{count} novas candidaturas de streamer aguardando análise')
+        for user_id in team:
+            notifications.notify(conn, user_id, 'streamer_applications_digest', {'resumo': summary},
+                                 dedupe=f'streamer_digest:{today}:{user_id}', link=QUEUE_LINK, in_app=False)
+    return count
 
 
 # ------------------------------------------------------------------ equipe

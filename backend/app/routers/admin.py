@@ -3689,7 +3689,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
                      'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
-                     'psapp_link_enabled', 'payout_delay_days', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'streamer_retained_expiry_days', 'streamer_retained_expiry_test', 'streamer_terms_notice_days', 'streamer_pix_mfa_cooldown_hours', 'streamer_applications_enabled', 'streamer_confirmation_daily_limit', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
+                     'psapp_link_enabled', 'payout_delay_days', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'streamer_retained_expiry_days', 'streamer_retained_expiry_test', 'streamer_terms_notice_days', 'streamer_pix_mfa_cooldown_hours', 'streamer_applications_enabled', 'streamer_confirmation_daily_limit', 'streamer_digest_hour', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
                      'spectator_requires_screen_guard', 'checkout_connection_consent_enabled', 'checkout_connection_policy_version'}
 
 
@@ -3946,6 +3946,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         raise unprocessable('invalid_value', 'Informe uma carência entre 1 e 720 horas.')
     if key == 'streamer_confirmation_daily_limit' and (type(body.value) is not int or not 1 <= body.value <= 200):
         raise unprocessable('validation_error', 'Informe um número inteiro de 1 a 200 e-mails por dia.')
+    if key == 'streamer_digest_hour' and (type(body.value) is not int or not 0 <= body.value <= 23):
+        raise unprocessable('validation_error', 'Informe um número inteiro de 0 a 23.')
     if key == 'streamer_applications_enabled' and body.value is True and not client_signed_var.get():
         raise conflict('streamer_not_ready', 'O site não está assinando o IP do visitante. Crie TDF_CLIENT_IP_SECRET '
                                              'com o mesmo valor na API e na Vercel antes de ligar a candidatura.')
