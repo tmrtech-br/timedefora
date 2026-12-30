@@ -281,7 +281,7 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
 
   // Tabelas, alternativa acessível do gráfico (M3), data Pix pura (data_pix), reversão e paginação.
   await page.getByText('Ver em tabela').click();
-  await expect(page.getByRole('cell', { name: '28/12/2026', exact: true })).toBeVisible();
+  await expect(page.locator('details').getByRole('cell', { name: '28/12/2026', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Vendas com cupom' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Meus repasses dos cupons' })).toBeVisible();
   const payoutsSoloRegion = page.getByRole('region', { name: 'Meus repasses dos cupons' });
