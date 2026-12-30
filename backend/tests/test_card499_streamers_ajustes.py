@@ -88,5 +88,5 @@ def test_email_usa_o_layout_dos_demais_e_escapa_o_cadastro():
 def test_repasse_recusa_data_futura_ou_inexistente(admin, paid_on):
     streamer = _streamer(admin)
     r = admin.post(f"/admin/streamers/{streamer['id']}/payouts",
-                   json={'expected_amount_cents': 100, 'paid_on': paid_on, 'idempotency_key': 'data-invalida-1'})
+                   json={'expected_amount_cents': 100, 'expected_pix_updated_at': streamer['pix_updated_at'], 'paid_on': paid_on, 'idempotency_key': 'data-invalida-1'})
     assert (r.status_code, r.json()['code']) == (422, 'validation_error'), r.text

@@ -34,7 +34,7 @@ const ARTS: [string, string][] = [
 
 type Streamer = {
   id: string; name: string; platforms: string[]; commission_bps: number; status: 'active' | 'paused' | 'archived';
-  pix_key_type: string | null; destination_masked: string | null; contact: string; channel_url: string; notes: string;
+  pix_key_type: string | null; pix_updated_at: string | null; destination_masked: string | null; contact: string; channel_url: string; notes: string;
   started_on: string | null; email: string | null; owner_user_id: string | null; email_sent: boolean; email_sent_at: string | null;
   has_active_coupon: boolean; coupon_code: string | null; coupon_state: string | null; coupons_used: number; coupons_available: number | null;
   receivable_cents: number; available_cents: number; pending_cents: number; blocked_cents: number; held_cents: number; paid_cents: number;
@@ -182,7 +182,7 @@ function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: 
   const pay = () => run(async () => {
     need(!dateProblem && paidOn && paidOn <= today, 'Informe a data do Pix, que não pode ser futura.');
     need(!proof.trim() || proof.trim().toLowerCase().startsWith('https://'), 'Informe o link do comprovante com https://.');
-    await post(`/admin/streamers/${streamer.id}/payouts`, { expected_amount_cents: amount, paid_on: paidOn, proof_url: proof.trim() || null, notes: notes.trim(), idempotency_key: key });
+    await post(`/admin/streamers/${streamer.id}/payouts`, { expected_amount_cents: amount, expected_pix_updated_at: streamer.pix_updated_at, paid_on: paidOn, proof_url: proof.trim() || null, notes: notes.trim(), idempotency_key: key });
     onPaid();
   });
   return <Modal compact title={`Repasse Pix para ${streamer.name}`} onClose={onClose}><div className="stack">
@@ -190,7 +190,7 @@ function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: 
     {streamer.test_payout
       ? <Alert inline kind="warn"><b>Repasse de TESTE: não envie Pix.</b> Registre {money(amount)} para ensaiar o fluxo; nenhum dinheiro é movido.</Alert>
       : <p>Faça o Pix de <strong>{money(amount)}</strong> no banco e depois registre aqui.</p>}
-    <p className="small">Chave Pix: <b>{streamer.pix_key}</b></p>
+    <p className="small">Chave Pix: <b>{streamer.pix_key}</b>{streamer.pix_updated_at ? ` · chave alterada em ${dateTime(streamer.pix_updated_at)}` : ' · data de alteração desconhecida'}</p>
     <DateFilter label="Data do Pix" max={today} value={paidOn} onChange={setPaidOn} onProblem={setDateProblem} />
     <Field label="Link do comprovante (opcional)"><input type="url" maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
     <Field label="Observações (opcional)"><textarea rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>

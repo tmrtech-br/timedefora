@@ -13,20 +13,20 @@ from ..core.context import actor_ip_var
 from ..core.db import audit_event, insert, one, tx
 from ..core.deps import Principal, verified_user
 from ..core.errors import AppError, forbidden, unprocessable
-from ..services import notifications, streamer_dashboard, streamer_link, streamers, stripe_readiness
+from ..services import notifications, streamer_dashboard, streamer_link, streamer_retention, streamers
 from .common import jsonable
 
 router = APIRouter(prefix='/streamer', tags=['streamer'])
 
 
-def linked_streamer(p: Principal = Depends(verified_user)) -> tuple[Principal, dict]:
+def _linked_streamer(p: Principal, *, allow_paused: bool = False) -> tuple[Principal, dict]:
     """Somente a própria pessoa vinculada, com aceite da versão vigente."""
     streamer_link._require_personal(p)
     with tx() as conn:
         mine = streamer_link.linked(conn, p.user_id)
         if not mine:
             raise forbidden('Sua conta não está vinculada a um cadastro de streamer.', code='streamer_not_linked')
-        if mine['status'] != 'active' and not one(conn, '''select 1 where
+        if mine['status'] != 'active' and not (allow_paused and mine['status'] == 'paused') and not one(conn, '''select 1 where
             exists (select 1 from coupon_redemptions where streamer_id=%s)
             or exists (select 1 from streamer_commissions where streamer_id=%s)
             or exists (select 1 from streamer_payouts where streamer_id=%s)''', (mine['id'],) * 3):
@@ -39,6 +39,10 @@ def linked_streamer(p: Principal = Depends(verified_user)) -> tuple[Principal, d
             raise forbidden('Aceite os termos atuais do streamer para acessar o portal.',
                             code='streamer_terms_required')
     return p, mine
+
+
+def linked_streamer(p: Principal = Depends(verified_user)) -> tuple[Principal, dict]:
+    return _linked_streamer(p)
 
 
 class RedeemIn(BaseModel):
@@ -120,7 +124,7 @@ def _pix_code_hash(user_id, email, code):
 
 
 def _pix_state(mine):
-    return {'has_pix': bool(mine['destination_enc']), 'pix_masked': mine['destination_masked'],
+    return {'has_pix': streamer_retention.has_pix(mine), 'pix_masked': mine['destination_masked'],
             'pix_key_type': mine['pix_key_type'], 'updated_at': mine['pix_updated_at']}
 
 
@@ -143,7 +147,7 @@ def _pix_locked(conn, p, streamer_id):
 
 def pix_access(p: Principal = Depends(verified_user)):
     try:
-        return linked_streamer(p)
+        return _linked_streamer(p, allow_paused=True)
     except AppError as error:
         if error.code == 'streamer_terms_required':
             raise forbidden('Aceite os termos atuais do streamer.', code='terms_required') from error
@@ -178,7 +182,7 @@ def pix_confirmation(access: tuple[Principal, dict] = Depends(pix_access)):
         _pix_locked(conn, p, mine['id'])
         user = one(conn, 'select password_hash, email from users where id=%s for update', (p.user_id,))
         if not user or user['password_hash']:
-            raise forbidden('Confirme sua senha atual.', code='invalid_password')
+            raise forbidden('Confirme sua senha atual.', code='password_required')
         now = timeutil.now()
         conn.execute('''update password_reset_tokens set invalidated_at=%s where user_id=%s
                         and token_hash like %s and used_at is null and invalidated_at is null''',
@@ -202,9 +206,15 @@ def save_pix(body: StreamerPixIn, access: tuple[Principal, dict] = Depends(pix_a
     key = _pix_key_ok(body.pix_key, body.pix_key_type) if body.pix_key_type in ('cpf', 'cnpj', 'email', 'phone', 'evp') else None
     if not key:
         raise unprocessable('invalid_pix_key', 'Informe uma chave Pix válida para o tipo escolhido.')
-    stripe_token = stripe_readiness.prepare(p.user_id)
     with tx(p.user_id) as conn:
         before = _pix_locked(conn, p, mine['id'])
+        from ..services.settings_store import get_settings
+        factor = one(conn, 'select confirmed_at from mfa_factors where user_id=%s and confirmed_at is not null and disabled_at is null for share', (p.user_id,))
+        hours = get_settings(conn).get('streamer_pix_mfa_cooldown_hours', 24)
+        if type(hours) is not int or not 1 <= hours <= 720:
+            hours = 24
+        if not factor or factor['confirmed_at'] > timeutil.now() - timedelta(hours=hours):
+            raise forbidden('Aguarde o prazo de segurança após ativar o MFA para alterar o Pix.', code='mfa_cooldown')
         user = one(conn, 'select password_hash, email from users where id=%s for update', (p.user_id,))
         if not user:
             raise forbidden()
@@ -218,10 +228,20 @@ def save_pix(body: StreamerPixIn, access: tuple[Principal, dict] = Depends(pix_a
             if not body.confirmation_code or not token:
                 raise forbidden('Confirme o código enviado por e-mail.', code='invalid_confirmation')
             conn.execute('update password_reset_tokens set used_at=%s where id=%s', (timeutil.now(), token['id']))
-        streamers.edit(conn, before['id'], {}, (body.pix_key_type, key), False, include_owner_match=False, stripe_token=stripe_token)
-        current = one(conn, 'select destination_enc, destination_masked, pix_key_type, pix_updated_at from streamers where id=%s', (before['id'],))
-        audit_event(conn, 'streamer.pix_changed', 'streamers', before['id'], details={'pix_key_type': body.pix_key_type})
+        matches_before = streamers.owner_match_reasons(conn, before)
+        streamers.edit(conn, before['id'], {}, (body.pix_key_type, key), False, include_owner_match=False, pix_only_self_service=True)
+        current = one(conn, 'select * from streamers where id=%s', (before['id'],))
+        matches_after = streamers.owner_match_reasons(conn, current)
+        details = {'pix_key_type': body.pix_key_type, 'pix_masked': current['destination_masked'],
+                   'changed_at': current['pix_updated_at'].isoformat()}
+        if matches_before != matches_after:
+            details.update(owner_match_before=matches_before, owner_match_after=matches_after)
+        audit_event(conn, 'streamer.pix_changed', 'streamers', before['id'], details=details)
+        description = f"tipo {body.pix_key_type}, destino {current['destination_masked']}, em {timeutil.fmt(current['pix_updated_at'])}"
+        admin_message = f'chave Pix alterada: {description}.'
+        if matches_before != matches_after:
+            admin_message += f' Coincidências antes: {matches_before}; depois: {matches_after}.'
         streamer_link._tell(conn, p.user_id, before['name'],
-            'Sua chave Pix de streamer foi alterada. Se não reconhece esta alteração, contate o suporte.',
-            'chave Pix alterada pela conta vinculada.')
+            f'Sua chave Pix de streamer foi alterada: {description}. Se não reconhece esta alteração, contate o suporte.',
+            admin_message)
         return jsonable(_pix_state(current))

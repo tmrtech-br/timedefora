@@ -154,7 +154,7 @@ def _streamer_sale(world, freeze):
 
 def _pay_streamer(admin, streamer, amount, key='ensaio-streamer-1'):
     return admin.post(f"/admin/streamers/{streamer['id']}/payouts",
-                      json={'expected_amount_cents': amount, 'idempotency_key': key})
+                      json={'expected_amount_cents': amount, 'expected_pix_updated_at': admin.get(f"/admin/streamers/{streamer['id']}").json()['pix_updated_at'], 'idempotency_key': key})
 
 
 def test_streamer_de_teste_recebe_uma_vez_e_ve_o_recebimento(world, freeze, monkeypatch):

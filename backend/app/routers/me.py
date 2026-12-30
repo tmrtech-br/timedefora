@@ -230,8 +230,8 @@ def revoke_others(p: Principal = Depends(current_user)):
     return {'ok': True}
 
 
-def _require_mfa_eligible(p: Principal):
-    if p.is_staff or 'owner' in p.roles:
+def _require_mfa_eligible(p: Principal, *, allow_existing: bool = False):
+    if p.is_staff or 'owner' in p.roles or (allow_existing and p.mfa_enabled):
         return
     with tx() as conn:
         linked = one(conn, "select 1 from streamers where user_id=%s and status<>'archived'", (p.user_id,))
@@ -254,7 +254,7 @@ def mfa_confirm(body: CodeIn, p: Principal = Depends(current_user)):
 
 @router.post('/mfa/disable')
 def mfa_disable(body: CodeIn, p: Principal = Depends(current_user)):
-    _require_mfa_eligible(p)
+    _require_mfa_eligible(p, allow_existing=True)
     auth.mfa_disable(p.user_id, p.session_id, body.code)
     return {'ok': True}
 

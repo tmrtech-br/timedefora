@@ -1,4 +1,6 @@
 """Card 597 S2b: isolamento e segurança do Pix na API real."""
+from datetime import timedelta
+
 import pyotp
 
 from app.core import timeutil
@@ -20,7 +22,7 @@ def _body(key):
     return {'pix_key_type': 'email', 'pix_key': key, 'current_password': 'SenhaForte123'}
 
 
-def test_pix_two_users_and_owner_streamer(world):
+def test_pix_two_users_and_owner_streamer(world, freeze):
     admin, _ = admin_api('pix_admin_s2b')
     outsider = login(make_user('pix_sem_vinculo'))
     assert outsider.post('/me/mfa/setup').status_code == 403
@@ -41,6 +43,8 @@ def test_pix_two_users_and_owner_streamer(world):
     assert a.put('/streamer/pix', json=_body('novaa@example.test')).json()['code'] == 'mfa_required'
     verified = a.post('/auth/mfa/verify', json={'code': recovery_a})
     assert verified.status_code == 200, verified.text
+    assert a.put('/streamer/pix', json=_body('novaa@example.test')).json()['code'] == 'mfa_cooldown'
+    freeze(timeutil.now() + timedelta(hours=25))
     bad = a.put('/streamer/pix', json=_body('invalido'))
     assert (bad.status_code, bad.json()['code']) == (422, 'invalid_pix_key')
     wrong = a.put('/streamer/pix', json={**_body('novaa@example.test'), 'current_password': 'incorreta'})
@@ -63,3 +67,63 @@ def test_pix_two_users_and_owner_streamer(world):
         assert one(conn, 'select destination_masked from streamers where id=%s', (second['id'],))['destination_masked'] == old_b['pix_masked']
         conn.execute("update streamers set status='archived' where id=%s", (first['id'],))
     assert a.put('/streamer/pix', json=_body('outra@example.test')).status_code == 403
+
+
+def test_code_by_email_is_single_use_and_attempts_limited(world, freeze):
+    import re
+    from test_card597_streamer_s1 import _mail
+    admin, _ = admin_api('pix_codigo_admin')
+    streamer, user, api = _linked(admin, 'pix_codigo')
+    assert _accept(api).status_code == 200
+    _mfa(api)
+    freeze(timeutil.now() + timedelta(hours=25))
+    with tx() as conn:
+        conn.execute('update users set password_hash=null where id=%s', (user['id'],))
+    assert api.post('/streamer/pix/confirmation').status_code == 200
+    code = re.search(r'\b\d{8}\b', _mail(user['email'])).group()
+    payload = {'pix_key_type': 'email', 'pix_key': 'codigo@example.test', 'confirmation_code': code}
+    saved = api.put('/streamer/pix', json=payload)
+    assert saved.status_code == 200, saved.text
+    reused = api.put('/streamer/pix', json=payload)
+    assert (reused.status_code, reused.json()['code']) == (403, 'invalid_confirmation')
+    for _ in range(3):
+        wrong = api.put('/streamer/pix', json={**payload, 'confirmation_code': '00000000'})
+        assert (wrong.status_code, wrong.json()['code']) == (403, 'invalid_confirmation')
+    limited = api.put('/streamer/pix', json=payload)
+    assert (limited.status_code, limited.json()['code']) == (429, 'rate_limited')
+
+
+def test_pix_update_works_when_stripe_required_but_inactive(world, freeze, monkeypatch):
+    from app.services import streamers, stripe_readiness
+    from test_card499_streamers import _coupon
+    admin, _ = admin_api('pix_stripe_admin')
+    streamer, user, api = _linked(admin, 'pix_stripe')
+    assert _accept(api).status_code == 200
+    assert _coupon(admin, streamer, code='PIXSTRIPE').status_code == 201
+    _mfa(api)
+    freeze(timeutil.now() + timedelta(hours=25))
+    monkeypatch.setattr(stripe_readiness, 'required', lambda conn, uid: True)
+    def unavailable(*args, **kwargs):
+        raise AssertionError('A troca Pix não pode exigir Stripe')
+    monkeypatch.setattr(streamers, '_require_receiving', unavailable)
+    result = api.put('/streamer/pix', json=_body('alterado@example.test'))
+    assert result.status_code == 200, result.text
+
+
+def test_pay_rejects_same_mask_after_key_change(world):
+    admin, _ = admin_api('pix_repassa_admin')
+    streamer, user, api = _linked(admin, 'pix_repassa')
+    detail = admin.get(f"/admin/streamers/{streamer['id']}").json()
+    changed = admin.patch(f"/admin/streamers/{streamer['id']}",
+                          json={'pix_key_type': 'email', 'pix_key': 'outra@exemplo.com'})
+    assert changed.status_code == 200, changed.text
+    fresh = admin.get(f"/admin/streamers/{streamer['id']}").json()
+    assert detail['destination_masked'] == fresh['destination_masked']
+    assert detail['pix_updated_at'] != fresh['pix_updated_at']
+    payload = {'expected_amount_cents': 100, 'expected_pix_updated_at': detail['pix_updated_at'],
+               'idempotency_key': 'pix-mudou-0001'}
+    stale = admin.post(f"/admin/streamers/{streamer['id']}/payouts", json=payload)
+    assert (stale.status_code, stale.json()['code']) == (409, 'destination_changed')
+    current = admin.post(f"/admin/streamers/{streamer['id']}/payouts",
+                         json={**payload, 'expected_pix_updated_at': fresh['pix_updated_at']})
+    assert (current.status_code, current.json()['code']) == (409, 'nothing_to_pay')
