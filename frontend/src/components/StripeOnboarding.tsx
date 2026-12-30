@@ -121,10 +121,19 @@ type StripeStepProps = {
   refreshing?: boolean;
   onRefresh?: () => void;
   onBankLoaded?: (bank: StripeBankSummary | null) => void;
+  /** Card 617: layout do portal do streamer (dados ao lado da situação e textos longos recolhidos). */
+  streamer?: boolean;
+};
+
+/** Frase curta do painel de situação (card 617). */
+const STRIPE_STATUS_HINT: Record<'pending' | 'restricted' | 'active', string> = {
+  pending: 'Falta concluir o cadastro no Stripe de teste.',
+  restricted: 'O Stripe ainda pede informações ou está conferindo.',
+  active: 'Cadastro concluído no Stripe de teste.',
 };
 
 /** Passo 2 (ou passo único para streamer): cadastro adicional no Stripe de teste com código 8 dígitos estilo MFA. */
-export function StripeOnboardingStep({ status, stepNumber, onReload, renew = false, open, onToggle, onAttention, verification = null, refreshing = false, onRefresh, onBankLoaded }: StripeStepProps) {
+export function StripeOnboardingStep({ status, stepNumber, onReload, renew = false, open, onToggle, onAttention, verification = null, refreshing = false, onRefresh, onBankLoaded, streamer = false }: StripeStepProps) {
   const [asking, setAsking] = useState(false);
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState('');
@@ -284,71 +293,50 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
   // Enquanto confere, o selo anterior fica neutro e nenhuma ação de cadastro aparece.
   const checking = verification === 'checking';
   const done = !checking && status === 'active';
+  const pill = checking ? { tone: '', label: 'Confirmando', busy: true } : STRIPE_PILL[status];
 
-  return (
-    <AccordionCard id="stripe" mark={done ? <Check size={16} /> : stepNumber} done={done} title="Conta Stripe de teste"
-      pill={checking ? { tone: '', label: 'Confirmando', busy: true } : STRIPE_PILL[status]}
-      open={open} onToggle={onToggle}
-      overlay={confirming && (
-        <ModalShell
-          title="Abrir o cadastro no Stripe"
-          compact
-          allowEscape
-          showCloseButton={false}
-          describedBy="stripe-confirmacao-texto"
-          onClose={() => setConfirming(false)}
-        >
-          <p id="stripe-confirmacao-texto" style={{ marginTop: 0 }}>
-            Você será redirecionado para o Stripe para concluir o cadastro. Ao terminar, você volta automaticamente para esta tela.
-          </p>
-          <div className={`${styles.actions} ${styles.actionsEnd}`}>
-            <button type="button" className="btn" data-autofocus onClick={() => setConfirming(false)}>Cancelar</button>
-            <button type="button" className="btn primary" onClick={() => void handleOpenStripe()}>Continuar</button>
-          </div>
-        </ModalShell>
-      )}
+  const rules = (
+    <>
+      <ul aria-label="Regra de repasse pelo Stripe">
+        <li><b>Quando:</b> automático, uma vez por semana, no dia e horário definidos pela Time de Fora. Cada venda segue o prazo aplicável quando foi feita, após a aprovação e no mínimo 24 horas depois de a sessão terminar sem incidente.</li>
+        <li><b>Como:</b> transferência para a sua conta Stripe. Sua parte de cada sessão segue o percentual vigente na data da venda; se a mesma pessoa for proprietário e streamer da venda, as duas partes vão juntas.</li>
+        <li><b>O que trava:</b> com a conta Stripe incompleta ou restrita, os valores ficam retidos e identificados até regularizar. Venda estornada não é repassada.</li>
+      </ul>
+      <p>Modo de teste: nenhuma transferência de dinheiro real. Vale só para vendas pagas pelo Stripe de teste, que não entram no repasse por Pix.</p>
+    </>
+  );
+  const requirements = (
+    <ul>
+      <li>CPF, dados bancários e selfie, informados diretamente no Stripe</li>
+      <li>Validação em tempo real no ambiente de testes</li>
+      <li>Seus dados estão seguros e não são salvos pela Time de Fora</li>
+    </ul>
+  );
+
+  const refreshButton = !done && !checking && onRefresh && (verification || status === 'restricted') ? (
+    <BusyButton type="button" className="btn" busy={refreshing} busyLabel="Atualizando..." disabled={refreshing} onClick={onRefresh}>
+      Atualizar situação
+    </BusyButton>
+  ) : null;
+  const completeButton = !done && !checking && !asking ? (
+    <BusyButton
+      type="button"
+      className="btn primary"
+      busy={sendingCode}
+      busyLabel="Enviando código..."
+      disabled={sendingCode || openingStripe || cooldown > 0}
+      onClick={() => void handleSendCode()}
     >
-      <p className={`small muted ${styles.intro}`}>
-        {done
-          ? 'Cadastro concluído no ambiente de teste do Stripe. A conta Stripe é adicional: a chave Pix continua obrigatória.'
-          : 'Você informa CPF, conta bancária, aceite dos termos e a selfie direto no Stripe. A Time de Fora não guarda esses dados. A conta Stripe é adicional: a chave Pix continua obrigatória.'}
-      </p>
+      {cooldown > 0 ? `Aguarde ${formatCountdown(cooldown)}` : 'Completar cadastro no Stripe'}
+    </BusyButton>
+  ) : null;
+  const actionRow = (children: React.ReactNode) => <div className={`${styles.actions} ${styles.actionsCentered}`}>{children}</div>;
 
-      {open && !checking && <AccountDetails key={status} onBankLoaded={onBankLoaded} />}
-
-      <div className={styles.rules}>
-        <div className={styles.box}>
-          <h3><Info size={16} aria-hidden="true" />Repasse pelo Stripe (modo teste)</h3>
-          <ul aria-label="Regra de repasse pelo Stripe">
-            <li><b>Quando:</b> automático, uma vez por semana, no dia e horário definidos pela Time de Fora. Cada venda segue o prazo aplicável quando foi feita, após a aprovação e no mínimo 24 horas depois de a sessão terminar sem incidente.</li>
-            <li><b>Como:</b> transferência para a sua conta Stripe. Sua parte de cada sessão segue o percentual vigente na data da venda; se a mesma pessoa for proprietário e streamer da venda, as duas partes vão juntas.</li>
-            <li><b>O que trava:</b> com a conta Stripe incompleta ou restrita, os valores ficam retidos e identificados até regularizar. Venda estornada não é repassada.</li>
-          </ul>
-          <p>Modo de teste: nenhuma transferência de dinheiro real. Vale só para vendas pagas pelo Stripe de teste, que não entram no repasse por Pix.</p>
-        </div>
-      </div>
-
-      <div className={styles.extra}>
-        {!done && (
-          <div className={styles.box}>
-            <h3><Info size={16} aria-hidden="true" />Requisitos do cadastro no Stripe</h3>
-            <ul>
-              <li>CPF, dados bancários e selfie, informados diretamente no Stripe</li>
-              <li>Validação em tempo real no ambiente de testes</li>
-              <li>Seus dados estão seguros e não são salvos pela Time de Fora</li>
-            </ul>
-          </div>
-        )}
-      </div>
-
-      <div className={styles.footer}>
-      {!done && !checking && onRefresh && (verification || status === 'restricted') && (
-        <div className={`${styles.actions} ${styles.actionsCentered}`}>
-          <BusyButton type="button" className="btn" busy={refreshing} busyLabel="Atualizando..." disabled={refreshing} onClick={onRefresh}>
-            Atualizar situação
-          </BusyButton>
-        </div>
-      )}
+  const footer = (
+    <div className={styles.footer}>
+      {streamer && !asking
+        ? (refreshButton || completeButton) && actionRow(<>{refreshButton}{completeButton}</>)
+        : refreshButton && actionRow(refreshButton)}
 
       {!done && !checking && asking && (
         <form
@@ -383,20 +371,7 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
         </form>
       )}
 
-      {!done && !checking && !asking && (
-        <div className={`${styles.actions} ${styles.actionsCentered}`}>
-          <BusyButton
-            type="button"
-            className="btn primary"
-            busy={sendingCode}
-            busyLabel="Enviando código..."
-            disabled={sendingCode || openingStripe || cooldown > 0}
-            onClick={() => void handleSendCode()}
-          >
-            {cooldown > 0 ? `Aguarde ${formatCountdown(cooldown)}` : 'Completar cadastro no Stripe'}
-          </BusyButton>
-        </div>
-      )}
+      {!streamer && completeButton && actionRow(completeButton)}
 
       {!done && !checking && asking && (
         <div className={`${styles.actions} ${styles.actionsCentered}`}>
@@ -433,17 +408,98 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
         </div>
       )}
 
-      {!done && !checking && blockedUrl && (
-        <div className={`${styles.actions} ${styles.actionsCentered}`}>
-          <a href={blockedUrl} target="_blank" rel="noopener noreferrer" className="btn primary">
-            <ExternalLink size={16} aria-hidden="true" />
-            Continuar para o Stripe
-          </a>
-        </div>
+      {!done && !checking && blockedUrl && actionRow(
+        <a href={blockedUrl} target="_blank" rel="noopener noreferrer" className="btn primary">
+          <ExternalLink size={16} aria-hidden="true" />
+          Continuar para o Stripe
+        </a>,
       )}
+    </div>
+  );
 
-      </div>
+  return (
+    <AccordionCard id="stripe" mark={done ? <Check size={16} /> : stepNumber} done={done} title="Conta Stripe de teste"
+      pill={pill}
+      open={open} onToggle={onToggle}
+      overlay={confirming && (
+        <ModalShell
+          title="Abrir o cadastro no Stripe"
+          compact
+          allowEscape
+          showCloseButton={false}
+          describedBy="stripe-confirmacao-texto"
+          onClose={() => setConfirming(false)}
+        >
+          <p id="stripe-confirmacao-texto" style={{ marginTop: 0 }}>
+            Você será redirecionado para o Stripe para concluir o cadastro. Ao terminar, você volta automaticamente para esta tela.
+          </p>
+          <div className={`${styles.actions} ${styles.actionsEnd}`}>
+            <button type="button" className="btn" data-autofocus onClick={() => setConfirming(false)}>Cancelar</button>
+            <button type="button" className="btn primary" onClick={() => void handleOpenStripe()}>Continuar</button>
+          </div>
+        </ModalShell>
+      )}
+    >
+      <p className={`small muted ${styles.intro}`}>
+        {done
+          ? 'Cadastro concluído no ambiente de teste do Stripe. A conta Stripe é adicional: a chave Pix continua obrigatória.'
+          : 'Você informa CPF, conta bancária, aceite dos termos e a selfie direto no Stripe. A Time de Fora não guarda esses dados. A conta Stripe é adicional: a chave Pix continua obrigatória.'}
+      </p>
+
+      {streamer ? (
+        <>
+          {/* Com o código pedido ou o link manual, a situação ocupa a largura toda. */}
+          <div className={styles.statusArea}>
+            <div className={`${styles.split} ${asking || blockedUrl ? styles.splitStacked : ''}`}>
+              {open && !checking && <AccountDetails key={status} onBankLoaded={onBankLoaded} streamer />}
+              <div className={`${styles.box} ${styles.sideStatus}`}>
+                <h3>Situação da conta <span className={`pill ${pill.tone}`}>{pill.label}</span></h3>
+                {!checking && <p>{STRIPE_STATUS_HINT[status]}</p>}
+                {footer}
+              </div>
+            </div>
+          </div>
+          <RulesAccordion title="Repasse pelo Stripe (modo teste)">{rules}</RulesAccordion>
+          {!done && <RulesAccordion title="Requisitos do cadastro no Stripe">{requirements}</RulesAccordion>}
+        </>
+      ) : (
+        <>
+          {open && !checking && <AccountDetails key={status} onBankLoaded={onBankLoaded} />}
+
+          <div className={styles.rules}>
+            <div className={styles.box}>
+              <h3><Info size={16} aria-hidden="true" />Repasse pelo Stripe (modo teste)</h3>
+              {rules}
+            </div>
+          </div>
+
+          <div className={styles.extra}>
+            {!done && (
+              <div className={styles.box}>
+                <h3><Info size={16} aria-hidden="true" />Requisitos do cadastro no Stripe</h3>
+                {requirements}
+              </div>
+            )}
+          </div>
+
+          {footer}
+        </>
+      )}
     </AccordionCard>
+  );
+}
+
+/** Texto longo recolhido, em largura total (card 617). */
+function RulesAccordion({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <details className={styles.acc}>
+      <summary>
+        <Info size={16} aria-hidden="true" />
+        <span>{title}</span>
+        <ChevronDown className={styles.accChevron} size={18} aria-hidden="true" />
+      </summary>
+      <div>{children}</div>
+    </details>
   );
 }
 
@@ -715,10 +771,14 @@ export function PayoutSetup({
   const canToggle = stripeEnabled && stripeStatus !== 'active';
   const pixPill = pixError ? { tone: 'red', label: 'Indisponível' } : hasPix ? { tone: 'green', label: 'Cadastrada' } : { tone: 'amber', label: 'Não cadastrada' };
   const activeSummary = streamerSummary ?? summary;
-  const showPayoutsMovedNotice = Boolean(showPix || profile);
+  const showPayoutsMovedNotice = !isStreamerOnly && Boolean(showPix || profile);
   const showTermsBanner = termsRequired && (!isStreamerOnly || streamerPixState?.status !== 'terms_required');
   const showStreamerPixRequiredBanner = Boolean(
     !readOnly && stripeApi.data?.streamer_pix_required && !streamerPixState?.hasPix,
+  );
+  // Card 617: o streamer puro já vê a situação nos selos; a faixa do "Passo 1 concluído" sai.
+  const hideStepBanner = Boolean(
+    isStreamerOnly && stripeEnabled && stripeStatus !== 'active' && streamerPixState?.status === 'ready' && streamerPixState.hasPix,
   );
   const handleStreamerPixUpdated = (next: StreamerPixResponse) => {
     streamerPixApi.setData(next);
@@ -762,11 +822,17 @@ export function PayoutSetup({
     hasStreamerPixState: Boolean(streamerPixState),
   });
 
+  const destinationsAlert = differentDestinationsNotice && (
+    <Alert inline kind="info">
+      <span>{differentDestinationsNotice}</span>
+    </Alert>
+  );
+
   return (
-    <div className={styles.layout}>
+    <div className={`${styles.layout} ${isStreamerOnly ? styles.compact : ''}`}>
       {announcer}
       {/* Durante a confirmação o resumo ainda traria a situação antiga. */}
-      {!(stripeEnabled && verification === 'checking') && (
+      {!(stripeEnabled && verification === 'checking') && !hideStepBanner && (
         <Alert inline kind={activeSummary.kind}>
           <span>
             {activeSummary.text}
@@ -776,11 +842,7 @@ export function PayoutSetup({
           </span>
         </Alert>
       )}
-      {differentDestinationsNotice && (
-        <Alert inline kind="info">
-          <span>{differentDestinationsNotice}</span>
-        </Alert>
-      )}
+      {!isStreamerOnly && destinationsAlert}
       {showTermsBanner && <Alert inline kind="warn"><span>Aceite os termos do streamer para cadastrar o recebimento. <Link className="link-purple" href="/streamer">Ler e aceitar os termos</Link></span></Alert>}
       {showStreamerPixRequiredBanner && (
         <Alert inline kind="warn">
@@ -960,6 +1022,7 @@ export function PayoutSetup({
               refreshing={refreshing}
               onRefresh={() => void refreshStripe()}
               onBankLoaded={setStripeBank}
+              streamer={isStreamerOnly}
             />
           )}
           {stripeEnabled && (
@@ -971,11 +1034,13 @@ export function PayoutSetup({
         </div>
       )}
 
+      {isStreamerOnly && destinationsAlert}
+
       {showPayoutsMovedNotice && (
         <Alert inline kind="info">
           <span>
             Seus repasses ficam no fim do <b>Resumo</b>, na grade{' '}
-            <b>{isDual ? 'Meus repasses' : isStreamerOnly ? 'Meus repasses dos cupons' : 'Meus repasses do aluguel'}</b>
+            <b>{isDual ? 'Meus repasses' : 'Meus repasses do aluguel'}</b>
             {isDual ? ' (uma grade para o aluguel e outra para os cupons).' : '.'}{' '}
             {onGoSummary && (
               <button type="button" className={styles.inlineAction} onClick={onGoSummary}>Ir para o Resumo</button>
@@ -1021,7 +1086,7 @@ type AccountData = {
 };
 
 /** O que foi cadastrado no Stripe, já mascarado pelo servidor. Só o titular recebe. */
-function AccountDetails({ onBankLoaded }: { onBankLoaded?: (bank: StripeBankSummary | null) => void }) {
+function AccountDetails({ onBankLoaded, streamer = false }: { onBankLoaded?: (bank: StripeBankSummary | null) => void; streamer?: boolean }) {
   const api = useApi<AccountData>('/me/stripe-account/details');
   useEffect(() => {
     if (!api.data || !onBankLoaded) return;
@@ -1032,10 +1097,18 @@ function AccountDetails({ onBankLoaded }: { onBankLoaded?: (bank: StripeBankSumm
   if (api.error) return <BlockError what="os dados do cadastro" error={api.error} onRetry={() => void api.reload()} />;
   const data = api.data;
   if (!data) return <p role="status">Carregando dados do cadastro...</p>;
-  if (!data.has_account) return null;
+  if (!data.has_account) {
+    if (!streamer) return null;
+    return (
+      <div className={styles.box}>
+        <h3><Info size={16} aria-hidden="true" />Dados do cadastro no Stripe</h3>
+        <p>Ainda não há cadastro no Stripe. Seus dados aparecem aqui depois.</p>
+      </div>
+    );
+  }
   const rows = buildStripeAccountDetailRows(data, dateTime);
   return (
-    <div className={`${styles.box} ${styles.details}`}>
+    <div className={`${styles.box} ${styles.details} ${streamer ? styles.detailsWide : ''}`}>
       <h3><Info size={16} aria-hidden="true" />Dados do cadastro no Stripe</h3>
       <dl aria-label="Dados do cadastro no Stripe">
         {rows.map((row) => {
@@ -1046,7 +1119,9 @@ function AccountDetails({ onBankLoaded }: { onBankLoaded?: (bank: StripeBankSumm
                 <Icon size={15} className={styles.detailIcon} aria-hidden="true" />
                 <span>{row.label}</span>
               </dt>
-              <dd className={styles.detailValue}>{row.value}</dd>
+              <dd className={styles.detailValue}>
+                {streamer && row.id === 'status' ? <span className={`pill ${STRIPE_PILL[data.status]?.tone ?? ''}`}>{row.value}</span> : row.value}
+              </dd>
             </div>
           );
         })}

@@ -129,7 +129,6 @@ export default function StreamerPortal({
               streamerTermsPending={!access.terms?.accepted_at}
               streamerArchived={access.status === 'archived'}
               onGoSupport={() => go('suporte')}
-              onGoSummary={() => go('dashboard')}
             />
           </section>
         )}

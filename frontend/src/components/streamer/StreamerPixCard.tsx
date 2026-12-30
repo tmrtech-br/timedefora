@@ -1,8 +1,8 @@
 'use client';
 
-import { Info } from 'lucide-react';
+import { BadgeCheck, CalendarCheck, Info, Landmark } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { BusyButton } from '@/components/busy/Busy';
 import { useActing } from '@/components/busy/useActing';
 import MfaDialog from '@/components/mfa/MfaDialog';
@@ -240,6 +240,19 @@ export default function StreamerPixPanel({
     livePixProblem && pixKey.length >= selectedTypeMeta.placeholder.length ? livePixProblem : undefined
   );
   const returnPath = isDual ? '/proprietario#recebimento' : '/streamer#recebimento';
+  const metaRows = [
+    {
+      label: 'Chave',
+      Icon: Landmark,
+      value: pixState.hasPix
+        ? `${pixState.maskedDisplay ?? 'Cadastrada'}${sameAsOwner ? ` · ${SAME_PIX_BADGE_LABEL}` : ''}`
+        : 'Ainda não cadastrada',
+    },
+    ...(pixState.hasPix && pixState.updatedDateLabel
+      ? [{ label: 'Última atualização', Icon: CalendarCheck, value: pixState.updatedDateLabel }]
+      : []),
+    { label: 'Situação', Icon: BadgeCheck, value: 'Obrigatória para receber' },
+  ];
 
   return (
     <>
@@ -249,22 +262,31 @@ export default function StreamerPixPanel({
           : 'Os repasses das comissões dos seus cupons são feitos para a chave Pix cadastrada abaixo.'}
       </p>
 
-      <dl className={styles.pixMeta}>
-        <dt>Chave</dt>
-        <dd className={styles.pixMasked}>
-          {pixState.hasPix
-            ? `${pixState.maskedDisplay ?? 'Cadastrada'}${sameAsOwner ? ` · ${SAME_PIX_BADGE_LABEL}` : ''}`
-            : 'Ainda não cadastrada'}
-        </dd>
-        {pixState.hasPix && pixState.updatedDateLabel && (
-          <>
-            <dt>Última atualização</dt>
-            <dd>{pixState.updatedDateLabel}</dd>
-          </>
-        )}
-        <dt>Situação</dt>
-        <dd>Obrigatória para receber</dd>
-      </dl>
+      {isDual ? (
+        <dl className={styles.pixMeta}>
+          {metaRows.map(({ label, value }) => (
+            <Fragment key={label}>
+              <dt>{label}</dt>
+              <dd className={label === 'Chave' ? styles.pixMasked : undefined}>{value}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      ) : (
+        // Card 617: no portal do streamer, mesmas linhas com ícone dos dados do Stripe.
+        <div className={`${styles.box} ${styles.details} ${styles.detailsWide}`}>
+          <dl>
+            {metaRows.map(({ label, value, Icon }) => (
+              <div key={label} className={styles.detailRow}>
+                <dt className={styles.detailTerm}>
+                  <Icon size={15} className={styles.detailIcon} aria-hidden="true" />
+                  <span>{label}</span>
+                </dt>
+                <dd className={styles.detailValue}>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
 
       <div className={styles.box}>
         <h3><Info size={16} aria-hidden="true" />Segurança da chave Pix</h3>
