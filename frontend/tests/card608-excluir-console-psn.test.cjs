@@ -25,6 +25,12 @@ test('atalho só para conta sem console e com as listas carregadas', () => {
   assert.equal(unusedPsnAccounts(null, [account]).length, 0);
 });
 
+test('conta B do multiplayer não ganha atalho, com ou sem console', () => {
+  const guest = { id: 'b1', label: 'Conta B', multiplayer_guest: true };
+  assert.deepEqual([...unusedPsnAccounts([one], [account, guest])], []);
+  assert.deepEqual([...unusedPsnAccounts([], [guest])], []);
+});
+
 test('exclui o console antes da conta', async () => {
   const calls = [];
   await deleteConsoleThenAccounts(async () => calls.push('console'), async (a) => calls.push(a.id), [account]);
@@ -44,7 +50,8 @@ test('falha só na conta diz que o console já foi excluído', async () => {
 
 test('conta em uso diz onde clicar; outros erros passam intactos', async () => {
   const inUse = Object.assign(new Error('Desvincule a conta PSN.'), { code: 'account_in_use' });
-  await assert.rejects(withUnlinkHint(async () => { throw inUse; }, 'owner'), /Onde clicar: em “Meus cadastros”/);
+  await assert.rejects(withUnlinkHint(async () => { throw inUse; }, 'owner'),
+    (e) => /exclua primeiro cada console citado/.test(e.message) && !/outra conta|Editar/.test(e.message));
   await assert.rejects(withUnlinkHint(async () => { throw inUse; }, 'admin'), /Desvincular conta PSN/);
   const other = new Error('outro');
   await assert.rejects(withUnlinkHint(async () => { throw other; }, 'owner'), (e) => e === other);

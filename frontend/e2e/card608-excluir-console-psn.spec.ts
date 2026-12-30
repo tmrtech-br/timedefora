@@ -82,10 +82,12 @@ test('Card 608: conta sem uso aparece no menu do console', async ({ page }) => {
   await setup(page);
   await page.route('**/api/owner/psn-accounts', (route) => route.fulfill({ json: [
     { id: 'a1', label: 'Teste', online_id: 'DonoPS5', status: 'linked', agent_id: 'ag' },
-    { id: 'a2', label: 'Antiga', online_id: null, status: 'pending', agent_id: 'ag' }] }));
+    { id: 'a2', label: 'Antiga', online_id: null, status: 'pending', agent_id: 'ag' },
+    { id: 'b1', label: 'Conta B', online_id: null, status: 'linked', agent_id: 'ag', multiplayer_guest: true }] }));
   await page.goto('/proprietario#cadastro');
   await page.getByRole('button', { name: 'Ações de PS5 da sala' }).click();
   await expect(page.getByRole('menuitem', { name: 'Excluir conta PSN Antiga' })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Excluir conta PSN Teste' })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Excluir conta PSN Conta B' })).toHaveCount(0);
   await shot(page, '4-menu-390.png');
 });
