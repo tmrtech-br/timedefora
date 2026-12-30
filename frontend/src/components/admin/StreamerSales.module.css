@@ -13,6 +13,7 @@
 .rank { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line2); font-size: 12px; font-style: normal; font-variant-numeric: tabular-nums; }
 .num { font-variant-numeric: tabular-nums; }
 .num .held { color: var(--amber); }
+.num .nowrap { white-space: nowrap; }
 .profit strong { color: #7ef2d4; }
 .loss strong { color: #ffa1aa; }
 .table td { vertical-align: middle; }
@@ -21,4 +22,5 @@
 }
 @media (max-width: 760px) {
   .presets { flex: 1 1 100%; flex-wrap: wrap; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

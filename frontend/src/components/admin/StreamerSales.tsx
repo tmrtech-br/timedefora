@@ -73,7 +73,7 @@ export default function StreamerSales() {
   const cols: [string, (r: Row) => React.ReactNode, string][] = [
     ['Streamer', (r) => <div className={styles.who}><i className={styles.rank}>{r.rank}</i><div><strong>{r.name}</strong>
       <small>{r.coupon_code}{seesMoney && ` · ${bps(r.commission_bps)}`}{r.status === 'paused' && ' · Pausado'}</small></div></div>, 'name'],
-    ['Vendas', (r) => <div className={styles.num}><strong>{r.sales_count}</strong><small>{share(r.sales_count, t!.sales_count)} do total</small></div>, 'sales_count'],
+    ['Vendas', (r) => <div className={styles.num}><strong>{r.sales_count}</strong><small className={styles.nowrap}>{share(r.sales_count, t!.sales_count)} do total</small></div>, 'sales_count'],
   ];
   if (seesMoney) cols.push(
     ['Valor pago', (r) => <div className={styles.num}><strong>{money(r.net_paid_cents)}</strong>{bar(r.net_paid_cents, top('net_paid_cents'), SERIES[0])}</div>, 'net_paid_cents'],
@@ -109,7 +109,7 @@ export default function StreamerSales() {
       : !data.items.length ? <div className="empty" role="status"><strong>Nenhuma venda com cupom de streamer no período selecionado.</strong>
         <p className="small">Amplie o período ou troque a origem dos dados entre pagamentos reais e teste.</p></div>
       : <>
-        <div className="viz-kpis">
+        <div className={`viz-kpis ${styles.kpis}`}>
           <KpiCard label="Vendas com cupom" value={String(t.sales_count)} icon={Ticket} tone={SERIES[3]} hint={plural(t.streamers_count, 'streamer com venda', 'streamers com venda')} />
           {seesMoney && <>
             <KpiCard index={1} label="Pago pelos clientes" value={money(t.net_paid_cents)} icon={Wallet} hint={`Ticket médio ${money(Math.round(t.net_paid_cents / t.sales_count))}`} />
