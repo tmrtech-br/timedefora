@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 import psycopg
@@ -104,6 +104,7 @@ class StreamerPayoutIn(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 
     expected_amount_cents: Number = Field(gt=0, le=2_147_483_647)
+    expected_pix_updated_at: datetime | None
     paid_on: date | None = None
     proof_url: str | None = Field(default=None, max_length=500)
     notes: str = Field(default='', max_length=500)
@@ -111,6 +112,8 @@ class StreamerPayoutIn(BaseModel):
 
     @model_validator(mode='after')
     def _checks(self):
+        if self.expected_pix_updated_at is not None and self.expected_pix_updated_at.utcoffset() is None:
+            raise ValueError('Informe a data da chave com fuso horário.')
         if self.proof_url and not self.proof_url.lower().startswith('https://'):
             raise ValueError('Informe o link do comprovante (https).')
         if self.paid_on and self.paid_on > timeutil.now().astimezone(timeutil.TZ).date():
@@ -277,6 +280,6 @@ def delete_streamer(sid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN
 def pay_streamer(sid: uuid.UUID, body: StreamerPayoutIn, p: Principal = Depends(ADMIN)):
     with tx(p.user_id) as conn:
         return jsonable(streamers.pay(
-            conn, sid, expected_amount_cents=body.expected_amount_cents,
+            conn, sid, expected_amount_cents=body.expected_amount_cents, expected_pix_updated_at=body.expected_pix_updated_at,
             paid_on=body.paid_on or timeutil.now().astimezone(timeutil.TZ).date(),
             proof_url=body.proof_url or None, notes=body.notes, idempotency_key=body.idempotency_key, by_user=p.user_id))

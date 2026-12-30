@@ -349,10 +349,11 @@ def test_desvinculado_nao_recebe_pix_ate_novo_vinculo_ou_nova_chave(admin):
     url = f"/admin/streamers/{streamer['id']}"
     assert admin.post(f'{url}/unlink', json={'reason': 'Conta errada'}).status_code == 200
     assert admin.get(url).json()['payout_blocked'] is True
-    body = {'expected_amount_cents': 100, 'paid_on': '2026-12-02', 'idempotency_key': 'desvinculado-1'}
+    body = {'expected_amount_cents': 100, 'expected_pix_updated_at': admin.get(url).json()['pix_updated_at'], 'paid_on': '2026-12-02', 'idempotency_key': 'desvinculado-1'}
     assert admin.post(f'{url}/payouts', json=body).json()['code'] == 'unlinked_blocked'
     assert admin.patch(url, json=PIX).status_code == 200
     assert admin.get(url).json()['payout_blocked'] is False
+    body['expected_pix_updated_at'] = admin.get(url).json()['pix_updated_at']
     assert admin.post(f'{url}/payouts', json=body).json()['code'] == 'nothing_to_pay'
 
 
@@ -406,5 +407,5 @@ def _assert_payable(world, freeze, when, payable, approved_at=None):
     item = boss.get(f"/admin/streamers/{streamer['id']}").json()
     assert (item['available_cents'], item['pending_cents']) == ((300, 0) if payable else (0, 300))
     r = boss.post(f"/admin/streamers/{streamer['id']}/payouts",
-                  json={'expected_amount_cents': 300, 'paid_on': '2026-12-02', 'idempotency_key': 'borda-prazo-1'})
+                  json={'expected_amount_cents': 300, 'expected_pix_updated_at': item['pix_updated_at'], 'paid_on': '2026-12-02', 'idempotency_key': 'borda-prazo-1'})
     assert (r.status_code == 201) is payable, r.text

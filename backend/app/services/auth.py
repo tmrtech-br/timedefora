@@ -382,6 +382,10 @@ def mfa_confirm(user_id: str, session_id: str, code: str) -> list[str]:
             insert(conn, 'mfa_recovery_codes', {'user_id': user_id, 'code_hash': security.hmac_hex('recovery', user_id, c)})
         conn.execute('update auth_sessions set mfa_verified_at=%s where id=%s', (timeutil.now(), session_id))
         audit_event(conn, 'mfa.enabled', 'users', user_id)
+        if conn.execute("select 1 from streamers where user_id=%s and status<>'archived'", (user_id,)).fetchone():
+            notifications.notify(conn, str(user_id), 'streamer_access',
+                {'aviso': 'A autenticação em duas etapas foi ativada. Se não reconhece a ação, contate o suporte imediatamente.'},
+                dedupe=f"streamer-mfa-enabled:{f['id']}:{timeutil.now().isoformat()}", link='/configuracoes')
     return codes
 
 
