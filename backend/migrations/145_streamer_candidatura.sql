@@ -1,0 +1,87 @@
+-- Card 601: candidatura pública de streamer. Aditiva.
+set local lock_timeout = '3s';
+
+create table public.streamer_applications (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (length(name) between 2 and 60),
+  email text not null check (email = lower(email) and length(email) <= 254),
+  channel_url text not null check (length(channel_url) <= 200),
+  platforms text[] not null check (cardinality(platforms) between 1 and 4
+    and platforms <@ array['twitch', 'youtube', 'kick', 'tiktok', 'instagram', 'other']),
+  audience text not null check (audience in ('upto_500', '500_2k', '2k_10k', '10k_50k', 'over_50k')),
+  whatsapp text not null default '' check (length(whatsapp) <= 11),
+  message text not null default '' check (length(message) <= 500),
+  status text not null default 'new' check (status in ('new', 'review', 'approved', 'rejected', 'duplicate')),
+  -- Concordância no envio (o aceite formal, com senha, continua no portal).
+  terms_policy_id uuid not null references public.policy_documents(id),
+  terms_version text not null,
+  terms_text_hash text not null,
+  terms_accepted_at timestamptz not null,
+  ip_hash text not null,                 -- HMAC: o IP em claro não é guardado
+  decided_at timestamptz,
+  decided_by uuid references public.users(id),
+  rejection_reason text,
+  rejection_email_at timestamptz,
+  -- E-mail e canal normalizados: só para reconhecer candidatura repetida.
+  email_key text not null,
+  channel_key text not null,
+  duplicate_auto boolean not null default false,
+  duplicate_of uuid references public.streamer_applications(id) on delete set null,
+  duplicate_streamer_id uuid references public.streamers(id) on delete set null,
+  streamer_id uuid references public.streamers(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index streamer_applications_status_idx on public.streamer_applications (status, created_at desc);
+create index streamer_applications_email_idx on public.streamer_applications (email);
+create index streamer_applications_email_key_idx on public.streamer_applications (email_key);
+create index streamer_applications_channel_key_idx on public.streamer_applications (channel_key);
+create index streamer_applications_streamer_idx on public.streamer_applications (streamer_id);
+
+-- Histórico próprio: a auditoria geral é expurgada em 90 dias.
+create table public.streamer_application_events (
+  id bigint generated always as identity primary key,
+  application_id uuid not null references public.streamer_applications(id) on delete cascade,
+  at timestamptz not null,
+  by_user uuid references public.users(id),
+  note text not null
+);
+create index streamer_application_events_app_idx on public.streamer_application_events (application_id, id);
+
+alter table public.streamer_applications enable row level security;
+alter table public.streamer_application_events enable row level security;
+revoke all on public.streamer_applications, public.streamer_application_events from public;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke all on public.streamer_applications, public.streamer_application_events from anon, authenticated;
+  end if;
+end $$;
+
+-- Cadastro criado por candidatura: o código de convite só vale para a conta do mesmo e-mail.
+alter table public.streamers add column invite_same_email boolean not null default false;
+
+-- Versão que não exige novo aceite de quem já aceitou uma anterior.
+alter table public.policy_documents add column requires_reacceptance boolean not null default true;
+
+-- Política de Privacidade: versão nova = a vigente + a seção dos candidatos.
+do $$
+declare
+  cur public.policy_documents%rowtype;
+  major int;
+  minor int;
+begin
+  select * into cur from public.policy_documents where kind = 'privacy' and is_current for update;
+  if not found then return; end if;
+  major := coalesce(substring(cur.version from '^(\d+)')::int, 1);
+  minor := coalesce(substring(cur.version from '^\d+\.(\d+)')::int, 0) + 1;
+  while exists (select 1 from public.policy_documents where kind = 'privacy' and version = major || '.' || minor) loop
+    minor := minor + 1;
+  end loop;
+  update public.policy_documents set is_current = false, updated_at = now() where id = cur.id;
+  insert into public.policy_documents
+    (kind, version, title, body, is_current, requires_legal_review, requires_reacceptance, published_at)
+  values ('privacy', major || '.' || minor, cur.title, rtrim(cur.body, E' \n') || E'\n\n' || $candidates$## Candidatura a parceiro streamer
+Quem se candidata à parceria de streamer pelo formulário do site informa nome, e-mail, link do canal, plataformas, tamanho da audiência e, se quiser, WhatsApp e uma mensagem. Registramos também a versão dos Termos do Streamer com que concordou, a data, a hora e um código irreversível derivado do endereço IP.
+Usamos esses dados somente para avaliar a candidatura, responder à pessoa e prevenir abuso do formulário, como procedimento preliminar a um contrato a pedido do titular (art. 7º, V, da LGPD) e, na prevenção de abuso, por legítimo interesse (art. 7º, IX). O WhatsApp é opcional e serve apenas para contato sobre a candidatura.
+Candidaturas recusadas ou duplicadas são apagadas 90 dias depois da recusa ou do envio. As aprovadas passam a fazer parte do cadastro da parceria. O titular pode pedir a exclusão antes do prazo pelo e-mail {email_privacidade}.$candidates$,
+    true, cur.requires_legal_review, false, now());
+end $$;

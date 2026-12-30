@@ -462,6 +462,7 @@ test('S2b: tela admin de repasse (M1/B3/B4/B5) envia expected_pix_updated_at, ex
     './AdminHeader': { default: 'AdminHeader' },
     './ConsoleCheckModal': { default: 'ConsoleCheckModal' },
     './Coupons': { useNewCoupon: () => ({ form: () => null }) },
+    './StreamerApplications': { default: 'StreamerApplications' },
     './common': {
       DataTable: 'DataTable',
       DropdownActions: 'DropdownActions',

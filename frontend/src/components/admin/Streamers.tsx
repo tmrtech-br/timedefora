@@ -8,6 +8,7 @@ import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { maskPix, PIX_TYPES, pixApiType, pixError, pixKeyValue, pixTypeFromApi, type PixType } from '@/lib/pix';
 import AdminHeader from './AdminHeader';
 import ConsoleCheckModal from './ConsoleCheckModal';
+import StreamerApplications, { type Application } from './StreamerApplications';
 import { useNewCoupon } from './Coupons';
 import { DataTable, DropdownActions, MultiSelect, need, nowLocalInput, useAction, useAsk, useConfirm } from './common';
 import { BusyButton } from '@/components/busy/Busy';
@@ -40,7 +41,7 @@ type Streamer = {
   receivable_cents: number; available_cents: number; pending_cents: number; blocked_cents: number; held_cents: number; paid_cents: number;
   test_available_cents?: number; test_pending_cents?: number; test_held_cents?: number; test_paid_cents?: number;
   owner_match_reasons?: string[]; owner_match_labels?: string[];
-  owner_authorized?: boolean; payout_blocked?: boolean; access?: 'linked' | 'invited' | 'expired' | 'none'; linked_username?: string | null; invite_expires_at?: string | null;
+  owner_interest_at?: string | null; invite_same_email?: boolean; owner_authorized?: boolean; payout_blocked?: boolean; access?: 'linked' | 'invited' | 'expired' | 'none'; linked_username?: string | null; invite_expires_at?: string | null;
 };
 type Listing = { items: Streamer[]; totals: Record<'receivable_cents' | 'available_cents' | 'pending_cents' | 'blocked_cents' | 'held_cents' | 'paid_cents' | 'coupons_used', number> };
 type Detail = Streamer & {
@@ -54,7 +55,10 @@ type Expired = { can_restore: boolean; total_cents: number; test_total_cents: nu
 type Held = { id: string; streamer_id: string; streamer_name: string; reservation_code: string; game: string; amount_cents: number; hold_reason: string | null; version: number };
 type Account = { id: string; username: string; email: string };
 
+/** Card 601: cadastro de candidatura só é convidado depois de ter comissão e cupom. */
+const awaitingSetup = (s: Streamer) => Boolean(s.invite_same_email) && s.access !== 'linked' && (!s.commission_bps || !s.has_active_coupon);
 const accessLabel = (s: Streamer): [string, string] => s.access === 'linked' ? [`Vinculado a @${s.linked_username}`, 'green']
+  : awaitingSetup(s) ? ['Aguardando comissão e cupom', 'amber']
   : s.access === 'invited' ? ['Convidado', 'cyan'] : s.access === 'expired' ? ['Convite vencido', 'amber'] : ['Sem convite', ''];
 const day = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/');
 const percent = (bps: number) => `${(bps / 100).toLocaleString('pt-BR')}%`;
@@ -282,6 +286,8 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
         )}
       </p>
       {s.access && <p className="small">Acesso: <b>{accessLabel(s)[0]}</b>{s.invite_expires_at ? ` · código vale até ${dateTime(s.invite_expires_at)}` : ''}{s.owner_authorized ? ' · é proprietário' : ''}</p>}
+      {awaitingSetup(s) && <Alert inline kind="warn">Aguardando definição de comissão e cupom. O convite só pode ser enviado depois: edite o cadastro (comissão maior que zero), cadastre o cupom e então envie o e-mail ou gere o código.</Alert>}
+      {s.owner_interest_at && <Alert inline kind="info">Tem interesse em alugar o console (registrado em {dateTime(s.owner_interest_at)}). Nada foi liberado.</Alert>}
       {s.payout_blocked && <Alert inline kind="warn">Vínculo desfeito: o repasse por Pix está bloqueado até um novo vínculo ou até a chave ser cadastrada de novo.</Alert>}
       <p className="small">E-mail: {s.email ?? 'não cadastrado'} · {s.email_sent_at ? `enviado em ${dateTime(s.email_sent_at)}${s.email_sent_by_username ? ` por ${s.email_sent_by_username}` : ''}` : 'boas-vindas ainda não enviadas'}</p>
       <div className="row">
@@ -379,6 +385,8 @@ function ExpiredCommissions({ onChanged }: { onChanged: () => void }) {
 }
 
 export default function Streamers() {
+  const [tab, setTab] = useState<'partners' | 'applications'>('partners');
+  const applications = useApi<Application[]>('/admin/streamers/applications');
   const [only, setOnly] = useState('');
   const [status, setStatus] = useState('');
   const all = useApi<Listing>('/admin/streamers');
@@ -451,6 +459,13 @@ export default function Streamers() {
   return <div className="stack">
     <AdminHeader eyebrow="Financeiro" title="Streamers" subtitle="Parcerias, cupom de cada canal, comissão e repasse por Pix." />
     {page.msg}{matchNotice && <Alert inline kind="warn">{matchNotice}</Alert>}{askDialog}{confirmDialog}
+    <div className="tabs" role="group" aria-label="Parcerias">
+      <button type="button" className={tab === 'partners' ? 'on' : ''} aria-pressed={tab === 'partners'} onClick={() => setTab('partners')}>Parceiros</button>
+      <button type="button" className={tab === 'applications' ? 'on' : ''} aria-pressed={tab === 'applications'} onClick={() => setTab('applications')}>
+        Candidaturas{applications.data?.some((a) => a.status === 'new') ? ` (${applications.data.filter((a) => a.status === 'new').length})` : ''}</button>
+    </div>
+    {tab === 'applications' ? <StreamerApplications rows={applications.data} error={applications.error} reload={() => void applications.reload()} onStreamer={setSeeing}
+      onChanged={(message) => { void applications.reload(); done(message); }} /> : <>
     <section className="card stack" aria-label="Parceiros"><h2>Parceiros</h2>
       <div><button type="button" className="btn primary" onClick={() => { setMatchNotice(null); setForm({ editing: null }); }}>Cadastrar novo</button></div>
       <div className="grid3">
@@ -475,13 +490,13 @@ export default function Streamers() {
         ['Usados /\u00a0disponíveis', (s) => couponsUsage(s)],
         ['A receber', (s) => money(s.receivable_cents)],
         ['E-mail', (s) => <span className={`pill ${s.email_sent ? 'green' : ''}`} title={s.email_sent_at ? `Enviado em ${dateTime(s.email_sent_at)}` : undefined}>{s.email_sent ? 'Sim' : 'Não'}</span>],
-        ...(hasAccess ? [['Acesso', (s: Streamer) => <span className={`pill ${accessLabel(s)[1]}`}>{accessLabel(s)[0]}</span>] as [string, (s: Streamer) => React.ReactNode]] : []),
+        ...(hasAccess ? [['Acesso', (s: Streamer) => <span className={`pill ${accessLabel(s)[1]}`} style={{ whiteSpace: 'normal' }}>{accessLabel(s)[0]}</span>] as [string, (s: Streamer) => React.ReactNode]] : []),
         ['', (s) => <DropdownActions label={`Ações de ${s.name}`} loading={s.id in working} loadingLabel={working[s.id] ?? 'Salvando…'} actions={[
           { id: 'view', label: 'Ver', execute: () => { setMatchNotice(null); setSeeing(s.id); } },
           { id: 'edit', label: 'Editar', execute: () => { setMatchNotice(null); setForm({ editing: s }); } },
-          { id: 'email', label: 'E-mail', disabled: !s.email || !s.has_active_coupon, execute: () => { void sendEmail(s); } },
+          { id: 'email', label: 'E-mail', disabled: !s.email || !s.has_active_coupon || awaitingSetup(s), execute: () => { void sendEmail(s); } },
           ...(!s.access ? [] : s.access === 'linked' ? [{ id: 'unlink', label: 'Desvincular', execute: () => { void unlink(s); } }]
-            : s.status === 'archived' ? [] : [{ id: 'invite', label: 'Gerar novo código', disabled: !s.email, execute: () => { void newCode(s); } }]),
+            : s.status === 'archived' ? [] : [{ id: 'invite', label: 'Gerar novo código', disabled: !s.email || awaitingSetup(s), execute: () => { void newCode(s); } }]),
           ...(s.status === 'archived' ? [] : [{ id: 'pause', label: s.status === 'paused' ? 'Reativar' : 'Pausar',
             execute: () => { void rowAction(s.id, 'Salvando…', async () => { await patch(`/admin/streamers/${s.id}`, { status: s.status === 'paused' ? 'active' : 'paused' }); reload(); }); } }]),
           { id: 'delete', label: 'Excluir', execute: () => { void remove(s); } },
@@ -504,6 +519,7 @@ export default function Streamers() {
     </section>}
 
     <ExpiredCommissions onChanged={reload} />
+    </>}
 
     {seeing && <DetailModal id={seeing} version={version} onClose={() => setSeeing(null)} onChanged={reload} onCoupon={(s) => setCouponFor({ id: s.id, name: s.name })} />}
     {form && <StreamerForm hasAccess={hasAccess} editing={form.editing} accounts={accounts.data} onClose={() => setForm(null)} onSaved={(row, withCoupon) => {

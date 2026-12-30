@@ -151,7 +151,7 @@ test('Card 583 (Baixa 8B): Streamers renderizado exibe matchNotice ao salvar e l
     '@/lib/api': { del: async () => ({ archived: false }), patch: async () => fulana, post: async () => fulana },
     '@/lib/hooks': {
       useApi: (p) => ({
-        data: p.includes('owner-accounts') ? [] : p.includes('review') ? [] : listing,
+        data: p.includes('owner-accounts') || p.includes('applications') ? [] : p.includes('review') ? [] : listing,
         error: null, reload: () => {},
       }),
     },
@@ -159,6 +159,7 @@ test('Card 583 (Baixa 8B): Streamers renderizado exibe matchNotice ao salvar e l
     '@/lib/pix': { maskPix: (t, v) => v, PIX_TYPES: {}, pixApiType: (t) => t, pixError: () => null, pixKeyValue: (t, v) => v, pixTypeFromApi: () => '' },
     './AdminHeader': { default: 'AdminHeader' },
     './ConsoleCheckModal': { default: 'ConsoleCheckModal' },
+    './StreamerApplications': { default: 'StreamerApplications' },
     './Coupons': { useNewCoupon: () => ({ form: () => null }) },
     './common': {
       DataTable: 'DataTable', DropdownActions: 'DropdownActions', MultiSelect: 'MultiSelect',

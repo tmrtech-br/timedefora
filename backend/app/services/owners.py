@@ -9,7 +9,8 @@ from . import legal, notifications, owner_terms
 from .preparation import notify_staff
 from .settings_store import get_settings
 
-SOURCES = {'signup': 'Cadastro no site', 'landing': 'Página "Alugue seu console"', 'portal': 'Portal do proprietário'}
+SOURCES = {'signup': 'Cadastro no site', 'landing': 'Página "Alugue seu console"', 'portal': 'Portal do proprietário',
+           'streamer': 'Aceite do convite de streamer'}
 
 
 def _notify_support(conn, event: str, variables: dict, dedupe: str, link: str) -> None:

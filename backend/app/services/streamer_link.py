@@ -165,7 +165,7 @@ def redeem(principal, code: str, ip: str) -> dict:
 
 
 def _redeem(conn, user_id, selector: str, secret: str) -> dict | None:
-    user = one(conn, 'select status, email_verified_at from users where id=%s for update', (user_id,))
+    user = one(conn, 'select status, email_verified_at, email from users where id=%s for update', (user_id,))
     if not user or user['status'] != 'active' or not user['email_verified_at']:
         raise forbidden('Confirme seu e-mail e mantenha a conta ativa para vincular.', code='account_not_eligible')
     if one(conn, "select 1 from streamers where user_id=%s and status<>'archived'", (user_id,)):
@@ -191,6 +191,10 @@ def _redeem(conn, user_id, selector: str, secret: str) -> dict | None:
         return None
     if streamer['status'] == 'archived' or streamer['user_id'] or streamer['email'] != invite['email']:
         return None
+    # Card 601: só depois do código conferido, para não revelar nada a quem não o tem. O convite não é gasto.
+    if streamer.get('invite_same_email') and (user['email'] or '').lower() != invite['email'].lower():
+        raise forbidden('Este código só vale para a conta com o mesmo e-mail da candidatura. Entre com essa conta.',
+                        code='email_mismatch')
     conn.execute("""update streamers set user_id=%s, linked_at=%s, linked_via='invite', payout_blocked_at=null
                     where id=%s""", (user_id, now, streamer['id']))
     conn.execute('update streamer_invites set used_at=%s, used_by=%s where id=%s', (now, user_id, invite['id']))

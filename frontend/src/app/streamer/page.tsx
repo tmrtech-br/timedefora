@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import RequireAuth from '@/components/RequireAuth';
 import { PasswordField } from '@/components/PasswordFields';
@@ -44,8 +45,10 @@ function RedeemForm({ onDone }: { onDone: () => void }) {
   </form>;
 }
 
-function TermsForm({ terms, onDone }: { terms: Terms; onDone: () => void }) {
+function TermsForm({ terms, onDone, askRent = false }: { terms: Terms; onDone: () => void; askRent?: boolean }) {
   const { me, refresh } = useAuth();
+  const router = useRouter();
+  const [wantsRent, setWantsRent] = useState(false);
   const { intro, sections } = policySections(terms.body);
   const [accepted, setAccepted] = useState<boolean[]>(() => sections.map(() => false));
   const [adult, setAdult] = useState(false);
@@ -62,6 +65,12 @@ function TermsForm({ terms, onDone }: { terms: Terms; onDone: () => void }) {
       if (needsAdult) { await post('/me/confirm-adult', { confirm_adult: true }); await refresh(); }
       await post('/streamer/terms/accept', { policy_version_id: terms.id, text_hash: terms.text_hash,
         accepted_sections: accepted.map((_, i) => i), password });
+      if (wantsRent) {
+        // Só registra o interesse (não dá permissão). Se falhar, a própria página tem o botão "Tenho interesse".
+        await post('/me/owner-interest', { source: 'streamer' }).catch(() => {});
+        router.push('/alugue-seu-console');
+        return;
+      }
       notifyStreamerAccessChanged();
       onDone();
     } catch (cause) {
@@ -82,6 +91,11 @@ function TermsForm({ terms, onDone }: { terms: Terms; onDone: () => void }) {
     </ol>
     {me?.has_password === false && <Alert inline kind="warn"><span>Sua conta entra com o Google e ainda não tem senha. <Link className="link-purple" href="/perfil">Crie uma senha no perfil</Link> e volte para aceitar.</span></Alert>}
     {needsAdult && <Switch checked={adult} onChange={setAdult} label="Declaro ter 18 anos ou mais." />}
+    {askRent && <section className="card stack" aria-labelledby="rent-title">
+      <h3 id="rent-title">Você também tem um console?</h3>
+      <Switch checked={wantsRent} onChange={setWantsRent} label="Também quero alugar meu console (opcional)" />
+      <p className="small muted">Só registra o interesse e leva você a “Alugue seu console”. Não libera acesso de proprietário: a equipe autoriza depois.</p>
+    </section>}
     <PasswordField label="Senha da conta" value={password} onChange={setPassword} autoComplete="current-password" />
     {error && <Alert inline kind="error">{error}</Alert>}
     <div className="row"><BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Confirmando…" disabled={busy || !all || !password}>Aceitar os termos</BusyButton></div>
@@ -136,7 +150,7 @@ function StreamerAccess() {
         <Alert inline kind="warn">A parceria do cadastro {data.name} foi encerrada. Se você recebeu um código novo, digite abaixo.</Alert>
         <RedeemForm onDone={reload} />
         {!data.terms.accepted_at
-          ? <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} />
+          ? <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
           : <StreamerPortal access={data} onReloadAccess={reload} />}
       </div>
     );
@@ -145,7 +159,7 @@ function StreamerAccess() {
     return (
       <div className="stack">
         <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
-        <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} />
+        <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
       </div>
     );
   }

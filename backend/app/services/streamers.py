@@ -536,12 +536,19 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
                      (row['user_id'], row['linked_at'], row['linked_via'], row['payout_blocked_at'], row['id']))
     # O convite guarda o e-mail de quem o recebeu.
     conn.execute('delete from streamer_invites where used_by=%s or lower(email)=lower(%s)', (user_id, email))
+    # Card 601: candidaturas do e-mail, só quando ele é comprovadamente da pessoa.
+    if email_verified:
+        from . import streamer_applications
+        streamer_applications.delete_for_email(conn, email)
 
 
 def export_data(conn, user_id) -> dict:
     """Portabilidade: só o que é do próprio streamer. Nada do jogador, de outro streamer ou da equipe."""
+    from . import streamer_applications
     mine = account_streamers(conn, user_id)
+    verified = one(conn, 'select email from users where id=%s and email_verified_at is not null', (user_id,))
     return {
+        'streamer_candidaturas': streamer_applications.export_for_email(conn, verified['email']) if verified else [],
         # E-mail só quando é o da própria conta: com conta vinculada, o do cadastro pode ser de outra pessoa.
         'streamer_cadastros': all_(conn, '''select name, platforms, commission_bps, status,
                 case when lower(email)=(select lower(email) from users where id=%s) then email end email,
@@ -577,6 +584,8 @@ def detail(conn, streamer_id, *, include_owner_match: bool = True) -> dict:
     if not row:
         raise not_found('Streamer não encontrado.')
     out = _summaries(conn, [row])[0]
+    interest = one(conn, 'select owner_interest_at from users where id=%s', (row['user_id'],)) if row['user_id'] else None
+    out['owner_interest_at'] = interest['owner_interest_at'] if interest else None
     if include_owner_match:
         out.update(owner_match_info(conn, row))
     out['pix_key'] = None

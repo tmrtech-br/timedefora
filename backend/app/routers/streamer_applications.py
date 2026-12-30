@@ -1,0 +1,165 @@
+"""Card 601: envio público da candidatura e a fila em Financeiro > Streamers."""
+from __future__ import annotations
+
+import re
+import unicodedata
+import uuid
+from typing import Literal
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+
+from ..core.context import actor_ip_var
+from ..core.db import tx
+from ..core.deps import Principal
+from ..core.permissions import owner_match_visible
+from ..services import streamer_applications as applications
+from ..services.email_quota import ADDRESS
+from .admin import ADMIN
+from .common import DeleteIn, jsonable
+
+public = APIRouter(prefix='/streamer-applications', tags=['streamer'])
+# Sob /admin/streamers: herda a permissão do menu Financeiro (admin) e o superadmin.
+admin = APIRouter(prefix='/admin/streamers/applications', tags=['admin'])
+
+
+def _one_line(value: str) -> str:
+    return ' '.join(value.split())
+
+
+class ApplicationIn(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+    name: str = Field(min_length=2, max_length=60)
+    email: str = Field(min_length=5, max_length=254)
+    channel_url: str = Field(min_length=4, max_length=200)
+    platforms: list[Literal['twitch', 'youtube', 'kick', 'tiktok', 'instagram', 'other']] = Field(min_length=1, max_length=4)
+    audience: Literal['upto_500', '500_2k', '2k_10k', '10k_50k', 'over_50k']
+    whatsapp: str = Field(default='', max_length=20)
+    message: str = Field(default='', max_length=500)
+    accept_terms: StrictBool
+    policy_version_id: uuid.UUID
+    website: str = Field(default='', max_length=200)       # isca: pessoas não veem este campo
+
+    @field_validator('name')
+    @classmethod
+    def _name(cls, v):
+        v = _one_line(unicodedata.normalize('NFC', v))
+        # Só letras (com acento), espaço, apóstrofo e hífen.
+        if len(v) < 2 or not v[0].isalpha() or not all(c.isalpha() or c in " '’-" for c in v):
+            raise ValueError('nome')
+        return v
+
+    @field_validator('platforms')
+    @classmethod
+    def _platforms(cls, v):
+        return list(dict.fromkeys(v))       # sem repetição, na ordem escolhida
+
+    @field_validator('email')
+    @classmethod
+    def _email(cls, v):
+        if not ADDRESS.fullmatch(v):
+            raise ValueError('email')
+        return v.lower()
+
+    @field_validator('channel_url')
+    @classmethod
+    def _channel(cls, v):
+        url = applications.channel_url(v)
+        if not url:
+            raise ValueError('link')
+        return url
+
+    @field_validator('whatsapp')
+    @classmethod
+    def _whatsapp(cls, v):
+        if v and not re.fullmatch(r'[\d ()+-]+', v):
+            raise ValueError('whatsapp')
+        digits = re.sub(r'\D', '', v)
+        if digits and len(digits) not in (10, 11):
+            raise ValueError('whatsapp')
+        return digits
+
+    @field_validator('accept_terms')
+    @classmethod
+    def _accepted(cls, v):
+        if not v:
+            raise ValueError('termos')
+        return v
+
+
+@public.post('')
+def apply(body: ApplicationIn):
+    # Robô que preenche a isca recebe a mesma resposta e nada é gravado.
+    if not body.website:
+        applications.submit(body.model_dump(exclude={'website', 'accept_terms'}), actor_ip_var.get() or '-')
+    return {'ok': True}
+
+
+class ApproveIn(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+    name: str | None = Field(default=None, min_length=2, max_length=60)
+    confirm_owner_match: StrictBool = False
+
+
+class DuplicateIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    original_id: uuid.UUID
+
+
+@admin.get('')
+def list_applications(p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return jsonable(applications.listing(conn, include_owner_match=owner_match_visible(p)))
+
+
+@admin.get('/{application_id}')
+def get_application(application_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return jsonable(applications.detail(conn, application_id, include_owner_match=owner_match_visible(p)))
+
+
+@admin.post('/{application_id}/review')
+def review_application(application_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        applications.start_review(conn, application_id, p.user_id)
+    return {'ok': True}
+
+
+@admin.post('/{application_id}/approve')
+def approve_application(application_id: uuid.UUID, body: ApproveIn, p: Principal = Depends(ADMIN)):
+    return jsonable(applications.approve(application_id, name=body.name,
+                                         confirm_owner_match=body.confirm_owner_match, by_user=p.user_id))
+
+
+@admin.post('/{application_id}/reject')
+def reject_application(application_id: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
+    return applications.reject(application_id, body.reason, p.user_id)
+
+
+@admin.post('/{application_id}/rejection-email')
+def resend_rejection(application_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    return {'ok': True, 'email_sent': applications.send_rejection(application_id, p.user_id)}
+
+
+@admin.post('/{application_id}/duplicate')
+def duplicate_application(application_id: uuid.UUID, body: DuplicateIn, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        applications.mark_duplicate(conn, application_id, body.original_id, p.user_id)
+    return {'ok': True}
+
+
+@admin.post('/{application_id}/restore')
+def restore_application(application_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        applications.restore(conn, application_id, p.user_id)
+    return {'ok': True}
+
+
+@admin.delete('/{application_id}')
+def delete_application(application_id: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        applications.remove(conn, application_id, body.reason)
+    return {'ok': True}

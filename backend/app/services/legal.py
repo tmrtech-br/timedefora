@@ -361,7 +361,10 @@ def terms_pending(conn, user_id: str) -> bool:
            where pd.kind in ('terms', 'privacy') and pd.is_current
              and not exists (
                  select 1 from policy_acceptances pa
-                 where pa.user_id=%s and pa.policy_id=pd.id
+                 join policy_documents accepted on accepted.id=pa.policy_id
+                 where pa.user_id=%s and (accepted.id=pd.id
+                       -- Card 601: versão que não pede novo aceite (to_jsonb: antes da migração 145, exige).
+                       or (accepted.kind=pd.kind and to_jsonb(pd)->>'requires_reacceptance'='false'))
              )
            limit 1""",
         (user_id,),
